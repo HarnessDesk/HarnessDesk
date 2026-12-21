@@ -57,7 +57,7 @@ import {
   ZapIcon,
 } from './Icons'
 import { ModelMark, RuntimeMark } from './BrandIcons'
-import { Menu, MenuItem, MenuLabel, MenuNote, MenuSearch, MenuSeparator, MenuToggle, RefusedAction, Submenu, useMenuClose } from '../design'
+import { Menu, MenuGroup, MenuItem, MenuLabel, MenuNote, MenuSearch, MenuSeparator, MenuToggle, RefusedAction, Submenu, useMenuClose } from '../design'
 import { useOptionConfirm } from './OptionConfirm'
 import { useShell } from '../panels/views'
 import { Popover } from '../design'
@@ -605,8 +605,9 @@ const ChoiceRows = ({
     list.push(choice)
     groups.set(choice.group, list)
   }
+  // A whole option refused says why once, above its choices (rule 9).
   return (
-    <>
+    <MenuGroup refusal={option.disabled}>
       {[...groups.entries()].map(([group, list]) => (
         <div key={group ?? ''}>
           {group && <MenuLabel>{group}</MenuLabel>}
@@ -625,13 +626,13 @@ const ChoiceRows = ({
                  level says what it lets through on hover, as the chip does, and the widest
                  wear one word instead of a sentence. */
               {...(choice.description ? { title: choice.description } : {})}
-              disabled={option.disabled || choice.disabled}
+              disabled={choice.disabled}
               onSelect={() => void (key ? store.setOption(option.id, choice.value, key) : store.setOption(option.id, choice.value))}
             />
           ))}
         </div>
       ))}
-    </>
+    </MenuGroup>
   )
 }
 
@@ -658,7 +659,6 @@ const OptionRows = ({ option }: { option: ConfigOption }) => {
         <>
           <MenuLabel>{option.label}</MenuLabel>
           <UnavailableChoice option={option} />
-          {option.disabled && <MenuNote>{option.disabled}</MenuNote>}
           <ChoiceRows option={option} />
           {notes?.map((note, index) => <MenuNote key={index}>{note}</MenuNote>)}
         </>
@@ -1108,9 +1108,10 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
                 <>
                   {!session && !model.disabled && <MenuNote>{DRAFT_MODEL_SCOPE}</MenuNote>}
                   <UnavailableChoice option={model} />
-                  {model.disabled && <MenuNote>{model.disabled}</MenuNote>}
-                  {provider && <MenuLabel>{provider}</MenuLabel>}
-                  <ChoiceRows option={model} choices={featured} marked={defaults} refused={refused} />
+                  <MenuGroup refusal={model.disabled}>
+                    {provider && <MenuLabel>{provider}</MenuLabel>}
+                    <ChoiceRows option={model} choices={featured} marked={defaults} refused={refused} />
+                  </MenuGroup>
                 </>
               ) : (
                 <OptionRows option={model} />
@@ -1194,8 +1195,10 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
 
               {rest.length > 0 && model.type === 'select' && (
                 <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${rest.length}`}  wide icons="none">
-                  {provider && <MenuLabel>{provider}</MenuLabel>}
-                  <ChoiceRows option={model} choices={rest} marked={defaults} refused={refused} />
+                  <MenuGroup refusal={model.disabled}>
+                    {provider && <MenuLabel>{provider}</MenuLabel>}
+                    <ChoiceRows option={model} choices={rest} marked={defaults} refused={refused} />
+                  </MenuGroup>
                 </Submenu>
               )}
 

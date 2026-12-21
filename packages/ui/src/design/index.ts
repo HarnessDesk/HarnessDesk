@@ -203,6 +203,7 @@ export {
   MenuItem,
   MenuAccountGroup,
   MenuAccountRow,
+  MenuGroup,
   MenuLabel,
   MenuNote,
   MenuSeparator,

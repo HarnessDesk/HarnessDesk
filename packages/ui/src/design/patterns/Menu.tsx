@@ -165,7 +165,7 @@ const FIRST_ROW =
 export const hasMenuContent = (content: ReactNode): boolean => {
   if (content === null || content === undefined || typeof content === 'boolean') return false
   if (Array.isArray(content)) return content.some(hasMenuContent)
-  if (isValidElement<{children?:ReactNode}>(content) && content.type === Fragment) return hasMenuContent(content.props.children)
+  if (isValidElement<{children?:ReactNode}>(content) && (content.type === Fragment || content.type === MenuGroup)) return hasMenuContent(content.props.children)
   return true
 }
 
@@ -239,8 +239,47 @@ export const Menu = ({ close, onEscape, children }: { close: () => void; onEscap
   )
 }
 
-export const MenuNote = ({ children, tone }: { children: ReactNode; tone?: 'neutral' | 'info' | 'success' | 'warning' | 'danger' }) =>
-  <div data-menu-note="" data-tone={tone} className={tone && tone !== 'neutral' ? inkTone({ tone: tone === 'info' ? 'brand' : tone }) : undefined}>{children}</div>
+export const MenuNote = ({ id, children, tone }: { id?: string; children: ReactNode; tone?: 'neutral' | 'info' | 'success' | 'warning' | 'danger' }) =>
+  <div id={id} data-menu-note="" data-tone={tone} className={tone && tone !== 'neutral' ? inkTone({ tone: tone === 'info' ? 'brand' : tone }) : undefined}>{children}</div>
+
+interface GroupRefusal {
+  readonly reason: string
+  /** The group's note, which every row it refuses names as its description. */
+  readonly id: string
+}
+
+const GroupRefusalContext = createContext<GroupRefusal | null>(null)
+
+/**
+ * Rows refused for one reason, which the group says once (AGENTS.md rule 9).
+ *
+ * With a `refusal`, the group opens on it as one `MenuNote`, and every row
+ * inside — `MenuItem`, `MenuToggle`, `Submenu` — is off with no line of its
+ * own. The reason stays each row's: it is the row's hover, and the note is
+ * its accessible description, so the arrows still stop on a refused row and a
+ * screen reader still says why. Without one the group draws nothing and its
+ * rows are as they would be anywhere else, so a screen can wrap its rows in
+ * a group for the state that refuses them all and leave it there.
+ *
+ * While the group refuses, a row's own reason (`disabled`) is not shown: the
+ * group's is the one that holds. A group inside a refusing one adds nothing.
+ * A row the reason does not touch belongs outside the group; when one comes
+ * first, the group opens on a rule, so its note does not read as that row's
+ * second line.
+ */
+export const MenuGroup = ({ refusal, children }: { refusal?: string | false | null; children: ReactNode }) => {
+  const outer = useContext(GroupRefusalContext)
+  const id = useId()
+  const value = useMemo(() => (refusal ? { reason: refusal, id } : null), [refusal, id])
+  // A group with no rows says nothing: a note with nothing under it refuses nothing.
+  if (outer || !value || !hasMenuContent(children)) return <>{children}</>
+  return (
+    <div data-menu-refused="">
+      <MenuNote id={id}>{value.reason}</MenuNote>
+      <GroupRefusalContext.Provider value={value}>{children}</GroupRefusalContext.Provider>
+    </div>
+  )
+}
 export const MenuLabel = ({ children, size = 'default' }: { children: ReactNode; size?: 'default' | 'compact' }) => <div data-menu-group="" data-size={size}>{children}</div>
 
 /** A stable account group whose heading shares the level's text edge. */
@@ -296,7 +335,11 @@ export interface MenuItemProps {
   /** Exposes a row-owned disclosure without surrendering menu keyboard behavior. */
   readonly expanded?: boolean
   readonly danger?: boolean
-  /** Refused: a string is the reason, shown under the label; `true` shows `title` as the reason. */
+  /**
+   * Refused: a string is the reason, shown under the label; `true` shows
+   * `title` as the reason. When every row of a group is refused for the same
+   * reason, the rows go in a `MenuGroup` with that `refusal` instead.
+   */
   readonly disabled?: string | boolean
   /**
    * Out of reach only while another of this menu's actions runs. There is
@@ -336,9 +379,13 @@ export const MenuItem = ({
   onHighlight,
 }: MenuItemProps) => {
   const scope = useScope()
-  const reason = typeof disabled === 'string' ? disabled : disabled ? title : undefined
+  const group = useContext(GroupRefusalContext)
+  // A row in a refusing group shows no reason of its own: the group's note is it.
+  const reason = group ? undefined : typeof disabled === 'string' ? disabled : disabled ? title : undefined
   const reasonId = useId()
-  const off = Boolean(disabled) || Boolean(busy)
+  const off = Boolean(group) || Boolean(disabled) || Boolean(busy)
+  const hover = group?.reason ?? reason ?? title
+  const describedBy = group?.id ?? (reason ? reasonId : undefined)
   return (
     <DropdownMenuItem
       data-team-page={teamPage}
@@ -350,12 +397,12 @@ export const MenuItem = ({
       {...(danger ? { 'data-danger': '' } : {})}
       {...(current ? { 'data-current': '', 'aria-current': true } : {})}
       {...(expanded === undefined ? {} : { 'aria-expanded': expanded })}
-      {...(reason ? { 'aria-describedby': reasonId } : {})}
+      {...(describedBy ? { 'aria-describedby': describedBy } : {})}
       label={name ? <span data-menu-name="" data-truncate-from={truncateNameFrom}><bdi>{label}</bdi></span> : label}
       icon={icon}
-      // `false`, not nothing, for a busy row: the row underneath reads a
-      // disabled row's title as its reason when no line is given.
-      hint={reason ?? hint ?? (busy ? false : undefined)}
+      // `false`, not nothing, for a busy row or one its group refuses: the row
+      // underneath reads a disabled row's title as its reason when no line is given.
+      hint={reason ?? hint ?? (busy || group ? false : undefined)}
       hintId={reason ? reasonId : hintId}
       badge={typeof badge === 'string' ? <Chip size="sm" tone="neutral">{badge}</Chip> : badge}
       meter={meter}
@@ -365,7 +412,7 @@ export const MenuItem = ({
         {shortcut && <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>}
       </> : undefined)}
       disabled={off}
-      title={name && (reason ?? title) ? `${name} · ${reason ?? title}` : name ?? reason ?? title}
+      title={name && hover ? `${name} · ${hover}` : name ?? hover}
       closeOnClick={!keepOpen}
       onFocus={onHighlight}
       onPointerEnter={onHighlight}
@@ -437,18 +484,21 @@ export const MenuToggle = ({
   disabled?: string | boolean
   onChange: (next: boolean) => void
 }) => {
-  const reason = typeof disabled === 'string' ? disabled : undefined
-  const data = { icon, label, hint: reason ?? hint, trailing: <>{value}<SwitchShape checked={checked} size="sm" disabled={Boolean(disabled)} /></> }
+  const group = useContext(GroupRefusalContext)
+  const reason = group ? undefined : typeof disabled === 'string' ? disabled : undefined
+  const off = Boolean(group) || Boolean(disabled)
+  const data = { icon, label, hint: reason ?? hint, trailing: <>{value}<SwitchShape checked={checked} size="sm" disabled={off} /></> }
   return (
     <DropdownMenuCheckboxControl
       data-slot="dropdown-menu-checkbox-item"
-      render={<button type="button" disabled={Boolean(disabled)} />}
+      render={<button type="button" disabled={off} />}
       nativeButton
       {...menuRowAttributes(data)}
+      {...(group ? { 'aria-describedby': group.id } : {})}
       role="switch"
       checked={checked}
-      disabled={Boolean(disabled)}
-      title={reason ?? title}
+      disabled={off}
+      title={group?.reason ?? reason ?? title}
       closeOnClick={false}
       onCheckedChange={(next) => onChange(next)}
     >
@@ -487,7 +537,9 @@ export const Submenu = ({
   children: ReactNode
   onOpenChange?: (open: boolean) => void
 }) => {
-  const reason = typeof disabled === 'string' ? disabled : undefined
+  const group = useContext(GroupRefusalContext)
+  const reason = group ? undefined : typeof disabled === 'string' ? disabled : undefined
+  const off = Boolean(group) || Boolean(disabled)
   const data = { icon, label, hint: reason ?? hint, trailing: <>{typeof value === 'string' ? <span data-menu-value="" title={value}>{value}</span> : value}<ChevronIcon size={16} /></> }
   const row = useRef<HTMLButtonElement>(null)
   const flyout = useRef<HTMLDivElement | null>(null)
@@ -584,11 +636,12 @@ export const Submenu = ({
         data-slot="dropdown-menu-sub-trigger"
         {...(current ? { 'data-current': '', 'aria-current': true } : {})}
         ref={row}
-        render={<button type="button" disabled={Boolean(disabled)} />}
+        render={<button type="button" disabled={off} />}
         nativeButton
         {...menuRowAttributes(data)}
-        disabled={Boolean(disabled)}
-        title={reason ?? title}
+        {...(group ? { 'aria-describedby': group.id } : {})}
+        disabled={off}
+        title={group?.reason ?? reason ?? title}
         openOnHover
         delay={110}
         closeDelay={220}

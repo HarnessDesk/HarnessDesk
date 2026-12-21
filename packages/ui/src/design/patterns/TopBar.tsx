@@ -10,7 +10,7 @@ import { FRAME } from '../frame'
 import { Bar } from '../ui/bar'
 import { Button } from '../ui/button'
 import { Text } from './Settings'
-import { hasMenuContent, Menu, MenuItem } from './Menu'
+import { hasMenuContent, Menu, MenuGroup, MenuItem } from './Menu'
 import { Popover } from './Popover'
 import { ArrowRightIcon, MoreIcon, CaretIcon } from '../../components/Icons'
 import styles from './TopBar.module.css'
@@ -56,6 +56,12 @@ export interface TopBarProps {
   /** The surface has a working folder and can open its terminal. */
   readonly terminal?: boolean
   readonly extraMore?: readonly TopBarAction[]
+  /**
+   * A reason that refuses every `extraMore` row, said once above them as a
+   * `MenuGroup` note rather than under each row (AGENTS.md rule 9). While it
+   * holds, a row's own `disabled` is not shown.
+   */
+  readonly extraMoreRefusal?: string | false
   readonly corner?: boolean
 }
 
@@ -66,8 +72,10 @@ const moreRows = (props: TopBarProps, compact = false) => (close: () => void) =>
   {(props.parents ?? (props.parent ? [props.parent] : [])).map((one, index) => <MenuItem key={`${index}:${one.label}`}
     icon={<ArrowRightIcon />} label={one.label} onSelect={() => { one.run(); close() }} />)}
   {props.more(close, compact)}
-  {props.extraMore?.map(one => <MenuItem key={one.label} icon={one.icon ?? <ArrowRightIcon />} label={one.label}
-    disabled={one.disabled} onSelect={() => { one.run(); close() }} />)}
+  <MenuGroup refusal={props.extraMoreRefusal}>
+    {props.extraMore?.map(one => <MenuItem key={one.label} icon={one.icon ?? <ArrowRightIcon />} label={one.label}
+      disabled={one.disabled} onSelect={() => { one.run(); close() }} />)}
+  </MenuGroup>
 </>
 
 export const TopBar = (props: TopBarProps) => {
