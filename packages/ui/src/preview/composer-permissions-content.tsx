@@ -13,12 +13,11 @@ const AgentComposer = ({ variant }: { variant: typeof variants[number] }) => {
   const store = useMemo(() => {
     const id = runtimeId(`preview-permissions-${variant.name}`)
     const reviewers = variant === variants[0] && new URLSearchParams(location.search).has('tool-reviewers')
-    const options: ConfigOption[] = [...variant.options,
-      ...(reviewers ? [{ id: 'approvalsReviewer', label: 'Reviewed by', category: '_permissions', type: 'select', currentValue: 'user',
-        choices: [{ value: 'user', label: 'You' }, { value: 'auto', label: 'Automatic review' }],
-        notes: ['Tool reviewers override the session, app and account defaults. Managed policy still applies.',
+    // `?tool-reviewers` adds the adapter's per-tool reviewer notes under Reviewed by.
+    const options: ConfigOption[] = [...variant.options.map(option => reviewers && option.id === 'approvalsReviewer' ? {
+        ...option, notes: ['Tool reviewers override the session, app and account defaults. Managed policy still applies.',
           'calendar / create_event: You', 'calendar / list_events: Automatic review'],
-      } satisfies ConfigOption] : []),
+      } : option),
       { id: 'model', type: 'select', category: 'model', label: 'Model', currentValue: 'model', choices: [{ value: 'model', label: variant.model }] },
       { id: 'effort', type: 'select', category: 'thought_level', label: 'Effort', currentValue: 'xhigh', choices: [{ value: 'xhigh', label: 'Extra high' }] },
     ]

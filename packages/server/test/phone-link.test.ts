@@ -81,10 +81,10 @@ const desk = async () => {
   return { host, journal, controls, ctx, performed, presenceCalls, sends, screenCalls, broadcast: (n: WireNotification) => broadcasters.forEach(f => f(n)) }
 }
 
-const rig = async (name: string | (() => string) = 'Test desk', account?: import('../src/phone-link.js').PhoneRelayAccount) => {
+const rig = async (name: string | (() => string) = 'Test desk', account?: import('../src/phone-link.js').PhoneRelayAccount, leadOn?: () => boolean) => {
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-server-'))
   const d = await desk()
-  const running = await startPhoneLink(d.host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name, ...(account ? { account } : {}) })
+  const running = await startPhoneLink(d.host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', includeLoopback: true, name, ...(account ? { account } : {}), ...(leadOn ? { leadOn } : {}) })
   const pair = async (tiers?: readonly import('@harnessdesk/protocol').PhoneTier[]) => {
     const code = await running.control.pairing()
     const phone = await PhoneSim.fromCode(code.url)
@@ -477,6 +477,49 @@ test('a presence change reaches an open phone on its own topic, with no text', a
     s.broadcast({ method: 'lead/presence/changed', params: {} } as never)
     const event = await phone.next(m => m.t === 'evt' && m.topic === 'presence')
     assert.deepEqual(event.data, { v: 1 })
+    phone.close()
+  } finally { await s.done() }
+})
+
+/** Counts the link's own reads of the Lead, so a test can say none was made. */
+const countLeadReads = (s: Awaited<ReturnType<typeof rig>>): (() => number) => {
+  const host = s.host as { call: (method: string, params: unknown) => Promise<unknown> }
+  const call = host.call
+  let reads = 0
+  host.call = async (method, params) => { if (method === 'lead/thread/read') reads++; return call(method, params) }
+  return () => reads
+}
+
+test('turning the Lead on sends connected phones the Lead itself, once', async () => {
+  let on = false
+  const s = await rig('Test desk', undefined, () => on)
+  try {
+    const reads = countLeadReads(s)
+    const phone = await s.pair()
+    on = true
+    s.broadcast({ method: 'app/features/changed', params: { lead: true, mobile: true } })
+    const event = await phone.next(m => m.t === 'evt' && m.topic === 'lead')
+    assert.equal(event.data.version, 1)
+    assert.deepEqual(event.data, JSON.parse(JSON.stringify(phoneResult('lead/thread/read', await s.controls.readThread()))), 'the same Lead a phone reads for itself')
+    s.broadcast({ method: 'app/features/changed', params: { lead: true, mobile: true } })
+    assert.equal(reads(), 1, 'a feature change that leaves the Lead on says nothing again')
+    phone.close()
+  } finally { await s.done() }
+})
+
+test('turning the Lead off, or a feature problem, tells connected phones as a presence change with no words', async () => {
+  const s = await rig('Test desk', undefined, () => true)
+  try {
+    const reads = countLeadReads(s)
+    const phone = await s.pair()
+    s.broadcast({ method: 'app/features/changed', params: { lead: true, mobile: true } })
+    s.broadcast({ method: 'app/features/changed', params: { lead: false, mobile: true } })
+    assert.deepEqual((await phone.next(m => m.t === 'evt' && m.topic === 'presence')).data, { v: 1 })
+    s.broadcast({ method: 'app/features/changed', params: { lead: true, mobile: true } })
+    await phone.next(m => m.t === 'evt' && m.topic === 'lead')
+    s.broadcast({ method: 'app/features/changed', params: { lead: true, mobile: true, problem: { kind: 'transition', message: 'Repair feature settings.' } } })
+    assert.deepEqual((await phone.next(m => m.t === 'evt' && m.topic === 'presence')).data, { v: 1 }, 'a Lead that a problem stopped is off')
+    assert.equal(reads(), 1, 'only turning it on reads the Lead')
     phone.close()
   } finally { await s.done() }
 })

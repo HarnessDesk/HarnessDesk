@@ -218,11 +218,14 @@ export interface HostContext {
   readonly team: Team
   /** The phone link's controls; refuses with `phone-link-unavailable` where the link is not running. */
   readonly features: Pick<import('../features.js').DeskFeatures, 'read' | 'set' | 'repair'>
-  readonly phone: Omit<import('../phone-link.js').PhoneLinkControl, 'onChange' | 'screen'>
+  readonly phone: Omit<import('../phone-link.js').PhoneLinkControl, 'onChange' | 'screen' | 'notes'>
   /** Redacted, phone-sized projections of sessions, Teams and spend; what a paired phone may read of the desk's work. */
   readonly phoneWorkspace: Pick<import('../phone-workspace.js').PhoneWorkspace, 'sessionsList' | 'teamsList' | 'dashboardRead'>
   /** The phone's projected work, ordinary session controls and approval answers. */
-  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'stop' | 'threadRead' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
+  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadRead' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
+  /** Plugins' cards for the phone: the list, a card, a piece of its media, a press and an answer (`phone-cards.ts`). */
+  readonly phoneCards: Pick<import('../phone-cards.js').PhoneCards, 'list' | 'read' | 'media' | 'press' | 'answer'>
+  readonly phoneNotes: Pick<import('../phone-notes.js').PhoneNotes, 'notes' | 'mute'>
   /** Person-owned controls, reachable from the window only. */
   readonly leadChatControl: {
     reset(): Promise<import('@harnessdesk/protocol').LeadChatControlList>
@@ -694,6 +697,13 @@ export interface HostContext {
      * says the runtime can take that; otherwise `stop` ends the turn and the message opens the next one.
      */
     sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void> }): Promise<void>
+    /**
+     * Puts one waiting message first, to go as soon as nothing runs: at once on an idle conversation (releasing a held
+     * queue), else when the running turn ends, however it ends. Never steers and never stops anything.
+     */
+    goesNext(record: SessionRecord, id: string): Promise<void>
+    /** A stop the person pressed: the turn's end holds the queue, so a message marked to go next waits at the head. */
+    stopHolds(record: SessionRecord): void
   }
 
   readonly accounts: {

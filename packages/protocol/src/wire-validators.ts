@@ -1,6 +1,7 @@
 import { signInSite } from './browser-access.js'
 import { PLUGIN_SECRET_NAME, readPluginSecretValue, type PluginSecretValue } from './plugin-secrets.js'
 import { validPhonePhotos } from './phone.js'
+import { PHONE_CARD_BUTTON, PHONE_CARD_MEDIA_PIECE_BYTES, PHONE_CARD_NAME } from './phone-cards.js'
 import { sendAtProblem } from './session.js'
 import { LEAD_STAGES } from './lead-stage.js'
 import { SIMULATOR_UDID } from './ios.js'
@@ -76,6 +77,12 @@ const queueSendAt: Validator<number> = (value, path = '') => {
   return at
 }
 
+/** A flag that is either set or absent: `true`, never `false`. */
+const onlyTrue: Validator<true> = (value, path = '') => {
+  if (value !== true) throw new ValidationError(path, `expected true, got ${JSON.stringify(value)}`)
+  return true
+}
+
 /** Exact native application identities; these are never shell text or launch paths. */
 const simulatorUdid: Validator<string> = (value, path = '') => {
   const id = isString(value, path)
@@ -142,6 +149,25 @@ const phonePageLimit: Validator<number> = (value, path = '') => {
   const limit = isNumber(value, path)
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new ValidationError(path, 'expected an integer from 1 to 100')
   return limit
+}
+
+const phoneSearchVersion: Validator<1> = (value, path = '') => {
+  if (value !== 1) throw new ValidationError(path, 'expected 1')
+  return 1
+}
+
+/** What a phone looks for in its conversations' words: 2 to 120 characters once trimmed, trimmed as it arrives. */
+const phoneSearchQuery: Validator<string> = (value, path = '') => {
+  const query = isString(value, path).trim()
+  if ([...query].length < 2 || [...query].length > 120) throw new ValidationError(path, 'expected 2 to 120 characters')
+  return query
+}
+
+const phoneSearchLimit: Validator<number> = (value, path = '') => {
+  const limit = isNumber(value, path)
+  if (!Number.isInteger(limit) || limit < 1) throw new ValidationError(path, 'expected a positive integer')
+  // The desk caps what a phone may ask for; asking for more is not an error.
+  return Math.min(limit, 50)
 }
 
 /** Phone controls accept only choices that the surface actually exposes. */
@@ -1327,6 +1353,34 @@ const screenStart: Validator<ScreenStartParams> = (value, path = '') => {
   if ((start.window === undefined) === (start.open === undefined)) throw new ValidationError(path, 'expected exactly one of window and open')
   return start as ScreenStartParams
 }
+/** Phone cards: the block set a phone draws, a card's name, a button's name and a piece of an artifact. */
+const phoneBlockSet: Validator<number> = (value, path = '') => {
+  const number = isNumber(value, path)
+  if (!Number.isSafeInteger(number) || number < 1 || number > 1000) throw new ValidationError(path, 'expected a whole number from 1 to 1000')
+  return number
+}
+const phoneCardName: Validator<string> = (value, path = '') => {
+  const text = isString(value, path)
+  if (!PHONE_CARD_NAME.test(text)) throw new ValidationError(path, 'expected a card name')
+  return text
+}
+const phoneCardButton: Validator<string> = (value, path = '') => {
+  const text = isString(value, path)
+  if (!PHONE_CARD_BUTTON.test(text)) throw new ValidationError(path, 'expected a button name')
+  return text
+}
+const phoneMediaOffset: Validator<number> = (value, path = '') => {
+  const number = isNumber(value, path)
+  if (!Number.isSafeInteger(number) || number < 0) throw new ValidationError(path, 'expected a whole number from 0')
+  return number
+}
+const phoneMediaLength: Validator<number> = (value, path = '') => {
+  const number = isNumber(value, path)
+  if (!Number.isSafeInteger(number) || number < 0 || number > PHONE_CARD_MEDIA_PIECE_BYTES) {
+    throw new ValidationError(path, `expected a whole number from 0 to ${PHONE_CARD_MEDIA_PIECE_BYTES}`)
+  }
+  return number
+}
 const phoneTriageLimit: Validator<number> = (value, path = '') => {
   const number = isNumber(value, path)
   if (!Number.isSafeInteger(number) || number < 1 || number > 100) throw new ValidationError(path, 'expected a whole number from 1 to 100')
@@ -1381,6 +1435,15 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/sessions/list': shape({ state: optional(literalUnion('running', 'needs-you', 'done', 'archived')), limit: optional(isNumber), cursor: optional(isString) }),
   'phone/teams/list': shape({ limit: optional(isNumber) }),
   'phone/dashboard/read': shape({ range: optional(literalUnion('today', '7d', '30d')) }),
+  'phone/sessions/search': shape({ v: phoneSearchVersion, query: phoneSearchQuery, limit: optional(phoneSearchLimit), archived: optional(isBoolean) }),
+  'phone/cards/list': phoneShape({ blockSet: optional(phoneBlockSet) }),
+  'phone/cards/read': phoneShape({ plugin: phoneText(128), card: phoneCardName, blockSet: optional(phoneBlockSet) }),
+  'phone/cards/media': phoneShape({ plugin: phoneText(128), card: phoneCardName, artifact: phoneText(128), offset: optional(phoneMediaOffset),
+    length: optional(phoneMediaLength) }),
+  'phone/cards/press': phoneShape({ plugin: phoneText(128), card: phoneCardName, button: phoneCardButton }),
+  'phone/cards/answer': phoneShape({ ask: phoneText(64), yes: isBoolean }),
+  'phone/cards/notes': phoneShape({ device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'phone/cards/mute': phoneShape({ plugin: phoneText(128), muted: isBoolean, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/read': phoneShape({ refreshUsage: optional(isBoolean) }),
   'workspace/sessions/list': phoneShape({ archived: optional(isBoolean), cursor: optional(phoneText(2048)), limit: optional(phonePageLimit) }),
   'workspace/team/start': phoneShape({ goal: phoneText(4000), project: phoneText(120), flow: literalUnion('plan') }),
@@ -1392,6 +1455,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/pin': phoneShape({ id: phoneText(300), pinned: isBoolean }),
   'workspace/session/delete': phoneShape({ id: phoneText(300) }),
   'workspace/stop': phoneShape({ id: phoneText(300) }),
+  'workspace/session/queue': (value, path = '') => {
+    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard'), reply: optional(phoneText(120)) })(value, path)
+    // Continue releases the whole queue; only a discard can be about one reply.
+    if (params.action === 'continue' && params.reply !== undefined) throw new ValidationError(`${path}.reply`, 'continue takes no reply')
+    return params
+  },
   'workspace/thread/photos': phoneShape({ id: phoneText(300), row: phoneText(100) }),
   'workspace/thread/read': shape({ id: isString }),
   'workspace/session/opened': phoneShape({ id: phoneText(300) }),
@@ -1693,7 +1762,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'turn/send': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator) }),
   'turn/steer': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator), relayed: optional(isBoolean) }),
   'turn/interrupt': shape({ runtime: isString, sessionId: isString }),
-  'turn/queue': shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent, sendAt: optional(queueSendAt) }),
+  'turn/queue': (value, path = '') => {
+    const params = shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent, sendAt: optional(queueSendAt), afterDeny: optional(onlyTrue) })(value, path)
+    // A refusal's reason goes next; a time for later would contradict it.
+    if (params.afterDeny && params.sendAt !== undefined) throw new ValidationError(`${path}.sendAt`, 'a reason for a refusal is sent next, never at a time')
+    return params
+  },
   'turn/queue/cancel': shape({ runtime: isString, sessionId: isString, id: isString }),
   'turn/queue/update': shape({ runtime: isString, sessionId: isString, id: isString, input: nonEmptyUserContent }),
   'turn/queue/move': shape({ runtime: isString, sessionId: isString, id: isString, to: isNumber }),
@@ -2150,6 +2224,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     argument: isString,
     runtime: optional(isString),
     sessionId: optional(isString),
+    owner: optional(isString),
   }),
   'context/resolve': shape({
     id: isString,

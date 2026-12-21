@@ -59,6 +59,16 @@ describe('the queue in the store', () => {
     expect(request).toHaveBeenCalledWith('turn/queue/update', { runtime: RUNTIME, sessionId: 's1', id: 'q7', input })
   })
 
+  it('marks a refusal’s reason so the host sends it next, and leaves an ordinary message unmarked', async () => {
+    const request = vi.spyOn(store.transport, 'request').mockResolvedValue({ queuedId: 'q1', sent: false })
+    const reason: UserContent[] = [{ type: 'text', text: 'I declined that: use the cache' }]
+    const next: UserContent[] = [{ type: 'text', text: 'then run the tests' }]
+    await expect(store.queueDeclineReason(reason, KEY)).resolves.toBe(true)
+    await expect(store.queue(next, KEY)).resolves.toBe(true)
+    expect(request).toHaveBeenNthCalledWith(1, 'turn/queue', { runtime: RUNTIME, sessionId: 's1', input: reason, afterDeny: true })
+    expect(request).toHaveBeenNthCalledWith(2, 'turn/queue', { runtime: RUNTIME, sessionId: 's1', input: next })
+  })
+
   it('reports a refused steer and keeps its refusal reason visible', async () => {
     vi.spyOn(store.transport, 'request').mockRejectedValueOnce(new Error('turn already ended'))
     await expect(store.steer([{ type: 'text', text: 'keep this' }], KEY)).resolves.toBe(false)

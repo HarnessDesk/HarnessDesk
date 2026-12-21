@@ -5444,9 +5444,11 @@ only while signed in (2026-11-01). These separate lifetimes keep each
 operation within the connection the person chose.
 
 What a phone still paired here can do after the desk signs in again
-(2026-12-11). Signing back in names the desk to the account with a new key, so
-the account's links to the old desk are gone and the phone's saved route to it
-ends. The phone-link registry is untouched, so a phone whose key it still holds
+(2026-12-11). Signing back in after a sign-out that reached the account names
+the desk to the account with a new key, so the account's links to the old desk
+are gone and the phone's saved route to it ends. (A record still on the
+account, such as one left by a desk that lost its key, is reused with its
+links instead: "One computer is one record on the account", 2026-12-20.) The phone-link registry is untouched, so a phone whose key it still holds
 (allowed once, not removed) signs in again with that key, near or through the
 relay, as soon as it has a route: from a new pairing code's invite, which links
 it to the new desk without spending the code. It is not asked about again,
@@ -6230,7 +6232,8 @@ not a defence against code written to escape it. A plugin that escapes it, or
 runs where no confining runtime passed the probe, has the user account's own
 access. The host says so in the plugin host's status rather than implying
 otherwise, and an operating-system sandbox per plugin process is the layer
-planned after it.
+planned after it (built on macOS since; see "A confined plugin process runs
+inside the operating system's sandbox, where one applies — 2026-12-20").
 
 **Confinement, as built.** A confined process reads its own code and its
 plugin's directory and nothing else, so everything it once did for itself
@@ -9691,6 +9694,145 @@ first read is the whole end again, which is the safe answer.
 Rule: a job's end reaches the agent through the desk's existing ways of
 speaking into a conversation, as the desk's words, and only the person's own
 messages and choices decide how many turns it may start.
+## Cordis moves by an exact pin, and each move is read first — 2026-12-20
+
+`packages/cordis-host` depends on `@deepseek-ai/cordis` at one exact version,
+never a range, and the version moves only in a change of its own. Before it
+moves, the published package of the new version is compared with the old one:
+same publisher, same licence, no install scripts, and its source diff read for
+anything a kernel should not do (open a socket, start a program, read the
+environment). What changed is written here, one line per item that touches
+this package.
+
+**4.0.4 → 4.2.1.** Publisher, licence (MIT) and the optional loader and
+include peers are as before; `@deepseek-ai/cosmokit` moves to 1.10.1 with
+only its version changed.
+- A service call is attributed to the plugin that made it, now by a use-site
+  context Cordis carries separately from the definition site. `HostRuntime`
+  reads the owner from that context, so a call through another plugin's
+  service is the caller's, in its grants and its cleanup
+  (`packages/cordis-host/test/cordis.test.ts`).
+- A plugin that provides a service now stops only after the plugins using it
+  have finished stopping, so a dependent's teardown can still call it.
+- Every listener of an event runs even when one throws; the failures arrive
+  together as one `AggregateError` whose message names only the event. The
+  kernel spells out each reason when it reports a tool or command failure.
+- Renamed members (`Service.config`, `resolveConfig`, `ctx.root`) are not
+  used here; plugins never import Cordis, so none of them could see one.
+
+**The rule:** a Cordis version is changed alone, pinned exactly, and only
+after its published diff has been read and summarised here.
+
+## A plugin process is held to a memory limit and an answer heartbeat — 2026-12-20
+
+An installed plugin's process is stopped from the host's side when it goes
+over its memory limit, or when it stops answering while nothing it was asked
+to do explains the silence. Either stop is a crash: its calls and jobs in
+flight fail with the reason, it is restarted on the usual backoff, and its
+page says what happened under *Last stopped*. Built-ins run in the host and
+are not plugin processes; the installer's short-lived inspection process is
+never held to either limit.
+
+**Memory: 1 GB, two readings in a row.** Measured idle on macOS (arm64), an
+installed plugin's process holds 72 to 88 MB as the operating system counts
+it: about 73 to 75 MB on a Node 26 the host found, confined or not, and 87 to
+88 MB on the Node the packaged app bundles. 1 GB is about twelve times the
+largest of those, room for a plugin that holds a large document while it works
+and still small on a machine that runs several. A plugin's runtime reports a
+different figure from the operating system's on some builds, so the host
+reads the operating system's: `/proc/<pid>/status` on Linux, one `ps` for
+every process on macOS, at each beat. Windows has no reader of its own yet,
+so there the heap limit below is what holds the figure. Two readings over the
+limit, not one, so that a peak the runtime is about to collect does not stop a
+plugin.
+
+**Heap limit of the same figure.** The runtime is started with its old
+generation capped at the memory limit, so a heap that fills between readings
+ends there instead of growing until the next one. A process that runs out of
+heap that way is told apart from any other crash by its last words on stderr,
+and its page says it ran out of memory at its limit.
+
+**Heartbeat: every 5 s, six unanswered (30 s).** The question is the existing
+`host/stats` request, which the plugin process answers from its own event
+loop, so the protocol does not move. 30 s matches the deadline a single call
+already has. A beat counts as missed only when it was on time and nothing else
+was in flight on that pipe: a call or a job, however long, is the plugin
+working, and a beat that went out late — measured on both the monotonic and
+the wall clock, so that sleep and a starved host both show — resets the count
+rather than adding to it. One timer per interval serves every process, so the
+cost does not grow with the number of plugins.
+
+**A limit stop is a step on the crash ladder.** Only a run that lasted 30 s
+clears the ladder, and a silent process's run is measured to its last
+answer, not to the stop. Where the system's reading is missing and the
+process's own report stands in, each report counts once.
+
+The figures live in `DEFAULT_PLUGIN_LIMITS`
+(`packages/extension-host/src/limits.ts`); a host can pass its own, or turn
+them off, through the supervisor's options.
+
+**The rule:** a plugin process is stopped only for what the host itself
+measured, never for a guess at how long work should take, and a change to the
+default limit comes with new measurements recorded here.
+
+## A confined plugin process runs inside the operating system's sandbox, where one applies — 2026-12-20
+
+On macOS a confined plugin process is started through `/usr/bin/sandbox-exec`
+with a Seatbelt profile written for that process: deny by default, the
+system's base profile, the runtime's own folder, and exactly the reads layer
+5 grants (the plugin process's code and its plugin's directory). It allows no
+writes, no network, no new processes and no signal to another process. The
+profile is applied before the runtime's first instruction, and the launcher
+hands its process over to the runtime, so the host watches, measures and
+stops the same pid as before. `packages/extension-host/src/sandbox.ts` builds
+the profile.
+
+**The same grants as layer 5, canonical.** The kernel checks the path a file
+resolves to, so every grant is the real path, and the path as the host names
+it is kept only so it can be resolved through (`/tmp` is `/private/tmp`; a
+pnpm link is its target). Two reads beyond layer 5's grants are allowed
+because the runtime's loader needs them and the permission model lets the
+loader make them: seeing that the folders above a grant exist, without
+listing them, and reading the `package.json` in each folder above the
+plugin's directory, which Node reads to decide how to load a file.
+
+**Applied when a probe says it holds, otherwise reported.** A probe starts
+each runtime under the profile a plugin would get, without the permission
+model, and has it try a read and a listing outside the grants, a write, a
+loopback connection to a listener the host owns, a program, and a signal to
+the host. Only a runtime the kernel refuses all six runs under the sandbox.
+The probe runs once per runtime for the host's life (about 0.2 s measured).
+Of the candidates that confine, the first that also runs under the sandbox
+is preferred, so a bundled Node that passes both is not passed over for an
+earlier one that only confines.
+The Node the desktop bundles passes, both in the signed app and as a source
+build fetches it; a Node that loads its libraries from outside its folder
+does not start under the profile and fails the probe.
+
+**When it cannot be applied, the plugin runs confined without it.** This is
+the rule layer 5 already follows for a runtime that cannot confine: the
+plugin the person installed still runs, and the gap is said out loud rather
+than hidden. The process's confinement record in the plugin host's stats
+carries `sandbox: { applied: false, reason }`, and the host logs a warning
+the first time a plugin starts outside it. Refusing to start the plugin was
+the alternative; it would make a plugin stop working because of which Node a
+person's machine found, which is not something they chose or can see, and it
+would leave layer 5 doing the same work either way. An unconfined process
+gets no sandbox, since the profile mirrors layer 5's grants and layer 5 is
+what decided the process could not be confined.
+
+**macOS first, then the others.** Linux and Windows report the sandbox as not
+in place. On Linux the kernel's own file-access restriction (Landlock) and a
+seccomp filter for the network and new processes are the natural layer, but
+applying them needs native code or a launcher binary, and the desktop ships
+neither for Linux today, so it is not a small step. Windows would need an
+AppContainer or a restricted token, with the same need for a native
+launcher.
+
+**The rule:** the sandbox mirrors layer 5's grants and never widens them, a
+read added to the profile names why the runtime needs it, and a platform
+reports the sandbox as applied only after its probe has seen the kernel
+refuse each thing the profile denies.
 
 ## A major plugin API step comes with an upgrade guide — 2026-12-20
 
@@ -9762,3 +9904,391 @@ minor step.
 Rule: a service that is part of a proposal but reached through a stable
 member checks the plugin's granted proposals at that member, and the parent
 checks again for a plugin's process.
+## The Permissions menu lists names; a risky level wears one word — 2026-12-20
+
+Reverses "A permission level says under its name what it lets through"
+(2026-12-09) for the menu, not for the chip. With every level's sentence
+under its name, the Permissions menu of an agent with sandbox levels,
+profiles, approvals and a reviewer ran past the window's height and read
+as a manual: eleven rows, nine of them two or three lines tall. Every
+other composer menu already lists names only (the pass of 2026-11-25 in
+docs/design.md), and the reason round 18 gave, that a name cannot say what
+the level lets through, is answered once the person hovers, and on the
+chip, whose name and hover open on "Permissions:" and carry the chosen
+level's sentence.
+
+So a permission choice keeps its runtime's sentence on hover only, where it
+is also the row's accessible description. A choice the adapter marks
+`risk: 'high'` (full access, never asking, bypassing permissions) wears a
+**Risky** chip on its label line: the one fact a person must not miss,
+said in a word, at no row height. The note over the menu says whom the
+setting is for in a few words ("For this chat."); how a level carries to
+the project's next chat stays on the chip's hover. A fact that varies by
+computer stays in view: Codex states that Workspace write asks before each
+edit where its Windows sandbox is not ready as one option note under the
+list, rather than as that row's second line.
+
+The same audit found menus whose rows grew a line only while something
+ran: a boolean `disabled` shows `title` as the reason, so rows greyed for a
+moment printed every hover at once. Changing what `disabled` does would have
+silenced the many refusals that are written as titles, so a row that is only
+waiting is a separate state, `busy`, which disables it and shows nothing.
+
+Rule: a composer menu row has no second line unless it is a refusal; a
+choice's meaning is its `title`, and a level that widens the agent the most
+is marked with a chip, not a sentence. A row greyed only while another of
+its menu's actions runs is `busy`, never a refusal.
+
+## A refusal every row of a group shares is the group's — 2026-12-20
+
+The Permissions pass found no other menu with lines in its resting state, but
+found menus that grew one line per row once refused, all for the same reason:
+a wrapped Team's row and place menu (Rename, Run again…, Stop run…), every
+action on a wrapped Team's board card, six of a stopped Seat's seven actions,
+and a composer option the agent will not change right now, which said why in a
+note and again under each of its choices. Rule 9 already said a sentence
+identical on every row belongs to the group as one `MenuNote`; what was missing
+was a way to say "these rows are refused for the reason the group states"
+without losing the reason for anyone who does not see the note.
+
+So the design system has `MenuGroup` with a `refusal`. It draws that reason as
+one note above its rows and turns its `MenuItem`, `MenuToggle` and `Submenu`
+rows off with no line; each row keeps the reason as its hover, and names the
+note as its accessible description, so a keyboard user still lands on the dim
+row and hears why. Without a refusal the group draws nothing, so a screen wraps
+the rows a state can refuse and leaves them wrapped. A row's own reason waits
+while the group refuses, and a nested group adds nothing, so the outer reason
+is the one said. The top bar's More, whose page rows arrive as data rather
+than as children, takes the same reason as `extraMoreRefusal` (a page's
+`moreRefusal`) and draws those rows inside a `MenuGroup`, so a wrapped Team's
+Hand out and Start with a team say it once too.
+
+Rejected: a refusal on `Menu` itself. Most of these menus have a row the reason
+does not touch — a wrapped Team's pull request, a stopped Seat's conversation,
+which the note itself points to — and a flyout is a level of its own. Also
+rejected: dropping the reason and leaving only `title`, as `busy` does. A busy
+row's neighbour says what is happening; a refused group has no such row, and a
+reason that only a pointer can find is not one a person is given.
+
+Rule: rows refused for one shared reason are a `MenuGroup` with that `refusal`;
+a reason only one row has stays on that row.
+## One computer is one record on the account — 2026-12-20
+
+A desk's account record was named by its key: the record id is a hash of the
+desk's public key, and the key lives only in the sealed account file. A desk
+that lost the key behind that file (a keystore reset, a new keyring) signed in
+again with a new key and so as a new record, and the account listed the same
+computer twice under one name. A phone linked to it stayed tied to the first
+record, whose relay room no desk joins any more, and kept trying it; the desk,
+on the new record, had no link for the phone and called it not signed in. Only
+Remove on the desk and a new pairing ended it (#2743).
+
+The desk now keeps the id of its record beside the sealed file, in
+`account-<origin hash>.desk.json` (mode 0600), outside the keystore and
+outside backups, with a random secret it made for that record; the service
+keeps only the secret's hash with the record, given at sign-in or, for a
+record approved before this, by the next session of the key that holds it. A
+desk whose sealed file can no longer be opened still has both. Signing in
+again names the record (`StartDeskLinkRequest.replaces`) and shows the secret.
+A desk id travels in every pairing code, so the id alone proves nothing; the
+secret is what shows this is the same computer. When the account that approves
+the sign-in is the one that owns that record, the record is still on the
+account, and the secret matches, the approval reuses it: the record takes the new key and the desk's name, the
+service ends whatever the old key still had open (desk and phone sockets, as a
+revocation does), and the record's phone links stay. The desk follows: the
+approved id may be its key's own or the one it named, nothing else, and a
+session for a reused record names it (`DeskSessionRequest.deskId`), signed with
+the key the record now holds. A phone that linked to the record keeps working:
+its next connection is to the same room, where the desk now is. The sealed
+file keeps the reused id, and the plain file is rewritten from every account
+read, kept across sign-out (an offline sign-out leaves the record on the
+account) and removed with the account.
+
+The service decides, and only for its own: `replaces` is ignored when the
+record belongs to another account, was removed, does not exist, or has no
+matching secret, and the sign-in adds a record as before. One account's sign-in never changes another
+account's record. A record removed from the account (a sign-out that reached
+the service, or Remove elsewhere) is not reused either; its links were revoked
+then, and they stay revoked, as the 2026-10-25 entry says of signing back in.
+
+A desk that lost the id as well, which is every desk that lost its key before
+this, cannot prove which record it was. For that, the approval page lists the
+account's other computers with the same name, each with the day it was added,
+and approving may remove the ones ticked in the same step
+(`ApproveDeskLinkRequest.remove`): the person, who knows the old copy, decides
+in the place they are already deciding. A phone linked only to a removed copy
+is told to pair again, on both sides. The desk lists a phone it holds that the
+account does not link to it as one to pair again (`signed-in-not-linked`), and
+says so whether or not the phone has said it is signed in, since a phone that
+cannot reach the desk reports nothing; only a phone that said it is signed out
+is called not signed in.
+
+Rejected: keying the record on a stable machine id. Every platform offers
+one, none is the same across a reinstall or a cloned disk, and the account
+would then trust a value any program on the computer can read and claim.
+Rejected: keeping the old key outside the keystore so it survives. The key is
+what makes the desk the desk; it belongs where the operating system guards it.
+The record secret outside it is worth far less: it only lets a sign-in that
+the account's owner approves take the record's place.
+Rejected: reusing a same-name record without the person's say. A name is not
+proof, and two computers may share one.
+
+Rule: a desk record is reused only on the proof of the computer that holds its
+secret and the approval of the account that owns it; anything else adds a record, and
+a stale copy is removed by the person, not inferred.
+## A refusal's reason goes next, and a phone can see and release held replies — 2026-12-20
+
+A Stop holds the queue, and that stays. It is the case the queue was designed
+around (`docs/message-queue.md`, "Delivery only on a clean finish"): a stop may
+mean "stop everything", and the cost of guessing wrong is a turn nobody wanted.
+
+Deny with a reason was caught by that rule by accident (#2746). Some agents
+take a refused command as the end of their turn, which the host records as
+interrupted, so the queue held, with the reason the person had just typed
+sitting inside it behind the replies they wrote earlier. The reason is the
+answer to the agent's own request: it belongs to the turn that asked, and it
+was never a message the person might want to take back. So `turn/queue` takes
+`afterDeny`, and a message queued with it goes next: to the head of the
+queue, past any hold. On an idle conversation it goes at once and the queue
+resumes behind it. Mid-turn it is marked the way **Send now** marks its message
+on a runtime that cannot steer, so the turn's end sends it even when that end
+is interrupted, and the drain carries on. This is the same path Send now
+already takes, with no runtime named and no capability needed, because every
+runtime ends a turn. A Stop the person presses after the reason was queued
+clears the mark, so a person's Stop still always holds. The desk's card and
+the phone's deny both use it; `afterDeny` with a send time is refused.
+
+The phone could not see any of this. It showed a held queue as a note telling
+the person to go to the desk, and a reply from the phone into a held queue was
+refused. Both are wrong for a person who is away from the desk, which is the
+phone's whole reason to exist. A thread now carries the queue (`queue`: each
+waiting reply's words, scrubbed like the transcript and cut to 600
+characters, and the hold's reason), `workspace/session/queue` continues or
+discards it at the Run tier, and the conversation's `session/queue` event
+pokes the phone's feed, so the phone's view follows the desk's strip rather
+than a stale snapshot. A desk with all of that says `capabilities.queue`.
+
+A reply the person sends from the phone into a held queue releases it and
+waits its turn behind the replies already there, in the order typed. That is
+the desk's own answer: **Send now** on a held queue sends the head and resumes.
+A phone has no strip to choose a row from, so the reply goes last, and the
+person who typed it has said, by typing it, that the agent should carry on.
+This is also what an older phone gets from a newer desk: its reply is no
+longer refused, it releases the queue. A message the Lead sends into a held
+queue is still refused; releasing replies the person held is the person's
+choice, not the Lead's.
+
+A held queue is no longer a reason a deny's reason goes unsent, as the
+2026-12-19 entry had it. `unsentReason` stays for a full queue and for a
+request that left before the answer.
+
+- **Rejected:** not holding on an interrupted turn whose last event was a
+  refused approval. The host would have to guess which ends were caused by the
+  refusal, per runtime, and a person's Stop pressed in the same moment would
+  look the same. Marking the message the person typed is exact.
+- **Rejected:** sending a phone reply into a held queue first, ahead of the
+  held ones. The desk never reorders what is waiting without the person moving
+  a row, and a phone that wants that can discard the waiting replies first.
+
+Rule: a refusal's reason is part of the answer and never waits behind a hold;
+a held queue is visible and releasable from every surface the person uses.
+## A phone waits on the relay for its desk — 2026-12-20
+
+A phone that came through the account relay while its desk was not connected was
+closed at once (`DESK_OFFLINE`), so a phone with its app open dialled again, and
+each dial asked the account service for a ticket, which is a read of its
+database. The phone's back-off bounded those reads, at the
+cost of a desk that came back waiting up to five minutes for an open phone. Now
+the relay holds the phone's socket and hands it to the desk the moment the desk
+connects: no wait, and no ticket while the desk is away.
+
+It is opt-in, so every phone already installed keeps working. A phone that can
+wait sends `x-hd-wait: 1` on the upgrade (`RelayHeaders.wait`); one that does not
+is closed at once as before. The relay says one of two words to a phone that
+waits, as JSON text beside the desk's binary frames (`RelayToPhone`): `away`,
+no desk is connected, and `here`, a desk is connected and has been told the phone
+is there (`open`). The first message on such a socket is always one of them. When
+the desk leaves, a phone that waits is told `away` and kept rather than closed;
+its session with that desk is over, and it starts a new handshake on the same
+socket at the next `here`. A desk that replaces another is the old one leaving and
+the new one arriving.
+
+A phone may have frames of its old session in flight when it is told `away`, and
+the relay cannot tell them from a new handshake. So each `here` carries a number,
+and the relay drops the phone's binary frames until the phone answers with `go`
+and that number (`PhoneToRelay`); the phone sends `go`, then its handshake. A frame
+sent before the phone read `away` arrives before that `go` and is dropped, and a
+`go` for an older `here` opens nothing. Rejected: holding the first frame until
+a desk arrives (the relay keeps no buffer, and that rule is what lets it hold a
+socket for nothing), and timing the phone's hello against a guess of when a word
+would have come.
+
+A phone tells a relay that holds from one that predates it without a timer: it
+says `ping` as it opens. A relay that holds has said its word before the phone
+can ask anything, so `pong` before any word means a relay that does not, and the
+phone starts its handshake as it always did. An old relay with no desk closes the
+phone with `DESK_OFFLINE`, and the phone's back-off applies as before. A query
+parameter or a claim in the ticket was rejected for the opt-in: the ticket is the
+account service's, and a header needs no change there; a WebSocket subprotocol
+names what the frames are, and the frames do not change.
+
+The hold is bounded. Held phones count against the same eight a room takes. A
+hold lasts at most six hours (`maxHoldSeconds`); the relay then closes the phone
+with `DESK_OFFLINE`, what it would have said at once, and the phone's own wait
+decides when to ask for a ticket again, so a computer away for a day costs a
+phone about four tickets. A held phone says `ping` every 25 seconds; one silent
+for 90 seconds is taken for gone when the room next looks (another phone, the
+desk, a hold ending) and is closed rather than handed to a desk. A held socket
+passed the same ticket and revocation checks as a connected one, and a
+revocation closes it the same way.
+
+Holding costs nothing while nothing happens. The room keeps no state of its own
+for a hold beyond the socket's attachment, so it hibernates; the relay answers
+`ping` itself without waking it, and Cloudflare bills neither a hibernated object's
+time nor those answers. The only wake a hold adds is one alarm when the earliest
+hold runs out. The relay has no database, and nothing it does while holding
+reaches the account service.
+
+## Only a run that lasted clears a plugin's restart ladder — 2026-12-20
+
+An installed plugin's process is restarted after 250 ms, 1 s and 4 s, and a
+fourth crash with no healthy run in between stops it until the person starts
+it again. A healthy run was 30 s up, or any event from the plugin. Loading a
+plugin produces events, so every restart counted as healthy as soon as the
+plugin loaded, and a plugin that crashed a few seconds after it loaded was
+restarted every 250 ms without end, its page never saying why.
+
+**Decided:** a healthy run is 30 s up, measured for a silent process to its
+last answer. A plugin's events no longer clear the ladder. A plugin with a
+screen keeps its counted window, which clears only with time. Limit stops
+(memory, silence) no longer need a count of their own: they are steps on the
+same ladder.
+
+**Rejected:** clearing the ladder on events after the first few seconds of a
+run. Any such mark is a second, shorter healthy run, and a plugin that crashes
+just after it would restart without end again.
+
+**The rule:** the restart ladder clears only with time — a run that lasted,
+or a screen's window — never on anything the plugin itself sends.
+## A desk run from source keeps the service it is signed in to — 2026-12-20
+
+A desktop or host run from a checkout signs in to the staging account service,
+so development and test desks never create production accounts or wake
+production's database. A desk that was already signed in to production before
+that default arrived would otherwise have lost its sign-in and every phone it
+had linked, and been asked to set `HARNESSDESK_CLOUD_URL` to get them back.
+
+So a launcher running from source names production as the service the desk
+may stay on (`accountStayCloudUrl`), and the account decides when it loads.
+It can open both sealed files, so it asks of each whether a sign-in there
+finished: a file holding a desk session. A sealed key is not enough. The
+account saves its key before the first request of a sign-in, and a sign-in
+that was cancelled, declined or expired leaves that key behind. The desk stays
+on production while production holds a finished sign-in and staging does not.
+A desk that finished on both goes to staging, the default. Being signed out of
+production, from the desk or from anywhere else, returns it to staging at once,
+so the next sign-in is a staging one. The record file a desk keeps for each
+service goes with the sealed one: on production it keeps production's record,
+and back on staging it reads staging's.
+`HARNESSDESK_CLOUD_URL` still wins, and a released build is never asked.
+
+Rule: a desk keeps its account and phone links across a change of default
+service; the default applies to the next sign-in, not to one already made.
+
+## Sign in always offers its link — 2026-12-20
+
+Signing a desk in opens the account's link page in the system browser and
+shows a short code to match. On a Linux desktop with no browser installed,
+nothing opened, and the card still said **Finish in your browser** with only
+the host, no way to copy the page's address, and **Open the page again**,
+which asked the same missing browser. The code expired unused.
+
+Two things were wrong, and both are fixed. The card did not know, because on
+Linux Electron starts `xdg-open` and reports success whether or not a browser
+opened. The desktop now runs `xdg-open` itself for sign-in and decides by its
+exit: a non-zero exit, a signal or no `xdg-open` at all is a page that did not
+open. No timer guesses sooner, because an opener can stay running while the
+desktop's own error dialog is up and only fail once it is closed. So the host
+never waits on the open: Cancel and the poll go on, a new attempt clears the
+mark while it runs, and only the latest attempt's answer counts. A failure
+marks the pending sign-in (`openFailed`), and the card says
+**Couldn’t open a browser** and leads with **Copy link**. And the card offered no other way to the page, so it now
+always names the page, host and path, and always offers **Copy link**. The
+desk cannot tell whether a page that opened is in front of anyone: a desk
+reached through a remote session may open it on a screen nobody is looking at.
+
+The card names the page as a person would type it on another device, not the
+whole link. The link's fragment is only the code, which the card already shows,
+and the page asks for the code when it is opened without one. **Copy link**
+copies the whole link, so pasting it fills the code in.
+
+- **Rejected:** showing the link only after a failure, which leaves the
+  remote case, where the desk cannot know, with no way to the page. Also
+  rejected: a QR code of the link. It needs a camera on the other device, and
+  the page is one a person can type in a few seconds.
+
+Rule: a sign-in that needs another device's browser always offers the way to
+reach the page from that device.
+## A phone card is data the desk builds again, and its buttons are names — 2026-12-20
+
+A plugin can show a panel on the phone, so the question was what the phone
+gets: the plugin's panel as it arrived, or something the desk makes from it.
+The desk makes it. On every read it takes the plugin's panel, checks it again
+against the blocks the phone knows, and writes a card from those fields alone,
+with its words scrubbed as the phone's other text is. A plugin that sends an
+extra field, an odd value or a card too large for a phone loses the card, not
+the phone; the plugin was told why when it showed the panel.
+
+A button reaches the phone as its label and a short name derived from its
+command and argument, never as the command. A press names the button, and the
+desk looks for it on the card as it is at that moment and runs the command it
+finds there, for that plugin only. A card that changed under the person's thumb
+answers that the button is gone rather than running what used to be there, and
+the phone cannot name a command the card does not show.
+
+Reading a card and pressing a button are different tiers, so a phone can be
+allowed to look without being allowed to act. A button whose command performs
+one of the plugin's declared steps asks first, on the phone that pressed it,
+and the answer needs the Answer tier, as every answer from a phone does. The
+desk has no question to show without a conversation, and mirroring the phone's
+question onto the desk would leave two places to say yes to one press. The
+answer is written to the consent record with the desk's own answers, a yes
+that cannot be written runs nothing, a question waits five minutes and is
+then a no, and no card offers a lasting yes. A yes is to the step the question
+showed: a plugin that changes what the button performs while the question
+waits withdraws it, and the next press asks about the step as it is.
+
+The phone says which block set it draws, and the desk never sends a block
+from a newer one; it counts what it left out, so an older phone can say that
+part of the card needs a newer app instead of guessing. Media comes from the
+plugin's own kept artifacts, in pieces small enough for one frame, and only
+while the card shows them.
+
+## A plugin's note is the desk's to send, and an ask is never a note — 2026-12-20
+
+A plugin that can show cards on the phone can also ask the desk to tell the
+person something there. The plugin never reaches the phone: the desk sends the
+note under the plugin's name, through the same sealed push as the desk's own,
+and a phone that has the app open hears only that its notes changed and reads
+its own. That keeps one place that decides what leaves the desk, and lets a
+phone that muted a plugin read nothing of it without the desk sending a
+different topic to each phone.
+
+A busy plugin should not be able to train the person to ignore the phone, so
+three of a plugin's notes reach it in an hour and the rest wait for one
+summary when the hour is up. The summary is the desk's and does not count
+against the next hour, so a plugin that keeps sending gets three notes and one
+summary an hour, never more. Notes are pushed on a budget of their own, so
+however many plugins send, an ask is never held back behind them.
+
+Muting is per plugin and per phone, and it touches notes only. Asks are the
+desk's: a session's request, a Lead's question and the question a card's
+button brings all still arrive from a muted plugin, because silencing them
+would leave work waiting where the person cannot see it.
+
+A plugin's running jobs are rows in the desk's one Live Activity rather than
+activities of their own: the lock screen keeps the desk's count first and
+shows two jobs beneath it, with the rest counted, so a plugin that starts many
+jobs cannot push the desk off the lock screen. Notes, rows and summaries all
+leave with a plugin that stops or is removed, as its cards do; notes are kept
+in memory, so a restart of the desk forgets them as well.

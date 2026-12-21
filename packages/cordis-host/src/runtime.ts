@@ -140,7 +140,7 @@ export const ALL_PERMISSIONS: PluginPermissions = {
   shell: true,
   network: { hosts: ['*'] },
   agents: { invoke: true },
-  ui: { contribute: true },
+  ui: { contribute: true, phone: true },
   browser: true,
   computer: true,
   ios: true,

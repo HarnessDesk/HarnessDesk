@@ -45,3 +45,19 @@ it('keeps the current account visible on its submenu trigger', () => {
   expect(trigger.getAttribute('aria-expanded')).toBe('false')
   expect(document.querySelector('[data-slot="dropdown-menu-sub-content"]')).toBeNull()
 })
+it('a busy row is out of reach without showing its title as a reason, as a refused row does', () => {
+  act(() => root.render(<Menu close={() => {}}>
+    <MenuItem label="Fetch" title="Fetch every remote" busy onSelect={() => {}} />
+    <MenuItem label="Merge" title="Merge into the current branch…" disabled onSelect={() => {}} />
+    <MenuItem label="Commit" title="Commit the working tree…" disabled="The working tree is clean." busy onSelect={() => {}} />
+  </Menu>))
+  const row = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find(one => one.querySelector('[data-menu-label]')?.textContent === label)!
+  expect(row('Merge').hasAttribute('data-disabled')).toBe(true)
+  expect(row('Fetch').hasAttribute('data-disabled')).toBe(true)
+  expect(row('Fetch').querySelector('[data-menu-hint]')).toBeNull()
+  expect(row('Fetch').title).toBe('Fetch every remote')
+  expect(row('Merge').querySelector('[data-menu-hint]')?.textContent).toBe('Merge into the current branch…')
+  // A refusal still says why while the menu is busy.
+  expect(row('Commit').querySelector('[data-menu-hint]')?.textContent).toBe('The working tree is clean.')
+})

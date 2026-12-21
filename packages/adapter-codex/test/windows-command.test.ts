@@ -125,3 +125,19 @@ test('Workspace write says it asks before each edit where the Windows sandbox is
   assert.match(unset.description ?? '', /^Asks before each edit on this computer: .*not set up\.$/)
   assert.match(workspaceChoice({ ...base, windowsSandbox: 'updateRequired' }).description ?? '', /needs an update\.$/)
 })
+
+test('the Permissions list says once, in view, that Workspace write asks on this computer', () => {
+  const base: Catalog = {
+    models: [], modes: [],
+    profiles: [{ id: ':read-only', description: null, allowed: true }, { id: ':workspace', description: null, allowed: true }],
+  }
+  const notes = (catalog: Catalog) => sessionOptions(state, catalog).find((one) => one.id === 'permissions')?.notes
+  assert.equal(notes(base), undefined)
+  assert.equal(notes({ ...base, windowsSandbox: 'ready' }), undefined)
+  assert.deepEqual(notes({ ...base, windowsSandbox: 'notConfigured' }),
+    ['Workspace write asks before each edit on this computer: the agent\'s Windows sandbox is not set up.'])
+  assert.deepEqual(notes({ ...base, windowsSandbox: 'updateRequired' }),
+    ['Workspace write asks before each edit on this computer: the agent\'s Windows sandbox needs an update.'])
+  // A desk that does not offer Workspace write has nothing to say about it.
+  assert.equal(notes({ ...base, profiles: [base.profiles[0]!], windowsSandbox: 'notConfigured' }), undefined)
+})

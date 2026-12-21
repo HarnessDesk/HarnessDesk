@@ -94,6 +94,16 @@ const LAST_OUTCOME = `CASE WHEN json_valid(t.payload) THEN CASE
      WHERE i.runtime=t.runtime AND i.id=t.id AND i.turn_id=t.turn_id)=0 THEN 'no-reply'
   ELSE json_extract(t.payload,'$.turn.status') END END`
 
+/**
+ * A conversation's last activity as the phone lists it: the runtime's own time, or the end of the last turn this desk
+ * saw finish, whichever is later. A runtime can keep the time a conversation was opened, or a stored time older than
+ * its latest turns (#2747); the turn's end is the desk's own record, kept with the row, so it outlasts a restart.
+ * `updated_at` itself stays the runtime's: a kept transcript's base is checked against it.
+ */
+const ACTIVITY = 'MAX(s.updated_at, COALESCE(s.last_completed_at, 0))'
+export const lastActivity = (summary: Pick<SessionSummary, 'updatedAt' | 'lastCompletedAt'>): number =>
+  Math.max(summary.updatedAt, summary.lastCompletedAt ?? 0)
+
 const SELECT = `SELECT s.*,
   (SELECT json_object('udid',c.udid,'name',c.name,'managed',json(CASE WHEN m.udid IS NULL THEN 'false' ELSE 'true' END),
       'count',(SELECT count(*) FROM simulator_claims n WHERE n.runtime=s.runtime AND n.id=s.id))
@@ -144,6 +154,11 @@ const summaryOf = (row: Row): SessionSummary => ({
   ...(row.available_project_folder ? { availableProjectFolder: row.available_project_folder } : {}),
 })
 
+const summaryWithCost = (row: Row): { summary: SessionSummary; cost: number | null } => ({ summary: summaryOf(row), cost: storedDollars(row.usage) })
+/** Where the phone's next page starts: after this row, by last activity. */
+export const phoneCursorOf = (summary: Pick<SessionSummary, 'runtime' | 'id' | 'updatedAt' | 'lastCompletedAt'>, archived: boolean): string =>
+  sessionIndexCursorOf({ updatedAt: lastActivity(summary), runtime: summary.runtime, id: summary.id }, archived ? 'only' : 'exclude')
+
 /** A list-only local index. Queries never read a transcript or ask an agent or Git. */
 export class SessionIndex {
   readonly conversations: ConversationSegments
@@ -152,7 +167,6 @@ export class SessionIndex {
   readonly #get: StatementSync
   readonly #write: StatementSync
   readonly #onChange: ((change: SessionIndexChange) => void) | undefined
-  readonly #ranUntil = new Map<string, number>()
   readonly #pending = new Map<string, { runtime: RuntimeId; id: SessionId; summary: SessionSummary | null; resolveRepos: boolean }>()
   #scheduled = false
   #closed = false
@@ -454,24 +468,6 @@ export class SessionIndex {
   }
 
   /**
-   * A turn this host watched run ended at `at`. The conversation's own record keeps the time it was opened (`updatedAt`
-   * on the session a runtime hands back), so without this a conversation that has just worked reads as started and
-   * finished in the same instant: a phone's Dashboard drew no agent time for it. Only a turn seen running here counts;
-   * a replayed completion is history. Kept beside the row, never in `updated_at`: that column is the runtime's own
-   * time, and a kept transcript's base is checked against it. Never moves back; lasts as long as this host.
-   */
-  ranUntil(runtime: RuntimeId, id: SessionId, at: number): void {
-    if (!this.#db.prepare('SELECT 1 FROM sessions WHERE runtime=? AND id=? AND removed_at IS NULL').get(runtime, id)) return
-    const key = `${runtime}\0${id}`
-    this.#ranUntil.set(key, Math.max(this.#ranUntil.get(key) ?? 0, at))
-  }
-
-  /** When a turn last ended on this desk for a conversation, if one has since this host started. */
-  lastRanAt(runtime: RuntimeId, id: SessionId): number | undefined {
-    return this.#ranUntil.get(`${runtime}\0${id}`)
-  }
-
-  /**
    * Whether any of the person's own conversations has finished a turn: the rows `list` would show, unarchived and
    * archived, but with no runtime filter, so a runtime since unregistered still counts (#2553).
    */
@@ -508,8 +504,9 @@ export class SessionIndex {
   }
 
   /**
-   * The phone's list: the person's own conversations (never a Team's seats), newest first, each with the dollars the
-   * desk stored for it. Same cursor as `list`; the archived flag is part of it so a cursor never crosses lists.
+   * The phone's list: the person's own conversations (never a Team's seats), by last activity, newest first, each with
+   * the dollars the desk stored for it. Same cursor shape as `list`, with the last activity in place of `updated_at`;
+   * the archived flag is part of it so a cursor never crosses lists.
    */
   phoneList(options: { archived: boolean; cursor?: string; pageSize: number }): { rows: { summary: SessionSummary; cost: number | null }[]; nextCursor: string | null } {
     const flag = options.archived ? 1 : 0
@@ -521,17 +518,21 @@ export class SessionIndex {
       catch { throw new Error('Invalid session index cursor') }
       if (!Array.isArray(cursor) || cursor.length !== 4 || !Number.isFinite(cursor[0]) || typeof cursor[1] !== 'string' ||
         typeof cursor[2] !== 'string' || cursor[3] !== flag) throw new Error('Invalid session index cursor')
-      after = ' AND (s.updated_at < ? OR (s.updated_at = ? AND (s.runtime > ? OR (s.runtime = ? AND s.id > ?))))'
+      after = ` AND (${ACTIVITY} < ? OR (${ACTIVITY} = ? AND (s.runtime > ? OR (s.runtime = ? AND s.id > ?))))`
       params.push(cursor[0] as number, cursor[0] as number, cursor[1], cursor[1], cursor[2])
     }
     const pageSize = Math.min(200, Math.max(1, Math.floor(options.pageSize)))
-    const rows = this.#db.prepare(`${SELECT} WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL
-      AND s.archived = ?${after} ORDER BY s.updated_at DESC,s.runtime,s.id LIMIT ?`).all(...params, pageSize + 1) as unknown as Row[]
-    const data = rows.slice(0, pageSize)
-    const last = data.at(-1)
+    // The page is chosen on the bare rows, then joined to what a row shows, so the folder and repository joins run for
+    // one page rather than for every conversation the order has to sort.
+    const rows = this.#db.prepare(`WITH page AS (SELECT s.runtime, s.id, ${ACTIVITY} AS activity FROM sessions s
+      WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.archived = ?${after}
+      ORDER BY activity DESC, s.runtime, s.id LIMIT ?)
+      ${SELECT} JOIN page ON page.runtime=s.runtime AND page.id=s.id ORDER BY page.activity DESC, s.runtime, s.id`).all(...params, pageSize + 1) as unknown as Row[]
+    const data = rows.slice(0, pageSize).map(summaryWithCost)
+    const last = data.at(-1)?.summary
     return {
-      rows: data.map(row => ({ summary: summaryOf(row), cost: storedDollars(row.usage) })),
-      nextCursor: rows.length > pageSize && last ? sessionIndexCursorOf({ updatedAt: last.updated_at, runtime: last.runtime, id: last.id }, options.archived ? 'only' : 'exclude') : null,
+      rows: data,
+      nextCursor: rows.length > pageSize && last ? phoneCursorOf(last, options.archived) : null,
     }
   }
 
@@ -551,8 +552,8 @@ export class SessionIndex {
 
   /** How many of the person's own open conversations were touched since a time. */
   touchedSince(since: number): number {
-    return (this.#db.prepare(`SELECT COUNT(*) AS n FROM sessions WHERE origin='desk' AND removed_at IS NULL AND team_id IS NULL AND archived=0
-      AND updated_at >= ?`).get(since) as unknown as { n: number }).n
+    return (this.#db.prepare(`SELECT COUNT(*) AS n FROM sessions s WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.archived=0
+      AND ${ACTIVITY} >= ?`).get(since) as unknown as { n: number }).n
   }
 
   /** Read only the terminal state for a cold conversation, without loading its transcript. */
@@ -566,7 +567,7 @@ export class SessionIndex {
   coldStoppedSince(since: number, live: readonly { readonly runtime: RuntimeId; readonly id: SessionId }[]): number {
     const excluded = JSON.stringify(live.map(one => [one.runtime, one.id]))
     const row = this.#db.prepare(`SELECT COUNT(*) AS n FROM sessions s
-      WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.archived=0 AND s.updated_at >= ?
+      WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.archived=0 AND ${ACTIVITY} >= ?
       AND NOT EXISTS (SELECT 1 FROM json_each(?) x WHERE json_extract(x.value,'$[0]')=s.runtime AND json_extract(x.value,'$[1]')=s.id)
       AND (SELECT ${LAST_OUTCOME} FROM turns t WHERE t.runtime=s.runtime AND t.id=s.id ORDER BY t.seq DESC LIMIT 1) IN ('interrupted','failed','no-reply')`).get(since, excluded) as unknown as { n: number }
     return row.n
@@ -599,7 +600,7 @@ export class SessionIndex {
 
   /** The costliest of the person's own conversations touched since a time, by the lifetime dollars stored for them. */
   costliestSince(since: number, limit: number): { summary: SessionSummary; cost: number }[] {
-    const rows = this.#db.prepare(`${SELECT} WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.updated_at >= ?
+    const rows = this.#db.prepare(`${SELECT} WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND ${ACTIVITY} >= ?
       AND json_extract(s.usage,'$.cost.currency') = 'USD' AND json_extract(s.usage,'$.cost.amount') > 0
       ORDER BY json_extract(s.usage,'$.cost.amount') DESC LIMIT ?`).all(since, Math.max(1, Math.floor(limit))) as unknown as Row[]
     return rows.flatMap(row => { const cost = storedDollars(row.usage); return cost === null ? [] : [{ summary: summaryOf(row), cost }] })
