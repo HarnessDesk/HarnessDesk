@@ -945,6 +945,7 @@ readonly HarnessContext.app: AppApi
 readonly HarnessContext.artifacts: ArtifactsApi
 readonly HarnessContext.consent: ConsentApi
 readonly HarnessContext.jobs: JobsApi
+readonly HarnessContext.notify: NotifyApi
 readonly HarnessContext.secrets: SecretsApi
 JobHandle: interface
 readonly JobHandle.artifacts: {…}
@@ -967,6 +968,7 @@ JobsApi.list: () => Promise<readonly PluginJob[]>
 JobsApi.start: (kind: string, input?: Record<string, unknown>) => Promise<PluginJob>
 JobsApi.status: (jobId: string) => Promise<PluginJobStatus>
 JobsApi.stop: (jobId: string) => Promise<boolean>
+NotifyApi: type = (note: PluginNote) => Promise<PluginNoteResult>
 PluginJob: interface
 readonly PluginJob.artifacts: readonly string[]
 readonly PluginJob.conversation?: {…}
@@ -995,6 +997,11 @@ readonly PluginJobStatus.artifacts: readonly ArtifactFacts[]
 readonly PluginJobStatus.job: PluginJob
 readonly PluginJobStatus.log: string
 readonly PluginJobStatus.logTruncated: boolean
+PluginNote: interface
+readonly PluginNote.card?: string
+readonly PluginNote.title: string
+PluginNoteResult: interface
+readonly PluginNoteResult.status: "folded" | "sent"
 PluginSecretDescription: interface
 readonly PluginSecretDescription.owner?: PluginSecretOwner
 readonly PluginSecretDescription.ownerName?: string

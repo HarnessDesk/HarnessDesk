@@ -75,6 +75,8 @@ export interface PhoneWorkPorts {
   readonly leadAutonomy?: () => Promise<LeadAutonomyView | null>
   /** The Lead's memory as the thread needs it: the proposals waiting and how much is kept; null while no Lead runs. */
   readonly leadMemory?: () => Promise<PhoneLeadMemory | null>
+  /** Plugin jobs as the Live Activity's rows (`PhoneCards.jobRows`); null when none runs or waits. */
+  readonly pluginJobs?: () => import('@harnessdesk/protocol').PhoneJobRows | null
   /** What the desk is called to the phone that paired with it. */
   readonly deskName: () => string
   readonly home: string | null
@@ -650,6 +652,8 @@ export class PhoneWork {
       return { id: String(id), name: scrub(this.#ports.seatName(id) ?? '', 60) || 'Agent', ...brandKeyField(this.#ports.seatBrand?.(id)),
         models, ...(unavailable ? { unavailable } : {}), ...(loading ? { loading } : {}), ...(id === runtime ? { default: true as const } : {}) }
     })
+    let pluginJobs: import('@harnessdesk/protocol').PhoneJobRows | null = null
+    try { pluginJobs = this.#ports.pluginJobs?.() ?? null } catch { /* A jobs list that cannot be read shows no rows. */ }
     let projects: string[] = []
     try { projects = [...this.#projectNames()].filter(([, roots]) => roots.length === 1).map(([name]) => name).sort().slice(0, 50) } catch { /* Unreadable admission metadata is not a project choice. */ }
     return {
@@ -661,6 +665,7 @@ export class PhoneWork {
       ...(autonomy ? { autonomy: phoneAutonomy(autonomy) } : {}),
       ...(memory ? { memory: phoneMemory(memory) } : {}),
       ...(waiting.length ? { workWaiting: waiting.map(entry => ({ ...entry, title: scrub(entry.title, 120) || 'Untitled' })) } : {}),
+      ...(pluginJobs ? { pluginJobs } : {}),
       models, agents, flows: this.#ports.startTeam && projects.length > 0 ? [{ id: 'plan', name: 'Plan on desktop', seats: [] }] : [], commands: [],
       ...(startDefaults && Object.keys(startDefaults).length ? { startDefaults } : {}),
       capabilities: { ...CAPABILITIES, attach: ids.some(id => this.#ports.imageInput?.(id)), startTeam: !!this.#ports.startTeam && projects.length > 0, choosePermissions: this.#ports.setOption !== undefined && this.#ports.liveOptions !== undefined, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: agents.some(agent => agent.models.length > 0 || agent.loading) || models.length > 0, chooseAgent: agents.length > 1 },

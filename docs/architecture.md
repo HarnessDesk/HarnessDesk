@@ -1278,6 +1278,20 @@ changed is never served from a copy. `PHONE_POLICY` gives `phone/cards/list`,
 list again a second after a plugin event and names the plugins whose cards
 differ.
 
+A plugin's `ctx.notify` (the `notify` proposal, `packages/cordis-host/src/notify.ts`)
+reaches `PhoneNotes` (`packages/server/src/phone-notes.ts`): in the kernel
+through `setPluginNotes`, and from an installed plugin's process as the child
+request `notify/send`, which the supervisor answers for the process's own
+plugin after checking its proposal and `ui.phone`. `PhoneNotes` keeps the
+hour's count per plugin and the folded summary's timer, the notes in memory,
+and each phone's mutes in `phone-cards/mutes.json`; it hands a note to the
+running phone link through `PhoneLinkControl.notes`, which publishes the
+empty `notes` topic and asks `PhonePushSender.sendNote` to push it to the
+phones that have not muted the plugin. `phone/cards/notes` and
+`phone/cards/mute` are device methods: the link names the asking phone. Plugin
+jobs reach the Live Activity as `pluginJobs` on the workspace snapshot, built
+by `PhoneCards.jobRows`; the phone link rebuilds the snapshot on `jobs/changed`.
+
 The phone's `workspace/read` snapshot carries capabilities, Teams and recent
 sessions, and its usage. Every `PhoneWorkItem` carries the host's `stage` and
 `stageReason`: `you-answer`, `you-review`, `you-blocked`, `working`, `queued`

@@ -91,6 +91,7 @@ export type {
   ToolSpec,
   UiSpec,
 } from './services.js'
+export { cleanNote, type NotifyApi, type PluginNote, type PluginNoteResult, type PluginNotes } from './notify.js'
 export { PANEL_BLOCKS, type PanelBlock, type PanelBlocks, type PanelButton, type PanelChart, type PanelListItem, type PanelMedia, type PanelProgress, type PanelTable, type PanelTableColumn } from './blocks.js'
 export {
   setCapabilityBroker,

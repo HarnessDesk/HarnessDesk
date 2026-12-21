@@ -12,6 +12,7 @@ import {
   PHONE_CARD_TITLE_CHARS,
   PHONE_CARDS_PER_PLUGIN,
   PHONE_CARDS_TOPIC_MS,
+  PHONE_JOB_ROWS,
   phoneCardForSet,
   phoneCardNameOf,
   phoneCardOf,
@@ -28,11 +29,14 @@ import {
   type PhoneCardPress,
   type PhoneCardsList,
   type PhoneCardsRefusal,
+  type PhoneJobRow,
+  type PhoneJobRows,
   type PluginInstance,
+  type PluginJob,
   type UiContribution,
   scopeApplies,
 } from '@harnessdesk/protocol'
-import { scrubText } from './phone-redact.js'
+import { scrub, scrubText } from './phone-redact.js'
 
 /**
  * Phone cards, from the desk's side (`docs/phone-cards.md`).
@@ -112,6 +116,18 @@ const digest = (value: string, length = 16): string => createHash('sha256').upda
 export const phoneButtonName = (command: string, argument: string): string => digest(`${command}\u0000${argument}`)
 
 const words = (text: string): string => scrubText(text, UNLIMITED)
+
+/** A plugin the phone may show: turned on, running, and granted `ui.phone` at install. */
+const showsOnPhone = (plugin: PluginInstance): boolean =>
+  plugin.enabled && plugin.state.type === 'active' && plugin.permissions.ui.phone === true
+
+/** A plugin that may show cards and send notes now, with the names of the cards it shows. */
+export interface PhonePlugin {
+  readonly plugin: string
+  readonly name: string
+  readonly owner: string
+  readonly cards: readonly string[]
+}
 const maybe = (text: string | undefined): string | undefined => text === undefined ? undefined : words(text)
 const defined = <T extends Record<string, unknown>>(value: T): T =>
   Object.fromEntries(Object.entries(value).filter(([, one]) => one !== undefined)) as T
@@ -280,10 +296,41 @@ export class PhoneCards {
    * sent. A plugin's second panel with a card name it already used is left
    * out, and so are its phone panels past `PHONE_CARDS_PER_PLUGIN`.
    */
+  /** Every plugin the phone may show now, cards or none, in the desk's order: who may send a note, and to which card. */
+  phonePlugins(): readonly PhonePlugin[] {
+    const served = this.#served()
+    return this.#ports.plugins().filter(showsOnPhone).map(plugin => {
+      const owner = String(plugin.instanceId)
+      return { plugin: plugin.identity.id, name: plugin.identity.name, owner, cards: served.filter(one => one.owner === owner).map(one => one.card) }
+    })
+  }
+
+  /**
+   * The desk's plugin jobs as Live Activity rows: those of plugins the phone may show, running before queued, the
+   * oldest first, at most `PHONE_JOB_ROWS`, the rest counted. Null when none runs or waits.
+   */
+  jobRows(jobs: readonly PluginJob[]): PhoneJobRows | null {
+    const shown = new Map(this.#ports.plugins().filter(showsOnPhone).map(plugin => [plugin.identity.id, plugin.identity.name]))
+    const live = jobs.filter(job => (job.state === 'running' || job.state === 'queued') && shown.has(job.plugin))
+      .sort((a, b) => (a.state === b.state ? 0 : a.state === 'running' ? -1 : 1) || (a.startedAt ?? a.createdAt) - (b.startedAt ?? b.createdAt))
+    if (live.length === 0) return null
+    const rows = live.slice(0, PHONE_JOB_ROWS).map((job): PhoneJobRow => {
+      const fraction = job.progress?.fraction
+      const message = job.progress?.message
+      return defined({
+        plugin: job.plugin, name: scrub(shown.get(job.plugin)!, 60) || job.plugin, job: job.id,
+        title: scrub(job.title, 80) || 'Job', state: job.state as 'queued' | 'running',
+        fraction: typeof fraction === 'number' && Number.isFinite(fraction) ? Math.round(Math.min(1, Math.max(0, fraction)) * 100) / 100 : null,
+        value: message ? scrub(message, 40) || undefined : undefined,
+      })
+    })
+    return { rows, more: live.length - rows.length }
+  }
+
   #served(): readonly Served[] {
     const served: Served[] = []
     for (const plugin of this.#ports.plugins()) {
-      if (!plugin.enabled || plugin.state.type !== 'active' || plugin.permissions.ui.phone !== true) continue
+      if (!showsOnPhone(plugin)) continue
       const owner = String(plugin.instanceId)
       const mine = plugin.contributions.filter(one => String(one.owner) === owner)
       // The commands as a press runs them: with no conversation, and the first of each name whose scope applies, as

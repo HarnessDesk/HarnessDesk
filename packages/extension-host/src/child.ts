@@ -516,6 +516,9 @@ const remoteWork: PluginWork = {
 }
 kernel.setPluginWork(remoteWork)
 
+/** `ctx.notify` for the plugin in this process: the note crosses to the parent, which sends it under the plugin's name. */
+kernel.setPluginNotes((_owner, note) => askHost('notify/send', note))
+
 /** The jobs this process runs now, by id, so `job/cancel` reaches the right signal. */
 const runningJobs = new Map<string, AbortController>()
 

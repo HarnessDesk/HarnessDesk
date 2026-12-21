@@ -42,6 +42,7 @@ import { LeadAutonomyStore } from './lead/autonomy.js'
 import { TurnSignals } from './consent/call-signal.js'
 import { ConsentGate } from './consent/gate.js'
 import { PhoneCards } from './phone-cards.js'
+import { PhoneNotes } from './phone-notes.js'
 import { ConsentPolicy, consentProject } from './consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog } from './consent/store.js'
 import { LeadSlots } from './lead/slots.js'
@@ -441,6 +442,8 @@ export interface ExtensionHost extends CapabilityRegistry {
   setServerEngine?(engine: import('@harnessdesk/cordis-host').ServerEngine): void
   /** The desk's record of plugin jobs and artifacts, to every plugin. */
   setPluginWork?(work: import('@harnessdesk/cordis-host').PluginWork | null): void
+  /** What a plugin's `ctx.notify` becomes, to every plugin. */
+  setPluginNotes?(notes: import('@harnessdesk/cordis-host').PluginNotes | null): void
   /** Runs a job where its plugin runs. */
   runJob?(request: import('@harnessdesk/cordis-host').JobRunRequest, signal: AbortSignal): Promise<unknown>
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
@@ -1375,6 +1378,7 @@ export class Host {
   readonly #jobNotices: JobNotices
   /** Plugins' cards for a paired phone (`phone-cards.ts`). */
   readonly #phoneCards: PhoneCards
+  readonly #phoneNotes: PhoneNotes
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -3015,6 +3019,15 @@ export class Host {
       record: entry => this.#consentRecord.append(entry),
       log: (message, fields) => this.#logger.info(message, fields),
     })
+    // Plugins' notes to the phone: kept here, handed to the phone link while it runs, which tells and pushes them.
+    this.#phoneNotes = new PhoneNotes({
+      plugins: () => this.#phoneCards.phonePlugins(),
+      paired: () => this.#phoneLink?.state().devices.map(device => device.id) ?? null,
+      deliver: (note, mutedOn) => this.#phoneLink?.notes(note, mutedOn),
+      file: join(this.#state.directory, 'phone-cards', 'mutes.json'),
+      log: (message, fields) => this.#logger.info(message, fields),
+    })
+    this.#extensions?.setPluginNotes?.((owner, note) => this.#phoneNotes.send(owner, note))
     this.#extensions?.setShellWorkspaceResolver((scope) => this.#shellWorkspace(scope))
     this.#extensions?.setBrowserResolver?.((scope) => {
       if (!scope.runtime || !scope.sessionId) return undefined
@@ -4730,6 +4743,7 @@ export class Host {
     const serversGone = this.#servers.dispose()
     this.#jobNotices.dispose()
     const jobsGone = this.#jobs.dispose()
+    this.#phoneNotes.close()
     this.options.computer?.engine.dispose()
     try { this.#consultAuthority?.close() } catch { this.#consultAuthorityFailed = true }
     const featuresClosed = this.#features.close()
@@ -8123,6 +8137,7 @@ export class Host {
       phoneWorkspace: this.#phoneWorkspaceView(),
       phoneWork: this.#phoneWorkView(),
       phoneCards: this.#phoneCards,
+      phoneNotes: this.#phoneNotes,
       leadWakesRead: async () => (await this.#leadWindow()).readWakes(),
       leadChatControl: {
         reset: () => this.#resetChatControl(),
@@ -9783,6 +9798,8 @@ export class Host {
 
   #onExtensionEvent(event: ExtensionEvent): void {
     this.#push({ method: 'extension', params: { event } })
+    // A plugin that stops or goes takes its notes with it.
+    this.#phoneNotes.settle()
     // The plugin has just appeared, carrying whatever config the kernel has
     // — which after a restart is nothing. Hand it what was stored, so the
     // settings page shows the rules in force rather than an empty form
@@ -17719,6 +17736,7 @@ export class Host {
       leadWork: () => readLead(async () => this.#leadWork ? await this.#leadWork.board() : null),
       leadInbox: () => readLead(async () => this.#leadWork ? await this.#leadInboxRead() : null),
       leadTeams: async () => (await this.#goals.list()).map(view => ({ goal: view.goal.id as string, room: view.board?.id ?? null })),
+      pluginJobs: () => this.#phoneCards.jobRows(this.#jobs.list()),
       leadAutonomy: () => readLead(async () => this.#leadAutonomy ? await this.#leadAutonomy.view() : null),
       leadMemory: () => readLead(async () => {
         if (!this.#leadWork) return null

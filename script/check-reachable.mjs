@@ -122,6 +122,10 @@ const UNREACHED = {
     'likewise — a button pressed on a phone card; the window runs a panel button through command/run',
   'phone/cards/answer':
     'likewise — the person\'s answer, on the phone, to the question a phone card\'s button asks first; the window asks in its own dialog',
+  'phone/cards/notes':
+    'likewise — the native phone reads the notes plugins sent it and its own mutes; the desk has no list of notes',
+  'phone/cards/mute':
+    'likewise — a phone mutes a plugin\'s notes for itself only; the window sends no notes to mute',
   'screen/windows':
     'likewise — a paired phone with Use apps lists the desk\'s windows here (docs/phone-screen.md); the window reaches only screen/state, the switch and an id-less screen/stop',
   'screen/apps':

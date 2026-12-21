@@ -2,7 +2,9 @@
 
 A plugin can mark one of its panels for the phone. The phone app draws it as a **card**, with its own views, from data the desk sends: the card is JSON, the phone runs nothing of the plugin's, and it fetches nothing for it. A button on a card names one of the plugin's commands; pressing it asks the desk to run that command, and a command that performs a step the plugin declared as needing a person asks first.
 
-This page is the contract the phone app follows. How a plugin makes a card is in [extending.md](extending.md#on-the-phone-too). The shapes below are `packages/protocol/src/phone-cards.ts`, which the desk and the phone both build against.
+A plugin with the same grant can also ask the desk to send the person a **note**, and a job it runs is a row in the desk's one Live Activity.
+
+This page is the contract the phone app follows. How a plugin makes a card or sends a note is in [extending.md](extending.md#on-the-phone-too). The shapes below are `packages/protocol/src/phone-cards.ts`, which the desk and the phone both build against.
 
 ## Who sees a card
 
@@ -23,6 +25,8 @@ Every method goes over the phone link like the phone's other calls. A phone that
 | `phone/cards/media` | read | `{ plugin, card, artifact, offset?, length? }` | `PhoneCardMedia` |
 | `phone/cards/press` | run | `{ plugin, card, button }` | `PhoneCardPress` |
 | `phone/cards/answer` | answer | `{ ask, yes }` | `PhoneCardAnswer` |
+| `phone/cards/notes` | read | `{}` | `PhoneCardNotes` |
+| `phone/cards/mute` | read | `{ plugin, muted }` | `{ muted }` |
 
 `plugin` is the plugin's manifest id, `card` the card's name (lower-case letters, digits and hyphens, at most 48), `blockSet` the newest block set the phone draws (below).
 
@@ -116,6 +120,78 @@ When a plugin starts, stops, is removed or shows a panel anew, the desk sends th
 
 It carries no words of any card. It comes at most once a second however often the plugin updates, and not at all when the cards came out the same. A phone that hears it reads `phone/cards/list` again, and any card it shows of a named plugin.
 
+## Notes
+
+A plugin sends a note with `ctx.notify({ title, card? })`. The desk sends it under the plugin's name; the plugin never reaches a phone on its own.
+
+- Three of a plugin's notes reach the phone in any hour (`PHONE_NOTES_PER_HOUR`). The rest are counted, and when the hour that held them is up the desk sends one **summary** of them: a note whose `folded` says how many it stands for and whose `title` is the last one's. A summary is the desk's and does not count against the next hour, but a plugin gets at most one summary an hour: one that would go sooner waits until an hour after the last, still gathering what comes meanwhile.
+- A note's title is one line of at most 120 characters (`PHONE_NOTE_TITLE_CHARS`), scrubbed as card text is. `card` names one of the plugin's phone cards at the time it was sent.
+- Each phone can mute a plugin. A muted plugin's notes reach neither that phone's list nor its pushes. Muting is about notes only: an ask is the desk's (a session's request, a Lead's question, the question a card's button brings) and still arrives.
+- Notes are kept on the desk in memory, the newest 50 across all plugins (`PHONE_NOTES_KEPT`). They do not survive a restart of the desk. Mutes are kept on disk, by phone, and a phone that is removed loses them.
+
+### `phone/cards/notes`
+
+The asking phone's notes, newest first, and every plugin that may send one with whether this phone muted it. The phone link names the asking phone itself; a phone cannot read another phone's mutes.
+
+```json
+{
+  "v": 1,
+  "notes": [
+    { "id": "q3Yb0lJm2aW9lB7nWQm2Hg", "plugin": "acme-studio", "name": "Video Studio", "title": "Launch cut is ready", "card": "renders", "at": 1797004320000 },
+    { "id": "Zt1x8m0QpL4uS6yR2eV5aA", "plugin": "acme-arena", "name": "Arena", "title": "Day 3 closed up", "card": null, "at": 1797000000000, "folded": 2 }
+  ],
+  "plugins": [
+    { "plugin": "acme-arena", "name": "Arena", "muted": false, "today": 5, "folded": 2 },
+    { "plugin": "acme-studio", "name": "Video Studio", "muted": false, "today": 1, "folded": 0 },
+    { "plugin": "acme-release", "name": "Release", "muted": true, "today": 0, "folded": 0 }
+  ]
+}
+```
+
+`today` counts the notes a plugin sent since midnight on the desk, `folded` how many of them went into a summary: the phone's notification settings can show "5 today, 2 folded". A tap on a note opens its `card`, or the plugin's cards when `card` is null or the card is gone.
+
+### `phone/cards/mute`
+
+`{ "plugin": "acme-release", "muted": true }` mutes a plugin on the asking phone; `muted: false` unmutes it. The answer is the state now, `{ "muted": true }`. Muting a plugin the desk does not run is refused with `pluginGone`; unmuting always succeeds. A phone mutes at most 256 plugins.
+
+### The `notes` topic
+
+When a plugin sends a note, a note goes with its plugin, or a mute changes, the desk sends the topic `notes` (read tier) with nothing in it but `{ "v": 1 }`. A phone that hears it reads `phone/cards/notes` again. The topic is the same for every phone; what each one reads is its own.
+
+### The push
+
+A phone whose app is closed hears of a note by push, as it hears of an ask: sealed with the phone's own key, carried by the account service and the push service, neither of which can open it. The sealed body is the contract's `PushPlaintext`:
+
+```json
+{ "v": 1, "id": "q3Yb0lJm2aW9lB7nWQm2Hg", "ts": 1797004320, "kind": "message", "title": "Video Studio", "body": "Launch cut is ready", "deep": "card:acme-studio/renders" }
+```
+
+- `id` is the note's own id, so a phone that gets the push and then reads the list shows one note.
+- `title` is the plugin's name, `body` the note's title, or for a summary `"2 more notes. The last: …"`.
+- `deep` is `card:<plugin>/<card>`, or `plugin:<plugin>` for a note that names no card.
+- A push goes only to phones that can get one (the same conditions as an ask's push) and have not muted the plugin. Notes are pushed at most six a minute across the desk, counted apart from asks, so a busy plugin never holds back an ask.
+
+A phone that does not know `card:` or `plugin:` opens its home. A phone that knows them should drop a delivered notification whose plugin is no longer in `plugins` the next time it reads.
+
+## Plugin jobs in the Live Activity
+
+A plugin's job is a row in the desk's one Live Activity, never an activity of its own. The workspace snapshot (`workspace/read`, and the `workspace` topic) carries the rows as `pluginJobs`, left out when no plugin job runs or waits:
+
+```json
+"pluginJobs": {
+  "rows": [
+    { "plugin": "acme-studio", "name": "Video Studio", "job": "job_7Hc2", "title": "Launch cut", "state": "running", "fraction": 0.42 },
+    { "plugin": "acme-arena", "name": "Arena", "job": "job_9Qd1", "title": "Arena · day 3 of 5", "state": "running", "fraction": null, "value": "+4.2%" }
+  ],
+  "more": 1
+}
+```
+
+- At most two rows (`PHONE_JOB_ROWS`): running jobs before queued ones, the oldest first. `more` counts the rest.
+- `fraction` is 0 to 1 in hundredths, or null when the job has not said how far along it is. `value` is the job's own short message, at most 40 characters.
+- Only plugins allowed to show cards on the phone (`ui.phone`) have rows, and a job's row goes when it ends or its plugin stops.
+- The desk's own count stays first: the compact view keeps showing how many asks wait, and the expanded view shows the desk's count, then the rows.
+
 ## Blocks
 
 A card is a `title` and a list of blocks. Each block is one of the shapes below and nothing else: the desk builds what it sends from these fields alone, so a field a plugin adds never reaches the phone. Text is plain; the desk does not send markup other than a `markdown` block's.
@@ -157,6 +233,11 @@ On the desk, and in the plugin API, `media` is two blocks, `image` and `video`, 
 | Table columns sent | 3 |
 | A card's name | 48 characters: lower-case letters, digits, hyphens |
 | A media piece | 512 KB before base64 |
+| A note's title | 120 characters, one line |
+| Notes a plugin sends in an hour | 3, then one summary |
+| Notes the desk keeps | 50, newest first, in memory |
+| Plugins one phone mutes | 256 |
+| Plugin job rows | 2, the rest counted |
 
 The plugin hears of most of these when it shows the panel, with the reason, and the desk checks them again before it serves the card, so a phone never receives a card past them. A card whose data passes but that weighs more than 64 KB as it is sent is left off the phone and stays on the desk.
 
@@ -174,6 +255,7 @@ The phone says the newest set it draws as `blockSet` on `phone/cards/list` and `
 | `buttonGone` | The card changed and no longer has that button, or its command went. | Read the card again. |
 | `askGone` | The question expired, was answered, its card or button went, or the step the button performs changed. | Close the question; read the card again. |
 | `mediaGone` | The card no longer shows that artifact, the desk no longer keeps it, or it is not the kind its block names. | Show the block's `alt` or caption without the file. |
+| `pluginGone` | A mute named a plugin the desk does not run. | Read `phone/cards/notes` again. |
 | `tierNotGranted` | The phone may not do this (its tiers). | Say so; the person changes tiers at the desk. |
 | `badRequest` | A param is missing, malformed, or not one of the method's. | A bug in the phone app. |
 
@@ -181,7 +263,7 @@ The phone says the newest set it draws as `blockSet` on `phone/cards/list` and `
 
 **An older phone, or a block it does not know.** The phone draws every block it knows and puts one line where the others would go: *Part of this card needs a newer app*, with **Open on your desk**. It guesses nothing and fetches nothing to fill the gap. A card whose blocks are all unknown is that line and that button. `omitted` greater than 0 means the same.
 
-**The plugin stops.** The `cards` topic names it; its cards leave the phone, a read is refused with `cardGone`, and a question waiting on one of them is withdrawn. Its finished jobs stay in the desk's history.
+**The plugin stops.** The `cards` topic names it; its cards leave the phone, a read is refused with `cardGone`, and a question waiting on one of them is withdrawn. Its notes leave the list (the `notes` topic says so), a summary still waiting is not sent, a note it was sending as it stopped is refused, and its job rows leave the Live Activity at once (the `workspace` topic says so without waiting for a job to move). Its finished jobs stay in the desk's history.
 
 **A card is taken away while its question waits.** The question goes with its own card: it is withdrawn when the card or its button leaves, though the plugin goes on showing other cards, and a card that comes back does not bring the old question with it. The answer is refused with `askGone`.
 
@@ -191,8 +273,12 @@ The phone says the newest set it draws as `blockSet` on `phone/cards/list` and `
 
 **Mobile is turned off at the desk.** Phones disconnect and keep their pairing. Cards come back when it is on again.
 
+**A plugin that sends many notes.** Three reach the phone in the hour and the rest wait for one summary. Muting it on the phone stops its notes there; its asks still come.
+
+**A muted plugin's card.** Muting touches notes only: the plugin's cards and job rows stay.
+
 **A card that changes quickly.** The desk says so at most once a second; a phone reads the card when it hears, and the newest content is always the one it reads.
 
 ## What leaves the desk
 
-A card's words are scrubbed as the phone's other text is: a path on the desk, an address and a key-shaped string are replaced. A button reaches the phone as its label and a name for pressing it, never as the command or the argument behind it. `docs/data-boundaries.md` lists what a paired phone receives.
+A card's words are scrubbed as the phone's other text is: a path on the desk, an address and a key-shaped string are replaced. A button reaches the phone as its label and a name for pressing it, never as the command or the argument behind it. A note's push carries the plugin's name and the note's scrubbed title, sealed; the services that carry it read neither. `docs/data-boundaries.md` lists what a paired phone receives.

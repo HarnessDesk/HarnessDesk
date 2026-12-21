@@ -396,5 +396,74 @@ export const PHONE_CARD_BUTTON = /^[0-9a-f]{16}$/
  * and no longer has that button, so the phone reads it again. `askGone`: the
  * question expired, was answered, or its card or button went. `mediaGone`: the
  * card no longer shows that artifact, or the desk no longer keeps it.
+ * `pluginGone`: a mute named a plugin the desk no longer runs.
  */
-export type PhoneCardsRefusal = 'cardGone' | 'buttonGone' | 'askGone' | 'mediaGone'
+export type PhoneCardsRefusal = 'cardGone' | 'buttonGone' | 'askGone' | 'mediaGone' | 'pluginGone'
+
+// ------------------------------------------------------------ notes and job rows
+
+/** Notes from one plugin that reach a phone in an hour; the rest are folded into one summary when the hour is up. */
+export const PHONE_NOTES_PER_HOUR = 3
+/** A note's title, one line. */
+export const PHONE_NOTE_TITLE_CHARS = 120
+/** Notes the desk keeps for phones to read, newest first, across every plugin, in memory only. */
+export const PHONE_NOTES_KEPT = 50
+/** Plugins a phone may mute. */
+export const PHONE_NOTE_MUTES = 256
+/** Plugin jobs a phone's Live Activity shows as rows; the rest are counted. */
+export const PHONE_JOB_ROWS = 2
+
+/**
+ * A note a plugin sent through the desk (`ctx.notify`). `id` is also the id of the push that carried it, so a phone
+ * that got both shows one. A summary stands for the notes past the hour's three: `folded` is how many, and `title` is
+ * the last of them.
+ */
+export interface PhoneCardNote {
+  readonly id: string
+  readonly plugin: string
+  readonly name: string
+  readonly title: string
+  /** The plugin's card a tap opens; null opens the plugin's cards. */
+  readonly card: string | null
+  /** Epoch milliseconds. */
+  readonly at: number
+  readonly folded?: number
+}
+
+/** A plugin that may send this phone notes, as the phone's notification settings list it. */
+export interface PhoneCardNotePlugin {
+  readonly plugin: string
+  readonly name: string
+  /** This phone muted it: its notes reach neither this phone's list nor its pushes. Asks are the desk's and still come. */
+  readonly muted: boolean
+  /** Notes sent since midnight on the desk, and how many of them were folded into a summary. */
+  readonly today: number
+  readonly folded: number
+}
+
+export interface PhoneCardNotes {
+  readonly v: 1
+  /** Newest first, of running plugins this phone has not muted. */
+  readonly notes: readonly PhoneCardNote[]
+  readonly plugins: readonly PhoneCardNotePlugin[]
+}
+
+/**
+ * One plugin job as a row of the desk's Live Activity: the job's title, how far it is (`fraction`, 0 to 1, or null when
+ * the job has not said), and the plugin's own short figure or message.
+ */
+export interface PhoneJobRow {
+  readonly plugin: string
+  readonly name: string
+  readonly job: string
+  readonly title: string
+  readonly state: 'queued' | 'running'
+  readonly fraction: number | null
+  readonly value?: string
+}
+
+/** Up to `PHONE_JOB_ROWS` rows, running before queued and the oldest first; `more` counts the rest. */
+export interface PhoneJobRows {
+  readonly rows: readonly PhoneJobRow[]
+  readonly more: number
+}

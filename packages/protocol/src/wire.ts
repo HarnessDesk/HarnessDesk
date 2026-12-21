@@ -1127,6 +1127,13 @@ export interface HostMethods {
    */
   'phone/sessions/search': { params: import('./phone.js').PhoneSessionSearchParams; result: import('./phone.js').PhoneSessionSearchResult }
   /**
+   * The notes plugins sent this phone (`ctx.notify`), newest first, and every plugin that may send one with whether this
+   * phone muted it. The phone link names the calling phone (`phone`); a phone cannot read another's.
+   */
+  'phone/cards/notes': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone-cards.js').PhoneCardNotes }
+  /** Mutes or unmutes one plugin's notes on the calling phone. Its asks are the desk's and still come. */
+  'phone/cards/mute': { params: { readonly plugin: string; readonly muted: boolean; readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: { readonly muted: boolean } }
+  /**
    * Everything a paired phone's Sessions, Teams and Dashboard tabs draw, in the shapes the phone decodes. Pushed whole
    * on the `workspace` topic when it changes. Not the window's `workspace/*` file methods: those are folders and files.
    */
