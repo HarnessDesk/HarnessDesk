@@ -51,7 +51,7 @@ const plugin = (state: PluginState): PluginInstance =>
 
 const openPage = (plugins: PluginInstance[]) => {
   const snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id, runtimes: [runtime], plugins, contributions: [] }
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, listCapabilities: async () => [] } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, listCapabilities: async () => [], checkPluginUpdates: async () => {}, readPluginIndex: async () => {} } as unknown as AppStore
   act(() => { root.render(<StoreProvider store={store}><PluginsTestPage /></StoreProvider>) })
   const row = [...container.querySelectorAll('button[class*="_rowButton_"]')].find((button) => button.textContent?.includes('Clip Maker'))
   expect(row, 'the plugin is on the list').toBeTruthy()

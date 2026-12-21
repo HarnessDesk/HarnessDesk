@@ -52,6 +52,8 @@ const mount = (pluginReload: PluginReloadState | null, setPluginReload = vi.fn()
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     listCapabilities: async () => [],
+    checkPluginUpdates: async () => {},
+    readPluginIndex: async () => {},
     setPluginReload,
   } as unknown as AppStore
   act(() => {
