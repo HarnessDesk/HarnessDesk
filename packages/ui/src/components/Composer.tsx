@@ -507,6 +507,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const reviewing =
     busy && session !== null && (currentTurn(session)?.items.some((item) => item.type === 'review' && item.phase === 'entered') ?? false)
   const canSteer = runtime.capabilities.steer && !reviewing
+  const countTurnActions = !!session && runtime.capabilities.steer
   const agentName = brandOf(runtime.name)
   const { picker: filePicker, attach: attachImages, dragging, onPaste: pasteImages, dragHandlers } = useImageAttachments({
     acceptsImages,
@@ -1438,18 +1439,11 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
           <MoreControl />
           <ContextUsage />
           <ModelControl openRef={openModelRef} />
-          {/* The corner acts on the turn: it starts one, or it stops the one
-              running. Stop therefore takes the exact place the send button
-              just occupied, so the pointer that started a turn is already on
-              the control that ends it — and once a turn is running Stop does
-              not move again, whether or not the next message has been typed.
-
-              The message being written is a different kind of thing and is
-              drawn as a different weight, inboard of the corner: filled in
-              the ink colour for Stop, and the accent reserved for the send.
-              Two saturated coins side by side read as two competing primary
-              buttons, which is what this replaces. */}
-          <ComposerTrack name="send" reserveTurnActions={!!session && runtime.capabilities.steer}>
+          {/* Send and Stop share the trailing edge. Actions for the draft
+              grow into the toolbar gap, with folds already counting their
+              width. ComposerTools holds the corner under the pointer so
+              a departing action cannot expose the model picker. */}
+          <ComposerTrack name="send" countTurnActions={countTurnActions}>
           {/* A wrapped Team's conversation draws its refused send only while
               nothing is running: beside a running turn a dead coin would sit
               next to the Stop that works, and the placeholder already says

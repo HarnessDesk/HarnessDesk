@@ -38,20 +38,12 @@
 .trackModelFolded:not([data-tight]) { width: max-content; min-width: var(--hd-composer-track-model-folded); flex-shrink: 1; }
 .trackModelTight { width: var(--hd-composer-track-model-tight); }
 .trackModelFolded :global([data-align] > button) { gap: var(--hd-space-0-5); padding-inline: var(--hd-space-1); }
-.trackSend { width: var(--hd-composer-track-send); }
-/* The corner is one coin wide. When it holds two — the message being written
-   beside Stop, while a turn runs or sub-agents outlast it — it takes their
-   width with the toolbar's own gap between them, rather than clipping Stop
-   behind the first coin. Stop stays the outboard coin. */
-.trackSend:has(> :nth-child(2)) {
+/* Size the corner to its visible actions. The width counted for folding
+   leaves spare space in the toolbar gap. ComposerTools can hold a wider
+   minimum under the pointer, with the coin still at the trailing edge. */
+.trackSend {
   width: max-content;
   gap: var(--hd-space-1);
-}
-
-/* Keep the model and the other controls in place when a turn ends.
-   Empty positions have no hit target, and the corner stays outboard. */
-.trackSend[data-reserve-turn-actions] {
-  width: calc(var(--hd-btn-h-sm) + 2 * var(--hd-composer-send-size) + 2 * var(--hd-space-1));
   justify-content: flex-end;
 }
 

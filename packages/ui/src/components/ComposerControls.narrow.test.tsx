@@ -215,6 +215,7 @@ const draw = (at: number, layout: 'draft' | 'live' = 'draft', populatedExtension
       <span data-composer-track="extension">{populatedExtension ? '◇' : null}</span>
       <ComposerGap />
       <ModelControl />
+      <div data-composer-track="send" />
     </ComposerTools>
   )
   act(() => {
@@ -229,6 +230,8 @@ const draw = (at: number, layout: 'draft' | 'live' = 'draft', populatedExtension
   const toolbarNode = container.querySelector<HTMLElement>('[data-slot="composer-tools"]')
   if (!toolbarNode) throw new Error('no composer toolbar')
   toolbarNode.getBoundingClientRect = () => ({ width } as DOMRect)
+  toolbarNode.querySelector<HTMLElement>('[data-composer-track="send"]')!.getBoundingClientRect =
+    () => ({ width: tokenValue('--hd-composer-send-size') } as DOMRect)
   resize(at)
 }
 
@@ -354,6 +357,31 @@ it('keeps the selected Mode fact whole in a live toolbar until the mode is the c
   resize(at - 1)
   expect(track().hasAttribute('data-folded')).toBe(true)
   expect(track().querySelector<HTMLElement>('[data-slot="chip"]')?.title).toBe('Collaboration mode: Default')
+})
+
+it('counts the declared turn actions even when the corner only shows one coin', () => {
+  const at = foldThreshold('mode', 'folded', ['work-in'], 'live')
+  const mode = () => container.querySelector('[data-composer-track="mode"]')!
+  draw(at, 'live')
+  expect(mode().hasAttribute('data-folded')).toBe(false)
+
+  const corner = container.querySelector<HTMLElement>('[data-composer-track="send"]')!
+  const turnWidth = 96
+  corner.setAttribute('data-count-turn-actions', '')
+  // Supply the computed length that the browser's registered property resolves.
+  corner.style.setProperty('--composer-turn-actions-width', `${turnWidth}px`)
+  resize(at)
+  expect(mode().hasAttribute('data-folded')).toBe(true)
+  corner.getBoundingClientRect = () => ({ width: turnWidth } as DOMRect)
+  resize(at)
+  expect(mode().hasAttribute('data-folded')).toBe(true)
+
+  const atWithTurnActions = at + turnWidth - tokenValue('--hd-composer-track-send')
+  resize(atWithTurnActions)
+  expect(mode().hasAttribute('data-folded')).toBe(false)
+  corner.getBoundingClientRect = () => ({ width: turnWidth + 4 } as DOMRect)
+  resize(atWithTurnActions)
+  expect(mode().hasAttribute('data-folded')).toBe(true)
 })
 
 it('uses the Mode mark instead of a clipped initial after the fact folds', () => {
