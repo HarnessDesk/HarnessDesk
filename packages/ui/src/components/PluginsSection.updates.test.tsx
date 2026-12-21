@@ -79,6 +79,14 @@ const mount = (over: Partial<AppSnapshot> = {}) => {
     readPluginIndex: vi.fn(async () => {}),
     rollbackPlugin: vi.fn(async () => {}),
     setPluginIndex: vi.fn(async () => {}),
+    uninstallPlugin: vi.fn(async () => {}),
+    listPluginSecrets: vi.fn(async (pluginId: string) => ({
+      pluginId, protection: 'test encryption', available: true,
+      items: [
+        { name: 'token', label: 'Test token', kind: 'bearer', set: true },
+        { name: 'ci', label: 'CI login', kind: 'basic', set: false },
+      ],
+    })),
   }
   act(() => {
     root.render(<StoreProvider store={store as unknown as AppStore}><PluginsTestPage /></StoreProvider>)
@@ -96,9 +104,13 @@ it('the list asks for updates and the index when it opens, and again only when a
   expect(store.checkPluginUpdates).toHaveBeenCalledTimes(1)
   expect(store.checkPluginUpdates).toHaveBeenCalledWith()
   expect(store.readPluginIndex).toHaveBeenCalledTimes(1)
+  // Read again, not from what this run read before: a version published since shows.
+  expect(store.readPluginIndex).toHaveBeenCalledWith(true)
   const check = button('Check for updates')!
   await act(async () => check.click())
   expect(store.checkPluginUpdates).toHaveBeenCalledTimes(2)
+  expect(store.readPluginIndex).toHaveBeenCalledTimes(2)
+  expect(store.readPluginIndex).toHaveBeenLastCalledWith(true)
   expect(container.textContent).toContain('One update found at')
 })
 
@@ -158,4 +170,25 @@ it('a git install’s page names the commit it runs and the digest it was instal
   expect(container.textContent).toContain(COMMIT.slice(0, 12))
   expect(container.textContent).toContain('v1.1.0')
   expect(container.textContent).toContain('sha256:7c7c7c7c7c7c')
+})
+
+it('Uninstall on a plugin’s page asks first, names the stored secrets it deletes, and can keep them (#2768)', async () => {
+  const { store } = mount()
+  const opener = [...container.querySelectorAll('button[class*="_rowButton_"]')].find((one) => one.textContent?.includes('Word count'))!
+  await act(async () => (opener as HTMLButtonElement).click())
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click())
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent === 'Uninstall…')!
+  await act(async () => item.click())
+  expect(store.uninstallPlugin).not.toHaveBeenCalled()
+
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Uninstall Word count?')
+  expect(store.listPluginSecrets).toHaveBeenCalledWith('word-count')
+  expect(dialog.textContent).toContain('Its stored secret, Test token, is deleted too.')
+  const keep = [...dialog.querySelectorAll<HTMLElement>('[role="checkbox"]')].find((one) => one.closest('label')?.textContent?.includes('Keep its stored secret'))!
+  expect(keep.getAttribute('aria-checked')).toBe('false')
+  await act(async () => keep.click())
+  expect(dialog.textContent).toContain('Its stored secret, Test token, is kept for an install of the same plugin.')
+  await act(async () => button('Uninstall', dialog)!.click())
+  expect(store.uninstallPlugin).toHaveBeenCalledWith('word-count', { keepSecrets: true })
 })

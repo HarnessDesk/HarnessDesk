@@ -456,9 +456,11 @@ export interface ExtensionHost extends CapabilityRegistry {
     manifestDigest: string
     packageDigest?: string
     update?: import('@harnessdesk/protocol').PluginUpdateReview
+    proposedApi?: readonly string[]
+    secrets?: readonly { name: string; label: string; kind: string }[]
   }>
   /** Installs what `inspectPlugin` showed, held to the digest it reported. */
-  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null }): Promise<string>
+  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null; readonly packageDigest?: string }): Promise<string>
   /** Asks the sources of installed plugins for newer versions; absent where plugins are not installed from a source. */
   checkPluginUpdates?(options: { readonly pluginId?: string; readonly index: string | null }): Promise<import('@harnessdesk/protocol').PluginUpdatesResult>
   /** Puts back the copy a plugin's last update replaced. */

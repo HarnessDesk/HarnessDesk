@@ -4,6 +4,7 @@ import { NO_PERMISSIONS, pluginInstanceId, type PluginInstance, type PluginState
 
 import { CameraIcon } from '../components/Icons'
 import { InstallPlugin } from '../components/InstallPlugin'
+import { UninstallPlugin } from '../components/UninstallPlugin'
 import type { AppPageEvent, DesktopBridge } from '../lib/desktop'
 import type { AppSnapshot } from '../state/store'
 import { useTheme } from '../state/theme'
@@ -115,6 +116,31 @@ const updateStore = previewStore({ ...store.getSnapshot(), theme, plugins: [app(
     : undefined,
 }
 
+/** A plugin that uses proposed APIs, in a released build with them off, whose id kept a secret from an earlier install. */
+const proposalsStore = previewStore({ ...store.getSnapshot(), theme, plugins: [], proposedApi: { packaged: true, saved: false, allowed: false } })
+;(proposalsStore as unknown as { transport: { request: (method: string) => Promise<unknown> } }).transport = {
+  request: async (method: string) => method === 'plugin/inspect'
+    ? {
+        id: 'release-checks', name: 'Release checks', description: 'Checks a release before it goes out.', version: '1.0.0',
+        permissions: ['Reach api.example.com', 'Sign requests with the “Deploy token” secret you enter for it'],
+        proposedApi: ['jobs', 'secrets'], keptSecrets: ['Deploy token'], alreadyInstalled: false, manifestDigest: 'f'.repeat(64),
+      }
+    : undefined,
+}
+
+/** Uninstall asked first: the stored secrets it deletes, and the choice to keep them. */
+const uninstallStore = previewStore({ ...store.getSnapshot(), theme, plugins: [app('release-checks', 'Release checks', { app: undefined })] })
+Object.assign(uninstallStore, {
+  listPluginSecrets: async (pluginId: string) => ({
+    pluginId, protection: 'macOS Keychain', available: true,
+    items: [
+      { name: 'deploy', label: 'Deploy token', kind: 'bearer', set: true, owner: 'person' },
+      { name: 'ci', label: 'CI login', kind: 'basic', set: true, owner: 'person' },
+      { name: 'asc', label: 'App Store Connect', kind: 'asc-jwt', set: false },
+    ],
+  }),
+})
+
 /** The dialog alone has no App to put the theme on the page, so this frame puts it there itself. */
 const Themed = () => { useTheme(); return null }
 
@@ -122,6 +148,8 @@ export const AppTierFrames = () => {
   const scene = params.get('scene')
   const [install, setInstall] = useState(true)
   const [update, setUpdate] = useState(true)
+  const [proposals, setProposals] = useState(true)
+  const [uninstall, setUninstall] = useState(true)
   const show = (name: string) => !scene || scene === name
   return <div className="grid gap-4 bg-background p-4 text-foreground">
     {show('install') && <Frame id="app-install" title="Update that adds a screen — the new line, marked New">
@@ -132,6 +160,16 @@ export const AppTierFrames = () => {
     {show('update') && <Frame id="app-update" title="An update a check found — only what it changes in the grants">
       <div className="relative h-[700px]" style={{ transform: 'translateZ(0)' }}>
         <Mount with={updateStore}><Themed />{update && <InstallPlugin source="@acme/word-count@0.4.0" purpose="update" onClose={() => setUpdate(false)} />}</Mount>
+      </div>
+    </Frame>}
+    {show('proposals') && <Frame id="app-proposals" title="An install that uses proposed APIs — named, with the switch it waits for">
+      <div className="relative h-[700px]" style={{ transform: 'translateZ(0)' }}>
+        <Mount with={proposalsStore}><Themed />{proposals && <InstallPlugin source="index:release-checks@1.0.0" purpose="index" onClose={() => setProposals(false)} />}</Mount>
+      </div>
+    </Frame>}
+    {show('uninstall') && <Frame id="app-uninstall" title="Uninstall, asked first — the stored secrets it deletes, and keeping them">
+      <div className="relative h-[480px]" style={{ transform: 'translateZ(0)' }}>
+        <Mount with={uninstallStore}><Themed />{uninstall && <UninstallPlugin pluginId="release-checks" name="Release checks" onCancel={() => setUninstall(false)} onConfirmed={() => setUninstall(false)} />}</Mount>
       </div>
     </Frame>}
     {show('ready') && <Frame id="app-ready" title={params.has('plain') ? 'In a plain browser — no sandbox, so no page' : "Apps group and the desk's bar (the page itself draws only in the desktop app)"}><AppDesk plugins={SCENES.running} ready /></Frame>}

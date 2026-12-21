@@ -138,8 +138,8 @@ import type {
 //    it only for a lease an agent's call holds, and takes the reading
 //    conversation from that lease, never from the child.
 // 30 adds install and update to the installer: `plugin/inspect` takes
-//    `packageDigest` and answers the package's own digest and, for a plugin
-//    already installed, what it changes; `plugin/install` takes
+//    `packageDigest` and answers the package's own digest, the proposed APIs
+//    it names and, for a plugin already installed, what it changes; `plugin/install` takes
 //    `packageDigest` and `index`; and `plugin/rollback` — `{ pluginId,
 //    expect }`, the kept copy's agreed manifest digest —, `plugin/updates` —
 //    `{ plugins, index }` — and `plugin/index/fetch` — `{ url }` — are new.
@@ -161,6 +161,10 @@ export interface InspectedPlugin {
   readonly packageDigest?: string
   /** For a plugin already installed: only what this package changes in its grants. */
   readonly update?: PluginUpdateReview
+  /** The proposed APIs its manifest names. */
+  readonly proposedApi?: readonly string[]
+  /** The secrets its manifest declares: name, label and kind, never a value. */
+  readonly secrets?: readonly { readonly name: string; readonly label: string; readonly kind: string }[]
 }
 
 /** Resource accounting the child reports about itself. */

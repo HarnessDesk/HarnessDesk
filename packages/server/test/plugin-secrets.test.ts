@@ -147,3 +147,45 @@ test('the vault the host signs with reads the broker, and an ES256 key stored he
   await broker.removePluginSecret('acme-deploy')
   assert.deepEqual(await vault.status('acme-deploy', 'asc'), { set: false })
 })
+
+test('uninstalling forgets a plugin’s secrets unless the person keeps them, and installing that id again says it will use the kept ones', async (t) => {
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
+  await kernel.load(secretsPlugin)
+  const uninstalled: string[] = []
+  // What the package read for the review declares; a later case declares the kept one as another kind.
+  let declared: readonly { name: string; label: string; kind: string }[] = [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }, { name: 'ci', label: 'CI login', kind: 'basic' }]
+  // The plugin was loaded, not installed, so the removal of its files is recorded rather than done.
+  Object.assign(kernel, {
+    uninstallPlugin: async (pluginId: string) => { uninstalled.push(pluginId) },
+    inspectPlugin: async () => ({
+      id: 'acme-deploy', name: 'Acme deploy', source: { kind: 'local', path: '/work/acme-deploy' },
+      permissions: [], alreadyInstalled: false, manifestDigest: 'a'.repeat(64), secrets: declared,
+    }),
+  })
+  const harness = await start({ extensions: kernel, credentialCipher: cipher })
+  const client = await Client.connect(harness.server)
+  t.after(async () => { client.close(); await stop(harness); await kernel.dispose() })
+  const set = () => client.call('plugin/secrets/set', { pluginId: 'acme-deploy', name: 'deploy', value: { kind: 'bearer', token: TOKEN }, owner: 'person', role: '' })
+
+  await set()
+  await client.call('plugin/uninstall', { pluginId: 'acme-deploy', keepSecrets: true })
+  assert.deepEqual(uninstalled, ['acme-deploy'])
+  assert.deepEqual(await harness.host.credentials.resolvePluginSecret('acme-deploy', 'deploy'), { kind: 'bearer', token: TOKEN })
+  // Installing the same id again is told, before it is agreed to, which kept secrets it will sign with,
+  // by the labels it declares them under; the declarations themselves stay with the host.
+  const shown = await client.call('plugin/inspect', { specifier: '/work/acme-deploy' }) as { keptSecrets?: readonly string[]; secrets?: unknown }
+  assert.deepEqual(shown.keptSecrets, ['Deploy token'])
+  assert.equal(shown.secrets, undefined)
+  // A package that declares that name as another kind would not sign with it, so it is not named.
+  declared = [{ name: 'deploy', label: 'Deploy login', kind: 'basic' }]
+  const other = await client.call('plugin/inspect', { specifier: '/work/acme-deploy' }) as { keptSecrets?: readonly string[] }
+  assert.equal(other.keptSecrets, undefined)
+  declared = [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }]
+
+  await client.call('plugin/uninstall', { pluginId: 'acme-deploy' })
+  assert.equal(await harness.host.credentials.resolvePluginSecret('acme-deploy', 'deploy'), null)
+  const again = await client.call('plugin/inspect', { specifier: '/work/acme-deploy' }) as { keptSecrets?: readonly string[] }
+  assert.equal(again.keptSecrets, undefined)
+
+  assert.throws(() => parseClientMessage({ id: 1, method: 'plugin/uninstall', params: { pluginId: 'acme-deploy', keepSecrets: 'yes' } }))
+})

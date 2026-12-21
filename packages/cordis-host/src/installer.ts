@@ -147,9 +147,7 @@ export const inspect = async (specifier: string, expect: InspectExpectation = {}
   try {
     const digest = await packageDigest(inspected.directory)
     if (expect.packageDigest !== undefined && digest !== expect.packageDigest) {
-      throw new InstallError(
-        `The package fetched for ${inspected.manifest.id} is not the one the index lists: its digest differs, so nothing was installed.`,
-      )
+      throw differentPackage(inspected.manifest.id, expect.fromIndex !== false)
     }
     return { ...inspected, packageDigest: digest }
   } catch (error) {
@@ -158,10 +156,19 @@ export const inspect = async (specifier: string, expect: InspectExpectation = {}
   }
 }
 
-/** What an inspection is held to: `packageDigest`, the digest the index lists for the package. */
+/**
+ * What an inspection is held to: `packageDigest`, the digest the index lists
+ * for the package or, with `fromIndex` false, the one the person was shown.
+ */
 export interface InspectExpectation {
   readonly packageDigest?: string
+  readonly fromIndex?: boolean
 }
+
+const differentPackage = (id: string, fromIndex: boolean): InstallError =>
+  new InstallError(fromIndex
+    ? `The package fetched for ${id} is not the one the index lists: its digest differs, so nothing was installed.`
+    : `The package fetched for ${id} is not the one you were shown: it changed since, so nothing was installed. Read it again before installing.`)
 
 const inspectSource = async (specifier: string): Promise<InspectedPackage> => {
   if (isLocalPath(specifier)) {
@@ -307,7 +314,7 @@ export interface InstalledPlugin {
 const SOURCE_FILENAME = '.harnessdesk-source.json'
 
 export const install = async (specifier: string, reviewed?: string, options: InstallOptions = {}): Promise<InstalledPlugin> => {
-  const inspected = await inspect(specifier, options.packageDigest !== undefined ? { packageDigest: options.packageDigest } : {})
+  const inspected = await inspect(specifier, options.packageDigest !== undefined ? { packageDigest: options.packageDigest, fromIndex: options.index !== undefined } : {})
   const id = inspected.manifest.id
   const target = join(pluginsRoot(), id)
 
@@ -372,7 +379,7 @@ export const install = async (specifier: string, reviewed?: string, options: Ins
 
 /** What an install is held to beyond the manifest, and what it records. */
 export interface InstallOptions {
-  /** The digest the index lists: the copy installed must have it. */
+  /** The digest the index lists, or the one the person was shown: the copy installed must have it. */
   readonly packageDigest?: string
   /** The address of the index the package came from, recorded so its update check reads that index. */
   readonly index?: string
@@ -395,9 +402,7 @@ const exists = (path: string): Promise<boolean> => lstat(path).then(() => true, 
 
 const recordInstall = async (id: string, incoming: string, options: InstallOptions): Promise<void> => {
   const digest = await packageDigest(incoming)
-  if (options.packageDigest !== undefined && digest !== options.packageDigest) {
-    throw new InstallError(`The package fetched for ${id} is not the one the index lists: its digest differs, so nothing was installed.`)
-  }
+  if (options.packageDigest !== undefined && digest !== options.packageDigest) throw differentPackage(id, options.index !== undefined)
   await writeFile(join(incoming, INSTALL_FILENAME), JSON.stringify({ digest, ...(options.index ? { index: options.index } : {}) }))
 }
 
@@ -471,7 +476,18 @@ export const rollback = async (id: string, expect: string, fs: SwapFs = LIVE_FS)
     if (hadTarget) await fs.rename(aside, target)
     throw error
   }
-  if (hadTarget) await fs.rename(aside, kept).catch(() => rm(aside, { recursive: true, force: true }))
+  if (hadTarget) {
+    // The copy replaced is kept, so a second rollback undoes this one. Where
+    // it cannot be kept, both copies go back where they were and the
+    // rollback fails, rather than losing the newer copy.
+    try {
+      await fs.rename(aside, kept)
+    } catch (error) {
+      await fs.rename(target, kept)
+      await fs.rename(aside, target)
+      throw error
+    }
+  }
   return { manifestDigest: digest }
 }
 

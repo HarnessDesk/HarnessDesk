@@ -932,6 +932,8 @@ export class ExtensionKernel implements CapabilityRegistry {
     manifestDigest: string
     packageDigest?: string
     update?: PluginUpdateReview
+    proposedApi?: readonly string[]
+    secrets?: readonly { name: string; label: string; kind: string }[]
   }> {
     const pkg = await inspect(specifier, expect.packageDigest !== undefined ? { packageDigest: expect.packageDigest } : {})
     try {
@@ -939,17 +941,22 @@ export class ExtensionKernel implements CapabilityRegistry {
       // A plugin with this id already installed: the dialog shows only what this package changes in its grants.
       const installed = await readInstalledForReview(manifest.id)
       const bytes = installed ? await readFile(join(pkg.directory, MANIFEST_FILENAME)) : null
+      const permissions = mergePermissions(manifest.permissions)
       return {
         id: manifest.id,
         name: manifest.name,
         ...(manifest.description ? { description: manifest.description } : {}),
         ...(manifest.version ? { version: manifest.version } : {}),
         source: manifest.source ?? { kind: 'local', path: pkg.directory },
-        permissions: describePermissions(mergePermissions(manifest.permissions)),
+        permissions: describePermissions(permissions),
         alreadyInstalled: this.#plugins.has(manifest.id),
         manifestDigest: pkg.manifestDigest,
         ...(pkg.packageDigest ? { packageDigest: pkg.packageDigest } : {}),
         ...(installed && bytes ? { update: updateReview(installed, { manifest, bytes }) } : {}),
+        // The review says so before it is agreed to: the plugin starts only where they are allowed.
+        ...(manifest.proposedApi?.length ? { proposedApi: [...manifest.proposedApi] } : {}),
+        // So the host can say which secrets kept for this id it would sign with.
+        ...(permissions.secrets.length ? { secrets: permissions.secrets.map(({ name, label, kind }) => ({ name, label, kind })) } : {}),
       }
     } finally {
       // Read for the dialog and no longer needed: the install that follows fetches it again and is held to what was shown.
@@ -960,10 +967,11 @@ export class ExtensionKernel implements CapabilityRegistry {
   /**
    * Installs and loads in one step; the consent decision happened already,
    * over the manifest whose digest is `manifestDigest`, and a package whose
-   * manifest is no longer that one is refused.
+   * manifest is no longer that one is refused, and so is a package whose
+   * digest is not `packageDigest`, when it is given.
    */
-  async installPlugin(specifier: string, manifestDigest: string): Promise<string> {
-    const installed = await install(specifier, manifestDigest)
+  async installPlugin(specifier: string, manifestDigest: string, options: { readonly packageDigest?: string } = {}): Promise<string> {
+    const installed = await install(specifier, manifestDigest, options.packageDigest !== undefined ? { packageDigest: options.packageDigest } : {})
     // Replacing an existing plugin means unloading the old one first, or two
     // revisions of the same id would both be live.
     if (this.#plugins.has(installed.id)) await this.unload(installed.id)

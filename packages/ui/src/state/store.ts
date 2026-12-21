@@ -12879,9 +12879,10 @@ export class AppStore {
     return (await this.transport.request('plugin/log', { pluginId })).lines
   }
 
-  async uninstallPlugin(pluginId: string): Promise<void> {
+  /** Removes an installed plugin, and its stored secrets unless `keepSecrets`. */
+  async uninstallPlugin(pluginId: string, options: { readonly keepSecrets?: boolean } = {}): Promise<void> {
     try {
-      await this.transport.request('plugin/uninstall', { pluginId })
+      await this.transport.request('plugin/uninstall', { pluginId, ...(options.keepSecrets ? { keepSecrets: true } : {}) })
       await this.loadPlugins()
       // Hiding an app is a choice about this copy: one installed again starts shown.
       if (this.#snapshot.hiddenApps.includes(pluginId)) await this.setAppHidden(pluginId, false)

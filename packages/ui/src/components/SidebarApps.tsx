@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
 
-import { AppMark, Chip, ConfirmDialog, ContextMenu, Dot, LeftColumnGroup, LeftColumnRow, MenuItem, MenuSeparator, ROW_STATE_TITLE, SidebarMenuState, Spinner, useContextMenu, type LeftColumnTrail } from '../design'
+import { AppMark, Chip, ContextMenu, Dot, LeftColumnGroup, LeftColumnRow, MenuItem, MenuSeparator, ROW_STATE_TITLE, SidebarMenuState, Spinner, useContextMenu, type LeftColumnTrail } from '../design'
 import { appRowState, QUIET, sidebarApps, type AppEntry, type AppRowState } from '../state/app-pages'
 import { useSnapshot, useStore } from '../state/context'
 import { ArrowRightIcon, HideIcon, PluginIcon, SettingsIcon, TrashIcon } from './Icons'
+import { UninstallPlugin } from './UninstallPlugin'
 
 /**
  * The sidebar's Apps group: one row per installed plugin with a screen of
@@ -54,10 +55,7 @@ const AppRow = ({ app, selected }: { readonly app: AppEntry; readonly selected: 
         <MenuItem icon={<TrashIcon size={13} />} label="Uninstall…" danger onSelect={() => setUninstall(true)} />
       </>}
     </ContextMenu>
-    {uninstall && <ConfirmDialog title={`Uninstall ${app.name}?`} confirmLabel="Uninstall" tone="destructive"
-      onCancel={() => setUninstall(false)}
-      onConfirm={() => { setUninstall(false); void store.uninstallPlugin(app.id) }}>
-      Its process stops and its copy is removed from HarnessDesk. Files it wrote elsewhere are left as they are.
-    </ConfirmDialog>}
+    {uninstall && <UninstallPlugin pluginId={app.id} name={app.name}
+      onCancel={() => setUninstall(false)} onConfirmed={() => setUninstall(false)} />}
   </>
 }

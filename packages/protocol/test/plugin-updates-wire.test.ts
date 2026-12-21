@@ -90,4 +90,8 @@ test('an update check, a rollback and an index read take what they need and noth
   assert.doesNotThrow(() => request('plugin/index/read', {}))
   assert.doesNotThrow(() => request('plugin/index/read', { refresh: true }))
   assert.throws(() => request('plugin/index/read', { refresh: 'yes' }), ValidationError)
+  const install = { specifier: '@acme/word-count@0.4.0', manifestDigest: 'e'.repeat(64) }
+  assert.doesNotThrow(() => request('plugin/install', install))
+  assert.doesNotThrow(() => request('plugin/install', { ...install, packageDigest: `sha256:${'a'.repeat(64)}` }))
+  assert.throws(() => request('plugin/install', { ...install, packageDigest: 'a'.repeat(64) }), ValidationError)
 })

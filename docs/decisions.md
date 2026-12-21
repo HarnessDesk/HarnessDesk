@@ -9775,11 +9775,13 @@ by hand.
 The host now fetches a git source itself, at a tag or a full commit and one
 folder, and records the commit it read. A branch is refused: a branch says
 which commit only at the moment it is read, so the dialog could show one
-version and the install copy another. The fetch is anonymous and writes out
-the folder's blobs without checking anything out, so no hook, filter or
-submodule in the repository runs. An address starting `git+` now goes only
-to the host's git, so a git source is read one way, whichever form it is
-written in.
+version and the install copy another. For the same reason an install
+carries the package digest the dialog showed, and a tag or npm's `latest`
+that has moved on to anything else by then is refused. The fetch is
+anonymous and writes out the folder's blobs without checking anything out,
+so no hook, filter or submodule in the repository runs. An address starting
+`git+` now goes only to the host's git, so a git source is read one way,
+whichever form it is written in.
 
 Updates are checked when Customize › Plugins opens and when the person asks,
 never on a timer. A timer is a request about every installed plugin made on
@@ -9809,10 +9811,19 @@ go through the same dialog. The digest is defined over files and links by
 path, without times or modes, so an index author can compute it from any
 unpacked copy.
 
+Uninstall deleted a plugin's stored secrets on one click from its page. A
+secret is not shown again, so deleting one costs a trip to the service that
+issued it. Uninstall now asks first from every place that offers it, names
+the stored secrets it deletes, and can keep them for a later install of the
+same plugin. Kept secrets are tied to the plugin id, not to the package, so
+the review of a later install of that id names them before it is agreed to:
+the new package signs with them under the grants it asks for.
+
 - **Rejected:** a background check with a badge, for the reason above; a
   full manifest in the update dialog with the changes highlighted, which is
   the whole manifest again; keeping every earlier copy, which grows without
-  a person asking for it.
+  a person asking for it; keeping secrets by default, when deleting them is
+  what uninstalling has always meant.
 
 Rule: an update shows what changes in the grants, and nothing an update or
 install does is left half done.

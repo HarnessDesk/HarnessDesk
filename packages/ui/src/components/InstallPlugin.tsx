@@ -19,6 +19,7 @@ import {
   Rows,
   Row,
   Note,
+  Switch,
   Text,
 } from '../design'
 import { openExternal } from '../lib/desktop'
@@ -59,6 +60,9 @@ interface Inspected {
   readonly manifestDigest: string
   readonly source?: PluginSource
   readonly update?: PluginUpdateReview
+  readonly packageDigest?: string
+  readonly proposedApi?: readonly string[]
+  readonly keptSecrets?: readonly string[]
 }
 
 /** What the dialog was opened for, which names it: a folder read again, an update a check found, or an index entry. */
@@ -107,9 +111,15 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source' }: {
       await store.transport.request('plugin/install', {
         specifier: specifier.trim(),
         manifestDigest: inspected.manifestDigest,
+        // A tag or `latest` that has moved on since is refused, not installed unseen.
+        ...(inspected.packageDigest ? { packageDigest: inspected.packageDigest } : {}),
       })
       await store.loadPlugins()
-      store.notice('info', doneSentence(inspected, source, purpose))
+      // Installed is not running: a plugin that did not start says so, and why.
+      const state = store.getSnapshot().plugins.find(plugin => plugin.identity.id === inspected.id)?.state
+      const done = doneSentence(inspected, source, purpose)
+      if (state?.type === 'failed') store.notice('warning', `${done.replace(/\.$/, '')}, but not started. ${state.message}`)
+      else store.notice('info', done)
       if (inspected.update) void store.checkPluginUpdates(inspected.id)
       onClose()
     } catch (thrown) {
@@ -200,6 +210,16 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source' }: {
             })}
           </Rows>
 
+          {inspected.proposedApi?.length ? <ProposedApis inspected={inspected} names={inspected.proposedApi} /> : null}
+
+          {inspected.keptSecrets?.length ? (
+            <Note ink="muted">
+              {inspected.keptSecrets.length === 1
+                ? `A secret kept from an earlier install of this plugin is used again: ${inspected.keptSecrets[0]}.`
+                : `Secrets kept from an earlier install of this plugin are used again: ${inspected.keptSecrets.join(', ')}.`}
+            </Note>
+          ) : null}
+
           <Note ink="muted" icon={<AlertIcon size={13} />}>
             Plugins run in the HarnessDesk plugin host. Permissions are enforced at every call,
             but a plugin is still code from its author — install ones you would be willing to run.
@@ -274,7 +294,33 @@ const UpdateReview = ({ inspected, review }: { inspected: Inspected; review: Plu
           </Rows>
         )
       })}
+      {inspected.proposedApi?.length ? <ProposedApis inspected={inspected} names={[]} /> : null}
     </>
+  )
+}
+
+/**
+ * The proposed APIs a plugin names, and, in a released build, the switch
+ * they wait for: it starts only with Allow proposed APIs on, so the review
+ * says so and offers it where it is read, rather than at the foot of the
+ * plugin list after the install. An update lists only its changes above, so
+ * it passes no names and keeps the switch.
+ */
+const ProposedApis = ({ inspected, names }: { inspected: Inspected; names: readonly string[] }) => {
+  const store = useStore()
+  const state = useSnapshot().proposedApi
+  const offer = state?.packaged === true
+  if (names.length === 0 && !offer) return null
+  return (
+    <Rows data-install-area="proposal">
+      {names.length > 0 && <Row title="Proposed APIs" />}
+      {names.map(name => <Row key={name} title={`Uses the proposed API ${name}`} />)}
+      {offer && (
+        <Row title="Allow proposed APIs"
+          desc={`${inspected.name} starts only with this on. A proposed API can change or be removed in any update.`}
+          control={<Switch aria-label="Allow proposed APIs" checked={state.allowed} onCheckedChange={next => void store.setProposedApi(next)} />} />
+      )}
+    </Rows>
   )
 }
 

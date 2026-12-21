@@ -150,6 +150,58 @@ test('an install from the index goes through the same review, and a package with
   }
 })
 
+test('an install is held to the package shown: a tag moved since to other code under the same manifest is refused', async () => {
+  const d = await desk('moved tag')
+  try {
+    const v1 = `git+${d.repo}#v1.0.0`
+    const shown = await d.host.inspectPlugin(v1)
+    assert.match(shown.packageDigest ?? '', /^sha256:[0-9a-f]{64}$/)
+    // The tag moves to a commit with the same manifest and different code.
+    const repo = fileURLToPath(d.repo)
+    await writeFile(join(repo, 'harnessdesk.plugin.json'), JSON.stringify(GOOD, null, 2))
+    await writeFile(join(repo, 'index.js'), `${await readFile(join(repo, 'index.js'), 'utf8')}\n// moved\n`)
+    await git(repo, 'add', '-A')
+    await git(repo, 'commit', '--quiet', '-m', 'moved')
+    await git(repo, 'tag', '-f', 'v1.0.0')
+    assert.equal((await d.host.inspectPlugin(v1)).manifestDigest, shown.manifestDigest)
+
+    await assert.rejects(
+      d.host.installPlugin(v1, shown.manifestDigest, { packageDigest: shown.packageDigest! }),
+      /package of good changed after it was shown to you/,
+    )
+    assert.equal(installed(d), undefined)
+    // Read again, it installs, and records the commit read.
+    const again = await d.host.inspectPlugin(v1)
+    await d.host.installPlugin(v1, again.manifestDigest, { packageDigest: again.packageDigest! })
+    assert.equal(installed(d)?.installed?.digest, again.packageDigest)
+  } finally {
+    await cleanup(d)
+  }
+})
+
+test('a check for updates reads the index again, so a version it lists since is found', async () => {
+  const d = await desk('index refresh')
+  try {
+    const at = (commit: string) => `git+${d.repo}#${commit}`
+    const digest = async (commit: string) => (await d.host.inspectPlugin(at(commit))).packageDigest!
+    const entry = async (version: string, commit: string) =>
+      ({ id: 'good', version, source: { kind: 'git', url: d.repo, commit }, digest: await digest(commit) })
+    const index = join(d.dir, 'plugins.json')
+    await writeFile(index, JSON.stringify({ plugins: [await entry('1.0.0', d.commits['v1.0.0']!)] }))
+    const url = pathToFileURL(index).href
+    const shown = await d.host.inspectPlugin('index:good@1.0.0', { index: url })
+    await d.host.installPlugin('index:good@1.0.0', shown.manifestDigest, { index: url })
+    assert.equal((await d.host.checkPluginUpdates({ index: url })).updates[0]?.available, undefined)
+
+    await writeFile(index, JSON.stringify({ plugins: [await entry('1.0.0', d.commits['v1.0.0']!), await entry('1.1.0', d.commits['v1.1.0']!)] }))
+    const check = await d.host.checkPluginUpdates({ index: url })
+    assert.equal(check.updates[0]?.available?.specifier, 'index:good@1.1.0')
+    assert.deepEqual((await d.host.readPluginIndex(url)).entries.map((e) => e.version), ['1.0.0', '1.1.0'])
+  } finally {
+    await cleanup(d)
+  }
+})
+
 test('an index that does not read says why, and offers nothing', async () => {
   const d = await desk('bad index')
   try {

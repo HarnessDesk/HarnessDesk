@@ -21,7 +21,7 @@ import { parseGrant, type CapabilityGrant } from './grant.js'
 import { INSIGHT_GOALS_LIMIT } from './insight.js'
 import { MCP_DAILY_STARTS_MAX } from './client-surface.js'
 import { PROPOSED_API_PREFERENCE } from './capability.js'
-import { PLUGIN_INDEX_PREFERENCE } from './plugin-updates.js'
+import { PLUGIN_INDEX_PREFERENCE, isPackageDigest } from './plugin-updates.js'
 import type {
   ClientToHost,
   GitWorktreeCheckout,
@@ -75,6 +75,13 @@ const queueSendAt: Validator<number> = (value, path = '') => {
   const problem = sendAtProblem(at, Date.now())
   if (problem) throw new ValidationError(path, problem)
   return at
+}
+
+/** A package digest as `plugin/inspect` reports one: `sha256:` and 64 lowercase hex digits. */
+const packageDigestField: Validator<string> = (value, path = '') => {
+  const digest = isString(value, path)
+  if (!isPackageDigest(digest)) throw new ValidationError(path, 'expected sha256: and 64 lowercase hex digits')
+  return digest
 }
 
 /** Exact native application identities; these are never shell text or launch paths. */
@@ -2126,8 +2133,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/setEnabled': shape({ pluginId: isString, enabled: isBoolean }),
   'plugin/configure': shape({ pluginId: isString, config: isObject }),
   'plugin/inspect': shape({ specifier: isString }),
-  'plugin/install': shape({ specifier: isString, manifestDigest: isString }),
-  'plugin/uninstall': shape({ pluginId: isString }),
+  'plugin/install': shape({ specifier: isString, manifestDigest: isString, packageDigest: optional(packageDigestField) }),
+  'plugin/uninstall': shape({ pluginId: isString, keepSecrets: optional(isBoolean) }),
   'plugin/log': shape({ pluginId: atMost(64, isFilled) }),
   'plugin/secrets/list': goalShape({ pluginId: atMost(64, isFilled) }),
   'plugin/secrets/set': goalShape({

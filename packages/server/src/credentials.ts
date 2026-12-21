@@ -389,6 +389,15 @@ export class CredentialBroker {
     if (changed) await this.#persist(entries)
   }
 
+  /** The name and kind of each secret stored for a plugin id. Never a value. */
+  async keptPluginSecrets(pluginId: string): Promise<readonly { readonly name: string; readonly kind: string }[]> {
+    const kept: { name: string; kind: string }[] = []
+    for (const entry of (await this.#load()).values()) {
+      if (entry.writer === 'pluginSecret' && entry.plugin?.id === pluginId) kept.push({ name: entry.plugin.secret, kind: entry.plugin.kind })
+    }
+    return kept
+  }
+
   /** Whether one secret is set, whose and its role: what a plugin may be told. */
   async pluginSecretStatus(pluginId: string, name: string): Promise<{ readonly set: boolean; readonly owner?: PluginSecretOwner; readonly role?: string }> {
     const stored = this.#pluginEntry(await this.#load(), pluginId, name)?.[1].plugin

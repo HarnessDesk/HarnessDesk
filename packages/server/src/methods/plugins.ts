@@ -81,16 +81,29 @@ export const pluginMethods = {
     return null
   },
 
-  'plugin/inspect': (ctx, params) => ctx.extensions().inspectPlugin(params.specifier, { index: savedIndex(ctx) }),
+  'plugin/inspect': async (ctx, params) => {
+    const { secrets, ...inspected } = await ctx.extensions().inspectPlugin(params.specifier, { index: savedIndex(ctx) })
+    if (inspected.alreadyInstalled || !secrets?.length) return inspected
+    // A secret kept when an earlier copy of this id was uninstalled is signed
+    // with again where this package declares it by the same name and kind, so
+    // the review names those first, by the labels the package gives them.
+    const kept = await ctx.credentials.keptPluginSecrets(inspected.id)
+    const used = secrets.filter(one => kept.some(stored => stored.name === one.name && stored.kind === one.kind)).map(one => one.label)
+    return used.length ? { ...inspected, keptSecrets: used } : inspected
+  },
 
   'plugin/install': async (ctx, params) => ({
-    pluginId: await ctx.extensions().installPlugin(params.specifier, params.manifestDigest, { index: savedIndex(ctx) }),
+    pluginId: await ctx.extensions().installPlugin(params.specifier, params.manifestDigest, {
+      index: savedIndex(ctx),
+      ...(params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {}),
+    }),
   }),
 
   'plugin/uninstall': async (ctx, params) => {
     await ctx.extensions().uninstallPlugin(params.pluginId)
-    // A plugin's secrets go with it: nothing is left that could use them.
-    await ctx.credentials.removePluginSecret(params.pluginId)
+    // A plugin's secrets go with it, unless the person chose to keep them for
+    // a later install of the same id, whose review then names them.
+    if (params.keepSecrets !== true) await ctx.credentials.removePluginSecret(params.pluginId)
     return null
   },
 

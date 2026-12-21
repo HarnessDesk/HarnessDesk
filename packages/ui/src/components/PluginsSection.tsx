@@ -43,6 +43,7 @@ import {
 } from './Icons'
 import { InstallPlugin, type InstallPurpose } from './InstallPlugin'
 import { PluginSecrets } from './PluginSecrets'
+import { UninstallPlugin } from './UninstallPlugin'
 import {
   Button,
   MenuItem,
@@ -448,7 +449,8 @@ const SupersededRow = ({ plugin, marked }: { plugin: PluginInstance; marked: boo
             disabled={busy}
             onClick={() => {
               setBusy(true)
-              void store.uninstallPlugin(plugin.identity.id).finally(() => setBusy(false))
+              // The built-in of the same id answers to its secrets now, so they stay.
+              void store.uninstallPlugin(plugin.identity.id, { keepSecrets: true }).finally(() => setBusy(false))
             }}
           >
             {busy ? 'Removing…' : 'Remove'}
@@ -467,6 +469,7 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
   // screens; everywhere else they teach a vocabulary nobody needs.
   const [wire, setWire] = useState(false)
   const [updating, setUpdating] = useState<string | null>(null)
+  const [uninstalling, setUninstalling] = useState(false)
   const localSource = plugin.identity.source.kind === 'local' ? plugin.identity.source.path ?? null : null
   const counts = contributionCounts(plugin)
   const grants = describePermissions(plugin.permissions)
@@ -491,12 +494,14 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
             icon={<HistoryIcon size={16} />}
             title="Put back the copy the last update replaced"
             onSelect={() => { void store.rollbackPlugin(plugin.identity.id); close() }} />}
-          {plugin.identity.source.kind !== 'builtin' && <MenuItem label="Uninstall" icon={<TrashIcon size={16} />} danger
-            onSelect={() => { void store.uninstallPlugin(plugin.identity.id); onBack(); close() }} />}
+          {plugin.identity.source.kind !== 'builtin' && <MenuItem label="Uninstall…" icon={<TrashIcon size={16} />} danger
+            onSelect={() => { setUninstalling(true); close() }} />}
         </>} />
       <PageOptions title={plugin.identity.name}><Toolbar><Button variant="ghost" size="sm" onClick={onBack}>Back to Plugins</Button>{pluginGlyph(plugin, 16)}</Toolbar></PageOptions>
       {plugin.identity.description && <PageExplanation>{plugin.identity.description}</PageExplanation>}
       {updating && <InstallPlugin source={updating} onClose={() => setUpdating(null)} />}
+      {uninstalling && <UninstallPlugin pluginId={plugin.identity.id} name={plugin.identity.name}
+        onCancel={() => setUninstalling(false)} onConfirmed={() => { setUninstalling(false); onBack() }} />}
       <Rows><Row
         title={stateLabel(plugin.state)}
         {...(plugin.identity.source.kind === 'builtin' ? { titleChip: <Chip tone="neutral">Built in</Chip> } : {})}
@@ -678,11 +683,15 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
   const [opened, setOpened] = useState<Opened | null>(null)
   useEffect(() => { if (!active) { setInstalling(false); setOpened(null) } }, [active])
   // Asked each time the list opens, and when the person asks: never on a timer.
+  // The index is read again with the check, so what it published since shows.
+  const checkForUpdates = useCallback(
+    () => Promise.all([store.checkPluginUpdates(), store.readPluginIndex(true)]).then(() => undefined),
+    [store],
+  )
   useEffect(() => {
     if (!active || tab !== 'list') return
-    void store.checkPluginUpdates()
-    void store.readPluginIndex()
-  }, [active, tab, store])
+    void checkForUpdates()
+  }, [active, tab, checkForUpdates])
   const [checking, setChecking] = useState(false)
 
   // What the roster is, and what a built-in of the same id has taken over.
@@ -858,7 +867,7 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
           {sourcedPlugins.length > 0 && <Section title="Installed" level="heading" data-plugin-origin-group="installed"
             {...(checkedSentence(snapshot.pluginUpdates) ? { description: checkedSentence(snapshot.pluginUpdates) } : {})}
             action={<Button variant="outline" size="sm" disabled={checking}
-              onClick={() => { setChecking(true); void store.checkPluginUpdates().finally(() => setChecking(false)) }}>
+              onClick={() => { setChecking(true); void checkForUpdates().finally(() => setChecking(false)) }}>
               {checking ? 'Checking…' : 'Check for updates'}
             </Button>}>
             <Rows>{sourcedPlugins.map(pluginRow)}</Rows>

@@ -174,7 +174,8 @@ state directory, with the plugin, the secret's name and kind, whose it is
 (the person's or the Lead's) and a role the person typed. A host that cannot
 encrypt stores none. Listing returns that metadata only; no answer to the
 window, an agent, a log or a transcript carries the value. Uninstalling the
-plugin removes its secrets.
+plugin removes its secrets, unless you choose to keep them for a later install
+of the same plugin; that install's review names them before you agree to it.
 
 The host uses a secret only to sign a request the plugin asked for, to a host
 in the plugin's network grant (and in the secret's pinned hosts, when it has
@@ -881,7 +882,8 @@ last good copy, or nothing, in its place.
   installs nothing. (`packages/cordis-host/src/plugin-updates.ts`)
 - **The plugin index.** None is set by default. When you set an address in
   Customize › Plugins, the host reads it at once, then when that page opens
-  and when you choose **Read again** — never on a timer. An `https://` index is
+  and when you choose **Check for updates** or **Read again** — never on a
+  timer. An `https://` index is
   one GET with no cookies, no credentials, no redirects and nothing about you
   or the desk in it, within 30 seconds and 1 MB; a `file://` index is read
   from this computer. The address is kept in the window state, and left out of

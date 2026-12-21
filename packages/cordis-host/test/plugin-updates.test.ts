@@ -10,6 +10,7 @@ import { test } from 'node:test'
 import { gitSpecifier, type PluginIndexEntry } from '@harnessdesk/protocol'
 
 import {
+  ExtensionKernel,
   MANIFEST_FILENAME,
   checkInstalled,
   checkUpdates,
@@ -274,8 +275,10 @@ test('a refused update leaves the installed copy exactly as it was', async (t) =
 
   // Shown one manifest, offered another: refused before anything moves.
   await assert.rejects(install(at(repo.url, 'v1.1.0'), manifestDigest(Buffer.from('{}'))), /changed after it was shown to you/)
-  // Held to a digest it does not have.
-  await assert.rejects(install(at(repo.url, 'v1.1.0'), undefined, { packageDigest: `sha256:${'0'.repeat(64)}` }), /digest differs/)
+  // Held to a digest it does not have: the one shown, or the one an index lists.
+  const other = `sha256:${'0'.repeat(64)}`
+  await assert.rejects(install(at(repo.url, 'v1.1.0'), undefined, { packageDigest: other }), /not the one you were shown/)
+  await assert.rejects(install(at(repo.url, 'v1.1.0'), undefined, { packageDigest: other, index: 'file:///work/plugins.json' }), /digest differs/)
 
   assert.deepEqual(await snapshot(root), before)
 })
@@ -323,6 +326,52 @@ test('a rollback that fails part way puts both copies back', async (t) => {
   }
   await assert.rejects(rollback('sample', v1Manifest, failing), /the disk went away/)
   assert.deepEqual(await snapshot(root), before)
+})
+
+test('a rollback that cannot keep the copy it replaces puts both copies back and fails', async (t) => {
+  const root = await withPluginsRoot(t)
+  const repo = await repository(t, [{ tag: 'v1.0.0', manifest: V1 }, { tag: 'v1.1.0', manifest: V2 }])
+  await install(at(repo.url, 'v1.0.0'))
+  const v1Manifest = manifestDigest(await readFile(join(root, 'sample', MANIFEST_FILENAME)))
+  await install(at(repo.url, 'v1.1.0'))
+  const before = await snapshot(root)
+  const { rename } = await import('node:fs/promises')
+  let renames = 0
+  const failing: SwapFs = {
+    rename: async (from, to) => {
+      // The third rename keeps the replaced copy.
+      if (++renames === 3) throw new Error('the disk went away')
+      await rename(from, to)
+    },
+  }
+  await assert.rejects(rollback('sample', v1Manifest, failing), /the disk went away/)
+  assert.deepEqual(await snapshot(root), before)
+  // Nothing was lost, so the rollback can still happen.
+  assert.deepEqual(await rollback('sample', v1Manifest), { manifestDigest: v1Manifest })
+})
+
+test('the review of an install names the proposed APIs the plugin uses, and of one that uses none, nothing', async (t) => {
+  await withPluginsRoot(t)
+  const folder = async (manifest: Manifest): Promise<string> => {
+    const dir = await scratch(t, 'proposing')
+    await cp(FIXTURE, dir, { recursive: true })
+    await writeFile(join(dir, MANIFEST_FILENAME), JSON.stringify(manifest))
+    return dir
+  }
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  const proposing = await kernel.inspectPlugin(await folder({ ...SAMPLE, proposedApi: ['consent', 'app'] }))
+  assert.deepEqual(proposing.proposedApi, ['app', 'consent'])
+  const plain = await kernel.inspectPlugin(await folder(SAMPLE))
+  assert.equal(plain.proposedApi, undefined)
+  assert.equal(plain.secrets, undefined)
+  // The secrets it declares come with it, so the host can say which kept ones it would sign with: name, label and kind only.
+  const signing = await kernel.inspectPlugin(await folder({
+    ...SAMPLE,
+    proposedApi: ['secrets'],
+    permissions: { network: { hosts: ['api.example.com'] }, secrets: [{ name: 'deploy', label: 'Deploy token', kind: 'bearer', hosts: ['api.example.com'] }] },
+  }))
+  assert.deepEqual(signing.secrets, [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }])
 })
 
 test('with nothing kept there is nothing to roll back to', async (t) => {

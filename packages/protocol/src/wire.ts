@@ -3531,6 +3531,10 @@ export interface HostMethods {
       readonly packageDigest?: string
       /** When a plugin with this id is installed: only what this package changes in its grants. */
       readonly update?: PluginUpdateReview
+      /** The proposed APIs its manifest names; it starts only where they are allowed. */
+      readonly proposedApi?: readonly string[]
+      /** Labels of secrets kept from an earlier install of this id that this package would sign with again. */
+      readonly keptSecrets?: readonly string[]
     }
   }
   /**
@@ -3539,10 +3543,12 @@ export interface HostMethods {
    * the person agreed to is what is installed.
    */
   'plugin/install': {
-    params: { readonly specifier: string; readonly manifestDigest: string }
+    /** `packageDigest`: the digest `plugin/inspect` reported for the package shown; a different package is refused. */
+    params: { readonly specifier: string; readonly manifestDigest: string; readonly packageDigest?: string }
     result: { readonly pluginId: string }
   }
-  'plugin/uninstall': { params: { readonly pluginId: string }; result: null }
+  /** Removes an installed plugin, and its stored secrets unless `keepSecrets`. */
+  'plugin/uninstall': { params: { readonly pluginId: string; readonly keepSecrets?: boolean }; result: null }
   /** What an installed plugin's process wrote to stderr lately, and how it ended: its app page's Show its log. */
   'plugin/log': { params: { readonly pluginId: string }; result: { readonly lines: readonly string[] } }
   /** Whether plugins that name proposed APIs may run, and the switch that decides it in a released build. */

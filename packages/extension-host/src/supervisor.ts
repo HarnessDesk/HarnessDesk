@@ -3530,25 +3530,38 @@ export class SupervisedExtensionHost {
    * the person was shown. The install is refused unless the copy it makes
    * has exactly that manifest, and that digest, not the copy's, is what the
    * consent record keeps.
+   *
+   * `packageDigest` is the digest `inspectPlugin` reported for the whole
+   * package shown, where it reported one. A tag or `latest` that names
+   * another package by the time of the install is then refused, and the copy
+   * made is held to that digest too, not only its manifest.
    */
-  async installPlugin(specifier: string, manifestDigest: string, options: { readonly index?: string | null } = {}): Promise<string> {
+  async installPlugin(
+    specifier: string,
+    manifestDigest: string,
+    options: { readonly index?: string | null; readonly packageDigest?: string } = {},
+  ): Promise<string> {
     // An older version of the same plugin stops before its files are
     // replaced: a process left running through the install could rewrite the
     // new manifest before the host records it. The id comes from inspecting
     // the package, which runs none of its code.
     const resolved = await this.#resolveIndexed(specifier, options.index)
-    const inspected = await this.#inspectResolved(resolved)
-    if (inspected.manifestDigest !== manifestDigest) {
-      throw new Error(
-        `The manifest of ${inspected.id} changed after it was shown to you, so nothing was installed. ` +
-          'Read it again before installing.',
-      )
+    const shown = options.packageDigest
+    const changed = (what: string, id: string): Error => new Error(
+      `The ${what} of ${id} changed after it was shown to you, so nothing was installed. Read it again before installing.`,
+    )
+    if (shown !== undefined && resolved.packageDigest !== undefined && shown !== resolved.packageDigest) {
+      throw changed('package', resolved.id ?? specifier)
     }
+    const inspected = await this.#inspectResolved(resolved)
+    if (inspected.manifestDigest !== manifestDigest) throw changed('manifest', inspected.id)
+    if (shown !== undefined && inspected.packageDigest !== shown) throw changed('package', inspected.id)
     if (this.#members.get(inspected.id)?.uninstalling) {
       throw new Error(`${inspected.name} is being uninstalled; install it again once that is done.`)
     }
+    const packageDigest = resolved.packageDigest ?? shown
     return this.#serially(inspected.id, () => this.#install(inspected.id, inspected.name, resolved.specifier, manifestDigest, {
-      ...(resolved.packageDigest ? { packageDigest: resolved.packageDigest } : {}),
+      ...(packageDigest ? { packageDigest } : {}),
       ...(resolved.index ? { index: resolved.index } : {}),
     }))
   }
@@ -3646,27 +3659,44 @@ export class SupervisedExtensionHost {
 
   /** The plugin index as last read in this run. */
   #index: { url: string | null; entries: readonly PluginIndexEntry[]; problem?: string; readAt?: number } = { url: null, entries: [] }
+  /** The read of the index under way, which a caller asking meanwhile shares rather than reading again. */
+  #indexRead: { readonly url: string; readonly done: Promise<void> } | null = null
 
   /**
    * The plugin index at `url`, read again when `refresh` is true or when it
    * has not been read at that address in this run. Never on a timer: the
-   * window asks when Customize › Plugins opens and when the person refreshes.
+   * window asks when Customize › Plugins opens, on Check for updates and when
+   * the person refreshes, and a read already under way answers every caller.
    * The installer process reads it, as it fetches packages.
    */
   async readPluginIndex(url: string | null, refresh = false): Promise<PluginIndexState> {
     if (url === null) {
+      this.#indexRead = null
       this.#index = { url: null, entries: [] }
+    } else if (this.#indexRead?.url === url) {
+      await this.#indexRead.done
     } else if (refresh || this.#index.url !== url || this.#index.readAt === undefined) {
-      const readAt = Date.now()
+      const read: { readonly url: string; readonly done: Promise<void> } = { url, done: this.#fetchIndex(url, (): boolean => this.#indexRead === read) }
+      this.#indexRead = read
       try {
-        const { entries } = await this.#installer.call('plugin/index/fetch', { url })
-        this.#index = { url, entries, readAt }
-      } catch (error) {
-        this.#index = { url, entries: [], problem: error instanceof Error ? error.message : String(error), readAt }
+        await read.done
+      } finally {
+        if (this.#indexRead === read) this.#indexRead = null
       }
     }
     const { problem, readAt } = this.#index
     return { url: this.#index.url, entries: this.#index.entries, ...(problem ? { problem } : {}), ...(readAt !== undefined ? { readAt } : {}) }
+  }
+
+  /** Reads the index at `url`, keeping what it read only while `current` says no other address replaced it meanwhile. */
+  async #fetchIndex(url: string, current: () => boolean): Promise<void> {
+    const readAt = Date.now()
+    try {
+      const { entries } = await this.#installer.call('plugin/index/fetch', { url })
+      if (current()) this.#index = { url, entries, readAt }
+    } catch (error) {
+      if (current()) this.#index = { url, entries: [], problem: error instanceof Error ? error.message : String(error), readAt }
+    }
   }
 
   /**
@@ -3721,7 +3751,8 @@ export class SupervisedExtensionHost {
       (options.pluginId === undefined || member.id === options.pluginId) &&
       (member.identity?.source.kind === 'npm' || member.identity?.source.kind === 'git' || member.installed?.fromIndex === true))
     const fromIndex = options.index !== null && members.some((member) => member.installed?.fromIndex)
-    const index = fromIndex ? await this.readPluginIndex(options.index) : null
+    // A check asks the index again, as it asks every other source.
+    const index = fromIndex ? await this.readPluginIndex(options.index, true) : null
     const updates = members.length === 0 ? [] : await this.#installer.call('plugin/updates', {
       plugins: members.map((member) => member.id),
       index: index && !index.problem ? index.entries : null,

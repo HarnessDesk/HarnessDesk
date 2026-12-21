@@ -121,6 +121,11 @@ the person enters it on the plugin's page in Plugins. The value is stored
 encrypted by the host, the way saved sign-ins are, and is never sent back to
 the window, to an agent, or to the plugin.
 
+Uninstalling asks first and names the stored secrets it deletes, with a
+choice to keep them for a later install of the same plugin. An install of
+that id names the kept secrets in its review, before it is agreed to,
+because it will sign with them.
+
 Using a secret is the `secrets` [proposed API](#proposed-apis): a signed
 request and `ctx.secrets` are reached only by a plugin that names it in its
 manifest, beside the declarations:
@@ -1607,9 +1612,12 @@ A plugin asks for one by name in its manifest:
   is absent from `ctx`, and touching it throws `ctx.jobs is a proposed API.
   Add "jobs" to proposedApi in harnessdesk.plugin.json to use it.`
 - A released build runs a plugin that names any proposal only while **Allow
-  proposed APIs** is on in Customize › Plugins. Until then the plugin is
-  listed as failed with that reason, and can be uninstalled; turning the
-  switch on starts it at once. The choice is kept on this machine, is set
+  proposed APIs** is on in Customize › Plugins. The install dialog lists the
+  proposals a plugin names and, in a released build, offers the switch beside
+  them, saying the plugin starts only with it on; an install that does not
+  start says so, and why, rather than that it was installed. Until the switch
+  is on the plugin is listed as failed with that reason, and can be
+  uninstalled; turning the switch on starts it at once. The choice is kept on this machine, is set
   only through its own method (`plugin/proposedApi/set`, never as an ordinary
   window preference), and is not part of a backup.
 - A build run from source always allows proposed APIs: that is where plugins
@@ -1670,6 +1678,9 @@ the proposed APIs it uses, and what it needs on the computer (`requires`) —
 marked New, Changed or Removed, and not the rest of the manifest again. A
 version made for a newer major plugin API links to that step's upgrade guide
 in `docs/plugin-api/upgrades/`. **Update from source** shows the same dialog.
+What is installed is the package the dialog showed, held to its package
+digest: a tag or `latest` that has moved on to anything else since is
+refused, and the dialog has to read it again.
 
 **Rollback.** An update keeps the copy it replaced, and the plugin's row
 offers **Roll back to v1.2.0** in one click. The copy kept is put back only
@@ -1702,8 +1713,9 @@ or a `file://` path:
 
 An entry with anything wrong refuses the whole index, with where and why. One
 made for a plugin API this desk does not provide stays listed, unavailable,
-with the reason. Installing from the index goes through the same dialog as
-any other install, and the package fetched must have the digest the index
+with the reason. The index is read again when Customize › Plugins opens and
+on **Check for updates**, so a version it lists since shows up. Installing
+from the index goes through the same dialog as any other install, and the package fetched must have the digest the index
 lists, or nothing is installed. A plugin installed from the index checks that
 index for its updates first.
 
