@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { after as afterAll, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import type { ContributionId, ExtensionEvent, SessionId } from '@harnessdesk/protocol'
 
-import { mergePermissions, PLUGIN_API_VERSION } from '@harnessdesk/cordis-host'
+import { hookFailureReason, mergePermissions, PLUGIN_API_VERSION, type IosCapability } from '@harnessdesk/cordis-host'
 
 import { PluginHostProcess, type SupervisedExtensionHost, type SupervisedExtensionHostOptions } from '../src/index.js'
 import { childrenGone, childrenUp, Hosts } from './hosts.js'
@@ -85,6 +89,23 @@ const until = async (predicate: () => boolean, timeoutMs = 10_000): Promise<void
     await new Promise((resolve) => setTimeout(resolve, 25))
   }
 }
+
+test('the plugin host handshake refuses protocol 27 and accepts protocol 28', { timeout: 5000 }, async (t) => {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/child.js', import.meta.url))], { stdio: ['pipe', 'pipe', 'ignore'] })
+  const lines = createInterface({ input: child.stdout })
+  t.after(() => { lines.close(); child.kill() })
+  const hello = async (protocolVersion: number) => {
+    const reply = once(lines, 'line')
+    child.stdin.write(`${JSON.stringify({ id: protocolVersion, method: 'host/hello', params: { protocolVersion } })}\n`)
+    const [line] = await reply
+    return JSON.parse(String(line))
+  }
+
+  const old = await hello(29)
+  assert.equal(old.id, 29)
+  assert.ok(old.error, 'a mixed build must be refused')
+  assert.deepEqual(await hello(30), { id: 30, result: { protocolVersion: 30, pid: child.pid } })
+})
 
 test('a plugin runtime that disappears before spawn leaves the host usable', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'hd-disappeared-plugin-runtime-'))
@@ -292,6 +313,104 @@ test('hooks run in priority order across plugins, not in install order', async (
   } finally {
     await cleanup(harness)
   }
+})
+
+test('installed hooks deny on a throw only when their verdict decides a tool call', async (t) => {
+  const hostLogs: { message: string; details: unknown }[] = []
+  const harness = await start(['hook-outcomes'], { logger: { warn: (message, details) => hostLogs.push({ message, details }) } })
+  t.after(() => cleanup(harness))
+  assert.equal(harness.host.list('hook', scope).length, 6)
+
+  await t.test('plugin stderr stays in the plugin log without producing a host warning', async () => {
+    const before = hostLogs.length
+    assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'stderr_tool', scope }), { decision: 'allow' })
+    await until(() => harness.host.pluginLog('hook-outcomes').some((line) => line.includes('fixture stderr marker')))
+    assert.deepEqual(hostLogs.slice(before), [])
+  })
+  await t.test('a rejected preToolUse hook produces exactly one bounded host warning', async () => {
+    const before = hostLogs.length
+    assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'broken_tool', scope }), {
+      decision: 'deny',
+      reason: 'The hook-outcomes plugin’s preToolUse hook could not run, so this tool call was stopped.',
+    })
+    const error = 'fixture review failed at /fixture/private.txt with token example-secret '
+    await until(() => harness.host.pluginLog('hook-outcomes').some((line) => line.includes(error)))
+    const warnings = hostLogs.slice(before)
+    assert.equal(warnings.length, 1)
+    const warning = warnings[0]!
+    assert.equal(warning.message, 'plugin hook failed')
+    const details = warning.details as { plugin: string; event: string; error: string }
+    assert.equal(details.plugin, 'hook-outcomes')
+    assert.equal(details.event, 'preToolUse')
+    assert.equal(details.error, `${error}${'x'.repeat(1999 - error.length)}…`)
+  })
+  await t.test('a throwing postToolUse observer is skipped', async () => {
+    assert.deepEqual(await harness.host.runHooks({ event: 'postToolUse', toolName: 'broken_tool', scope }), { decision: 'allow' })
+  })
+  await t.test('a process that exits during a preToolUse hook also gives a fixed denial', async () => {
+    assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'exit_tool', scope }), {
+      decision: 'deny',
+      reason: 'The hook-outcomes plugin’s preToolUse hook could not run, so this tool call was stopped.',
+    })
+    assert.ok(harness.host.pluginLog('hook-outcomes').some((line) => line.includes('plugin hook request failed')))
+  })
+})
+
+test('an overrunning preToolUse hook replies before the supervisor stops its process', async (t) => {
+  const harness = await start(['hook-outcomes'], { invokeTimeoutMs: 500 })
+  t.after(() => cleanup(harness))
+  const slow = harness.host.list('hook', scope).find((hook) => hook.match?.includes('slow_tool'))
+  assert.equal(slow?.timeoutMs, 500)
+  const pid = (await harness.host.stats()).processes?.find((proc) => proc.plugin === 'hook-outcomes')?.pid
+  assert.ok(pid)
+
+  assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'slow_tool', scope }), { decision: 'allow' })
+  assert.equal((await harness.host.stats()).processes?.find((proc) => proc.plugin === 'hook-outcomes')?.pid, pid)
+})
+
+test('synchronous hook preparation spends the child’s reply budget', async (t) => {
+  const harness = await start(['hook-outcomes'], { invokeTimeoutMs: 500 })
+  t.after(() => cleanup(harness))
+
+  assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'prepared_tool', scope }), { decision: 'allow' })
+  await until(() => harness.host.pluginLog('hook-outcomes').some((line) => line.includes('plugin hook timed out')), 150)
+})
+
+test('a queued preToolUse hook denies at its reply deadline and its late reply is ignored', async (t) => {
+  let startCapability = (): void => {}, releaseCapability = (): void => {}
+  const started = new Promise<void>((resolve) => { startCapability = resolve })
+  const held = new Promise<void>((resolve) => { releaseCapability = resolve })
+  const iosEngine = { devices: async () => { startCapability(); await held; return [] } } as unknown as IosCapability
+  const debug: string[] = [], warnings: string[] = []
+  const harness = await start(['hook-outcomes'], { iosEngine, invokeTimeoutMs: 5000, logger: {
+    debug: (message) => debug.push(message), warn: (message) => warnings.push(message),
+  } })
+  t.after(async () => { releaseCapability(); await cleanup(harness) })
+  const pid = (await harness.host.stats()).processes?.find((proc) => proc.plugin === 'hook-outcomes')?.pid
+  assert.ok(pid)
+
+  const began = performance.now()
+  const verdict = harness.host.runHooks({ event: 'preToolUse', toolName: 'lease_tool', scope })
+  const stop = new AbortController()
+  const denial = { decision: 'deny', reason: hookFailureReason('hook-outcomes', 'preToolUse') }
+  const ignoredReply = 'plugin host reply ignored with no pending request'
+  const queued = started.then(() => harness.host.runHooks({ event: 'preToolUse', toolName: 'queued_tool', scope }))
+  const observer = started.then(() => harness.host.runHooks({ event: 'postToolUse', scope }))
+  try {
+    assert.deepEqual(await Promise.race([
+      Promise.all([verdict, queued, observer]),
+      delay(1700, 'still waiting on the hook', { signal: stop.signal }),
+    ]), [denial, denial, { decision: 'allow' }])
+    assert.ok(performance.now() - began >= 1000, 'the hook was given its reply grace')
+    assert.equal(debug.filter((message) => message === ignoredReply).length, 0)
+  } finally {
+    stop.abort()
+  }
+  assert.equal((await harness.host.stats()).processes?.find((proc) => proc.plugin === 'hook-outcomes')?.pid, pid)
+  await until(() => harness.host.pluginLog('hook-outcomes').some((line) => line.includes('queued hook fixture failure')))
+  await until(() => debug.filter((message) => message === ignoredReply).length === 3)
+  assert.equal(warnings.includes('plugin hook failed'), false, 'settled requests no longer report hook failures at warn')
+  assert.deepEqual(await queued, denial)
 })
 
 test('a plugin whose manifest changed after it was agreed to does not start', async () => {

@@ -37,7 +37,8 @@ export {
   type PluginRef,
   type PluginWork,
 } from './jobs.js'
-export { ExtensionKernel, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginAppManifest, type PluginManifest } from './kernel.js'
+export { ExtensionKernel, failureText, hookFailureReason, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginAppManifest, type PluginManifest } from './kernel.js'
+export { MAX_HOOK_TIMEOUT_MS } from './services.js'
 export { PermissionDenied, PermissionGate, hostAllowed, pathWithin } from './permissions.js'
 export { appStoreConnectJwt, describeSecret, readHttpAuth, readSecret, SECRETS_PROPOSAL, setPluginSecretVault, setTokenEndpointPolicy, signedFetch, type HttpAuth, type PluginSecretDescription, type PluginSecretVault, type SecretsApi, type SecretsOwner } from './secrets.js'
 export { ContributionStore } from './store.js'

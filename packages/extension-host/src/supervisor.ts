@@ -26,12 +26,15 @@ import {
   BrowserInvocations,
   ConsentRecord,
   consentPath,
+  failureText,
   FolderMovedError,
+  hookFailureReason,
   inspect as inspectPackage,
   installedFrom,
   stageReload,
   listInstalled,
   manifestActionsProblem,
+  MAX_HOOK_TIMEOUT_MS,
   mergePermissions,
   pluginsRoot,
   proposalsRefusedSentence,
@@ -105,6 +108,7 @@ import {
   type PluginRuntimeProber,
 } from './confinement.js'
 import {
+  boundHookFailure,
   EXTENSION_PROTOCOL_VERSION,
   isChildMessage,
   type BrowserSettingsWire,
@@ -166,6 +170,8 @@ const CHILD_ENTRY = fileURLToPath(new URL('./child.js', import.meta.url))
 
 /** Where a request may wait before the child is declared wedged. */
 const DEFAULT_INVOKE_TIMEOUT_MS = 30_000
+/** Let the child report a skipped hook after its own deadline fires. */
+const HOOK_REPLY_GRACE_MS = 1_000
 /** How long a stopped job's code may run on before its process is ended with it. */
 const DEFAULT_JOB_STOP_GRACE_MS = 10_000
 /** Restart delays; after the last one the host stays down until asked again. */
@@ -1127,7 +1133,10 @@ export class PluginHostProcess {
       return
     }
     const pending = this.#pending.get(parsed.id)
-    if (!pending) return
+    if (!pending) {
+      this.#logger.debug?.('plugin host reply ignored with no pending request', { id: parsed.id })
+      return
+    }
     this.#pending.delete(parsed.id)
     if (pending.timer) clearTimeout(pending.timer)
     if ('error' in parsed) pending.reject(new Error(parsed.error.message))
@@ -2598,11 +2607,27 @@ export class PluginHostProcess {
     if (!child?.stdin?.writable) throw new Error('The plugin host is not running.')
     const id = ++this.#nextId
     const timeoutMs = this.#options.invokeTimeoutMs ?? DEFAULT_INVOKE_TIMEOUT_MS
+    const hookParams = method === 'hooks/runOne' ? params as PluginHostMethods['hooks/runOne']['params'] : undefined
+    let hookTimeoutMs: number | undefined
+    if (hookParams) {
+      const hookId = this.#namespaced(hookParams.id)
+      const hook = this.#contributions.find((entry) => entry.id === hookId)
+      const declared = hook?.kind === 'hook' && Number.isFinite(hook.timeoutMs) ? hook.timeoutMs : MAX_HOOK_TIMEOUT_MS
+      hookTimeoutMs = Math.min(declared, MAX_HOOK_TIMEOUT_MS) + HOOK_REPLY_GRACE_MS
+    }
     return new Promise((resolve, reject) => {
       const pending: Pending = { resolve: resolve as (value: unknown) => void, reject, timer: null }
       const arm = () => {
         pending.timer = setTimeout(() => {
           this.#pending.delete(id)
+          if (hookParams) {
+            const { event } = hookParams.invocation
+            const verdict: PluginHostMethods['hooks/runOne']['result'] = event === 'preToolUse'
+              ? { decision: 'deny', reason: hookFailureReason(this.#options.plugin?.id ?? 'unknown', event) }
+              : { decision: 'allow' }
+            pending.resolve(verdict)
+            return
+          }
           if (app) {
             // A page's call may run long without the process being wedged:
             // the page is answered, the handler is told to stop, and the
@@ -2624,11 +2649,12 @@ export class PluginHostProcess {
           reject(new Error(`The plugin host did not answer within ${Math.round(timeoutMs / 1000) || 1}s and was restarted. A plugin is monopolising it.`))
           this.#logger.warn?.('plugin host wedged; killing', { method })
           child.kill('SIGKILL')
-        }, timeoutMs)
+        }, hookTimeoutMs ?? timeoutMs)
         pending.timer.unref?.()
       }
       let held = 0
-      if (lease) lease.hold = () => {
+      // A hook's reply deadline includes time spent waiting on host capabilities.
+      if (lease && hookTimeoutMs === undefined) lease.hold = () => {
         held++
         if (pending.timer) clearTimeout(pending.timer)
         pending.timer = null
@@ -3654,19 +3680,25 @@ export class SupervisedExtensionHost {
         .filter((hook) => hook.event === invocation.event)
         .filter((hook) => !hook.match || (invocation.toolName !== undefined && hook.match.includes(invocation.toolName)))
         .filter((hook) => !query || scopeApplies(hook.scope, query))
-        .map((hook) => ({ hook, proc: member.proc! })))
+        .map((hook) => ({ hook, member, proc: member.proc! })))
     // A stable sort: equal priorities keep install order, then registration order.
     matching.sort((a, b) => a.hook.priority - b.hook.priority)
-    for (const { hook, proc } of matching) {
+    for (const { hook, member, proc } of matching) {
       try {
-        const verdict = await proc.call('hooks/runOne', { id: proc.strip(hook.id), invocation })
+        const { failure, ...verdict } = await proc.call('hooks/runOne', { id: proc.strip(hook.id), invocation })
+        if (typeof failure === 'string') {
+          this.#logger.warn?.('plugin hook failed', {
+            plugin: member.id, hook: hook.id, event: hook.event, error: boundHookFailure(failure),
+          })
+        }
         if (verdict.decision !== 'allow') return verdict
       } catch (error) {
         // Fail closed: a review that could not run must not read as approval.
-        return {
-          decision: 'deny',
-          reason: `A plugin hook could not run: ${error instanceof Error ? error.message : String(error)}`,
-        }
+        const message = 'plugin hook request failed'
+        const details = { plugin: member.id, hook: hook.id, event: hook.event, error: failureText(error) }
+        this.#logger.warn?.(message, details)
+        remember(member.log, JSON.stringify({ level: 'warn', message, details }))
+        return { decision: 'deny', reason: hookFailureReason(member.id, hook.event) }
       }
     }
     return own

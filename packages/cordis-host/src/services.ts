@@ -151,6 +151,8 @@ export class ToolsService extends Service {
 
 // ---------------------------------------------------------------------- hooks
 
+export const MAX_HOOK_TIMEOUT_MS = 30_000
+
 export interface HookSpec {
   readonly event: HookEvent
   readonly match?: readonly string[]
@@ -186,7 +188,7 @@ export class HooksService extends Service {
         event: spec.event,
         ...(spec.match ? { match: spec.match } : {}),
         priority: spec.priority ?? 100,
-        timeoutMs: Math.min(spec.timeoutMs ?? 5_000, 30_000),
+        timeoutMs: Math.min(spec.timeoutMs ?? 5_000, MAX_HOOK_TIMEOUT_MS),
       },
       { hook: spec.handle },
     )
