@@ -87,13 +87,32 @@ test('redacting a local destination preserves inline-route offsets on both sides
   assert.equal(answer('[`/v2/headers`](/tmp/g) then `/v1/orders/42`'), '[`/v2/headers`](…) then `/v1/orders/42`')
 })
 
+test('local reference definitions redact the entire destination', () => {
+  const source = '[Open][local]\n\n[local]: /oauth/callback?state=(outer(inner))&code=short-example'
+  const shown = '[Open][local]\n\n[local]: …'
+  assert.equal(scrubText(source), shown)
+  assert.equal(answer(source), shown)
+  assert.equal(scrubProjectText(source, cwd), shown)
+  assert.equal(scrubText('[local]: </tmp/with spaces> "Preview"'), '[local]: … "Preview"')
+  assert.equal(scrubText('[remote]: https://example.com/diagram'), '[remote]: https://example.com/…')
+})
+
+for (const separator of [',', ';', '|']) {
+  test(`a path before ${separator} does not swallow the next URL's scheme`, () => {
+    const source = `Saved /tmp/g.conf${separator}https://example.com/auth?code=short-example`
+    assert.equal(scrubText(source), `Saved …${separator}https://example.com/…`)
+  })
+}
+
 test('a dot followed by a filename extension is redacted with the path', () => {
   assert.equal(scrubText('Saved /tmp/g.conf (backup)'), 'Saved … (backup)')
   assert.equal(scrubText('Saved /tmp/g.conf.'), 'Saved ….')
+  assert.equal(scrubText('Saved /tmp/g.conf(backup)'), 'Saved …(backup)')
+  assert.equal(scrubText('Saved /tmp/g.testdata(backup)'), 'Saved …(backup)')
 })
 
-test('regex calls survive scrubbing', () => {
-  for (const text of ['/^x$/.test(s)', '/a+b/.test(x)', '/^x$/.source']) {
+test('regex members survive scrubbing', () => {
+  for (const text of ['/^x$/.test(s)', '/a+b/.test(x)', '/^x$/.source', '/^x$/g.source', '/^x$/g.exec(s)']) {
     assert.equal(scrubText(text), text)
     assert.equal(scrubProjectText(text, cwd), text)
   }
@@ -125,6 +144,23 @@ test('any filesystem error except ENOENT keeps a route redacted', () => {
       if (path === blocked) throw Object.assign(new Error('Denied'), { code: 'EACCES' })
       return absent()
     }), '`…`')
+  }
+})
+
+for (const path of ['/hd-route-review-missing/staging/../../etc/hosts', '/route-fixture/./orders', '/route-fixture/..', '/.']) {
+  test(`a path with traversal syntax is redacted without filesystem probes: ${path}`, () => {
+    const checks: string[] = []
+    assert.equal(answer(`\`${path}\``, candidate => { checks.push(candidate); return absent() }), '`…`')
+    assert.deepEqual(checks, [])
+  })
+}
+
+test('encoded and backslash spellings still take legacy redaction without filesystem probes', () => {
+  for (const path of ['/route-fixture/staging/%2e%2e/orders', '/route-fixture/staging/..\\orders']) {
+    const source = `\`${path}\``
+    const checks: string[] = []
+    assert.equal(answer(source, candidate => { checks.push(candidate); return absent() }), scrubText(source))
+    assert.deepEqual(checks, [])
   }
 })
 

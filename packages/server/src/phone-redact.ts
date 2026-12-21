@@ -19,17 +19,25 @@ const TEXT_LIMIT = 4000
 
 const EMAIL = /[^\s@<>()"']+@[^\s@<>()"']+\.[^\s@<>()"']+/g
 const URL_WITH_REST = /\bhttps?:\/\/[^\s<>"'`)\]/?#]+[/?#][^\s<>"'`)\]]*/g
+const URL_SCHEME = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\//.source
+const URL_TOKEN = new RegExp(URL_SCHEME + /[^\s<>"'`)\]]+/.source, 'g')
+// Stop slash tokens before a URL scheme, leaving adjacent separators in the surrounding text.
+const BEFORE_URL = `(?![,;|]?${URL_SCHEME})`
 // Require nonempty segments, and exclude regex syntax. URLs and regex literals are protected tokens below. A path
 // begins a token: a slash glued to a word, a glob's `*`, a closing bracket (`${root}/src`) or a `.` or `..` that
 // opens its own token continues a relative path, and rewriting it would show code that is not what the agent wrote.
 // A full stop glued to a path (`file.txt./home/…`) does not make it relative.
-const PATH = /(?<![\w:/*)\]}])(?<!(?:^|[\s"'`(\[{<>=,;|&/])\.{1,2})(?:[A-Za-z]:\\[^\s"'`)<>{}\[\]\\/]+(?:\\[^\s"'`)<>{}\[\]\\/]+)+|~\/[^\s"'`)<>{}\[\]\\/]+(?:\/[^\s"'`)<>{}\[\]\\/]+)*|\/(?:[^\s"'`)<>{}\[\]\\/]+\/)+[^\s"'`)<>{}\[\]\\/]+)/g
-const URL_TOKEN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`)\]]+/gi
-const REGEX_METHOD = /\.[A-Za-z_$][\w$]*\(/y
-const REGEX = new RegExp(String.raw`(?<![\w/])\/(?:\\.|[^\\/\r\n])+\/(?:[dgimsuvy]*(?=[\s,);\]}]|${REGEX_METHOD.source}|$)|(?=\.))`, 'g')
+const PATH_START = /(?<![\w:/*)\]}])(?<!(?:^|[\s"'`(\[{<>=,;|&/])\.{1,2})/.source
+const PATH_SEGMENT = `(?:${BEFORE_URL}${/[^\s"'`)<>{}\[\]\\/]/.source})+`
+const PATH = new RegExp(String.raw`${PATH_START}(?:[A-Za-z]:\\${PATH_SEGMENT}(?:\\${PATH_SEGMENT})+|~\/${PATH_SEGMENT}(?:\/${PATH_SEGMENT})*|\/(?:${PATH_SEGMENT}\/)+${PATH_SEGMENT})`, 'g')
+const REGEX_MEMBER = /\.(?:(?:test|exec|toString)\(|(?:source|flags|global|ignoreCase|multiline|sticky|unicode|dotAll|hasIndices|lastIndex)(?![\w$]))/y
+const REGEX_FLAGS = '[dgimsuvyDGIMSUVY]'
+const REGEX = new RegExp(String.raw`(?<![\w/])\/(?:${BEFORE_URL}(?:\\${BEFORE_URL}.|[^\\/\r\n]))+\/(?:${REGEX_FLAGS}*(?=[\s,);\]}]|${REGEX_MEMBER.source}|$)|(?=\.))`, 'g')
 const REGEX_LITERAL = new RegExp(`^(?:${REGEX.source})$`, 'i')
 const ABSOLUTE_PATH = new RegExp(`^(?:${PATH.source})$`, 'i')
-const TEXT_TOKEN = new RegExp(`${URL_TOKEN.source}|${REGEX.source}|${PATH.source}`, 'gi')
+// An extension that resembles a regex call belongs to the path. Leave the parenthetical text after it intact.
+const PATH_BEFORE_PARENS = String.raw`${PATH_START}\/${PATH_SEGMENT}\/${REGEX_FLAGS}+\.[A-Za-z_$][\w$]*(?=\()`
+const TEXT_TOKEN = new RegExp(`${URL_TOKEN.source}|${REGEX.source}|${PATH_BEFORE_PARENS}|${PATH.source}`, 'g')
 const CREDENTIALLED_URL = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi
 const ASSIGNMENT_KEY = /\b([a-z][a-z0-9_-]*(?:[ \t]+key)?["']?[ \t]*(?:=|:(?!\/\/))[ \t]*)/gi
 const ASSIGNMENT_VALUE = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:bearer|basic)[ \t]+[^\s,;"'<>)}\]]+|[^\s,;"'<>)}\]]+)/i
@@ -70,11 +78,13 @@ const withoutLinkRests = (text: string): string => text.replace(URL_WITH_REST, l
   try { return `${new URL(link).origin}/…` } catch { return '…' }
 })
 
-interface RouteSpan { readonly from: number; readonly to: number; readonly content: string; readonly path: string; readonly root: string }
+interface TextRange { readonly from: number; readonly to: number }
+interface RouteSpan extends TextRange { readonly content: string; readonly path: string; readonly root: string }
 const INLINE_ROUTE = /^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?(\/([A-Za-z0-9._~{}:-]+)(?:\/[A-Za-z0-9._~{}:-]+)*\/?)$/
+const DOT_SEGMENT = /\/\.{1,2}(?:\/|$)/
 type MarkdownTree = ReturnType<typeof parser.parse>
 
-const routeSpans = (text: string, markdown?: MarkdownTree): RouteSpan[] => {
+const routeSpans = (text: string, markdown?: MarkdownTree, localPaths?: TextRange[]): RouteSpan[] => {
   const spans: RouteSpan[] = []
   if (!text.includes('`')) return spans
   const tree = markdown ?? parser.parse(text)
@@ -86,31 +96,39 @@ const routeSpans = (text: string, markdown?: MarkdownTree): RouteSpan[] => {
       if (!open || !close || open.to - open.from !== 1 || close.to - close.from !== 1) return false
       const content = text.slice(open.to, close.from)
       const match = INLINE_ROUTE.exec(content)
-      if (match && match[0] === content && withoutIdentities(content) === content) {
-        spans.push({ from: open.from, to: close.to, content, path: match[1]!, root: match[2]! })
-      }
+      if (!match || match[0] !== content) return false
+      const path = match[1]!
+      if (DOT_SEGMENT.test(path)) localPaths?.push({ from: close.from - path.length, to: close.from })
+      else if (withoutIdentities(content) === content) spans.push({ from: open.from, to: close.to, content, path, root: match[2]! })
       return false
     },
   })
   return spans
 }
 
-/** Replace the full destination, including balanced parentheses and any query within it. */
-const withoutLocalDestinations = (text: string, markdown: MarkdownTree, edit: Edit): string => {
-  let at = 0, result = ''
+/** Select the full destination, including balanced parentheses and any query within it. */
+const localDestinations = (text: string, markdown: MarkdownTree): TextRange[] => {
+  const paths: TextRange[] = []
   markdown.iterate({
     enter(node) {
       if (node.name !== 'URL') return
       const parent = node.node.parent?.name
-      if (parent !== 'Link' && parent !== 'Image') return
+      if (parent !== 'Link' && parent !== 'Image' && parent !== 'LinkReference') return
       const source = text.slice(node.from, node.to)
       const destination = source.startsWith('<') ? source.slice(1, -1) : source
-      if (!win32.isAbsolute(destination)) return
-      result += text.slice(at, node.from) + '…'
-      at = node.to
-      edit(node.from, node.to, 1)
+      if (win32.isAbsolute(destination)) paths.push({ from: node.from, to: node.to })
     },
   })
+  return paths
+}
+
+const withoutLocalPaths = (text: string, paths: TextRange[], edit: Edit): string => {
+  let at = 0, result = ''
+  for (const { from, to } of paths.sort((a, b) => a.from - b.from)) {
+    result += text.slice(at, from) + '…'
+    at = to
+    edit(from, to, 1)
+  }
   return result + text.slice(at)
 }
 
@@ -140,14 +158,15 @@ interface RouteProjection {
 
 /** Preserve source syntax while redacting actual paths, credentialed URLs and named secret values. */
 const redact = (text: string, cwd?: string, projection?: RouteProjection): string => {
-  const markdown = text.includes('](') ? parser.parse(text) : undefined
-  const routes = projection ? routeSpans(text, markdown) : []
-  const linked = markdown ? trackRoutes(routes, edit => withoutLocalDestinations(text, markdown, edit)) : { text, spans: routes }
-  const credentialled = linked.spans.length ? trackRoutes(linked.spans, edit => linked.text.replace(CREDENTIALLED_URL, (match: string, scheme: string, at: number) => {
+  const markdown = text.includes('](') || text.includes(']:') ? parser.parse(text) : undefined
+  const localPaths = markdown ? localDestinations(text, markdown) : []
+  const routes = projection ? routeSpans(text, markdown, localPaths) : []
+  const localRedacted = localPaths.length ? trackRoutes(routes, edit => withoutLocalPaths(text, localPaths, edit)) : { text, spans: routes }
+  const credentialled = localRedacted.spans.length ? trackRoutes(localRedacted.spans, edit => localRedacted.text.replace(CREDENTIALLED_URL, (match: string, scheme: string, at: number) => {
     const replacement = `${scheme}…@`
     edit(at, at + match.length, replacement.length)
     return replacement
-  })) : { text: linked.text.replace(CREDENTIALLED_URL, '$1…@'), spans: linked.spans }
+  })) : { text: localRedacted.text.replace(CREDENTIALLED_URL, '$1…@'), spans: localRedacted.spans }
   const cleaned = credentialled.spans.length
     ? trackRoutes(credentialled.spans, edit => withoutSecretValues(credentialled.text, edit))
     : { text: withoutSecretValues(credentialled.text), spans: credentialled.spans }
@@ -159,7 +178,7 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection): strin
     result += withoutIdentities(safe.slice(at, match.index))
     const token = match[0]
     const end = match.index + token.length
-    REGEX_METHOD.lastIndex = end
+    REGEX_MEMBER.lastIndex = end
     while (kept[spanIndex] && kept[spanIndex]!.to <= match.index) spanIndex++
     const span = kept[spanIndex]
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(token)) {
@@ -167,7 +186,7 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection): strin
       const [, scheme = '', host = '', rest = ''] = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(token) ?? []
       const link = scheme + withoutKeyShapes(host) + withoutIdentities(rest)
       result += cwd ? link : withoutLinkRests(link)
-    } else if ((REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]\s*$/.test(safe.slice(0, match.index)) || REGEX_METHOD.test(safe)))) {
+    } else if (REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]\s*$/.test(safe.slice(0, match.index)) || REGEX_MEMBER.test(safe))) {
       result += withoutIdentities(token)
     } else if (projection && span && span.from < match.index && end < span.to && !seenRoots.has(span.root.toLowerCase())) {
       if (!projection.restored.has(span.from)) {
@@ -285,7 +304,7 @@ export const scrubAnswer = (text: string, localFolders: readonly (string | null 
   let projected = project()
   if (projected.rejected.size) projected = project(projected.rejected)
   if (projected.rejected.size) {
-    const whole = tidyText(redact(text))
+    const whole = tidyText(redact(text, undefined, { keep: () => false, restored: new Map() }))
     return { markdown: shorten(whole, TEXT_LIMIT), truncated: whole.length > TEXT_LIMIT }
   }
   if (projected.text.length <= TEXT_LIMIT) return { markdown: projected.text, truncated: false }
