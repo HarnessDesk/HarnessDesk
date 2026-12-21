@@ -131,4 +131,13 @@ test('one kit runs at a time in a process', async (t) => {
   await kit.dispose()
   const next = await startKit()
   await next.dispose()
+
+  const both = await Promise.allSettled([startKit(), startKit()])
+  assert.deepEqual(both.map((one) => one.status).sort(), ['fulfilled', 'rejected'], 'two kits started at once: one of them is refused')
+  const refused = both.find((one) => one.status === 'rejected')
+  assert.match(String((refused as PromiseRejectedResult).reason), /already running/)
+  await (both.find((one) => one.status === 'fulfilled') as PromiseFulfilledResult<Awaited<ReturnType<typeof startKit>>>).value.dispose()
+  await assert.rejects(startKit({ checkout: { files: { '../outside.txt': 'no' } } }))
+  const after = await startKit()
+  await after.dispose()
 })

@@ -72,7 +72,10 @@ const answerOf = async (script: ConsentScript | undefined, question: ConsentQues
   return said
 }
 
-let running: Kit | null = null
+// The kit that holds this process's consent port, or `starting` while one is
+// being made: the slot is taken before the first await, so two kits started at
+// once cannot both pass the check and share one port.
+let running: Kit | 'starting' | null = null
 
 /**
  * A plugin under test, in the host it ships into.
@@ -129,11 +132,14 @@ export class Kit {
 
   static async start(options: KitOptions = {}): Promise<Kit> {
     if (running) throw new Error('A test kit is already running in this process; dispose it before starting another.')
-    const root = await realpath(await mkdtemp(join(tmpdir(), 'hd-plugin-kit-')))
-    const programs = new Programs(join(root, 'bin'))
+    running = 'starting'
+    let root: string | null = null
+    let programs: Programs | null = null
     let host: SupervisedExtensionHost | null = null
     let board: JobBoard | null = null
     try {
+      root = await realpath(await mkdtemp(join(tmpdir(), 'hd-plugin-kit-')))
+      programs = new Programs(join(root, 'bin'))
       const checkout = await Checkout.create(join(root, 'checkout'), options.checkout)
       await programs.start(options.programs ?? {})
       const agents = new ScriptedAgents(options.agents)
@@ -183,8 +189,9 @@ export class Kit {
       setConsentPort(null)
       await board?.dispose().catch(() => undefined)
       await host?.dispose().catch(() => undefined)
-      await programs.stop()
-      await rm(root, { recursive: true, force: true })
+      await programs?.stop()
+      if (root) await rm(root, { recursive: true, force: true })
+      running = null
       throw error
     }
   }
