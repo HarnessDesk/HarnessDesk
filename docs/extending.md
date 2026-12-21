@@ -1106,7 +1106,7 @@ Both are [proposed APIs](#proposed-apis), so they can still change: name them
 in the manifest to get them.
 
 ```json
-{ "id": "acme.release", "proposedApi": ["jobs", "artifacts"] }
+{ "id": "acme-release", "proposedApi": ["jobs", "artifacts"] }
 ```
 
 A job's own `job.artifacts.put` comes with `jobs`; `ctx.artifacts` (putting
@@ -1984,8 +1984,93 @@ A plugin made with `harnessdesk plugin new` carries this test already
 `loadInstalled` into a real `ExtensionKernel` and runs the example tool. The
 host package is private to HarnessDesk, so that part of the test runs where
 `@harnessdesk/cordis-host` resolves from the plugin's folder, such as a
-HarnessDesk checkout, and reports itself skipped elsewhere; a test kit an
-author can install on its own is not available yet.
+HarnessDesk checkout, and reports itself skipped elsewhere.
+
+#### The test kit
+
+An in-process kernel answers whether the plugin registers what it should. It
+does not answer whether the plugin works the way a person will run it:
+installed, in a process of its own, with the permission gate between it and
+the machine. `@harnessdesk/plugin-testkit` (`packages/plugin-testkit`) does.
+`startKit` starts the real plugin host with a scratch git checkout as its
+workspace. `kit.load(path)` installs the plugin through the installer, as
+**Add plugin** does, and starts it confined (on Node 26 and later, where the
+runtime can confine it). From there the test plays everyone the plugin talks to:
+
+- **The agent.** `kit.callTool(name, args)` calls a tool the way an adapter does,
+  resolving it by name, running `preToolUse` hooks first and `postToolUse` hooks
+  after. `kit.agent()` is a conversation of its own, and every call it makes is
+  kept in its `transcript`.
+- **The person.** A step that waits for a person (an `action` or
+  `requiresApproval`) is decided by the host before the plugin runs it, as in
+  the app. `consent` answers `'yes'`, `'no'` or `'observe'`, or a function of the
+  question. With no answer the step is refused. `kit.consent.asked` keeps every
+  question with its sentence and action.
+- **The programs.** A program `ctx.shell` runs by name can be scripted with
+  `programs: { xcodebuild: (call) => ({ stdout: '…' }) }`. A function that
+  returns nothing marks the call unexpected. A program with no script runs for
+  real (git does, in the scratch checkout). `kit.ran` lists the scripted calls
+  and `kit.unexpected` the unscripted ones. A program run by an absolute path
+  cannot be scripted, so run it by name.
+- **Other agents.** `agents` is a recording of what `ctx.agents.ask` answers, in
+  order. An ask the recording does not have is refused.
+
+What the manifest does not grant is refused at the gate exactly as in the app,
+and the refusal is the tool's answer:
+
+```js
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { resultText, startKit } from '@harnessdesk/plugin-testkit'
+
+test('archiving waits for a person, and the archive is never uploaded', async (t) => {
+  const kit = await startKit({
+    checkout: { files: { 'VERSION': '1.4.0\n' }, remote: ['main'] },
+    programs: { xcodebuild: (call) => call.args.includes('archive') ? { stdout: 'ARCHIVE SUCCEEDED\n' } : undefined },
+  })
+  t.after(() => kit.dispose())
+  await kit.load(new URL('..', import.meta.url).pathname)
+
+  assert.equal((await kit.callTool('release_archive')).ok, false)       // nobody answered
+  kit.consent.answer('yes')
+  assert.match(resultText(await kit.callTool('release_archive')), /archived/)
+  assert.ok(kit.ran.every((call) => !call.args.includes('-exportArchive')))
+
+  const write = await kit.callTool('release_notes', { text: 'Fixes' })   // no workspace.write
+  assert.match(resultText(write), /Permission denied: workspace\.write/)
+})
+```
+
+A job runs in the plugin's process too. `kit.startJob(kind, input)` starts it
+the way an agent does, `kit.settled(id)` waits for it to end, and
+`kit.artifacts({ job })` and `kit.readArtifact(id)` read what it made. Panels are
+read with `kit.panels()`, which holds the data the plugin last sent.
+`agent.tape()` turns a sitting into a recording, and `agent.replay(tape)` plays
+it back and names each answer that moved. One kit runs at a time in a process,
+and `kit.dispose()` stops the plugin's process and removes the scratch folders.
+Register it with `t.after` as soon as the kit starts. A kit left running keeps
+its plugin's process alive, and with it the test file's.
+
+Like the host, the kit is private to HarnessDesk and is not published. A
+plugin kept elsewhere uses it from a HarnessDesk checkout pinned to the release
+it targets, after `pnpm run build:node`, by resolving the package from there
+(`packages/plugin-testkit/test/kit.test.ts` is the reference, on a sample
+plugin that does one of each thing). The kit needs no network, account or
+agent of the machine's.
+
+`@harnessdesk/plugin-types` (`packages/plugin-types`) is the API as declarations
+alone: `HarnessContext`, `HarnessPluginModule`, `HarnessPlugin` and
+`PluginManifestFile`, written from `packages/cordis-host/plugin-api.md` by
+`pnpm plugin-api` and versioned with `PLUGIN_API_VERSION`. A plugin typed
+against it is typed against exactly what that version promises, and the
+report's `--check` reads the package back with the report's own reader to hold
+it to that. It holds no code and is not published either.
+
+Every built-in plugin is held to the outside path the same way:
+`node script/plugins-out-of-process.mjs` packs each one with `plugin pack`,
+installs it from the `.tgz` into the kit's host, and requires it to come up
+confined with the same tools and contributions it has in process. CI runs it as
+**Built-in plugins out of process** whenever a change touches that path.
 
 ## Writing a runtime adapter
 

@@ -1,0 +1,18 @@
+{
+  "id": "sample",
+  "name": "Sample",
+  "description": "A plugin the test kit's own tests load: one of each thing a plugin does.",
+  "version": "1.0.0",
+  "engines": { "harnessdesk": "^1.3" },
+  "main": "./index.js",
+  "permissions": {
+    "workspace": { "read": true },
+    "shell": true,
+    "ui": { "contribute": true },
+    "agents": { "invoke": true }
+  },
+  "proposedApi": ["jobs", "artifacts", "consent"],
+  "actions": [
+    { "id": "publish", "sentence": "Publish {build}", "undoable": false }
+  ]
+}

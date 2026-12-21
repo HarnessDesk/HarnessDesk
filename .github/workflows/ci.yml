@@ -47,6 +47,7 @@ jobs:
       unit_shard_count: ${{ steps.paths.outputs.unit_shard_count }}
       unit_shards: ${{ steps.paths.outputs.unit_shards }}
       node_jobs: ${{ steps.paths.outputs.node_jobs }}
+      plugins: ${{ steps.paths.outputs.plugins }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -251,6 +252,40 @@ jobs:
           path: output/node-tests/
           retention-days: 7
           if-no-files-found: ignore
+
+  # Every built-in plugin, the way an outside plugin arrives: packed with
+  # `plugin pack`, installed through the installer from the .tgz and started in
+  # a confined process of its own (script/plugins-out-of-process.mjs). The
+  # planner runs it for the full tier and for a change on that path.
+  plugins:
+    name: Built-in plugins out of process
+    needs: changes
+    if: needs.changes.outputs.plugins == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.4.1
+
+      - uses: actions/setup-node@v7
+        with:
+          # A plugin's process runs confined only where the permission model
+          # refuses the network, which Node 26 has and Node 22 does not.
+          node-version: 26
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm run build:node
+
+      - name: Install every built-in plugin from a packed copy
+        run: node script/plugins-out-of-process.mjs
 
   ui-typecheck:
     name: UI typecheck and desktop tests
@@ -496,7 +531,7 @@ jobs:
   verify:
     name: "${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && 'Label ignored: Build, typecheck, test' || 'Build, typecheck, test' }}"
     runs-on: ubuntu-latest
-    needs: [node-tests, ui-tests, gates, ios-native-tests]
+    needs: [changes, node-tests, ui-tests, gates, ios-native-tests, plugins]
     if: always() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci')
     timeout-minutes: 5
 
@@ -507,9 +542,17 @@ jobs:
           UI_TESTS_RESULT: ${{ needs.ui-tests.result }}
           GATES_RESULT: ${{ needs.gates.result }}
           IOS_NATIVE_RESULT: ${{ needs.ios-native-tests.result }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          PLUGINS_SELECTED: ${{ needs.changes.outputs.plugins }}
+          PLUGINS_RESULT: ${{ needs.plugins.result }}
         run: |
           failed=0
-          for part in "node-tests:$NODE_TESTS_RESULT" "ui-tests:$UI_TESTS_RESULT" "gates:$GATES_RESULT" "ios-native-tests:$IOS_NATIVE_RESULT"; do
+          # The plugins job is the one part the planner may leave out: skipped
+          # counts only when the planner ran and said the change is off its path.
+          if [ "$CHANGES_RESULT" = "success" ] && [ "$PLUGINS_SELECTED" = "false" ] && [ "$PLUGINS_RESULT" = "skipped" ]; then
+            PLUGINS_RESULT=success
+          fi
+          for part in "node-tests:$NODE_TESTS_RESULT" "ui-tests:$UI_TESTS_RESULT" "gates:$GATES_RESULT" "ios-native-tests:$IOS_NATIVE_RESULT" "plugins:$PLUGINS_RESULT"; do
             if [ "${part#*:}" != "success" ]; then
               echo "${part%%:*} did not succeed (${part#*:})."
               failed=1
