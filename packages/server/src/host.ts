@@ -423,7 +423,8 @@ const folderReadDeadline = (root: string, startFolder?: string): number =>
 export interface ExtensionHost extends CapabilityRegistry {
   setEnabled(pluginId: string, enabled: boolean): Promise<void>
   reconfigure(pluginId: string, config: Readonly<Record<string, unknown>>): Promise<void>
-  runCommand(name: string, argument: string, scope: { sessionId?: SessionId }): Promise<boolean>
+  /** `owner`, a plugin's instance id, runs that plugin's command and no other's of the same name. */
+  runCommand(name: string, argument: string, scope: { sessionId?: SessionId }, owner?: string): Promise<boolean>
   resolveOne(
     id: ContributionId,
     ref: string | undefined,

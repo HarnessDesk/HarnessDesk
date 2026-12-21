@@ -91,6 +91,7 @@ export type {
   ToolSpec,
   UiSpec,
 } from './services.js'
+export { PANEL_BLOCKS, type PanelBlock, type PanelBlocks, type PanelButton, type PanelChart, type PanelListItem, type PanelMedia, type PanelProgress, type PanelTable, type PanelTableColumn } from './blocks.js'
 export {
   setCapabilityBroker,
   type CapabilityBroker,

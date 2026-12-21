@@ -1209,7 +1209,7 @@ export class PluginHostProcess {
     return contributions
       .filter((entry) => isRecord(entry) && entry.owner === owner && (entry.kind !== 'ui' || bound.permissions.ui.contribute) &&
         (entry.kind !== 'job' || this.#granted(JOBS_PROPOSAL)))
-      .map((entry) => ({ ...entry, owner: own }))
+      .map((entry) => withoutPhone({ ...entry, owner: own }, bound.permissions.ui.phone === true))
   }
 
   /**
@@ -3692,10 +3692,11 @@ export class SupervisedExtensionHost {
     name: string,
     argument: string,
     scope: { sessionId?: SessionId },
+    plugin?: string,
   ): Promise<boolean> {
-    if (await this.#kernel.runCommand(name, argument, scope)) return true
+    if (await this.#kernel.runCommand(name, argument, scope, plugin)) return true
     const owner = [...this.#members.values()].find((member) =>
-      member.enabled && member.proc?.contributions.some((entry) => entry.kind === 'command' && entry.name === name))
+      member.enabled && member.proc?.contributions.some((entry) => entry.kind === 'command' && entry.name === name && (plugin === undefined || String(entry.owner) === plugin)))
     if (!owner?.proc) return false
     // The command exists over there; a failure is an answer, not an absence.
     const profile = this.#browserResolver(scope)
@@ -4031,6 +4032,13 @@ const remember = (log: string[], line: string): void => {
 
 const isRecord = (value: unknown): value is Record<string, unknown> & object =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** A panel keeps its desk drawing without the phone grant; only the grant the person agreed to lets it list the phone. */
+const withoutPhone = (entry: CapabilityContribution, phone: boolean): CapabilityContribution => {
+  if (phone || entry.kind !== 'ui' || (entry.surfaces === undefined && entry.card === undefined)) return entry
+  const { surfaces: _phone, card: _card, ...desk } = entry
+  return desk
+}
 
 /** The instance id the host gives an installed plugin, the same in every process it runs in. */
 export const installedInstanceId = (id: string): PluginInstanceId => pluginInstanceId(`${id}#installed`)

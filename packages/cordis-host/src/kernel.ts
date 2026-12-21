@@ -202,7 +202,7 @@ export const mergePermissions = (
   shell: requested?.shell ?? false,
   network: { hosts: requested?.network?.hosts ?? [] },
   agents: { invoke: requested?.agents?.invoke ?? false },
-  ui: { contribute: requested?.ui?.contribute ?? false },
+  ui: { contribute: requested?.ui?.contribute ?? false, ...(requested?.ui?.phone === true ? { phone: true } : {}) },
   browser: requested?.browser ?? false,
   computer: requested?.computer ?? false,
   ios: requested?.ios ?? false,
@@ -885,8 +885,9 @@ export class ExtensionKernel implements CapabilityRegistry {
     return this.#store.get(id) === entry ? rows : null
   }
 
-  async runCommand(name: string, argument: string, scope: ScopeQuery): Promise<boolean> {
-    const found = this.#store.list('command', scope).find((entry) => entry.name === name)
+  /** Runs the command called `name`; with `owner`, a plugin's instance id, only that plugin's. */
+  async runCommand(name: string, argument: string, scope: ScopeQuery, owner?: string): Promise<boolean> {
+    const found = this.#store.list('command', scope).find((entry) => entry.name === name && (owner === undefined || String(entry.owner) === owner))
     if (!found) return false
     const handler = this.#store.get(found.id)?.command
     if (!handler) return false

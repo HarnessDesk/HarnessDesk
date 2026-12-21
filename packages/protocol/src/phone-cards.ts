@@ -1,0 +1,285 @@
+import { artifactIdOf } from './plugin-jobs.js'
+
+/**
+ * Phone cards: a plugin's panel, drawn by the phone app from data.
+ *
+ * A plugin marks a panel for the phone (`surfaces: ['desk', 'phone']`, under
+ * the `ui.phone` permission) and the desk sends the phone the panel's blocks
+ * as JSON. The phone draws them with its own components; it runs nothing of
+ * the plugin's and fetches nothing for it. Every button names one of the
+ * plugin's own commands, and pressing it asks the desk to run that command.
+ *
+ * This file is the one reading of a panel as a card. The kernel uses it when
+ * the plugin registers the panel, so a plugin hears what is wrong at once,
+ * and the host uses it again for every card it serves, on data that may have
+ * crossed from the plugin's own process. What it returns is built afresh from
+ * the fields named here and nothing else, so a field a plugin adds never
+ * reaches a phone. `docs/phone-cards.md` is the contract the phone follows.
+ */
+
+/**
+ * The newest block set this desk can send. A phone says which set it draws,
+ * and the desk never sends it a block from a newer one: it leaves such a block
+ * out and says how many it left out, so the phone can say part of the card
+ * needs a newer app.
+ */
+export const PHONE_BLOCK_SET = 1
+
+/** A block as a phone card carries it. */
+export type PhoneBlockType = 'markdown' | 'keyValue' | 'list' | 'table' | 'actions' | 'progress' | 'chart' | 'media'
+
+/** The blocks each set adds. A phone that draws set n draws every block of sets 1 to n. */
+export const PHONE_BLOCK_SETS: Readonly<Record<number, readonly PhoneBlockType[]>> = {
+  1: ['markdown', 'keyValue', 'list', 'table', 'actions', 'progress', 'chart', 'media'],
+}
+
+/** The block set a block first appeared in. */
+export const phoneBlockSetOf = (type: PhoneBlockType): number => {
+  for (const [set, types] of Object.entries(PHONE_BLOCK_SETS)) if (types.includes(type)) return Number(set)
+  return Number.POSITIVE_INFINITY
+}
+
+/** Blocks the desk draws and a phone never does. A panel that holds one cannot list the phone. */
+export const DESK_ONLY_BLOCKS: readonly string[] = ['code', 'document', 'tree', 'diff']
+
+/** The most a card may weigh, as the JSON the phone is sent. */
+export const PHONE_CARD_MAX_BYTES = 64 * 1024
+/** The columns of a table a phone shows: the first three. The desk sends no more, and says how many it left. */
+export const PHONE_TABLE_COLUMNS = 3
+/** At most this many blocks on one card, and this many rows, entries, items, buttons or points in one block. */
+export const PHONE_CARD_MAX_BLOCKS = 64
+export const PHONE_BLOCK_MAX_ROWS = 500
+/** A card's name: what a note names to open it. Lower-case letters, digits and hyphens. */
+export const PHONE_CARD_NAME = /^[a-z0-9][a-z0-9-]{0,47}$/
+
+/** A panel's card name when the plugin gave none: its label, lower-cased, with hyphens for the rest. */
+export const phoneCardNameOf = (label: string): string =>
+  label.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '') || 'card'
+
+export interface PhoneButton {
+  readonly label: string
+  /** One of the plugin's own commands, without the slash. */
+  readonly command: string
+  readonly argument?: string
+}
+
+export type PhoneBlock =
+  | { readonly type: 'markdown'; readonly text: string }
+  | { readonly type: 'keyValue'; readonly entries: readonly { readonly label: string; readonly value: string }[] }
+  | { readonly type: 'list'; readonly items: readonly { readonly label: string; readonly hint?: string; readonly done?: boolean }[] }
+  | {
+      readonly type: 'table'
+      /** At most `PHONE_TABLE_COLUMNS`, in the panel's order. */
+      readonly columns: readonly { readonly key: string; readonly label: string; readonly align?: 'start' | 'end' }[]
+      /** Each row keyed by column; a cell a row does not carry is empty. */
+      readonly rows: readonly Readonly<Record<string, string>>[]
+      readonly caption?: string
+      /** How many of the panel's columns past the third were left out. */
+      readonly moreColumns?: number
+    }
+  | { readonly type: 'actions'; readonly actions: readonly PhoneButton[] }
+  | { readonly type: 'progress'; readonly label: string; readonly fraction: number | null; readonly value?: string }
+  | {
+      readonly type: 'chart'
+      readonly kind: 'line' | 'bar'
+      readonly label: string
+      readonly points: readonly { readonly value: number; readonly label?: string }[]
+      readonly value?: string
+    }
+  | {
+      readonly type: 'media'
+      readonly kind: 'image' | 'video'
+      /** `artifact:<id>`, one of this plugin's artifacts; the phone reads its bytes through the desk. */
+      readonly artifact: string
+      readonly alt?: string
+      readonly caption?: string
+    }
+
+/** A card's content as the phone draws it. */
+export interface PhoneCardBody {
+  readonly title: string | null
+  readonly blocks: readonly PhoneBlock[]
+}
+
+export type PhoneCardCheck =
+  | { readonly ok: true; readonly body: PhoneCardBody; readonly bytes: number }
+  | { readonly ok: false; readonly reason: string }
+
+export interface PhoneCardOptions {
+  /** The plugin's own command names. Given, every button must name one of them. */
+  readonly commands?: ReadonlySet<string>
+}
+
+class Refusal extends Error {}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const text = (value: unknown, what: string): string => {
+  if (typeof value !== 'string') throw new Refusal(`${what} is not text`)
+  return value
+}
+const optionalText = (value: unknown, what: string): string | undefined =>
+  value === undefined ? undefined : text(value, what)
+const list = (value: unknown, what: string): readonly unknown[] => {
+  if (!Array.isArray(value)) throw new Refusal(`${what} is not a list`)
+  if (value.length > PHONE_BLOCK_MAX_ROWS) throw new Refusal(`${what} has more than ${PHONE_BLOCK_MAX_ROWS} entries`)
+  return value
+}
+const record = (value: unknown, what: string): Record<string, unknown> => {
+  if (!isRecord(value)) throw new Refusal(`${what} is not an object`)
+  return value
+}
+/** Only the fields that are there: an absent optional field stays absent, never `undefined`. */
+const defined = <T extends Record<string, unknown>>(value: T): T =>
+  Object.fromEntries(Object.entries(value).filter(([, one]) => one !== undefined)) as T
+
+const block = (raw: unknown, at: number, options: PhoneCardOptions): PhoneBlock => {
+  const where = `block ${at + 1}`
+  const value = record(raw, where)
+  const type = value['type']
+  if (typeof type !== 'string') throw new Refusal(`${where} has no type`)
+  if (DESK_ONLY_BLOCKS.includes(type)) {
+    throw new Refusal(`${where} is a ${type} block, which is drawn on the desk only; a panel that lists the phone cannot hold one`)
+  }
+  const named = `${where} (${type})`
+  switch (type) {
+    case 'markdown':
+      return { type, text: text(value['text'], `${named} text`) }
+    case 'keyValue':
+      return {
+        type,
+        entries: list(value['entries'], `${named} entries`).map((entry, index) => {
+          const one = record(entry, `${named} entry ${index + 1}`)
+          return { label: text(one['label'], `${named} entry ${index + 1} label`), value: text(one['value'], `${named} entry ${index + 1} value`) }
+        }),
+      }
+    case 'list':
+      return {
+        type,
+        items: list(value['items'], `${named} items`).map((item, index) => {
+          const one = record(item, `${named} item ${index + 1}`)
+          if (one['done'] !== undefined && typeof one['done'] !== 'boolean') throw new Refusal(`${named} item ${index + 1} done is not true or false`)
+          return defined({
+            label: text(one['label'], `${named} item ${index + 1} label`),
+            hint: optionalText(one['hint'], `${named} item ${index + 1} hint`),
+            done: typeof one['done'] === 'boolean' ? one['done'] : undefined,
+          })
+        }),
+      }
+    case 'table': {
+      const columns = list(value['columns'], `${named} columns`).map((column, index) => {
+        const one = record(column, `${named} column ${index + 1}`)
+        const raw = one['align']
+        if (raw !== undefined && raw !== 'start' && raw !== 'end') throw new Refusal(`${named} column ${index + 1} align is not start or end`)
+        const align: 'start' | 'end' | undefined = raw
+        return defined({ key: text(one['key'], `${named} column ${index + 1} key`), label: text(one['label'], `${named} column ${index + 1} label`), align })
+      })
+      const shown = columns.slice(0, PHONE_TABLE_COLUMNS)
+      const rows = list(value['rows'], `${named} rows`).map((row, index) => {
+        const one = record(row, `${named} row ${index + 1}`)
+        return Object.fromEntries(shown.flatMap((column) => {
+          const cell = Object.hasOwn(one, column.key) ? one[column.key] : undefined
+          return cell === undefined ? [] : [[column.key, text(cell, `${named} row ${index + 1} ${column.key}`)]]
+        }))
+      })
+      return defined({
+        type,
+        columns: shown,
+        rows,
+        caption: optionalText(value['caption'], `${named} caption`),
+        moreColumns: columns.length > shown.length ? columns.length - shown.length : undefined,
+      })
+    }
+    case 'actions':
+      return {
+        type,
+        actions: list(value['actions'], `${named} buttons`).map((action, index) => {
+          const one = record(action, `${named} button ${index + 1}`)
+          if (one['job'] !== undefined) {
+            throw new Refusal(`${named} button ${index + 1} starts a job, which a phone card cannot: name a command that starts it`)
+          }
+          const command = text(one['command'], `${named} button ${index + 1} command`)
+          if (options.commands && !options.commands.has(command)) {
+            throw new Refusal(`${named} button ${index + 1} names /${command}, which is not one of this plugin's commands`)
+          }
+          return defined({ label: text(one['label'], `${named} button ${index + 1} label`), command, argument: optionalText(one['argument'], `${named} button ${index + 1} argument`) })
+        }),
+      }
+    case 'progress': {
+      const fraction = value['fraction']
+      if (fraction !== null && (typeof fraction !== 'number' || !Number.isFinite(fraction) || fraction < 0 || fraction > 1)) {
+        throw new Refusal(`${named} fraction is not a number from 0 to 1, or null`)
+      }
+      return defined({ type, label: text(value['label'], `${named} label`), fraction, value: optionalText(value['value'], `${named} value`) })
+    }
+    case 'chart': {
+      const kind = value['kind']
+      if (kind !== 'line' && kind !== 'bar') throw new Refusal(`${named} kind is not line or bar`)
+      return defined({
+        type,
+        kind,
+        label: text(value['label'], `${named} label`),
+        points: list(value['points'], `${named} points`).map((point, index) => {
+          const one = record(point, `${named} point ${index + 1}`)
+          const figure = one['value']
+          if (typeof figure !== 'number' || !Number.isFinite(figure)) throw new Refusal(`${named} point ${index + 1} value is not a number`)
+          return defined({ value: figure, label: optionalText(one['label'], `${named} point ${index + 1} label`) })
+        }),
+        value: optionalText(value['value'], `${named} value`),
+      })
+    }
+    case 'image':
+    case 'video': {
+      const artifact = text(value['artifact'], `${named} artifact`)
+      if (artifactIdOf(artifact) === null) throw new Refusal(`${named} artifact is not an artifact:<id> reference`)
+      return defined({
+        type: 'media' as const,
+        kind: type,
+        artifact,
+        alt: type === 'image' ? optionalText(value['alt'], `${named} alt`) : undefined,
+        caption: optionalText(value['caption'], `${named} caption`),
+      })
+    }
+    default:
+      throw new Refusal(`${where} is a ${JSON.stringify(type).slice(0, 40)} block, which is not one a phone card can hold`)
+  }
+}
+
+/** The size of a value as the JSON a phone is sent, in bytes. */
+export const jsonBytes = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).length
+
+/**
+ * A panel's data (`UiPanelData`) read as a phone card, or the reason it
+ * cannot be one: a block a phone does not draw, a desk-only block, a button
+ * that is not one of the plugin's commands, a field of the wrong shape, or a
+ * card over `PHONE_CARD_MAX_BYTES`. Never throws, whatever it is handed.
+ */
+export const phoneCardOf = (data: unknown, options: PhoneCardOptions = {}): PhoneCardCheck => {
+  try {
+    const value = record(data, 'the panel data')
+    const blocks = list(value['blocks'], 'the panel blocks')
+    if (blocks.length > PHONE_CARD_MAX_BLOCKS) throw new Refusal(`the panel has more than ${PHONE_CARD_MAX_BLOCKS} blocks`)
+    const title = value['title'] === undefined ? null : text(value['title'], 'the panel title')
+    const body: PhoneCardBody = { title, blocks: blocks.map((one, index) => block(one, index, options)) }
+    const bytes = jsonBytes(body)
+    if (bytes > PHONE_CARD_MAX_BYTES) {
+      throw new Refusal(`the card is ${Math.ceil(bytes / 1024)} KB, over the ${PHONE_CARD_MAX_BYTES / 1024} KB a phone card may weigh`)
+    }
+    return { ok: true, body, bytes }
+  } catch (error) {
+    if (error instanceof Refusal) return { ok: false, reason: error.message }
+    // A getter that throws, a cycle, a value JSON cannot say: data a card cannot be made from.
+    return { ok: false, reason: 'the panel data could not be read as JSON' }
+  }
+}
+
+/**
+ * A card for a phone that draws `set`: the blocks it can draw, and how many it
+ * cannot. A phone that said nothing draws the first set.
+ */
+export const phoneCardForSet = (body: PhoneCardBody, set: number | undefined): { readonly blocks: readonly PhoneBlock[]; readonly omitted: number } => {
+  const draws = typeof set === 'number' && Number.isInteger(set) && set >= 1 ? set : 1
+  const blocks = body.blocks.filter((one) => phoneBlockSetOf(one.type) <= draws)
+  return { blocks, omitted: body.blocks.length - blocks.length }
+}

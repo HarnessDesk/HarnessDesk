@@ -179,6 +179,13 @@ export interface CommandContribution extends ContributionBase {
   readonly name: string
   readonly description: string
   readonly argumentHint?: string
+  /**
+   * The declared action (manifest `actions`) this command performs. A panel
+   * control that names it (a button, a tree row, a code block's save) asks
+   * the person first, with the action's sentence, on the desk and on a phone
+   * alike, and runs only after a yes to the step as it still is.
+   */
+  readonly action?: string
 }
 
 /**
@@ -413,6 +420,25 @@ export type UiBlock =
   | { readonly type: 'image'; readonly artifact: string; readonly alt?: string; readonly caption?: string }
   /** A video artifact, played in place with the platform's controls. As `image`. */
   | { readonly type: 'video'; readonly artifact: string; readonly caption?: string }
+  /**
+   * How far one piece of work has got: a bar with its label and a figure.
+   * `fraction` is 0–1, or null while the plugin cannot say; `value` is the
+   * figure as the plugin words it ("42%", "3 of 5"), shown beside the label.
+   */
+  | { readonly type: 'progress'; readonly label: string; readonly fraction: number | null; readonly value?: string }
+  /**
+   * One series, as a line or as bars. Data geometry the desk draws from its
+   * own colours, never a picture: `points` in order, each a value and an
+   * optional label for its place on the axis.
+   */
+  | {
+      readonly type: 'chart'
+      readonly kind: 'line' | 'bar'
+      readonly label: string
+      readonly points: readonly { readonly value: number; readonly label?: string }[]
+      /** The figure that says the series in words ("+4.2%"), drawn beside the label. */
+      readonly value?: string
+    }
 
 /** What a `hd.panel` component renders, carried on the contribution as data. */
 export interface UiPanelData {
@@ -450,7 +476,17 @@ export interface UiContribution extends ContributionBase {
    * panels. Absent means the old behaviour — drawn inline in `slot`.
    */
   readonly mounts?: readonly UiDock[]
+  /**
+   * Where the panel is drawn: always on the desk, and also as a card in the
+   * phone app when this lists `phone` (`phone-cards.ts`). Absent is the desk only.
+   */
+  readonly surfaces?: readonly UiSurface[]
+  /** The name the panel's phone card goes by, unique within its plugin; what a note names to open it. */
+  readonly card?: string
 }
+
+/** Where a plugin's panel may be drawn. The desk always draws it; `phone` adds a card in the phone app. */
+export type UiSurface = 'desk' | 'phone'
 
 export interface AgentContribution extends ContributionBase {
   readonly kind: 'agent'
@@ -519,7 +555,8 @@ export interface PluginPermissions {
   readonly shell: boolean
   readonly network: { readonly hosts: readonly string[] }
   readonly agents: { readonly invoke: boolean }
-  readonly ui: { readonly contribute: boolean }
+  /** `phone`: mark panels for the phone app, where the app draws them as cards (`phone-cards.ts`). Absent is false. */
+  readonly ui: { readonly contribute: boolean; readonly phone?: boolean }
   /** Open and drive a visible browser on this machine, via `ctx.browser`. */
   readonly browser: boolean
   /** See and operate native Mac apps on this machine, via `ctx.computer`. */

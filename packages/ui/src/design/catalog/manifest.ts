@@ -743,7 +743,7 @@ const UI_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'separator': ['Separator'],
   'sidebar': ['SidebarGroup', 'SidebarGroupContent', 'SidebarMenu', 'SidebarMenuAction', 'SidebarMenuBadge', 'SidebarMenuButton', 'SidebarMenuItem'],
   'sortable-list': ['SortableAnnouncer', 'SortableHandle', 'sortableItemClass', 'useSortable'],
-  'spark': ['Tick'],
+  'spark': ['Bars', 'Sparkline', 'Tick'],
   'stat': ['Stat', 'StatRow'],
   'switch': ['Switch', 'SwitchShape'],
   'table': ['LogDescription', 'Table', 'TableBody', 'TableCaption', 'TableCell', 'TableFooter', 'TableHead', 'TableHeader', 'TableRow', 'TableRowActions'],
