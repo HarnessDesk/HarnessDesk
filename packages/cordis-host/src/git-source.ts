@@ -195,11 +195,11 @@ const insidePath = (path: string, directory: string | undefined): string | null 
  * `target`, which must not exist yet. Resolves a tag to the commit it names;
  * a full commit is fetched by itself.
  */
-export const fetchGitSource = (source: GitSpecifier, target: string, deadlineMs = GIT_DEADLINE_MS): Promise<FetchedGit> =>
+export const fetchGitSource = (source: GitSpecifier & { readonly reviewedCommit?: string }, target: string, deadlineMs = GIT_DEADLINE_MS): Promise<FetchedGit> =>
   withScratch(async (gitDir, signal) => {
     await runGit(gitDir, source.url, ['init', '--bare', '--quiet', '--template=', '--', gitDir], signal)
-    let commit = source.ref
-    if (!isFullCommit(source.ref)) {
+    let commit = source.reviewedCommit ?? source.ref
+    if (source.reviewedCommit === undefined && !isFullCommit(source.ref)) {
       const tags = parseTags(await runGit(gitDir, source.url, ['ls-remote', '--tags', '--', source.url], signal))
       const named = tags.get(source.ref)
       if (!named) {
@@ -207,7 +207,12 @@ export const fetchGitSource = (source: GitSpecifier, target: string, deadlineMs 
       }
       commit = named
     }
-    await runGit(gitDir, source.url, ['fetch', '--quiet', '--depth', '1', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--', source.url, commit], signal)
+    try {
+      await runGit(gitDir, source.url, ['fetch', '--quiet', '--depth', '1', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--', source.url, commit], signal)
+    } catch (error) {
+      if (source.reviewedCommit === undefined) throw error
+      throw new GitSourceError('The reviewed commit could not be fetched. Check the repository and review the plugin again.')
+    }
     if ((await runGit(gitDir, source.url, ['cat-file', '-t', '--', commit], signal)).toString().trim() !== 'commit') {
       throw new GitSourceError(`${source.ref} does not name a commit.`)
     }

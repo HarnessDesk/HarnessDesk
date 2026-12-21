@@ -10,10 +10,12 @@ import { test } from 'node:test'
 import { gitSpecifier, type PluginIndexEntry } from '@harnessdesk/protocol'
 
 import {
+  ConsentRecord,
   ExtensionKernel,
   MANIFEST_FILENAME,
   checkInstalled,
   checkUpdates,
+  consentPath,
   fetchPluginIndex,
   grantChanges,
   install,
@@ -57,7 +59,8 @@ const scratch = async (t: { after: (fn: () => unknown) => void }, name: string):
 
 /** Points the installer at a scratch plugins directory for the duration of a test. */
 const withPluginsRoot = async (t: { after: (fn: () => unknown) => void }): Promise<string> => {
-  const dir = await scratch(t, 'plugins')
+  const dir = join(await scratch(t, 'plugins'), 'store')
+  await mkdir(dir)
   const previous = process.env['HARNESSDESK_PLUGINS']
   process.env['HARNESSDESK_PLUGINS'] = dir
   t.after(() => {
@@ -173,9 +176,10 @@ test('tag listings read annotated tags by the commit they name', () => {
 // -------------------------------------------------------------- update check
 
 test('an update check finds a newer tag of a git install, and the review shows only what its grants change', async (t) => {
-  await withPluginsRoot(t)
+  const root = await withPluginsRoot(t)
   const repo = await repository(t, [{ tag: 'v1.0.0', manifest: V1 }, { tag: 'v1.1.0', manifest: V2 }, { tag: 'docs-2', manifest: V2 }])
   await install(at(repo.url, 'v1.0.0'))
+  await new ConsentRecord(consentPath(root)).record('sample', manifestDigest(await readFile(join(root, 'sample', MANIFEST_FILENAME))))
 
   const [update] = await checkInstalled(['sample'], null)
   assert.deepEqual(update, {
@@ -196,6 +200,28 @@ test('an update check finds a newer tag of a git install, and the review shows o
   assert.ok(review.changes.some((change) => change.line.includes('api.example.com')))
   assert.ok(review.changes.some((change) => change.line === 'Needs ffmpeg on this computer'))
   assert.equal(review.apiStep, undefined)
+})
+
+test('update review shows the shell grant when the installed manifest added it after consent', async (t) => {
+  const root = await withPluginsRoot(t)
+  const source = await scratch(t, 'review-source')
+  await cp(FIXTURE, source, { recursive: true })
+  await install(source)
+  const installedManifest = join(root, 'sample', MANIFEST_FILENAME)
+  const consent = new ConsentRecord(consentPath(root))
+  await consent.record('sample', manifestDigest(await readFile(installedManifest)))
+
+  const edited = Buffer.from(JSON.stringify({ ...SAMPLE, permissions: { shell: true } }))
+  await writeFile(installedManifest, edited)
+  await writeFile(join(source, MANIFEST_FILENAME), edited)
+  const next = await inspect(source)
+
+  const review = async () => updateReview((await readInstalledForReview('sample'))!, { manifest: next.manifest, bytes: edited })
+  const shellWasShown = (result: Awaited<ReturnType<typeof review>>) =>
+    result.changes.some(({ change, line }) => change === 'added' && /Run programs/.test(line))
+  assert.ok(shellWasShown(await review()), 'an edited manifest is no baseline')
+  await consent.forget('sample')
+  assert.ok(shellWasShown(await review()), 'a manifest without consent is no baseline')
 })
 
 test('a major plugin API step in an update links to that step’s upgrade guide', () => {
@@ -274,7 +300,10 @@ test('a refused update leaves the installed copy exactly as it was', async (t) =
   const before = await snapshot(root)
 
   // Shown one manifest, offered another: refused before anything moves.
-  await assert.rejects(install(at(repo.url, 'v1.1.0'), manifestDigest(Buffer.from('{}'))), /changed after it was shown to you/)
+  await assert.rejects(
+    install(at(repo.url, 'v1.1.0'), manifestDigest(Buffer.from('{}')), { gitCommit: repo.commits['v1.1.0']! }),
+    /changed after it was shown to you/,
+  )
   // Held to a digest it does not have: the one shown, or the one an index lists.
   const other = `sha256:${'0'.repeat(64)}`
   await assert.rejects(install(at(repo.url, 'v1.1.0'), undefined, { packageDigest: other }), /not the one you were shown/)

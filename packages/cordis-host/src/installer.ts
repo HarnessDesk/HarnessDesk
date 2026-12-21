@@ -19,8 +19,8 @@ import {
   type PluginPackage,
 } from './manifest.js'
 import type { PluginAppManifest } from './kernel.js'
-import { manifestDigest } from './plugin-consent.js'
-import { fetchGitSource } from './git-source.js'
+import { ConsentRecord, consentPath, manifestDigest } from './plugin-consent.js'
+import { fetchGitSource, GitSourceError } from './git-source.js'
 import { packageDigest } from './package-digest.js'
 
 /**
@@ -141,7 +141,7 @@ const inspectAt = async (directory: string, source: PluginSource, fetched: boole
  * asks for before any of its code is imported.
  */
 export const inspect = async (specifier: string, expect: InspectExpectation = {}): Promise<InspectedPackage> => {
-  const inspected = await inspectSource(specifier)
+  const inspected = await inspectSource(specifier, expect.gitCommit)
   // A package named by the index is held to the digest the index lists, before anything of it is shown.
   if (!inspected.fetched && expect.packageDigest === undefined) return inspected
   try {
@@ -161,6 +161,8 @@ export const inspect = async (specifier: string, expect: InspectExpectation = {}
  * for the package or, with `fromIndex` false, the one the person was shown.
  */
 export interface InspectExpectation {
+  /** The commit shown in the review, when reading the package again for install. */
+  readonly gitCommit?: string
   readonly packageDigest?: string
   readonly fromIndex?: boolean
 }
@@ -170,12 +172,13 @@ const differentPackage = (id: string, fromIndex: boolean): InstallError =>
     ? `The package fetched for ${id} is not the one the index lists: its digest differs, so nothing was installed.`
     : `The package fetched for ${id} is not the one you were shown: it changed since, so nothing was installed. Read it again before installing.`)
 
-const inspectSource = async (specifier: string): Promise<InspectedPackage> => {
+const inspectSource = async (specifier: string, gitCommit?: string): Promise<InspectedPackage> => {
+  if (isGitSpecifier(specifier)) return inspectGit(specifier, gitCommit)
+  if (gitCommit !== undefined) throw reviewedGitSourceChanged()
   if (isLocalPath(specifier)) {
     const directory = resolve(specifier)
     return inspectAt(directory, { kind: 'local', path: directory }, false)
   }
-  if (isGitSpecifier(specifier)) return inspectGit(specifier)
   // An npm package has to be fetched before its manifest can be read; `npm pack`
   // downloads the tarball without running install scripts.
   const staging = join(pluginsRoot(), '.staging', sanitise(specifier))
@@ -187,22 +190,29 @@ const inspectSource = async (specifier: string): Promise<InspectedPackage> => {
  * A git source is fetched by the host at one commit, into the same staging
  * folder an npm package is, and nothing in it runs (`git-source.ts`).
  */
-const inspectGit = async (specifier: string): Promise<InspectedPackage> => {
+const reviewedGitSourceChanged = (): InstallError =>
+  new InstallError('The source no longer names the commit you reviewed. Read it again before installing.')
+
+const inspectGit = async (specifier: string, gitCommit?: string): Promise<InspectedPackage> => {
   let wanted
   try {
     wanted = parseGitSpecifier(specifier)
   } catch (error) {
     throw new InstallError((error as Error).message)
   }
+  if (gitCommit !== undefined && (!isFullCommit(gitCommit) || (isFullCommit(wanted.ref) && wanted.ref !== gitCommit))) {
+    throw reviewedGitSourceChanged()
+  }
   // Its own folder each time: two dialogs reading the same source never share one.
   const staging = join(pluginsRoot(), '.staging', `git-${randomUUID()}`)
   await mkdir(dirname(staging), { recursive: true })
   try {
-    const { commit } = await fetchGitSource(wanted, staging)
+    const { commit } = await fetchGitSource({ ...wanted, ...(gitCommit !== undefined ? { reviewedCommit: gitCommit } : {}) }, staging)
     return await inspectAt(staging, { kind: 'git', url: wanted.url, ref: wanted.ref, commit, ...(wanted.directory ? { directory: wanted.directory } : {}) }, true)
   } catch (error) {
     await rm(staging, { recursive: true, force: true })
     if (error instanceof InstallError || error instanceof ManifestError) throw error
+    if (gitCommit !== undefined && error instanceof GitSourceError) throw new InstallError(redactCredentials(error.message))
     throw new InstallError(redactCredentials(`Could not fetch ${specifier}: ${(error as Error).message}`))
   }
 }
@@ -314,7 +324,13 @@ export interface InstalledPlugin {
 const SOURCE_FILENAME = '.harnessdesk-source.json'
 
 export const install = async (specifier: string, reviewed?: string, options: InstallOptions = {}): Promise<InstalledPlugin> => {
-  const inspected = await inspect(specifier, options.packageDigest !== undefined ? { packageDigest: options.packageDigest, fromIndex: options.index !== undefined } : {})
+  if (reviewed !== undefined && isGitSpecifier(specifier) && options.gitCommit === undefined) {
+    throw new InstallError('Read this git source again before installing so the reviewed commit can be used.')
+  }
+  const inspected = await inspect(specifier, {
+    ...(options.gitCommit !== undefined ? { gitCommit: options.gitCommit } : {}),
+    ...(options.packageDigest !== undefined ? { packageDigest: options.packageDigest, fromIndex: options.index !== undefined } : {}),
+  })
   const id = inspected.manifest.id
   const target = join(pluginsRoot(), id)
 
@@ -381,6 +397,8 @@ export const install = async (specifier: string, reviewed?: string, options: Ins
 
 /** What an install is held to beyond the manifest, and what it records. */
 export interface InstallOptions {
+  /** The git commit shown in the review; the original ref is kept for update checks. */
+  readonly gitCommit?: string
   /** The digest the index lists, or the one the person was shown: the copy installed must have it. */
   readonly packageDigest?: string
   /** The address of the index the package came from, recorded so its update check reads that index. */
@@ -535,12 +553,13 @@ const readJson = async (path: string): Promise<Record<string, unknown> | null> =
 
 /**
  * The installed copy of `id`, for the update dialog to compare a new package
- * with: its manifest, or null when that no longer reads, its bytes, and
- * where it came from. Null when nothing is installed under that id.
+ * with: its manifest and bytes when they match consent, plus the version and
+ * source for checking for updates. Null when nothing is installed under that id.
  */
 export const readInstalledForReview = async (id: string, root: string = pluginsRoot()): Promise<{
   readonly manifest: PluginPackage['manifest'] | null
   readonly bytes: Uint8Array | null
+  readonly version?: string
   readonly source: PluginSource
 } | null> => {
   if (!isPluginId(id)) return null
@@ -556,7 +575,10 @@ export const readInstalledForReview = async (id: string, root: string = pluginsR
       manifest = null
     }
   }
-  return { manifest, bytes, source }
+  const version = manifest?.version
+  const consent = new ConsentRecord(consentPath(root))
+  const agreed = manifest !== null && bytes !== null && await consent.matches(id, bytes).catch(() => false)
+  return { manifest: agreed ? manifest : null, bytes: agreed ? bytes : null, source, ...(version ? { version } : {}) }
 }
 
 export const uninstall = async (id: string): Promise<void> => {

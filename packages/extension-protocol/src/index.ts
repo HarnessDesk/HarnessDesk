@@ -290,14 +290,14 @@ export interface PluginHostMethods {
    */
   'plugins/loadInstalled': { params: Record<string, never>; result: null }
   /** `packageDigest`: the package must have this digest, or nothing is shown (an install from the index). */
-  'plugin/inspect': { params: { readonly specifier: string; readonly packageDigest?: string }; result: InspectedPlugin }
+  'plugin/inspect': { params: { readonly specifier: string; readonly packageDigest?: string; readonly gitCommit?: string }; result: InspectedPlugin }
   /**
    * `packageDigest` holds the copy to that digest; `index` is the address of
    * the index it came from, recorded so its update check reads that index.
    * The copy it replaces is kept for `plugin/rollback`.
    */
   'plugin/install': {
-    params: { readonly specifier: string; readonly manifestDigest: string; readonly packageDigest?: string; readonly index?: string }
+    params: { readonly specifier: string; readonly manifestDigest: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly index?: string }
     result: { readonly id: string }
   }
   /** Swaps the installed copy and the one its last update replaced; answers the manifest digest of the copy now installed. */

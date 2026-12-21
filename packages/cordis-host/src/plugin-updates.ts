@@ -327,7 +327,7 @@ export const checkInstalled = async (
     const from = await recordedIndex(id)
     plugins.push({
       id,
-      ...(installed.manifest?.version ? { version: installed.manifest.version } : {}),
+      ...(installed.version ? { version: installed.version } : {}),
       source: installed.source,
       ...(from ? { index: from } : {}),
     })

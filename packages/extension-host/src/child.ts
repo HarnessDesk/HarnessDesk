@@ -615,9 +615,9 @@ const handlers: Handlers = {
     snapshot()
     return null
   },
-  'plugin/inspect': (params) => {
+  'plugin/inspect': ({ specifier, ...expect }) => {
     onlyInstaller('inspect packages')
-    return kernel.inspectPlugin(params.specifier, params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {})
+    return kernel.inspectPlugin(specifier, expect)
   },
   // Copies the package into place and nothing more: the plugin's own process imports it.
   'plugin/install': async (params) => {
@@ -625,6 +625,7 @@ const handlers: Handlers = {
     return {
       id: (await install(params.specifier, params.manifestDigest, {
         ...(params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {}),
+        ...(params.gitCommit !== undefined ? { gitCommit: params.gitCommit } : {}),
         ...(params.index !== undefined ? { index: params.index } : {}),
       })).id,
     }

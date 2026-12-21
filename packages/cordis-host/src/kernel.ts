@@ -937,7 +937,7 @@ export class ExtensionKernel implements CapabilityRegistry {
    * to run its code comes after this, not before it.
    */
   /** `packageDigest`: the package must have it (an install from the index, which the host resolves before it gets here). */
-  async inspectPlugin(specifier: string, expect: { readonly packageDigest?: string; readonly index?: string | null } = {}): Promise<{
+  async inspectPlugin(specifier: string, expect: { readonly packageDigest?: string; readonly gitCommit?: string; readonly index?: string | null } = {}): Promise<{
     id: string
     name: string
     description?: string
@@ -952,12 +952,12 @@ export class ExtensionKernel implements CapabilityRegistry {
     proposedApi?: readonly string[]
     secrets?: readonly { name: string; label: string; kind: string }[]
   }> {
-    const pkg = await inspect(specifier, expect.packageDigest !== undefined ? { packageDigest: expect.packageDigest } : {})
+    const pkg = await inspect(specifier, expect)
     try {
       const manifest = pkg.manifest
       // A plugin with this id already installed: the dialog shows only what this package changes in its grants.
       const installed = await readInstalledForReview(manifest.id)
-      const bytes = installed ? await readFile(join(pkg.directory, MANIFEST_FILENAME)) : null
+      const bytes = installed?.manifest ? await readFile(join(pkg.directory, MANIFEST_FILENAME)) : null
       const permissions = mergePermissions(manifest.permissions)
       return {
         id: manifest.id,
@@ -989,8 +989,8 @@ export class ExtensionKernel implements CapabilityRegistry {
    * manifest is no longer that one is refused, and so is a package whose
    * digest is not `packageDigest`, when it is given.
    */
-  async installPlugin(specifier: string, manifestDigest: string, options: { readonly packageDigest?: string } = {}): Promise<string> {
-    const installed = await install(specifier, manifestDigest, options.packageDigest !== undefined ? { packageDigest: options.packageDigest } : {})
+  async installPlugin(specifier: string, manifestDigest: string, options: { readonly packageDigest?: string; readonly gitCommit?: string } = {}): Promise<string> {
+    const installed = await install(specifier, manifestDigest, options)
     // Replacing an existing plugin means unloading the old one first, or two
     // revisions of the same id would both be live.
     if (this.#plugins.has(installed.id)) await this.unload(installed.id)

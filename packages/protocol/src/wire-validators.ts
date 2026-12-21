@@ -22,7 +22,7 @@ import { parseGrant, type CapabilityGrant } from './grant.js'
 import { INSIGHT_GOALS_LIMIT } from './insight.js'
 import { MCP_DAILY_STARTS_MAX } from './client-surface.js'
 import { PLUGIN_RELOAD_PREFERENCE, PROPOSED_API_PREFERENCE } from './capability.js'
-import { PLUGIN_INDEX_PREFERENCE, isPackageDigest } from './plugin-updates.js'
+import { PLUGIN_INDEX_PREFERENCE, isFullCommit, isPackageDigest } from './plugin-updates.js'
 import type {
   ClientToHost,
   GitWorktreeCheckout,
@@ -2227,7 +2227,14 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/setEnabled': shape({ pluginId: isString, enabled: isBoolean }),
   'plugin/configure': shape({ pluginId: isString, config: isObject }),
   'plugin/inspect': shape({ specifier: isString }),
-  'plugin/install': shape({ specifier: isString, manifestDigest: isString, packageDigest: optional(packageDigestField) }),
+  'plugin/install': shape({
+    specifier: isString, manifestDigest: isString, packageDigest: optional(packageDigestField),
+    gitCommit: optional((value, path = '') => {
+      const commit = isString(value, path)
+      if (!isFullCommit(commit)) throw new ValidationError(path, 'expected a full git commit SHA')
+      return commit
+    }),
+  }),
   'plugin/uninstall': shape({ pluginId: isString, keepSecrets: optional(isBoolean) }),
   // Answered on the client surface too, so nothing beyond the id is taken.
   'plugin/api': goalShape({}),

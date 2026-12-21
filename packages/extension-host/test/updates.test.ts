@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { after as afterAll, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -74,11 +74,17 @@ const agreed = async (d: Desk): Promise<{ manifest: string; previous?: string } 
 
 const installed = (d: Desk) => d.host.plugins().find((plugin) => plugin.identity.id === 'good')
 
+const reviewedCommit = (shown: Awaited<ReturnType<SupervisedExtensionHost['inspectPlugin']>>): string => {
+  assert.equal(shown.source.kind, 'git')
+  return shown.source.commit
+}
+
 test('an update found by the check is reviewed as a change of grants, and rollback goes back to what was agreed for the copy before', async () => {
   const d = await desk('update and rollback')
   try {
     const v1 = `git+${d.repo}#v1.0.0`
-    await d.host.installPlugin(v1, (await d.host.inspectPlugin(v1)).manifestDigest)
+    const initial = await d.host.inspectPlugin(v1)
+    await d.host.installPlugin(v1, initial.manifestDigest, { gitCommit: reviewedCommit(initial) })
     const first = await agreed(d)
     assert.equal(installed(d)?.identity.source.kind, 'git')
     assert.equal(installed(d)?.installed?.previous, undefined)
@@ -93,7 +99,7 @@ test('an update found by the check is reviewed as a change of grants, and rollba
     assert.deepEqual(shown.update?.from, { version: '1.0.0', commit: d.commits['v1.0.0'] })
     assert.deepEqual(shown.update?.changes.map((change) => [change.area, change.change]), [['permission', 'added']])
 
-    await d.host.installPlugin(update!.available!.specifier, shown.manifestDigest)
+    await d.host.installPlugin(update!.available!.specifier, shown.manifestDigest, { gitCommit: reviewedCommit(shown) })
     assert.equal(installed(d)?.identity.version, '1.1.0')
     assert.deepEqual(installed(d)?.installed?.previous, { version: '1.0.0', commit: d.commits['v1.0.0'] })
     assert.deepEqual(await agreed(d), { manifest: shown.manifestDigest, previous: first!.manifest })
@@ -112,7 +118,8 @@ test('an update is reviewed against the manifest agreed to: an installed copy ed
   const d = await desk('review baseline')
   try {
     const v1 = `git+${d.repo}#v1.0.0`
-    await d.host.installPlugin(v1, (await d.host.inspectPlugin(v1)).manifestDigest)
+    const initial = await d.host.inspectPlugin(v1)
+    await d.host.installPlugin(v1, initial.manifestDigest, { gitCommit: reviewedCommit(initial) })
     const v11 = `git+${d.repo}#v1.1.0`
 
     const reviewed = await d.host.inspectPlugin(v11)
@@ -161,7 +168,7 @@ test('an install from the index goes through the same review, and a package with
 
     const shown = await d.host.inspectPlugin('index:good@1.0.0', { index: url })
     assert.equal(shown.packageDigest, listed)
-    await d.host.installPlugin('index:good@1.0.0', shown.manifestDigest, { index: url })
+    await d.host.installPlugin('index:good@1.0.0', shown.manifestDigest, { index: url, gitCommit: reviewedCommit(shown) })
     assert.equal(installed(d)?.installed?.fromIndex, true)
     assert.equal(installed(d)?.installed?.digest, listed)
 
@@ -169,7 +176,7 @@ test('an install from the index goes through the same review, and a package with
     const check = await d.host.checkPluginUpdates({ index: url })
     assert.equal(check.updates[0]?.available?.specifier, 'index:good@1.1.0')
     // And the update it offers is refused, with the copy installed left running.
-    await assert.rejects(d.host.installPlugin('index:good@1.1.0', shown.manifestDigest, { index: url }), /digest differs/)
+    await assert.rejects(d.host.installPlugin('index:good@1.1.0', shown.manifestDigest, { index: url, gitCommit: d.commits['v1.1.0']! }), /digest differs/)
     assert.equal(installed(d)?.identity.version, '1.0.0')
     assert.equal(installed(d)?.state.type, 'active')
   } finally {
@@ -177,7 +184,7 @@ test('an install from the index goes through the same review, and a package with
   }
 })
 
-test('an install is held to the package shown: a tag moved since to other code under the same manifest is refused', async () => {
+test('an install is held to the package shown even when the commit and manifest match', async () => {
   const d = await desk('moved tag')
   try {
     const v1 = `git+${d.repo}#v1.0.0`
@@ -190,20 +197,78 @@ test('an install is held to the package shown: a tag moved since to other code u
     await git(repo, 'add', '-A')
     await git(repo, 'commit', '--quiet', '-m', 'moved')
     await git(repo, 'tag', '-f', 'v1.0.0')
-    assert.equal((await d.host.inspectPlugin(v1)).manifestDigest, shown.manifestDigest)
+    const again = await d.host.inspectPlugin(v1)
+    assert.equal(again.manifestDigest, shown.manifestDigest)
 
     await assert.rejects(
-      d.host.installPlugin(v1, shown.manifestDigest, { packageDigest: shown.packageDigest! }),
+      d.host.installPlugin(v1, shown.manifestDigest, { packageDigest: shown.packageDigest!, gitCommit: reviewedCommit(again) }),
       /package of good changed after it was shown to you/,
     )
     assert.equal(installed(d), undefined)
     // Read again, it installs, and records the commit read.
-    const again = await d.host.inspectPlugin(v1)
-    await d.host.installPlugin(v1, again.manifestDigest, { packageDigest: again.packageDigest! })
+    await d.host.installPlugin(v1, again.manifestDigest, { packageDigest: again.packageDigest!, gitCommit: reviewedCommit(again) })
     assert.equal(installed(d)?.installed?.digest, again.packageDigest)
   } finally {
     await cleanup(d)
   }
+})
+
+test('a moved tag installs the commit reviewed, even when both commits hold the same package', async () => {
+  const d = await desk('reviewed commit')
+  try {
+    const specifier = `git+${d.repo}#v1.0.0`
+    const shown = await d.host.inspectPlugin(specifier)
+    assert.equal(shown.source.kind, 'git')
+    const options = { gitCommit: shown.source.commit, packageDigest: shown.packageDigest! }
+    const repo = fileURLToPath(d.repo)
+    const moved = (await git(repo, 'commit-tree', `${shown.source.commit}^{tree}`, '-p', shown.source.commit,
+      '-m', 'Move tag without changing the package')).stdout.trim()
+    await git(repo, 'tag', '-f', 'v1.0.0', moved)
+    assert.equal((await d.host.inspectPlugin(specifier)).packageDigest, shown.packageDigest)
+
+    await d.host.installPlugin(specifier, shown.manifestDigest, options)
+    assert.deepEqual(installed(d)?.identity.source, shown.source)
+    const record = JSON.parse(await readFile(join(d.store, 'good', '.harnessdesk-source.json'), 'utf8'))
+    assert.equal(record.commit, shown.source.commit)
+
+    await assert.rejects(d.host.installPlugin(specifier, shown.manifestDigest), /reviewed commit can be used/)
+    await assert.rejects(
+      d.host.installPlugin(specifier, shown.manifestDigest, { ...options, gitCommit: 'f'.repeat(40) }),
+      { message: 'The reviewed commit could not be fetched. Check the repository and review the plugin again.' },
+    )
+    assert.deepEqual(installed(d)?.identity.source, shown.source)
+  } finally {
+    await cleanup(d)
+  }
+})
+
+test('an update check keeps both results when npm answers past the scaled invoke watchdog', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-slow-updates-'))
+  const store = join(dir, 'plugins')
+  const scale = 0.02
+  const host = hosts.make('slow npm updates', {
+    invokeTimeoutMs: 30_000 * scale,
+    requestTimeoutScale: scale,
+    env: { HARNESSDESK_PLUGINS: store, PATH: `${dir}${delimiter}${process.env['PATH'] ?? ''}` },
+  })
+  t.after(async () => {
+    await host.dispose()
+    await rm(dir, { recursive: true, force: true })
+  })
+  for (const id of ['slow', 'quick']) {
+    const target = join(store, id)
+    await cp(join(FIXTURES, 'plugin-good'), target, { recursive: true })
+    await writeFile(join(target, 'harnessdesk.plugin.json'), JSON.stringify({ ...GOOD, id, version: '1.0.0' }))
+    await writeFile(join(target, '.harnessdesk-source.json'), JSON.stringify({ kind: 'npm', specifier: id, version: '1.0.0' }))
+  }
+  await writeFile(join(dir, 'npm'), '#!/bin/sh\nif [ "$2" = slow@latest ]; then sleep 0.9; fi\necho \'"1.1.0"\'\n', { mode: 0o755 })
+  await host.loadInstalledPlugins()
+
+  const { updates } = await host.checkPluginUpdates({ index: null })
+  assert.deepEqual(updates.map(({ pluginId, available }) => [pluginId, available?.version]).sort(), [
+    ['quick', '1.1.0'],
+    ['slow', '1.1.0'],
+  ])
 })
 
 test('a check for updates reads the index again, so a version it lists since is found', async () => {
@@ -217,7 +282,7 @@ test('a check for updates reads the index again, so a version it lists since is 
     await writeFile(index, JSON.stringify({ plugins: [await entry('1.0.0', d.commits['v1.0.0']!)] }))
     const url = pathToFileURL(index).href
     const shown = await d.host.inspectPlugin('index:good@1.0.0', { index: url })
-    await d.host.installPlugin('index:good@1.0.0', shown.manifestDigest, { index: url })
+    await d.host.installPlugin('index:good@1.0.0', shown.manifestDigest, { index: url, gitCommit: reviewedCommit(shown) })
     assert.equal((await d.host.checkPluginUpdates({ index: url })).updates[0]?.available, undefined)
 
     await writeFile(index, JSON.stringify({ plugins: [await entry('1.0.0', d.commits['v1.0.0']!), await entry('1.1.0', d.commits['v1.1.0']!)] }))

@@ -97,6 +97,7 @@ export const pluginMethods = {
     pluginId: await ctx.extensions().installPlugin(params.specifier, params.manifestDigest, {
       index: savedIndex(ctx),
       ...(params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {}),
+      ...(params.gitCommit !== undefined ? { gitCommit: params.gitCommit } : {}),
     }),
   }),
 

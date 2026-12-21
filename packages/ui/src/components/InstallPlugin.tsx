@@ -113,8 +113,9 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', reason }: {
       await store.transport.request('plugin/install', {
         specifier: specifier.trim(),
         manifestDigest: inspected.manifestDigest,
-        // A tag or `latest` that has moved on since is refused, not installed unseen.
+        // Git stays at the reviewed commit, and npm stays held to the bytes shown.
         ...(inspected.packageDigest ? { packageDigest: inspected.packageDigest } : {}),
+        ...(inspected.source?.kind === 'git' ? { gitCommit: inspected.source.commit } : {}),
       })
       await store.loadPlugins()
       // Installed is not running: a plugin that did not start says so, and why.

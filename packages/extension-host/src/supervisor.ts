@@ -147,6 +147,7 @@ import {
   readPluginActions,
   type PluginAction,
   gitSpecifier,
+  isGitSpecifier,
   parseIndexSpecifier,
   type PluginIndexEntry,
   type PluginIndexState,
@@ -172,6 +173,8 @@ const CHILD_ENTRY = fileURLToPath(new URL('./child.js', import.meta.url))
 
 /** Where a request may wait before the child is declared wedged. */
 const DEFAULT_INVOKE_TIMEOUT_MS = 30_000
+/** Leaves time for each source's own deadline, including git's two-minute tag listing. */
+const PLUGIN_UPDATES_TIMEOUT_MS = 150_000
 /** How long a stopped job's code may run on before its process is ended with it. */
 const DEFAULT_JOB_STOP_GRACE_MS = 10_000
 /** Restart delays; after the last one the host stays down until asked again. */
@@ -2207,7 +2210,7 @@ export class PluginHostProcess {
     try {
       if (this.#options.plugin?.permissions.app !== true) throw new Error('This plugin was not granted a screen of its own.')
       if (!isAppName(method)) throw new Error('A screen called a method with no usable name.')
-      return await this.call('app/call', { method, params }, track)
+      return await this.call('app/call', { method, params }, { appTrack: track })
     } finally {
       if (!track.lingering) track.settled()
     }
@@ -2216,9 +2219,10 @@ export class PluginHostProcess {
   async call<M extends PluginHostMethodName>(
     method: M,
     params: PluginHostMethods[M]['params'],
-    track?: AppCallTrack,
+    options: { readonly appTrack?: AppCallTrack; readonly timeoutMs?: number } = {},
   ): Promise<PluginHostMethods[M]['result']> {
     await this.ensure()
+    const track = options.appTrack
     const suggestion = method === 'context/suggest'
       ? params as PluginHostMethods['context/suggest']['params'] : undefined
     const suggestionOwner = () => suggestion && this.#suggestionOwner(this.#namespaced(suggestion.id), suggestion.scope)
@@ -2366,7 +2370,7 @@ export class PluginHostProcess {
     const agent = method === 'tool/invoke'
     if (agent) this.#agentCalls += 1
     try {
-      return await this.#dispatch(method, params, lifetime, appCall ? { track: track ?? { lingering: false, settled: () => {} }, cancel: () => this.#cancelAppCall(appCall) } : undefined)
+      return await this.#dispatch(method, params, lifetime, appCall ? { track: track ?? { lingering: false, settled: () => {} }, cancel: () => this.#cancelAppCall(appCall) } : undefined, options.timeoutMs)
     } finally {
       if (agent) this.#agentCalls -= 1
       if (capabilityLease) this.#capabilityLeases.delete(capabilityLease)
@@ -2560,13 +2564,13 @@ export class PluginHostProcess {
     params: PluginHostMethods[M]['params'],
     lease?: ForgeLease,
     app?: { readonly track: AppCallTrack; readonly cancel: () => void },
+    timeoutMs = this.#options.invokeTimeoutMs ?? DEFAULT_INVOKE_TIMEOUT_MS,
   ): Promise<PluginHostMethods[M]['result']> {
     // call() has ensured the child and checked authority; do not yield between
     // minting an invocation's capabilities and sending them to that same child.
     const child = this.#child
     if (!child?.stdin?.writable) throw new Error('The plugin host is not running.')
     const id = ++this.#nextId
-    const timeoutMs = this.#options.invokeTimeoutMs ?? DEFAULT_INVOKE_TIMEOUT_MS
     return new Promise((resolve, reject) => {
       const pending: Pending = { resolve: resolve as (value: unknown) => void, reject, timer: null }
       const arm = () => {
@@ -3844,20 +3848,23 @@ export class SupervisedExtensionHost {
    * consent record keeps.
    *
    * `packageDigest` is the digest `inspectPlugin` reported for the whole
-   * package shown, where it reported one. A tag or `latest` that names
-   * another package by the time of the install is then refused, and the copy
-   * made is held to that digest too, not only its manifest.
+   * package shown, where it reported one. A git source is also held to the
+   * commit shown, fetched by its SHA even if the tag moves.
    */
   async installPlugin(
     specifier: string,
     manifestDigest: string,
-    options: { readonly index?: string | null; readonly packageDigest?: string } = {},
+    options: { readonly index?: string | null; readonly packageDigest?: string; readonly gitCommit?: string } = {},
   ): Promise<string> {
     // An older version of the same plugin stops before its files are
     // replaced: a process left running through the install could rewrite the
     // new manifest before the host records it. The id comes from inspecting
     // the package, which runs none of its code.
     const resolved = await this.#resolveIndexed(specifier, options.index)
+    const gitCommit = options.gitCommit
+    if (isGitSpecifier(resolved.specifier) && gitCommit === undefined) {
+      throw new Error('Read this git source again before installing so the reviewed commit can be used.')
+    }
     const shown = options.packageDigest
     const changed = (what: string, id: string): Error => new Error(
       `The ${what} of ${id} changed after it was shown to you, so nothing was installed. Read it again before installing.`,
@@ -3865,7 +3872,7 @@ export class SupervisedExtensionHost {
     if (shown !== undefined && resolved.packageDigest !== undefined && shown !== resolved.packageDigest) {
       throw changed('package', resolved.id ?? specifier)
     }
-    const inspected = await this.#inspectResolved(resolved)
+    const inspected = await this.#inspectResolved(resolved, gitCommit)
     if (inspected.manifestDigest !== manifestDigest) throw changed('manifest', inspected.id)
     if (shown !== undefined && inspected.packageDigest !== shown) throw changed('package', inspected.id)
     if (this.#members.get(inspected.id)?.uninstalling) {
@@ -3874,13 +3881,14 @@ export class SupervisedExtensionHost {
     const packageDigest = resolved.packageDigest ?? shown
     return this.#serially(inspected.id, () => this.#install(inspected.id, inspected.name, resolved.specifier, manifestDigest, {
       ...(packageDigest ? { packageDigest } : {}),
+      ...(gitCommit !== undefined ? { gitCommit } : {}),
       ...(resolved.index ? { index: resolved.index } : {}),
     }))
   }
 
   async #install(
     id: string, name: string, specifier: string, manifestDigest: string,
-    held: { readonly packageDigest?: string; readonly index?: string } = {},
+    held: { readonly packageDigest?: string; readonly index?: string; readonly gitCommit?: string } = {},
   ): Promise<string> {
     const existing = this.#members.get(id)
     if (existing?.uninstalling) throw new Error(`${name} is being uninstalled; install it again once that is done.`)
@@ -4157,10 +4165,11 @@ export class SupervisedExtensionHost {
   }
 
   /** Inspects in the installer proc; a package from the index must be the plugin the index names. */
-  async #inspectResolved(resolved: { readonly specifier: string; readonly packageDigest?: string; readonly id?: string }): Promise<InspectedPlugin> {
+  async #inspectResolved(resolved: { readonly specifier: string; readonly packageDigest?: string; readonly id?: string }, gitCommit?: string): Promise<InspectedPlugin> {
     const inspected = await this.#installer.call('plugin/inspect', {
       specifier: resolved.specifier,
       ...(resolved.packageDigest ? { packageDigest: resolved.packageDigest } : {}),
+      ...(gitCommit !== undefined ? { gitCommit } : {}),
     })
     if (resolved.id !== undefined && inspected.id !== resolved.id) {
       throw new Error(`The index lists this package as ${resolved.id}, but its manifest names ${inspected.id}, so nothing was installed.`)
@@ -4183,7 +4192,7 @@ export class SupervisedExtensionHost {
     const updates = members.length === 0 ? [] : await this.#installer.call('plugin/updates', {
       plugins: members.map((member) => member.id),
       index: index && !index.problem ? index.entries : null,
-    })
+    }, { timeoutMs: PLUGIN_UPDATES_TIMEOUT_MS * (this.#options.requestTimeoutScale ?? 1) })
     return { checkedAt: Date.now(), updates }
   }
 

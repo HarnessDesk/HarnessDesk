@@ -3586,8 +3586,14 @@ export interface HostMethods {
    * the person agreed to is what is installed.
    */
   'plugin/install': {
-    /** `packageDigest`: the digest `plugin/inspect` reported for the package shown; a different package is refused. */
-    params: { readonly specifier: string; readonly manifestDigest: string; readonly packageDigest?: string }
+    params: {
+      readonly specifier: string
+      readonly manifestDigest: string
+      /** The digest `plugin/inspect` reported for the package shown. */
+      readonly packageDigest?: string
+      /** The commit `plugin/inspect` reported in its git source. */
+      readonly gitCommit?: string
+    }
     result: { readonly pluginId: string }
   }
   /** Removes an installed plugin, and its stored secrets unless `keepSecrets`. */
