@@ -295,22 +295,42 @@ test('hooks run in priority order across plugins, not in install order', async (
 })
 
 test('installed hooks deny on a throw only when their verdict decides a tool call', async (t) => {
-  const harness = await start(['hook-outcomes'])
+  const hostLogs: unknown[] = []
+  const harness = await start(['hook-outcomes'], { logger: { warn: (_message, details) => hostLogs.push(details) } })
   t.after(() => cleanup(harness))
   assert.equal(harness.host.list('hook', scope).length, 3)
 
-  await t.test('a rejected preToolUse hook denies', async () => {
+  await t.test('a rejected preToolUse hook puts its error in the logs only', async () => {
     assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'broken_tool', scope }), {
       decision: 'deny',
-      reason: 'A plugin hook could not run: hook-outcomes (preToolUse): fixture review failed',
+      reason: 'The hook-outcomes plugin’s preToolUse hook could not run, so this tool call was stopped.',
     })
-  })
-  await t.test('an overrunning preToolUse hook is skipped', async () => {
-    assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'slow_tool', scope }), { decision: 'allow' })
+    const error = 'fixture review failed at /fixture/private.txt with token example-secret'
+    await until(() => harness.host.pluginLog('hook-outcomes').some((line) => line.includes(error)))
+    assert.ok(JSON.stringify(hostLogs).includes(error))
   })
   await t.test('a throwing postToolUse observer is skipped', async () => {
     assert.deepEqual(await harness.host.runHooks({ event: 'postToolUse', toolName: 'broken_tool', scope }), { decision: 'allow' })
   })
+  await t.test('a process that exits during a preToolUse hook also gives a fixed denial', async () => {
+    assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'exit_tool', scope }), {
+      decision: 'deny',
+      reason: 'The hook-outcomes plugin’s preToolUse hook could not run, so this tool call was stopped.',
+    })
+    assert.ok(harness.host.pluginLog('hook-outcomes').some((line) => line.includes('plugin hook request failed')))
+  })
+})
+
+test('an overrunning preToolUse hook replies before the supervisor stops its process', async (t) => {
+  const harness = await start(['hook-outcomes'], { invokeTimeoutMs: 500 })
+  t.after(() => cleanup(harness))
+  const slow = harness.host.list('hook', scope).find((hook) => hook.match?.includes('slow_tool'))
+  assert.equal(slow?.timeoutMs, 500)
+  const pid = (await harness.host.stats()).processes?.find((proc) => proc.plugin === 'hook-outcomes')?.pid
+  assert.ok(pid)
+
+  assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'slow_tool', scope }), { decision: 'allow' })
+  assert.equal((await harness.host.stats()).processes?.find((proc) => proc.plugin === 'hook-outcomes')?.pid, pid)
 })
 
 test('a plugin whose manifest changed after it was agreed to does not start', async () => {

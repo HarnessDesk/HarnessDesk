@@ -145,8 +145,10 @@ test('an overrunning hook is skipped and later hooks run', async (t) => {
   assert.ok(Date.now() - started < 1_000, 'the turn was not held up')
 })
 
-test('a throwing preToolUse hook denies even if its error sounds like a timeout', async (t) => {
-  const kernel = new ExtensionKernel()
+test('a throwing preToolUse hook denies without exposing its error, even if it sounds like a timeout', async (t) => {
+  const error = 'timed out after 40ms'
+  const warnings: unknown[] = []
+  const kernel = new ExtensionKernel({ logger: { warn: (_message, details) => warnings.push(details) } })
   t.after(() => kernel.dispose())
   await kernel.load(
     hookPlugin('thrower', (ctx) =>
@@ -154,7 +156,7 @@ test('a throwing preToolUse hook denies even if its error sounds like a timeout'
         event: 'preToolUse',
         timeoutMs: 40,
         handle: () => {
-          throw new Error('timed out after 40ms')
+          throw new Error(error)
         },
       }),
     ),
@@ -162,8 +164,10 @@ test('a throwing preToolUse hook denies even if its error sounds like a timeout'
   await settle()
   assert.deepEqual(await kernel.runHooks({ event: 'preToolUse', scope: {} }), {
     decision: 'deny',
-    reason: 'A plugin hook could not run: thrower (preToolUse): timed out after 40ms',
+    reason: 'The thrower plugin’s preToolUse hook could not run, so this tool call was stopped.',
   })
+  assert.equal(warnings.length, 1)
+  assert.match(JSON.stringify(warnings[0]), /timed out after 40ms/)
 })
 
 for (const event of ['postToolUse', 'preTurn', 'postTurn'] as const) {
@@ -184,6 +188,30 @@ for (const event of ['postToolUse', 'preTurn', 'postTurn'] as const) {
     assert.match(JSON.stringify(warnings[0]), /observer failed/)
   })
 }
+
+test('an observer still logs an aggregate with an unreadable error and runs the next observer', async (t) => {
+  const warnings: unknown[] = []
+  const kernel = new ExtensionKernel({ logger: { warn: (_message, details) => warnings.push(details) } })
+  t.after(() => kernel.dispose())
+  const unreadable = { toString() { throw new Error('formatting failed') } }
+  let laterRan = false
+  await kernel.load(hookPlugin('observer', (ctx) => {
+    ctx.hooks.register({
+      event: 'postToolUse',
+      priority: 10,
+      handle: () => { throw new AggregateError([new Error('readable cause'), unreadable], 'observer failed') },
+    })
+    ctx.hooks.register({ event: 'postToolUse', priority: 20, handle: () => { laterRan = true } })
+  }))
+  await settle()
+
+  assert.deepEqual(await kernel.runHooks({ event: 'postToolUse', scope: {} }), { decision: 'allow' })
+  assert.equal(laterRan, true)
+  assert.deepEqual(warnings, [{
+    plugin: 'observer', hook: kernel.list('hook')[0]?.id, event: 'postToolUse',
+    error: 'observer failed: readable cause; The error could not be read.',
+  }])
+})
 
 test('context contributions resolve into labelled text', async (t) => {
   const kernel = new ExtensionKernel()

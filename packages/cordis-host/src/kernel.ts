@@ -17,6 +17,7 @@ import {
   type ContributionKind,
   type ExtensionEvent,
   type HookContribution,
+  type HookEvent,
   type HookInvocation,
   type HookVerdict,
   type JsonSchema,
@@ -817,7 +818,7 @@ export class ExtensionKernel implements CapabilityRegistry {
         ? { decision: 'deny', reason: verdict.reason }
         : { decision: 'ask', reason: verdict.reason }
     } catch (error) {
-      const timedOut = error instanceof CallbackTimeout
+      const timedOut = CallbackTimeout.is(error)
       const message = failureText(error)
       const plugin = [...this.#plugins.values()].find((entry) => entry.instanceId === hook.owner)?.identity.id ?? hook.owner
       this.#logger.warn?.(timedOut ? 'plugin hook timed out' : 'plugin hook failed', {
@@ -826,7 +827,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       // Callers ignore postToolUse verdicts, and preTurn and postTurn have no
       // production callers today. Only preToolUse decides whether a tool runs.
       if (!timedOut && hook.event === 'preToolUse') {
-        return { decision: 'deny', reason: `A plugin hook could not run: ${plugin} (${hook.event}): ${message}` }
+        return { decision: 'deny', reason: hookFailureReason(plugin, hook.event) }
       }
       return { decision: 'allow' }
     }
@@ -1131,12 +1132,29 @@ const normaliseProvide = (plugin: any): string[] => {
  * names only the event; each listener's reason follows it here, so the agent
  * and the log still read why.
  */
-const failureText = (error: unknown): string =>
-  error instanceof AggregateError && error.errors.length > 0
-    ? `${error.message}: ${error.errors.map(failureText).join('; ')}`
-    : error instanceof Error ? error.message : String(error)
+export function failureText(error: unknown): string {
+  try {
+    if (error instanceof AggregateError && error.errors.length > 0) {
+      return `${error.message}: ${error.errors.map(failureText).join('; ')}`
+    }
+    return String(error instanceof Error ? error.message : error)
+  } catch {
+    return 'The error could not be read.'
+  }
+}
 
-class CallbackTimeout extends Error {}
+/** The tool result names the check. The exception belongs in the logs. */
+export const hookFailureReason = (plugin: string, event: HookEvent): string =>
+  `The ${plugin} plugin’s ${event} hook could not run, so this tool call was stopped.`
+
+class CallbackTimeout extends Error {
+  #deadline = true
+
+  static is(error: unknown): boolean {
+    // Check the brand without consulting properties or prototypes of a thrown value.
+    return typeof error === 'object' && error !== null && #deadline in error
+  }
+}
 
 /**
  * Bound a callback the host does not own.

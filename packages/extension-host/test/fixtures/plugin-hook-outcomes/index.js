@@ -4,13 +4,16 @@ export const plugin = {
   apply(ctx) {
     ctx.hooks.register({
       event: 'preToolUse',
-      match: ['broken_tool'],
-      handle: async () => { throw new Error('fixture review failed') },
+      match: ['broken_tool', 'exit_tool'],
+      handle: async (invocation) => {
+        if (invocation.toolName === 'exit_tool') process.exit(1)
+        throw new Error('fixture review failed at /fixture/private.txt with token example-secret')
+      },
     })
     ctx.hooks.register({
       event: 'preToolUse',
       match: ['slow_tool'],
-      timeoutMs: 40,
+      timeoutMs: 500,
       handle: () => new Promise(() => {}),
     })
     ctx.hooks.register({

@@ -702,10 +702,11 @@ installed plugins' hooks follow; a built-in `deny` or `ask` therefore
 decides before any installed plugin is asked.
 
 **A hook that cannot run:**
-- A hook that throws, or overruns its own timeout (5 s unless it asks for
-  up to 30 s), is skipped, as it was before isolation.
-- A hook whose process is down, or does not answer at all, counts as
-  `deny`: a check that could not run must not read as approval.
+- A `preToolUse` hook that throws denies the tool call, an observer that
+  throws is logged and skipped, and any hook that overruns its deadline is skipped.
+- A hook's deadline is 5 s by default and capped at 30 s. The host gives the
+  process one extra second to return its verdict. If the process is down or
+  still has not answered, the host counts the check as `deny`.
 - A plugin that is not running at all, because it is turned off or failed to
   start, contributes no hooks, exactly as if it were not installed. Settings
   shows it as off or failed.
