@@ -336,6 +336,7 @@ export const NOTICE_KINDS: readonly NoticeKind[] = [
     ['conversation:warning', 'Conversation warnings', 'Information the runtime reports about this conversation.'],
     ['conversation:compacted', 'Context compacted', 'The runtime made room for more of the conversation.'],
     ['conversation:rerouted', 'Model changed', 'The runtime changed the model for this conversation.'],
+    ['conversation:model-unavailable', 'Model no longer offered', 'A reopened conversation moved to another model or to the agent’s own choice because its previous model is unavailable.'],
     ['conversation:fork', 'Branch history', 'The new branch needs its history read again.'],
     ['conversation:verification', 'Verification cancelled', 'A verification request could not be completed.'],
     ['job:ended', 'Background job ends', 'A job the agent started ended while it could not be told, with why no turn started.'],

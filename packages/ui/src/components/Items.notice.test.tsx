@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { APPROVAL_EXPIRED, itemId, turnId, type AgentItem, type NoticeItem } from '@harnessdesk/protocol'
 import { splitTurn } from '../lib/turn-view'
+import { emptyNoticePolicy, withSurface } from '../lib/notice-policy'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { ItemView } from './Items'
@@ -20,8 +21,8 @@ afterEach(() => {
   act(() => root.unmount())
   container.remove()
 })
-const render = (item: AgentItem) => {
-  const snapshot = emptySnapshot()
+const render = (item: AgentItem, noticePolicy = emptyNoticePolicy()) => {
+  const snapshot = { ...emptySnapshot(), noticePolicy }
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><ItemView item={item} /></StoreProvider>))
 }
@@ -95,6 +96,16 @@ it('keeps a short warning and a long error fully visible', () => {
   render({ id: itemId('long-error'), type: 'error', message })
   expect(container.textContent).toContain(message)
   expect(container.querySelector('button')).toBeNull()
+})
+
+it('shows the fallback model in the conversation until that kind is turned off', () => {
+  const kind = 'conversation:model-unavailable'
+  const text = 'This conversation last ran on Model A, which the agent no longer offers. It is on Model B now. Choose a model to change it.'
+  const item = { id: itemId('unavailable-model'), type: 'notice', kind, text } satisfies NoticeItem
+  render(item)
+  expect(container.textContent).toContain(text)
+  render(item, withSurface(emptyNoticePolicy(), kind, null))
+  expect(container.textContent).not.toContain(text)
 })
 
 it('does not fold a long normal reply or a person’s brief-like message', () => {
