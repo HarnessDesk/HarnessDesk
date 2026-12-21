@@ -20,8 +20,8 @@ export class ProposedApiSwitch {
       readonly preferences: () => Readonly<Record<string, unknown>>
       readonly save: (patch: Record<string, unknown>) => Promise<void>
       /**
-       * Starts or stops the plugins the answer decides. Called on every set:
-       * it touches only a plugin that last started under the other answer.
+       * Starts or stops the plugins the answer decides. It touches only a
+       * plugin that last started under the other answer.
        */
       readonly reconsider: () => Promise<void>
     },
@@ -37,6 +37,11 @@ export class ProposedApiSwitch {
     return { packaged, saved, allowed: !packaged || saved }
   }
 
+  /** Applies the current answer to plugins that were already loaded. */
+  reconsider(): Promise<void> {
+    return this.options.reconsider()
+  }
+
   /** The set under way: sets apply in the order they arrive, one at a time. */
   #setting: Promise<unknown> = Promise.resolve()
 
@@ -45,7 +50,7 @@ export class ProposedApiSwitch {
       await this.options.save({ [ProposedApiSwitch.PREFERENCE]: allowed })
       // Asked whatever the saved value was before: the plugins hold the answer
       // they started under, and only one that differs from this one moves.
-      await this.options.reconsider()
+      await this.reconsider()
       return this.read()
     })
     this.#setting = run.catch(() => {})
