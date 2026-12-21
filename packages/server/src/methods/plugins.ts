@@ -51,26 +51,28 @@ export const pluginMethods = {
     // takes it, so Settings says why rather than a later commit quietly not.
     const problem = ctx.settings.pluginConfigProblem(params.pluginId, params.config)
     if (problem) throw new Error(problem)
-    await ctx.extensions().reconfigure(params.pluginId, params.config)
-    // Written to preferences for every plugin, not only team's: the kernel's
-    // copy dies with the process, so a setting that is only there is a
-    // setting the settings page shows you having saved and the next launch
-    // does not have. The host puts these back in `start()` (#258).
+    const extensions = ctx.extensions()
+    // Queue the preference write in request order. Applying settings can
+    // wait for a restart shared with a newer save and finish after it.
     const stored = ctx.state.state.preferences['pluginSettings']
     const settings =
       stored && typeof stored === 'object' && !Array.isArray(stored)
         ? { ...(stored as Record<string, unknown>) }
         : {}
     settings[params.pluginId] = params.config
-    await ctx.state.setPreferences({ pluginSettings: settings })
     // The board and the channel are the host's, not the child's — the
     // plugin is the surface that describes them. So team's settings are
     // applied here too, where the engine that enforces them lives. The
     // older key is kept up to date so a downgrade still finds the rules.
-    if (params.pluginId === 'team') {
-      await ctx.state.setPreferences({ teamSettings: params.config })
-      ctx.settings.applyTeam()
+    const team = params.pluginId === 'team'
+    await ctx.state.setPreferences({ pluginSettings: settings, ...(team ? { teamSettings: params.config } : {}) })
+    try {
+      await extensions.reconfigure(params.pluginId, params.config)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new Error(`The settings were saved. The plugin could not apply them. ${reason}${/[.!?]$/.test(reason) ? '' : '.'} Change the settings, or turn the plugin off.`, { cause: error })
     }
+    if (team) ctx.settings.applyTeam()
     return null
   },
 

@@ -1014,9 +1014,13 @@ export class ExtensionKernel implements CapabilityRegistry {
    * A directory whose manifest names another id is refused: the host chose
    * the plugin, and the directory does not get to change its mind.
    */
-  async loadInstalledPlugin(directory: string, expectedId: string, permissions?: PluginPermissions): Promise<void> {
-    // Asked again after a restart's own load: once is enough, and a reload
-    // would hand the plugin a new instance mid-invocation.
+  async loadInstalledPlugin(
+    directory: string,
+    expectedId: string,
+    permissions?: PluginPermissions,
+    config?: Readonly<Record<string, unknown>>,
+  ): Promise<void> {
+    // A repeated load should leave the running instance in place.
     if (this.#plugins.has(expectedId)) return
     const definition = await loadInstalled(directory)
     if (definition.manifest.id !== expectedId) {
@@ -1025,7 +1029,11 @@ export class ExtensionKernel implements CapabilityRegistry {
     // When the host says what the plugin may do, that is what it may do: the
     // host checked those permissions against what the person agreed to, and
     // the manifest on disk may have changed since.
-    await this.load(permissions ? { ...definition, manifest: { ...definition.manifest, permissions } } : definition)
+    await this.load({
+      ...definition,
+      ...(permissions ? { manifest: { ...definition.manifest, permissions } } : {}),
+      ...(config === undefined ? {} : { config }),
+    })
   }
 
   /** Loads everything already installed. Called once at startup. */

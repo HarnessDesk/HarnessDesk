@@ -95,7 +95,7 @@ const main = async (): Promise<number> => {
     let running
     let door
     try {
-      await loadBuiltinPlugins(extensions)
+      await loadBuiltinPlugins({ host, extensions })
       await host.start()
       running = await serve({ host, logger, port: Number(values.port ?? process.env['HARNESSDESK_PORT'] ?? 0), uiRoot,
         ...(management ? { management } : {}) })

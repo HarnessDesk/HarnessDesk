@@ -6,7 +6,7 @@ const { createDefaultHost, loadBuiltinPlugins } = await import(process.env.HD_BO
 const { host, extensions, pathReady } = createDefaultHost({ stateDir: root, codexHome: join(root, 'codex'), codexBinaryPath: process.env.HD_FAKE, console: false, logLevel: 'error' })
 try {
  await pathReady
- await loadBuiltinPlugins(extensions)
+ await loadBuiltinPlugins({ host, extensions })
  await host.start()
  const complete = id => new Promise(resolve => {
   const stop = host.addBroadcaster(n => { if (n.method === 'event' && n.params.runtime === id && n.params.event.type === 'account/loginCompleted' && n.params.event.success) { stop(); resolve() } })

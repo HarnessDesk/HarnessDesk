@@ -9,14 +9,14 @@ const hold = process.env.FAKE_CODEX_HOLD_ACCOUNT
 await writeFile(hold, '')
 
 // The desk's own order — packages/desktop/electron/main.mjs and bin.ts: the host built whole, the
-// plugins loaded, the host started — and then the first thing a Team does: resolve a seat on Codex.
+// built-in plugins loaded, the host started — and then the first thing a Team does: resolve a seat on Codex.
 const { host, extensions, pathReady } = createDefaultHost({
   stateDir: root, codexHome: join(root, 'codex'), codexBinaryPath: process.env.HD_FAKE,
   console: false, logLevel: 'error',
 })
 try {
   await pathReady
-  await loadBuiltinPlugins(extensions)
+  await loadBuiltinPlugins({ host, extensions })
   await host.start()
 
   await mkdir(join(work, 'agents', 'implementer'), { recursive: true })

@@ -24,7 +24,7 @@ const extensionsOn = async (t: TestContext, platform: string, release: string) =
     env: { HARNESSDESK_PLUGINS: tempDir('hd-platform-plugins-') },
   })
   t.after(() => extensions.dispose())
-  await loadBuiltinPlugins(extensions, { platform, release })
+  await loadBuiltinPlugins({ host: { loadInstalledPluginsOnStart: () => {} }, extensions, platform, release })
   return extensions
 }
 

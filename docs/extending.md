@@ -277,6 +277,8 @@ apply(ctx) {
 }
 ```
 
+A timer or external event listener registered outside `ctx.effect` outlives
+its plugin instance unless you clean it up yourself.
 If you need cleanup of your own — a timer, a watcher — use `ctx.effect`:
 
 ```ts

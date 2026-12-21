@@ -12929,10 +12929,11 @@ export class AppStore {
   ): Promise<void> {
     try {
       await this.transport.request('plugin/configure', { pluginId, config })
-      await this.loadPlugins()
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
+    // The host may have saved the settings before the plugin failed to apply them.
+    await this.loadPlugins()
   }
 
   /**

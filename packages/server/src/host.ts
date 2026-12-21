@@ -488,6 +488,8 @@ export interface ExtensionHost extends CapabilityRegistry {
   pluginLog?(pluginId: string): readonly string[]
 }
 
+type StartInstalledPlugins = (configFor: (id: string) => Readonly<Record<string, unknown>> | null) => Promise<void>
+
 /**
  * A conversation opened on a seat, and what it is actually running.
  *
@@ -1112,6 +1114,7 @@ export class Host {
   readonly #logger: Logger
 
   readonly #extensions: ExtensionHost | null
+  #startInstalledPlugins: StartInstalledPlugins | null = null
   readonly #proposedApi: ProposedApiSwitch
   readonly #pluginReload: PluginReloadSwitch
   readonly #worktrees: Worktrees
@@ -3840,6 +3843,11 @@ export class Host {
     }
   }
 
+  /** Registers the installed-plugin loader for startup. */
+  loadInstalledPluginsOnStart(start: StartInstalledPlugins): void {
+    this.#startInstalledPlugins = start
+  }
+
   async start(): Promise<void> {
     if (this.#disposed) return
     this.#startCalled = true
@@ -3849,15 +3857,34 @@ export class Host {
       return
     }
     this.#goalWriter = writer
+    await this.#state.load()
+    if (this.#disposed) return
+    const shellFolder = this.#state.state.workspaces[0]?.realPath ?? this.#state.state.workspaces[0]?.path
+    // Restore the captured grant before a plugin can start a job in the open project.
+    const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
+    this.#shellProject = isShellProjectIdentity(shellIdentity) ? shellIdentity.project : shellFolder ?? null
+    // Before any plugin can start a job: what the last desk left running is recorded as interrupted first.
+    await this.#jobs.start().catch((error: unknown) => this.#logger.warn('the plugin jobs record could not be read', { error: String(error) }))
+    if (this.#disposed) return
+    // The gateway and startup recovery can invoke tools or send turns as soon
+    // as they start. Those calls need the installed tools and hooks in place.
+    this.#applyBrowserSettings()
+    this.#applyTeamSettings()
+    await this.#applyPluginSettings()
+    if (this.#disposed) return
+    await this.#startInstalledPlugins?.((id) => this.#storedPluginSettings(id))
+    if (this.#disposed) return
+    // Launchers can load built-in plugins before preferences. Apply the saved
+    // proposed API answer now that plugin jobs and settings have been restored.
+    await this.#proposedApi.reconsider().catch((error: unknown) => {
+      this.#logger.warn('could not apply the saved proposed API choice to plugins', { error: String(error) })
+    })
+    if (this.#disposed) return
     this.options.startToolGateway?.()
     if (this.#leadEnabled === true) await cleanupLeadClientDoors(this.#state.directory).catch(() => {
       this.#leadListenersAvailable = false
       this.#logger.warn('Lead listener cleanup is unavailable; ordinary desk startup continues')
     })
-    await this.#state.load()
-    if (this.#disposed) return
-    // Before any plugin can start a job: what the last desk left running is recorded as interrupted first.
-    await this.#jobs.start().catch((error: unknown) => this.#logger.warn('the plugin jobs record could not be read', { error: String(error) }))
     if (this.#disposed) return
     // Chat folders removed from disk leave the record that every window reads and scans (#1752).
     await pruneChatFolders(this.#state).then(count => {
@@ -3889,27 +3916,9 @@ export class Host {
         error: error instanceof Error ? error.message : String(error),
       })
     })
-    const shellFolder = this.#state.state.workspaces[0]?.realPath ?? this.#state.state.workspaces[0]?.path
-    // Restore the captured grant, never derive one from Git during startup.
-    const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
-    this.#shellProject = isShellProjectIdentity(shellIdentity) ? shellIdentity.project : shellFolder ?? null
     await this.#laneStore.load()
     // A carry-on claim that was mid-send is asked again, never resent; a wait for a reset re-arms.
     void this.#carryOn.restore().catch(() => { this.#logger.warn('Carry-on incidents could not be restored') })
-    // Everything that restores a stored setting runs here, after the file has
-    // been read, and never in the constructor. Until it did, a board left
-    // holding inbound messages came back accepting them, and every plugin's
-    // settings came back at their defaults (#258).
-    this.#applyBrowserSettings()
-    this.#applyTeamSettings()
-    await this.#applyPluginSettings()
-    if (this.#disposed) return
-    // Launchers can load plugins before preferences. Apply the saved answer
-    // now that plugin jobs and settings have been restored.
-    await this.#proposedApi.reconsider().catch((error: unknown) => {
-      this.#logger.warn('could not apply the saved proposed API choice to plugins', { error: String(error) })
-    })
-    if (this.#disposed) return
     await this.#evidence.recoverProcesses()
     await this.#evidence.load().catch((error: unknown) => {
       this.#logger.error('the Seat records this desk keeps could not be read', {
@@ -9846,13 +9855,10 @@ export class Host {
     if (event.type === 'plugin/added' || event.type === 'plugin/updated' || event.type === 'plugin/removed' || event.type === 'contributions/changed') {
       this.#lookForUnofferedTools()
     }
-    // The plugin has just appeared, carrying whatever config the kernel has
-    // — which after a restart is nothing. Hand it what was stored, so the
-    // settings page shows the rules in force rather than an empty form
-    // beside a board that is holding messages. This covers a plugin that
-    // arrives after boot; the ones loaded before `start()` — which is every
-    // built-in — are caught by `#applyPluginSettings`.
-    if (event.type === 'plugin/added') {
+    // Restore settings for kernel plugins that arrive after boot. Installed
+    // plugins started by the launcher already get their settings on load.
+    if (event.type === 'plugin/added' &&
+      (event.plugin.identity.source.kind === 'builtin' || !this.#startInstalledPlugins)) {
       const id = event.plugin.identity.id
       const stored = this.#storedPluginSettings(id)
       if (stored && Object.keys(stored).length > 0) {
