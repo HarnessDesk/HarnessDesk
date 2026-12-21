@@ -853,7 +853,6 @@ export const createDefaultHost = (
     state,
     version: options.version ?? '0.1.0',
     extensions,
-    startInstalledPlugins: (configFor) => extensions.loadInstalledPlugins(configFor),
     proposedApi,
     pluginReload,
     startToolGateway: () => gateway.start(),
@@ -1201,13 +1200,17 @@ export const ownCli = (agent: Pick<AcpAgentConfig, 'command' | 'args'>): string 
 const RUNNERS = new Set(['npx', 'bunx', 'pnpx', 'pnpm', 'yarn', 'bun'])
 
 /**
- * Loads the built-in plugins before `Host.start()` loads installed ones.
+ * Loads the built-in plugins and schedules installed ones for `Host.start()`.
  *
  * Separate from construction so tests can skip it, and ordered so a built-in id
  * cannot be shadowed by an installed plugin claiming the same name.
  */
-export const loadBuiltinPlugins = async (extensions: SupervisedExtensionHost): Promise<void> => {
+export const loadBuiltinPlugins = async ({ host, extensions }: {
+  readonly host: Host
+  readonly extensions: SupervisedExtensionHost
+}): Promise<void> => {
   for (const plugin of builtinPlugins) {
     await extensions.loadBuiltin(plugin)
   }
+  host.loadInstalledPluginsOnStart((configFor) => extensions.loadInstalledPlugins(configFor))
 }

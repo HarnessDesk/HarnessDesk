@@ -479,6 +479,8 @@ export interface ExtensionHost extends CapabilityRegistry {
   pluginLog?(pluginId: string): readonly string[]
 }
 
+type StartInstalledPlugins = (configFor: (id: string) => Readonly<Record<string, unknown>> | null) => Promise<void>
+
 /**
  * A conversation opened on a seat, and what it is actually running.
  *
@@ -729,8 +731,6 @@ export interface HostOptions {
   readonly deskName?: string
   /** Optional: HarnessDesk runs fine with no extension kernel at all. */
   readonly extensions?: ExtensionHost
-  /** Starts installed plugins after preferences have been read. */
-  readonly startInstalledPlugins?: (configFor: (id: string) => Readonly<Record<string, unknown>> | null) => Promise<void>
   /** Allow proposed APIs; bootstrap builds one that also decides for the kernel. Absent, a released build's. */
   readonly proposedApi?: ProposedApiSwitch
   /** Reload from the command line (`plugin/reload`); bootstrap builds it with the build's packaging. Absent, a released build's. */
@@ -1105,6 +1105,7 @@ export class Host {
   readonly #logger: Logger
 
   readonly #extensions: ExtensionHost | null
+  #startInstalledPlugins: StartInstalledPlugins | null = null
   readonly #proposedApi: ProposedApiSwitch
   readonly #pluginReload: PluginReloadSwitch
   readonly #worktrees: Worktrees
@@ -3833,6 +3834,11 @@ export class Host {
     }
   }
 
+  /** Registers the installed-plugin loader for startup. */
+  loadInstalledPluginsOnStart(start: StartInstalledPlugins): void {
+    this.#startInstalledPlugins = start
+  }
+
   async start(): Promise<void> {
     if (this.#disposed) return
     this.#startCalled = true
@@ -3842,15 +3848,24 @@ export class Host {
       return
     }
     this.#goalWriter = writer
+    await this.#state.load()
+    if (this.#disposed) return
+    // Before any plugin can start a job: what the last desk left running is recorded as interrupted first.
+    await this.#jobs.start().catch((error: unknown) => this.#logger.warn('the plugin jobs record could not be read', { error: String(error) }))
+    if (this.#disposed) return
+    // The gateway and startup recovery can invoke tools or send turns as soon
+    // as they start. Those calls need the installed tools and hooks in place.
+    this.#applyBrowserSettings()
+    this.#applyTeamSettings()
+    await this.#applyPluginSettings()
+    if (this.#disposed) return
+    await this.#startInstalledPlugins?.((id) => this.#storedPluginSettings(id))
+    if (this.#disposed) return
     this.options.startToolGateway?.()
     if (this.#leadEnabled === true) await cleanupLeadClientDoors(this.#state.directory).catch(() => {
       this.#leadListenersAvailable = false
       this.#logger.warn('Lead listener cleanup is unavailable; ordinary desk startup continues')
     })
-    await this.#state.load()
-    if (this.#disposed) return
-    // Before any plugin can start a job: what the last desk left running is recorded as interrupted first.
-    await this.#jobs.start().catch((error: unknown) => this.#logger.warn('the plugin jobs record could not be read', { error: String(error) }))
     if (this.#disposed) return
     // Chat folders removed from disk leave the record that every window reads and scans (#1752).
     await pruneChatFolders(this.#state).then(count => {
@@ -3889,16 +3904,6 @@ export class Host {
     await this.#laneStore.load()
     // A carry-on claim that was mid-send is asked again, never resent; a wait for a reset re-arms.
     void this.#carryOn.restore().catch(() => { this.#logger.warn('Carry-on incidents could not be restored') })
-    // Everything that restores a stored setting runs here, after the file has
-    // been read, and never in the constructor. Until it did, a board left
-    // holding inbound messages came back accepting them, and every plugin's
-    // settings came back at their defaults (#258).
-    this.#applyBrowserSettings()
-    this.#applyTeamSettings()
-    await this.#applyPluginSettings()
-    if (this.#disposed) return
-    await this.options.startInstalledPlugins?.((id) => this.#storedPluginSettings(id))
-    if (this.#disposed) return
     await this.#evidence.recoverProcesses()
     await this.#evidence.load().catch((error: unknown) => {
       this.#logger.error('the Seat records this desk keeps could not be read', {
@@ -9835,9 +9840,9 @@ export class Host {
       this.#lookForUnofferedTools()
     }
     // Restore settings for kernel plugins that arrive after boot. Installed
-    // plugins managed by startInstalledPlugins already get their settings on load.
+    // plugins started by the launcher already get their settings on load.
     if (event.type === 'plugin/added' &&
-      (event.plugin.identity.source.kind === 'builtin' || !this.options.startInstalledPlugins)) {
+      (event.plugin.identity.source.kind === 'builtin' || !this.#startInstalledPlugins)) {
       const id = event.plugin.identity.id
       const stored = this.#storedPluginSettings(id)
       if (stored && Object.keys(stored).length > 0) {
