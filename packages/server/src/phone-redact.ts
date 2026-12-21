@@ -78,7 +78,7 @@ const redact = (text: string, cwd?: string): string => {
     } else if (REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]\s*$/.test(safe.slice(0, match.index)) || safe[match.index + token.length] === '.')) {
       result += withoutIdentities(token)
     } else {
-      const punctuation = /[.,;:!?]+$/.exec(token)?.[0] ?? ''
+      const punctuation = /[.,;:!?”]+$/.exec(token)?.[0] ?? ''
       const bare = punctuation ? token.slice(0, -punctuation.length) : token
       result += `${cwd ? projectPath(bare, cwd) : '…'}${punctuation}`
     }
