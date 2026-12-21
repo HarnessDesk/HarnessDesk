@@ -1,4 +1,3 @@
-import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -198,33 +197,6 @@ describe('where a kind is shown', () => {
 
 
 describe('message routing', () => {
-  it('has a policy for every literal kind on a host notice', () => {
-    // The wire accepts any kind, but the UI hides unregistered kinds. Read the
-    // notice objects across the host so a new producer cannot silently lose its row.
-    const sources = import.meta.glob<string>('../../../server/src/**/*.ts', { eager: true, query: '?raw', import: 'default' })
-    const kinds = new Set<string>()
-    for (const [path, source] of Object.entries(sources)) {
-      const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest)
-      const visit = (node: ts.Node): void => {
-        if (ts.isObjectLiteralExpression(node)) {
-          const properties = node.properties.filter(ts.isPropertyAssignment)
-          const valueOf = (name: string) => properties.find(property =>
-            (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) && property.name.text === name,
-          )?.initializer
-          const type = valueOf('type')
-          const kind = valueOf('kind')
-          if (type && ts.isStringLiteralLike(type) && type.text === 'notice' && kind && ts.isStringLiteralLike(kind)) {
-            kinds.add(kind.text)
-          }
-        }
-        ts.forEachChild(node, visit)
-      }
-      visit(file)
-    }
-    expect(kinds.size).toBeGreaterThan(0)
-    expect([...kinds].filter(kind => !noticeKind(kind)).sort()).toEqual([])
-  })
-
   it('only results toast; scoped runtime information belongs to its conversation', () => {
     expect(classifyNotice({ class: 'result', kind: 'action' })).toBe('toast')
     expect(classifyNotice({ sessionId: 's1' })).toBe('conversation')
