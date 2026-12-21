@@ -11,6 +11,10 @@ import { resultText, startKit, type AgentTape } from '../src/index.js'
  */
 
 const SAMPLE = fileURLToPath(new URL('./fixtures/sample-plugin', import.meta.url))
+// Every test here runs on Node 22 and Node 26. Only confinement differs: the
+// host confines a plugin's process only on a runtime whose permission model
+// refuses the network, which Node 22's does not, so there the kit must say
+// the plugin is not confined.
 const NODE_MAJOR = Number(process.versions.node.split('.')[0])
 
 const builder = { builder: (call: { args: readonly string[] }) => call.args[0] === '--version' ? { stdout: 'builder 2.1\n' } : undefined }
@@ -20,7 +24,7 @@ test('a plugin loaded by path runs in its own process, in a real checkout, with 
   t.after(() => kit.dispose())
   const plugin = await kit.load(SAMPLE)
   assert.equal(plugin.state.type, 'active')
-  if (NODE_MAJOR >= 26) assert.equal(plugin.confined, true, 'its process runs under the permission model')
+  assert.equal(plugin.confined, NODE_MAJOR >= 26, 'its process runs under the permission model where the runtime can confine it')
   assert.ok(kit.tools().includes('sample_status'))
   assert.equal(kit.panels()[0]?.label, 'Sample')
 
