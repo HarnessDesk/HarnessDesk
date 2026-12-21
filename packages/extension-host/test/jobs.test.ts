@@ -405,6 +405,35 @@ test('an installed plugin’s job that waited while the open project changed fai
   assert.equal((await board.readLog(job.id)).text.includes('waiting'), false, 'its code never ran')
 })
 
+test('an installed plugin’s agent waits on its job past the call’s deadline, reads from its own place, and stops it as itself', async (t) => {
+  const { host, board, project } = await setup(t, 1500)
+  const tool = (name: string) => host.list('tool').find((one) => one.name === name)!
+  const scope = { runtime: runtimeId('fixture'), sessionId: sessionId('s1'), workspaceRoot: project }
+  const answer = async (name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const result = await host.invokeTool(tool(name).id, args, scope)
+    assert.equal(result.ok, true, result.ok ? '' : result.error)
+    return JSON.parse(result.ok && result.content[0]?.type === 'text' ? result.content[0].text : '{}') as Record<string, unknown>
+  }
+  const { job: id } = await answer('start_wait', {}) as { job: string }
+  for (let tries = 0; !(await board.readLog(id)).text.includes('waiting'); tries++) {
+    if (tries > 1000) throw new Error('the job never started')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  // Two seconds against a 1.5 s deadline: the wait is the host's, so the call is not cut off.
+  const before = Date.now()
+  const waited = await answer('job_status', { job: id, wait: 2 })
+  assert.ok(Date.now() - before >= 1900)
+  assert.deepEqual([waited['state'], waited['log'], waited['logSince']], ['running', 'waiting\n', undefined])
+  const again = await answer('job_status', { job: id })
+  assert.deepEqual([again['log'], typeof again['logSince']], ['', 'string'], 'nothing new since its own last read')
+  assert.equal((await answer('job_status', { job: id, wholeLog: true }))['log'], 'waiting\n')
+  assert.equal((await board.readLog(id)).text, 'waiting\n', 'the person’s read is its own')
+  const stopped = await host.invokeTool(tool('job_stop').id, { job: id }, scope)
+  assert.equal(stopped.ok, true)
+  const ended = await board.settled(id)
+  assert.deepEqual([ended.state, ended.error], ['cancelled', 'Stopped by the agent.'])
+})
+
 test('a job’s status tool answers only for the plugin’s own jobs', async (t) => {
   const { host, board } = await setup(t)
   const foreign = board.start({ plugin: 'someone.else', kind: 'render', title: 'Theirs', startedBy: 'person' })
