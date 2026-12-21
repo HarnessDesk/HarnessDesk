@@ -346,6 +346,7 @@ export class PhoneCards {
         commands.set(one.name, one)
       }
       const panels = mine.filter((one): one is UiContribution => one.kind === 'ui' && one.component === 'hd.panel'
+        && scopeApplies(one.scope ?? GLOBAL_SCOPE, {})
         && Array.isArray(one.surfaces) && one.surfaces.includes('phone') && one.surfaces.includes('desk'))
         .sort((a, b) => a.order - b.order)
       const names = new Set<string>()

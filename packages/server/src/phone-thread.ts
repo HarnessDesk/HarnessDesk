@@ -3,8 +3,9 @@ import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
   AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
-  PlanStep, Session, SessionQueue, Turn, UserContent,
+  PlanStep, Session, SessionQueue, SplitText, Turn, UserContent,
 } from '@harnessdesk/protocol'
+import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
 import { commandForApproval, commandTitle, powerShellScript, projectPath, scrub, scrubText, scrubProjectText, unwrapPhoneCommand } from './phone-redact.js'
 
 /**
@@ -954,8 +955,7 @@ const planStep = (turn: Turn): PhoneWorkStep | null => {
   })
 }
 
-const youOf = (item: Extract<AgentItem, { type: 'userMessage' }>, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string): PhoneWorkTurn | null => {
-  const split = splitContextContent(item.content)
+const youOf = (item: Extract<AgentItem, { type: 'userMessage' }>, split: SplitText, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string): PhoneWorkTurn | null => {
   // An adapter that peels the desk's envelope off a runtime's history leaves the block in `context`.
   const verified = [...split.injections, ...(item.context ?? [])].filter(block => isLeadMessageSource(block.label) && sent.has(leadMessageKey(chatId, wrapContext(block.label, block.text))))
   const source = verified.length ? [
@@ -970,6 +970,13 @@ const youOf = (item: Extract<AgentItem, { type: 'userMessage' }>, noteTruncated:
     return []
   })
   return text === '' && attachments.length === 0 ? null : { type: 'you', id: String(item.id), text, attachments, ...(verified.length === 1 && split.text === '' && attachments.length === 0 ? { lead: { name: scrub(verified[0]!.label.slice(LEAD_MESSAGE_PREFIX.length), 60) } } : {}) }
+}
+
+const jobNoticeRow = (id: string, text: string, noteTruncated: () => void): PhoneWorkTurn => {
+  const safe = scrubText(text)
+  if (safe !== scrubText(text, Infinity)) noteTruncated()
+  // Older phones read the note as Markdown. Keep punctuation in plugin titles literal.
+  return { type: 'agent', id, notice: true, markdown: safe.replace(/[\\`*_~[\]<>&]/g, '\\$&') }
 }
 
 /** A reset time as the desk says it: the time today, or the weekday and time. */
@@ -989,7 +996,7 @@ function phoneError(message: string): string {
   return scrub(message.replace(/\s*\{\s*"service"\s*:[\s\S]*$/u, ''), 300) || 'The request failed. Check the session on the computer.'
 }
 
-const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string>, decisions: readonly PhoneWorkTurn[], onMessage: ThreadInput['onMessage'], shown: CommandShown = NOTHING_SHOWN): PhoneWorkTurn[] => {
+const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string>, decisions: readonly PhoneWorkTurn[], onMessage: ThreadInput['onMessage'], projectAnswer: ThreadInput['projectAnswer'], shown: CommandShown = NOTHING_SHOWN): PhoneWorkTurn[] => {
   const turns: PhoneWorkTurn[] = []
   // `silent` is whether the last step is reasoning with nothing to read, so a run of them shows as one Thinking row, as the desk folds them.
   let fold: { id: string; position: number; steps: PhoneWorkStep[]; items: AgentItem[]; from: number; to: number; spent: number; silent: boolean } | null = null
@@ -1020,7 +1027,18 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   for (const [position, item] of turn.items.entries()) {
     if (item.type === 'userMessage') {
       close()
-      const you = youOf(item, noteTruncated, sent, chatId)
+      const split = splitContextContent(item.content)
+      for (const [index, block] of [...split.injections, ...(item.context ?? [])].entries()) {
+        if (block.label !== JOB_NOTICE_SOURCE) continue
+        const jobs = jobNoticeDetails(block.text).map(({ title, outcome }) => {
+          // Scrub the title before a label's punctuation can make a path look like a regex literal.
+          const name = scrubText(title)
+          return name ? `${name}, ${outcome}` : outcome
+        })
+        const text = jobs.length ? `${JOB_NOTICE_SOURCE}: ${jobs.join(' · ')}` : JOB_NOTICE_SOURCE
+        turns.push(jobNoticeRow(rowId(`job-context:${index}`, position), text, noteTruncated))
+      }
+      const you = youOf(item, split, noteTruncated, sent, chatId)
       if (you) {
         const id = rowId('you', position)
         turns.push({ ...you, id })
@@ -1028,10 +1046,16 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
       }
       continue
     }
+    if (item.type === 'notice' && item.kind === JOB_NOTICE_KIND) {
+      close()
+      turns.push(jobNoticeRow(rowId('job-note', position), item.text, noteTruncated))
+      continue
+    }
     if (item.type === 'assistantMessage' && item.phase !== 'commentary') {
       close()
-      const markdown = scrubText(item.text)
-      if (markdown !== scrubText(item.text, Infinity)) noteTruncated()
+      const answer = projectAnswer?.(item.text)
+      const markdown = answer?.markdown ?? scrubText(item.text)
+      if (answer?.truncated ?? markdown !== scrubText(item.text, Infinity)) noteTruncated()
       if (markdown !== '') turns.push({ type: 'agent', id: rowId('agent', position), markdown })
       continue
     }
@@ -1068,7 +1092,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   const took = folded.length !== 1 || duration == null ? null : Math.max(0, duration - paused)
   if (took !== null) turns[folded[0]!] = { ...turns[folded[0]!] as Extract<PhoneWorkTurn, { type: 'work' }>, seconds: Math.round(took / 1000) }
   if (!working && turn.status === 'completed' && folded.length === 0 && (elapsed ?? span) > 0) {
-    const reply = turns.findIndex(row => row.type === 'agent')
+    const reply = turns.findIndex(row => row.type === 'agent' && !row.notice)
     if (reply >= 0) turns.splice(reply, 0, { type: 'work', id: rowId('work', 0),
       seconds: Math.max(1, Math.round((Math.max(span, elapsed ?? 0) - paused) / 1000)), summary: NOTHING_COUNTED, steps: [] })
   }
@@ -1180,6 +1204,7 @@ export interface ThreadInput {
   /** The session's waiting messages, already projected (`phoneQueue`). */
   readonly queue?: PhoneWorkQueue
   readonly onMessage?: (row: string, content: readonly UserContent[]) => void
+  readonly projectAnswer?: (text: string) => { markdown: string; truncated: boolean }
   readonly leadControl?: LeadChatControl
   /** The session's permission controls (`phoneSessionPermissions`), already projected. */
   readonly permissions?: readonly PhoneSessionPermission[]
@@ -1249,7 +1274,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     // The source ID can be long; hash it once per selected turn, not once per projected row.
     const turnIdentity = phoneRowId(['turn', sourceId, occurrence])
     turns.push(...turnsOf(turn, session.cwd, () => { truncated = true }, sent, input.id,
-      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting, answered.at.get(index) ?? [], input.onMessage, shown))
+      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting, answered.at.get(index) ?? [], input.onMessage, input.projectAnswer, shown))
     // What the person answered in this turn follows it, in the order it was asked; a waiting ask stays at the end.
     turns.push(...answered.at.get(index) ?? [])
   }

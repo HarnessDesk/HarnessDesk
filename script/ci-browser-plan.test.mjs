@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, normalize } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -70,6 +70,26 @@ test('every spec runs on exactly one shard, however many shards there are', () =
     const dealt = plan(specs, recordedSeconds(root), total).flatMap(shard => shard.specs)
     assert.deepEqual([...dealt].sort(), specs, `${total} shards`)
   }
+})
+
+test('Playwright reports every browser test at a suite spec file', () => {
+  const listing = spawnSync('pnpm', ['--silent', 'test:ui-system', '--list', '--reporter=json'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, UI_SYSTEM_MATRIX: 'full', UI_SYSTEM_SERVER: 'dev' },
+    maxBuffer: 16 * 1024 * 1024,
+  })
+  assert.ifError(listing.error)
+  assert.equal(listing.status, 0, listing.stderr || listing.stdout)
+  const locations = suites => suites.flatMap(suite => [
+    ...(suite.specs ?? []).map(spec => normalize(spec.file)),
+    ...locations(suite.suites ?? []),
+  ])
+  const files = locations(JSON.parse(listing.stdout).suites)
+  assert.ok(files.length > 0, 'Playwright must list tests')
+  const specs = new Set(specFiles(root))
+  const outsideSpecs = [...new Set(files.filter(file => !specs.has(file)))].sort()
+  assert.deepEqual(outsideSpecs, [], 'declare tests in spec files so timing and impact records use the shard paths')
 })
 
 test('the PR matrix deals into twelve complete shards instead of a second wave behind its twelve-slot budget', () => {
@@ -231,6 +251,19 @@ test('the full suite plans at most 25 minutes for its heaviest shard at MAX_SHAR
   const loads = plan(specs, recordedSeconds(root, 'full'), MAX_SHARDS).map(shard => shard.load)
   const wall = plannedWallSeconds(Math.max(...loads), 120)
   assert.ok(wall <= 25 * 60, `${MAX_SHARDS} shards plan a heaviest wall time of ${Math.round(wall)}s; the suite has outgrown that many runners`)
+})
+
+test('each complete PR-matrix shard plans at most 25 minutes and stays within 20% of the mean', () => {
+  const specs = selectedSpecs(root, 'all')
+  const seconds = recordedSeconds(root, 'pr')
+  const count = shardCount(specs, seconds, { matrix: 'pr' })
+  const walls = plan(specs, seconds, count).map(shard => plannedWallSeconds(shard.load))
+  const mean = walls.reduce((sum, wall) => sum + wall, 0) / count
+  for (const [index, wall] of walls.entries()) {
+    const label = `PR shard ${index + 1}/${count} plans ${Math.round(wall)}s, mean ${Math.round(mean)}s`
+    assert.ok(wall <= 25 * 60, label)
+    assert.ok(Math.abs(wall - mean) <= mean * 0.2, label)
+  }
 })
 
 test('the pull-request table is lighter overall and both tables name only suite specs', () => {

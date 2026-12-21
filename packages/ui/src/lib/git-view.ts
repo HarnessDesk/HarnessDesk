@@ -1,5 +1,10 @@
 import type { GitFileStatus } from '@harnessdesk/protocol'
 
+export const GIT_NOT_INSTALLED_TITLE = 'Git is not installed'
+
+export const isGitNotInstalled = (error: unknown): boolean =>
+  (error as { code?: unknown } | null)?.code === 'gitNotInstalled'
+
 /** A staged file with further edits has two status entries and counts once. */
 export const distinctFiles = (files: readonly GitFileStatus[] = []): number =>
   new Set(files.map(file => file.path)).size

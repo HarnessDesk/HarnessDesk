@@ -15,7 +15,7 @@ import {
 } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
-import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubText } from './phone-redact.js'
+import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
 import type { StateStore } from './state.js'
@@ -790,13 +790,15 @@ export class PhoneWork {
   async threadPhotos(params: HostParams<'workspace/thread/photos'>): Promise<HostResult<'workspace/thread/photos'>> {
     const images: string[] = []
     const prefix = 'data:image/jpeg;base64,'
-    const thread = await this.#projectThread(params, undefined, (row, content) => {
-      if (row !== params.row) return
-      for (const part of content) {
-        if (part.type !== 'image' && part.type !== 'localImage') continue
-        if (part.type !== 'image' || part.name !== 'Photo ' + (images.length + 1) || !part.url.startsWith(prefix)) break
-        images.push(part.url.slice(prefix.length))
-      }
+    const thread = await this.#projectThread(params, {
+      onMessage: (row, content) => {
+        if (row !== params.row) return
+        for (const part of content) {
+          if (part.type !== 'image' && part.type !== 'localImage') continue
+          if (part.type !== 'image' || part.name !== 'Photo ' + (images.length + 1) || !part.url.startsWith(prefix)) break
+          images.push(part.url.slice(prefix.length))
+        }
+      },
     })
     const message = thread.turns.find(turn => turn.id === params.row)
     if (message?.type !== 'you' || images.length !== message.attachments.length || !validPhonePhotos(images)) return { images: [] }
@@ -804,10 +806,18 @@ export class PhoneWork {
   }
 
   async threadRead(params: { id: string }, admit?: DispatchAdmission<string>): Promise<PhoneWorkThread> {
-    return this.#projectThread(params, admit)
+    return this.#projectThread(params, { admit })
   }
 
-  async #projectThread(params: { id: string }, admit?: DispatchAdmission<string>, onMessage?: (row: string, content: readonly UserContent[]) => void): Promise<PhoneWorkThread> {
+  threadReadForPhone(params: { id: string }): Promise<PhoneWorkThread> {
+    return this.#projectThread(params, { showAnswerRoutes: true })
+  }
+
+  async #projectThread(params: { id: string }, { admit, onMessage, showAnswerRoutes }: {
+    admit?: DispatchAdmission<string>
+    onMessage?: (row: string, content: readonly UserContent[]) => void
+    showAnswerRoutes?: boolean
+  }): Promise<PhoneWorkThread> {
     const { runtime, session, key, seat } = this.#target(params.id, true, true)
     const read = await guarded(() => this.#ports.read(runtime, session, admit))
     await admit?.(read.cwd)
@@ -832,6 +842,7 @@ export class PhoneWork {
     const queue = live.queue && !seat ? phoneQueue(live.queue, now) : null
     const thread = buildThread({
       ...(onMessage ? { onMessage } : {}),
+      ...(showAnswerRoutes ? { projectAnswer: text => scrubAnswer(text, [read.cwd, summary?.repo?.root, this.#ports.home]) } : {}),
       ...(control ? { leadControl: control } : {}),
       ...(permissions.length ? { permissions } : {}),
       ...(model ? { model } : {}),

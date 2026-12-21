@@ -32,8 +32,6 @@ export interface PhoneLiveSession {
   readonly waiting: boolean
   /** The latest turn was interrupted: stopped, not finished. */
   readonly stopped?: boolean
-  /** When the conversation last changed; a stopped one counts against "finished" only when it changed in the window. */
-  readonly updatedAt?: number
   readonly cost: number | null
   /** Live opening, while the runtime's preview has not reached the index yet. */
   readonly preview?: string | null
@@ -88,6 +86,7 @@ export interface PhoneWorkspacePorts {
     /** `byRuntime` lets a count leave out agents the desk cannot show, as the list does. */
     counts(): { active: number; archived: number; byRuntime?: readonly { runtime: RuntimeId; active: number; archived: number }[] }
     touchedSince(since: number): number
+    isTouchedSince(runtime: RuntimeId, id: SessionId, since: number): boolean
     coldStoppedSince(since: number, live: readonly PhoneLiveSession[]): number
     costliestSince(since: number, limit: number): { summary: SessionSummary; cost: number }[]
   }
@@ -568,7 +567,8 @@ export class PhoneWorkspace {
   #finishedSince(since: number, live: readonly PhoneLiveSession[], teams: readonly PhoneTeamInput[]): number {
     const touched = this.#ports.sessions.touchedSince(since)
     // A stopped conversation finished nothing, so it is not counted as finished either.
-    const busy = live.filter(one => (one.running || one.waiting || one.failed || one.stopped || one.queued || one.unanswered) && (one.updatedAt ?? since) >= since && this.#ports.sessions.isOwn(one.runtime, one.id)).length
+    const busy = live.filter(one => (one.running || one.waiting || one.failed || one.stopped || one.queued || one.unanswered) &&
+      this.#ports.sessions.isTouchedSince(one.runtime, one.id, since)).length
     const wrapped = teams.filter(({ view }) => view.goal.state === 'wrapped' && view.goal.updatedAt >= since).length
     const coldStopped = this.#ports.sessions.coldStoppedSince(since, live)
     return Math.max(0, touched - busy - coldStopped) + wrapped

@@ -22,10 +22,11 @@ type Block<T> = Exclude<NonNullable<T>, boolean>
 
 const FILE = {
   id: true, name: true, main: true, engines: true, description: true, toolsDescription: true,
-  version: true, permissions: true, configSchema: true, proposedApi: true, app: true, actions: true,
+  version: true, permissions: true, configSchema: true, proposedApi: true, app: true, actions: true, requires: true,
 } as const satisfies Fields<PluginManifestFile>
 const ENGINES = { harnessdesk: true } as const satisfies Fields<Block<PluginManifestFile['engines']>>
 const APP = { entry: true, icon: true } as const satisfies Fields<Block<PluginManifestFile['app']>>
+const REQUIRES = { os: true, programs: true } as const satisfies Fields<Block<PluginManifestFile['requires']>>
 const PERMISSIONS = {
   workspace: true, shell: true, network: true, agents: true, ui: true, browser: true, computer: true,
   ios: true, android: true, editor: true, team: true, forge: true, secrets: true, app: true,
@@ -47,6 +48,7 @@ const declared = [
   ...Object.keys(FILE),
   ...Object.keys(ENGINES).map((key) => `engines.${key}`),
   ...Object.keys(APP).map((key) => `app.${key}`),
+  ...Object.keys(REQUIRES).map((key) => `requires.${key}`),
   ...Object.keys(PERMISSIONS).map((key) => `permissions.${key}`),
   ...Object.entries(NESTED).flatMap(([block, fields]) => Object.keys(fields).map((key) => `permissions.${block}.${key}`)),
   ...Object.entries(LISTS).flatMap(([list, fields]) => Object.keys(fields).map((key) => `${list}[].${key}`)),
@@ -93,6 +95,7 @@ const everything: PluginManifestFile = {
   proposedApi: [],
   app: { entry: 'app/index.html', icon: 'app/icon.svg' },
   actions: [{ id: 'upload', sentence: 'Upload {build} for testing', undoable: true, audience: 'private', default: 'ask', fromNowOn: true }],
+  requires: { os: ['macos', 'linux', 'windows'], programs: ['git'] },
 }
 
 const at = { path: '/plugins/probe/harnessdesk.plugin.json', directory: '/plugins/probe', source: { kind: 'local' as const, path: '/plugins/probe' } }

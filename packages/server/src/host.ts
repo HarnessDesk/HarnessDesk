@@ -464,8 +464,12 @@ export interface ExtensionHost extends CapabilityRegistry {
    * installed plugins.
    */
   reloadPlugin?(folder: string, fingerprint: string): Promise<import('@harnessdesk/protocol').PluginReloadResult>
-  /** Reads a manifest for the consent dialog; imports nothing. */
-  inspectPlugin(specifier: string): Promise<{
+  /**
+   * Reads a manifest for the consent dialog; imports nothing. `projectPlugin`:
+   * held to what the open project's `.harnessdesk/plugins.json` names for
+   * that plugin, which the package has to be.
+   */
+  inspectPlugin(specifier: string, options?: { readonly projectPlugin?: string }): Promise<{
     id: string
     name: string
     description?: string
@@ -474,9 +478,14 @@ export interface ExtensionHost extends CapabilityRegistry {
     permissions: readonly string[]
     alreadyInstalled: boolean
     manifestDigest: string
+    refused?: string
   }>
-  /** Installs what `inspectPlugin` showed, held to the digest it reported. */
-  installPlugin(specifier: string, manifestDigest: string): Promise<string>
+  /** Installs what `inspectPlugin` showed, held to the digest it reported (and, with `projectPlugin`, to the open project's entry for it). */
+  installPlugin(specifier: string, manifestDigest: string, options?: { readonly projectPlugin?: string }): Promise<string>
+  /** The open project's plugins, as they stand here; absent where nothing reads a project's file. */
+  projectPlugins?(): Promise<import('@harnessdesk/protocol').ProjectPlugins | null>
+  /** Pins an installed plugin in the open project's file. */
+  pinToProject?(pluginId: string): Promise<import('@harnessdesk/protocol').ProjectPlugins>
   uninstallPlugin(pluginId: string): Promise<void>
   /** An installed plugin's recent stderr and exits; absent where plugins run in no process of their own. */
   pluginLog?(pluginId: string): readonly string[]
@@ -3923,6 +3932,13 @@ export class Host {
     this.#applyBrowserSettings()
     this.#applyTeamSettings()
     await this.#applyPluginSettings()
+    if (this.#disposed) return
+    // Launchers can load plugins before preferences. Apply the saved answer
+    // now that plugin jobs and settings have been restored.
+    await this.#proposedApi.reconsider().catch((error: unknown) => {
+      this.#logger.warn('could not apply the saved proposed API choice to plugins', { error: String(error) })
+    })
+    if (this.#disposed) return
     await this.#evidence.recoverProcesses()
     await this.#evidence.load().catch((error: unknown) => {
       this.#logger.error('the Seat records this desk keeps could not be read', {
@@ -8601,7 +8617,7 @@ export class Host {
         openRoots: (path, scope, spelling) => scope === 'repository' && path ? this.#repositoryRoots(spelling ?? path, path) : this.#openRoots(path),
         openedAlias: path => this.#openedAlias(path),
         fileRoots: (mode, path, runtime) => this.#fileRoots(mode, path, runtime),
-        confineGitRoot: (root, startFolder) => this.#confineGitRoot(root, startFolder),
+        confineGitRoot: (root, startFolder) => this.#confineGitRoot(root, { startFolder }),
         confineProjectRoot: (root) => this.#confineProjectRoot(root),
         topLevel: (path, signal) => gitOps.topLevel(path, signal),
         realPath: (path) => this.#realPath(path),
@@ -9111,7 +9127,7 @@ export class Host {
    * each open root rather than trusted from the wire, so this never widens
    * past repositories the user has actually opened part of.
    */
-  async #confineGitRoot(root: string, startFolder?: string): Promise<string> {
+  async #confineGitRoot(root: string, { startFolder, requireGit = true }: { startFolder?: string; requireGit?: boolean } = {}): Promise<string> {
     // Before anything resolves it. `realpath` reads a relative path against
     // this process's working directory, so `confine` below only ever saw an
     // absolute one and its own refusal could not fire: a relative root was
@@ -9127,13 +9143,13 @@ export class Host {
       signal.addEventListener('abort', expired, { once: true })
     })
     try {
-      return await Promise.race([this.#confineGitRootWithin(root, signal, startFolder), deadline])
+      return await Promise.race([this.#confineGitRootWithin(root, signal, requireGit, startFolder), deadline])
     } finally {
       signal.removeEventListener('abort', expired)
     }
   }
 
-  async #confineGitRootWithin(root: string, signal: AbortSignal, startFolder?: string): Promise<string> {
+  async #confineGitRootWithin(root: string, signal: AbortSignal, requireGit: boolean, startFolder?: string): Promise<string> {
     // Real paths on both sides. `confine` collapses `..` but cannot see a
     // symlink, so `opened/elsewhere -> /other/repo` passed a lexical test and
     // `git -C` then dutifully followed it into a repository the user never
@@ -9147,7 +9163,7 @@ export class Host {
       return [...new Set(await Promise.all(roots.map(entry => this.#realPath(entry))))]
     }
     if (direct.length && await confine(real, direct).then(() => true, () => false)) {
-      await this.#assertGitDatabaseOpen(real, direct, signal, { otherCheckouts: allOpen })
+      await this.#assertGitDatabaseOpen(real, direct, signal, { requireGit, otherCheckouts: allOpen })
       signal.throwIfAborted()
       return real
     }
@@ -9178,7 +9194,7 @@ export class Host {
     // and then every git verb runs against B — its refs, config and hooks — a
     // repository nobody opened. So the repository git actually resolves for
     // `real` is judged too, by where its database lives.
-    await this.#assertGitDatabaseOpen(real, opened, signal, { fallbackOpened })
+    await this.#assertGitDatabaseOpen(real, opened, signal, { requireGit, fallbackOpened })
     signal.throwIfAborted()
     return real
   }
@@ -9201,7 +9217,8 @@ export class Host {
     real: string,
     opened: readonly string[],
     signal: AbortSignal,
-    { fallbackOpened, otherCheckouts }: {
+    { requireGit, fallbackOpened, otherCheckouts }: {
+      requireGit: boolean
       fallbackOpened?: readonly string[]
       otherCheckouts?: () => Promise<readonly string[]>
     },
@@ -9213,7 +9230,7 @@ export class Host {
       signal.throwIfAborted()
       let read = databases.get(path)
       if (!read) {
-        read = gitOps.commonDir(path, signal)
+        read = gitOps.commonDir(path, signal, { requireGit })
         databases.set(path, read)
       }
       return read
@@ -9257,7 +9274,7 @@ export class Host {
   async #confineProjectRoot(root: string): Promise<string> {
     assertAbsolute(root)
     try {
-      const confined = await this.#confineGitRoot(root)
+      const confined = await this.#confineGitRoot(root, { requireGit: false })
       return (await this.#repoOf(confined))?.root ?? (await this.#topLevelOf(confined)) ?? confined
     } catch (refusal) {
       const real = await this.#projectPath(root)
@@ -17495,6 +17512,7 @@ export class Host {
         isOwn: (runtime, id) => this.#sessionIndex.isOwn(runtime, id),
         counts: () => this.#sessionIndex.phoneCounts(),
         touchedSince: (since) => this.#sessionIndex.touchedSince(since),
+        isTouchedSince: (runtime, id, since) => this.#sessionIndex.isTouchedSince(runtime, id, since),
         coldStoppedSince: (since, live) => this.#sessionIndex.coldStoppedSince(since, live),
         costliestSince: (since, limit) => this.#sessionIndex.costliestSince(since, limit)
           .map(row => ({ ...row, summary: this.#phoneSummary(row.summary) })),
@@ -17512,7 +17530,7 @@ export class Host {
           // A message the agent has been handed is work from that moment, not from its `turn/started`: a phone told
           // "Nothing running" in between is told something untrue.
           running: record.running.size > 0 || this.#sendingNow.has(recordKey(record)), waiting: record.approvals.size > 0,
-          stopped: record.session.turns.at(-1)?.status === 'interrupted', updatedAt: record.session.updatedAt,
+          stopped: record.session.turns.at(-1)?.status === 'interrupted',
           cost: cost && cost.currency === 'USD' ? cost.amount : null,
           preview: record.session.preview || firstAsk(record.session) }]
       }),

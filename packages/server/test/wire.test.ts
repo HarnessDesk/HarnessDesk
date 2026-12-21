@@ -3654,7 +3654,7 @@ catch (error) { process.exit(error.status ?? 1) }
   await t.test('git cannot launch', async () => {
     process.env.PATH = bin
     await rm(wrapper)
-    await assert.rejects(() => client.call('git/status', { root: opened }), retry)
+    await assert.rejects(() => client.call('git/status', { root: opened }), { message: 'Git is not installed.' })
     process.env.PATH = originalPath
   })
   await t.test('a confirmed non-repository and a missing folder still answer null', async () => {

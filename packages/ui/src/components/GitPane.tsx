@@ -38,7 +38,7 @@ import { branchTree, chipWords, commitDate, inFolder, refChips, shortSha, type R
 import { openExternal } from '../lib/desktop'
 import { shortPath } from '../lib/paths'
 import { withCount } from '../lib/with-count'
-import { distinctFiles } from '../lib/git-view'
+import { distinctFiles, GIT_NOT_INSTALLED_TITLE, isGitNotInstalled } from '../lib/git-view'
 import { useTreeRefresh } from '../lib/tree-refresh'
 import { cn } from '../lib/utils'
 import { KeyboardHereContext, useActiveSession, usePane, useSnapshot, useStore } from '../state/context'
@@ -280,7 +280,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refsSummary, setRefsSummary] = useState<GitRefsSummary | null>(null)
-  const [isRepo, setIsRepo] = useState<boolean | null>(null)
+  const [repositoryState, setRepositoryState] = useState<'present' | 'absent' | 'gitNotInstalled' | null>(null)
   const [dirtyCount, setDirtyCount] = useState(0)
   const [worktrees, setWorktrees] = useState<readonly GitWorktree[]>([])
   const [scope, setScope] = useState<GitLogScope>('all')
@@ -322,7 +322,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
       request('git/log', { root, scope, limit: PAGE, ...(needle ? { query: needle, search } : {}) }).catch(
         (): HistoryPage => ({ commits: [], hasMore: false }),
       ),
-      request('git/refs', { root }).catch(() => null),
+      request('git/refs', { root }).catch(error => isGitNotInstalled(error) ? 'gitNotInstalled' as const : null),
       // A repository with one checkout is the common case, so this stays
       // quiet rather than empty-stating: the rail's section and the toolbar
       // badge both simply do not appear until there is a second one.
@@ -332,8 +332,8 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
       setLoadedFor(historyKey)
       setCommits(page.commits)
       setHasMore(page.hasMore)
-      setRefsSummary(refsResult)
-      setIsRepo(refsResult !== null)
+      setRefsSummary(refsResult === 'gitNotInstalled' ? null : refsResult)
+      setRepositoryState(refsResult === 'gitNotInstalled' ? refsResult : refsResult ? 'present' : 'absent')
       setWorktrees(checkouts)
       setLoading(false)
     })
@@ -723,7 +723,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
     const observer = new ResizeObserver(() => setViewport(list.clientHeight))
     observer.observe(list)
     return () => observer.disconnect()
-  }, [isRepo])
+  }, [repositoryState])
 
   // ------------------------------------------------------------------ rows
 
@@ -870,11 +870,13 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
 
   if (!root) return null
 
-  if (isRepo === false) {
+  if (repositoryState === 'absent' || repositoryState === 'gitNotInstalled') {
     return (
       <>
         <ToolSection label="Repository history"><SummaryList surface="panel"><SummaryItem label="Folder" kind="path" title={sanitizeText(shown)}>{sanitizeText(shown)}</SummaryItem></SummaryList></ToolSection>
-        <EmptyState tight title="No repository" description="This folder is not a git repository, so there is no history to show." />
+        {repositoryState === 'gitNotInstalled'
+          ? <EmptyState tight title={GIT_NOT_INSTALLED_TITLE} />
+          : <EmptyState tight title="No repository" description="This folder is not a git repository, so there is no history to show." />}
       </>
     )
   }

@@ -74,11 +74,21 @@ export const pluginMethods = {
     return null
   },
 
-  'plugin/inspect': (ctx, params) => ctx.extensions().inspectPlugin(params.specifier),
+  'plugin/inspect': (ctx, params) =>
+    ctx.extensions().inspectPlugin(params.specifier, params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
 
   'plugin/install': async (ctx, params) => ({
-    pluginId: await ctx.extensions().installPlugin(params.specifier, params.manifestDigest),
+    pluginId: await ctx.extensions().installPlugin(params.specifier, params.manifestDigest, params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
   }),
+
+  // The project is the one open on the desk: the window names no folder, so it cannot point the host at another.
+  'plugin/project/read': async (ctx) => (await ctx.extensions().projectPlugins?.()) ?? null,
+
+  'plugin/project/pin': async (ctx, params) => {
+    const extensions = ctx.extensions()
+    if (!extensions.pinToProject) throw new Error('This desk reads no project plugin file.')
+    return extensions.pinToProject(params.pluginId)
+  },
 
   'plugin/uninstall': async (ctx, params) => {
     await ctx.extensions().uninstallPlugin(params.pluginId)

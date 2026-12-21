@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { currentTurn, splitSessionKey, type GitFileStatus, type WalkthroughRange } from '@harnessdesk/protocol'
 
 import { COLLAPSE_AFTER, countChanges, DiffOptions, isBinaryDiff, splitByFile, splitHunks, type DiffHunk, DiffView, useDiffPreferences } from '../editor'
-import { inView } from '../lib/git-view'
+import { GIT_NOT_INSTALLED_TITLE, inView } from '../lib/git-view'
 import { Banner, Button, Card, ChangeStats, CodeText, EmptyState, Note, Page, PageColumns, PageOptions, PageStack, PatchHeader, Section, Separator, SummaryList, SummaryItem, MiddleTruncate, Text, ToolbarGap } from '../design'
 import { useActiveSession, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { DestinationBar, useDestinationPage } from '../panels/destination-page'
@@ -429,7 +429,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
             a review that is empty, clean or long is never a dead end, and the way out does not depend on
             where the keyboard is — a terminal that has the focus keeps Escape for its shell (2026-12-15). */}
         <PageOptions actionLast action={{ label: returnTo.kind === 'room' ? 'Back to the Team' : 'Back to the conversation', run: () => store.returnToWork() }}
-          choices={empty && !ownedReview ? [] : [{ id: 'view', label: 'Changes views', value: staged ? 'staged' : 'working', mode: 'menu',
+          choices={read.gitNotInstalled || (empty && !ownedReview) ? [] : [{ id: 'view', label: 'Changes views', value: staged ? 'staged' : 'working', mode: 'menu',
             items: [{ value: 'working', label: 'Working tree' }, { value: 'staged', label: 'Staged' }],
             change: value => setStaged(value === 'staged') }]}>
           {ownedReview && <ReviewViews value={view} change={setView} />}
@@ -441,6 +441,8 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
             renderFile={(file, place, reveal) => fileCard(`walkthrough:${file.part}:${file.path}`, file.path, file.diff, file.status, file.origin,
               { reveal, ...(place.side !== undefined && place.start !== undefined && place.end !== undefined
                 ? { highlight: { side: place.side, start: place.start, end: place.end } } : {}) })} />
+        ) : read.gitNotInstalled ? (
+          <EmptyState title={GIT_NOT_INSTALLED_TITLE} />
         ) : reading ? (
           <EmptyState role="status" title="Reading the working tree…" description="Its changes show here once Git has answered." />
         ) : empty ? (

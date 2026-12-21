@@ -101,6 +101,7 @@ const LAST_OUTCOME = `CASE WHEN json_valid(t.payload) THEN CASE
  * `updated_at` itself stays the runtime's: a kept transcript's base is checked against it.
  */
 const ACTIVITY = 'MAX(s.updated_at, COALESCE(s.last_completed_at, 0))'
+const TOUCHED_SINCE = `s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.archived=0 AND ${ACTIVITY} >= ?`
 export const lastActivity = (summary: Pick<SessionSummary, 'updatedAt' | 'lastCompletedAt'>): number =>
   Math.max(summary.updatedAt, summary.lastCompletedAt ?? 0)
 
@@ -552,8 +553,12 @@ export class SessionIndex {
 
   /** How many of the person's own open conversations were touched since a time. */
   touchedSince(since: number): number {
-    return (this.#db.prepare(`SELECT COUNT(*) AS n FROM sessions s WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.archived=0
-      AND ${ACTIVITY} >= ?`).get(since) as unknown as { n: number }).n
+    return (this.#db.prepare(`SELECT COUNT(*) AS n FROM sessions s WHERE ${TOUCHED_SINCE}`).get(since) as unknown as { n: number }).n
+  }
+
+  /** Whether this conversation is included in touchedSince. */
+  isTouchedSince(runtime: RuntimeId, id: SessionId, since: number): boolean {
+    return this.#db.prepare(`SELECT 1 FROM sessions s WHERE ${TOUCHED_SINCE} AND s.runtime=? AND s.id=?`).get(since, runtime, id) !== undefined
   }
 
   /** Read only the terminal state for a cold conversation, without loading its transcript. */
@@ -567,7 +572,7 @@ export class SessionIndex {
   coldStoppedSince(since: number, live: readonly { readonly runtime: RuntimeId; readonly id: SessionId }[]): number {
     const excluded = JSON.stringify(live.map(one => [one.runtime, one.id]))
     const row = this.#db.prepare(`SELECT COUNT(*) AS n FROM sessions s
-      WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.archived=0 AND ${ACTIVITY} >= ?
+      WHERE ${TOUCHED_SINCE}
       AND NOT EXISTS (SELECT 1 FROM json_each(?) x WHERE json_extract(x.value,'$[0]')=s.runtime AND json_extract(x.value,'$[1]')=s.id)
       AND (SELECT ${LAST_OUTCOME} FROM turns t WHERE t.runtime=s.runtime AND t.id=s.id ORDER BY t.seq DESC LIMIT 1) IN ('interrupted','failed','no-reply')`).get(since, excluded) as unknown as { n: number }
     return row.n

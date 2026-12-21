@@ -222,8 +222,10 @@ export function createPlan(root, { paths, base = 'origin/main', mergeBase = null
     unit.mode === 'related' ? '' : unit.mode === 'all' ? `${unit.summary} CI will run the full unit suite; it exceeds the local budget.` : unit.summary)
   const scripts = scriptTests(root, paths)
   const scriptStep = add('Script tests', 'node', ['--test', ...scripts], scripts.length ? '' : 'No changed script has a test, and no shared planner input changed.')
-  // These rig tests or their child processes import workspace dist, as CI does after its build.
-  const scriptsNeedBuild = ['script/shots-templates.test.mjs', 'script/shots-front-door.test.mjs', 'script/shots-isolation.test.mjs']
+  // These rig tests or their child processes import workspace dist, as CI does after its build. Listing the
+  // browser suite loads every spec, and the specs import the compiled protocol and host fixtures.
+  const scriptsNeedBuild = ['script/shots-templates.test.mjs', 'script/shots-front-door.test.mjs', 'script/shots-isolation.test.mjs',
+    'script/ci-browser-plan.test.mjs']
     .some(path => scripts.includes(path))
   const node = packageTests(root, paths)
   const totalTests = node.tests.reduce((count, entry) => count + entry.files.length, 0)

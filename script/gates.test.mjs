@@ -4533,7 +4533,7 @@ test('the browser read gate rejects a server-only plan that omits the package re
 })
 
 test('reachability includes only the closed literal Lead tool map as its native client surface', () => {
-  const file = 'packages/lead/src/tools.ts'
+  const file = 'packages/protocol/src/lead-tools.ts'
   const text = `export const LEAD_TOOLS = {
     chat_start: { method: 'lead/chat/start', input_schema: {} },
     chat_read: { method: 'lead/chat/read', input_schema: {} },

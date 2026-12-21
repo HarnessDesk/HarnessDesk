@@ -482,6 +482,14 @@
       "overflow": {},
       "offScale": {}
     },
+    "plugins-project": {
+      "offLine": {
+        "button[popover-trigger] \"Inbox\" Δ2": 1,
+        "span[text] \"HarnessDesk\" Δ2": 1
+      },
+      "overflow": {},
+      "offScale": {}
+    },
     "dashboard-overview": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
@@ -1713,6 +1721,14 @@
       "offScale": {}
     },
     "plugins-from-source": {
+      "offLine": {
+        "button[popover-trigger] \"Inbox\" Δ2": 1,
+        "span[text] \"HarnessDesk\" Δ2": 1
+      },
+      "overflow": {},
+      "offScale": {}
+    },
+    "plugins-project": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1

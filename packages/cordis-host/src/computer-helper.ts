@@ -13,12 +13,13 @@ export interface ComputerHelperTransport {
  * arrived in macOS 14 (Darwin 23), and is built for that floor. On an older
  * Mac it is never started, so computer use reports itself unavailable there
  * while the rest of the app keeps its own floor. Off macOS there is no
- * helper to bundle, so the missing executable reports the same floor rather
- * than a missing part of the install.
+ * helper to bundle.
  */
 export const COMPUTER_USE_UNSUPPORTED = 'Computer use needs macOS 14 or later.'
 export const belowComputerUseFloor = (platform: string = process.platform, release: string = osRelease()): boolean =>
   platform === 'darwin' && !(Number.parseInt(release, 10) >= 23)
+export const computerPlatformProblem = (platform: string = process.platform, release?: string): string | undefined =>
+  platform !== 'darwin' || belowComputerUseFloor(platform, release) ? COMPUTER_USE_UNSUPPORTED : undefined
 /**
  * Where the bundled `hd-mac-control` is: the path the shell gives (a packaged app's resources), or the one built
  * beside this package. Computer use and the phone screen's stream mode run the same executable.
@@ -54,9 +55,11 @@ export class ComputerHelper implements ComputerHelperTransport {
   }
   #ensure(): ChildProcessWithoutNullStreams {
     if (this.#child) return this.#child
-    if (belowComputerUseFloor(this.options.platform, this.options.release)) throw new Error(COMPUTER_USE_UNSUPPORTED)
+    const platform = this.options.platform ?? process.platform
+    const platformProblem = computerPlatformProblem(platform, this.options.release)
+    if (platformProblem && (platform === 'darwin' || !this.options.executable)) throw new Error(platformProblem)
     const executable = macControlExecutable(this.options.executable)
-    if (!existsSync(executable)) throw new Error((this.options.platform ?? process.platform) === 'darwin' ? 'Computer use is unavailable. This Mac needs the bundled native control helper.' : COMPUTER_USE_UNSUPPORTED)
+    if (!existsSync(executable)) throw new Error(platformProblem ?? 'Computer use is unavailable. This Mac needs the bundled native control helper.')
     const child = (this.options.spawn ?? spawn)(executable, [...(this.options.args ?? [])], { stdio: ['pipe','pipe','pipe'], windowsHide: true })
     this.#child = child; child.stderr.resume()
     child.stdin.on('error', () => this.#stop(child, new Error('The computer helper input connection closed.')))

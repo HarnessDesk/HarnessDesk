@@ -53,6 +53,7 @@ const mount = (pluginReload: PluginReloadState | null, setPluginReload = vi.fn()
     getSnapshot: () => snapshot,
     listCapabilities: async () => [],
     setPluginReload,
+    loadProjectPlugins: async () => {},
   } as unknown as AppStore
   act(() => {
     root.render(

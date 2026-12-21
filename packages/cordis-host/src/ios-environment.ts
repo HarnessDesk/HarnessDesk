@@ -40,6 +40,9 @@ const messages = {
   unsupportedHost: 'The iOS Simulator requires macOS and Xcode.',
 } satisfies Record<IosSetup['code'], string>
 
+export const iosPlatformProblem = (platform: string = process.platform): string | undefined =>
+  platform === 'darwin' ? undefined : messages.unsupportedHost
+
 /** Read-only, bounded probes. Never select Xcode, accept a license or install a component. */
 export const diagnoseIosEnvironment = async (overrides: Partial<IosEnvironmentDependencies> = {}): Promise<IosSetup> => {
   const deps: IosEnvironmentDependencies = { platform: process.platform, developerDirectory: process.env['DEVELOPER_DIR'], exists: existsSync, execute, ...overrides }
@@ -48,7 +51,7 @@ export const diagnoseIosEnvironment = async (overrides: Partial<IosEnvironmentDe
     available: code === 'ready', code, message: detail ? `${messages[code]} ${detail}` : messages[code],
     ...(developerDirectory ? { developerDirectory } : {}),
   })
-  if (deps.platform !== 'darwin') return answer('unsupportedHost')
+  if (iosPlatformProblem(deps.platform)) return answer('unsupportedHost')
   const signal = currentIosInputSignal()
   const probe = async (step: keyof typeof IOS_DIAGNOSTIC_PROBES) => {
     signal?.throwIfAborted()

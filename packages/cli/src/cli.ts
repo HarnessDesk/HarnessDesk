@@ -958,6 +958,7 @@ function pluginSourceText(source: NonNullable<HostResult<'plugin/describe'>>['so
 function pluginStateText(enabled: boolean, state: NonNullable<HostResult<'plugin/describe'>>['state']): string {
   if (!enabled) return 'off'
   switch (state.type) {
+    case 'unavailable': return `unavailable: ${state.reason}`
     case 'active': return 'running'
     case 'loading': return 'starting'
     case 'pending': return `waiting for ${state.waitingFor.join(', ')}`

@@ -446,6 +446,9 @@ test('an agent is owed word of its job’s end until it is told, across a restar
   assert.deepEqual(ends, [[told.id, 'agent'], [stopped.id, 'person'], [person.id, 'person'], [loose.id, 'plugin']])
   assert.deepEqual(first.untold().map((job) => job.id), [told.id, stopped.id], 'only an agent’s job in a conversation')
   first.told([told.id])
+  // Running before the desk dies: a job still making its folder would write
+  // its start after the flush, over what the next desk records.
+  await until(() => first.get(left.id)?.state === 'running')
   await first.flush(true)
   // The desk dies with one job running and one end untold.
   const second = new JobBoard({ directory })

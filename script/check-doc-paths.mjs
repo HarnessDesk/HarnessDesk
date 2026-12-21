@@ -93,6 +93,8 @@ export const pathsIn = (markdown) =>
  */
 export const ALLOWED = new Map([
   ['.cursor-plugin/plugin.json', 'the plugin directory the Cursor bridge generates per chat, in a temp tree'],
+  ['.harnessdesk/plugins.json', "the plugins file at the top of the reader's own project, which the desk reads — not a file in this tree"],
+  ['.harnessdesk/release.json', "a release plugin's own settings file in the reader's project, named as the example of what moves to ctx.config — not a file in this tree"],
   ['Contents/Resources/ui/index.html', "the interface inside a packaged HarnessDesk.app, which the release checks require — not a file in this tree"],
   ['archify/assets/template.html', 'upstream Archify, quoted at a pinned commit — not vendored here'],
   ['docs/built.md', "a maintainer's working file under the gitignored internal/, as the sentence naming it says"],

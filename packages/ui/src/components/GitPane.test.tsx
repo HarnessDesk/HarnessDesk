@@ -454,6 +454,12 @@ it('says in words when the folder is outside git', async () => {
   expect(document.body.textContent).toContain('not a git repository')
 })
 
+it('says Git is not installed when repository history cannot run Git', async () => {
+  const missing = Object.assign(new Error('Git is not installed.'), { code: 'gitNotInstalled' })
+  await mount({ on: { 'git/refs': missing } })
+  expect(container.textContent).toContain('Git is not installed')
+})
+
 /**
  * The header puts a repository's whole path on screen, so for a checkout under
  * home it printed the machine's username — into every screenshot and every

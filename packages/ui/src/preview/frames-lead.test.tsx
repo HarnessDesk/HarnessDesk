@@ -1,9 +1,11 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { CLI_ONLY_METHODS, CLIENT_METHODS, LEAD_OWN_CALLS, LEAD_TOOLS } from '@harnessdesk/protocol'
 import { StoreProvider } from '../state/context'
 import { previewStore } from './harness'
 import { LeadSettingsSection } from '../components/LeadSettings'
+import { PERMISSION_LABELS } from '../components/lead-permission-labels'
 import { LeadFrame, createLeadFixtureStore } from './frames-lead'
 import { LEAD_SCENES } from './lead-fixture'
 
@@ -60,6 +62,65 @@ it('retains an added permission rule when the synthetic settings specimen reopen
     expect(document.querySelector<HTMLSelectElement>('[aria-label="Rule 1 effect"]')?.value).toBe('ask')
     expect(document.querySelector<HTMLSelectElement>('[aria-label="Rule 1 method"]')?.value).toBe('flow/start-goal')
   } finally { act(() => root.unmount()); box.remove() }
+})
+
+it('offers only methods the Lead can use when adding a permission rule', async () => {
+  const box = document.createElement('div'); document.body.append(box); const root = createRoot(box)
+  const store = createLeadFixtureStore('settings-configured')
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><LeadSettingsSection /></StoreProvider>))
+    await act(async () => [...box.querySelectorAll('button')].find(node => node.textContent === 'Add rule')!.click())
+    const select = box.querySelector<HTMLSelectElement>('[aria-label="Rule 1 method"]')!
+    const options = [...select.options].map(option => option.value)
+    expect(options).toContain('flow/start-goal')
+    expect(options.filter(method => method === 'plugin/api' || method === 'plugin/describe')).toEqual([])
+    // The Lead's startup subscription is no tool, but a rule for it still decides whether the Lead can watch the desk.
+    expect(options).toContain('client/subscribe')
+    const ruleMethods = new Set([...Object.values(LEAD_TOOLS).map(tool => tool.method), ...Object.values(LEAD_OWN_CALLS)])
+    expect(options.sort()).toEqual([...ruleMethods].sort())
+  } finally { act(() => root.unmount()); box.remove() }
+})
+
+it('keeps an unavailable saved permission rule visible, editable and removable', async () => {
+  const store = createLeadFixtureStore('settings-configured')
+  const { settings, revision } = await store.transport.request('lead/settings/read', {})
+  await store.transport.request('lead/settings/update', {
+    expectedRevision: revision,
+    policy: { ...settings.policy, revision: settings.policy.revision + 1, rules: [
+      { id: 'saved-rule', method: 'plugin/describe', effect: 'ask', action: null, project: null },
+    ] },
+  })
+  const box = document.createElement('div'); document.body.append(box); const root = createRoot(box)
+  const button = (name: string) => [...box.querySelectorAll('button')].find(node => node.textContent === name)!
+  const method = (index: number) => box.querySelector<HTMLSelectElement>(`[aria-label="Rule ${index} method"]`)!
+  const effect = () => box.querySelector<HTMLSelectElement>('[aria-label="Rule 1 effect"]')!
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><LeadSettingsSection /></StoreProvider>))
+    const select = method(1)
+    expect(select.value).toBe('plugin/describe')
+    expect(select.selectedOptions[0]?.textContent).toBe('Read what a plugin may do')
+    expect(select.closest('[data-slot="row"]')?.textContent).toContain('Method unavailable')
+    expect(select.selectedOptions[0]?.disabled).toBe(true)
+    expect(select.disabled).toBe(false)
+    await act(async () => {
+      effect().value = 'deny'
+      effect().dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => button('Save permissions').click())
+    await act(async () => root.render(null))
+    await act(async () => root.render(<StoreProvider store={store}><LeadSettingsSection /></StoreProvider>))
+    expect(effect().value).toBe('deny')
+    expect(method(1).value).toBe('plugin/describe')
+    await act(async () => button('Add rule').click())
+    expect([...method(2).options].some(option => option.value === 'plugin/describe')).toBe(false)
+    await act(async () => button('Remove rule').click())
+    expect(method(1).value).toBe('flow/start-goal')
+  } finally { act(() => root.unmount()); box.remove() }
+})
+
+it('keeps permission labels for every non-CLI client method', () => {
+  const methods = Object.keys(CLIENT_METHODS).filter(method => !Object.hasOwn(CLI_ONLY_METHODS, method))
+  expect(Object.keys(PERMISSION_LABELS).sort()).toEqual(methods.sort())
 })
 
 it.each(['light', 'dark'])('previews loading without a name and pending-plan decision spacing in %s', async theme => {

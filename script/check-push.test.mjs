@@ -197,7 +197,8 @@ test('merge-base selection includes committed, staged, unstaged, untracked and b
 
 test('the notes say what the answer is about: the files, not the commit, and the merge base, not the merge', async () => {
   const { createPlan } = await api()
-  const quiet = createPlan(root, { paths: ['docs/guide.md'], chromium: true })
+  // A path no browser spec names, so no spec is selected to run locally whatever the timing tables say.
+  const quiet = createPlan(root, { paths: ['docs/release.md'], chromium: true })
   assert.deepEqual(quiet.notes, ['Checked against the merge base. CI checks your branch merged into the base as it is then.'])
   const dirty = createPlan(root, { paths: ['docs/guide.md'], chromium: true, behind: 3, dirty: ['docs/guide.md', 'a.md', 'b.md', 'c.md'], base: 'origin/main' })
   assert.match(dirty.notes[0], /4 paths are not committed \(docs\/guide\.md, a\.md, b\.md, …\): these checks read your files, which are not what a push sends/)
@@ -579,6 +580,17 @@ test('template script tests require the Node build even for script-only changes'
   const independent = createPlan(root, { paths: ['script/check-layering.test.mjs'], fast: true })
   assert.equal(independent.steps.find(step => step.name === 'Node build').status, 'skipped')
   assert.equal(independent.steps.find(step => step.name === 'Script tests').needs, undefined)
+})
+
+test('the browser plan test builds first, because listing the suite imports compiled packages', async () => {
+  const { createPlan } = await api()
+  for (const path of ['script/ci-browser-plan.test.mjs', 'script/ci-browser-shards.mjs', 'e2e/ui-system/durations.pr.json']) {
+    const plan = createPlan(root, { paths: [path], fast: true })
+    const scripts = plan.steps.find(step => step.name === 'Script tests')
+    assert.ok(scripts.args.includes('script/ci-browser-plan.test.mjs'), path)
+    assert.equal(plan.steps.find(step => step.name === 'Node build').status, 'run', path)
+    assert.deepEqual(scripts.needs, ['Node build'], path)
+  }
 })
 
 test('selected screenshot rig tests build their server imports on a cold checkout', async () => {
