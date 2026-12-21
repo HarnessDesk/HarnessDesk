@@ -153,6 +153,13 @@ test('a shared input still gets the cheap checks that read it, and the notes say
   for (const name of ['ci-browser-shards', 'ci-changes', 'ci-browser-plan']) assert.ok(tests.args.includes(`script/${name}.test.mjs`), name)
 })
 
+test('an upgrade guide alone still runs the plugin API gate that reads it', async () => {
+  const { createPlan } = await api()
+  const status = path => createPlan(root, { paths: [path], chromium: true }).steps.find(step => step.args?.[0] === 'script/plugin-api-report.mjs')?.status
+  assert.equal(status('docs/plugin-api/upgrades/2.0.0.md'), 'run')
+  assert.equal(status('docs/architecture.md'), 'skipped')
+})
+
 test('an empty change runs nothing and says so', async () => {
   const { createPlan } = await api()
   const plan = createPlan(root, { paths: [], chromium: true })

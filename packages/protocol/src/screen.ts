@@ -142,6 +142,12 @@ export interface ScreenStarted {
   readonly fitted: boolean
   /** Beside `fitted: false`, why. Absent from an older desk. */
   readonly fitReason?: ScreenFitReason
+  /**
+   * How long, in milliseconds, this desk keeps the session, and the computer, for a phone that has gone quiet (no
+   * `screen/stats`, as in the background) before it ends it as `phoneAway`. A phone words its notices from it. Absent
+   * from an older desk, which ends a quiet session after one minute.
+   */
+  readonly awayMs?: number
 }
 
 /**
