@@ -36,12 +36,19 @@ export const plugin = {
     })
     ctx.hooks.register({
       event: 'preToolUse',
+      match: ['queued_tool'],
+      timeoutMs: 100,
+      handle: () => { throw new Error('queued hook fixture failure') },
+    })
+    ctx.hooks.register({
+      event: 'preToolUse',
       match: ['slow_tool'],
       timeoutMs: 500,
       handle: () => new Promise(() => {}),
     })
     ctx.hooks.register({
       event: 'postToolUse',
+      timeoutMs: 100,
       handle: () => { throw new Error('fixture observer failed') },
     })
   },

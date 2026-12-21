@@ -816,12 +816,13 @@ export class ExtensionKernel implements CapabilityRegistry {
       const started = performance.now()
       const result = handler(invocation)
       const remaining = hook.timeoutMs - (performance.now() - started)
-      if (remaining <= 0) {
-        // A handler can return a promise after spending its budget synchronously.
-        void Promise.resolve(result).catch(() => {})
-        throw timeout
-      }
-      const verdict = await withTimeout(result, remaining, timeout)
+      // After synchronous preparation spends the budget, an already settled
+      // result gets the first microtask. A pending result gets no extra time.
+      const expired = Symbol()
+      const verdict = remaining <= 0
+        ? await Promise.race([Promise.resolve(result), Promise.resolve<typeof expired>(expired)])
+        : await withTimeout(result, remaining, timeout)
+      if (verdict === expired) throw timeout
       if (!verdict || verdict.decision === 'allow') return { decision: 'allow' }
       return verdict.decision === 'deny'
         ? { decision: 'deny', reason: verdict.reason }

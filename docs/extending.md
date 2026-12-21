@@ -806,7 +806,10 @@ never needed to: their *outcomes* are what a chip carries.
 
 Hooks observe or veto. They run in priority order and the first non-allow verdict
 wins. A `preToolUse` hook that throws denies the tool call, an observer that
-throws is logged and skipped, and any hook that overruns its deadline is skipped.
+throws is logged and skipped, and a handler still pending after its own budget
+is spent is skipped. For installed plugins, the host waits for a reply for the
+hook's budget plus one second from dispatch. If that wait expires, a `preToolUse`
+hook denies the tool call and other hooks are skipped. Late replies are ignored.
 
 ```ts
 ctx.hooks.register({

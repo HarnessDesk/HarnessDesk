@@ -1113,7 +1113,10 @@ export class PluginHostProcess {
       return
     }
     const pending = this.#pending.get(parsed.id)
-    if (!pending) return
+    if (!pending) {
+      this.#logger.debug?.('plugin host reply ignored with no pending request', { id: parsed.id })
+      return
+    }
     this.#pending.delete(parsed.id)
     if (pending.timer) clearTimeout(pending.timer)
     if ('error' in parsed) pending.reject(new Error(parsed.error.message))
@@ -2565,9 +2568,10 @@ export class PluginHostProcess {
     if (!child?.stdin?.writable) throw new Error('The plugin host is not running.')
     const id = ++this.#nextId
     const timeoutMs = this.#options.invokeTimeoutMs ?? DEFAULT_INVOKE_TIMEOUT_MS
+    const hookParams = method === 'hooks/runOne' ? params as PluginHostMethods['hooks/runOne']['params'] : undefined
     let hookTimeoutMs: number | undefined
-    if (method === 'hooks/runOne') {
-      const hookId = this.#namespaced((params as PluginHostMethods['hooks/runOne']['params']).id)
+    if (hookParams) {
+      const hookId = this.#namespaced(hookParams.id)
       const hook = this.#contributions.find((entry) => entry.id === hookId)
       const declared = hook?.kind === 'hook' && Number.isFinite(hook.timeoutMs) ? hook.timeoutMs : MAX_HOOK_TIMEOUT_MS
       hookTimeoutMs = Math.min(declared, MAX_HOOK_TIMEOUT_MS) + HOOK_REPLY_GRACE_MS
@@ -2577,9 +2581,12 @@ export class PluginHostProcess {
       const arm = () => {
         pending.timer = setTimeout(() => {
           this.#pending.delete(id)
-          if (hookTimeoutMs !== undefined) {
-            const skipped: PluginHostMethods['hooks/runOne']['result'] = { decision: 'allow' }
-            pending.resolve(skipped)
+          if (hookParams) {
+            const { event } = hookParams.invocation
+            const verdict: PluginHostMethods['hooks/runOne']['result'] = event === 'preToolUse'
+              ? { decision: 'deny', reason: hookFailureReason(this.#options.plugin?.id ?? 'unknown', event) }
+              : { decision: 'allow' }
+            pending.resolve(verdict)
             return
           }
           if (app) {

@@ -703,14 +703,15 @@ decides before any installed plugin is asked.
 
 **A hook that cannot run:**
 - A `preToolUse` hook that throws denies the tool call, an observer that
-  throws is logged and skipped, and any hook that overruns its deadline is skipped.
+  throws is logged and skipped, and a handler still pending after its own
+  budget is spent is skipped.
 - A hook's deadline is 5 s by default and capped at 30 s. From the time the
   host sends the request, it waits for the hook's deadline plus one second
   for the reply. Time spent waiting for a host capability counts toward that
-  limit. If the process has yet to reply when the time runs out, the host
-  skips the hook and the usual process health checks continue. If the
-  process is down or exits before the reply deadline, the host counts the
-  check as `deny`.
+  limit. If the process has yet to reply when the time runs out, a `preToolUse`
+  hook denies the tool call and other hooks are skipped. The host ignores
+  late replies and the usual process health checks continue. If the process
+  is down or exits before the reply deadline, the host counts the check as `deny`.
 - A plugin that is not running at all, because it is turned off or failed to
   start, contributes no hooks, exactly as if it were not installed. Settings
   shows it as off or failed.

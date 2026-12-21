@@ -170,6 +170,25 @@ test('a throwing preToolUse hook denies without exposing its error, even if it s
   assert.match(JSON.stringify(warnings[0]), /timed out after 40ms/)
 })
 
+test('plain and async hook throws both deny after synchronous preparation exceeds the budget', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  const prepareThenThrow = (): never => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150)
+    throw new Error('fixture preparation failed')
+  }
+  await kernel.load(hookPlugin('guard', (ctx) => {
+    ctx.hooks.register({ event: 'preToolUse', match: ['plain'], timeoutMs: 100, handle: prepareThenThrow })
+    ctx.hooks.register({ event: 'preToolUse', match: ['async'], timeoutMs: 100, handle: async () => prepareThenThrow() })
+  }))
+  await settle()
+
+  for (const toolName of ['plain', 'async']) {
+    const verdict = await kernel.runHooks({ event: 'preToolUse', toolName, scope: {} })
+    assert.equal(verdict.decision, 'deny', toolName)
+  }
+})
+
 test('a preToolUse hook that rethrows a context provider timeout denies the tool call', async (t) => {
   const kernel = new ExtensionKernel()
   t.after(() => kernel.dispose())

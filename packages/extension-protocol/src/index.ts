@@ -139,7 +139,8 @@ import type {
 //    or `folded` into the hour's summary. The parent sends it for the
 //    process's own plugin only, and refuses it to a plugin whose manifest
 //    does not name the `notify` proposal or that was not granted `ui.phone`.
-export const EXTENSION_PROTOCOL_VERSION = 27
+// 28 lets a hook reply carry `failure`, and an unanswered `preToolUse` hook denies.
+export const EXTENSION_PROTOCOL_VERSION = 28
 
 const MAX_HOOK_FAILURE_LENGTH = 2_000
 
