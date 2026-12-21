@@ -41,6 +41,7 @@ export type HeldAnswer = 'allowed' | 'standing' | 'refused' | 'unanswered'
 // This argument never crosses the plugin port. Only the host can own a Flow operation.
 type Requester = { readonly kind: 'conversation' } | {
   readonly kind: 'flow'
+  readonly device?: ConsentRecordEntry['device']
   readonly flow: NonNullable<ConsentRecordEntry['flow']>
   ask(standing: boolean): Promise<HeldAnswer>
   recheck(): Promise<void>
@@ -112,6 +113,7 @@ export class ConsentGate implements ConsentPort {
     if (action && !consentModeAllowed(action, mode)) mode = 'ask'
     const entry = (answer: ConsentRecordEntry['answer'], by: ConsentAnsweredBy, extra: Partial<ConsentRecordEntry> = {}): ConsentRecordEntry => ({
       ...(requester.kind === 'flow' ? { flow: requester.flow } : {}),
+      ...(requester.kind === 'flow' && by === 'person' && requester.device ? { device: requester.device } : {}),
       at: this.#now(),
       project,
       plugin: question.plugin,

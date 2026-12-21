@@ -12,6 +12,8 @@ export class HostJobExpired extends Error {
 }
 
 export interface FlowJobRequest {
+  /** Re-read trigger admission after provider and project checks at launch. */
+  readonly admitTrigger?: () => Promise<void>
   readonly identity: FlowStepIdentity
   readonly project: string
   readonly role: FlowJobRole

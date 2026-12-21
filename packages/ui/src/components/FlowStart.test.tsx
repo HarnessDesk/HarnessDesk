@@ -1695,3 +1695,19 @@ it('keeps plugin agent configuration read-only before a policy rewrite can be of
   await act(async () => button.click())
   expect(document.querySelector('[aria-label="Runtime for Writes"]')).toBeNull()
 })
+
+it.each([
+  ['off', 'Off · This Run stops before the job.'],
+  ['observe', 'Observe · This Run stops before the job.'],
+  ['ask', 'Will ask before running the job.'],
+  ['act', 'Runs without asking. Standing answer from'],
+] as const)('explains the effective %s policy in the Flow preview', (mode, message) => {
+  const preview = emptyPreview()
+  const flow: FlowPolicy = { ...preview.compiled.document.flow as FlowPolicy, seed: { role: 'ask', title: 'Send' }, roles: [{ id: 'ask', kind: 'consent', consent: { plugin: 'demo', action: 'send', for: 'post', details: {}, timeout: 40 } }] }
+  const step = { kind: 'consent' as const, role: 'ask', plugin: 'demo', version: '1', available: true, target: 'post', description: 'Send file',
+    timeout: 40, input: {}, unresolved: [], mode, ...(mode === 'act' ? { standingAt: Date.UTC(2026, 6, 8, 12) } : {}) }
+  act(() => root.render(<FlowPreviewReport flow={flow} roster={new Map()} warnings={[]} preview={{ ...preview, compiled: compiled({ flow }), hostSteps: [step] }} />))
+  expect(container.textContent).toContain(message)
+  if (mode === 'act') expect(container.textContent).toContain('2026')
+  if (mode !== 'ask') expect(container.textContent).not.toContain('No answer stops the Run')
+})

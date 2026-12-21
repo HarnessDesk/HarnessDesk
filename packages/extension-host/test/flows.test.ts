@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,6 +8,13 @@ import { Interface } from 'node:readline'
 import { after, test } from 'node:test'
 
 import { Hosts } from './hosts.js'
+
+test('an extension peer predating guarded jobs cannot negotiate a Flow session', () => {
+  const input = JSON.stringify({ id: 1, method: 'host/hello', params: { protocolVersion: 28 } }) + '\n'
+  const out = execFileSync(process.execPath, [fileURLToPath(new URL('../src/child.js', import.meta.url))], { input, encoding: 'utf8' })
+  const hello = out.trim().split('\n').map(line => JSON.parse(line)).find(message => message.id === 1)
+  assert.match(hello?.error?.message ?? '', /extension protocol.*not 28/)
+})
 
 const hosts = new Hosts()
 after(() => hosts.settle())
@@ -24,6 +33,11 @@ const plugin = `export const plugin = { name: 'demo', inject: ['tools'], apply(c
         snapshot.contributions.unshift({ ...flow, id: tools[0].id, name: 'before-tool' })
         snapshot.contributions.push({ ...flow, id: tools[1].id, name: 'after-tool' })
       }
+      const job = snapshot.contributions.find(entry => entry.kind === 'job')
+      if (job) snapshot.contributions.push(
+        { ...job, name: 'undeclared', id: 'c110', flowAction: 'not-declared' },
+        { ...job, name: 'malformed', id: 'c111', flowAction: false },
+      )
       snapshot.contributions.push(
         { ...flow, id: 'c101', owner: 'other#1' },
         { ...flow, id: 'c102', source: {} },
@@ -83,6 +97,7 @@ for (const granted of [true, false]) test(`the parent checks Flow frames with pr
     granted ? [['sample', instance.instanceId, 'version: 2\nname: Sample']] : [])
   assert.deepEqual(instance.contributions.filter(one => one.kind === 'flow'), entries)
   assert.equal(host.definesJob('demo', 'sample_job'), true)
+  assert.deepEqual(host.list('job').map(entry => entry.name), ['sample_job'])
   const updates: string[] = []
   const unsubscribe = host.subscribe(event => {
     if (event.type === 'plugin/updated' && event.plugin.identity.id === 'demo') updates.push(event.plugin.state.type)

@@ -8,6 +8,7 @@ import { cleanNote, type PluginNotes } from '@harnessdesk/cordis-host'
 import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { answerIosCall } from './ios.js'
 import { DEFAULT_PLUGIN_LIMITS, HEAP_FULL, Heartbeat, memorySize, onBeat, sharedResident, type PluginLimits, type ResidentReader } from './limits.js'
 import { choosePluginSandbox, sandboxBuilt, sandboxed, type PluginSandbox, type PluginSandboxProber } from './sandbox.js'
@@ -1186,6 +1187,7 @@ export class PluginHostProcess {
         ...plugin,
         contributions: plugin.contributions.map((entry) => this.#received(entry)),
       }))
+      const previous = this.#contributions
       this.#contributions = contributions.map((entry) => this.#received(entry))
       // Forget the resolutions of contributions the process no longer has.
       const live = new Set(contributions.map((entry) => String(entry.id)))
@@ -1194,6 +1196,13 @@ export class PluginHostProcess {
       if (this.#restartMessage && this.#plugins[0]) {
         this.#restartMessage = undefined
         this.#options.onEvent?.({ type: 'plugin/updated', plugin: this.#plugins[0] })
+      }
+      // A child event may precede the snapshot or never arrive. Readers of
+      // list() must see the accepted generation when a Flow or job changes.
+      const step = (entry: CapabilityContribution) => entry.kind === 'flow' || entry.kind === 'job'
+      if (!isDeepStrictEqual(previous.filter(step), this.#contributions.filter(step)) && this.instanceId) {
+        this.#options.onEvent?.({ type: 'contributions/changed', owner: this.instanceId,
+          revision: this.#plugins[0]?.revision ?? 0, contributions: this.#contributions })
       }
       this.#options.onSnapshot?.()
     } else {
@@ -1273,7 +1282,8 @@ export class PluginHostProcess {
         continue
       }
       if (entry.kind === 'ui' && !bound.permissions.ui.contribute) continue
-      if (entry.kind === 'job' && !this.#granted(JOBS_PROPOSAL)) continue
+      if (entry.kind === 'job' && (!this.#granted(JOBS_PROPOSAL) ||
+        (entry.flowAction !== undefined && !bound.actions?.some(action => action.id === entry.flowAction)))) continue
       kept.push(withoutPhone({ ...entry, owner: own }, bound.permissions.ui.phone === true))
     }
     return kept

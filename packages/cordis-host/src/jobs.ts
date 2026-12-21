@@ -406,6 +406,8 @@ export interface JobHandle {
 }
 
 export interface JobKindSpec {
+  /** A declared action that a Flow must ask the host to decide before this job. */
+  readonly flowAction?: string
   readonly title: string
   readonly description?: string
   /** The input's JSON Schema; the agent's start tool takes it as its own. */
@@ -729,6 +731,10 @@ export class JobsService implements JobsApi {
     if (spec.waitMs !== undefined && (typeof spec.waitMs !== 'number' || !Number.isFinite(spec.waitMs) || spec.waitMs < 0 || spec.waitMs > JOB_WAIT_LIMIT_MS)) {
       throw new Error(`A job kind waits from 0 to ${JOB_WAIT_LIMIT_MS} milliseconds.`)
     }
+    const flowAction = spec.flowAction
+    if (flowAction !== undefined && !owner.actionIds.has(flowAction)) {
+      throw new Error('A job’s flowAction must name an action in the plugin manifest.')
+    }
     const waitMs = jobWaitMs(spec.waitMs)
     const inputSchema: JsonSchema = spec.inputSchema ?? { type: 'object', properties: {} }
     const ref = refOf(owner)
@@ -740,6 +746,7 @@ export class JobsService implements JobsApi {
       scope: GLOBAL_SCOPE,
       name: kind,
       title: spec.title.trim().slice(0, 120),
+      ...(flowAction ? { flowAction } : {}),
       ...(spec.description ? { description: spec.description } : {}),
       inputSchema,
     })

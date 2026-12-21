@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { hostOutcomeWords } from '@harnessdesk/client/views'
 import type { FlowConsentFact, FlowPreview, FlowStepOutput, PendingConsentAnswer, PendingConsentView } from '@harnessdesk/protocol'
 import { PluginIcon, ShieldIcon } from '../../components/Icons'
@@ -9,6 +10,11 @@ import { Chip, Text } from './Settings'
 const visible = (value: string) => escapeControls(value, { keepLayout: false })
 const Json = ({ value }: { value: unknown }) => <pre className="whitespace-pre-wrap break-all">{escapeControls(JSON.stringify(value, null, 2), { keepLayout: true })}</pre>
 
+/** The host-owned part of a Task, including the job or decision and its result. */
+export const FlowHostFacts = ({ children }: { children: ReactNode }) =>
+  <div className="grid min-w-0 gap-2 whitespace-normal">{children}</div>
+
+/** What the host will run and how the project's consent policy will apply. */
 export const FlowHostPreview = ({ preview }: { preview?: FlowPreview | null }) => {
   if (!preview?.hostSteps?.length) return null
   const policy = preview.compiled.document.flow
@@ -28,12 +34,21 @@ export const FlowHostPreview = ({ preview }: { preview?: FlowPreview | null }) =
         <Text>{visible(step.description)}{step.target && ' → ' + visible(step.target)}</Text>
         <Json value={step.input} />
         {step.unresolved.length > 0 && <Text>Resolved at run time · {step.unresolved.map(visible).join(', ')}</Text>}
-        <Text role="meta">Time limit · {step.timeout} seconds{step.kind === 'consent' && ' · No answer stops the Run.'}</Text>
+        {step.kind === 'consent' && step.available && <Text>
+          {step.mode === 'off' ? 'Off · This Run stops before the job.'
+            : step.mode === 'observe' ? 'Observe · This Run stops before the job.'
+              : step.mode === 'act' ? step.standingAt !== undefined
+                ? `Runs without asking. Standing answer from ${new Date(step.standingAt).toLocaleDateString()}.`
+                : 'Runs without asking. Act is enabled for this project.'
+                : 'Will ask before running the job. No answer stops the Run.'}
+        </Text>}
+        <Text role="meta">Time limit · {step.timeout} seconds</Text>
       </li>
     })}
   </ol>
 }
 
+/** The recorded action and its target, with decisions offered only on a live question. */
 export const FlowConsentFacts = ({ fact, pending, answer, busy }: {
   fact: FlowConsentFact
   pending?: PendingConsentView
@@ -58,6 +73,7 @@ export const FlowConsentFacts = ({ fact, pending, answer, busy }: {
   </div>
 }
 
+/** The recorded outcome with result data and artifact availability. */
 export const FlowOutputFacts = ({ output }: { output: FlowStepOutput }) => <div className="grid min-w-0 gap-1 wrap-anywhere">
   <Text>{hostOutcomeWords(output)}{output.outcome === 'observed' && ' · No action taken'}{output.fromNowOn === true ? ' · From now on' : output.fromNowOn === false ? ' · Allowed once' : ''}</Text>
   {output.reason && <Text>{visible(output.reason)}</Text>}

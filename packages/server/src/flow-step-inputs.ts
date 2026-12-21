@@ -1,6 +1,27 @@
 import { isDeepStrictEqual } from 'node:util'
 
-import { checkFlowJson, flowReference, type FlowHostRole, type FlowJson, type FlowStepOutput, type JsonSchema } from '@harnessdesk/protocol'
+import { actionPlaceholders, checkFlowJson, flowReference, type FlowHostRole, type FlowJson, type FlowStepOutput, type JsonSchema } from '@harnessdesk/protocol'
+
+// A Flow may add context, but it cannot supply a second account of the job's arguments.
+export function flowConsentValues(sentence: string, details: FlowJson, input: FlowJson, deferred?: ReadonlySet<FlowJson>) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+    !details || typeof details !== 'object' || Array.isArray(details)) throw new Error('Expected job input and consent details.')
+  const values: Record<string, FlowJson> = Object.fromEntries(Object.entries(details))
+  const args = input as Record<string, FlowJson>
+  for (const [key, value] of Object.entries(values)) {
+    if (Object.hasOwn(args, key) && !isDeepStrictEqual(args[key], value)) {
+      throw new Error(`Consent detail “${key}” conflicts with the job input.`)
+    }
+  }
+  for (const key of actionPlaceholders(sentence)) {
+    const value = args[key]
+    if (!Object.hasOwn(args, key) || value === undefined || (value !== null && typeof value === 'object' && !deferred?.has(value))) {
+      throw new Error(`“${key}” must be a scalar field in the job input.`)
+    }
+    values[key] = value
+  }
+  return values
+}
 
 /** The caller supplies only this card's ancestors, in the same run. Never evaluate references in their data. */
 export const resolveFlowStepInputs = (role: FlowHostRole, inputs: Readonly<Record<string, string>>,

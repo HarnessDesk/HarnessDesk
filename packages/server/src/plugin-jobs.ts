@@ -191,6 +191,9 @@ export class PluginJobs {
       try {
         live()
         await this.context().flowSteps.validate(project, pins, role, input)
+        // Both dequeue and the extension's final workspace lookup await
+        // provider reads. Recheck the hold after each, only once launched.
+        if (request.admitTrigger && this.board.get(jobId)?.state === 'running') await request.admitTrigger()
         live()
         if (this.board.get(jobId)?.state !== 'running') throw new Error('The Flow job stopped.')
         return project

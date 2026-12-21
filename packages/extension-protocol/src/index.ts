@@ -141,7 +141,9 @@ import type {
 //    does not name the `notify` proposal or that was not granted `ui.phone`.
 // 28 adds Flow contributions to snapshots and contribution events. The parent
 //    checks the flows proposal, ownership, ids and source bounds on receipt.
-export const EXTENSION_PROTOCOL_VERSION = 28
+// 29 carries each job kind's flowAction. A peer that drops it would turn a
+//    guarded Flow job into a job that runs without a decision.
+export const EXTENSION_PROTOCOL_VERSION = 29
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {

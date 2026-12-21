@@ -212,3 +212,15 @@ test('a crash, contribution loss and replacement fence only the previous live ge
   refresh(plugin(), [])
   assert.deepEqual(lost, ['release', 'release', 'release'])
 })
+
+test('a plugin Flow cannot run a command while an explicitly saved project copy can', async () => {
+  const { root, plugins, catalogue } = await setup()
+  const text = source.replace('kind: agent, uses: writer', 'kind: check, run: "pnpm verify", exits: { "0": done }, otherwise: fail')
+  plugins.refresh([plugin()], [flow('release', text)], [])
+  const [entry] = await catalogue.list(root)
+  assert.match(entry?.problem ?? '', /plugin flow cannot run commands.*customize a project copy/i)
+  await assert.rejects(catalogue.resolve(root, 'archive'), /cannot run commands/)
+  await mkdir(join(root, '.harnessdesk/flows'), { recursive: true })
+  await writeFile(join(root, '.harnessdesk/flows/archive.yml'), text)
+  assert.equal((await catalogue.resolve(root, 'archive')).source, text)
+})

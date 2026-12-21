@@ -1304,6 +1304,7 @@ export interface JobHandle {
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface JobKindSpec {
   readonly description?: string
+  readonly flowAction?: string
   readonly inputSchema?: Readonly<Record<string, unknown>>
   run: (input: Record<string, unknown>, job: JobHandle) => unknown
   readonly title: string

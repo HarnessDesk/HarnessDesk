@@ -3096,7 +3096,9 @@ trigger Goal's receipt keeps that same origin and stop reason.
 ## Flows
 
 A plugin Flow names its provider. Choose it in **New Team** to preview the
-job titles, inputs, time limits and consent target. Only Agent roles need
+job titles, inputs, time limits and consent target. Preview shows whether
+the Run stops, asks first or proceeds under a standing answer, with the
+date when available. Only Agent roles need
 seat choices. A provider change invalidates the selection. Select the Flow
 again to review the new version. Open a template in **Flows** to inspect
 its source or customize a project or personal copy. The visual editor preserves host

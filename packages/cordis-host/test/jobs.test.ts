@@ -1189,3 +1189,22 @@ test('malformed persisted Flow success cannot reach terminal reconciliation', as
   await board.load()
   assert.equal(board.list().length, 0)
 })
+
+test('job kinds may guard Flow starts only with an action the provider declares', async t => {
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
+  t.after(() => kernel.dispose())
+  let rejected = false
+  await kernel.load({
+    manifest: { id: 'acme.release', name: 'Release', proposedApi: ['jobs'],
+      actions: [{ id: 'testing', sentence: 'Upload {build}', undoable: true }] },
+    plugin: { name: 'release', apply(ctx: HarnessContext) {
+      const spec = { title: 'Upload', flowAction: 'testing', run() {} }
+      ctx.jobs.define('upload', spec)
+      const invalid = { ...spec, flowAction: 'missing' }
+      try { ctx.jobs.define('publish', invalid) } catch { rejected = true }
+    } },
+  })
+  assert.equal(rejected, true)
+  assert.equal(kernel.list('job')[0]?.flowAction, 'testing')
+  assert.equal(kernel.list('job').length, 1)
+})

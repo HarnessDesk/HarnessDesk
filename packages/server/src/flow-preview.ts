@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
 
 import {
-  actionPlaceholders, checkFlowJson, fillActionSentence, flowReference, type PluginFlowSource,
+  type ConsentPolicyView, checkFlowJson, fillActionSentence, flowReference, type PluginFlowSource,
   type FlowHostRole, type FlowJson, type FlowPreviewHostStep, type FlowProviderPin,
   type HostParams,
   type AgentEntry,
@@ -22,7 +22,7 @@ import {
   type StartContext,
 } from '@harnessdesk/protocol'
 
-import { checkFlowJobSchema } from './flow-step-inputs.js'
+import { checkFlowJobSchema, flowConsentValues } from './flow-step-inputs.js'
 import type { FlowCatalog } from './flow-catalog.js'
 import type { PluginFlows } from './plugin-flows.js'
 import type { SeatOptionsProblem } from './seat-options.js'
@@ -875,6 +875,7 @@ export class FlowStepValidation {
     private readonly plugins: Pick<PluginFlows, 'provider'>,
     private readonly admission: (project: string) => Promise<string>,
     private readonly catalogue?: Pick<FlowCatalog, 'project' | 'locate'>,
+    private readonly consentPolicy?: (project: string) => Promise<ConsentPolicyView>,
   ) {}
 
   async #identity(project: string): Promise<string> {
@@ -904,16 +905,22 @@ export class FlowStepValidation {
       digest: digest(JSON.stringify([identity, sourceDigest, pluginSource, role, provider.revision, provider.fingerprint, job, action])),
     }
     return {
-      pin, description: job?.description ?? job?.title ?? action!.sentence,
+      pin, action, flowAction: job?.flowAction, description: job?.description ?? job?.title ?? action!.sentence,
       check(input: FlowJson, deferred?: Set<FlowJson>) {
         if (job) {
           if (!input || typeof input !== 'object' || Array.isArray(input)) fail(role.id, 'A job input must be an object.')
           checkFlowJobSchema(job.inputSchema, input, deferred)
         }
-        if (action) for (const key of actionPlaceholders(action.sentence)) {
-          if (!input || typeof input !== 'object' || !Object.hasOwn(input, key)) fail(role.id, `Missing action detail “${key}”.`)
-        }
       },
+    }
+  }
+
+  #checkGuard(role: FlowHostRole, roles: readonly FlowHostRole[], action?: string) {
+    if (role.kind !== 'job') return
+    const guard = roles.find(one => one.kind === 'consent' && one.consent.for === role.id)
+    if (guard?.kind === 'consent' && action === undefined) throw new Error(`Consent does not guard job “${role.job.kind}”.`)
+    if (action !== undefined && (guard?.kind !== 'consent' || guard.consent.plugin !== role.job.plugin || guard.consent.action !== action)) {
+      throw new Error(`Job “${role.job.kind}” requires consent for “${action}” immediately before it.`)
     }
   }
 
@@ -924,6 +931,7 @@ export class FlowStepValidation {
     const identity = roles.length || pluginSource ? await this.#identity(project) : ''
     const sourceDigest = digest(source)
     if (pluginSource) await this.#checkSource(project, sourceDigest, pluginSource)
+    const policy = roles.some(role => role.kind === 'consent') ? await this.consentPolicy?.(project) : undefined
     for (const role of roles) {
       const { plugin, timeout } = declaration(role)
       const unresolved: string[] = []
@@ -948,15 +956,26 @@ export class FlowStepValidation {
       }
       let input = role.kind === 'job' ? role.job.input : role.consent.details
       let description = name(role)
+      let consent: Pick<FlowPreviewHostStep, 'mode' | 'standingAt'> = {}
       let available = false
       try {
         const resolved = substitute(input)
         checkFlowJson(resolved, role.id, role.kind === 'consent', fail, () => {})
         input = resolved
         const read = this.#read(role, identity, sourceDigest, pluginSource)
-        description = role.kind === 'consent' && input && typeof input === 'object'
-          ? fillActionSentence(read.description, Object.fromEntries(Object.entries(input).filter(([, value]) => !deferred.has(value))))
-          : read.description
+        this.#checkGuard(role, roles, read.flowAction)
+        description = read.description
+        if (role.kind === 'consent') {
+          const target = roles.find(one => one.id === role.consent.for)
+          if (target?.kind !== 'job' || !read.action) throw new Error('The Flow question has no job to approve.')
+          remaining = 65536
+          const args = substitute(target.job.input)
+          input = flowConsentValues(description, input, args, deferred)
+          description = fillActionSentence(description, Object.fromEntries(Object.entries(input).filter(([, value]) => !deferred.has(value))))
+          const row = policy?.rows.find(one => one.plugin === plugin && one.action.id === role.consent.action)
+          if (policy && !row) throw new Error('The project’s consent policy changed. Preview again.')
+          consent = { mode: row?.mode ?? read.action.defaultMode, ...(row?.standingAt !== undefined ? { standingAt: row.standingAt } : {}) }
+        }
         available = true
         read.check(input, deferred)
         providers[role.id] = read.pin
@@ -964,7 +983,7 @@ export class FlowStepValidation {
         problems.push({ level: 'error', at: `roles.${role.id}.${role.kind}`, text: reason(error) })
       }
       hostSteps.push({ role: role.id, kind: role.kind, plugin, version: this.plugins.provider(plugin)?.plugin.identity.version ?? null,
-        description, available, input, timeout, unresolved, ...(role.kind === 'consent' ? { target: role.consent.for } : {}) })
+        description, available, input, timeout, unresolved: [...new Set(unresolved)], ...(role.kind === 'consent' ? { target: role.consent.for, ...consent } : {}) })
     }
     return { hostSteps, problems, providers, projectDigest: this.#sourceProjectDigest(identity, pluginSource) }
   }
@@ -981,9 +1000,10 @@ export class FlowStepValidation {
       if (this.#sourceProjectDigest(identity, compiled.pluginSource) !== compiled.sourceProjectDigest) throw new Error(CHANGED_PREVIEW)
     }
     if (compiled.document.format !== 'agents') throw new Error(CHANGED_PREVIEW)
-    for (const role of compiled.document.flow.roles) {
-      if (role.kind !== 'job' && role.kind !== 'consent') continue
-      const pin = this.#read(role, identity, sourceDigest, compiled.pluginSource).pin
+    const roles = compiled.document.flow.roles.filter(role => role.kind === 'job' || role.kind === 'consent')
+    for (const role of roles) {
+      const { pin, flowAction } = this.#read(role, identity, sourceDigest, compiled.pluginSource)
+      this.#checkGuard(role, roles, flowAction)
       if (pin.digest !== compiled.providers?.[role.id]?.digest) throw new Error(CHANGED_PREVIEW)
     }
   }

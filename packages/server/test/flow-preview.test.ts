@@ -1076,7 +1076,7 @@ const plugin: PluginInstance = {
   actions: [{ id: 'publish', sentence: 'Publish {build}', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false }],
 }
 const jobs: JobContribution[] = ['archive', 'upload'].map((name, index) => ({
-  kind: 'job', id: contributionId(name), owner: plugin.instanceId, revision: 1, scope: GLOBAL_SCOPE, name, title: name,
+  kind: 'job', id: contributionId(name), owner: plugin.instanceId, revision: 1, scope: GLOBAL_SCOPE, name, title: name, ...(index ? { flowAction: 'publish' } : {}),
   inputSchema: { type: 'object', properties: { [index ? 'build' : 'scheme']: { type: 'string' } }, required: [index ? 'build' : 'scheme'], additionalProperties: false },
 }))
 const setup = () => {
@@ -1103,7 +1103,7 @@ test('preview uses only declarations and project reads, leaving ancestor data un
   ])
   assert.deepEqual(preview.hostSteps?.[0]?.input, { scheme: 'App' })
   assert.equal(preview.hostSteps?.[1]?.target, 'upload')
-  const filled = await previews.preview('/repo', source.replace('steps.make.result.build', 'inputs.scheme'))
+  const filled = await previews.preview('/repo', source.replaceAll('steps.make.result.build', 'inputs.scheme'))
   assert.equal(filled.hostSteps?.[1]?.description, 'Publish “App”')
   const redeemed = await previews.redeem(preview.token, '/repo', source, {})
   assert.ok(redeemed)
@@ -1153,7 +1153,8 @@ test('unsupported schema checks fail explicitly even below deferred result refer
   assert.match(preview.problems[0]?.text ?? '', /unsupported.*pattern/i)
 })
 
-const selectedTemplate = (text = FLOW) => {
+const writerTemplate = 'version: 2\nname: Write\nroles:\n  author: { kind: agent, uses: writer }\nseed: { role: author, title: Write }\nrules: []\n'
+const selectedTemplate = (text = writerTemplate) => {
   const root = tempDir('hd-preview-plugin-')
   const plugins = new PluginFlows()
   const catalogue = new FlowCatalog({ plugins, confine: async () => {} })
@@ -1175,12 +1176,12 @@ test('selected plugin source withdrawn before preview is refused even for an age
 test('a selected template changes after preview while an identical personal copy stays independent', async () => {
   const { root, plugins, flow, preview, previews } = selectedTemplate()
   const selected = await preview()
-  const copy = await previews.preview(root, FLOW)
+  const copy = await previews.preview(root, writerTemplate)
   assert.ok(selected.token)
   assert.ok(copy.token)
-  plugins.refresh([plugin], [{ ...flow, source: FLOW + '\n' }], jobs)
-  assert.equal(await previews.redeem(selected.token, root, FLOW, {}), null)
-  assert.ok(await previews.redeem(copy.token, root, FLOW, {}))
+  plugins.refresh([plugin], [{ ...flow, source: writerTemplate + '\n' }], jobs)
+  assert.equal(await previews.redeem(selected.token, root, writerTemplate, {}), null)
+  assert.ok(await previews.redeem(copy.token, root, writerTemplate, {}))
 })
 
 test('a selected source is checked at dispatch when a project copy shadows it', async () => {
@@ -1268,7 +1269,7 @@ test('schema budgets include declaration data and repeated enum, type and requir
 test('a true subschema passes deferred descendants to a parent constant until dispatch', async () => {
   const { plugins, previews, flowSteps } = setup()
   const inputSchema = { const: { payload: { id: 1 } }, properties: { payload: true } }
-  plugins.refresh([plugin], [], [jobs[0]!, { ...jobs[1]!, inputSchema }])
+  plugins.refresh([{ ...plugin, actions: [{ ...plugin.actions![0]!, sentence: 'Publish build' }] }], [], [jobs[0]!, { ...jobs[1]!, inputSchema }])
   const text = source.replace('input: { build: { $ref: steps.make.result.build } }', 'input: { payload: { id: { $ref: steps.make.result.build } } }')
   const preview = await previews.preview('/repo', text)
   assert.deepEqual(preview.problems, [])
@@ -1322,4 +1323,43 @@ test('trigger closure pins a selected Agent template across replacement and with
   plugins.refresh([], [], [])
   assert.equal((await closures.freeze(root, definition)).digest, copy.digest)
   assert.equal(copy.preview?.compiled.pluginSource, undefined)
+})
+
+test('a guarded Flow job cannot skip its provider’s action or borrow another action', async () => {
+  const { plugins, previews } = setup()
+  const other = { ...plugin.actions![0]!, id: 'testing', fromNowOn: true, defaultMode: 'act' as const, audience: 'private' as const }
+  plugins.refresh([{ ...plugin, actions: [{ ...plugin.actions![0]!, defaultMode: 'off' }, other] }], [], jobs)
+  for (const text of [
+    source.replace(/^  ask:.*\n/m, '').replace(/^  - \{ on: ask.*\n/m, '').replace('role: ask', 'role: upload'),
+    source.replace('action: publish', 'action: testing'),
+  ]) {
+    const preview = await previews.preview('/repo', text)
+    assert.equal(preview.token, null)
+    assert.match(preview.problems.map(item => item.text).join(' '), /consent.*publish/i)
+  }
+})
+
+test('consent cannot cover an unguarded job, including after a provider changes its declaration', async () => {
+  const { plugins, previews, flowSteps } = setup()
+  const preview = await previews.preview('/repo', source)
+  assert.ok(preview.token)
+  const role = preview.compiled.document.flow.roles.find(item => item.id === 'upload')
+  assert.ok(role?.kind === 'job')
+  const unguarded = jobs.map(({ flowAction: _action, ...job }) => job)
+  plugins.refresh([plugin], [], unguarded)
+  await assert.rejects(flowSteps.validate('/repo', preview.compiled.providers, role, { build: '42' }), /changed/)
+  const next = await previews.preview('/repo', source)
+  assert.equal(next.token, null)
+  assert.match(next.problems.map(item => item.text).join(' '), /does not guard/i)
+})
+
+test('consent preview refuses a headline for a different build and fills it from job input alone', async () => {
+  const { previews } = setup()
+  const text = source.replace('{ $ref: steps.make.result.build }', '"1.0"').replace('{ $ref: steps.make.result.build }', '"9.9"')
+  const conflict = await previews.preview('/repo', text)
+  assert.equal(conflict.token, null)
+  assert.match(conflict.problems.map(item => item.text).join(' '), /build.*job input/i)
+  const target = await previews.preview('/repo', text.replace('details: { build: "1.0" }', 'details: {}'))
+  assert.ok(target.token, JSON.stringify(target.problems))
+  assert.equal(target.hostSteps?.[1]?.description, 'Publish “9.9”')
 })

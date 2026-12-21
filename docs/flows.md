@@ -65,7 +65,7 @@ budget: { rounds: 6, without-progress: 4 }
 roles:
   archive: { kind: job, job: { plugin: acme-release, kind: archive, input: {} } }
   approve: { kind: consent, consent: { plugin: acme-release, action: upload-testing, for: upload, details: { build: { $ref: steps.archive.result.build } } } }
-  upload: { kind: job, job: { plugin: acme-release, kind: upload, input: { archive: { $ref: steps.archive.result.archive } } } }
+  upload: { kind: job, job: { plugin: acme-release, kind: upload, input: { build: { $ref: steps.archive.result.build }, archive: { $ref: steps.archive.result.archive } } } }
   notes: { kind: agent, uses: researcher }
 seed: { role: archive, title: Archive build }
 rules:
@@ -79,6 +79,9 @@ A version 2 `job` selects a plugin and registered job kind. Its input must
 resolve to a JSON object. A `consent` selects a declared action, a flat map
 of scalar details and exactly one target job of that plugin. The sole exit
 is `yes`, and the target cannot be the seed or have another incoming route.
+The job provider declares which action the job requires. A Flow must put
+that consent immediately before the job. The question uses values from
+the job input. Any matching fields in `details` must agree with that input.
 Both kinds open one host-owned card and use no Agent seat. Optional
 `timeout` values are whole seconds from 1 to 1,209,600. Defaults are one hour
 for a job and one day for consent.
@@ -94,7 +97,8 @@ references. Preview shows unresolved fields and the desk validates the final
 input again before starting. An artifact reference conveys no access to
 another plugin's bytes.
 
-The project's action policy applies at the consent card.
+Preview shows how the project's action policy applies at the consent card,
+including the date of a standing answer when recorded.
 
 | Mode | What happens |
 | --- | --- |

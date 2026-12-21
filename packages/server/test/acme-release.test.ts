@@ -56,7 +56,7 @@ for (const answer of ['refuse', 'allow'] as const) test(`Acme Release archives b
   assert.deepEqual(archive.progress, { fraction: 1, message: 'Archived build 42' })
   const [question] = consent.read(run.id)
   assert.ok(question)
-  assert.deepEqual(question.input, { archive: archive.artifacts[0] })
+  assert.deepEqual(question.input, { build: 42, archive: archive.artifacts[0] })
   await consent.answer({ id: question.id, expectedRevision: question.revision, answer })
   if (answer === 'refuse') {
     await until(() => rig.executions.stored(run.id)?.state === 'stopped')
@@ -84,11 +84,12 @@ for (const scenario of ['refuse', 'allow', 'timeout', 'failure', 'stop', 'crash'
   assert.ok(entry?.provider, JSON.stringify(entry) ?? 'missing release')
   const { contributionId, revision, id: plugin } = entry.provider
   const pluginSource = { root, id: entry.id, plugin, contributionId, revision }
-  const source = await host.call('flow/source', { root, id: entry.id, origin: 'plugin' })
-  const preview = await host.call('authoring/start/preview', { context: { kind: 'project', root }, source, pluginSource, vars: {} })
+  const { source, pluginSource: selected } = await host.call('authoring/read', { target: { kind: 'flow', root, id: entry.id, origin: 'plugin' } })
+  assert.deepEqual(selected, pluginSource)
+  const preview = await host.call('authoring/start/preview', { context: { kind: 'project', root }, source, pluginSource: selected, vars: {}, independent: [] })
   assert.ok(preview.flow.token, JSON.stringify(preview.flow.problems))
   assert.deepEqual(preview.flow.seats[0]?.plan.ceiling, { level: 'read', hold: 'held' })
-  const run = await host.call('flow/start-goal', { root, source, token: preview.flow.token, sentence: preview.sentence })
+  const run = await host.call('flow/start-goal', { root, source: preview.source, token: preview.flow.token, sentence: 'Report the receipt', vars: preview.vars, returnAfterCreate: true })
   assert.equal(run.requireHeld, true)
   const jobs = () => desk.host.call('jobs/list', {})
   const read = () => desk.host.call('flow/execution', { run: run.id })
@@ -99,6 +100,9 @@ for (const scenario of ['refuse', 'allow', 'timeout', 'failure', 'stop', 'crash'
       await new Promise(resolve => setTimeout(resolve, 50))
     }
   }
+  await waitFor(async () => (await jobs()).length > 0)
+  assert.deepEqual((await read()).pluginSource, pluginSource)
+  assert.deepEqual(preview.flow.compiled.pluginSource, pluginSource)
   if (scenario === 'refuse' || scenario === 'allow') {
     const pending = () => host.call('consent/pending/read', { run: run.id })
     await waitFor(async () => (await pending()).length === 1)
@@ -134,4 +138,22 @@ for (const scenario of ['refuse', 'allow', 'timeout', 'failure', 'stop', 'crash'
   if (scenario === 'stop') assert.equal(archive.state, 'cancelled')
   if (scenario === 'crash') assert.ok(['cancelled', 'failed'].includes(archive.state), archive.state)
   if (scenario === 'failure') assert.match(archive.error ?? '', /Fixture archive failed/)
+})
+
+test('New Team previews the current consent policy and date of a standing answer', async t => {
+  const desk = await releaseDesk(tempDir('hd-release-policy-'), 'allow')
+  t.after(() => desk.dispose())
+  const { host, root } = desk
+  const { source, pluginSource } = await host.call('authoring/read', { target: { kind: 'flow', root, id: 'test-release', origin: 'plugin' } })
+  for (const mode of ['off', 'observe', 'ask', 'act'] as const) {
+    const before = Date.now()
+    await host.call('consent/policy/set', { project: root, plugin: 'acme-release', action: 'upload-testing', mode })
+    const preview = await host.call('authoring/start/preview', { context: { kind: 'project', root }, source, pluginSource, vars: {} })
+    assert.ok(preview.flow.token, JSON.stringify(preview.flow.problems))
+    const step = preview.flow.hostSteps!.find(item => item.kind === 'consent')!
+    assert.equal(step.mode, mode)
+    const at = step.standingAt
+    if (mode === 'act') assert.ok(at !== undefined && at >= before && at <= Date.now())
+    else assert.equal(at, undefined)
+  }
 })

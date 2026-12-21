@@ -967,6 +967,7 @@ readonly JobHandle.signal: AbortSignal
 readonly JobHandle.workDir: string
 JobKindSpec: interface
 readonly JobKindSpec.description?: string
+readonly JobKindSpec.flowAction?: string
 readonly JobKindSpec.inputSchema?: Readonly<Record<string, unknown>>
 JobKindSpec.run: (input: Record<string, unknown>, job: JobHandle) => unknown
 readonly JobKindSpec.title: string

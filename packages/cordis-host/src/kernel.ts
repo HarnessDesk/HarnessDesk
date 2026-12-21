@@ -455,6 +455,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       entry.permissions,
       entry.definition.manifest.toolsDescription,
       entry.definition.manifest.proposedApi,
+      entry.actions.map(action => action.id),
     )
     // The proposed APIs it named are planted beside the owner, the same way.
     let granted: Record<string, unknown>

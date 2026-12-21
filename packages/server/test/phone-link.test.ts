@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createLeadJournal, type LeadJournalRecord } from '@harnessdesk/lead'
+import { PhoneLinkService, type PhoneLinkOptions } from '@harnessdesk/phone-link'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
-import { LEAD_LIMITS, NO_MODELS_AVAILABLE, NoModelsAvailableError, parseLeadAcceptanceContract, type PhoneLinkState, type WireNotification } from '@harnessdesk/protocol'
+import { parseClientMessage, ValidationError, LEAD_LIMITS, NO_MODELS_AVAILABLE, NoModelsAvailableError, parseLeadAcceptanceContract, type PhoneLinkState, type WireNotification } from '@harnessdesk/protocol'
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { PHONE_POLICY, phoneLinkOff, phoneResult, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
@@ -780,16 +781,44 @@ test('Flow consent checks current complete facts, tier, expiry, revision and sta
   assert.equal(answered, 1)
 })
 
+test('the phone host replaces a forged Flow answer device before dispatch', async t => {
+  const d = await desk()
+  let answered: unknown
+  Object.assign(d.ctx, { pendingConsent: { read: () => [flowQuestion], answer: (input: unknown) => {
+    answered = input
+    return { recorded: true }
+  } } })
+  let call!: PhoneLinkOptions['call']
+  t.mock.method(PhoneLinkService, 'start', async (options: PhoneLinkOptions) => {
+    call = options.call
+    throw new Error('Captured without listening')
+  })
+  await assert.rejects(startPhoneLink(d.host as never, new Logger('test', { console: false }), { home: '/desk' }), /Captured without listening/)
+  const forged = { ...allowFlow, device: { id: 'phone:other', label: 'Other' } }
+  assert.throws(() => parseClientMessage({ id: 1, method: 'consent/pending/answer', params: forged }), ValidationError)
+  await call('consent/pending/answer', forged, {
+    id: 'paired', name: 'Jane’s phone', tiers: ['answer'], pub: '', pushKey: '', kid: 1, createdAt: 1, lastSeenAt: null,
+  })
+  assert.deepEqual(answered, { ...allowFlow, device: { id: 'phone:paired', label: 'Jane’s phone' } })
+})
+
 test('paired Flow consent refreshes without Lead and a Read phone cannot answer', async () => {
   const s = await rig('Test desk', undefined, () => false)
   try {
     let decisions = 0
-    Object.assign(s.ctx, { pendingConsent: { read: () => [flowQuestion], answer: () => { decisions++; return { recorded: true } } } })
+    let device: unknown
+    Object.assign(s.ctx, { pendingConsent: { read: () => [flowQuestion], answer: (input: { device?: unknown }) => {
+      device = input.device
+      decisions++
+      return { recorded: true }
+    } } })
     const reader = await s.pair(['read'])
     const writer = await s.pair(['read', 'answer'])
     assert.equal((await reader.request('consent/pending/read', {})).result[0].id, flowQuestion.id)
     assert.equal((await reader.request('consent/pending/answer', allowFlow)).error.code, 'tierNotGranted')
-    assert.equal((await writer.request('consent/pending/answer', allowFlow)).result.recorded, true)
+    assert.equal((await writer.request('consent/pending/answer', { ...allowFlow, device: { id: 'phone:fake', label: 'Spoofed' } })).result.recorded, true)
+    const paired = s.running.control.state().devices.find(item => item.tiers.includes('answer'))!
+    assert.deepEqual(device, { id: 'phone:' + paired.id, label: 'Jane’s phone' })
     assert.equal(decisions, 1)
     s.broadcast({ method: 'consent/pending/changed', params: { run: flowQuestion.run } })
     await reader.next(m => m.t === 'evt' && m.topic === 'presence')

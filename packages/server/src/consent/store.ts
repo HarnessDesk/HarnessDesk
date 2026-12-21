@@ -34,7 +34,7 @@ export interface ConsentBinding {
 }
 
 /** One row the person chose: a mode, or an Act with what it was given to. */
-export type ConsentCell = ConsentMode | ({ readonly mode: 'act' } & ConsentBinding)
+export type ConsentCell = ConsentMode | ({ readonly mode: 'act'; readonly at?: number } & ConsentBinding)
 type Rows<Cell = ConsentMode> = Record<string, Record<string, Cell>>
 interface PolicyFile {
   readonly version: 1
@@ -51,7 +51,9 @@ interface PolicyFile {
 const isMode = (value: unknown): value is ConsentMode => typeof value === 'string' && (CONSENT_MODES as readonly string[]).includes(value)
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isCell = (value: unknown): value is ConsentCell => isMode(value) || (isObject(value) && value.mode === 'act' &&
-  typeof value.source === 'string' && typeof value.digest === 'string' && Object.keys(value).length === 3)
+  typeof value.source === 'string' && typeof value.digest === 'string' &&
+  (Object.keys(value).length === 3 || (Object.keys(value).length === 4 && typeof value.at === 'number' &&
+    Number.isSafeInteger(value.at) && value.at >= 0 && value.at <= 8.64e15)))
 
 /** A table as written, or null when any part of it is not: one bad row makes the whole table unreadable, never absent. */
 const readRows = <Cell>(value: unknown, isCellOf: (cell: unknown) => cell is Cell): Record<string, Rows<Cell>> | null => {
@@ -185,7 +187,7 @@ export class ConsentPolicyStore {
   async set(project: string, plugin: string, action: string, mode: ConsentMode | null, binding?: ConsentBinding, recheck?: () => Promise<void>): Promise<void> {
     // An Act is kept only with what it was given to; one with nothing to tie it to would read as Ask anyway.
     if (mode === 'act' && !binding) throw new Error('A lasting yes is kept only with the plugin it was given to.')
-    const cell: ConsentCell | null = mode === 'act' && binding ? { mode: 'act', source: binding.source, digest: binding.digest } : mode
+    const cell: ConsentCell | null = mode === 'act' && binding ? { mode: 'act', source: binding.source, digest: binding.digest, at: Date.now() } : mode
     await this.#change((data) => ({
       ...data,
       projects: setIn(data.projects, project, plugin, action, cell),

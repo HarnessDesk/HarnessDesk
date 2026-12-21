@@ -423,3 +423,75 @@ test('two trigger firings resolve job results only from their own chain on resta
   assert.equal(next.flows.cleanupReady(), true)
   assert.equal(seen.length, 4)
 })
+
+for (const pause of ['dequeue', 'workspace admission', 'restart'] as const)
+test(`a queued trigger job ends with the pause reason and cannot be replayed on resume (${pause})`, async t => {
+  const gate = deferred<void>()
+  const checking = deferred<void>(), release = deferred<void>()
+  let starts = 0, checks = 0
+  const ctx = { push() {}, logger: { warn() {} }, flowSteps: {
+    validate: async (...args: Parameters<typeof validate>) => {
+      if (++checks === 2 && pause === 'workspace admission') {
+        checking.resolve()
+        await release.promise
+      }
+      return validate(...args)
+    },
+  } } as unknown as HostContext
+  const jobs = new PluginJobs(() => ctx, {
+    directory: tempDir('hd-flow-pause-'), concurrency: 1, admit: async () => '/repo',
+    extensions: () => ({
+      plugins: () => [],
+      list: () => [{ owner: 'release#1', kind: 'job', name: 'archive', title: 'Archive' } as CapabilityContribution],
+      async runJob(request) {
+        if (request.startedBy !== 'flow') return gate.promise
+        await jobs.flowWorkspace(request.scope)
+        starts++
+        return {}
+      },
+    }),
+  })
+  t.after(() => jobs.dispose())
+  await jobs.start()
+  jobs.board.start({ startedBy: 'person', plugin: 'release', kind: 'archive', title: 'Hold' })
+  const rig = await goalRig(t, { executionOptions: { hostSteps: {
+    validate, reserve: (request: FlowJobRequest) => jobs.reserveFlow(request), release() {},
+    lookup: (identity: FlowJobRequest['identity']) => jobs.board.lookupFlow(identity.operation),
+  } } })
+  const run = await rig.startTriggered(source, [])
+  await rig.flows.resumeTriggered(run.id)
+  assert.equal(jobs.board.list().find(job => job.startedBy === 'flow')?.state, 'queued')
+  const reason = 'Every trigger is paused. Resume triggers to continue.'
+  if (pause === 'workspace admission') {
+    gate.resolve()
+    await checking.promise
+  }
+  rig.triggerGate = () => ({ transient: true, reason })
+  if (pause === 'workspace admission') release.resolve()
+  else gate.resolve()
+  const held = () => rig.executions.stored(run.id)?.intake
+  await until(() => rig.executions.stored(run.id)?.steps?.at(-1)?.phase === 'terminal' || starts > 0)
+  assert.equal(starts, 0)
+  assert.equal(held()?.heldFor, reason)
+  const job = jobs.board.list().find(job => job.startedBy === 'flow')!
+  assert.equal(job.state, 'cancelled')
+  assert.equal(job.error, reason)
+  const terminal = rig.executions.stored(run.id)?.steps?.at(-1)
+  assert.ok(terminal?.phase === 'terminal')
+  assert.equal(terminal.output.reason, reason)
+  assert.equal(rig.executions.stored(run.id)?.state, 'running')
+  assert.equal(held()?.dispatchHeld, true)
+  if (pause === 'restart') {
+    await rig.restart()
+    await rig.executions.resume('triggered')
+    assert.equal(rig.executions.stored(run.id)?.state, 'running')
+    assert.equal(held()?.dispatchHeld, true)
+    assert.equal(held()?.heldFor, reason)
+    assert.equal(rig.executions.stored(run.id)?.steps?.filter(event => event.phase === 'terminal').length, 1)
+  }
+  rig.triggerGate = null
+  await rig.flows.resumeTriggered(run.id)
+  assert.equal(rig.executions.stored(run.id)?.state, 'stopped')
+  assert.deepEqual(rig.executions.stored(run.id)?.rounds.map(round => round.state), ['closed'])
+  assert.equal(starts, 0)
+})

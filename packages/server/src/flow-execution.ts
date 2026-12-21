@@ -4,7 +4,7 @@ export { leadRoundId } from '@harnessdesk/lead'
 export const leadCheckWaitKey = (round: number): string => `lead-check-wait:${round}`
 import { isDeepStrictEqual } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
-import { open, readdir, readFile, realpath, rename, unlink } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, realpath, rename, unlink } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { HostJobExpired, frozenStepInput, flowInputDigest, flowOperation, jobOutput, stepHandoff, type FlowHostSteps } from './flow-host-steps.js'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
@@ -554,7 +554,8 @@ export class ExecutionFiles {
   }
 
   async save(run: StoredFlowExecution): Promise<void> {
-    await ensureDirectory(this.dir)
+    if (run.stepProject) await ensureDirectory(this.dir)
+    else await mkdir(this.dir, { recursive: true })
     const target = this.#file(run.id)
     const temporary = `${target}.${process.pid}.${Date.now()}.writing`
     const handle = await open(temporary, 'wx', 0o600)
@@ -3605,6 +3606,14 @@ export class FlowExecutions {
         run = await this.#put({ ...run, intake: { ...run.intake, dispatchHeld: false, heldFor: null, rearm: [] } })
       }
       if (run.state !== 'running') return
+      // A queued job cancelled by this hold has already spent its reservation.
+      // Close its card on release, without ever submitting the same operation again.
+      const last = run.steps?.at(-1)
+      if (last?.phase === 'terminal' && last.kind === 'job' && last.output.outcome === 'cancelled' &&
+          run.rounds.at(-1)?.cards.includes(last.card)) {
+        await this.#completeHost(last.output)
+        return
+      }
       await this.#advance(id)
       for (const key of waiting) {
         const operation = this.#get(id).operations.find((one) => one.key === key)
@@ -4190,6 +4199,9 @@ export class FlowExecutions {
           }
           if (fresh.state !== 'running' || this.#hostJobs.get(id) !== controller) return
           await this.#stepRecorder.append({ ...identity, phase: 'terminal', output })
+          // Stop may have failed its write after this answer committed. Its
+          // cleanup owns the aborted round, even if the answer arrives late.
+          if (output.outcome === 'yes' && controller.signal.aborted) return
           await this.#completeHost(output)
         })).catch((error: unknown) => {
           controller.abort()
@@ -4200,7 +4212,16 @@ export class FlowExecutions {
         else held.launch()
         return
       }
-      const request = { identity, project, pins: run.compiled.providers, role, input, deadline, signal: controller.signal }
+      const admitTrigger = () => this.#queue.within(id, async () => {
+        live()
+        if (!await this.#mayDispatch(id)) {
+          const held = this.#get(id)
+          throw new Error(held.intake?.heldFor ?? held.reason ?? 'Automation is on hold. The job did not start.')
+        }
+        live()
+      })
+      const request = { identity, project, pins: run.compiled.providers, role, input, deadline, signal: controller.signal,
+        ...(run.intake ? { admitTrigger } : {}) }
       const held = await host.reserve(request)
       let launching = false
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -4380,6 +4401,8 @@ export class FlowExecutions {
     const { run: id, card, outcome } = output
     const run = this.#get(id)
     if (this.#disposed || this.#stopRequests.has(id) || run.state !== 'running') return
+    // Live settlement and restart both retain the terminal record until release.
+    if (output.kind === 'job' && outcome === 'cancelled' && run.intake?.dispatchHeld) return
     const hardStop = !canRouteFlowStep(output.kind, outcome)
     if (hardStop) {
       await this.#finish(id, 'stopped', output.reason ?? `The ${output.kind} step was ${outcome}.`, { kind: output.kind, card, outcome })
@@ -5440,7 +5463,22 @@ export class FlowExecutions {
          owed its turn, and nothing else will bring it. Harmless when another
          Stop is pending: that one ends the run, or fails and comes here. */
       if (!ended && !fenced) {
-        void this.#queue.within(id, () => this.#advance(id)).catch((error: unknown) => {
+        void this.#queue.within(id, async () => {
+          const run = this.#get(id)
+          const round = run.rounds.at(-1)
+          // A committed answer can arrive after this cleanup. Close its
+          // aborted round now and let settlement retain the actual answer.
+          if (round?.state === 'running' && policyOf(run).roles.some(role => role.id === round.role && role.kind === 'consent')) {
+            const terminal = run.steps?.find(step => step.phase === 'terminal' && round.cards.includes(step.card))
+            if (terminal?.phase === 'terminal' && terminal.output.outcome !== 'yes') await this.#completeHost(terminal.output)
+            else if (this.#hostJobs.get(id)?.signal.aborted) {
+              await this.#finish(id, 'stopped', why, { kind: 'stopped', by })
+              await this.#abandonStoppedPeople(id)
+            } else await this.#advance(id)
+            return
+          }
+          await this.#advance(id)
+        }).catch((error: unknown) => {
           this.#port.log('a flow could not go on after its stop failed', { run: id, error: error instanceof Error ? error.message : String(error) })
         })
       }

@@ -1099,8 +1099,12 @@ rest.
 Name `flows` in the manifest's `proposedApi` list. The desk must allow
 proposed APIs. Name `jobs` separately to define the jobs in the
 [release example](flows.md#a-release-with-a-job-and-a-decision).
-Declare the consent action in the manifest's `actions`. The host handles
-this question without a call to `ctx.consent`.
+Declare the consent action in the manifest's `actions`. Set
+`flowAction: 'upload-testing'` on the upload job in `ctx.jobs.define` to
+require that action immediately before the job in any Flow. Supply the
+action sentence's placeholders as fields of the job input. The host handles
+this question without a call to `ctx.consent`. Changing which jobs an action
+guards requires a new standing answer.
 
 ```ts
 const remove = ctx.flows.define('test-release', { source })
@@ -1113,7 +1117,8 @@ digit and contains 1–64 lowercase letters, digits, hyphens or underscores.
 Registration rejects a duplicate in the same plugin and source over 256 KiB.
 Each plugin may register 64 templates. Above 256 in total the plugin layer
 reports an error. Stopping the plugin disposes its registrations. A template
-may name only its own jobs and actions. A personal or project file can name
+may name only its own jobs and actions. Plugin templates cannot run commands.
+People can add a check to a saved project copy. A personal or project file can name
 several providers. Each one must pass preview and dispatch checks.
 
 For Flow jobs use an object input and return bounded JSON. Keep input and

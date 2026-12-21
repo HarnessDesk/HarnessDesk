@@ -10,6 +10,7 @@
  * Everything here is read by the host and the renderer alike; nothing in it can widen what the host admits. A
  * declaration the host cannot read in full gives the plugin no actions at all, never a looser reading of it.
  */
+import type { LeadDeviceRef } from './lead-presence.js'
 import type { LeadAutonomyMode } from './lead-autonomy.js'
 import { isObject, isString, literalUnion, ValidationError, type Validator } from './validate.js'
 
@@ -334,6 +335,8 @@ export const consentDeadline = (deadline: unknown, now: number): number | null =
 
 /** One row of a project's table: an action an installed plugin declares, and the mode in force for it there. */
 export interface ConsentPolicyRow {
+  /** When the person chose the current Act, when the saved row has a date. */
+  readonly standingAt?: number
   readonly plugin: string
   readonly pluginName: string
   readonly action: PluginAction
@@ -371,6 +374,7 @@ export type ConsentAnsweredBy = 'person' | 'policy' | 'deadline' | 'host'
 
 /** One answer, kept by the host: what was asked, in which mode, and what came of it. */
 export interface ConsentRecordEntry {
+  readonly device?: LeadDeviceRef
   readonly flow?: { readonly run: string; readonly operation: string; readonly consentId: string; readonly targetOperation: string; readonly binding: string }
   readonly at: number
   readonly project: string | null
@@ -473,6 +477,8 @@ export interface PendingConsentView {
   readonly deadlineAt: number
 }
 export interface PendingConsentAnswer {
+  /** Attached only by the paired link after validating the choice. */
+  readonly device?: LeadDeviceRef
   readonly id: string
   readonly expectedRevision: number
   readonly answer: 'allow' | 'refuse'

@@ -14,7 +14,7 @@ budget: { rounds: 6, without-progress: 4 }
 roles:
   archive: { kind: job, job: { plugin: acme-release, kind: archive, input: {} } }
   approve: { kind: consent, consent: { plugin: acme-release, action: upload-testing, for: upload, details: { build: { $ref: steps.archive.result.build } } } }
-  upload: { kind: job, job: { plugin: acme-release, kind: upload, input: { archive: { $ref: steps.archive.result.archive } } } }
+  upload: { kind: job, job: { plugin: acme-release, kind: upload, input: { build: { $ref: steps.archive.result.build }, archive: { $ref: steps.archive.result.archive } } } }
   notes: { kind: agent, uses: researcher }
 seed: { role: archive, title: Archive build }
 rules:
@@ -37,8 +37,8 @@ export const plugin = {
       },
     })
     ctx.jobs.define('upload', {
-      title: 'Upload for testing',
-      inputSchema: { type: 'object', properties: { archive: { type: 'string' } }, required: ['archive'], additionalProperties: false },
+      title: 'Upload for testing', flowAction: 'upload-testing',
+      inputSchema: { type: 'object', properties: { build: { type: 'integer' }, archive: { type: 'string' } }, required: ['build', 'archive'], additionalProperties: false },
       async run(input, job) {
         job.progress(0.5, 'Checking archive')
         if (!input.archive.startsWith('artifact:')) throw new Error('Expected an archive reference.')

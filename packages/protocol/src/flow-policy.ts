@@ -550,6 +550,9 @@ export interface FlowPreviewSeat {
  * turn, runs no command and creates no Goal.
  */
 export interface FlowPreviewHostStep {
+  /** The project's effective consent policy at preview time. */
+  readonly mode?: import('./plugin-actions.js').ConsentMode
+  readonly standingAt?: number
   readonly target?: string
   readonly role: string
   readonly kind: FlowHostRole['kind']

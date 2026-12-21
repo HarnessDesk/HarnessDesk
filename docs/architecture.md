@@ -906,7 +906,8 @@ the extension kernel. The supervisor checks the child, owner, scope and
 proposal before publishing them. The server's `PluginFlows` indexes current
 definitions, job kinds and actions. `FlowCatalog` merges them between personal
 and built-in files. Selection carries `pluginSource` through both preview
-paths and when saving a copy. The preview pins the project, source,
+paths, Run admission and saving a copy. A job's `flowAction` names the
+provider's required consent action. The preview pins the project, source,
 provider incarnation, revision and relevant declarations. The host checks
 these again before dispatch and when a queued job starts.
 

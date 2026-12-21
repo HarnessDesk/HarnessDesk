@@ -202,6 +202,8 @@ export interface FlowContribution extends ContributionBase {
  * and is answered with the job's id at once. See `plugin-jobs.ts`.
  */
 export interface JobContribution extends ContributionBase {
+  /** The provider's declared action required immediately before this job in a Flow. */
+  readonly flowAction?: string
   readonly kind: 'job'
   /** The kind's name; the start tool is named after it. */
   readonly name: string

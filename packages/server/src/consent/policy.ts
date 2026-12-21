@@ -78,6 +78,7 @@ const stable = (value: unknown): string =>
  */
 export const consentBinding = (plugin: PluginInstance, action: PluginAction): ConsentBinding => {
   const source = plugin.identity.source
+  const jobs = plugin.contributions.flatMap(entry => entry.kind === 'job' && entry.flowAction === action.id ? [entry.name] : []).sort()
   const tools = plugin.contributions.flatMap((entry) => entry.kind === 'tool' && entry.action === action.id ? [entry.name] : []).sort()
   return {
     source: stable(source),
@@ -85,6 +86,7 @@ export const consentBinding = (plugin: PluginInstance, action: PluginAction): Co
       id: action.id, sentence: action.sentence, undoable: action.undoable, audience: action.audience,
       defaultMode: action.defaultMode, fromNowOn: action.fromNowOn,
       tools,
+      ...(jobs.length ? { jobs } : {}),
       version: plugin.identity.version ?? null,
       ...(source.kind === 'npm' ? { installed: source.version ?? null, integrity: source.integrity ?? null } : {}),
     })).digest('base64url'),
@@ -127,6 +129,7 @@ export class ConsentPolicy {
           action,
           mode,
           chosen: picked !== undefined,
+          ...(mode === 'act' && typeof cell === 'object' && cell.at !== undefined ? { standingAt: cell.at } : {}),
           ...(proposed !== undefined && proposed !== mode ? { proposed } : {}),
         })
       }

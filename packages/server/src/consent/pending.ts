@@ -8,6 +8,7 @@ import {
   type FlowConsentFact, type FlowStepIdentity, type FlowStepOutput, type PendingConsentAnswer, type PendingConsentView, type PluginAction,
 } from '@harnessdesk/protocol'
 
+import { flowConsentValues } from '../flow-step-inputs.js'
 import type { FlowConsentPort, FlowHostSteps } from '../flow-host-steps.js'
 import { ensureDirectory, syncDirectory } from '../directory-sync.js'
 import { readBoundedJsonResult, writeAtomicJson } from '../lead/bounded-json.js'
@@ -28,7 +29,7 @@ interface Waiting {
   readonly view: PendingConsentView
   readonly signal: AbortSignal
   readonly terminal: Promise<FlowStepOutput>
-  settle(answer: HeldAnswer): void
+  settle(answer: HeldAnswer, device?: PendingConsentAnswer['device']): void
 }
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -60,7 +61,7 @@ export class PendingConsent implements FlowConsentPort {
       throw closed()
     }
     // Remove the card before yielding. The wire reports success only after both records commit.
-    waiting.settle(input.answer === 'refuse' ? 'refused' : input.fromNowOn ? 'standing' : 'allowed')
+    waiting.settle(input.answer === 'refuse' ? 'refused' : input.fromNowOn ? 'standing' : 'allowed', input.device)
     const result = await waiting.terminal
     if (result.outcome !== (input.answer === 'allow' ? 'yes' : 'no')) throw closed()
     return { recorded: true }
@@ -114,7 +115,8 @@ export class PendingConsent implements FlowConsentPort {
     const provider = structuredClone(this.options.provider(plugin, actionId))
     if (!provider || provider.action.id !== actionId || role.consent.for !== target.role.id || target.role.job.plugin !== plugin ||
       identity.kind !== 'consent' || identity.role !== role.id || signal.aborted) throw closed()
-    const tooLarge = consentTooLarge({ details, input: target.input })
+    const values = flowConsentValues(provider.action.sentence, details, target.input)
+    const tooLarge = consentTooLarge({ details: values, input: target.input })
     if (tooLarge) throw new Error(tooLarge)
     const check = async () => Promise.all([
       this.options.validate(project, pins, role, details),
@@ -126,11 +128,11 @@ export class PendingConsent implements FlowConsentPort {
         !isDeepStrictEqual(provider, this.options.provider(plugin, actionId)) || signal.aborted) throw closed()
     }
     const { action, name: pluginName } = provider
-    const parts = fillActionSentenceParts(action.sentence, details)
+    const parts = fillActionSentenceParts(action.sentence, target.input)
     const view: PendingConsentView = {
       id, revision: 2, run, card: identity.card, role: role.id, target: target.role.id, job: target.role.job.kind,
       input: target.input, plugin, pluginName, action: actionId, sentence: actionSentenceText(parts), parts,
-      details: consentDetails(details, actionPlaceholders(action.sentence)), undoable: action.undoable,
+      details: consentDetails(values, actionPlaceholders(action.sentence)), undoable: action.undoable,
       fromNowOn: action.fromNowOn, createdAt: this.#now(), deadlineAt: deadline,
     }
     const binding = hash([request, validated, provider])
@@ -165,14 +167,16 @@ export class PendingConsent implements FlowConsentPort {
       }
     }
     this.#active.set(id, { run, abort: () => controller.abort() })
+    let answeredBy: PendingConsentAnswer['device']
     const ask = async (standing: boolean): Promise<HeldAnswer> => {
       await save(2, 'pending', recheck)
       if (signal.aborted || this.#now() >= deadline) return 'unanswered'
       return new Promise(resolve => {
         const timer = setTimeout(() => settle('unanswered'), deadline - this.#now())
         timer.unref()
-        const settle = (answer: HeldAnswer) => {
+        const settle = (answer: HeldAnswer, device?: PendingConsentAnswer['device']) => {
           if (!this.#pending.delete(id)) return
+          answeredBy = device && { ...device }
           clearTimeout(timer)
           resolve(answer)
           this.options.changed(run)
@@ -202,7 +206,7 @@ export class PendingConsent implements FlowConsentPort {
       const decision = await this.options.gate.decide({
         plugin, pluginName, action, sentence: view.sentence, parts, details: view.details,
         deadlineAt: deadline, digest: binding, scope: { workspaceRoot: project }, signal,
-      }, { kind: 'flow', flow, ask, recheck, commitAnswer, standingResult: effective => { standing = effective } })
+      }, { kind: 'flow', flow, ask, get device() { return answeredBy }, recheck, commitAnswer, standingResult: effective => { standing = effective } })
       const outcome = saved ? 'yes' : signal.aborted ? 'cancelled' : this.#now() >= deadline ? 'expired'
         : decision.answer === 'observe' ? 'observed' : decision.answer === 'yes' ? 'yes'
           : decision.mode === 'off' ? 'refused' : 'no'

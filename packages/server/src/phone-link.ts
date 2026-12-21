@@ -261,6 +261,7 @@ const PUSH_METHODS = new Set([...WORKSPACE_METHODS, 'lead/changed', 'lead/presen
  * `lead/settings/decide` refuses a phone's Apply of a section's whole new words, which are read in full at the desk.
  */
 const PHONE_DEVICE_METHODS = new Set([
+  'consent/pending/answer',
   'lead/presence/read', 'lead/presence/dismiss', 'lead/thread/send', 'lead/settings/decide',
   // The screen session belongs to the phone that started it, so every screen call says which phone is asking.
   // Disconnect names the phone that asks, so a phone can never remove another.
@@ -338,7 +339,12 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       if (params !== undefined && params !== null && (typeof params !== 'object' || Array.isArray(params)))
         throw new PhoneCallError(method.startsWith('screen/') ? 'badInput' : 'badRequest', 'The request is not valid.')
       // Removing a phone goes by the id the desk holds, never the shown one, which is cleaned and cut to fit.
-      params = { ...(params ?? {}), device: phoneDeviceRef(device), ...(PHONE_OWN_METHODS.has(method) ? { phone: device.id } : {}) }
+      if (method === 'consent/pending/answer') {
+        // Consent accepts only the person's choice on the wire. Attach
+        // authenticated attribution after both validation and tier checks.
+        const { device: _claimed, ...choice } = (params ?? {}) as Record<string, unknown>
+        params = choice
+      } else params = { ...(params ?? {}), device: phoneDeviceRef(device), ...(PHONE_OWN_METHODS.has(method) ? { phone: device.id } : {}) }
     }
     try { parsed = parseClientMessage({ id: 0, method, params: params ?? {} }) } catch (error) {
       // The screen's contract names its own refusal, and never echoes what was sent: input can carry a password.
@@ -349,7 +355,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       if (method === 'consent/pending/read' || method === 'consent/pending/answer') {
         return await phoneConsentCall({
           read: run => host.call('consent/pending/read', run === undefined ? {} : { run }),
-          answer: choice => host.call('consent/pending/answer', choice),
+          answer: choice => host.call('consent/pending/answer', { ...choice, device: phoneDeviceRef(device) }),
         }, device.tiers, method, parsed.params)
       }
       return phoneResult(method, await host.call(parsed.method as HostMethodName, parsed.params as never))

@@ -2133,7 +2133,7 @@ export class Host {
       const identity = await this.#teamProjectIdentity(root)
       await readWorkspaceFolder(root, folder)
       return JSON.stringify([folder, identity])
-    }, flowCatalogue)
+    }, flowCatalogue, project => this.#consentPolicy.view(project))
     this.#pendingConsent = new PendingConsent({
       directory: join(this.#state.directory, 'consent', 'flows'),
       gate: this.#consentGate,

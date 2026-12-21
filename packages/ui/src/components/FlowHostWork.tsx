@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FlowExecution, FlowStepEvent, PendingConsentAnswer, PendingConsentView } from '@harnessdesk/protocol'
-import { ActionError, Dialog, FlowConsentFacts, FlowOutputFacts, Note, Text } from '../design'
+import { ActionError, Dialog, FlowConsentFacts, FlowHostFacts, FlowOutputFacts, Note, Text } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { PluginIcon } from './Icons'
 import { JobRow } from './PluginJobs'
@@ -53,9 +53,9 @@ export const FlowHostWork = ({ execution, card }: { execution: FlowExecution; ca
     if (start?.consentId && !end) void store.refreshPendingConsent?.()
     if (start?.jobId) void store.refreshJobs?.()
   }, [store, start?.consentId, start?.jobId, end?.operation])
-  return <div className="grid min-w-0 gap-2 whitespace-normal">
+  return <FlowHostFacts>
     {job ? <JobRow job={job} now={Date.now()} /> : start?.jobId && <Text><PluginIcon size={16} /> Job · {start.jobId}</Text>}
     {request && !end ? <Pending row={request} /> : start?.consent && <FlowConsentFacts fact={start.consent} />}
     {end && <FlowOutputFacts output={end.output} />}
-  </div>
+  </FlowHostFacts>
 }

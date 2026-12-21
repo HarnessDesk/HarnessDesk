@@ -167,6 +167,9 @@ export class FlowCatalog {
           format = parsed.document?.format ?? null
           inputs = parsed.document?.flow.inputs ?? []
           roles = parsed.document?.flow.roles.map(({ id, kind }) => ({ id, kind })) ?? []
+          if (winner!.provider && roles.some(role => role.kind === 'check')) {
+            problem = 'A plugin Flow cannot run commands. Customize a project copy to add a check.'
+          }
           name = parsed.document?.flow.name ?? name
           description = parsed.document?.flow.description ?? null
           summary = parsed.document?.format === 'agents' ? parsed.document.flow.summary ?? null : null

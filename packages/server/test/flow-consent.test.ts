@@ -4,7 +4,7 @@ import { executionOf } from '../src/flow-recovery.js'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { mkdir, open, readFile, stat, writeFile, type FileHandle } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { ConsentPolicyStore, ConsentRecordLog } from '../src/consent/store.js'
 import { flushesFolders } from '../src/directory-sync.js'
@@ -93,6 +93,7 @@ for (const mode of ['off', 'observe', 'act', 'ask'] as const) test(`Flow consent
     assert.deepEqual(records[1]?.flow, records[0]?.flow)
   }
   assert.equal(records[0]?.sessionId, undefined)
+  assert.equal(Object.hasOwn(records[0]!, 'device'), false)
   assert.equal(consent.read().length, 0)
   assert.equal(rig.executions.stored(run.id)?.steps?.filter(event => event.phase === 'consent-consumed').length, Number(yes))
 })
@@ -146,7 +147,7 @@ for (const change of ['input', 'provider', 'project', 'spend-write', 'target', '
     const signal = new AbortController().signal
     const pins = Object.assign(Object.create(null), { ask: { plugin: 'release', version: '1', digest: '1' } })
     const common = { project: '/project', deadline: state.now + 1000, signal, pins }
-    const input = { value: 'A'.repeat(300) + 'X' }
+    const input = { build: 42, value: 'A'.repeat(300) + 'X' }
     const role = { id: 'upload', kind: 'job', job: { plugin: 'release', kind: 'upload', timeout: 1, input } } as const
     const opened = await consent.open({
       ...common, identity: { run: 'run', operation: 'ask', role: 'ask', kind: 'consent', card: 1 },
@@ -157,7 +158,7 @@ for (const change of ['input', 'provider', 'project', 'spend-write', 'target', '
     assert.equal((await opened.terminal).outcome, 'yes')
     const request = { ...common, role, input, consentId: opened.consentId, consentOperation: 'ask',
       identity: { run: 'run', operation: 'upload', role: 'upload', kind: 'job' as const, card: 2 } }
-    if (change === 'input') request.input = { value: 'A'.repeat(300) + 'Y' }
+    if (change === 'input') request.input = { build: 42, value: 'A'.repeat(300) + 'Y' }
     if (change === 'project') request.project = '/other'
     if (change === 'provider') state.revision++
     if (change === 'target') request.identity.operation = 'another'
@@ -255,11 +256,12 @@ async function monitorSync(t: TestContext, directory: string, visit: (ino: numbe
   })
 }
 
-for (const boundary of ['deadline', 'stop', 'sync failure', 'persistent sync failure'] as const) {
+for (const boundary of ['deadline', 'stop', 'failed Stop write', 'sync failure', 'persistent sync failure'] as const) {
   test(`a recorded standing answer survives a policy rename crossing ${boundary}`, { skip: !flushesFolders() }, async t => {
     const directory = tempDir('standing-')
     const store = new ConsentPolicyStore(directory)
     const { consent, hostSteps, state, records } = setup('ask', tempDir('pending-'), store)
+    const reserve = t.mock.method(hostSteps, 'reserve')
     const rig = await goalRig(t, { executionOptions: { hostSteps } })
     const run = await rig.start(source, [])
     await until(() => consent.read().length === 1)
@@ -272,6 +274,10 @@ for (const boundary of ['deadline', 'stop', 'sync failure', 'persistent sync fai
       hit = true
       if (boundary === 'deadline') state.now = row.deadlineAt + 1
       if (boundary === 'stop') await rig.executions.stop(run.id)
+      if (boundary === 'failed Stop write') {
+        rig.files.failOnce = current => current.state === 'stopped'
+        await assert.rejects(rig.executions.stop(run.id), /journal write failed/)
+      }
       if (boundary.endsWith('sync failure')) throw new Error('policy directory sync after rename')
     })
     const answer = await consent.answer({ id: row.id, expectedRevision: row.revision, answer: 'allow', fromNowOn: true })
@@ -281,7 +287,15 @@ for (const boundary of ['deadline', 'stop', 'sync failure', 'persistent sync fai
     assert.equal(await new ConsentPolicyStore(directory).modeFor(project, 'release', 'publish', binding), 'act')
     assert.equal(await store.modeFor(project, 'release', 'publish', binding), 'act')
     await until(() => rig.executions.stored(run.id)?.steps?.some(event => event.phase === 'terminal' && event.kind === 'consent') === true)
-    await until(() => rig.executions.stored(run.id)?.state === (boundary === 'stop' ? 'stopped' : 'settled'))
+    const stopped = boundary === 'stop' || boundary === 'failed Stop write'
+    if (boundary === 'failed Stop write') {
+      await rig.executions.idle()
+      assert.equal(reserve.mock.callCount(), 0)
+      expectDecision(rig.executions.runs()[0]!, row.id, 'yes')
+      assert.deepEqual(rig.executions.stored(run.id)?.rounds.map(round => round.state), ['closed'])
+      assert.equal(rig.team.stateFor(run.goal).intents[0]?.state, 'abandoned')
+    }
+    await until(() => rig.executions.stored(run.id)?.state === (stopped ? 'stopped' : 'settled'))
     const terminal = rig.executions.stored(run.id)?.steps?.find(event => event.phase === 'terminal' && event.kind === 'consent')
     assert.ok(terminal?.phase === 'terminal')
     assert.equal(terminal.output.outcome, 'yes')
@@ -290,7 +304,7 @@ for (const boundary of ['deadline', 'stop', 'sync failure', 'persistent sync fai
       assert.match(terminal.output.reason ?? '', /could not be confirmed/)
       assert.match(records.at(-1)?.reason ?? '', /could not be confirmed/)
     } else assert.equal(terminal.output.fromNowOn, true)
-    assert.equal(state.launches, boundary === 'stop' ? 0 : 1)
+    assert.equal(state.launches, stopped ? 0 : 1)
   })
 }
 
@@ -582,4 +596,116 @@ test('Flow consent phone and desktop race for one current request and only one l
   await assert.rejects(phone())
   await until(() => rig.executions.stored(run.id)?.state === 'settled')
   assert.equal(state.launches, 1)
+})
+
+test('a failed Stop write reconciles the withdrawn question and closes its card', async t => {
+  const { state, consent, hostSteps } = setup()
+  const rig = await goalRig(t, { executionOptions: { hostSteps } })
+  const run = await rig.start(source, [])
+  await until(() => consent.read().length === 1)
+  const row = consent.read()[0]!
+  rig.files.failOnce = current => current.state === 'stopped'
+  await assert.rejects(rig.executions.stop(run.id), /journal write failed/)
+  await rig.executions.idle()
+  expectDecision(rig.executions.runs()[0]!, row.id, 'cancelled')
+  assert.equal(rig.team.stateFor(run.goal).intents[0]?.state, 'done')
+  assert.equal(state.launches, 0)
+  assert.deepEqual(consent.read(), [])
+})
+
+for (const snapshotOnly of [false, true]) test(`an installed plugin withdrawing only its Flow closes the pending question and keeps the job (snapshot only: ${snapshotOnly})`, async t => {
+  const root = tempDir('flow-withdraw-')
+  const directory = join(root, 'source')
+  await mkdir(directory)
+  await writeFile(join(directory, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'release', name: 'Release', version: '1.0.0', main: './index.js', proposedApi: ['flows', 'jobs'],
+    actions: [{ id: 'publish', sentence: 'Upload {build}', undoable: true }],
+  }))
+  await writeFile(join(directory, 'index.js'), `export const plugin = { name: 'release', inject: ['commands'], apply(ctx) {
+    const withdraw = ctx.flows.define('release', { source: ${JSON.stringify(source)} })
+    ctx.jobs.define('upload', { title: 'Upload', flowAction: 'publish', run: async () => 'done' })
+    ctx.commands.register({ name: 'withdraw', description: 'Withdraw release', run() {
+      if (${snapshotOnly}) {
+        const send = process.stdout.write.bind(process.stdout)
+        process.stdout.write = line => JSON.parse(line).notification?.kind === 'event' || send(line)
+      }
+      withdraw()
+    } })
+  } }`)
+  const host = new SupervisedExtensionHost(new ExtensionKernel(), {
+    env: { HARNESSDESK_PLUGINS: join(root, 'plugins') }, proposedApiAllowed: () => true,
+  })
+  t.after(() => host.dispose())
+  await host.loadInstalledPlugins()
+  await host.installPlugin(directory, (await host.inspectPlugin(directory)).manifestDigest)
+  const providers = new PluginFlows()
+  const { consent, hostSteps, state } = setup()
+  const rig = await goalRig(t, { executionOptions: { hostSteps } })
+  const refresh = () => providers.refresh(host.plugins(), host.list('flow'), host.list('job'), plugin => { void rig.flows.providerLost(plugin) })
+  refresh()
+  t.after(host.subscribe(refresh))
+  const selected = providers.rows()[0]!
+  const run = await rig.flows.startGoal({ root: '/repo', sentence: 'Release', source, sourcePath: null,
+    compiled: { ...rig.compile(source, []), sourceProjectDigest: sourceDigest('project'),
+      pluginSource: { root: '/repo', id: selected.id, plugin: 'release', contributionId: selected.provider.contributionId, revision: selected.provider.revision } },
+    authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 } })
+  await until(() => consent.read().length === 1)
+  const row = consent.read()[0]!
+  assert.equal(await host.runCommand('withdraw', '', {}), true)
+  await until(() => host.list('flow').length === 0)
+  assert.equal(host.list('job')[0]?.name, 'upload')
+  assert.deepEqual(providers.rows(), [])
+  assert.deepEqual(consent.read(), [])
+  await assert.rejects(consent.answer({ id: row.id, expectedRevision: row.revision, answer: 'allow' }))
+  await until(() => rig.executions.stored(run.id)?.state === 'stopped')
+  assert.equal(state.launches, 0)
+})
+
+test('the Flow question and audit use the target job’s build when details omit it', async t => {
+  const { state, consent, records, hostSteps } = setup()
+  const rig = await goalRig(t, { executionOptions: { hostSteps } })
+  const run = await rig.start(source.replace('details: { build: 42 }', 'details: {}'), [])
+  await until(() => consent.read().length === 1 || rig.executions.stored(run.id)?.state !== 'running')
+  const row = consent.read()[0]!
+  assert.equal(row?.sentence, 'Upload “42”')
+  await consent.answer({ id: row.id, expectedRevision: row.revision, answer: 'allow' })
+  await until(() => rig.executions.stored(run.id)?.state === 'settled')
+  assert.equal(records[0]?.sentence, row.sentence)
+  assert.equal(state.launches, 1)
+})
+
+test('a conflicting build at dispatch cannot use a standing answer', async t => {
+  const { state, hostSteps } = setup('act')
+  const rig = await goalRig(t, { executionOptions: { hostSteps } })
+  const run = await rig.start(source.replace('details: { build: 42 }', 'details: { build: 1 }'), [])
+  await until(() => rig.executions.stored(run.id)?.state !== 'running')
+  assert.equal(state.launches, 0)
+  assert.equal(rig.executions.stored(run.id)?.state, 'stopped')
+})
+
+test('the phone that answered is recorded only on the person’s decision', async t => {
+  const { consent, hostSteps, records } = setup()
+  const rig = await goalRig(t, { executionOptions: { hostSteps } })
+  const run = await rig.start(source, [])
+  await until(() => consent.read().length === 1)
+  const row = consent.read()[0]!
+  const device = { id: 'phone:paired', label: 'Jane’s phone' }
+  const answer = { id: row.id, expectedRevision: row.revision, answer: 'allow' as const, device }
+  await consent.answer(answer)
+  await until(() => rig.executions.stored(run.id)?.state === 'settled')
+  assert.deepEqual(records[0]?.device, device)
+  assert.equal(Object.hasOwn(records[1]!, 'device'), false)
+})
+
+test('a parent sync failure cannot interrupt an ordinary person card but still fences plugin journals', { skip: !flushesFolders() }, async t => {
+  const rig = await goalRig(t)
+  const parent = await stat(dirname(rig.files.dir))
+  const person = 'version: 2\nname: Ship it\nroles:\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: ship, title: Ship it }\n'
+  await monitorSync(t, dirname(rig.files.dir), async ino => {
+    if (ino === parent.ino) throw new Error('Cannot sync parent')
+  })
+  const run = await rig.start(person, [])
+  const stored = rig.executions.stored(run.id)!
+  assert.equal(stored.rounds[0]?.cards[0], rig.team.stateFor(run.goal).intents[0]?.id)
+  await assert.rejects(rig.files.save({ ...stored, stepProject: '/repo' }), /Cannot sync parent/)
 })

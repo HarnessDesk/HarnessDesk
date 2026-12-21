@@ -2101,6 +2101,30 @@ The frozen Flow on the shared read-only canvas, with recorded state and an acces
 
 Editable seats inside a measured Flow node, with the same header and control edges for every role.
 
+### `FlowHostFacts`
+
+`packages/ui/src/design/patterns/FlowHostFacts.tsx`
+
+The host-owned part of a Task, including the job or decision and its result.
+
+### `FlowHostPreview`
+
+`packages/ui/src/design/patterns/FlowHostFacts.tsx`
+
+What the host will run and how the project's consent policy will apply.
+
+### `FlowConsentFacts`
+
+`packages/ui/src/design/patterns/FlowHostFacts.tsx`
+
+The recorded action and its target, with decisions offered only on a live question.
+
+### `FlowOutputFacts`
+
+`packages/ui/src/design/patterns/FlowHostFacts.tsx`
+
+The recorded outcome with result data and artifact availability.
+
 ### `words`
 
 `packages/ui/src/design/patterns/FlowStepRow.tsx`
