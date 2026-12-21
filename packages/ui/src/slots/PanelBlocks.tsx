@@ -119,10 +119,12 @@ interface Asking { readonly command: string; readonly argument: string; readonly
  * against all three again before anything runs, since the command runs in
  * the conversation the desk addresses then. `offered` says whether the
  * control still offers a command and argument, from the block as it is now.
- * Any other command runs at once, as its own plugin's when `own` says so.
+ * Any other command runs at once. In a plugin's panel every control runs that
+ * plugin's command, never another's of the same name, so the command it asks
+ * about is the command that runs.
  */
 const useCommandPress = (offered: (command: string, argument: string) => boolean): {
-  readonly press: (command: string, argument: string, label: string, options?: { readonly own?: boolean }) => void
+  readonly press: (command: string, argument: string, label: string) => void
   readonly question: ReactNode
 } => {
   const store = useStore()
@@ -133,11 +135,11 @@ const useCommandPress = (offered: (command: string, argument: string) => boolean
   const stale = asking !== null
     && (asking.at !== activeSessionKey || !offered(asking.command, asking.argument) || !sameStep(asking.step, stepOf(asking.command)))
   useEffect(() => { if (stale) setAsking(null) }, [stale])
-  const press = (command: string, argument: string, label: string, options?: { readonly own?: boolean }): void => {
+  const press = (command: string, argument: string, label: string): void => {
     const step = stepOf(command)
     if (step) { setAsking({ command, argument, label, step, at: activeSessionKey }); return }
-    // A panel's button runs its own plugin's command, never another's of the same name.
-    void (options?.own && owner ? store.runCommand(command, argument, owner) : store.runCommand(command, argument))
+    // A panel's control runs its own plugin's command, the one `stepOf` read; a block outside a panel has no plugin to pin it to.
+    void (owner ? store.runCommand(command, argument, owner) : store.runCommand(command, argument))
   }
   const question = asking && !stale ? (
     <ConfirmDialog
@@ -179,7 +181,7 @@ const ActionsBlock = ({ block }: { block: Extract<UiBlock, { type: 'actions' }> 
           type="button"
           variant="ghost" size="sm"
           onClick={() => {
-            if ('command' in action) press(action.command, action.argument ?? '', action.label, { own: true })
+            if ('command' in action) press(action.command, action.argument ?? '', action.label)
             else if (owner) void store.startJob(owner, action.job, action.input)
           }}
         >
