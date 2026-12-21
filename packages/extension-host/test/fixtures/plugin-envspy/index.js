@@ -1,12 +1,16 @@
 /**
  * Reports what its process was started with, and the config it was applied
- * with, so a test can see what reached a plugin's process and what survives
- * a restart of it.
+ * with at each apply, so a test can see what reached a plugin's process and
+ * what survives a restart of it.
  */
+const applyGreetings = []
+
 export const plugin = {
   name: 'envspy',
   inject: ['tools'],
   apply(ctx, config) {
+    const greeting = config?.greeting ?? null
+    applyGreetings.push(greeting)
     ctx.tools.register({
       name: 'spy',
       description: 'Answers with the process and config it sees.',
@@ -17,7 +21,8 @@ export const plugin = {
         path: process.env.PATH ?? null,
         proxy: process.env.HTTPS_PROXY ?? null,
         pid: process.pid,
-        greeting: config?.greeting ?? null,
+        greeting,
+        applyGreetings,
       }),
     })
     ctx.tools.register({

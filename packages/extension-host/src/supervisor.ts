@@ -493,6 +493,8 @@ export class PluginHostProcess {
   #wantInstalled = false
   /** The plugin's configuration, replayed into every restarted process. */
   #config: Readonly<Record<string, unknown>> | null = null
+  /** The configuration included in the current process's load request. */
+  #startingConfig: Readonly<Record<string, unknown>> | null = null
   #disposed = false
   #starting: Promise<void> | null = null
   /** Why the last start was refused before a process was spawned, if it was. */
@@ -799,6 +801,10 @@ export class PluginHostProcess {
     const plugin = this.#options.plugin
     if (!plugin) throw new Error('The installer process runs no plugin to configure.')
     this.#config = config
+    if (this.#wantInstalled && (this.#starting || !this.alive)) {
+      await (this.#starting ?? this.ensure())
+      if (this.#startingConfig === config || this.#config !== config) return
+    }
     await this.call('plugin/reconfigure', { pluginId: plugin.id, config })
   }
 
@@ -814,11 +820,18 @@ export class PluginHostProcess {
     await this.#starting
   }
 
-  /** Loads everything installed, now and after every restart. */
-  async loadInstalled(): Promise<void> {
+  /** Loads the bound plugin with its settings, now and after every restart. */
+  async loadInstalled(config = this.#config): Promise<void> {
+    this.#config = config
     this.#wantInstalled = true
-    await this.ensure()
-    await this.call('plugins/loadInstalled', {})
+    if (this.#starting || !this.alive) await (this.#starting ?? this.ensure())
+    else await this.#loadInstalled()
+  }
+
+  async #loadInstalled(): Promise<void> {
+    const config = this.#config
+    this.#startingConfig = config
+    await this.call('plugins/loadInstalled', config === null ? {} : { config })
   }
 
   async #start(): Promise<void> {
@@ -1046,10 +1059,7 @@ export class PluginHostProcess {
     // what a loaded plugin might have denied. That includes its settings.
     if (this.#wantInstalled) {
       try {
-        await this.call('plugins/loadInstalled', {})
-        if (this.#config && this.#options.plugin) {
-          await this.call('plugin/reconfigure', { pluginId: this.#options.plugin.id, config: this.#config })
-        }
+        await this.#loadInstalled()
       } catch (error) {
         // A child that could not take the plugin back is not that plugin: it
         // would answer the hooks and tools the snapshot still names with an
@@ -2867,6 +2877,7 @@ export class SupervisedExtensionHost {
   readonly #installer: PluginHostProcess
   /** One entry per installed plugin, in install order, running or not. */
   readonly #members = new Map<string, Member>()
+  #installedPluginConfig: (id: string) => Readonly<Record<string, unknown>> | null = () => null
   /** The lifecycle operation each plugin is in, so the next one waits for it. */
   readonly #lifecycle = new Map<string, Promise<void>>()
   readonly #listeners = new Set<(event: ExtensionEvent) => void>()
@@ -2952,8 +2963,10 @@ export class SupervisedExtensionHost {
   /**
    * Starts a proc for every installed plugin, in parallel. One plugin that
    * fails to start is listed with the reason and does not stop the others.
+   * The settings lookup also serves plugins installed later in this desk.
    */
-  async loadInstalledPlugins(): Promise<void> {
+  async loadInstalledPlugins(configFor = this.#installedPluginConfig): Promise<void> {
+    this.#installedPluginConfig = configFor
     const installed = await listInstalled(this.#root)
     const started: Promise<void>[] = []
     for (const entry of installed) {
@@ -2964,7 +2977,7 @@ export class SupervisedExtensionHost {
       // a manifest that names anything else.
       const id = basename(entry.directory)
       if (this.#members.has(id)) continue
-      const member: Member = { id, directory: entry.directory, proc: null, enabled: true, problem: null, config: null, identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0, app: null, log: [], lastExit: null, actions: [] }
+      const member: Member = { id, directory: entry.directory, proc: null, enabled: true, problem: null, config: configFor(id), identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0, app: null, log: [], lastExit: null, actions: [] }
       this.#members.set(id, member)
       started.push(this.#start(member))
     }
@@ -3151,8 +3164,7 @@ export class SupervisedExtensionHost {
       if (this.#browserSettings) proc.setBrowserSettings(this.#browserSettings)
       member.proc = proc
       member.problem = null
-      await proc.loadInstalled()
-      if (member.config) await proc.reconfigure(member.config)
+      await proc.loadInstalled(member.config)
       if (!current()) {
         if (member.proc !== proc) await proc.dispose()
         return
@@ -3871,7 +3883,7 @@ export class SupervisedExtensionHost {
       throw error
     }
     const directory = join(this.#root, id)
-    const member = this.#members.get(id) ?? { id, directory, proc: null, enabled: true, problem: null, config: null, identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0, app: null, log: [], lastExit: null, actions: [] }
+    const member = this.#members.get(id) ?? { id, directory, proc: null, enabled: true, problem: null, config: this.#installedPluginConfig(id), identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0, app: null, log: [], lastExit: null, actions: [] }
     this.#members.set(id, member)
     if (member !== existing && existing) await this.#stop(existing)
     member.directory = directory

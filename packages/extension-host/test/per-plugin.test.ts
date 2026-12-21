@@ -111,7 +111,10 @@ const textOf = (result: unknown): string => {
   return match[0]
 }
 
-const spy = async (harness: Harness): Promise<{ secret: string | null; nodeOptions: string | null; path: string | null; proxy: string | null; pid: number; greeting: string | null }> =>
+const spy = async (harness: Harness): Promise<{
+  secret: string | null; nodeOptions: string | null; path: string | null; proxy: string | null
+  pid: number; greeting: string | null; applyGreetings: (string | null)[]
+}> =>
   JSON.parse(textOf(await harness.host.invokeTool(harness.toolId('spy'), {}, scope)))
 
 test('every installed plugin runs in a process of its own', async () => {
@@ -353,8 +356,21 @@ test('a plugin that is off still shows the access it gets back when it is turned
   }
 })
 
-test('a plugin\'s config is given back to its process after a restart', async () => {
+test('a plugin with settings saved while off starts once with those settings', async (t) => {
   const harness = await start(['envspy'])
+  t.after(() => cleanup(harness))
+  const original = await spy(harness)
+  await harness.host.setEnabled('envspy', false)
+  await harness.host.reconfigure('envspy', { greeting: 'saved' })
+  await harness.host.setEnabled('envspy', true)
+  const started = await spy(harness)
+  assert.notEqual(started.pid, original.pid)
+  assert.deepEqual(started.applyGreetings, ['saved'])
+})
+
+test('a plugin with saved settings applies once with those settings after a crash', async () => {
+  const harness = await start(['envspy'])
+  const events = listen(harness.host)
   try {
     await harness.host.reconfigure('envspy', { greeting: 'hello' })
     const before = await spy(harness)
@@ -362,15 +378,49 @@ test('a plugin\'s config is given back to its process after a restart', async ()
 
     const died = await harness.host.invokeTool(harness.toolId('spy_exit'), {}, scope)
     assert.equal(died.ok, false)
-    await until(() => harness.host.plugins().some((plugin) => plugin.identity.id === 'envspy' && plugin.state.type === 'active'))
-    await until(() => harness.host.list('tool').some((entry) => entry.name === 'spy'))
+    // The host keeps the old snapshot across a crash. Wait for the new child
+    // to announce its plugin before resolving the tool's current id.
+    await until(() => events.heard.some((event) => event.type === 'plugin/added' && event.plugin.identity.id === 'envspy'))
 
     const after = await spy(harness)
     assert.notEqual(after.pid, before.pid, 'a new process')
-    assert.equal(after.greeting, 'hello', 'with the config it had')
+    assert.deepEqual(after.applyGreetings, ['hello'])
   } finally {
+    events.stop()
     await cleanup(harness)
   }
+})
+
+test('a plugin without saved settings starts once with defaults', async (t) => {
+  const harness = await start(['envspy'])
+  t.after(() => cleanup(harness))
+  assert.deepEqual((await spy(harness)).applyGreetings, [null])
+})
+
+test('reconfiguring a running plugin applies once with the new settings', async (t) => {
+  const harness = await start(['envspy'])
+  t.after(() => cleanup(harness))
+  const original = await spy(harness)
+  await harness.host.reconfigure('envspy', { greeting: 'new' })
+  const updated = await spy(harness)
+  assert.equal(updated.pid, original.pid)
+  assert.deepEqual(updated.applyGreetings, [null, 'new'])
+})
+
+test('loading an installed plugin rejects config that is not a plain object', async (t) => {
+  const directory = join(FIXTURES, 'plugin-envspy')
+  const proc = new PluginHostProcess({
+    plugin: {
+      id: 'envspy', directory,
+      identity: { id: 'envspy', name: 'Fixture', source: { kind: 'local', path: directory } },
+      permissions: mergePermissions({}),
+    },
+  })
+  t.after(() => proc.dispose())
+  for (const config of [null, [], 'invalid']) {
+    await assert.rejects(proc.call('plugins/loadInstalled', { config } as never), /config.*object/i)
+  }
+  assert.deepEqual(proc.plugins, [])
 })
 
 test('a plugin being uninstalled cannot be switched back on, and leaves no process behind', async () => {

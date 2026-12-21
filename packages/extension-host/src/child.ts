@@ -1,5 +1,5 @@
 import { withComputerRemoteInvocations, currentComputerRemoteInvocation } from '@harnessdesk/cordis-host'
-import type { ComputerCapability } from '@harnessdesk/protocol'
+import { isObject, type ComputerCapability } from '@harnessdesk/protocol'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -606,9 +606,11 @@ const handlers: Handlers = {
     setBrowserSettings(params.settings)
     return null
   },
-  'plugins/loadInstalled': async () => {
+  'plugins/loadInstalled': async (params) => {
     const plugin = onlyBound()
-    await kernel.loadInstalledPlugin(plugin.directory, plugin.id, plugin.permissions)
+    const { config } = isObject(params, 'params')
+    await kernel.loadInstalledPlugin(plugin.directory, plugin.id, plugin.permissions,
+      config === undefined ? undefined : isObject(config, 'config'))
     snapshot()
     return null
   },
@@ -631,7 +633,7 @@ const handlers: Handlers = {
     return null
   },
   'plugin/reconfigure': async (params) => {
-    await kernel.reconfigure(onlyBound(params.pluginId).id, params.config)
+    await kernel.reconfigure(onlyBound(params.pluginId).id, isObject(params.config, 'config'))
     return null
   },
   'command/run': async (params) => ({

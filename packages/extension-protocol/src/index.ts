@@ -260,10 +260,11 @@ export interface PluginHostMethods {
    */
   'browser/settings': { params: { readonly settings: BrowserSettingsWire }; result: null }
   /**
-   * Loads the plugin this process was bound to in `host/hello`. A failure is
-   * the answer, so the parent can say why the plugin is not running.
+   * Loads the plugin this process was bound to in `host/hello` with its saved
+   * config, if any. A failure is the answer, so the parent can say why the
+   * plugin is not running.
    */
-  'plugins/loadInstalled': { params: Record<string, never>; result: null }
+  'plugins/loadInstalled': { params: { readonly config?: Readonly<Record<string, unknown>> }; result: null }
   'plugin/inspect': { params: { readonly specifier: string }; result: InspectedPlugin }
   'plugin/install': {
     params: { readonly specifier: string; readonly manifestDigest: string }

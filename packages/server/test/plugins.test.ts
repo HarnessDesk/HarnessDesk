@@ -10,7 +10,7 @@ import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { runtimeId, sessionId, type HostMethodName, type HostToClient, type PluginInstance } from '@harnessdesk/protocol'
 import WebSocket from 'ws'
 
-import { Host, Logger, StateStore, serve, type RunningServer } from '../src/index.js'
+import { Host, Logger, StateStore, loadBuiltinPlugins, serve, type RunningServer } from '../src/index.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 
 /**
@@ -29,6 +29,37 @@ const FIXTURE = fileURLToPath(
 )
 
 const settle = (ms = 80): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+test('desk startup applies an installed plugin once with its stored settings', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-plugin-settings-'))
+  const pluginRoot = join(root, 'plugins')
+  const fixture = fileURLToPath(new URL('../../../extension-host/test/fixtures/plugin-envspy', import.meta.url))
+  await cp(fixture, join(pluginRoot, 'envspy'), { recursive: true })
+  const statePath = join(root, 'state.json')
+  const saved = new StateStore(statePath)
+  await saved.load()
+  await saved.setPreferences({ pluginSettings: { envspy: { greeting: 'saved' } } })
+
+  const extensions = new SupervisedExtensionHost(new ExtensionKernel(), { env: { HARNESSDESK_PLUGINS: pluginRoot } })
+  const host = new Host({
+    state: new StateStore(statePath), extensions, logger: silent,
+    startInstalledPlugins: (configFor) => extensions.loadInstalledPlugins(configFor),
+  })
+  t.after(async () => {
+    await host.dispose()
+    await extensions.dispose()
+    await rm(root, { recursive: true, force: true })
+  })
+  await loadBuiltinPlugins(extensions)
+  await host.start()
+  const tool = extensions.list('tool').find((entry) => entry.name === 'spy')
+  assert.ok(tool)
+  const result = await extensions.invokeTool(tool.id, {}, {})
+  assert.ok(result.ok, JSON.stringify(result))
+  const report = result.content[0]
+  assert.ok(report?.type === 'text')
+  assert.deepEqual(JSON.parse(report.text).applyGreetings, ['saved'])
+})
 
 /** Inspects, then installs what was shown, as the install dialog does. */
 const installShown = async (client: Client, specifier: string): Promise<unknown> => {

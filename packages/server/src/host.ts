@@ -729,6 +729,8 @@ export interface HostOptions {
   readonly deskName?: string
   /** Optional: HarnessDesk runs fine with no extension kernel at all. */
   readonly extensions?: ExtensionHost
+  /** Starts installed plugins after preferences have been read. */
+  readonly startInstalledPlugins?: (configFor: (id: string) => Readonly<Record<string, unknown>> | null) => Promise<void>
   /** Allow proposed APIs; bootstrap builds one that also decides for the kernel. Absent, a released build's. */
   readonly proposedApi?: ProposedApiSwitch
   /** Reload from the command line (`plugin/reload`); bootstrap builds it with the build's packaging. Absent, a released build's. */
@@ -3894,6 +3896,9 @@ export class Host {
     this.#applyBrowserSettings()
     this.#applyTeamSettings()
     await this.#applyPluginSettings()
+    if (this.#disposed) return
+    await this.options.startInstalledPlugins?.((id) => this.#storedPluginSettings(id))
+    if (this.#disposed) return
     await this.#evidence.recoverProcesses()
     await this.#evidence.load().catch((error: unknown) => {
       this.#logger.error('the Seat records this desk keeps could not be read', {
@@ -9829,13 +9834,10 @@ export class Host {
     if (event.type === 'plugin/added' || event.type === 'plugin/updated' || event.type === 'plugin/removed' || event.type === 'contributions/changed') {
       this.#lookForUnofferedTools()
     }
-    // The plugin has just appeared, carrying whatever config the kernel has
-    // — which after a restart is nothing. Hand it what was stored, so the
-    // settings page shows the rules in force rather than an empty form
-    // beside a board that is holding messages. This covers a plugin that
-    // arrives after boot; the ones loaded before `start()` — which is every
-    // built-in — are caught by `#applyPluginSettings`.
-    if (event.type === 'plugin/added') {
+    // Restore settings for kernel plugins that arrive after boot. Installed
+    // plugins managed by startInstalledPlugins already get their settings on load.
+    if (event.type === 'plugin/added' &&
+      (event.plugin.identity.source.kind === 'builtin' || !this.options.startInstalledPlugins)) {
       const id = event.plugin.identity.id
       const stored = this.#storedPluginSettings(id)
       if (stored && Object.keys(stored).length > 0) {
