@@ -17,20 +17,20 @@
 //                                dealt by `durations.pr.json`, with missing times scaled from the full table
 //   UI_SYSTEM_SPECS='[...]'      only these spec files (a JSON list of `e2e/ui-system/…` paths)
 //
-// Both tables record two-worker-equivalent seconds per spec from the `list` reporter:
-// `e2e/ui-system/durations.json` measures the dev server with coverage in both
-// themes; `durations.pr.json` measures the PR theme matrix without coverage,
-// using built pages where supported and the dev server elsewhere. Refresh the
-// full table from the last five push runs of `main` that ran the whole suite,
-// and the PR table from bounded pull-request runs of `ci.yml`
-// (several selections may be needed to cover the suite). A stale table shows up as a shard much slower than its plan.
+// Both tables use two-worker-equivalent seconds per spec from the `list` reporter:
+// `e2e/ui-system/durations.json` is for dev-server runs with coverage in both
+// themes; `durations.pr.json` is for PR-matrix runs without coverage, using
+// built pages where supported and the dev server elsewhere. Refresh the full
+// table from completed recording runs and the PR table from completed
+// PR-matrix shards. Merge partial refreshes into the existing table.
 // A spec neither table knows counts as a typical one in its own regime.
 //
 //   gh run view <id> --log > run.log
 //   node script/ci-browser-shards.mjs --refresh run.log … > e2e/ui-system/durations.json
 //
-// Write to `e2e/ui-system/durations.pr.json` for the PR run. Only shard jobs
-// count in a prefixed run log; a spec's time is the median of its logs.
+// Use the PR table for a PR-matrix refresh. Only shard jobs count in a
+// prefixed run log. Raw shard job logs work too. A spec's time is the median
+// of its logs.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -41,11 +41,11 @@ const SPEC = /\.spec\.[cm]?[jt]sx?$/
 // A recording shard targets this many recorded equivalent seconds: two workers plus about
 // 100 seconds of setup, or 850 seconds (14m 10s) of planned wall time via
 // plannedWallSeconds(SHARD_SECONDS, 100). MAX_SHARDS caps the runners, so the
-// recording suite carries more per shard and takes about 22 minutes. A selection
+// recording suite carries more per shard. A selection
 // needs fewer runners; each unnecessary shard repeats that setup.
 export const SHARD_SECONDS = 1500
 export const MAX_SHARDS = 17
-// Match the built-page runner budget with complete, balanced bins, not two waves.
+// Keep every planned PR shard within the runner budget.
 export const PR_MATRIX_MAX_SHARDS = 12
 export const PR_MATRIX_SHARD_SECONDS = 600
 

@@ -1,21 +1,18 @@
-import { mkdirSync } from 'node:fs'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page, type TestInfo } from '@playwright/test'
 import { applyEditorModeFrameActions } from './editor-mode-frame-actions'
 import { applyPageFrameActions } from './frame-page-actions'
 import { installFramePreviewFixture } from './frame-preview-fixture'
 import { openWallDestination } from './frame-wall-actions'
-import { WALL_DESTINATIONS, WALL_THEMES, WALL_TIME, type WallDestination } from './frame-wall-destinations'
+import { WALL_DESTINATIONS, WALL_TIME, type WallDestination } from './frame-wall-destinations'
 import { applyLeftColumnActions, applySettingsNavigationActions } from './left-column-actions'
-
-test.use({ viewport: { width: 1280, height: 840 }, actionTimeout: 6_000, trace: 'off' })
 
 const projectDisclosure = '[data-dashboard-table="projects"] td:first-child button[aria-expanded]'
 const dashboardHoverControl = `${projectDisclosure}, [aria-label="Filter accounts by shape"] [data-slot="toggle-group-item"]`
 const dashboardHoverFrames = ['dashboard-plans', 'dashboard-scoped-plans', 'dashboard-borrowed-plans', 'dashboard-projects']
 
-const armedDraft = 'frame-wall=draft&frame-details-case=armed'
+export const armedDraft = 'frame-wall=draft&frame-details-case=armed'
 
-async function openFrame(page: Page, destination: WallDestination, theme: 'light' | 'dark') {
+export async function openFrame(page: Page, destination: WallDestination, theme: 'light' | 'dark') {
   await page.goto(`/preview.html?${destination.query}&theme=${theme}`)
   await expect(page.locator('[data-frame-id="frame-wall"]')).toBeVisible()
   if (destination.surface !== 'pattern') {
@@ -43,7 +40,7 @@ async function openFrame(page: Page, destination: WallDestination, theme: 'light
   })
 }
 
-async function auditHover(page: Page) {
+export async function auditHover(page: Page) {
   // Read the resting and hovered fills at their endpoints. Sampling a color
   // transition immediately after a pointer move can see the resting value
   // on one browser and a partially painted fill on another.
@@ -295,120 +292,47 @@ async function auditHover(page: Page) {
   return { candidates: candidates.length, fills, dashboardFills, offenders }
 }
 
-for (const theme of WALL_THEMES) for (const scale of [1, 1.5]) test.describe(`${theme} · ${scale * 100}%`, () => {
-  // Desktop text size is Chromium page zoom. Match its smaller CSS viewport
-  // at the same 1280 × 840 output size, without changing the CSS pixel grid.
-  test.use({ viewport: { width: Math.round(1280 / scale), height: 840 / scale }, deviceScaleFactor: scale })
-  for (const destination of [...WALL_DESTINATIONS, { id: 'armed-draft', query: armedDraft }]) {
-    test(`${destination.id} hover bounds`, async ({ page }, info) => {
-      await installFramePreviewFixture(page)
-      await page.clock.setFixedTime(WALL_TIME)
-      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
-      await openFrame(page, destination, theme)
-      const result = await auditHover(page)
+export const hoverBoundsDestinations = [...WALL_DESTINATIONS, { id: 'armed-draft', query: armedDraft }]
+export const hoverBoundsDefaults = { viewport: { width: 1280, height: 840 }, actionTimeout: 6_000, trace: 'off' } as const
 
-      await info.attach('hover audit', { contentType: 'application/json', body: JSON.stringify(result) })
-      if (['armed-draft', 'conversation-browser', 'conversation-git', 'left-work', 'settings-appearance', 'team-run-details'].includes(destination.id)) {
-        expect(result.fills, 'the frame must expose hoverable controls').toBeGreaterThan(0)
-      }
-      if (dashboardHoverFrames.includes(destination.id)) {
-        expect(result.dashboardFills, 'the Dashboard table controls must be audited').toBeGreaterThan(0)
-      }
-      expect(result.offenders).toEqual([])
-      if (destination.id === 'dashboard-projects') {
-        const edges = await page.locator(projectDisclosure).evaluateAll(buttons => buttons.map(button => {
-          const cell = button.closest('td')!
-          const cellStyle = getComputedStyle(cell)
-          const box = cell.getBoundingClientRect()
-          const plate = button.getBoundingClientRect()
-          const glyph = button.querySelector('svg')!.getBoundingClientRect()
-          const style = getComputedStyle(button)
-          return [
-            glyph.left - (box.left + parseFloat(cellStyle.paddingLeft)),
-            plate.right - parseFloat(style.paddingRight) - (box.right - parseFloat(cellStyle.paddingRight)),
-          ]
-        }))
-        for (const [start, end] of edges) {
-          expect(Math.abs(start!), 'the disclosure glyph stays on its cell inset').toBeLessThanOrEqual(0.5)
-          expect(Math.abs(end!), 'hover padding preserves the cell content width').toBeLessThanOrEqual(0.5)
-        }
-      }
-    })
-  }
+// Desktop text size is Chromium page zoom. Match its smaller CSS viewport
+// at the same 1280 × 840 output size, without changing the CSS pixel grid.
+export const hoverBoundsViewport = (scale: 1 | 1.5) => ({
+  viewport: { width: Math.round(1280 / scale), height: 840 / scale },
+  deviceScaleFactor: scale,
 })
 
-test('fractional hover geometry accepts even padding and rejects missing or uneven padding', async ({ page }) => {
-  await page.setContent(`<!doctype html><style>
-    :root { --hd-radius-sm: 6px; }
-    section { display: flex; gap: 12px; margin-left: 13.3px; zoom: 1.5; }
-    button { display: inline-flex; justify-content: center; padding: 0 4px;
-      border: none; border-radius: var(--hd-radius-sm); background: transparent; font: 13px Arial; }
-    button:hover { background: #ddd; }
-    #flush { padding-right: 0; }
-    #uneven { padding-right: 7px; font-family: serif; }
-  </style>
-  <section>
-    <button>Even padding</button>
-    <button id="flush">Flush label</button>
-    <button id="uneven">Uneven padding</button>
-  </section>`)
-  await page.getByRole('button', { name: 'Uneven padding' }).hover()
+export async function checkHoverBounds(page: Page, info: TestInfo, destination: WallDestination, theme: 'light' | 'dark') {
+  await installFramePreviewFixture(page)
+  await page.clock.setFixedTime(WALL_TIME)
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+  await openFrame(page, destination, theme)
   const result = await auditHover(page)
-  expect(result).toMatchObject({ candidates: 3, fills: 3 })
-  expect(result.offenders.map(({ name, failures }) => [name, failures.map(failure => failure.split(' ')[0])])).toEqual([
-    ['Flush label', ['insets']],
-    ['Uneven padding', ['insets']],
-  ])
-})
 
-test('armed draft keeps even folder and Details hover bounds', async ({ page }) => {
-  await openFrame(page, { id: 'owner-cases', query: armedDraft }, 'light')
-  const toolbar = page.locator('[data-slot="composer-tools"]:visible').last()
-  const folder = toolbar.locator('button').filter({ has: page.locator('[data-composer-folder-name]') })
-  const worktree = toolbar.getByRole('button', { name: 'New worktree', exact: true })
-  const rail = page.getByRole('button', { name: 'Toggle rail', exact: true })
-  const evidence = process.env.HOVER_EVIDENCE
-  if (evidence) mkdirSync('output/hover-evidence', { recursive: true })
-  const capture = async (number: number, clip: { x: number; y: number; width: number; height: number }) => {
-    if (evidence) await page.screenshot({ path: `output/hover-evidence/${evidence}-${number}.png`, clip })
+  await info.attach('hover audit', { contentType: 'application/json', body: JSON.stringify(result) })
+  if (['armed-draft', 'conversation-browser', 'conversation-git', 'left-work', 'settings-appearance', 'team-run-details'].includes(destination.id)) {
+    expect(result.fills, 'the frame must expose hoverable controls').toBeGreaterThan(0)
   }
-  if (await rail.getAttribute('aria-expanded') === 'true') await rail.click()
-  await expect(folder).toBeVisible()
-  await expect(worktree).toBeVisible()
-  const a = (await folder.boundingBox())!, b = (await worktree.boundingBox())!
-  const composerCrop = { x: a.x - 36, y: a.y - 16, width: b.x + b.width - a.x + 52, height: Math.max(a.height, b.height) + 32 }
-  await folder.hover()
-  await capture(3, composerCrop)
-  await worktree.hover()
-  await capture(4, composerCrop)
-  const horizontalPadding = (button: Element) => {
-    const css = getComputedStyle(button)
-    return [parseFloat(css.paddingLeft), parseFloat(css.paddingRight)]
+  if (dashboardHoverFrames.includes(destination.id)) {
+    expect(result.dashboardFills, 'the Dashboard table controls must be audited').toBeGreaterThan(0)
   }
-  const folderPadding = await folder.evaluate(horizontalPadding)
-  const worktreePadding = await worktree.evaluate(horizontalPadding)
-
-  if (await rail.getAttribute('aria-expanded') !== 'true') await rail.click()
-  const card = page.getByRole('region', { name: 'Starts in', exact: true })
-  const details = card.getByRole('button', { name: 'Details', exact: true })
-  await details.hover()
-  const c = (await card.boundingBox())!
-  const d = (await details.boundingBox())!
-  await capture(2, { x: c.x - 8, y: c.y - 8, width: c.width + 16, height: c.height + 16 })
-  expect.soft(folderPadding).toEqual(worktreePadding)
-  expect.soft(Math.min(...folderPadding)).toBeGreaterThanOrEqual(4)
-  const inset = [d.x - c.x, c.x + c.width - d.x - d.width, c.y + c.height - d.y - d.height]
-  expect(Math.max(...inset) - Math.min(...inset)).toBeLessThanOrEqual(0.5)
-  const rowEdge = await card.locator('[data-slot="summary-item"]').first().evaluate(row =>
-    row.getBoundingClientRect().left + parseFloat(getComputedStyle(row).paddingLeft))
-  const label = (await details.getByText('Details', { exact: true }).boundingBox())!
-  expect(Math.abs(label.x - rowEdge)).toBeLessThanOrEqual(0.5)
-  await details.click()
-  await expect(card.getByText(/Source folder; the worktree is made/)).toBeVisible()
-  await details.press('Space')
-  await expect(details).toHaveAttribute('aria-expanded', 'false')
-  await folder.click()
-  await expect(page.getByRole('menuitem', { name: 'Choose folder…' })).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(folder).toBeFocused()
-})
+  expect(result.offenders).toEqual([])
+  if (destination.id === 'dashboard-projects') {
+    const edges = await page.locator(projectDisclosure).evaluateAll(buttons => buttons.map(button => {
+      const cell = button.closest('td')!
+      const cellStyle = getComputedStyle(cell)
+      const box = cell.getBoundingClientRect()
+      const plate = button.getBoundingClientRect()
+      const glyph = button.querySelector('svg')!.getBoundingClientRect()
+      const style = getComputedStyle(button)
+      return [
+        glyph.left - (box.left + parseFloat(cellStyle.paddingLeft)),
+        plate.right - parseFloat(style.paddingRight) - (box.right - parseFloat(cellStyle.paddingRight)),
+      ]
+    }))
+    for (const [start, end] of edges) {
+      expect(Math.abs(start!), 'the disclosure glyph stays on its cell inset').toBeLessThanOrEqual(0.5)
+      expect(Math.abs(end!), 'hover padding preserves the cell content width').toBeLessThanOrEqual(0.5)
+    }
+  }
+}
