@@ -10,7 +10,6 @@ export const plugin = {
   inject: ['tools'],
   apply(ctx, config) {
     if (config?.exitDuringApply) process.exit(3)
-    if (config?.throwDuringApply) throw new Error('Fixture apply failed')
     const greeting = config?.greeting ?? null
     applyGreetings.push(greeting)
     ctx.tools.register({

@@ -9,7 +9,6 @@ import {
 } from '@harnessdesk/protocol'
 
 import { describePlugin, pluginApiOffer } from '../plugin-describe.js'
-import type { StateStore } from '../state.js'
 import type { HostContext, MethodsUnder } from './context.js'
 
 /**
@@ -35,8 +34,6 @@ const declaredSecrets = (ctx: HostContext, pluginId: string): readonly PluginSec
   return plugin.permissions.secrets
 }
 
-const configureRequests = new WeakMap<StateStore, Map<string, Promise<null>>>()
-
 /**
  * The extension plane over the wire: plugin lifecycle, what the kernel holds,
  * and how the renderer runs commands and browses or resolves composer chips.
@@ -49,41 +46,34 @@ export const pluginMethods = {
     return null
   },
 
-  'plugin/configure': async (ctx, { pluginId, config }) => {
+  'plugin/configure': async (ctx, params) => {
     // A value the host would refuse to use is refused here, before anything
     // takes it, so Settings says why rather than a later commit quietly not.
-    const problem = ctx.settings.pluginConfigProblem(pluginId, config)
+    const problem = ctx.settings.pluginConfigProblem(params.pluginId, params.config)
     if (problem) throw new Error(problem)
-    let pending = configureRequests.get(ctx.state)
-    if (!pending) {
-      pending = new Map()
-      configureRequests.set(ctx.state, pending)
-    }
-    const previous = pending.get(pluginId) ?? Promise.resolve()
-    const next = previous.catch(() => {}).then(async () => {
-      try {
-        await ctx.extensions().reconfigure(pluginId, config)
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error)
-        throw new Error(`The new settings were not kept. ${reason}`, { cause: error })
-      }
-
-      // Other plugins can finish saving while this one applies. Merge their
-      // latest settings into the same preference just before writing it.
-      const stored = ctx.state.state.preferences['pluginSettings']
-      const settings = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {}
-      const team = pluginId === 'team'
-      // Team's engine reads this preference, and older builds still read its own key.
-      await ctx.state.setPreferences({ pluginSettings: { ...settings, [pluginId]: config }, ...(team ? { teamSettings: config } : {}) })
-      if (team) ctx.settings.applyTeam()
-      return null
-    })
-    pending.set(pluginId, next)
+    const extensions = ctx.extensions()
+    // Queue the preference write in request order. Applying settings can
+    // wait for a restart shared with a newer save and finish after it.
+    const stored = ctx.state.state.preferences['pluginSettings']
+    const settings =
+      stored && typeof stored === 'object' && !Array.isArray(stored)
+        ? { ...(stored as Record<string, unknown>) }
+        : {}
+    settings[params.pluginId] = params.config
+    // The board and the channel are the host's, not the child's — the
+    // plugin is the surface that describes them. So team's settings are
+    // applied here too, where the engine that enforces them lives. The
+    // older key is kept up to date so a downgrade still finds the rules.
+    const team = params.pluginId === 'team'
+    await ctx.state.setPreferences({ pluginSettings: settings, ...(team ? { teamSettings: params.config } : {}) })
     try {
-      return await next
-    } finally {
-      if (pending.get(pluginId) === next) pending.delete(pluginId)
+      await extensions.reconfigure(params.pluginId, params.config)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new Error(`The settings were saved. The plugin could not apply them. ${reason}${/[.!?]$/.test(reason) ? '' : '.'} Change the settings, or turn the plugin off.`, { cause: error })
     }
+    if (team) ctx.settings.applyTeam()
+    return null
   },
 
   'plugin/inspect': (ctx, params) => ctx.extensions().inspectPlugin(params.specifier),

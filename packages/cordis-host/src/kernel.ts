@@ -605,19 +605,11 @@ export class ExtensionKernel implements CapabilityRegistry {
   async reconfigure(id: string, config: Readonly<Record<string, unknown>>): Promise<void> {
     const entry = this.#plugins.get(id)
     if (!entry) return
-    const previous = entry.config
     entry.config = config
     if (!entry.enabled) return
     await this.#stop(entry)
     await this.#start(entry)
-    const failure = entry.loadFailure ?? entry.refused ?? null
-    if (failure !== null) {
-      await this.#stop(entry)
-      entry.config = previous
-      await this.#start(entry)
-    }
     this.#store.emit({ type: 'plugin/updated', plugin: this.#describe(entry) })
-    if (failure !== null) throw new Error(failure)
   }
 
   async dispose(): Promise<void> {

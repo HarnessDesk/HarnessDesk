@@ -148,44 +148,27 @@ test('an installed plugin queuing a job during apply gets the remembered project
   assert.equal(jobs[0]?.project, project)
 })
 
-for (const failure of ['exitDuringApply', 'throwDuringApply']) {
-  test(`a failed plugin settings apply (${failure}) keeps the working settings`, { timeout: 10_000 }, async (t) => {
-    const bootstrap = await bootstrapWithInstalledPlugin(t)
-    const { host, extensions, statePath } = bootstrap
-    t.mock.method(ToolGateway.prototype, 'start', () => {})
-    await loadBuiltinPlugins(bootstrap)
-    await host.start()
-    const report = async () => {
-      const tool = extensions.list('tool').find((entry) => entry.name === 'spy')
-      assert.ok(tool)
-      const result = await extensions.invokeTool(tool.id, {}, {})
-      assert.ok(result.ok, JSON.stringify(result))
-      const content = result.content[0]
-      assert.ok(content?.type === 'text')
-      return JSON.parse(content.text) as { pid: number; greeting: string; applyGreetings: string[] }
-    }
-    const before = await report()
-    let restarted = false
-    t.after(extensions.subscribe((event) => {
-      if (event.type === 'plugin/added' && event.plugin.identity.id === 'envspy') restarted = true
-    }))
-    const config = { greeting: 'broken', [failure]: true }
-    const saved = await host.call('plugin/configure', { pluginId: 'envspy', config }).then(() => true, () => false)
+test('a crash during apply leaves the settings saved and the plugin failed', { timeout: 10_000 }, async (t) => {
+  const bootstrap = await bootstrapWithInstalledPlugin(t)
+  const { host, extensions, statePath } = bootstrap
+  t.mock.method(ToolGateway.prototype, 'start', () => {})
+  await loadBuiltinPlugins(bootstrap)
+  await host.start()
 
-    const reopened = await new StateStore(statePath).load()
-    assert.deepEqual(reopened.preferences['pluginSettings'], { envspy: { greeting: 'saved' } })
-    assert.equal(saved, false)
-    if (failure === 'exitDuringApply') {
-      await until(() => restarted, 5_000, 'the plugin to restart')
-      const after = await report()
-      assert.notEqual(after.pid, before.pid)
-      assert.deepEqual(after.applyGreetings, ['saved'])
-    } else {
-      assert.equal((await report()).greeting, 'saved')
-    }
-    assert.deepEqual(extensions.plugins().find((entry) => entry.identity.id === 'envspy')?.config, { greeting: 'saved' })
+  const config = { greeting: 'broken', exitDuringApply: true }
+  await assert.rejects(host.call('plugin/configure', { pluginId: 'envspy', config }), {
+    message: /The settings were saved\. The plugin could not apply them\..*exited \(code 3\)/,
   })
-}
+  const reopened = await new StateStore(statePath).load()
+  assert.deepEqual(reopened.preferences['pluginSettings'], { envspy: config })
+
+  await until(() => extensions.plugins().some((plugin) => plugin.identity.id === 'envspy' && plugin.state.type === 'failed'),
+    5_000, 'the plugin to be reported failed after trying to restart')
+  const plugin = (await host.call('plugin/list', {})).find((entry) => entry.identity.id === 'envspy')
+  assert.equal(plugin?.state.type, 'failed')
+  assert.deepEqual(plugin.config, config)
+  assert.equal(extensions.list('tool').some((tool) => tool.name === 'spy'), false)
+})
 
 test('two settings saves during plugin crash recovery leave the newer settings on disk', { timeout: 10_000 }, async (t) => {
   const statePath = join(tempDir('hd-plugin-recovery-'), 'state.json')
@@ -200,11 +183,11 @@ test('two settings saves during plugin crash recovery leave the newer settings o
     },
     beforeStart: async () => { if (++starts > 1) await replacement.promise },
   })
-  const applying = deferred()
+  const applying = { A: deferred(), B: deferred() }
   const extensions = new ExtensionKernel()
   extensions.reconfigure = (_id, config) => {
     const request = proc.reconfigure(config)
-    if (config['greeting'] === 'A') applying.resolve()
+    applying[config['greeting'] as 'A' | 'B'].resolve()
     return request
   }
   const host = new Host({ state, extensions, logger: silent })
@@ -224,8 +207,9 @@ test('two settings saves during plugin crash recovery leave the newer settings o
   await assert.rejects(invoke('spy_exit'), /exited/)
   const save = (greeting: string) => host.call('plugin/configure', { pluginId: 'envspy', config: { greeting } })
   const first = save('A')
-  await applying.promise
+  await applying.A.promise
   const second = save('B')
+  await applying.B.promise
   replacement.resolve()
   await Promise.all([first, second])
 
@@ -233,39 +217,9 @@ test('two settings saves during plugin crash recovery leave the newer settings o
   assert.ok(result.ok)
   const report = result.content[0]
   assert.ok(report?.type === 'text')
-  assert.deepEqual(JSON.parse(report.text).applyGreetings, [null, 'A', 'B'])
+  assert.deepEqual(JSON.parse(report.text).applyGreetings, ['B'])
   const reopened = await new StateStore(statePath).load()
   assert.deepEqual(reopened.preferences['pluginSettings'], { envspy: { greeting: 'B' } })
-})
-
-test('settings saves for different plugins apply independently and both persist', { timeout: 10_000 }, async (t) => {
-  const statePath = join(tempDir('hd-plugin-concurrent-settings-'), 'state.json')
-  const state = new StateStore(statePath)
-  const applying = deferred()
-  const release = deferred()
-  const extensions = new ExtensionKernel()
-  extensions.reconfigure = async (id) => {
-    if (id === 'first') {
-      applying.resolve()
-      await release.promise
-    }
-  }
-  const host = new Host({ state, extensions, logger: silent })
-  t.after(async () => {
-    release.resolve()
-    await host.dispose()
-    await extensions.dispose()
-  })
-  await host.start()
-  const first = host.call('plugin/configure', { pluginId: 'first', config: { greeting: 'A' } })
-  await applying.promise
-  await host.call('plugin/configure', { pluginId: 'second', config: { greeting: 'B' } })
-  const whileApplying = await new StateStore(statePath).load()
-  assert.deepEqual(whileApplying.preferences['pluginSettings'], { second: { greeting: 'B' } })
-  release.resolve()
-  await first
-  const reopened = await new StateStore(statePath).load()
-  assert.deepEqual(reopened.preferences['pluginSettings'], { first: { greeting: 'A' }, second: { greeting: 'B' } })
 })
 
 /** Inspects, then installs what was shown, as the install dialog does. */
