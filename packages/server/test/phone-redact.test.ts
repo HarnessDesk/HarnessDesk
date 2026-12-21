@@ -28,8 +28,6 @@ for (const [name, source, baseline] of [
   ['assignment', '`/v2/headers=value`', '`…`'],
   ['bare prose path', 'Path: /v2/headers', 'Path: …'],
   ['bare method and path', 'GET /v2/headers', 'GET …'],
-  ['link destination', '[Open](/tmp/g)', '[Open](/tmp/g)'],
-  ['path followed by prose', 'Saved /tmp/g.conf (backup)', 'Saved /tmp/g.conf (backup)'],
   ['link containing a query', '[GET /oauth/callback?code=x](https://example.com/)', '[GET …](https://example.com/…)'],
   ['fenced code', '```text\n`/v2/headers`\n```', '```text\n`…`\n```'],
   ['indented code', 'Code:\n\n    `/v2/headers`\n\nAfter.', 'Code:\n\n    `…`\n\nAfter.'],
@@ -57,6 +55,57 @@ test('an answer redacts a path whose full name exists', () => {
 
 test('an answer redacts a path under an existing root', () => {
   assert.equal(answer('`/root-probe/missing`', path => path === '/root-probe' ? {} : absent()), '`…`')
+})
+
+test('a root blocked by a local folder is remembered after it disappears', () => {
+  const source = '`/root-fixture/profile`'
+  const lstat: AnswerLstat = path => path === '/root-fixture' ? {} : absent()
+  assert.equal(scrubAnswer(source, ['/root-fixture'], lstat).markdown, '`…`')
+  assert.equal(answer(source), '`…`')
+})
+
+test('inline routes in image alt text redact while inline routes in link labels survive', () => {
+  assert.equal(answer('![`/v2/headers`](https://example.com/diagram)'), '![`…`](https://example.com/…)')
+  assert.equal(answer('[`/v2/headers`](https://example.com/diagram)'), '[`/v2/headers`](https://example.com/…)')
+})
+
+test('local link destinations are redacted in every phone text scrubber', () => {
+  for (const redactText of [scrub, scrubText, answer, (text: string) => scrubProjectText(text, cwd)]) {
+    assert.equal(redactText('[Open](/tmp/g)'), '[Open](…)')
+    assert.equal(redactText('[Open](/oauth/callback?state=(outer(inner))&code=short-example)'), '[Open](…)')
+  }
+})
+
+test('local image destinations redact whole while URL destinations keep their existing policy', () => {
+  assert.equal(scrubText('![Diagram](</tmp/with spaces> "Preview")'), '![Diagram](… "Preview")')
+  assert.equal(scrubText('![Diagram](C:\\Private "Preview")'), '![Diagram](… "Preview")')
+  assert.equal(scrubText('![Diagram](https://example.com/diagram)'), '![Diagram](https://example.com/…)')
+  assert.equal(scrubProjectText('![Diagram](https://example.com/diagram)', cwd), '![Diagram](https://example.com/diagram)')
+})
+
+test('redacting a local destination preserves inline-route offsets on both sides', () => {
+  assert.equal(answer('[`/v2/headers`](/tmp/g) then `/v1/orders/42`'), '[`/v2/headers`](…) then `/v1/orders/42`')
+})
+
+test('a dot followed by a filename extension is redacted with the path', () => {
+  assert.equal(scrubText('Saved /tmp/g.conf (backup)'), 'Saved … (backup)')
+  assert.equal(scrubText('Saved /tmp/g.conf.'), 'Saved ….')
+})
+
+test('regex calls survive scrubbing', () => {
+  for (const text of ['/^x$/.test(s)', '/a+b/.test(x)', '/^x$/.source']) {
+    assert.equal(scrubText(text), text)
+    assert.equal(scrubProjectText(text, cwd), text)
+  }
+})
+
+// Path-shaped division is indistinguishable from a path without parsing the language; hiding it costs only a
+// display, while guessing it is code is how earlier versions let real paths through.
+test('path-shaped division in code is redacted like a path', () => {
+  assert.equal(scrubText('`const n = a /b/c?1:0;`'), '`const n = a …;`')
+  assert.equal(scrubText('`const n = a /Users/jane/x?1:0;`'), '`const n = a …;`')
+  assert.equal(scrubText('![`const n = a /b/c?1:0;`](https://example.com/diagram)'),
+    '![`const n = a …;`](https://example.com/…)')
 })
 
 test('the written casing of an existing root is checked too', () => {

@@ -25,7 +25,8 @@ const URL_WITH_REST = /\bhttps?:\/\/[^\s<>"'`)\]/?#]+[/?#][^\s<>"'`)\]]*/g
 // A full stop glued to a path (`file.txt./home/…`) does not make it relative.
 const PATH = /(?<![\w:/*)\]}])(?<!(?:^|[\s"'`(\[{<>=,;|&/])\.{1,2})(?:[A-Za-z]:\\[^\s"'`)<>{}\[\]\\/]+(?:\\[^\s"'`)<>{}\[\]\\/]+)+|~\/[^\s"'`)<>{}\[\]\\/]+(?:\/[^\s"'`)<>{}\[\]\\/]+)*|\/(?:[^\s"'`)<>{}\[\]\\/]+\/)+[^\s"'`)<>{}\[\]\\/]+)/g
 const URL_TOKEN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`)\]]+/gi
-const REGEX = /(?<![\w/])\/(?:\\.|[^\\/\r\n])+\/[dgimsuvy]*(?=[\s,);.\]}]|$)/g
+const REGEX_METHOD = /\.[A-Za-z_$][\w$]*\(/y
+const REGEX = new RegExp(String.raw`(?<![\w/])\/(?:\\.|[^\\/\r\n])+\/(?:[dgimsuvy]*(?=[\s,);\]}]|${REGEX_METHOD.source}|$)|(?=\.))`, 'g')
 const REGEX_LITERAL = new RegExp(`^(?:${REGEX.source})$`, 'i')
 const ABSOLUTE_PATH = new RegExp(`^(?:${PATH.source})$`, 'i')
 const TEXT_TOKEN = new RegExp(`${URL_TOKEN.source}|${REGEX.source}|${PATH.source}`, 'gi')
@@ -71,12 +72,15 @@ const withoutLinkRests = (text: string): string => text.replace(URL_WITH_REST, l
 
 interface RouteSpan { readonly from: number; readonly to: number; readonly content: string; readonly path: string; readonly root: string }
 const INLINE_ROUTE = /^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?(\/([A-Za-z0-9._~{}:-]+)(?:\/[A-Za-z0-9._~{}:-]+)*\/?)$/
+type MarkdownTree = ReturnType<typeof parser.parse>
 
-const routeSpans = (text: string): RouteSpan[] => {
+const routeSpans = (text: string, markdown?: MarkdownTree): RouteSpan[] => {
   const spans: RouteSpan[] = []
   if (!text.includes('`')) return spans
-  parser.parse(text).iterate({
+  const tree = markdown ?? parser.parse(text)
+  tree.iterate({
     enter(node) {
+      if (node.name === 'Image') return false
       if (node.name !== 'InlineCode') return
       const [open, close] = node.node.getChildren('CodeMark')
       if (!open || !close || open.to - open.from !== 1 || close.to - close.from !== 1) return false
@@ -89,6 +93,25 @@ const routeSpans = (text: string): RouteSpan[] => {
     },
   })
   return spans
+}
+
+/** Replace the full destination, including balanced parentheses and any query within it. */
+const withoutLocalDestinations = (text: string, markdown: MarkdownTree, edit: Edit): string => {
+  let at = 0, result = ''
+  markdown.iterate({
+    enter(node) {
+      if (node.name !== 'URL') return
+      const parent = node.node.parent?.name
+      if (parent !== 'Link' && parent !== 'Image') return
+      const source = text.slice(node.from, node.to)
+      const destination = source.startsWith('<') ? source.slice(1, -1) : source
+      if (!win32.isAbsolute(destination)) return
+      result += text.slice(at, node.from) + '…'
+      at = node.to
+      edit(node.from, node.to, 1)
+    },
+  })
+  return result + text.slice(at)
 }
 
 /** Carry Markdown offsets through a text edit, dropping spans the edit touches. */
@@ -117,12 +140,14 @@ interface RouteProjection {
 
 /** Preserve source syntax while redacting actual paths, credentialed URLs and named secret values. */
 const redact = (text: string, cwd?: string, projection?: RouteProjection): string => {
-  const routes = projection ? routeSpans(text) : []
-  const credentialled = routes.length ? trackRoutes(routes, edit => text.replace(CREDENTIALLED_URL, (match: string, scheme: string, at: number) => {
+  const markdown = text.includes('](') ? parser.parse(text) : undefined
+  const routes = projection ? routeSpans(text, markdown) : []
+  const linked = markdown ? trackRoutes(routes, edit => withoutLocalDestinations(text, markdown, edit)) : { text, spans: routes }
+  const credentialled = linked.spans.length ? trackRoutes(linked.spans, edit => linked.text.replace(CREDENTIALLED_URL, (match: string, scheme: string, at: number) => {
     const replacement = `${scheme}…@`
     edit(at, at + match.length, replacement.length)
     return replacement
-  })) : { text: text.replace(CREDENTIALLED_URL, '$1…@'), spans: routes }
+  })) : { text: linked.text.replace(CREDENTIALLED_URL, '$1…@'), spans: linked.spans }
   const cleaned = credentialled.spans.length
     ? trackRoutes(credentialled.spans, edit => withoutSecretValues(credentialled.text, edit))
     : { text: withoutSecretValues(credentialled.text), spans: credentialled.spans }
@@ -134,6 +159,7 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection): strin
     result += withoutIdentities(safe.slice(at, match.index))
     const token = match[0]
     const end = match.index + token.length
+    REGEX_METHOD.lastIndex = end
     while (kept[spanIndex] && kept[spanIndex]!.to <= match.index) spanIndex++
     const span = kept[spanIndex]
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(token)) {
@@ -141,7 +167,7 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection): strin
       const [, scheme = '', host = '', rest = ''] = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(token) ?? []
       const link = scheme + withoutKeyShapes(host) + withoutIdentities(rest)
       result += cwd ? link : withoutLinkRests(link)
-    } else if (REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]\s*$/.test(safe.slice(0, match.index)) || safe[match.index + token.length] === '.')) {
+    } else if ((REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]\s*$/.test(safe.slice(0, match.index)) || REGEX_METHOD.test(safe)))) {
       result += withoutIdentities(token)
     } else if (projection && span && span.from < match.index && end < span.to && !seenRoots.has(span.root.toLowerCase())) {
       if (!projection.restored.has(span.from)) {
@@ -234,13 +260,14 @@ export const scrubAnswer = (text: string, localFolders: readonly (string | null 
   const keep: KeepRoute = ({ path, root }) => {
     const lower = root.toLowerCase()
     if (WELL_KNOWN_ROOTS.has(lower) || seenRoots.has(lower)) return false
-    const raw = folderPrefix(path)
-    const normalized = folderPrefix(resolve(path))
-    if (folders.some(folder => raw.startsWith(folder) || normalized.startsWith(folder))) return false
     const spelling = probe(`/${root}`)
     const folded = root === lower || spelling === 'present' ? spelling : probe(`/${lower}`)
     if (spelling === 'present' || folded === 'present') seenRoots.add(lower)
-    return spelling === 'absent' && folded === 'absent' && probe(path) === 'absent'
+    if (spelling !== 'absent' || folded !== 'absent') return false
+    const raw = folderPrefix(path)
+    const normalized = folderPrefix(resolve(path))
+    if (folders.some(folder => raw.startsWith(folder) || normalized.startsWith(folder))) return false
+    return probe(path) === 'absent'
   }
   const project = (skip?: ReadonlySet<number>) => {
     const restored = new Map<number, RouteSpan>()
