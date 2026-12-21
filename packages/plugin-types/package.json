@@ -1,0 +1,20 @@
+{
+  "name": "@harnessdesk/plugin-types",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "description": "The plugin API's declarations, written from its report and versioned with PLUGIN_API_VERSION. Types only; never published.",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts"
+    }
+  },
+  "files": [
+    "index.d.ts"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@harnessdesk/cordis-host": "workspace:*"
+  }
+}

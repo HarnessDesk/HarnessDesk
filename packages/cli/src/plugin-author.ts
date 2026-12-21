@@ -140,12 +140,15 @@ A HarnessDesk plugin.
 
 \`\`\`sh
 harnessdesk plugin check     # what to fix before it installs
-harnessdesk plugin dev       # check again on every save
+harnessdesk plugin dev       # check every save, and have the desk reload it
 harnessdesk plugin pack      # a tarball the installer accepts
 \`\`\`
 
-Install it from Customize › Plugins › Add plugin, by this folder's path. After
-an edit, **Update from source** on its page loads the new code.
+Install it from Customize › Plugins › Add plugin, by this folder's path. From
+then on \`plugin dev\` has the desk load each save, while **Reload from the
+command line** is on (a build run from source has it on). A save that changes
+the manifest waits for you to agree in the desk. **Update from source** on its
+page does the same by hand.
 
 The guide is \`docs/extending.md\` in the HarnessDesk repository.
 `
@@ -293,25 +296,66 @@ export async function packPlugin(directory: string, out?: string): Promise<Packe
 // -- dev
 
 /** What `dev` does with a folder that has just checked clean: the step that reaches a desk, when there is a way to one. */
-export interface DevLink {
-  readonly update: (directory: string) => Promise<string>
+/** What a desk did with a save, as `plugin dev` prints it. */
+export interface DevReload {
+  /**
+   * - `reloaded`: the desk loaded the new code;
+   * - `waiting`: the manifest changed, and the desk is asking the person in its window;
+   * - `refused`: the desk loaded nothing, for the reason given; what ran runs on;
+   * - `not-installed`: no plugin on the desk was installed from this folder;
+   * - `failed`: the desk took the new code and it did not start, or the desk could not be asked;
+   * - `moved`: the folder changed after it was checked, so the desk copied nothing;
+   * - `no-desk`: no desk is running.
+   */
+  readonly state: 'reloaded' | 'waiting' | 'refused' | 'not-installed' | 'failed' | 'moved' | 'no-desk'
+  readonly line: string
 }
+
+/** How `plugin dev` reaches a desk. `fingerprint` is the folder's state as it was checked. */
+export interface DevLink {
+  readonly reload: (directory: string, fingerprint: string) => Promise<DevReload>
+}
+
+export type DevState = 'clean' | 'problems' | 'failed' | 'note' | 'reloaded' | 'waiting' | 'refused' | 'not-installed'
 
 export interface DevOptions {
   readonly signal: AbortSignal
-  readonly report: (line: string, state: 'clean' | 'problems' | 'updated' | 'failed' | 'note') => void
+  readonly report: (line: string, state: DevState) => void
   readonly link?: DevLink
   /** How long a burst of saves is held back and made one, in milliseconds. */
   readonly settleMs?: number
 }
 
-/** Checks the folder now and on every save, until `signal` aborts. */
+/** Copies the desk refused as moved in a row before `plugin dev` stops trying until the next save. */
+const MOVED_RETRIES = 3
+
+/**
+ * Checks the folder now and on every save, until `signal` aborts. With a
+ * `link`, a save that checks clean is handed to the desk to reload.
+ *
+ * What the desk loads is what was checked. The folder's fingerprint is taken
+ * before the check and again after it, and a save in between starts the pass
+ * over; the desk then holds its copy to that fingerprint, so a file written
+ * in two steps is never loaded half written.
+ */
 export async function devPlugin(directory: string, options: DevOptions): Promise<void> {
   const root = resolve(directory)
   const settleMs = options.settleMs ?? 250
+  const { folderFingerprint } = options.link ? await hostFor('dev') : { folderFingerprint: async () => '' }
+  let timer: NodeJS.Timeout | undefined
+  let running: Promise<void> = Promise.resolve()
+  let moved = 0
+  let deskless = false
+  const schedule = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => { running = running.then(pass) }, settleMs)
+  }
   const pass = async (): Promise<void> => {
+    if (options.signal.aborted) return
     let result: CheckResult
+    let before: string
     try {
+      before = await folderFingerprint(root)
       result = await checkPlugin(root)
     } catch (error) {
       options.report(`check failed: ${firstLine(error)}`, 'failed')
@@ -321,23 +365,40 @@ export async function devPlugin(directory: string, options: DevOptions): Promise
       for (const problem of result.problems) options.report(problem, 'problems')
       return
     }
+    // Saved again while it was checked: that save's pass is the one to report and load.
+    if (options.link && (await folderFingerprint(root).catch(() => null)) !== before) return schedule()
     options.report(`${result.id}: clean`, 'clean')
     if (!options.link) return
+    let reload: DevReload
     try {
-      options.report(await options.link.update(root), 'updated')
+      reload = await options.link.reload(root, before)
     } catch (error) {
-      options.report(`the desk did not take it: ${firstLine(error)}`, 'failed')
+      options.report(`the desk could not be asked: ${firstLine(error)}`, 'failed')
+      return
     }
+    if (reload.state === 'moved') {
+      moved += 1
+      if (moved <= MOVED_RETRIES) return schedule()
+      options.report(`${reload.line} It kept changing, so it waits for your next save.`, 'failed')
+      moved = 0
+      return
+    }
+    moved = 0
+    if (reload.state === 'no-desk') {
+      // Said once, not on every save, until a desk answers again.
+      if (!deskless) options.report(reload.line, 'note')
+      deskless = true
+      return
+    }
+    deskless = false
+    options.report(reload.line, reload.state)
   }
   // Watching starts before the first check, so a save made while it runs is not lost.
-  let timer: NodeJS.Timeout | undefined
-  let running: Promise<void> = Promise.resolve()
   const ignored = (name: string | Buffer | null): boolean =>
     name === null || String(name).split(/[\\/]/).some(part => SKIPPED.has(part) || part.endsWith('.tgz'))
   const watcher = watchTree(root, { recursive: true }, (_event, name) => {
     if (ignored(name)) return
-    clearTimeout(timer)
-    timer = setTimeout(() => { running = running.then(pass) }, settleMs)
+    schedule()
   })
   try {
     running = pass()

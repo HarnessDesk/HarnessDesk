@@ -1,8 +1,14 @@
 import { useMount } from '../panels/mount'
 import {
   DisclosureChevron,
+  Bars,
   Button,
   Card,
+  ChartCard,
+  ChartFrame,
+  ChartHead,
+  ChartTitle,
+  ConfirmDialog,
   ToolSection,
   ToolProse,
   CardViewport,
@@ -11,9 +17,11 @@ import {
   KeyValueRow,
   PatchHeader,
   PopoverGroupLabel,
+  Progress,
   Section,
   SectionBody,
   Separator,
+  Sparkline,
   Table,
   TableBody,
   TableCaption,
@@ -24,10 +32,11 @@ import {
   Text,
   TextMark,
 } from '../design'
-import { Suspense, useContext, useMemo, useState, type ReactNode, type ComponentProps } from 'react'
+import { Suspense, useContext, useEffect, useMemo, useState, type ReactNode, type ComponentProps } from 'react'
 
-import type { UiAction, UiBlock, UiPanelData, UiTreeNode } from '@harnessdesk/protocol'
+import { actionLabel, type PluginAction, type SessionKey, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
 
+import { commandScope, contributionsHere } from '../lib/contributions'
 import { useSnapshot, useStore } from '../state/context'
 import { useTheme } from '../state/theme'
 import { CodeView, editorLook, DiffView } from '../editor'
@@ -62,16 +71,96 @@ import styles from './PanelBlocks.module.css'
 const isPanelData = (value: unknown): value is UiPanelData =>
   typeof value === 'object' && value !== null && Array.isArray((value as UiPanelData).blocks)
 
-/** Runs a block's action, whatever kind of control carried it. */
-const useRunner = (): ((action: UiAction | undefined) => void) => {
-  const store = useStore()
-  return (action) => {
-    if (!action) return
-    void store.runCommand(action.command, action.argument ?? '')
+
+/**
+ * The declared action a panel button's command performs, when it has one:
+ * the desk asks the person first, with the action's own sentence, and the
+ * command runs only after a yes. The phone app asks the same question.
+ */
+interface DeclaredStep { readonly action: PluginAction; readonly plugin: string }
+
+const useDeclaredAction = (): ((command: string) => DeclaredStep | null) => {
+  const { contributions, plugins, activeSessionKey } = useSnapshot()
+  const owner = useContext(PanelOwner)
+  return (command) => {
+    if (!owner) return null
+    // The command that will run: the plugin's first of that name whose scope applies where the desk runs it.
+    const found = contributionsHere(contributions, commandScope(activeSessionKey))
+      .find((entry) => entry.kind === 'command' && String(entry.owner) === owner && entry.name === command)
+    const id = found?.kind === 'command' ? found.action : undefined
+    if (!id) return null
+    const plugin = plugins.find((one) => String(one.instanceId) === owner)
+    const declared = plugin?.actions?.find((one) => one.id === id)
+    // An action the manifest does not declare still asks, in the desk's own words.
+    return {
+      plugin: plugin?.identity.name ?? 'This plugin',
+      action: declared ?? { id, sentence: `Run /${command}`, undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false },
+    }
   }
 }
 
-type ActionButton = Extract<UiBlock, { type: 'actions' }>['actions'][number]
+/** Whether a question still shows the step a command performs now: its action, its sentence, whether it can be undone, and who asks. */
+const sameStep = (shown: DeclaredStep, now: DeclaredStep | null): boolean =>
+  now !== null && shown.action.id === now.action.id && shown.plugin === now.plugin
+  && actionLabel(shown.action.sentence) === actionLabel(now.action.sentence) && shown.action.undoable === now.action.undoable
+
+/** A question as it was opened: the command, the step it showed, and the conversation the desk addressed, where the command would run. */
+interface Asking { readonly command: string; readonly argument: string; readonly label: string; readonly step: DeclaredStep; readonly at: SessionKey | null }
+
+/**
+ * Runs a panel control's command; every control that names one (a button, a
+ * tree row, a code block's save) comes through here. A command that performs
+ * one of the plugin's declared steps asks first, in the step's own sentence,
+ * and runs, as the panel's own plugin's, only after a yes. The question is to
+ * the step it showed, from the control that showed it, in the conversation it
+ * was opened in: a plugin that changes the step or takes the control away
+ * (or gives it another command or argument), or the desk moving to another
+ * conversation, while the question is open withdraws it, and a yes is checked
+ * against all three again before anything runs, since the command runs in
+ * the conversation the desk addresses then. `offered` says whether the
+ * control still offers a command and argument, from the block as it is now.
+ * Any other command runs at once. In a plugin's panel every control runs that
+ * plugin's command, never another's of the same name, so the command it asks
+ * about is the command that runs.
+ */
+const useCommandPress = (offered: (command: string, argument: string) => boolean): {
+  readonly press: (command: string, argument: string, label: string) => void
+  readonly question: ReactNode
+} => {
+  const store = useStore()
+  const owner = useContext(PanelOwner)
+  const { activeSessionKey } = useSnapshot()
+  const stepOf = useDeclaredAction()
+  const [asking, setAsking] = useState<Asking | null>(null)
+  const stale = asking !== null
+    && (asking.at !== activeSessionKey || !offered(asking.command, asking.argument) || !sameStep(asking.step, stepOf(asking.command)))
+  useEffect(() => { if (stale) setAsking(null) }, [stale])
+  const press = (command: string, argument: string, label: string): void => {
+    const step = stepOf(command)
+    if (step) { setAsking({ command, argument, label, step, at: activeSessionKey }); return }
+    // A panel's control runs its own plugin's command, the one `stepOf` read; a block outside a panel has no plugin to pin it to.
+    void (owner ? store.runCommand(command, argument, owner) : store.runCommand(command, argument))
+  }
+  const question = asking && !stale ? (
+    <ConfirmDialog
+      title={`${actionLabel(asking.step.action.sentence)}?`}
+      confirmLabel={asking.label}
+      cancelLabel="Don't"
+      onConfirm={() => {
+        const held = asking
+        setAsking(null)
+        // The store's own address, read at the click: the command runs where the desk is then, so that must be where it was asked.
+        if (owner && held.at === store.getSnapshot().activeSessionKey && offered(held.command, held.argument) && sameStep(held.step, stepOf(held.command))) {
+          void store.runCommand(held.command, held.argument, owner)
+        }
+      }}
+      onCancel={() => setAsking(null)}
+    >
+      {`Asked by ${asking.step.plugin}, from its panel. ${asking.step.action.undoable ? 'It can be undone.' : 'It cannot be undone.'}`}
+    </ConfirmDialog>
+  ) : null
+  return { press, question }
+}
 
 /**
  * An actions block's button: a command runs in the plugin host, a job is
@@ -79,14 +168,29 @@ type ActionButton = Extract<UiBlock, { type: 'actions' }>['actions'][number]
  * button outside a plugin's panel has no plugin to start it for, and does
  * nothing.
  */
-const useActionButton = (): ((action: ActionButton) => void) => {
+const ActionsBlock = ({ block }: { block: Extract<UiBlock, { type: 'actions' }> }) => {
   const store = useStore()
-  const run = useRunner()
   const owner = useContext(PanelOwner)
-  return (action) => {
-    if ('command' in action) { run(action); return }
-    if (owner) void store.startJob(owner, action.job, action.input)
-  }
+  const { press, question } = useCommandPress((command, argument) =>
+    block.actions.some((action) => 'command' in action && action.command === command && (action.argument ?? '') === argument))
+  return (
+    <RowEdge><div className={styles.actions}>
+      {block.actions.map((action, index) => (
+        <Button
+          key={index}
+          type="button"
+          variant="ghost" size="sm"
+          onClick={() => {
+            if ('command' in action) press(action.command, action.argument ?? '', action.label)
+            else if (owner) void store.startJob(owner, action.job, action.input)
+          }}
+        >
+          {action.label}
+        </Button>
+      ))}
+      {question}
+    </div></RowEdge>
+  )
 }
 
 // --------------------------------------------------------------------- code
@@ -99,11 +203,62 @@ const FlatBlock = ({ children, ...props }: ComponentProps<typeof Card>) => {
 /** In a rail card a block with no edge of its own stands on the card's row edge, as the card's rows do. */
 const RowEdge = ({ children }: { children: ReactNode }) => useMount()?.area === 'right' ? <SectionBody spacing="inline" className="min-w-0">{children}</SectionBody> : <>{children}</>
 
+/** A finite number, or null for anything a plugin sent that is not one. */
+const finite = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null)
+
+const ProgressBlock = ({ block }: { block: Extract<UiBlock, { type: 'progress' }> }) => {
+  const fraction = finite(block.fraction)
+  const share = fraction === null ? null : Math.min(1, Math.max(0, fraction))
+  return (
+    <div>
+      <Text as="div" role="navigation" truncate>{block.label}</Text>
+      <Progress
+        value={share === null ? null : share * 100}
+        size="sm"
+        aria-label={block.label}
+        {...(typeof block.value === 'string' && block.value ? { label: block.value } : {})}
+      />
+    </div>
+  )
+}
+
+/**
+ * One series, drawn by the design system's own marks: a line by `Sparkline`,
+ * bars by `Bars`. Data geometry in the series tint, never a picture a plugin
+ * supplies; a point that is not a number is left out.
+ */
+const ChartBlock = ({ block }: { block: Extract<UiBlock, { type: 'chart' }> }) => {
+  const points = (Array.isArray(block.points) ? block.points : []).flatMap((point) => {
+    const value = finite((point as { value?: unknown } | null)?.value)
+    return value === null ? [] : [{ value, label: typeof point.label === 'string' ? point.label : undefined }]
+  })
+  const values = points.map((point) => point.value)
+  const said = values.length === 0 ? 'no points'
+    : `${values.length} ${values.length === 1 ? 'point' : 'points'}, from ${values[0]} to ${values[values.length - 1]}`
+  const labels = points.every((point) => point.label !== undefined) ? points.map((point) => point.label as string) : undefined
+  return (
+    <ChartFrame surface="plain">
+      <ChartCard>
+        <ChartHead>
+          <ChartTitle>{block.label}</ChartTitle>
+          {typeof block.value === 'string' && block.value && <Text role="value" numeric>{block.value}</Text>}
+        </ChartHead>
+      </ChartCard>
+      <ChartCard>
+        {block.kind === 'bar'
+          ? <Bars values={values} {...(labels ? { labels } : {})} height={64} role="img" aria-label={`${block.label}: ${said}`} />
+          : <Sparkline values={values} height={48} aria-label={`${block.label}: ${said}`} />}
+      </ChartCard>
+    </ChartFrame>
+  )
+}
+
 const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => {
   const theme = useTheme()
   const { editorPrefs } = useSnapshot()
   const appearance = useMemo(() => editorLook(editorPrefs), [editorPrefs])
-  const run = useRunner()
+  // What a save carries is the person's own text; the block has to go on offering the save itself.
+  const { press, question } = useCommandPress((command) => block.editable === true && block.onSave?.command === command)
   const [draft, setDraft] = useState<string | null>(null)
 
   // A block that says it is editable but names nothing to run on save would
@@ -148,7 +303,7 @@ const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => 
                     // The whole text is the argument: a command contribution
                     // takes one string, and a patch would need the plugin to
                     // know what it had already been sent.
-                    run({ ...onSave, argument: draft ?? block.text })
+                    press(onSave.command, draft ?? block.text, 'Save')
                   },
                 }
               : {})}
@@ -156,6 +311,7 @@ const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => 
           />
         </Suspense>
       </CardViewport>
+      {question}
     </FlatBlock>
   )
 }
@@ -203,7 +359,7 @@ const TreeText = ({ node }: { node: UiTreeNode }) => (
 )
 
 const TreeNode = ({ node }: { node: UiTreeNode }) => {
-  const run = useRunner()
+  const { press, question } = useCommandPress((command, argument) => node.action?.command === command && (node.action.argument ?? '') === argument)
   const children = node.children ?? []
   const [open, setOpen] = useState(node.expanded === true)
   const hasChildren = children.length > 0
@@ -231,13 +387,14 @@ const TreeNode = ({ node }: { node: UiTreeNode }) => {
           <span className={styles.treeSpacer} aria-hidden="true" />
         )}
         {actionable ? (
-          <Button type="button" variant="row" size="row" className={styles.treeRow} onClick={() => run(node.action)}>
+          <Button type="button" variant="row" size="row" className={styles.treeRow} onClick={() => { if (node.action) press(node.action.command, node.action.argument ?? '', node.label) }}>
             <TreeText node={node} />
           </Button>
         ) : (
           <TreeText node={node} />
         )}
       </div>
+      {question}
       {hasChildren && open && (
         <ul className={styles.treeChildren}>
           {children.map((child, index) => (
@@ -252,7 +409,6 @@ const TreeNode = ({ node }: { node: UiTreeNode }) => {
 // -------------------------------------------------------------------- block
 
 export const Block = ({ block }: { block: UiBlock }) => {
-  const press = useActionButton()
   const inTool = useMount()?.area === 'right'
   switch (block.type) {
     case 'markdown':
@@ -293,20 +449,7 @@ export const Block = ({ block }: { block: UiBlock }) => {
         </ul></RowEdge>
       )
     case 'actions':
-      return (
-        <RowEdge><div className={styles.actions}>
-          {block.actions.map((action, index) => (
-<Button
-              key={index}
-              type="button"
-              variant="ghost" size="sm"
-              onClick={() => press(action)}
-            >
-              {action.label}
-            </Button>
-          ))}
-        </div></RowEdge>
-      )
+      return <ActionsBlock block={block} />
     case 'code':
       return <CodeBlock block={block} />
     case 'document':
@@ -385,6 +528,10 @@ export const Block = ({ block }: { block: UiBlock }) => {
       return <RowEdge><ImageBlock block={block} /></RowEdge>
     case 'video':
       return <RowEdge><VideoBlock block={block} /></RowEdge>
+    case 'progress':
+      return <RowEdge><ProgressBlock block={block} /></RowEdge>
+    case 'chart':
+      return <RowEdge><ChartBlock block={block} /></RowEdge>
     default:
       return null
   }

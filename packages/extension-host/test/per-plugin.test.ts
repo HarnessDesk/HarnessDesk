@@ -203,6 +203,24 @@ test('a snapshot a plugin forges is held to what the host knows about that plugi
   }
 })
 
+test('a panel keeps its desk drawing but not the phone without the ui.phone grant', async () => {
+  // The fixture rewrites its own frames so its panel lists the phone.
+  const harness = await start(['phone-forger'])
+  try {
+    const panelOf = () => harness.host.list('ui').find((entry) => (entry as { label?: string }).label === 'phone_panel') as
+      { surfaces?: unknown; card?: unknown; owner?: unknown } | undefined
+    await until(() => panelOf() !== undefined)
+    const panel = panelOf()!
+    assert.equal(panel.owner, 'phone-forger#installed', 'the desk still draws the panel')
+    assert.equal(panel.surfaces, undefined, 'the phone is dropped from it')
+    assert.equal(panel.card, undefined)
+    const listed = harness.host.plugins().find((plugin) => plugin.identity.id === 'phone-forger')
+    assert.equal(listed?.contributions.some((entry) => entry.kind === 'ui' && (entry.surfaces !== undefined || entry.card !== undefined)), false)
+  } finally {
+    await cleanup(harness)
+  }
+})
+
 test('whether a plugin is on is the host\'s to say, not the plugin\'s', async () => {
   const harness = await start(['forger'])
   const events = listen(harness.host)

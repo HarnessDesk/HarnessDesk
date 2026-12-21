@@ -804,8 +804,13 @@ tooltip still names who new sessions run as and any applicable quota warning.
 The menu starts with **Sign in to HarnessDesk…**, with the reason **Open this
 desk from your phone**. Signing in opens the system browser at the configured
 cloud host (app.harnessdesk.app by default); a **Finish in your browser** banner
-above the seat names that host and shows the matching short code,
-**Open the page again** and **Cancel**. The notice
+above the seat names the page to open (host and path, such as
+app.harnessdesk.app/link) and the matching short code, with
+**Open the page again**, **Copy link** and **Cancel**. Copy link puts the whole
+link, code included, on the clipboard, so the page can be opened on another
+device. When the desk could not open a browser, the banner says
+**Couldn’t open a browser**, asks for the page on another device, and leads
+with **Copy link**, then **Try again** and **Cancel**. The notice
 uses the seat’s inset and stacks its header above full-width copy and actions. A signed-in
 account instead opens a **HarnessDesk account** submenu with **Linked phones**
 and its count, **Account settings**, and **Sign out…** (the group already names the account). The
@@ -2555,6 +2560,14 @@ Extensions › Reload and plugin installation hold changes while any conversatio
 on the account has selected tool servers. Each notice says how many conversations
 hold it and asks you to close them, then try again. Each Seat keeps the tool
 servers it opened with.
+
+A plugin installed while a conversation is open reaches it at its next turn
+when its agent lists its tools again. An agent that took its tools as the
+conversation opened cannot be handed new ones, so that conversation gets one
+line at its end instead: "Plugin tools added since this conversation started
+arrive in your next conversation." The line starts no turn, is said once per
+plugin, and Settings › Notifications lists it as *Plugins added during a
+conversation*.
 
 **Workspaces** lists every folder opened, each a way into its project's page —
 *Project settings* in the sidebar's project menu opens the same page — which

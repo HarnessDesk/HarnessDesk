@@ -17,7 +17,8 @@ import { type Tint, TINTS } from './tone'
  *   Sparkline   a quantity over time. The area under it is optional and reads
  *               as volume; leave it off when two lines share the frame.
  *   Bars        a quantity per bucket, where the buckets are countable and the
- *               reader might care about one of them.
+ *               reader might care about one of them. A series with a value
+ *               below zero stands on a zero line, its losses drawn below it.
  *   Donut       parts of a whole, and only when there are few enough parts to
  *               tell apart — past five wedges this is a stacked bar wearing a
  *               costume.
@@ -121,27 +122,47 @@ const Bars = ({
   ...props
 }: BarsProps) => {
   const high = Math.max(...values, 1)
+  const colour = (index: number) =>
+    highlight == null || highlight === index ? `var(--hd-tint-${tint}-ink)` : `var(--hd-tint-${tint}-fill)`
+  // A loss is not a short gain: with any value below zero the bars stand on a
+  // zero line, a gain above it and a loss below, each to the same scale.
+  const above = Math.max(0, ...values)
+  const below = Math.max(0, ...values.map((value) => -value))
+  const span = above + below || 1
   return (
     /* Flex boxes rather than SVG rects: the bars then keep their radius and
        their gaps at any width, and a label can sit under one without a second
        coordinate system to reason about. */
     <div data-slot="bars" className={cn('flex flex-col gap-1', className)} {...props}>
-      <div className="flex items-end gap-1" style={{ height }}>
-        {values.map((value, index) => (
-          <span
-            key={index}
-            title={labels?.[index]}
-            className="min-w-0 flex-1 rounded-t-(--hd-radius-2xs)"
-            style={{
-              height: `${Math.max(2, (value / high) * 100)}%`,
-              background:
-                highlight == null || highlight === index
-                  ? `var(--hd-tint-${tint}-ink)`
-                  : `var(--hd-tint-${tint}-fill)`,
-            }}
-          />
-        ))}
-      </div>
+      {below === 0 ? (
+        <div className="flex items-end gap-1" style={{ height }}>
+          {values.map((value, index) => (
+            <span
+              key={index}
+              title={labels?.[index]}
+              className="min-w-0 flex-1 rounded-t-(--hd-radius-2xs)"
+              style={{ height: `${Math.max(2, (value / high) * 100)}%`, background: colour(index) }}
+            />
+          ))}
+        </div>
+      ) : (
+        <div data-signed="" className="relative flex gap-1" style={{ height }}>
+          <span aria-hidden className="absolute inset-x-0 border-t border-(--hd-border)" style={{ top: `${(above / span) * 100}%` }} />
+          {values.map((value, index) => (
+            <span key={index} title={labels?.[index]} className="relative min-w-0 flex-1">
+              <span
+                data-bar=""
+                className={cn('absolute inset-x-0', value < 0 ? 'rounded-b-(--hd-radius-2xs)' : 'rounded-t-(--hd-radius-2xs)')}
+                style={{
+                  ...(value < 0 ? { top: `${(above / span) * 100}%` } : { bottom: `${(below / span) * 100}%` }),
+                  height: `${(Math.abs(value) / span) * 100}%`,
+                  background: colour(index),
+                }}
+              />
+            </span>
+          ))}
+        </div>
+      )}
       {labels && (
         <div className="flex gap-1 text-xs text-(--hd-muted-foreground)">
           {labels.map((label, index) => (

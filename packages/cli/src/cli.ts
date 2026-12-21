@@ -3,7 +3,7 @@ import { connect, WireCallError, type Client, type ClientEvent, type ClientTrans
 import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
 import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
 import { checkoutWait, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
-import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin } from './plugin-author.js'
+import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
 import { CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
 
 interface Arguments {
@@ -340,6 +340,15 @@ export const COMMANDS = [
     },
   },
   {
+    name: 'plugin inspect', tier: 'read', methods: ['plugin/api', 'plugin/describe'], flags: ['target'], execute: pluginInspect,
+    usage: 'plugin inspect [<id>]',
+    description: 'Shows what the desk offers plugins, or one plugin. Without an id: the plugin API version a manifest is held to, the services every plugin\'s `ctx` has, and each proposed API with whether a plugin that names it runs here. With an id: that plugin\'s state and the reason for it, what it may do, its tools, job kinds, the steps it asks the person about, and the shape of its settings. Names and schemas only: never what is stored in a plugin\'s settings, and secrets by name, never by value.',
+    arguments: [{ name: 'id', description: 'A plugin id, as its manifest names it. Left out, the desk itself is shown.' }],
+    options: [],
+    json: 'Without an id, a single object: `apiVersion`, `services` and `proposals` (`name`, `description`, `allowed`). With one, a single object: `id`, `name`, `version`, `description`, `source`, `enabled`, `state`, `permissions`, `grants` (the permissions as the install dialog words them), `tools`, `jobs`, `actions` and `settingsSchema`, each schema whole.',
+    exits: { 0: 'Shown.', 1: 'The desk has no plugin with that id.' },
+  },
+  {
     name: 'plugin new', tier: 'read', methods: [], flags: ['target'], execute: pluginNew,
     usage: 'plugin new <id>',
     description: 'Starts a plugin in a new folder named for its id. The folder holds a manifest, an `index.js` with one example tool, a `package.json`, a README and a test that loads the plugin the way the host does. What it writes passes `plugin check`. It never reaches a desk, and it refuses an id a plugin cannot have and a folder that already exists.',
@@ -367,12 +376,12 @@ export const COMMANDS = [
     exits: { 0: 'Packed and proved.', 1: 'The folder has problems (they are listed), or the tarball did not pass.' },
   },
   {
-    name: 'plugin dev', tier: 'read', methods: [], flags: ['target'], execute: pluginDev,
+    name: 'plugin dev', tier: 'run', methods: ['plugin/reload'], flags: ['target'], execute: pluginDev,
     usage: 'plugin dev [<dir>]',
-    description: 'Checks a plugin folder on every save, until you interrupt it. A mistake shows when you make it, not when you install. It does not install into or reload a desk: the command line has no door to a desk\'s plugins, because installing is a consent the person gives in the app. After a clean check, press **Update from source** on the plugin\'s page in Customize › Plugins.',
+    description: 'Checks a plugin folder on every save and has the desk reload it. It runs until you interrupt it: the folder is checked at the start and after each save, and a save that checks clean is loaded into the running desk. A mistake shows when you make it, not when you install. The desk reloads only a plugin you installed by path from this same folder, and only while its manifest is the one you agreed to: when the manifest changes, nothing is loaded and the desk shows you what it now asks for, as for any update. It never installs a plugin and never turns one on. A released build reloads only while **Reload from the command line** is on in Customize › Plugins; a build run from source always does. With no desk running it only checks.',
     arguments: [{ name: 'dir', description: 'The plugin folder. The current folder when left out.' }],
     options: [],
-    json: 'One object per line, each with `type` (`clean`, `problems`, `failed` or `note`), `at` and `line`. It never ends by itself.',
+    json: 'One object per line, each with `type`, `at` and `line`. `type` is `clean` or `problems` for a check; `reloaded`, `waiting` (the desk is asking you about a changed manifest), `refused` or `not-installed` for what the desk did with a clean save; `failed` when a check could not run, the desk could not be asked or the new code did not start; `note` otherwise. It never ends by itself.',
     exits: { 0: 'Never, until interrupted: then 130 or 143.', 130: 'Interrupted with Ctrl-C.', 143: 'Terminated.' },
   },
 ] as const satisfies readonly Command[]
@@ -432,7 +441,7 @@ function suggestion(value: string, choices: readonly string[]): string {
 function usage(reason: string): never { throw new UsageError(`Usage: ${sanitizeHuman(reason)}`) }
 /** The flags every command takes, as the keys the parser stores them under. */
 /** Commands whose one positional value is optional: the folder, which is the current one when left out. */
-const OPTIONAL_TARGET = new Set(['plugin check', 'plugin pack', 'plugin dev'])
+const OPTIONAL_TARGET = new Set(['plugin check', 'plugin pack', 'plugin dev', 'plugin inspect'])
 export const GLOBAL_FLAG_KEYS: readonly string[] = ['home', 'json', 'traceWire']
 const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats'])
 /** Every flag's spelling, and the key the parser stores it under. */
@@ -453,7 +462,7 @@ export function parseArgs(argv: readonly string[]): Arguments {
         const name = `${result['command']} ${arg}`
         if (!names.includes(name)) unknown(name)
         result['command'] = name
-      } else if (['open', 'flow preview', 'flow start', 'session show', 'run show', 'run wait', 'run stop', 'library show', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'].includes(String(result['command'])) && !result['target']) result['target'] = arg
+      } else if (['open', 'flow preview', 'flow start', 'session show', 'run show', 'run wait', 'run stop', 'library show', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev', 'plugin inspect'].includes(String(result['command'])) && !result['target']) result['target'] = arg
       else if (String(result['command']).startsWith('card ') && !result['team']) result['team'] = arg
       else if (String(result['command']).startsWith('card ') && !result['card']) result['card'] = arg
       else if (result['command'] === 'card answer' && !result['outcome']) result['outcome'] = arg
@@ -887,6 +896,90 @@ async function pluginPack(args: Arguments, io: CommandIo): Promise<number> {
   return 0
 }
 
+async function pluginInspect(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try {
+    if (args.target === undefined) {
+      const offer = await client.call('plugin/api', {})
+      output(io, args, offer, () => {
+        line(io, ['Plugin API', offer.apiVersion])
+        line(io, ['Services', offer.services.join(', ')])
+        if (offer.proposals.length === 0) line(io, ['Proposals', 'none'])
+        else {
+          line(io, ['Proposals'])
+          for (const proposal of offer.proposals) line(io, [`  ${proposal.name}`, proposal.allowed ? 'runs here' : 'off here', proposal.description])
+          if (offer.proposals.some(proposal => !proposal.allowed)) line(io, ['A plugin that names one runs once Allow proposed APIs is on in Customize › Plugins, under Developer.'])
+        }
+      })
+      return 0
+    }
+    const plugin = await client.call('plugin/describe', { pluginId: args.target })
+    if (!plugin) {
+      io.err(sanitizeHuman(`No plugin called ${args.target} on this desk.`) + '\n')
+      return 1
+    }
+    output(io, args, plugin, () => {
+      line(io, [plugin.name, plugin.id, plugin.version ?? undefined])
+      if (plugin.description) line(io, ['Description', plugin.description])
+      line(io, ['Source', pluginSourceText(plugin.source)])
+      line(io, ['State', pluginStateText(plugin.enabled, plugin.state)])
+      line(io, ['May'])
+      for (const grant of plugin.grants) line(io, [`  ${grant}`])
+      sectionLines(io, 'Tools', plugin.tools, tool => [
+        [`  ${tool.namespace}.${tool.name}`, tool.requiresApproval ? 'asks first' : undefined, tool.description],
+        ['    input', schemaFields(tool.inputSchema)],
+      ])
+      sectionLines(io, 'Job kinds', plugin.jobs, job => [
+        [`  ${job.name}`, job.title, job.description ?? undefined],
+        ['    input', schemaFields(job.inputSchema)],
+      ])
+      sectionLines(io, 'Steps it asks about', plugin.actions, action => [
+        [`  ${action.id}`, action.sentence, action.undoable ? 'can be undone' : 'final', action.audience],
+      ])
+      line(io, ['Settings', plugin.settingsSchema ? schemaFields(plugin.settingsSchema) : 'none'])
+      line(io, ['Whole schemas: --json'])
+    })
+    return 0
+  } finally { client.close() }
+}
+
+/** A titled list, or the title and "none". */
+function sectionLines<T>(io: CommandIo, title: string, items: readonly T[], lines: (item: T) => readonly (readonly unknown[])[]) {
+  line(io, [title, items.length ? undefined : 'none'])
+  for (const item of items) for (const parts of lines(item)) line(io, parts)
+}
+
+function pluginSourceText(source: NonNullable<HostResult<'plugin/describe'>>['source']): string {
+  if (source.kind === 'builtin') return 'built in'
+  if (source.kind === 'local') return source.path
+  return source.version ? `${source.specifier} ${source.version}` : source.specifier
+}
+
+function pluginStateText(enabled: boolean, state: NonNullable<HostResult<'plugin/describe'>>['state']): string {
+  if (!enabled) return 'off'
+  switch (state.type) {
+    case 'active': return 'running'
+    case 'loading': return 'starting'
+    case 'pending': return `waiting for ${state.waitingFor.join(', ')}`
+    case 'failed': return `failed: ${state.message}`
+    case 'unloading': return 'stopping'
+    case 'disposed': return 'stopped'
+  }
+}
+
+/** A schema's top-level fields as `name: type`, with `?` on one that may be left out. */
+function schemaFields(schema: Readonly<Record<string, unknown>>): string {
+  const properties = schema['properties']
+  if (!properties || typeof properties !== 'object') return typeof schema['type'] === 'string' ? schema['type'] : 'any'
+  const required = new Set(Array.isArray(schema['required']) ? schema['required'].filter((name): name is string => typeof name === 'string') : [])
+  const fields = Object.entries(properties as Record<string, unknown>).map(([name, field]) => {
+    const type = field && typeof field === 'object' && 'type' in field ? (field as { type: unknown }).type : undefined
+    const kind = typeof type === 'string' ? type : Array.isArray(type) ? type.join('|') : 'any'
+    return `${name}${required.has(name) ? '' : '?'}: ${kind}`
+  })
+  return fields.length ? fields.join(', ') : 'nothing'
+}
+
 async function pluginDev(args: Arguments, io: CommandIo): Promise<number> {
   const controller = new AbortController()
   let code = 0
@@ -896,11 +989,39 @@ async function pluginDev(args: Arguments, io: CommandIo): Promise<number> {
       signal: controller.signal,
       report: (text, type) => {
         if (args.json) jsonLine(io, { v: 1, type, at: new Date().toISOString(), line: text })
-        else line(io, [type === 'clean' ? `✓ ${text}` : text])
+        else line(io, [type === 'clean' || type === 'reloaded' ? `✓ ${text}` : text])
       },
+      link: { reload: (folder, fingerprint) => reloadOnDesk(args, io, folder, fingerprint) },
     }).catch(pluginFailure)
     return code
   } finally { release() }
+}
+
+const RELOAD_STATES = {
+  reloaded: 'reloaded', review: 'waiting', refused: 'refused', notInstalled: 'not-installed', failed: 'failed', moved: 'moved',
+} as const satisfies Record<HostResult<'plugin/reload'>['outcome'], DevReload['state']>
+
+/**
+ * One save, handed to the desk. A desk is found again for each, so one
+ * started or restarted while `plugin dev` runs is reached on the next save.
+ */
+async function reloadOnDesk(args: Arguments, io: CommandIo, folder: string, fingerprint: string): Promise<DevReload> {
+  let client: Client
+  try {
+    client = await open(args, io)
+  } catch (error) {
+    if (error instanceof WireCallError && error.code === 'noDesk') return { state: 'no-desk', line: 'No desk is running, so it is only checked.' }
+    throw error
+  }
+  try {
+    const result = await client.call('plugin/reload', { folder, fingerprint })
+    return { state: RELOAD_STATES[result.outcome], line: result.message }
+  } catch (error) {
+    if (error instanceof WireCallError && ['tierNotGranted', 'notOnClientSurface', 'refused'].includes(error.code)) {
+      return { state: 'refused', line: `The desk refused: ${error.message}` }
+    }
+    throw error
+  } finally { client.close() }
 }
 
 async function openProject(args: Arguments, io: CommandIo): Promise<number> {
