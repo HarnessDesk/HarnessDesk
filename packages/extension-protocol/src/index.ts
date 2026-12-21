@@ -141,6 +141,12 @@ import type {
 //    does not name the `notify` proposal or that was not granted `ui.phone`.
 export const EXTENSION_PROTOCOL_VERSION = 27
 
+const MAX_HOOK_FAILURE_LENGTH = 2_000
+
+/** Hook exception details are diagnostics carried on a hook reply. */
+export const boundHookFailure = (detail: string): string =>
+  detail.length > MAX_HOOK_FAILURE_LENGTH ? `${detail.slice(0, MAX_HOOK_FAILURE_LENGTH - 1)}…` : detail
+
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
   readonly id: string
@@ -302,7 +308,7 @@ export interface PluginHostMethods {
    * time, so the first `deny` or `ask` decides across plugins as it does
    * within one.
    */
-  'hooks/runOne': { params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly id: string; readonly invocation: HookInvocation }; result: HookVerdict }
+  'hooks/runOne': { params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly id: string; readonly invocation: HookInvocation }; result: HookVerdict & { readonly failure?: string } }
   'context/resolve': {
     params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly query: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: readonly { readonly label: string; readonly text: string }[]

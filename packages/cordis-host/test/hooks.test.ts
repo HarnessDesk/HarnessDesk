@@ -170,6 +170,42 @@ test('a throwing preToolUse hook denies without exposing its error, even if it s
   assert.match(JSON.stringify(warnings[0]), /timed out after 40ms/)
 })
 
+test('a preToolUse hook that rethrows a context provider timeout denies the tool call', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  let start = (): void => {}
+  const started = new Promise<void>((resolve) => { start = resolve })
+  await kernel.load({
+    manifest: { id: 'provider', name: 'Provider' },
+    plugin: { name: 'provider', inject: ['context'], apply(ctx: any) {
+      ctx.context.register({ label: 'Slow context', resolve: () => {
+        start()
+        return new Promise(() => {})
+      } })
+    } },
+  })
+  let providerTimeout: unknown
+  await kernel.load(hookPlugin('guard', (ctx) => ctx.hooks.register({
+    event: 'preToolUse',
+    handle: async () => { throw providerTimeout },
+  })))
+  await settle()
+
+  const provider = kernel.list('context')[0]!
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const resolution = kernel.resolveOne(provider.id, undefined, {})
+  await started
+  t.mock.timers.tick(30_000)
+  await assert.rejects(resolution, (error: unknown) => {
+    assert.ok(error instanceof Error)
+    providerTimeout = error
+    return true
+  })
+  t.mock.timers.reset()
+
+  assert.equal((await kernel.runHooks({ event: 'preToolUse', scope: {} })).decision, 'deny')
+})
+
 for (const event of ['postToolUse', 'preTurn', 'postTurn'] as const) {
   test(`a throwing ${event} observer is logged and later observers run`, async (t) => {
     const warnings: unknown[] = []

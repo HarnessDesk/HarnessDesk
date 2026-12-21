@@ -39,6 +39,7 @@ import {
   type ForgeScope,
 } from '@harnessdesk/cordis-host'
 import {
+  boundHookFailure,
   EXTENSION_PROTOCOL_VERSION,
   isHostRequest,
   isHostResponse,
@@ -643,15 +644,19 @@ const handlers: Handlers = {
       withUpstreamConsent(params.consent, () => kernel.invokeTool(params.id as never, params.args, params.scope, params.browser ?? null))))),
   'hooks/run': (params) => withCapabilityLease(params.capabilityLease, () =>
     withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHooks(params.invocation)))),
-  'hooks/runOne': (params) => {
+  'hooks/runOne': async (params) => {
     // The host routes only hooks this process announced. One it no longer
     // has was lost with a reload, and the kernel would read it as `allow`:
     // refused here, the host fails the check closed instead.
     const known = kernel.plugins().some((plugin) =>
       plugin.contributions.some((entry) => entry.kind === 'hook' && entry.id === params.id))
     if (!known) throw new Error('This plugin no longer has that hook.')
-    return withCapabilityLease(params.capabilityLease, () =>
-      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHook(params.id as never, params.invocation))))
+    let failure: string | undefined
+    const verdict = await withCapabilityLease(params.capabilityLease, () =>
+      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHook(params.id as never, params.invocation, (detail) => {
+        failure = boundHookFailure(detail)
+      }))))
+    return { ...verdict, ...(failure === undefined ? {} : { failure }) }
   },
   'context/resolve': (params) => withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
     withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.resolveContext(params.query))))),
