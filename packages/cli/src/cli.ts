@@ -44,6 +44,7 @@ interface Arguments {
   runtime?: string
   epochs?: boolean
   seats?: boolean
+  turn?: string
 }
 interface Command {
   readonly name: string
@@ -340,6 +341,19 @@ export const COMMANDS = [
     },
   },
   {
+    name: 'record', tier: 'read', methods: ['runRecord/read'], flags: ['project', 'turn', 'all'], execute: runRecord,
+    usage: 'record [--project PATH] [--turn TURN] [--all]',
+    description: "Reads a project's run record, newest first. It holds the plugin jobs that ended there, with the commit each ran at and what it made; every answer to a step a plugin waited on, and who gave it; what the desk published from the project, and where; and for each turn, the files its agent delivered and the files it changed. Every checkout of one repository shares one record. Without `--all`, the newest 50 entries.",
+    arguments: [],
+    options: [
+      { flag: '--project', value: 'PATH', description: 'The project, or any checkout of it, that is open on the desk. Symbolic links are followed. The repository of the current folder when left out.' },
+      { flag: '--turn', value: 'TURN', description: 'Only what one turn delivered and changed: its turn id.' },
+      { flag: '--all', description: 'Every entry the record holds, not only the newest 50.' },
+    ],
+    json: 'A single object, `{ "project": "…", "entries": [...], "more": false }`, from `runRecord/read`. Each entry has `kind` (`job`, `consent`, `publication`, `delivered` or `turn`) and `at` (epoch milliseconds); `more` is true when older entries were left out.',
+    exits: { 0: 'Done.', 2: 'Not inside a Git repository, and no `--project`.', 4: 'The project is not open. Use `harnessdesk open PATH`.' },
+  },
+  {
     name: 'plugin inspect', tier: 'read', methods: ['plugin/api', 'plugin/describe'], flags: ['target'], execute: pluginInspect,
     usage: 'plugin inspect [<id>]',
     description: 'Shows what the desk offers plugins, or one plugin. Without an id: the plugin API version a manifest is held to, the services every plugin\'s `ctx` has, and each proposed API with whether a plugin that names it runs here. With an id: that plugin\'s state and the reason for it, what it may do, its tools, job kinds, the steps it asks the person about, and the shape of its settings. Names and schemas only: never what is stored in a plugin\'s settings, and secrets by name, never by value.',
@@ -445,7 +459,7 @@ const OPTIONAL_TARGET = new Set(['plugin check', 'plugin pack', 'plugin dev', 'p
 export const GLOBAL_FLAG_KEYS: readonly string[] = ['home', 'json', 'traceWire']
 const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats'])
 /** Every flag's spelling, and the key the parser stores it under. */
-export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch' }
+export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn' }
 
 export function parseArgs(argv: readonly string[]): Arguments {
   const result: Record<string, string | boolean | string[]> = {}
@@ -1738,6 +1752,53 @@ async function abandonCard(args: Arguments, io: CommandIo): Promise<number> {
     if (!await confirmAction(args, io, 'Abandon this card? [y/N] ')) return 4
     const result = await client.call('team/intent', { room: team, id: Number(args.card), action: 'abandon', reason: args.reason! })
     output(io, args, result ?? { role: card.role ?? null, nextRole: null }, () => line(io, [args.card, 'abandoned', 'role', result?.role ?? card.role, 'next role', result?.nextRole ?? '(none)']))
+    return 0
+  } finally { client.close() }
+}
+
+/** The newest entries `record` prints without `--all`. */
+const RECORD_PAGE = 50
+
+const recordTime = (at: number): string => new Date(at).toISOString().replace('T', ' ').replace(/\.\d+Z$/, 'Z')
+const shortSha = (sha: string | null | undefined): string => sha ? sha.slice(0, 9) : 'no commit'
+const recordFiles = (files: readonly string[]): string => files.length > 3 ? `${files.slice(0, 3).join(', ')} and ${files.length - 3} more` : files.join(', ')
+
+/** One run record entry as a line. */
+function recordLine(io: CommandIo, entry: HostResult<'runRecord/read'>['entries'][number]): void {
+  const at = recordTime(entry.at)
+  switch (entry.kind) {
+    case 'job':
+      line(io, [at, 'job', `${entry.plugin}/${entry.jobKind}`, entry.state, shortSha(entry.commit), `${entry.artifacts.length} made`, entry.title]); break
+    case 'consent':
+      line(io, [at, 'answer', entry.plugin, entry.action ?? 'any call', `${entry.answer} (${entry.by})`, entry.sentence]); break
+    case 'publication':
+      line(io, [at, 'published', entry.op, entry.number !== undefined ? `${entry.repository}#${entry.number}` : entry.branch ? `${entry.repository}:${entry.branch}` : entry.repository, entry.outcome, `by ${entry.by}`]); break
+    case 'delivered':
+      line(io, [at, 'delivered', `turn ${entry.turn.turnId}`, recordFiles(entry.files.map(file => file.path))]); break
+    case 'turn':
+      line(io, [at, 'changed', `turn ${entry.turn.turnId}`, `${entry.changed.length + (entry.more ?? 0)} files`,
+        recordFiles(entry.changed.map(file => file.from ? `${file.from} → ${file.path}` : `${file.path} (${file.change})`)),
+        entry.outside ? `${entry.outside} outside the project` : undefined]); break
+  }
+}
+
+async function runRecord(args: Arguments, io: CommandIo): Promise<number> {
+  const root = await projectOf(args)
+  const client = await open(args, io)
+  try {
+    const turn = args.turn ? { turnId: args.turn } : {}
+    let view = await client.call('runRecord/read', { root, limit: args.all ? 500 : RECORD_PAGE, ...turn })
+    const entries = [...view.entries]
+    while (args.all && view.more && entries.length) {
+      view = await client.call('runRecord/read', { root, limit: 500, before: entries[entries.length - 1]!.at, ...turn })
+      entries.push(...view.entries)
+    }
+    const all = { project: view.project, entries, more: view.more }
+    output(io, args, all, () => {
+      if (!entries.length) line(io, [args.turn ? `Nothing recorded for turn ${args.turn}.` : 'Nothing recorded yet.'])
+      for (const entry of entries) recordLine(io, entry)
+      if (all.more) line(io, ['Older entries left out; add --all to read them.'])
+    })
     return 0
   } finally { client.close() }
 }

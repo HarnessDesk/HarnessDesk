@@ -934,6 +934,7 @@ ArtifactsApi.open: (reference: string, range?: ArtifactRange) => Promise<Uint8Ar
 ArtifactsApi.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
 ConfigApi: interface
 ConfigApi.get: () => Promise<Readonly<Record<string, unknown>>>
+ConsentAnsweredBy: type = "deadline" | "host" | "person" | "policy"
 ConsentApi: interface
 ConsentApi.request: (input: ConsentRequest) => Promise<ConsentResponse>
 ConsentApi.use: (token: string, spend: ConsentSpendRequest) => Promise<boolean>
@@ -956,6 +957,7 @@ readonly HarnessContext.config: ConfigApi
 readonly HarnessContext.consent: ConsentApi
 readonly HarnessContext.jobs: JobsApi
 readonly HarnessContext.notify: NotifyApi
+readonly HarnessContext.runRecord: RunRecordApi
 readonly HarnessContext.secrets: SecretsApi
 JobHandle: interface
 readonly JobHandle.artifacts: {…}
@@ -1019,6 +1021,85 @@ readonly PluginSecretDescription.role?: string
 readonly PluginSecretDescription.set: boolean
 PluginSecretOwner: type = "lead" | "person"
 PluginSecretValue: type = { readonly issuerId: string; readonly keyId: string; readonly kind: "asc-jwt"; readonly privateKey: string } | { readonly kind: "basic"; readonly password: string; readonly username: string } | { readonly kind: "bearer"; readonly token: string } | { readonly kind: "google-service-account"; readonly serviceAccount: string }
+RunRecordApi: interface
+RunRecordApi.read: (query?: RunRecordQuery) => Promise<RunRecordView>
+RunRecordChange: type = "add" | "delete" | "move" | "update"
+RunRecordConsent: interface
+readonly RunRecordConsent.action: null | string
+readonly RunRecordConsent.answer: "no" | "observe" | "spent" | "withdrawn" | "yes"
+readonly RunRecordConsent.at: number
+readonly RunRecordConsent.by: ConsentAnsweredBy
+readonly RunRecordConsent.conversation?: {…}
+readonly RunRecordConsent.conversation.runtime: string
+readonly RunRecordConsent.conversation.sessionId: string
+readonly RunRecordConsent.kind: "consent"
+readonly RunRecordConsent.mode: "act" | "ask" | "observe" | "off"
+readonly RunRecordConsent.plugin: string
+readonly RunRecordConsent.reason?: string
+readonly RunRecordConsent.sentence: string
+RunRecordDelivered: interface
+readonly RunRecordDelivered.at: number
+readonly RunRecordDelivered.commit: null | string
+readonly RunRecordDelivered.files: readonly RunRecordFile[]
+readonly RunRecordDelivered.kind: "delivered"
+readonly RunRecordDelivered.turn: RunRecordTurnRef
+RunRecordEntry: type = RunRecordConsent | RunRecordDelivered | RunRecordJob | RunRecordPublication | RunRecordTurn
+RunRecordFile: interface
+readonly RunRecordFile.artifact: string
+readonly RunRecordFile.path: string
+readonly RunRecordFile.sha256: string
+readonly RunRecordFile.size: number
+RunRecordJob: interface
+readonly RunRecordJob.artifacts: readonly string[]
+readonly RunRecordJob.at: number
+readonly RunRecordJob.commit: null | string
+readonly RunRecordJob.conversation?: {…}
+readonly RunRecordJob.conversation.runtime: string
+readonly RunRecordJob.conversation.sessionId: string
+readonly RunRecordJob.error?: string
+readonly RunRecordJob.job: string
+readonly RunRecordJob.jobKind: string
+readonly RunRecordJob.kind: "job"
+readonly RunRecordJob.plugin: string
+readonly RunRecordJob.startedAt?: number
+readonly RunRecordJob.startedBy: PluginJobStarter
+readonly RunRecordJob.state: PluginJobState
+readonly RunRecordJob.title: string
+RunRecordPublication: interface
+readonly RunRecordPublication.approval: null | { readonly at?: number; readonly by: "ceiling" | "person" | "standing" | "steered" }
+readonly RunRecordPublication.at: number
+readonly RunRecordPublication.branch?: string
+readonly RunRecordPublication.by: "lead-goal" | "person" | "session"
+readonly RunRecordPublication.conversation?: {…}
+readonly RunRecordPublication.conversation.runtime: string
+readonly RunRecordPublication.conversation.sessionId: string
+readonly RunRecordPublication.kind: "publication"
+readonly RunRecordPublication.number?: number
+readonly RunRecordPublication.op: string
+readonly RunRecordPublication.outcome: "observed-merged" | "ok" | "unknown"
+readonly RunRecordPublication.repository: string
+readonly RunRecordPublication.sha?: string
+RunRecordQuery: interface
+readonly RunRecordQuery.before?: number
+readonly RunRecordQuery.kinds?: readonly ("consent" | "delivered" | "job" | "publication" | "turn")[]
+readonly RunRecordQuery.limit?: number
+readonly RunRecordQuery.sessionId?: string
+readonly RunRecordQuery.turnId?: string
+RunRecordTurn: interface
+readonly RunRecordTurn.at: number
+readonly RunRecordTurn.changed: readonly { readonly change: RunRecordChange; readonly from?: string; readonly path: string }[]
+readonly RunRecordTurn.kind: "turn"
+readonly RunRecordTurn.more?: number
+readonly RunRecordTurn.outside?: number
+readonly RunRecordTurn.turn: RunRecordTurnRef
+RunRecordTurnRef: interface
+readonly RunRecordTurnRef.runtime: string
+readonly RunRecordTurnRef.sessionId: string
+readonly RunRecordTurnRef.turnId: string
+RunRecordView: interface
+readonly RunRecordView.entries: readonly RunRecordEntry[]
+readonly RunRecordView.more: boolean
+readonly RunRecordView.project: string
 SecretsApi: interface
 SecretsApi.describe: (name: string) => Promise<PluginSecretDescription>
 SecretsApi.read: (name: string) => Promise<PluginSecretValue>

@@ -83,6 +83,7 @@ never runs half-wired.
 | `ctx.android` | Android devices and emulators, via `adb` |
 | `ctx.jobs` | Long work in the background — a build, a render, an export — that outlives the turn which started it; see [jobs and artifacts](#jobs-and-artifacts). A [proposed API](#proposed-apis): name `jobs` in `proposedApi` |
 | `ctx.artifacts` | The files that work makes, kept by the desk outside the checkout and handed to agents as `artifact:<id>` references. A proposed API: name `artifacts` in `proposedApi` |
+| `ctx.runRecord` | The project's run record, read-only: jobs, answers to steps, what was published and each turn's files — see [the run record](#the-run-record). A proposed API: name `runRecord` in `proposedApi`; it also needs `workspace.read` |
 | `ctx.workspace` | The root the call runs in, and its git branch when that is the open project |
 | `ctx.harness` | This plugin's identity and logging |
 
@@ -1248,6 +1249,54 @@ address to load.
 Jobs and artifacts are new API, offered as the `jobs` and `artifacts`
 proposals; the two panel blocks belong to `artifacts`.
 
+#### The run record
+
+Each project has a **run record**: one list, newest first, of what was done
+there and what came of it. It holds five kinds of entry:
+
+- `job`: a plugin job that ended, with its kind, id, state, the commit it ran
+  at, and its artifacts by reference.
+- `consent`: every answer to a step that waited for a person, with the
+  action, the answer, who gave it and when.
+- `publication`: what the desk published from the project and where: a push,
+  a pull request, a merge, a comment or a review, as the project's Git record
+  says, for the repository the project is pinned to.
+- `delivered`: the files an agent handed over as a turn's result (below).
+- `turn`: the files a turn changed, from what the agent reported.
+
+The record is a view over the stores the desk already keeps (the consent
+record and the Git record), plus a small log of its own for jobs and turns.
+Nothing rewrites or removes an entry. Every checkout of one repository shares
+one record.
+
+A plugin reads it with the `runRecord` proposal and `workspace.read`:
+
+```json
+{ "id": "acme-ledger", "permissions": { "workspace": { "read": true } }, "proposedApi": ["runRecord"] }
+```
+
+```ts
+const page = await ctx.runRecord.read({ kinds: ['delivered', 'turn'], limit: 50 })
+const older = page.more ? await ctx.runRecord.read({ before: page.entries.at(-1)!.at }) : null
+```
+
+The project is the one the call runs in, never one the plugin names. A read
+takes `limit` (up to 500), `before`, `kinds`, `sessionId` and `turnId`, and
+any other field is refused. At the command line, `harnessdesk record` reads
+the same list.
+
+**Delivered files.** An agent whose runtime takes the desk's tools (the
+runtime's `pluginTools` capability) is offered `deliver_files`. It names up
+to 20 finished files in the project as the turn's result. The desk copies
+each one into its artifact store, by reference, with the commit checked out,
+and keeps it for 30 days. The run record then lists each file with its path,
+reference, size and SHA-256. A path outside the project, a link that leads
+out of it, a missing file, a folder and files that come to more than 2 GB
+together are all refused, and so is the whole call, so nothing is half
+delivered. It works only from a turn that is
+running. A delivered file belongs to the desk, not to any plugin, so no
+plugin's `ctx.artifacts` lists it.
+
 ### A screen of its own
 
 Panels are data because most of what a plugin shows fits in nine blocks. A
@@ -1793,11 +1842,12 @@ runtime and the plugin as registered there, which owns them.
 `harnessdesk plugin inspect` lists the proposals a desk offers, and whether
 each runs there.
 
-This version offers seven: `app`, the plugin's side of its own screen
+This version offers eight: `app`, the plugin's side of its own screen
 ([A screen of its own](#a-screen-of-its-own)); `jobs` and `artifacts`
 ([jobs and artifacts](#jobs-and-artifacts)); `consent`, its say before a step
 ([steps that wait for a person](#steps-that-wait-for-a-person)); `notify`, a
 note on the person's phone ([a note on the phone](#a-note-on-the-phone));
+`runRecord`, the project's [run record](#the-run-record);
 `secrets`, which adds `ctx.secrets` and `auth` on `ctx.http.fetch`: requests
 the host signs with the secrets the plugin declares ([Secrets](#secrets)); and
 `config`, its settings for the project a call runs in

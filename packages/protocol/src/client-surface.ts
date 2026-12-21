@@ -46,6 +46,8 @@ export const CLI_ONLY_METHODS = {
   // `harnessdesk plugin dev`'s reload of a plugin the person installed from a folder. A person's command, so no MCP
   // client or Lead reaches it, and the host answers it only while Reload from the command line is on.
   'plugin/reload': 'run',
+  // A project's run record, at the command line; plugins read it through the `runRecord` proposal.
+  'runRecord/read': 'read',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
 /** The methods the client door answers, each with the tier it needs. */

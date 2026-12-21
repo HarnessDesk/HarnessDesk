@@ -324,6 +324,9 @@ import { consultUsageOf, type SeatOpening } from './evidence/records.js'
 import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { DevelopmentServers } from './servers.js'
 import { PluginJobs } from './plugin-jobs.js'
+import { RunRecord } from './run-record.js'
+import { Deliveries } from './deliverables.js'
+import { readGit } from './git-read.js'
 import { JobNotices, JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, type NoticeStanding } from './job-notices.js'
 import { PluginToolsTold, PLUGIN_TOOLS_NOTICE, PLUGIN_TOOLS_NOTICE_KIND, PLUGIN_TOOLS_SETTLE_MS } from './plugin-tools-notice.js'
 import { Terminals } from './terminals.js'
@@ -1410,6 +1413,12 @@ export class Host {
   readonly #pluginToolsTold = new PluginToolsTold()
   /** The look at open conversations a burst of plugin changes is waiting on. */
   #pluginToolsLook: ReturnType<typeof setTimeout> | null = null
+  /** Each project's run record: jobs, answers, publications and each turn's files (`run-record.ts`). */
+  readonly #runRecord: RunRecord
+  /** The desk's `deliver_files` tool: a turn's finished files, kept as artifacts (`deliverables.ts`). */
+  readonly #deliveries: Deliveries
+  /** Run record lines still being written, which the quit waits for. */
+  readonly #runRecordWrites = new Set<Promise<void>>()
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -3037,6 +3046,16 @@ export class Host {
       artifacts: (job) => this.#jobs.artifactsOf(job),
       told: (ids) => this.#jobs.board.told(ids),
     })
+    this.#runRecord = new RunRecord({
+      directory: join(this.#state.directory, 'run-record'),
+      consent: () => this.#consentRecord.all(),
+      // What left the machine is the git record's, for the repository the project is pinned to publish to.
+      published: async (project, limit) => {
+        const repository = await this.#gitGateway.pins.pinned(project)
+        return repository ? this.#gitGateway.record({ repository, limit }) : []
+      },
+      onError: (message, error) => this.#logger.warn(message, { error: describeError(error) }),
+    })
     this.#jobs = new PluginJobs(() => this.#context, {
       directory: this.#state.directory,
       extensions: () => this.#extensions,
@@ -3045,6 +3064,17 @@ export class Host {
         return typeof admitted === 'string' ? admitted : admitted?.root
       },
       ends: this.#jobNotices,
+      record: (job, commit) => { this.#runRecordWrite(this.#runRecord.job(job, commit)) },
+    })
+    this.#deliveries = new Deliveries({
+      offered: (runtime) => this.runtimeInfo(runtime)?.capabilities.pluginTools === true,
+      place: (scope) => this.#deliveryPlace(scope),
+      store: () => this.#jobs.store,
+      record: this.#runRecord,
+      commitOf: async (root) => {
+        const { stdout } = await readGit(root, ['rev-parse', '--verify', 'HEAD'], { timeout: 5_000 })
+        return /^[0-9a-f]{7,64}$/.test(stdout.trim()) ? stdout.trim() : null
+      },
     })
     this.#extensions?.setPluginWork?.(this.#jobs.work)
     this.#phoneCards = new PhoneCards({
@@ -4771,6 +4801,8 @@ export class Host {
           const turn = record.session.turns.find((entry) => entry.id === id)
           if (turn) this.registry.apply(record.runtime, { type: 'turn/completed', sessionId: record.session.id, turn: cutTurn(turn, now) })
           record.running.delete(id)
+          // What it changed before the cut goes into the run record too; the quit waits for the line below.
+          if (turn) this.#recordTurnFiles(record, String(id))
         }
         if (!record.transcriptIncomplete && !this.#recoveredTranscriptBases.has(record.bodyGeneration)) {
           this.#transcripts.record(record.session, { now: true, insight: this.#turnInsight.forSession(record.runtime, record.session.id), generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch })
@@ -4901,6 +4933,9 @@ export class Host {
     this.#runtimeSubscriptions.clear()
     await serversGone
     await jobsGone.catch((error: unknown) => this.#logger.warn('the plugin jobs record was not closed', { error: String(error) }))
+    // The run record lines of the turns the quit cut and the jobs it stopped.
+    await Promise.all([...this.#runRecordWrites])
+    await this.#runRecord.settled()
     await this.#terminals.dispose()
     clearTimeout(this.#removalSweep)
     await this.#loadouts.close()
@@ -8351,6 +8386,7 @@ export class Host {
         publications: (input) => this.#findings.publications(input),
         publish: (input) => this.#findings.publish(input),
       },
+      runRecord: { read: (root, query) => this.#runRecord.read(root, query) },
       provenance: {
         read: (root, shas) => this.#provenance.read(root, shas),
         status: (root) => this.#provenance.status(root),
@@ -11025,6 +11061,66 @@ export class Host {
   /** What decides a plugin step that waits for a person, installed into the extension host at bootstrap. */
   get consentPort(): import('@harnessdesk/cordis-host').ConsentPort {
     return this.#consentGate
+  }
+
+  /** Each project's run record, for the `ctx.runRecord` engine bootstrap installs. */
+  get runRecord(): RunRecord {
+    return this.#runRecord
+  }
+
+  /** The desk's `deliver_files` tool, for the registry every runtime is handed. */
+  get deliveries(): Deliveries {
+    return this.#deliveries
+  }
+
+  /**
+   * Where a running turn's `deliver_files` may take files from: the checkout
+   * its tool calls are admitted to, and its working folder. Nothing for a
+   * conversation the host does not hold, or a turn that is not running.
+   */
+  async #deliveryPlace(scope: ScopeQuery): Promise<{ readonly root: string; readonly cwd: string } | undefined> {
+    if (!scope.runtime || !scope.sessionId || !scope.turnId) return undefined
+    const record = this.registry.get(scope.runtime, scope.sessionId)
+    if (!record?.running.has(scope.turnId)) return undefined
+    const admitted = await this.#shellWorkspace(scope)
+    const root = typeof admitted === 'string' ? admitted : admitted?.root
+    return root ? { root, cwd: this.#turnFolder(record) } : undefined
+  }
+
+  /**
+   * The folder a conversation's agent names its paths from: the
+   * conversation's own, which may be a subfolder of its checkout, unless its
+   * tool calls were moved to a checkout that does not hold it.
+   */
+  #turnFolder(record: SessionRecord): string {
+    const own = record.session.cwd
+    const checkout = record.shellCheckout?.cwd
+    if (!checkout) return own
+    return isAbsolute(own) && pathWithin(canonicalPath(checkout), canonicalPath(own)) ? own : checkout
+  }
+
+  /**
+   * A turn this host saw run has ended, or was cut by the quit: the files its
+   * agent reported changing go into the project's run record.
+   */
+  #recordTurnFiles(record: SessionRecord, turnId: string): void {
+    const turn = record.session.turns.find((one) => String(one.id) === turnId)
+    if (!turn) return
+    const cwd = this.#turnFolder(record)
+    const write = async (): Promise<void> => {
+      // The project the conversation is admitted to, which `deliver_files` keeps the same turn's deliveries under.
+      const admitted = await this.#shellWorkspace({ runtime: record.runtime, sessionId: record.session.id }).catch(() => undefined)
+      const root = typeof admitted === 'string' ? admitted : admitted?.root
+      await this.#runRecord.turn({ runtime: String(record.runtime), sessionId: String(record.session.id), turnId }, { cwd, ...(root ? { root } : {}) }, turn.items)
+    }
+    this.#runRecordWrite(write()
+      .catch((error: unknown) => this.#logger.warn('a turn\'s changed files could not be added to the run record', { error: describeError(error) })))
+  }
+
+  /** A run record line on its way, held until it is written so the quit can wait for it. */
+  #runRecordWrite(write: Promise<void>): void {
+    const held = write.catch(() => {}).finally(() => this.#runRecordWrites.delete(held))
+    this.#runRecordWrites.add(held)
   }
 
   /**
@@ -15858,6 +15954,8 @@ export class Host {
     const eventSession = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId :
       'sessionId' in event ? event.sessionId : undefined
     const priorRecord = eventSession ? this.registry.get(runtime, eventSession) : undefined
+    // Read before the fold clears it: only a turn this host saw running puts its changed files in the run record.
+    const ranHere = event.type === 'turn/completed' && priorRecord?.running.has(event.turn.id) === true
     // An idle status that differs from the idle before it only in
     // `subagentsRunning`, with no turn started since the last idle the host
     // handled as a turn ending, says a sub-agent started or stopped while the
@@ -16006,6 +16104,7 @@ export class Host {
       this.#recordSessionIndex(record.session, event.type === 'turn/completed' || event.type === 'session/started' || event.type === 'session/title')
       // last_completed_turn makes replayed completion observations inert.
       if (event.type === 'turn/completed') this.#sessionIndex.completed(runtime, record.session.id, Date.now(), String(event.turn.id))
+      if (ranHere && event.type === 'turn/completed') this.#recordTurnFiles(record, String(event.turn.id))
     }
     // The numbers moved because a turn just spent some: re-read that agent
     // only, and only when someone could be looking. Cheaper and fresher than

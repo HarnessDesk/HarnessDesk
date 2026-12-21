@@ -61,6 +61,7 @@ import { parseLeadBriefUpdate, parseLeadDeviceRef, parseLeadPresenceDismiss, par
 import { SCREEN_LIMITS, type ScreenInput, type ScreenModifier, type ScreenOpen, type ScreenRegion, type ScreenStartParams, type ScreenViewport } from './screen.js'
 import { parseLeadMemoryChange, parseLeadMemoryProposal, parseLeadMemorySearch } from './lead-memory.js'
 import { parseConsentPolicyDecline, parseConsentPolicyPropose, parseConsentPolicyRead, parseConsentPolicySet } from './plugin-actions.js'
+import { parseRunRecordQuery, type RunRecordQuery } from './run-record.js'
 
 /**
  * Validators for messages the host accepts from a renderer.
@@ -1804,6 +1805,11 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'jobs/stop': shape({ jobId: atMost(80) }),
   'jobs/read': shape({ jobId: atMost(80) }),
   'artifacts/read': shape({ owner: atMost(200), reference: atMost(80), offset: optional(nonNegativeSafeInteger), length: optional(nonNegativeSafeInteger) }),
+  // The query's own fields are checked by the one parser the proposal uses too: an unknown one is refused, not dropped.
+  'runRecord/read': (value, path = '') => {
+    const { root, ...query } = isObject(value, path)
+    return { root: provenanceRoot(root, path ? `${path}.root` : 'root'), ...parseRunRecordQuery(query, path) } satisfies { root: string } & RunRecordQuery
+  },
 
   'approval/respond': shape({
     runtime: isString,

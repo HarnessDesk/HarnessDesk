@@ -73,6 +73,8 @@ import { attachJobWiring, JobWiring, sameJobProject, type JobRunRequest, type Pl
 import './config.js'
 import { requirementsRefusal } from './requirements.js'
 import { attachNotes, type PluginNotes } from './notify.js'
+// Defines the `runRecord` proposal wherever a kernel runs, as importing `consent.js` and `jobs.js` defines theirs.
+import './run-record.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
 import { describePermissions, manifestActionsProblem } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
