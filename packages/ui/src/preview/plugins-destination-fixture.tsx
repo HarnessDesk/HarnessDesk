@@ -45,6 +45,12 @@ const configured = { ...first, identity: { ...first.identity, id: 'browser', nam
 const failed = { ...first, instanceId: 'fixture-failed' as typeof first.instanceId,
   identity: { ...first.identity, id: 'fixture-failed', name: 'Unavailable helper', source: { kind: 'local' as const, path: '/work/plugins/sample' } },
   state: { type: 'failed' as const, message: 'Synthetic manifest could not be loaded.' } }
+// A plugin the desk stopped for its memory and started again: only on its own frame, so the list frames keep their rows.
+const stoppedFrame = query.get('frame-plugin-page') === 'stopped'
+const stopped = { ...first, instanceId: 'fixture-stopped' as typeof first.instanceId,
+  identity: { ...first.identity, id: 'clip-maker', name: 'Clip Maker', description: 'Cuts long recordings into short clips.', source: { kind: 'local' as const, path: '/work/plugins/clip-maker' } },
+  contributions: [],
+  lastStop: { at: new Date(2026, 11, 20, 14, 31).getTime(), cause: 'memory' as const, reason: 'Clip Maker used 1.2 GB of memory, more than its limit of 1 GB, so HarnessDesk stopped it.' } }
 // A plugin that declares secrets, one of each kind, shown only on its own page.
 // Secrets are the `secrets` proposed API, so its manifest names it, and a
 // released build runs it only with Allow proposed APIs on: this page has it on.
@@ -105,7 +111,7 @@ const wordCountUpdate = {
 const source = query.get('frame-proposed-api') === 'source'
 let proposedSaved = secretsPage
 Object.assign(snapshot, {
-  plugins: [configured, ...snapshot.plugins.slice(1), ...(updates ? [releaseNotes, wordCount] : []), failed, ...(secretsPage ? [release] : [])], contributions: configured.contributions,
+  plugins: [configured, ...snapshot.plugins.slice(1), ...(updates ? [releaseNotes, wordCount] : []), failed, ...(stoppedFrame ? [stopped] : []), ...(secretsPage ? [release] : [])], contributions: configured.contributions,
   proposedApi: { packaged: !source, saved: proposedSaved, allowed: source || proposedSaved },
 })
 const store = frameDestinationStore(fixture)
@@ -146,7 +152,8 @@ const route = framePageRoute(query, framePageIds(snapshot))
 const page = query.get('frame-plugin-page')
 if (route) store.openDestination(page === 'failed'
   ? { kind: 'plugins', section: 'installed', id: failed.instanceId }
+  : stoppedFrame ? { kind: 'plugins', section: 'installed', id: stopped.instanceId }
   : secretsPage ? { kind: 'plugins', section: 'installed', id: release.instanceId }
-    : updates && page === 'detail' ? { kind: 'plugins', section: 'installed', id: releaseNotes.instanceId } : route)
+  : updates && page === 'detail' ? { kind: 'plugins', section: 'installed', id: releaseNotes.instanceId } : route)
 return store
 }

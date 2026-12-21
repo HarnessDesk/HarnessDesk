@@ -137,13 +137,19 @@ import type {
 //    and `agent`. `agent` says the call is an agent's tool; the parent believes
 //    it only for a lease an agent's call holds, and takes the reading
 //    conversation from that lease, never from the child.
+// 27 adds, from the child, `notify/send` — `{ title, card? }`, a note for the
+//    person's phone under the plugin's name, answered `{ status }`: `sent`,
+//    or `folded` into the hour's summary. The parent sends it for the
+//    process's own plugin only, and refuses it to a plugin whose manifest
+//    does not name the `notify` proposal or that was not granted `ui.phone`.
 // 30 adds install and update to the installer: `plugin/inspect` takes
 //    `packageDigest` and answers the package's own digest, the proposed APIs
-//    it names and, for a plugin already installed, what it changes; `plugin/install` takes
-//    `packageDigest` and `index`; and `plugin/rollback` — `{ pluginId,
-//    expect }`, the kept copy's agreed manifest digest —, `plugin/updates` —
-//    `{ plugins, index }` — and `plugin/index/fetch` — `{ url }` — are new.
-//    A git source is fetched there, as npm is.
+//    and secrets it names and, for a plugin already installed, what it
+//    changes; `plugin/install` takes `packageDigest` and `index`; and
+//    `plugin/rollback` — `{ pluginId, expect }`, the kept copy's agreed
+//    manifest digest —, `plugin/updates` — `{ plugins, index }` — and
+//    `plugin/index/fetch` — `{ url }` — are new. A git source is fetched
+//    there, as npm is.
 export const EXTENSION_PROTOCOL_VERSION = 30
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
@@ -186,8 +192,12 @@ export interface PluginHostStats {
     /**
      * Whether the process runs under the Node permission model, and on which
      * runtime; or why it does not (no runtime refused what the probe tried).
+     * A confined one says whether it also runs inside the operating system's
+     * sandbox, or why not.
      */
-    readonly confinement?: { readonly confined: true; readonly runtime: string } | { readonly confined: false; readonly reason: string }
+    readonly confinement?:
+      | { readonly confined: true; readonly runtime: string; readonly sandbox?: { readonly applied: true } | { readonly applied: false; readonly reason: string } }
+      | { readonly confined: false; readonly reason: string }
   }[]
 }
 
@@ -557,6 +567,8 @@ export interface ChildToHostMethods {
   'editor/close': { params: { readonly path: string }; result: null }
   /** An event for the plugin's open pages; `delivered` is how many it reached. */
   'app/post': { params: { readonly name: string; readonly data: unknown }; result: { readonly delivered: number } }
+  /** A note for the person's phone, under the plugin's name (`ctx.notify`); `folded` when the hour's three are spent. */
+  'notify/send': { params: { readonly title: string; readonly card?: string }; result: { readonly status: 'sent' | 'folded' } }
   /**
    * Everything the person has done since *this plugin* last drained — per
    * caller, unlike `browser/events`, so two plugins watching the editor do

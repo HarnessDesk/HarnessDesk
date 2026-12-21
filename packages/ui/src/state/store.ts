@@ -10939,6 +10939,20 @@ export class AppStore {
    * conversation (Send later).
    */
   async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: (message: string) => void): Promise<boolean> {
+    return this.#queue(input, key, sendAt, onRefusal, false)
+  }
+
+  /**
+   * The reason for a refusal the person just gave, as their next message. It
+   * goes next — ahead of anything waiting, and past the hold a turn that the
+   * refusal itself ended would put on the queue — because it is the answer to
+   * what the agent asked. False when it did not get anywhere, as `queue`.
+   */
+  async queueDeclineReason(input: readonly UserContent[], key: SessionKey): Promise<boolean> {
+    return this.#queue(input, key, undefined, undefined, true)
+  }
+
+  async #queue(input: readonly UserContent[], key: SessionKey | null, sendAt: number | undefined, onRefusal: ((message: string) => void) | undefined, afterDeny: boolean): Promise<boolean> {
     if (!key) {
       key = await this.#startDraft(input)
       if (!key) return false
@@ -10949,7 +10963,7 @@ export class AppStore {
       return false
     }
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }) }))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }), ...(afterDeny ? { afterDeny: true as const } : {}) }))
       return true
     } catch (error) {
       this.#dropFirstSend(key)
@@ -12909,13 +12923,14 @@ export class AppStore {
    * a command that ran and failed reports its own error here and reads as
    * handled, so the caller does not add a second, wronger message.
    */
-  async runCommand(name: string, argument: string): Promise<boolean> {
+  async runCommand(name: string, argument: string, owner?: string): Promise<boolean> {
     try {
       const key = this.#snapshot.activeSessionKey
       const result = await this.transport.request('command/run', {
         name,
         argument,
         ...(key ? address(key) : {}),
+        ...(owner ? { owner } : {}),
       })
       return result.handled
     } catch (error) {

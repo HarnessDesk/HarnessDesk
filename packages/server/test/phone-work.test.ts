@@ -86,13 +86,60 @@ test('a deny from the phone carries its reason to the agent as the next message,
   assert.deepEqual(await r.work.approvalDecide({ id: ask.id, session: key, allow: false, reason: '  Use the staging database instead.  ' }), {})
   assert.deepEqual(order, ['respond', 'queue'])
   assert.equal(r.responded[0].decision.optionId, 'deny')
-  assert.deepEqual(queued, [{ runtime: RT, sessionId: SID, input: [{ type: 'text', text: 'I declined that: Use the staging database instead.' }] }])
+  // Marked as a refusal's reason, so it goes next even past a hold its own refusal caused (#2746).
+  assert.deepEqual(queued, [{ runtime: RT, sessionId: SID, input: [{ type: 'text', text: 'I declined that: Use the staging database instead.' }], afterDeny: true }])
   const receipt = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
   assert.equal(receipt.type === 'approval' && receipt.state, 'denied')
 })
 
+test('the person’s phone reply releases held replies; the Lead’s message leaves that to them (#2746)', async () => {
+  const releases: (boolean | undefined)[] = []
+  const r = rig({ queue: async (_params, _admit, _started, _cwd, release) => { releases.push(release); return { queuedId: 'q-1', sent: false } } })
+  assert.deepEqual(await r.work.sessionSend({ id: key, text: 'Carry on' }), { queued: true })
+  assert.deepEqual(await r.work.sessionSend({ id: key, text: '' }, undefined, undefined, undefined, [{ type: 'text', text: 'From the Lead' }]), { queued: true })
+  assert.deepEqual(releases, [true, false])
+})
+
+test('a phone continues or discards waiting replies through the desk, and lists them as the strip does (#2746)', async () => {
+  const controls: any[] = []
+  const queue = {
+    status: 'paused' as const, reason: 'The turn was stopped.',
+    messages: [
+      { id: 'q-1', queuedAt: 1, state: 'queued' as const, input: [{ type: 'text' as const, text: 'Then run the tests with sk-abcdefghijklmnop' }] },
+      { id: 'q-2', queuedAt: 2, state: 'queued' as const, input: [{ type: 'image' as const, url: 'data:image/jpeg;base64,AAAA', name: 'Photo 1' }], sendAt: 5_000 },
+      { id: 'q-3', queuedAt: 3, state: 'sending' as const, input: [{ type: 'text' as const, text: 'Old time' }], sendAt: 500 },
+    ],
+  }
+  const r = rig({ live: () => ({ running: false, pending: [], cwd: CWD, queued: 3, queue }), queueControl: async params => { controls.push(params) } })
+  const thread = await r.work.threadRead({ id: key })
+  assert.equal(thread.queue?.held, 'The turn was stopped.')
+  assert.deepEqual(thread.queue?.replies.map(reply => [reply.id, reply.photos ?? 0, reply.sendAt ?? null, reply.sending ?? false]), [
+    ['q-1', 0, null, false], ['q-2', 1, 5_000, false], ['q-3', 0, null, true],
+  ])
+  assert.doesNotMatch(thread.queue!.replies[0]!.text, /sk-abcdefghijklmnop/, 'scrubbed as transcript text is')
+  assert.equal(thread.queue!.replies[1]!.text, 'A photo')
+  assert.equal((await r.work.snapshot()).capabilities.queue, true)
+
+  assert.deepEqual(await r.work.sessionQueue({ id: key, action: 'continue' }), {})
+  assert.deepEqual(await r.work.sessionQueue({ id: key, action: 'discard', reply: 'q-1' }), {})
+  assert.deepEqual(await r.work.sessionQueue({ id: key, action: 'discard' }), {})
+  await assert.rejects(r.work.sessionQueue({ id: key, action: 'continue', reply: 'q-1' }), /every waiting reply/)
+  assert.deepEqual(controls, [
+    { runtime: RT, sessionId: SID, action: 'continue' },
+    { runtime: RT, sessionId: SID, action: 'discard', reply: 'q-1' },
+    { runtime: RT, sessionId: SID, action: 'discard' },
+  ])
+  // A Team seat's queue is its Team's: not listed, and not the phone's to move.
+  const seat = rig({ isOwn: () => false, isSeat: () => true, live: () => ({ running: false, pending: [], cwd: CWD, queued: 3, queue }), queueControl: async params => { controls.push(params) } })
+  assert.equal((await seat.work.threadRead({ id: key })).queue, undefined)
+  await assert.rejects(seat.work.sessionQueue({ id: key, action: 'discard' }), /not a session/)
+  // A desk without the control says where to do it.
+  await assert.rejects(rig().work.sessionQueue({ id: key, action: 'discard' }), /on the desk/)
+  assert.equal(controls.length, 3)
+})
+
 test('a reason the desk could not send goes back to the phone, and the refusal stands (#2702)', async () => {
-  const r = rig({ queue: async () => { throw new Error('Earlier replies are paused. Continue them on the desk before replying.') } })
+  const r = rig({ queue: async () => { throw new Error('The queue for this conversation is full. Send or clear some of it first.') } })
   r.setPending([command('pnpm db:reset')])
   const ask = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
   assert.deepEqual(await r.work.approvalDecide({ id: ask.id, session: key, allow: false, reason: 'Not on main.' }), { unsentReason: true })
@@ -467,7 +514,7 @@ test('the snapshot says what the desk honours, in micro-dollars, with usage left
   const empty = await rig().work.snapshot()
   assert.deepEqual(empty, {
     deskName: 'Studio Mac', items: [], projects: [], models: [], agents: [{ id: String(RT), name: 'Agent A', models: [], default: true }], flows: [], commands: [], threads: [],
-    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true },
+    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, searchContent: true },
   })
   assert.ok(!('usage' in empty))
   const usage = { spentToday: { micros: 1_250_000 } } as never

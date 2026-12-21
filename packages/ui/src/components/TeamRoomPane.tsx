@@ -1210,9 +1210,11 @@ export const TeamRoomPane = ({
       message: () => { if (key) { show('room'); setAddressedSeat(key) } },
       inbound: member?.peer.inbound ?? 'accept', setInbound: mode => { if (key) setInbound(key, mode) },
       remove: () => { if (key) leave(key) }, refusal,
-      watchRefusal: stoppedReason ?? (record ? RECORD_REASON : key && !canPlace(grid, key) ? 'No tile is free; unpin one first' : undefined),
-      messageRefusal: missingRuntime ? RUNTIME_NOT_ADDED : stoppedReason ?? (record ? RECORD_REASON : undefined), mutationRefusal: stoppedReason ?? (record ? RECORD_REASON : undefined),
-      removeRefusal: stoppedReason ?? (!goal ? 'This compatibility room is read-only' : undefined),
+      // A stopped Seat or a wrapped Team refuses every action but reading, for one reason the menu says once.
+      actionsRefusal: stoppedReason ?? (record ? RECORD_REASON : undefined),
+      watchRefusal: key && !canPlace(grid, key) ? 'No tile is free; unpin one first' : undefined,
+      messageRefusal: missingRuntime ? RUNTIME_NOT_ADDED : undefined,
+      removeRefusal: !goal ? 'This compatibility room is read-only' : undefined,
     }
   })
   const restoreSeatRuntimes = seatRows.some(row => row.detail === RUNTIME_NOT_ADDED)

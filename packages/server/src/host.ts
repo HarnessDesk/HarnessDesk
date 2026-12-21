@@ -41,6 +41,8 @@ import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork
 import { LeadAutonomyStore } from './lead/autonomy.js'
 import { TurnSignals } from './consent/call-signal.js'
 import { ConsentGate } from './consent/gate.js'
+import { PhoneCards } from './phone-cards.js'
+import { PhoneNotes } from './phone-notes.js'
 import { ConsentPolicy, consentProject } from './consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog } from './consent/store.js'
 import { LeadSlots } from './lead/slots.js'
@@ -423,7 +425,8 @@ const folderReadDeadline = (root: string, startFolder?: string): number =>
 export interface ExtensionHost extends CapabilityRegistry {
   setEnabled(pluginId: string, enabled: boolean): Promise<void>
   reconfigure(pluginId: string, config: Readonly<Record<string, unknown>>): Promise<void>
-  runCommand(name: string, argument: string, scope: { sessionId?: SessionId }): Promise<boolean>
+  /** `owner`, a plugin's instance id, runs that plugin's command and no other's of the same name. */
+  runCommand(name: string, argument: string, scope: { sessionId?: SessionId }, owner?: string): Promise<boolean>
   resolveOne(
     id: ContributionId,
     ref: string | undefined,
@@ -439,6 +442,8 @@ export interface ExtensionHost extends CapabilityRegistry {
   setServerEngine?(engine: import('@harnessdesk/cordis-host').ServerEngine): void
   /** The desk's record of plugin jobs and artifacts, to every plugin. */
   setPluginWork?(work: import('@harnessdesk/cordis-host').PluginWork | null): void
+  /** What a plugin's `ctx.notify` becomes, to every plugin. */
+  setPluginNotes?(notes: import('@harnessdesk/cordis-host').PluginNotes | null): void
   /** Runs a job where its plugin runs. */
   runJob?(request: import('@harnessdesk/cordis-host').JobRunRequest, signal: AbortSignal): Promise<unknown>
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
@@ -715,6 +720,9 @@ export interface HostOptions {
    * HARNESSDESK_CLOUD_URL or the production app.
    */
   readonly accountCloudUrl?: string
+  /** A service the desk stays on instead, while it holds a finished sign-in there and none at `accountCloudUrl`
+   * (`accountStayCloudUrl`: production, for a build run from source). */
+  readonly accountStayCloudUrl?: string
   /** Desktop system ComputerName; headless hosts use the hostname. */
   readonly deskName?: string
   /** Optional: HarnessDesk runs fine with no extension kernel at all. */
@@ -1126,6 +1134,7 @@ export class Host {
   /** The person's say over plugin steps: each project's table, the record, and the gate that reads them (`consent/`). */
   #consentPolicy!: ConsentPolicy
   #consentGate!: ConsentGate
+  #consentRecord!: ConsentRecordLog
   /** Each conversation's live turn, as a signal its agent's tool calls carry (`consent/call-signal.ts`). */
   readonly #turnSignals: TurnSignals
   #leadAutomatic: { readonly project: LeadProject; readonly owner: LeadAutomaticGoals } | null = null
@@ -1377,6 +1386,9 @@ export class Host {
   readonly #jobs: PluginJobs
   /** Tells an agent that a job it started ended (`job-notices.ts`). */
   readonly #jobNotices: JobNotices
+  /** Plugins' cards for a paired phone (`phone-cards.ts`). */
+  readonly #phoneCards: PhoneCards
+  readonly #phoneNotes: PhoneNotes
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -1492,9 +1504,10 @@ export class Host {
       const directory = join(this.#state.directory, 'consent')
       const policy = new ConsentPolicyStore(directory)
       this.#consentPolicy = new ConsentPolicy(policy, () => this.#extensions?.plugins() ?? [])
+      this.#consentRecord = new ConsentRecordLog(directory)
       this.#consentGate = new ConsentGate({
         policy: this.#consentPolicy,
-        record: new ConsentRecordLog(directory),
+        record: this.#consentRecord,
         projectOf: async scope => scope.workspaceRoot ? consentProject(scope.workspaceRoot) : null,
         ask: (caller, question, waitMs, signal) => this.#askHeld(caller.runtime, caller.sessionId, question, waitMs, signal),
         logger: this.#logger,
@@ -1555,7 +1568,7 @@ export class Host {
       }),
     })
     this.#harnessDeskAccount = new HarnessDeskAccount({
-      state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, deskName: options.deskName,
+      state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, staySignedInAt: options.accountStayCloudUrl, deskName: options.deskName,
       openExternal: options.accountOpenExternal,
       changed: (status) => {
         this.#push({ method: 'account/changed', params: { status } })
@@ -3009,6 +3022,22 @@ export class Host {
       ends: this.#jobNotices,
     })
     this.#extensions?.setPluginWork?.(this.#jobs.work)
+    this.#phoneCards = new PhoneCards({
+      plugins: () => this.#extensions?.plugins() ?? [],
+      runCommand: (name, argument, owner) => this.#extensions?.runCommand(name, argument, {}, owner) ?? Promise.resolve(false),
+      readArtifact: request => this.#jobs.readArtifact(request),
+      record: entry => this.#consentRecord.append(entry),
+      log: (message, fields) => this.#logger.info(message, fields),
+    })
+    // Plugins' notes to the phone: kept here, handed to the phone link while it runs, which tells and pushes them.
+    this.#phoneNotes = new PhoneNotes({
+      plugins: () => this.#phoneCards.phonePlugins(),
+      paired: () => this.#phoneLink?.state().devices.map(device => device.id) ?? null,
+      deliver: (note, mutedOn) => this.#phoneLink?.notes(note, mutedOn),
+      file: join(this.#state.directory, 'phone-cards', 'mutes.json'),
+      log: (message, fields) => this.#logger.info(message, fields),
+    })
+    this.#extensions?.setPluginNotes?.((owner, note) => this.#phoneNotes.send(owner, note))
     this.#extensions?.setShellWorkspaceResolver((scope) => this.#shellWorkspace(scope))
     this.#extensions?.setBrowserResolver?.((scope) => {
       if (!scope.runtime || !scope.sessionId) return undefined
@@ -4724,6 +4753,7 @@ export class Host {
     const serversGone = this.#servers.dispose()
     this.#jobNotices.dispose()
     const jobsGone = this.#jobs.dispose()
+    this.#phoneNotes.close()
     this.options.computer?.engine.dispose()
     try { this.#consultAuthority?.close() } catch { this.#consultAuthorityFailed = true }
     const featuresClosed = this.#features.close()
@@ -4963,6 +4993,7 @@ export class Host {
       if (enabled) {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
           { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
+            leadOn: () => this.#features.read().lead && !this.#features.read().problem,
             threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true) || this.#phoneSeat(runtimeId(runtime), makeSessionId(id)),
             approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval),
             done: this.#phoneDone() })
@@ -8115,6 +8146,8 @@ export class Host {
       },
       phoneWorkspace: this.#phoneWorkspaceView(),
       phoneWork: this.#phoneWorkView(),
+      phoneCards: this.#phoneCards,
+      phoneNotes: this.#phoneNotes,
       leadWakesRead: async () => (await this.#leadWindow()).readWakes(),
       leadChatControl: {
         reset: () => this.#resetChatControl(),
@@ -8490,6 +8523,10 @@ export class Host {
         busy: (record) => this.#queueBusy(record),
         sendNow: (record, input, held, effectStarted, admitLive, personSeat) => this.#sendNow(record, input, held, effectStarted, admitLive, personSeat),
         sendQueuedNow: (record, id, how) => this.#sendQueuedNow(record, id, how),
+        // Send now's own path with nothing to steer and nothing to stop: idle, it goes first; mid-turn, the turn's end
+        // sends it whether the turn finished or was ended.
+        goesNext: (record, id) => this.#sendQueuedNow(record, id, { steer: false, stop: async () => {} }),
+        stopHolds: (record) => { this.#sendAfterStop.delete(recordKey(record)) },
       },
       accounts: {
         add: (runtime, gateway, name) => this.#addAccount(runtime, gateway, name),
@@ -9772,6 +9809,8 @@ export class Host {
 
   #onExtensionEvent(event: ExtensionEvent): void {
     this.#push({ method: 'extension', params: { event } })
+    // A plugin that stops or goes takes its notes with it.
+    this.#phoneNotes.settle()
     // The plugin has just appeared, carrying whatever config the kernel has
     // — which after a restart is nothing. Hand it what was stored, so the
     // settings page shows the rules in force rather than an empty form
@@ -15739,8 +15778,6 @@ export class Host {
     const eventSession = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId :
       'sessionId' in event ? event.sessionId : undefined
     const priorRecord = eventSession ? this.registry.get(runtime, eventSession) : undefined
-    // Read before the fold clears it: only a turn this host saw running moves the conversation's activity time.
-    const ranHere = event.type === 'turn/completed' && priorRecord?.running.has(event.turn.id) === true
     // An idle status that differs from the idle before it only in
     // `subagentsRunning`, with no turn started since the last idle the host
     // handled as a turn ending, says a sub-agent started or stopped while the
@@ -15889,7 +15926,6 @@ export class Host {
       this.#recordSessionIndex(record.session, event.type === 'turn/completed' || event.type === 'session/started' || event.type === 'session/title')
       // last_completed_turn makes replayed completion observations inert.
       if (event.type === 'turn/completed') this.#sessionIndex.completed(runtime, record.session.id, Date.now(), String(event.turn.id))
-      if (ranHere) this.#sessionIndex.ranUntil(runtime, record.session.id, Date.now())
     }
     // The numbers moved because a turn just spent some: re-read that agent
     // only, and only when someone could be looking. Cheaper and fresher than
@@ -17355,7 +17391,6 @@ export class Host {
         coldStoppedSince: (since, live) => this.#sessionIndex.coldStoppedSince(since, live),
         costliestSince: (since, limit) => this.#sessionIndex.costliestSince(since, limit)
           .map(row => ({ ...row, summary: this.#phoneSummary(row.summary) })),
-        lastRanAt: (runtime, id) => this.#sessionIndex.lastRanAt(runtime, id),
       },
       lastIssue: (runtime, id) => this.registry.get(runtime, id) ? undefined : this.#sessionIndex.lastTurnIssue(runtime, id),
       stopped: (runtime, id) => !this.registry.get(runtime, id) && this.#transcripts.lastTurnStopped(runtime, id),
@@ -17707,10 +17742,12 @@ export class Host {
       markPhone: (runtime, id) => this.#sessionIndex.markPhone(runtime, id),
       startTeam: async (root, goal) => (await this.call('goal/start', { root, sentence: `Phone · ${goal}`, checkout: 'isolated' })).goal.id,
       workspace: this.#phoneWorkspaceView(),
+      transcripts: this.#transcripts,
       noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,
       leadWork: () => readLead(async () => this.#leadWork ? await this.#leadWork.board() : null),
       leadInbox: () => readLead(async () => this.#leadWork ? await this.#leadInboxRead() : null),
       leadTeams: async () => (await this.#goals.list()).map(view => ({ goal: view.goal.id as string, room: view.board?.id ?? null })),
+      pluginJobs: () => this.#phoneCards.jobRows(this.#jobs.list()),
       leadAutonomy: () => readLead(async () => this.#leadAutonomy ? await this.#leadAutonomy.view() : null),
       leadMemory: () => readLead(async () => {
         if (!this.#leadWork) return null
@@ -17773,7 +17810,7 @@ export class Host {
         const record = this.registry.get(runtime, id)
         const key = `${runtime}:${id}`, project = this.#leadChatProject
         const retrying = project && this.#leadChatControl?.current(project.path).chats.some(chat => chat.id === key && chat.holder === 'lead') && this.#leadChats?.incidents?.waiting(key)
-        return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0 }
+        return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record?.queue.messages.length ? { queue: record.queue } : {}) }
       },
       respond: (params) => this.call('approval/respond', params),
       options: (runtime, id) => {
@@ -17837,7 +17874,7 @@ export class Host {
         this.#noteReach(params)
         await sendTurn(this.#context, params, this.#scopedLiveAdmission(params, admitCwd), false, effectStarted)
       },
-      queue: async (params, admit, effectStarted, admitCwd) => {
+      queue: async (params, admit, effectStarted, admitCwd, releases) => {
         if (!this.registry.get(params.runtime, params.sessionId)) {
           // A preload is not an explicit desk open: it must not undo a removal
           // or restore an archive while its transcript is being read.
@@ -17845,15 +17882,53 @@ export class Host {
           if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
           this.registry.upsert(session, this.registry.get(params.runtime, params.sessionId)?.live ?? null)
         }
-        if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
-        if (this.registry.get(params.runtime, params.sessionId)?.queue.status === 'paused') {
-          throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
+        // Held replies wait for the person. Their own reply releases them, behind them; a refusal's reason goes past
+        // them; anyone else (the Lead) is told to leave them to the person.
+        const held = (): void => {
+          if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
+          if (!releases && params.afterDeny !== true && this.registry.get(params.runtime, params.sessionId)?.queue.status === 'paused') {
+            throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
+          }
         }
+        held()
         await admit?.()
-        if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
-        if (this.registry.get(params.runtime, params.sessionId)?.queue.status === 'paused') throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
+        held()
         this.#noteReach(params)
-        return queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd))
+        const result = await queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd))
+        const record = this.registry.get(params.runtime, params.sessionId)
+        if (releases && !result.sent && record?.queue.status === 'paused') {
+          // In the order typed: the held ones go first, one per turn, and this one after them.
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
+          if (!this.#queueBusy(record)) void this.#drain(record)
+        }
+        return result
+      },
+      queueControl: async (params, effectStarted) => {
+        const record = this.registry.get(params.runtime, params.sessionId)
+        if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
+        // Nothing held here: nothing waits, so there is nothing to continue or discard.
+        if (!record || record.queue.messages.length === 0) return
+        if (params.action === 'continue') {
+          this.#assertDispatchable(params)
+          this.#noteReach(params)
+          effectStarted?.()
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
+          // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
+          if (!this.#queueBusy(record)) void this.#drain(record)
+          return
+        }
+        effectStarted?.()
+        if (params.reply === undefined) this.registry.clearQueue(record)
+        else {
+          const reply = record.queue.messages.find(message => message.id === params.reply)
+          // Gone already: it was sent or taken back, either way there is nothing to take back now.
+          if (!reply) return
+          if (reply.state === 'sending') throw new Error('That reply is already on its way to the agent.')
+          this.registry.cancelQueued(record, reply.id)
+        }
+        this.#pushQueue(record)
       },
       interrupt: async (params, effectStarted, admitCwd) => {
         this.#noteReach(params)
@@ -17862,7 +17937,10 @@ export class Host {
         await admission?.(live)
         admission?.assertDispatch?.()
         effectStarted?.()
-        // A phone's Stop and the Lead's both arrive here, past the recovery-only path.
+        // A phone's Stop and the Lead's both arrive here, past the recovery-only path. Either holds the queue, as the
+        // desk's Stop does, even a message that was to go next.
+        const record = this.registry.get(params.runtime, params.sessionId)
+        if (record) this.#sendAfterStop.delete(recordKey(record))
         this.#browserTurnStopped(String(params.runtime), String(params.sessionId))
         this.options.computer?.engine.stop(JSON.stringify([String(params.runtime), String(params.sessionId)]))
         await this.#interruptLive(params.runtime, live)

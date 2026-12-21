@@ -1,4 +1,4 @@
-import { gitSpecifier, type PluginInstance, type PluginSource } from '@harnessdesk/protocol'
+import { gitSpecifier, type PluginInstance, type PluginSource, type PluginStopCause } from '@harnessdesk/protocol'
 
 /**
  * Plugins' own screens, as the desk draws them: which apps the sidebar lists,
@@ -77,7 +77,7 @@ export type RefusalReason = 'changed' | 'version' | 'link' | 'missing' | 'other'
 export type AppPageState =
   | { readonly kind: 'off' }
   | { readonly kind: 'refused'; readonly reason: RefusalReason; readonly message: string }
-  | { readonly kind: 'crashed'; readonly at: number | null; readonly code: number | null; readonly signal: string | null; readonly cause?: 'would-not-stop' }
+  | { readonly kind: 'crashed'; readonly at: number | null; readonly code: number | null; readonly signal: string | null; readonly cause?: PluginStopCause; readonly reason?: string }
   | { readonly kind: 'starting' }
   | { readonly kind: 'running' }
 
@@ -125,6 +125,10 @@ export const stoppedSentence = (state: Extract<AppPageState, { kind: 'crashed' }
   if (state.cause === 'would-not-stop') {
     const at = state.at === null ? '' : ` at ${new Date(state.at).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })}`
     return `Calls from its page kept running after they were stopped, again and again, so HarnessDesk stopped it${at}. It waits for you.`
+  }
+  // Stopped for a limit — its memory, or no longer answering — twice: the host's own sentence says which.
+  if ((state.cause === 'memory' || state.cause === 'unresponsive') && state.reason) {
+    return `${state.reason} It was started again once and stopped again, so it waits for you.`
   }
   return `${crashSentence(state, locale)} It was started again once and stopped again, so it waits for you. If only its page fails, Reload brings the page back while the process keeps running.`
 }

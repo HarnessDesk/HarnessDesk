@@ -168,7 +168,7 @@ export const pluginMethods = {
     const handled = await ctx.extensions().runCommand(params.name, params.argument, {
       ...(params.runtime ? { runtime: params.runtime } : {}),
       ...(params.sessionId ? { sessionId: params.sessionId } : {}),
-    })
+    }, params.owner)
     return { handled }
   },
 

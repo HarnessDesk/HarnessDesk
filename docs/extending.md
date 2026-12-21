@@ -66,7 +66,7 @@ never runs half-wired.
 | `ctx.hooks` | Observe or veto points in the agent's loop |
 | `ctx.context` | Instructions and reference material folded into each turn |
 | `ctx.commands` | Slash commands |
-| `ctx.ui` | Panels, rows, and settings sections |
+| `ctx.ui` | Panels, rows, and settings sections; `ctx.ui.blocks` writes a panel's blocks, and a panel can also be a card in the phone app |
 | `ctx.app` | Proposed: the plugin's side of its own screen, to answer its page's calls and post it events. Name `"app"` in `proposedApi` to get it; see [A screen of its own](#a-screen-of-its-own) |
 | `ctx.fs` | Filesystem access, confined to the checkout the call runs in |
 | `ctx.http` | Network access, limited to declared hosts; with the `secrets` proposed API, `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret |
@@ -97,7 +97,7 @@ permissions: {
   shell: false,
   network: { hosts: ['api.example.com'] },   // '*.example.com' also works
   agents: { invoke: false },
-  ui: { contribute: false },
+  ui: { contribute: false },   // phone: true also shows panels as phone cards
   browser: false,
   ios: false,
   android: false,
@@ -215,8 +215,22 @@ answer denies. Where the runtime allows it, the process is also confined: it
 cannot read outside its own directory, write any file, open a connection or
 start a program on its own, so `ctx.fs`, `ctx.http`, `ctx.shell` and
 `ctx.android` are the only way to reach them, and the host serves each call.
-A plugin package may not contain a symbolic link that leads outside it, and
-an installed plugin with one does not start.
+On macOS the operating system also holds a confined process to the same
+answer, from outside it. Code that uses the capabilities sees no difference;
+the one call it adds a refusal to is `process.kill(pid, 0)` on another
+process, which fails there with `EPERM`. A plugin package may not contain a symbolic
+link that leads outside it, and an installed plugin with one does not start.
+
+An installed plugin's process is held to 1 GB of memory, and its runtime's
+heap limit is set to the same figure, so a plugin that holds large files in
+memory should stream them instead. Its process also answers a question from
+the host every few seconds, from its own event loop, which your code never
+sees. Work you were asked to do — a call, a job, however long — is never
+counted against you, but code that blocks the loop for half a minute while
+nothing is asked of it gets its process stopped and started again. Either
+stop is shown on the plugin's page, and any call or job in flight fails with
+the reason. A computation that takes long belongs in a job that yields, not a
+loop at the top level of your module or in a timer.
 [Plugin isolation](plugin-isolation.md) is the full design, including what
 confinement does not cover.
 
@@ -834,6 +848,32 @@ ctx.commands.register({
 `argumentHint` describes the optional argument in the composer's autocomplete
 list.
 
+`action` names one of the manifest's declared `actions` (see [steps that wait
+for a person](#steps-that-wait-for-a-person)). A panel control that runs the
+command (a button, a tree row, a code block's save) then asks the person
+first, in the action's own sentence, on the desk and in the phone app alike,
+and the command runs only after a yes. The question is to the step it showed:
+if the plugin changes the command's action, or the action's sentence or
+undo, while the question is open, the question is withdrawn and the next
+press asks about the step as it is. On the desk a question also belongs to
+the control that asked it and the conversation it was opened in, where the
+command would run: a panel update that takes the control away or gives it
+another command or argument, or moving to another conversation, withdraws
+it. A control in your panel always runs your plugin's command, never another
+plugin's command of the same name. A button on
+a phone card is the only way a phone reaches a plugin, so a command that moves
+money, publishes or deletes should carry one. A press is the person's own act,
+so it is asked every time and leaves no lasting yes behind.
+
+```ts
+ctx.commands.register({
+  name: 'stop-all',
+  description: 'Close every open position.',
+  action: 'stop-trading',
+  run: async () => { /* … */ },
+})
+```
+
 #### Configuration
 
 Declare a JSON Schema in `manifest.configSchema` and HarnessDesk renders a
@@ -860,7 +900,7 @@ plugin needing more should ship its own panel through `ctx.ui`.
 `ctx.ui` contributes interface, and what travels is **data**, not components.
 Reference the published `hd.panel` component and hand it `UiPanelData` — blocks
 of `markdown`, `keyValue`, `list`, `actions`, `code`, `document`, `table`,
-`tree`, `diff`, `image`, and `video`:
+`tree`, `diff`, `image`, `video`, `progress` and `chart`:
 
 ```ts
 let dispose = null
@@ -933,7 +973,7 @@ the plugin loads.
 Why the plugin declares the set rather than the app choosing a place — and what
 Codex does instead — is [the docking decision](decisions.md#a-plugin-declares-where-its-ui-may-dock).
 
-#### The eleven blocks
+#### The thirteen blocks
 
 | Block | For | Notes |
 | --- | --- | --- |
@@ -948,6 +988,35 @@ Codex does instead — is [the docking decision](decisions.md#a-plugin-declares-
 | `diff` | A patch | `wholeFile: true` when the payload is content rather than a diff |
 | `image` | A picture you keep as an artifact | `artifact: 'artifact:<id>'`, `alt`, `caption`; a click shows it larger |
 | `video` | A video you keep as an artifact | `artifact`, `caption`; played in place with the platform's controls |
+| `progress` | How far one piece of work has got | `label`, `fraction` from 0 to 1 or `null` when it cannot be told, and `value`, your own figure for it (`42%`, `3 of 8`) |
+| `chart` | A short series of numbers | `kind: 'line' \| 'bar'`, `label`, `points: [{ value, label? }]`, and `value`, the figure that leads it; drawn by the desk, in its colours, a bar below zero hanging from a zero line |
+
+`ctx.ui.blocks` writes each block for you, so a panel reads as what it shows
+rather than as JSON:
+
+```ts
+const { keyValue, chart, table, actions } = ctx.ui.blocks
+ctx.ui.register({
+  slot: 'sidebar.panel',
+  label: 'Arena today',
+  component: 'hd.panel',
+  data: {
+    title: 'Arena · day 3 of 5',
+    blocks: [
+      keyValue({ Profit: '+4.2%', 'Open positions': 12 }),
+      chart({ kind: 'line', label: 'Profit', points: [0, 1.5, 4.2] }),
+      table({ columns: ['Entrant', 'Profit'], rows: [['Jane Doe', '+6.1%']] }),
+      actions([{ label: 'Stop all trading', command: 'stop-all' }]),
+    ],
+  },
+})
+```
+
+`markdown(text)`, `keyValue(object or entries)`, `list(labels or items)`,
+`table({ columns, rows })` with rows as arrays or keyed objects, `actions`,
+`progress`, `chart({ points })` with numbers or `{ value, label }`, and
+`media({ artifact, kind })`, which writes an `image` or `video` block. Each
+returns plain JSON; writing the blocks by hand stays just as good.
 
 A `code` block's decorations are `{ fromLine, toLine?, severity, message? }` —
 1-based, inclusive, the way every compiler and stack trace you are reading from
@@ -959,6 +1028,76 @@ An `editable` block reports what was typed by running its `onSave` command with
 the whole text as the argument — the same mechanism a button uses, because there
 is no second one. An `editable` block with no `onSave` renders read-only rather
 than taking someone's typing and dropping it.
+
+#### On the phone too
+
+A panel can also be a card in the phone app. The manifest asks for
+`"ui": { "contribute": true, "phone": true }`, which the install sheet says as
+*Show cards on your phone*, and the panel lists both places:
+
+```ts
+ctx.ui.register({
+  slot: 'sidebar.panel',
+  label: 'Arena today',
+  component: 'hd.panel',
+  surfaces: ['desk', 'phone'],
+  card: 'arena-today',             // optional; the label, written this way, when absent
+  data: { title: 'Arena · day 3 of 5', blocks: [/* … */] },
+})
+```
+
+The phone draws the card itself, with its own components, from the same data.
+It runs nothing of yours and fetches nothing for you, so a card is the blocks
+and nothing else:
+
+- A card holds `markdown`, `keyValue`, `list`, `table`, `actions`, `progress`,
+  `chart`, `image` and `video`. `code`, `document`, `tree` and `diff` are
+  drawn on the desk only, and a panel that lists the phone cannot hold one.
+- A table shows its first three columns on a phone; the rest stay on the desk.
+- A card weighs at most 64 KB, holds at most 64 blocks, and a list or table at
+  most 500 rows.
+- Every button names one of your own commands. A button that starts a job
+  cannot be on a phone card: give it a command that starts the job. Buttons are
+  all a phone offers; nothing is typed.
+- `image` and `video` reach the phone from your artifacts, through the desk.
+
+`register` refuses a panel a phone could not draw, and says why: a block the
+phone does not know, a desk-only block, a card that is too large, `surfaces`
+without `'desk'`, or a manifest without `ui.phone`. Update a card the way you
+update a panel, by registering it again; the phone hears at most one change a
+second. When your plugin stops or is removed, its cards leave the phone with
+it.
+
+On a phone, a button whose command performs one of your declared steps asks
+the person there first, in the step's sentence, and the answer is recorded
+with the desk's. The text of a card is scrubbed on its way to the phone as the
+phone's other text is, so a path or an address shows as redacted there.
+[phone-cards.md](phone-cards.md) is what the phone app is sent.
+
+#### A note on the phone
+
+A plugin with `ui.phone` can also ask the desk to tell the person something on
+their phone. `ctx.notify` is a [proposed API](#proposed-apis), so name
+`notify` in `proposedApi`:
+
+```ts
+const { status } = await ctx.notify({ title: 'Launch cut is ready', card: 'renders' })
+```
+
+The desk sends it under your plugin's name, and a tap opens the card it names
+(one of your own phone cards; leave `card` out to open your cards). The title
+is one line of at most 120 characters, scrubbed as card text is. Three of your
+notes reach the phone in any hour; past that `status` is `'folded'`, and when
+the hour is up the desk sends one summary of them: how many, and the last
+one's title. Your plugin gets at most one summary an hour. The person can mute your plugin on each phone, which stops your
+notes there and nothing else: the desk's own asks, your declared steps' among
+them, still come. Notes are not kept past a restart of the desk, and when your
+plugin stops or is removed its notes and a summary still waiting leave with it.
+
+With `ui.phone`, a job your plugin runs or queues is also a row in the desk's
+one Live Activity on the phone: its title, how far along it is
+(`job.progress`), and its message. The phone shows two rows and counts the
+rest.
 
 ### Jobs and artifacts
 
@@ -1635,10 +1774,11 @@ service is served from the host for an installed plugin's process checks
 contributions, as a job kind and its tools do, is also given the kernel's
 runtime and the plugin as registered there, which owns them.
 
-This version offers five: `app`, the plugin's side of its own screen
+This version offers six: `app`, the plugin's side of its own screen
 ([A screen of its own](#a-screen-of-its-own)); `jobs` and `artifacts`
 ([jobs and artifacts](#jobs-and-artifacts)); `consent`, its say before a step
-([steps that wait for a person](#steps-that-wait-for-a-person)); and
+([steps that wait for a person](#steps-that-wait-for-a-person)); `notify`, a
+note on the person's phone ([a note on the phone](#a-note-on-the-phone)); and
 `secrets`, which adds `ctx.secrets` and `auth` on `ctx.http.fetch`: requests
 the host signs with the secrets the plugin declares ([Secrets](#secrets)).
 

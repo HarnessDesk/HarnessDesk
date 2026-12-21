@@ -157,6 +157,38 @@ export interface PhoneSessionsList {
   readonly next: string | null
 }
 
+/** What a phone asks the desk to find in the words of the conversations it lists (`phone/sessions/search`). */
+export interface PhoneSessionSearchParams {
+  readonly v: 1
+  /** What the person typed, trimmed: 2 to 120 characters. */
+  readonly query: string
+  /** The most hits to return; 20 when left out, never more than 50. */
+  readonly limit?: number
+  /** Search the archived conversations instead of the open ones, as the phone's Archived filter lists them. */
+  readonly archived?: boolean
+}
+
+/** One conversation whose words matched: at most one hit for each. */
+export interface PhoneSessionSearchHit {
+  /** The id the phone lists it under: `<agent>:<session>` for a session, the Team's own id for a Team. */
+  readonly id: string
+  readonly kind: 'session' | 'team'
+  /** The matching line, redacted like a thread's text, whitespace folded, cut to about 140 characters around the match. */
+  readonly line: string
+  /** Where the match sits in `line`, for highlighting. Left out when redaction took it out of the line. */
+  readonly start?: number
+  readonly end?: number
+  /** Who said it. */
+  readonly role?: 'person' | 'agent'
+}
+
+export interface PhoneSessionSearchResult {
+  readonly v: 1
+  readonly hits: readonly PhoneSessionSearchHit[]
+  /** False when the desk stopped at `limit`, or ran out of time, before it had looked everywhere. */
+  readonly complete: boolean
+}
+
 export type PhoneTeamStage = 'plan' | 'build' | 'review' | 'land'
 export type PhoneTeamStatus = 'working' | 'needs-you' | 'ready' | 'done' | 'stopped'
 
@@ -184,10 +216,11 @@ export type PhoneRange = 'today' | '7d' | '30d'
 /**
  * Why a notification cannot reach this phone while its app is closed. `no-account`: the computer is not signed in to
  * a HarnessDesk account, and a notification travels only through one. `not-reachable`: it is signed in, with
- * Reachable from your phone off. `not-linked`: this phone is not signed in to the same account (it said it is signed
- * out, or said nothing either way). `signed-in-not-linked`: the phone said it is signed in to a HarnessDesk account,
- * but the account this computer uses does not link it to this computer, which only a pairing code made while the
- * computer is signed in does (a phone paired on the same network, or signed in to another account). `no-push-key`: the
+ * Reachable from your phone off. `not-linked`: this phone said it is signed out of HarnessDesk (or the computer does
+ * not hold it at all). `signed-in-not-linked`: the account this computer uses does not link this phone to it, which
+ * only a pairing code made while the computer is signed in does (a phone paired on the same network, one signed in to
+ * another account, or one whose link went with an earlier record of this computer); the phone said it is signed in,
+ * or has said nothing either way, since a phone that cannot reach the computer reports nothing. `no-push-key`: the
  * phone holds no key from this computer to open notifications with. `not-allowed`: the phone said notifications are
  * not allowed for the app (denied, or never asked). `not-registered`: the phone said they are allowed, but it has not
  * handed the account service where to deliver them for this link. The last two are only ever what the phone itself
@@ -659,6 +692,15 @@ export interface PhoneWorkCapabilities {
   readonly decide: boolean
   /** A phone's deny can carry a reason (`workspace/approval/decide` `reason`). Absent on a desk that takes none. */
   readonly denyWithReason?: boolean
+  /**
+   * Threads carry the session's waiting replies (`PhoneWorkThread.queue`), and a phone can continue or discard them
+   * (`workspace/session/queue`). A reply sent while they are held releases them, the new one behind them. Absent on a
+   * desk that does neither, which refuses a reply while they are held.
+   */
+  readonly queue?: boolean
+  /** The desk finds words inside the conversations the phone lists (`phone/sessions/search`). Absent on an older desk:
+   * the phone searches titles only. */
+  readonly searchContent?: boolean
 }
 
 export interface PhoneModelChoice {
@@ -780,6 +822,11 @@ export interface PhoneWorkSnapshot {
    * Lead runs here.
    */
   readonly workWaiting?: readonly import('./lead-work-waiting.js').LeadWorkWaiting[]
+  /**
+   * Plugin jobs for the desk's one Live Activity: up to two rows and a count of the rest, from running plugins allowed
+   * to show cards on the phone. Left out when none runs or waits.
+   */
+  readonly pluginJobs?: import('./phone-cards.js').PhoneJobRows
 }
 
 /**
@@ -929,6 +976,32 @@ export interface PhoneWorkThread {
    * the session (it was never opened since the desk started), and by a desk older than this field.
    */
   readonly permissions?: readonly PhoneSessionPermission[]
+  /** What waits to be sent to the session, in order. Left out while nothing waits, and by a desk older than this field. */
+  readonly queue?: PhoneWorkQueue
+}
+
+/**
+ * A session's waiting messages as the desk's strip shows them: the person's (or the Lead's) replies that go one per
+ * turn when the running turn ends. `held` is the desk's reason when a stopped or failed turn holds them; the person
+ * continues or discards them (`workspace/session/queue`).
+ */
+export interface PhoneWorkQueue {
+  readonly held?: string
+  readonly replies: readonly PhoneQueuedReply[]
+  /** Replies waiting beyond the ones listed. */
+  readonly more?: number
+}
+
+/** One waiting reply: its scrubbed words (or what it carries, when it has none), and when it goes. */
+export interface PhoneQueuedReply {
+  readonly id: string
+  readonly text: string
+  /** Photos riding along. */
+  readonly photos?: number
+  /** Epoch ms it was timed for, while that is still ahead. */
+  readonly sendAt?: number
+  /** Being handed to the agent now: it can no longer be taken back. */
+  readonly sending?: true
 }
 
 /** One choice of a running session's permission control. `risky` choices are shown but only chosen at the desk. */
