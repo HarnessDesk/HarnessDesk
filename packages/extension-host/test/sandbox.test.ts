@@ -9,7 +9,7 @@ import { after, test } from 'node:test'
 
 import { runtimeId, sessionId } from '@harnessdesk/protocol'
 
-import { hostPluginRuntime, real, type PluginRuntime } from '../src/confinement.js'
+import { choosePluginRuntime, hostPluginRuntime, real, type PluginRuntime } from '../src/confinement.js'
 import { choosePluginSandbox, probePluginSandbox, runtimeFolder, sandboxed, seatbeltProfile, SANDBOX_EXEC } from '../src/sandbox.js'
 import { Hosts } from './hosts.js'
 
@@ -57,6 +57,16 @@ const sandboxable = await (async (): Promise<{ readonly runtime: PluginRuntime }
   return { runtime: null, reason: `no runtime here runs under the sandbox (${reasons.join('; ')}); set HARNESSDESK_SANDBOX_TEST_NODE to a self-contained Node` }
 })()
 const onMac = sandboxable.runtime ? {} : { skip: sandboxable.reason }
+
+/**
+ * The sandbox is asked for only around a confined process, and a process
+ * runs confined only on a runtime whose permission model refuses the
+ * network (`--no-allow-net`), which Node 22 does not have. There a plugin
+ * runs unconfined, so the cases of a confined plugin without the sandbox
+ * cannot arise, and they say so when they skip.
+ */
+const confining = await choosePluginRuntime([hostPluginRuntime()], CHILD_ENTRY)
+const confines = confining.runtime ? {} : { skip: `this Node cannot confine a plugin's process, so no sandbox is asked for: ${confining.reason}` }
 
 // ------------------------------------------------------------ the profile
 
@@ -242,11 +252,10 @@ test('a later runtime that runs under the sandbox is preferred to an earlier one
   assert.deepEqual((await host.stats()).processes?.[0]?.confinement, { confined: true, runtime: `${passing.label} (Node ${passing.version})`, sandbox: { applied: true } })
 })
 
-test('a runtime the sandbox cannot hold runs its plugins confined without it, and says why', async (t) => {
+test('a runtime the sandbox cannot hold runs its plugins confined without it, and says why', confines, async (t) => {
   const store = await installed(t)
   const host = hosts.make('no sandbox', {
     env: { HARNESSDESK_PLUGINS: store },
-    probeRuntime: async () => ({ supported: true }),
     probeSandbox: async () => ({ supported: false, reason: 'could not run under the sandbox (SIGABRT)' }),
   })
   t.after(() => host.dispose())
@@ -261,9 +270,9 @@ test('a runtime the sandbox cannot hold runs its plugins confined without it, an
   assert.match(sandbox?.reason ?? '', process.platform === 'darwin' ? /could not run under the sandbox \(SIGABRT\)$/ : /^no operating-system sandbox on /)
 })
 
-test('turned off, a confined plugin runs without the sandbox', async (t) => {
+test('turned off, a confined plugin runs without the sandbox', confines, async (t) => {
   const store = await installed(t)
-  const host = hosts.make('sandbox off', { env: { HARNESSDESK_PLUGINS: store }, probeRuntime: async () => ({ supported: true }), sandbox: false })
+  const host = hosts.make('sandbox off', { env: { HARNESSDESK_PLUGINS: store }, sandbox: false })
   t.after(() => host.dispose())
   await host.loadInstalledPlugins()
   const confinement = (await host.stats()).processes?.[0]?.confinement

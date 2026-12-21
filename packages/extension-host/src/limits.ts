@@ -91,7 +91,8 @@ export const systemResidentReader = (platform: NodeJS.Platform = process.platfor
 /**
  * One reading for every process that asks within the same moment: the
  * processes share a beat (`onBeat`), so a desk with ten plugins starts one
- * `ps` a beat, not ten.
+ * `ps` a beat, not ten. The gathering wait keeps the process up for its
+ * 10 ms: a reading someone is waiting for is always given an answer.
  */
 export const coalescedResident = (reader: ResidentReader): ((pid: number) => Promise<number | undefined>) => {
   let waiting: Map<number, ((bytes: number | undefined) => void)[]> | null = null
@@ -105,7 +106,7 @@ export const coalescedResident = (reader: ResidentReader): ((pid: number) => Pro
           (readings) => { for (const [one, done] of batch) for (const settle of done) settle(readings.get(one)) },
           () => { for (const done of batch.values()) for (const settle of done) settle(undefined) },
         )
-      }, 10).unref?.()
+      }, 10)
     }
     waiting.set(pid, [...(waiting.get(pid) ?? []), resolve])
   })
