@@ -135,6 +135,18 @@ it('moving a kind or turning it off is written to the policy', () => {
   expect(select('On course to run out').value).toBe('off')
 })
 
+it('offers the model fallback notice in the conversation or Off', () => {
+  const { read } = mount()
+  const model = select('Model no longer offered')
+  expect(model).not.toBeNull()
+  expect(model.value).toBe('conversation')
+  expect([...model.options].map(option => option.value)).toEqual(['conversation', 'off'])
+  choose(model, 'off')
+  expect(read().noticePolicy.muted).toContain('conversation:model-unavailable')
+  choose(model, 'conversation')
+  expect(read().noticePolicy.muted).not.toContain('conversation:model-unavailable')
+})
+
 it('says how many messages are kept and clears them', () => {
   const inbox = kept(kept([], { id: 'a', tone: 'info', title: 'A', at: 1 }), { id: 'b', tone: 'info', title: 'B', at: 2 })
   const { read } = mount({ inbox })
