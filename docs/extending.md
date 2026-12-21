@@ -69,7 +69,7 @@ never runs half-wired.
 | `ctx.ui` | Panels, rows, and settings sections |
 | `ctx.app` | Proposed: the plugin's side of its own screen, to answer its page's calls and post it events. Name `"app"` in `proposedApi` to get it; see [A screen of its own](#a-screen-of-its-own) |
 | `ctx.fs` | Filesystem access, confined to the checkout the call runs in |
-| `ctx.http` | Network access, limited to declared hosts |
+| `ctx.http` | Network access, limited to declared hosts; with the `secrets` proposed API, `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret |
 | `ctx.shell` | Running a program, arguments never shell-interpreted |
 | `ctx.pictures` | Save a PNG in the invoking conversation with a browser, simulator or Android grant. A browser or simulator grant permits comparison. Reporting requires the browser grant. |
 | `ctx.servers` | Manage named development servers in the calling conversation’s checkout with the shell permission |
@@ -104,7 +104,7 @@ permissions: {
   editor: false,
   team: false,
   forge: false,
-  secrets: ['MY_API_KEY'],
+  secrets: [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }],
   app: false,        // a screen of its own; see below
 }
 ```
@@ -113,6 +113,86 @@ permissions: {
 `network` grant before it is requested: a redirect to a host the plugin was not
 granted is refused, not followed. A hop to another origin drops the request's
 `Authorization` and `Cookie` headers.
+
+#### Secrets
+
+A plugin that talks to a service with a credential declares the secret, and
+the person enters it on the plugin's page in Plugins. The value is stored
+encrypted by the host, the way saved sign-ins are, and is never sent back to
+the window, to an agent, or to the plugin.
+
+Using a secret is the `secrets` [proposed API](#proposed-apis): a signed
+request and `ctx.secrets` are reached only by a plugin that names it in its
+manifest, beside the declarations:
+
+```json
+{
+  "id": "acme-deploy",
+  "proposedApi": ["secrets"],
+  "permissions": {
+    "network": { "hosts": ["api.acme.dev"] },
+    "secrets": [{ "name": "deploy", "label": "Deploy token", "kind": "bearer" }]
+  }
+}
+```
+
+A released build runs such a plugin only while **Allow proposed APIs** is on in
+Customize › Plugins; a build run from source always does. For a plugin that
+does not name it, `ctx.secrets` is absent and touching it throws `ctx.secrets
+is a proposed API. Add "secrets" to proposedApi in harnessdesk.plugin.json to
+use it.`, and `ctx.http.fetch` with `auth` is refused with the same sentence
+before anything is read or sent. The declarations themselves,
+`permissions.secrets`, are part of the versioned manifest.
+
+```ts
+secrets: [
+  { name: 'asc', label: 'App Store Connect', kind: 'asc-jwt', hosts: ['api.appstoreconnect.apple.com'] },
+  { name: 'play', label: 'Google Play', kind: 'google-service-account' },
+  { name: 'ci', label: 'CI login', kind: 'basic', read: true },
+  { name: 'deploy', label: 'Deploy token', kind: 'bearer' },
+]
+```
+
+| `kind` | The person enters | The host sends |
+| --- | --- | --- |
+| `bearer` | a token | `Authorization: Bearer <token>` |
+| `basic` | a username and password | `Authorization: Basic …` |
+| `asc-jwt` | an issuer ID, key ID and `.p8` private key | a fresh ES256 JWT for each request, as App Store Connect expects |
+| `google-service-account` | a service account's JSON key | an OAuth access token, exchanged at the account's token endpoint for the scopes the request names, and reused until a minute before it expires |
+
+The plugin asks the host to sign a request; it never sees the value or the
+header:
+
+```ts
+const answer = await ctx.http.fetch('https://api.appstoreconnect.apple.com/v1/apps', { auth: { secret: 'asc' } })
+await ctx.http.fetch(url, { auth: { secret: 'play', scopes: ['https://www.googleapis.com/auth/androidpublisher'] } })
+```
+
+The check is made when the request is made: the secret must be declared, the
+request's host must be in the `network` grant and, when the declaration pins
+`hosts`, in those as well. A signed request goes over `https:`, or plain `http:`
+only to `localhost`, `127.0.0.1` or `[::1]` for a dev server on the same
+machine; anything else is refused before it is sent. Unlike an unsigned request, it does not
+follow redirects: the plugin gets the redirect back. Any `Authorization` header the plugin set is
+replaced, and if the service echoes the credential (as it is, escaped or
+base64-encoded), the plugin sees `[secret]` in its place.
+
+`ctx.secrets.describe(name)` answers `{ set, owner, role }`: whether the person
+has entered it, whether it is their own key or the Lead's, and the role the
+key holds with the service (free text the person typed). It never carries the
+value. `ctx.secrets.read(name)` returns the value itself, and only for a
+secret declared with `read: true`, which the install sentence names on its own
+line — prefer signing, and ask for this only when the service needs the value
+in a form the host does not build.
+
+The first form of the field, a list of names (`secrets: ['MY_API_KEY']`),
+still loads; each name is read as a `bearer` secret labelled with its name.
+An unknown `kind`, an invalid name or a name declared twice is refused when
+the manifest is read.
+
+`ctx.secrets` and `auth` may change while the proposal settles; the
+[report](../packages/cordis-host/plugin-api.md) lists `ctx.secrets` under
+**Proposed**.
 
 Built-in plugins are held to their manifests exactly like third-party ones. That
 is deliberate: a permission model only stays correct if the code you ship every
@@ -914,7 +994,17 @@ Defining a kind gives every agent a `start_archive` tool that answers **at
 once** with the job's id, plus `job_status` (state, progress, the end of the
 log, the result and the artifacts' facts) and `job_stop` — so an agent starts
 the work, carries on, and looks again later. Nothing about a job blocks a
-turn. A panel button starts one too: `{ label: 'Archive', job: 'archive',
+turn.
+
+An agent does not have to keep asking. When a job it started ends, the desk
+tells its conversation ([below](#when-a-job-ends)). `job_status` also takes
+`wait`, up to 20 seconds, and answers when the job ends or the wait runs out,
+with the state either way. Its log is what is new since that conversation's
+own last read, and `wholeLog: true` asks for the whole end again. A kind
+that usually finishes in seconds can set `waitMs` (up to 20 000): its start
+tool then waits that long and answers with the finished job, or with its id
+if it is still running. It is the same job either way, so a slow run does
+not fail the call. A panel button starts one too: `{ label: 'Archive', job: 'archive',
 input: { scheme: 'App' } }` in an `actions` block starts it as the person's.
 `ctx.jobs.start(kind, input)`, `status`, `list` and `stop` do the same from
 your own code, for your own jobs only. `define` returns a function that
@@ -953,6 +1043,31 @@ A person sees a job in two places. In the conversation that started it, it
 is one of the [background tasks](background-tasks.md), with its progress, its
 log and a Stop. And Activity lists every job on the desk, whoever started it,
 with Stop on the live ones and the log one click away.
+
+#### When a job ends
+
+When a job an agent started ends, the desk tells that agent once, in the
+conversation that started it. The notice gives the title and the state, why
+the job failed, the last lines of its log and its artifacts by reference.
+Text that comes from your plugin is cut short and quoted with `| `, and the
+notice says those lines are the job's output, not instructions. It reaches
+the agent in one of three ways:
+
+- During a running turn, it goes into that turn, the same way a Team's
+  message does. No new turn starts.
+- If the conversation is idle, it opens one turn, marked as the desk's
+  words, so the agent can carry on. Jobs that end close together share one
+  notice.
+- If nobody may be woken, it is a line in the conversation that says why.
+
+Nobody is woken when the person stopped the job or the last turn. The same
+goes for a conversation that is closed, archived, waiting on an approval or a
+question, run by the Lead or a Team run, or whose agent cannot reopen it. It
+also goes for a job the desk's restart interrupted, and after five wakes
+since the person last wrote there. The person can turn waking off in
+**Settings › Permissions**. A job the agent stopped, or whose end it has
+already read with `job_status`, gets no notice. Your plugin does nothing for
+any of this.
 
 **Artifacts** are what a job leaves behind, kept by the desk in a store of
 its own for each project rather than in a checkout:
@@ -1451,6 +1566,22 @@ changed. Each failure names the version to set and the command to run. Both
 commands print each line they counted as a minor change, the rule it
 followed, and what it gained.
 
+A major step refuses every plugin made for the old major version, so it
+comes with an upgrade guide for their authors:
+`docs/plugin-api/upgrades/<version>.md`, one file for each new major version.
+If your plugin is refused because it was made for an older HarnessDesk, read
+the guide for the version the refusal names, or for the first release of its
+major version: `2.0.0.md` covers every plugin moving from 1.x to 2.x. Each
+section quotes the members that changed as they were and as they are, then
+says what changed and how to move.
+
+`pnpm plugin-api` writes the guide's skeleton when it records a major step,
+with every breaking line already quoted, and never writes over a guide that
+is there. `--check` refuses the step until a section quotes each breaking
+line and has words under both **What changed** and **How to move**, and names
+the lines and parts still missing. Put lines that are one change in one
+section. Minor and patch steps need no guide.
+
 ### Proposed APIs
 
 A new service is easier to get right after plugins have used it, and a
@@ -1460,7 +1591,8 @@ installed plugin. So a service starts as a **proposal**: it is defined with
 (`proposals.ts`), its `ctx` member is declared on the `ProposedApis`
 interface beside it, and the report lists it under **Proposed**, outside the
 version. A proposal can change or go away in any release. When it settles, it
-moves onto `HarnessContext` with a minor step.
+moves onto `HarnessContext` with a minor step, and needs no upgrade guide even
+if its shape changed on the way: no version ever promised the old one.
 
 A plugin asks for one by name in its manifest:
 
@@ -1494,10 +1626,12 @@ service is served from the host for an installed plugin's process checks
 contributions, as a job kind and its tools do, is also given the kernel's
 runtime and the plugin as registered there, which owns them.
 
-This version offers four: `app`, the plugin's side of its own screen
-([A screen of its own](#a-screen-of-its-own)), `jobs` and `artifacts`
-([jobs and artifacts](#jobs-and-artifacts)), and `consent`, its say before
-a step ([steps that wait for a person](#steps-that-wait-for-a-person)).
+This version offers five: `app`, the plugin's side of its own screen
+([A screen of its own](#a-screen-of-its-own)); `jobs` and `artifacts`
+([jobs and artifacts](#jobs-and-artifacts)); `consent`, its say before a step
+([steps that wait for a person](#steps-that-wait-for-a-person)); and
+`secrets`, which adds `ctx.secrets` and `auth` on `ctx.http.fetch`: requests
+the host signs with the secrets the plugin declares ([Secrets](#secrets)).
 
 ### Installation and development
 

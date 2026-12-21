@@ -31,14 +31,18 @@ for (const theme of ['light', 'dark'] as const) test(`one Permissions slot and s
   const mixed = fixture.locator('[data-permissions-agent="Claude Code"]')
   await mixed.getByRole('button', { name: 'Permissions: Accept edits' }).click()
   await expect(page.getByRole('menuitemradio', { name: 'Plan', exact: true })).toHaveCount(0)
-  // Every mode of this list says what it allows, under its name and on hover (blind test round 18).
-  // Manual's line is the runtime's own ("Always ask before making changes"); what it leaves
-  // out — read-only commands run without asking — is the adapter's note under the list.
+  // The menu lists names: each mode says what it allows on hover, which is also the row's
+  // accessible description, and the widest one wears a Risky chip (2026-12-20). What Manual
+  // leaves out — read-only commands run without asking — is the adapter's note under the list.
   await expect(page.getByRole('menu').getByText('Manual asks before edits and commands that change things.', { exact: false })).toHaveCount(1)
+  await expect(page.getByRole('menu').locator('[data-menu-hint]')).toHaveCount(0)
   for (const line of ['Always ask before making changes', 'Edits files without asking; commands still ask.', 'Decides which actions need your approval.', 'Runs everything without asking.']) {
-    await expect(page.getByRole('menu').locator('[data-menu-hint]').getByText(line, { exact: true })).toHaveCount(1)
     await expect(page.getByRole('menu').locator(`[role="menuitemradio"][title="${line}"]`)).toHaveCount(1)
   }
+  const bypass = page.getByRole('menuitemradio', { name: /^Bypass permissions/ })
+  await expect(bypass).toHaveAccessibleDescription('Runs everything without asking.')
+  await expect(page.getByRole('menu').locator('[data-menu-badge]')).toHaveText(['Risky'])
+  await expect(bypass.locator('[data-menu-badge]')).toHaveText('Risky')
   await page.getByRole('menuitemradio', { name: /^Manual/ }).click()
   await expect(mixed.getByRole('button', { name: 'Permissions: Manual' })).toContainText('Manual')
   await mixed.getByRole('button', { name: 'Collaboration mode: Act' }).click()
@@ -50,4 +54,20 @@ for (const theme of ['light', 'dark'] as const) test(`one Permissions slot and s
   await mixed.getByRole('button', { name: 'Permissions: Manual' }).click()
   await expect(page.getByText('plan — Unavailable', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('menuitemradio', { name: /^Manual/ })).toBeChecked()
+  await page.keyboard.press('Escape')
+  // An agent with sandbox levels, a profile, approvals and a reviewer: ten names, one short
+  // note, and a Risky chip on the two widest levels — the whole menu inside the window.
+  await fixture.locator('[data-permissions-agent="Codex"]').getByRole('button', { name: 'Permissions: Workspace write' }).click()
+  const menu = page.getByRole('menu')
+  await expect(menu.locator('[data-menu-note]').first()).toHaveText('For this chat and new chats with this agent.')
+  await expect(menu.locator('[data-menu-hint]')).toHaveCount(0)
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(10)
+  for (const name of ['Full access', 'Never ask']) {
+    await expect(menu.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).locator('[data-menu-badge]')).toHaveText('Risky')
+  }
+  await expect(menu.getByRole('menuitemradio', { name: /^Ask on failure/ })).toHaveAccessibleDescription(
+    'Runs each command in the sandbox first, and asks you only when one fails there and needs more access.')
+  const box = await menu.boundingBox()
+  expect(box).not.toBeNull()
+  expect(box!.y).toBeGreaterThanOrEqual(0)
 })

@@ -31,7 +31,9 @@ interface Gate {
   compatibleChange(path: string, before: string, after: string, direction?: Direction): { rule: string; reason: string } | null
   directions(entries: SurfaceRecord['entries']): Record<string, Direction>
   lastStepReport(history: History): string
-  checkSurface(input: { version: string; record: SurfaceRecord; history: History; report: string | null; expectedReport: string }): string[]
+  checkSurface(input: { version: string; record: SurfaceRecord; history: History; report: string | null; expectedReport: string; guide?: (version: string) => string | null }): string[]
+  guidePath(version: string): string
+  writeGuides(root: string, history: History): string[]
   recordVersion(history: History, version: string, record: SurfaceRecord, options?: { replaceable?: (version: string) => boolean }): { history: History; recorded: boolean }
   renderReport(input: { version: string; stable: readonly Entry[]; proposed: readonly Entry[] }): string
 }
@@ -453,6 +455,142 @@ test('a compatible change still needs its step, and both commands say which line
   assert.deepEqual(gate.checkSurface({ version: '1.1.0', record: after, history: recorded.history, report: stepped, expectedReport: stepped }), [])
   const onlyAdded = gate.recordOf((await surfaceOf(shapesEdited(['  readonly name: string\n', '  readonly name: string\n  readonly title?: string\n']), SHAPE_ROOTS)).stable)
   assert.equal(gate.lastStepReport(historyOf(['1.0.0', before], ['1.1.0', onlyAdded])), '', 'a step that only added lines counted nothing as compatible')
+})
+
+/**
+ * A major step for the upgrade guides: `Tools.sources` changed, `Tools.register`
+ * gone with the `ToolSpec` only it named, and a manifest field now required.
+ */
+const majorStep = async () => {
+  const before = await shapesBase()
+  const surface = await surfaceOf(shapesEdited(
+    ['  register(spec: ToolSpec): void\n', ''],
+    ['readonly Source[]\n', 'Promise<readonly Source[]>\n'],
+    ['  readonly id: string\n', '  readonly id: string\n  readonly title: string\n'],
+  ), SHAPE_ROOTS)
+  const record = gate.recordOf(surface.stable)
+  const history = historyOf(['1.4.0', before], ['2.0.0', record])
+  const report = gate.renderReport({ version: '2.0.0', ...surface })
+  return { history, check: (guide?: string) => gate.checkSurface({ version: '2.0.0', record, history, report, expectedReport: report, guide: (version) => (version === '2.0.0' ? guide ?? null : null) }) }
+}
+
+/** The skeleton `pnpm plugin-api` writes for a history, from a folder of its own. */
+const skeletonOf = async (history: History) => {
+  const root = await mkdtemp(join(tmpdir(), 'plugin-api-guide-'))
+  try {
+    assert.deepEqual(gate.writeGuides(root, history), ['docs/plugin-api/upgrades/2.0.0.md'])
+    return await readFile(join(root, gate.guidePath('2.0.0')), 'utf8')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
+const written = (skeleton: string) => skeleton.replace(/^TODO: .*$/gm, 'Call `ctx.tools.sources()` and await it.')
+
+const BROKEN = [
+  '+ readonly PluginManifestFile.title: string',
+  '- ToolSpec: interface',
+  '- ToolSpec.execute: (_: never, _: string) => unknown',
+  '- readonly ToolSpec.name: string',
+  '- Tools.register: (_: ToolSpec) => void',
+  '- Tools.sources: (_?: string) => readonly Source[]',
+  '+ Tools.sources: (_?: string) => Promise<readonly Source[]>',
+]
+
+test('a major step without an upgrade guide is refused, naming the file to write and every breaking line', async () => {
+  const { check } = await majorStep()
+  const problems = check()
+  assert.equal(problems.length, 1)
+  assert.match(problems[0]!, /1\.4\.0 → 2\.0\.0 is a major step.* upgrade guide docs\/plugin-api\/upgrades\/2\.0\.0\.md is missing\. Run `pnpm plugin-api` to write a skeleton/)
+  assert.deepEqual(problems[0]!.split('\n').slice(1), BROKEN.map((line) => `  ${line}`))
+})
+
+test('the skeleton lists every breaking line and is refused until its words are written', async () => {
+  const { history, check } = await majorStep()
+  const skeleton = await skeletonOf(history)
+  for (const line of BROKEN) assert.ok(skeleton.split('\n').includes(line), line)
+  assert.deepEqual(skeleton.match(/^## .*$/gm), ['## `PluginManifestFile.title`', '## `ToolSpec`', '## `Tools.register`', '## `Tools.sources`'], 'a type that went has one section, its members in it')
+
+  const untouched = check(skeleton)
+  assert.equal(untouched.length, 1)
+  assert.match(untouched[0]!, /2\.0\.0\.md is not finished/)
+  assert.match(untouched[0]!, /^ {2}## `Tools\.sources`: What changed\n {2}## `Tools\.sources`: How to move$/m)
+
+  assert.deepEqual(check(written(skeleton)), [])
+  assert.deepEqual(check(written(skeleton).replaceAll('\n', '\r\n')), [], 'a checkout with Windows line endings reads the same')
+  const blank = written(skeleton).replace(/(### How to move\n\n).*\n$/, '$1')
+  assert.deepEqual(check(blank).map((problem) => problem.split('\n').slice(1)), [['  ## `Tools.sources`: How to move']], 'a part left empty is not written either')
+})
+
+test('a guide that misses one breaking line is refused, naming that line; lines may share a section', async () => {
+  const { check, history } = await majorStep()
+  const guide = written(await skeletonOf(history))
+  const without = (line: string) => check(guide.replace(`${line}\n`, ''))
+  const register = without('- Tools.register: (_: ToolSpec) => void')
+  assert.equal(register.length, 1)
+  assert.match(register[0]!, /2\.0\.0\.md leaves out a line that 1\.4\.0 → 2\.0\.0 breaks/)
+  assert.deepEqual(register[0]!.split('\n').slice(1), ['  - Tools.register: (_: ToolSpec) => void'])
+  assert.match(without('- ToolSpec: interface')[0]!, /\n {2}- ToolSpec: interface$/, 'a type is not named by its members')
+  assert.match(check(guide.replace('Promise<readonly Source[]>', 'Promise<Source>'))[0]!, /leaves out a line.*Tools\.sources/s, 'nor a change by what it no longer says')
+
+  const prose = guide.replace('```diff\n- Tools.register: (_: ToolSpec) => void\n```', 'Also gone: `Tools.register`.')
+  assert.match(prose, /Also gone/)
+  assert.equal(check(prose).length, 1, 'a mention in passing is not a quote')
+
+  const grouped = `# 2.0.0\n\n## Tools\n\n\`\`\`diff\n${BROKEN.join('\n')}\n\`\`\`\n\n### What changed\n\nTools are listed, not registered.\n\n### How to move\n\nTake the call out:\n\n\`\`\`js\n## TODO in a code block is the plugin's own\n\`\`\`\n`
+  assert.deepEqual(check(grouped), [])
+})
+
+test('pnpm plugin-api never writes over a guide that is there, and writes none for a minor step', async () => {
+  const { history } = await majorStep()
+  const root = await mkdtemp(join(tmpdir(), 'plugin-api-guide-'))
+  try {
+    const path = join(root, gate.guidePath('2.0.0'))
+    gate.writeGuides(root, history)
+    await writeFile(path, 'Half a guide.\n')
+    assert.deepEqual(gate.writeGuides(root, history), [])
+    assert.equal(await readFile(path, 'utf8'), 'Half a guide.\n')
+    const [first, second] = history.versions
+    const minor = { format: 2, versions: [{ ...second!, version: '1.4.0' }, { ...second!, version: '1.5.0' }, { ...second!, version: '1.5.1' }] }
+    assert.deepEqual(gate.writeGuides(root, minor), [])
+    assert.deepEqual(gate.writeGuides(root, { format: 2, versions: [first!] }), [], 'the first version is a step from nothing')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('the major number asks for the guide: one is needed when no line broke, and still needed at the next minor', async () => {
+  const before = gate.recordOf((await surfaceOf(PROGRAM)).stable)
+  const surface = await surfaceOf(edited('void\n}', 'void\n  list(): readonly string[]\n}'))
+  const record = gate.recordOf(surface.stable)
+  const check = (version: string, history: History, guide?: string) => {
+    const report = gate.renderReport({ version, ...surface })
+    return gate.checkSurface({ version, record, history, report, expectedReport: report, guide: () => guide ?? null })
+  }
+  assert.deepEqual(check('1.1.0', historyOf(['1.0.0', before], ['1.1.0', record])), [], 'a minor step needs no guide')
+  assert.deepEqual(check('1.0.1', historyOf(['1.0.0', record], ['1.0.1', record])), [], 'nor a patch')
+
+  const chosen = historyOf(['1.0.0', before], ['2.0.0', record])
+  assert.match(check('2.0.0', chosen).join('\n'), /2\.0\.0\.md is missing/)
+  const skeleton = await skeletonOf(chosen)
+  assert.match(check('2.0.0', chosen, skeleton).join('\n'), /is not finished/)
+  assert.match(check('2.0.0', chosen, '').join('\n'), /says nothing yet/)
+  assert.deepEqual(check('2.0.0', chosen, written(skeleton)), [])
+
+  assert.match(check('2.1.0', historyOf(['1.0.0', record], ['2.0.0', before], ['2.1.0', record])).join('\n'), /2\.0\.0\.md is missing/)
+})
+
+test('a proposal that settles under a changed shape is a minor step and needs no guide', async () => {
+  const before = await surfaceOf(PROGRAM)
+  const surface = await surfaceOf({
+    'src/context.ts': `${PROGRAM['src/context.ts'].replace('readonly tools: Tools', 'readonly tools: Tools\n  readonly jobs: Jobs')}
+export interface Jobs { start(name: string, input: string): Promise<string> }`,
+    'src/proposals.ts': 'export interface ProposedApis {}',
+  })
+  assert.ok(before.proposed.some((entry) => entry.path === 'Jobs.run'), 'it was a proposal, under another shape')
+  const record = gate.recordOf(surface.stable)
+  const recorded = gate.recordVersion(historyOf(['1.0.0', gate.recordOf(before.stable)]), '1.1.0', record)
+  const report = gate.renderReport({ version: '1.1.0', ...surface })
+  assert.deepEqual(gate.checkSurface({ version: '1.1.0', record, history: recorded.history, report, expectedReport: report }), [])
 })
 
 test('the checked-in report and history are for PLUGIN_API_VERSION', async () => {

@@ -10,9 +10,11 @@ export const PRODUCTION_CLOUD_URL = 'https://app.harnessdesk.app'
  */
 export const STAGING_CLOUD_URL = 'https://app-staging.harnessdesk.app'
 
+const serviceDigest = (origin: string): string => createHash('sha256').update(new URL(origin).origin).digest('hex')
 /** Where a desk whose state is in `stateDir` keeps its sealed sign-in to the account service at `origin`: one file per service. */
-export const accountSecretsFile = (stateDir: string, origin: string): string =>
-  join(stateDir, `account-${createHash('sha256').update(new URL(origin).origin).digest('hex')}.sealed`)
+export const accountSecretsFile = (stateDir: string, origin: string): string => join(stateDir, `account-${serviceDigest(origin)}.sealed`)
+/** Where that desk keeps what it knows of its record on that service's account, beside the sealed file and outside the keystore. */
+export const accountRecordFile = (stateDir: string, origin: string): string => join(stateDir, `account-${serviceDigest(origin)}.desk.json`)
 
 type Launch = { readonly source: boolean; readonly env: Readonly<Record<string, string | undefined>> }
 

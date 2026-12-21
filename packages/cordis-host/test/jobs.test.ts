@@ -378,6 +378,87 @@ test('a desk that restarts says the job was interrupted', async (t) => {
   await second.dispose()
 })
 
+test('a log is read from a byte and back to whole lines, so a reader’s next read starts where its last ended', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const board = new JobBoard({ directory })
+  await board.load()
+  let finish: (() => void) | undefined
+  board.setRunner(async ({ job }) => {
+    board.log(job.id, 'één')
+    board.log(job.id, 'two')
+    await new Promise<void>((resolve) => { finish = resolve })
+    board.log(job.id, 'three')
+    return null
+  })
+  const job = board.start({ plugin: 'p', kind: 'k', title: 'K', startedBy: 'agent' })
+  await until(() => finish !== undefined)
+  const first = await board.readFor(job.id, 'agent', 4096)
+  assert.deepEqual([first.text, first.since], ['één\ntwo\n', false])
+  assert.equal(first.end, Buffer.byteLength('één\ntwo\n'), 'the end is counted in bytes, not characters')
+  const none = await board.readFor(job.id, 'agent', 4096)
+  assert.deepEqual([none.text, none.since], ['', true])
+  finish!()
+  await board.settled(job.id)
+  assert.equal((await board.readFor(job.id, 'agent', 4096)).text, 'three\n')
+  assert.equal((await board.readFor(job.id, 'someone else', 4096)).text, 'één\ntwo\nthree\n', 'each reader has its own place')
+  assert.equal((await board.readFor(job.id, 'agent', 4096, true)).text, 'één\ntwo\nthree\n', 'and may ask for the whole end again')
+  assert.equal((await board.readLog(job.id)).text, 'één\ntwo\nthree\n', 'a read with no reader moves nothing')
+  // More than a read holds came since: the earliest is left out, at a line.
+  const cut = await board.readLog(job.id, 9, 0)
+  assert.deepEqual([cut.text, cut.truncated], ['three\n', true])
+  await board.dispose()
+})
+
+test('a bounded wait answers with the record once the job ends, or as it is when the wait runs out', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const board = new JobBoard({ directory })
+  await board.load()
+  let finish: (() => void) | undefined
+  board.setRunner(() => new Promise<null>((resolve) => { finish = () => resolve(null) }))
+  const job = board.start({ plugin: 'p', kind: 'k', title: 'K', startedBy: 'agent' })
+  await until(() => finish !== undefined)
+  const before = Date.now()
+  assert.equal((await board.waitFor(job.id, 60)).state, 'running')
+  assert.ok(Date.now() - before >= 50)
+  const waiting = board.waitFor(job.id, 5_000)
+  finish!()
+  assert.equal((await waiting).state, 'succeeded')
+  assert.equal((await board.waitFor(job.id, 5_000)).state, 'succeeded', 'an ended job answers at once')
+  await board.dispose()
+})
+
+test('an agent is owed word of its job’s end until it is told, across a restart; a person’s or a plugin’s job is owed nothing', async (t) => {
+  const directory = await temporary(t, 'hd-jobs-')
+  const ends: [string, string | undefined][] = []
+  const first = new JobBoard({ directory, onSettled: (job, by) => ends.push([job.id, by]) })
+  await first.load()
+  first.setRunner(() => new Promise(() => {}))
+  const scope = { runtime: runtimeId('fixture'), sessionId: sessionId('s1') }
+  const told = first.start({ plugin: 'p', kind: 'k', title: 'K', startedBy: 'agent', scope })
+  const stopped = first.start({ plugin: 'p', kind: 'k', title: 'K', startedBy: 'agent', scope })
+  const left = first.start({ plugin: 'p', kind: 'k', title: 'K', startedBy: 'agent', scope })
+  const person = first.start({ plugin: 'p', kind: 'k', title: 'K', startedBy: 'person', scope })
+  const loose = first.start({ plugin: 'p', kind: 'k', title: 'K', startedBy: 'agent' })
+  assert.equal(first.stop(told.id, 'Stopped by the agent.', 'agent'), true)
+  assert.equal(first.stop(stopped.id), true)
+  first.stop(person.id)
+  first.stop(loose.id, 'Stopped by the plugin.', 'plugin')
+  assert.deepEqual(ends, [[told.id, 'agent'], [stopped.id, 'person'], [person.id, 'person'], [loose.id, 'plugin']])
+  assert.deepEqual(first.untold().map((job) => job.id), [told.id, stopped.id], 'only an agent’s job in a conversation')
+  first.told([told.id])
+  await first.flush(true)
+  // The desk dies with one job running and one end untold.
+  const second = new JobBoard({ directory })
+  await second.load()
+  assert.deepEqual(second.untold().map((job) => job.id).sort(), [stopped.id, left.id].sort(), 'what was owed, and the job the restart ended')
+  second.told([stopped.id, left.id])
+  await second.flush(true)
+  const third = new JobBoard({ directory })
+  await third.load()
+  assert.deepEqual(third.untold(), [])
+  await Promise.all([first.dispose(), second.dispose(), third.dispose()])
+})
+
 // ------------------------------------------------------------------- the store
 
 test('artifacts are kept outside the checkout, by content, with their facts', async (t) => {

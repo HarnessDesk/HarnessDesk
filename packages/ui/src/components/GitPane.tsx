@@ -951,7 +951,8 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
                 label={verb.label}
                 title={verb.title}
                 {...(verb.badge ? { badge: <Badge>{verb.badge > 99 ? '99+' : verb.badge}</Badge> } : {})}
-                disabled={verbBusy || verb.disabled || false}
+                disabled={verb.disabled || false}
+                busy={verbBusy}
                 onSelect={() => { close(); verb.onClick() }}
               />
             ))}

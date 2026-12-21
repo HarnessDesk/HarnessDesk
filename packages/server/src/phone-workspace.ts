@@ -1,7 +1,7 @@
 import { answeredWithNothing, brandKeyField, isLaneKnown, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage, periodSpendSaid, todaySpendSaid } from '@harnessdesk/protocol'
 import { teamLeadStage } from './work-stage.js'
 import {
-  sessionIndexCursorOf, sessionLabel,
+  sessionLabel,
   type LeadUsageSummary, type LeadUsageWindow, type LeadDeskSummary, type LeadDeskItem, type LeadStage,
   type GoalView, type LedgerQuery, type LedgerReport, type PhoneDashboard, type PhoneProjectShare, type PhoneRange, type PhoneSeatUsage,
   type PhoneSessionRow, type PhoneSessionsList, type PhoneSessionState, type PhoneTeamRow, type PhoneTeamsList, type PhoneTeamStage,
@@ -9,6 +9,7 @@ import {
   type RuntimeId, type SessionId, type SessionSummary, type UsageLane, type UsageReport, type UsageStandingStatus, useFirstNote, usageLaneBlocks, usageLaneNote, usageStandingSaid, usageStandingOf, usageIsFresh, keptReading, pacingAdvice, type PhoneWorkPacing,
 } from '@harnessdesk/protocol'
 import { folderName, micros, money, scrub } from './phone-redact.js'
+import { lastActivity, phoneCursorOf } from './session-index.js'
 
 export { scrub }
 
@@ -88,8 +89,6 @@ export interface PhoneWorkspacePorts {
     touchedSince(since: number): number
     coldStoppedSince(since: number, live: readonly PhoneLiveSession[]): number
     costliestSince(since: number, limit: number): { summary: SessionSummary; cost: number }[]
-    /** When a turn last ended on the desk: a runtime's record keeps the time a conversation was opened. */
-    lastRanAt?(runtime: RuntimeId, id: SessionId): number | undefined
   }
   /** The person's own open conversations that are live in this host right now. */
   readonly live: () => readonly PhoneLiveSession[]
@@ -214,7 +213,9 @@ export class PhoneWorkspace {
     const one = live.get(keyOf(summary.runtime, summary.id))
     const id = `${summary.runtime}:${summary.id}`
     const linked = this.#ports.isLinked?.(summary.runtime, summary.id)
-    const activity = Math.max(summary.updatedAt, this.#ports.sessions.lastRanAt?.(summary.runtime, summary.id) ?? 0)
+    // A runtime's own time can be when the conversation was opened; the end of the last turn the desk saw is kept with
+    // the row, so the time is the same after a restart as before it.
+    const activity = lastActivity(summary)
     return {
       id,
       ...(summary.fromPhone ? { fromPhone: true as const } : {}),
@@ -277,13 +278,13 @@ export class PhoneWorkspace {
         if (row && (params.state === undefined || row.state === params.state)) rows.push(row)
         if (rows.length === limit) {
           const more = index < page.rows.length - 1 || page.nextCursor !== null
-          next = more ? sessionIndexCursorOf(entry.summary, archived ? 'only' : 'exclude') : null
+          next = more ? phoneCursorOf(entry.summary, archived) : null
           break
         }
       }
       if (rows.length === limit) break
       if (page.nextCursor === null) { next = null; break }
-      if (scanned >= SCAN_LIMIT && last) { next = sessionIndexCursorOf(last, archived ? 'only' : 'exclude'); break }
+      if (scanned >= SCAN_LIMIT && last) { next = phoneCursorOf(last, archived); break }
       cursor = page.nextCursor
     }
     return { rows, counts: this.#counts(liveSessions), next }
