@@ -8510,7 +8510,7 @@ export class Host {
         openRoots: (path, scope, spelling) => scope === 'repository' && path ? this.#repositoryRoots(spelling ?? path, path) : this.#openRoots(path),
         openedAlias: path => this.#openedAlias(path),
         fileRoots: (mode, path, runtime) => this.#fileRoots(mode, path, runtime),
-        confineGitRoot: (root, startFolder) => this.#confineGitRoot(root, startFolder),
+        confineGitRoot: (root, startFolder) => this.#confineGitRoot(root, { startFolder }),
         confineProjectRoot: (root) => this.#confineProjectRoot(root),
         topLevel: (path, signal) => gitOps.topLevel(path, signal),
         realPath: (path) => this.#realPath(path),
@@ -9020,7 +9020,7 @@ export class Host {
    * each open root rather than trusted from the wire, so this never widens
    * past repositories the user has actually opened part of.
    */
-  async #confineGitRoot(root: string, startFolder?: string): Promise<string> {
+  async #confineGitRoot(root: string, { startFolder, requireGit = true }: { startFolder?: string; requireGit?: boolean } = {}): Promise<string> {
     // Before anything resolves it. `realpath` reads a relative path against
     // this process's working directory, so `confine` below only ever saw an
     // absolute one and its own refusal could not fire: a relative root was
@@ -9036,13 +9036,13 @@ export class Host {
       signal.addEventListener('abort', expired, { once: true })
     })
     try {
-      return await Promise.race([this.#confineGitRootWithin(root, signal, startFolder), deadline])
+      return await Promise.race([this.#confineGitRootWithin(root, signal, requireGit, startFolder), deadline])
     } finally {
       signal.removeEventListener('abort', expired)
     }
   }
 
-  async #confineGitRootWithin(root: string, signal: AbortSignal, startFolder?: string): Promise<string> {
+  async #confineGitRootWithin(root: string, signal: AbortSignal, requireGit: boolean, startFolder?: string): Promise<string> {
     // Real paths on both sides. `confine` collapses `..` but cannot see a
     // symlink, so `opened/elsewhere -> /other/repo` passed a lexical test and
     // `git -C` then dutifully followed it into a repository the user never
@@ -9056,7 +9056,7 @@ export class Host {
       return [...new Set(await Promise.all(roots.map(entry => this.#realPath(entry))))]
     }
     if (direct.length && await confine(real, direct).then(() => true, () => false)) {
-      await this.#assertGitDatabaseOpen(real, direct, signal, { otherCheckouts: allOpen })
+      await this.#assertGitDatabaseOpen(real, direct, signal, { requireGit, otherCheckouts: allOpen })
       signal.throwIfAborted()
       return real
     }
@@ -9087,7 +9087,7 @@ export class Host {
     // and then every git verb runs against B — its refs, config and hooks — a
     // repository nobody opened. So the repository git actually resolves for
     // `real` is judged too, by where its database lives.
-    await this.#assertGitDatabaseOpen(real, opened, signal, { fallbackOpened })
+    await this.#assertGitDatabaseOpen(real, opened, signal, { requireGit, fallbackOpened })
     signal.throwIfAborted()
     return real
   }
@@ -9110,7 +9110,8 @@ export class Host {
     real: string,
     opened: readonly string[],
     signal: AbortSignal,
-    { fallbackOpened, otherCheckouts }: {
+    { requireGit, fallbackOpened, otherCheckouts }: {
+      requireGit: boolean
       fallbackOpened?: readonly string[]
       otherCheckouts?: () => Promise<readonly string[]>
     },
@@ -9122,7 +9123,7 @@ export class Host {
       signal.throwIfAborted()
       let read = databases.get(path)
       if (!read) {
-        read = gitOps.commonDir(path, signal)
+        read = gitOps.commonDir(path, signal, { requireGit })
         databases.set(path, read)
       }
       return read
@@ -9166,7 +9167,7 @@ export class Host {
   async #confineProjectRoot(root: string): Promise<string> {
     assertAbsolute(root)
     try {
-      const confined = await this.#confineGitRoot(root)
+      const confined = await this.#confineGitRoot(root, { requireGit: false })
       return (await this.#repoOf(confined))?.root ?? (await this.#topLevelOf(confined)) ?? confined
     } catch (refusal) {
       const real = await this.#projectPath(root)
