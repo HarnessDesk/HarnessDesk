@@ -768,7 +768,20 @@ submenu's `title`. A runtime that describes every choice well still gets one
 line per row, because the person opening the menu already knows what they came
 to pick, and a menu that explains itself on every row has explained nothing. The
 lines that stay are not explanations: a refusal (the reason a row is greyed),
-"Nothing matches" in a filter, and a model the agent can no longer serve.
+"Nothing matches" in a filter, and a model the agent can no longer serve. A
+permission level the adapter marks `risk: 'high'` wears a **Risky** chip on its
+label line rather than its sentence, and a fact the adapter states about a whole
+list (what Manual still runs without asking, or that Workspace write asks before
+each edit on a Windows desk whose sandbox is not ready) is one note under it.
+
+**A row that is only waiting says nothing.** A boolean `disabled` shows the
+row's `title` as its reason, which is right for a refusal and wrong for a row
+greyed because another of the menu's actions is running: the Git pane's More
+menu printed all five of its hovers the moment a fetch began, and every agent
+under *Installed on this Mac* printed its Add sentence while another was being
+added. Such a row is `busy`: out of reach, no line, its title still on hover.
+The row that is running already says what is happening ("Adding…",
+"Refreshing models…"), and a refusal the row has of its own still shows.
 
 ### An earned line has to arrive whole
 

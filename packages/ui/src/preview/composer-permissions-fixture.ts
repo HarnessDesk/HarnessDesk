@@ -14,9 +14,28 @@ const permissionMode: ConfigOption = {
   ],
 }
 export const permissionVariants = [
+  // The adapter's own words (adapter-codex `BUILTIN_PROFILES`, `APPROVALS`,
+  // `REVIEWERS`), so a frame of this menu is the menu a person opens.
   { name: 'Codex', model: 'GPT-6.1 Sol', options: [
     { id: 'permissions', type: 'select', category: '_permissions', label: 'Permissions', currentValue: 'workspace',
-      choices: [{ value: 'workspace', label: 'Workspace write' }, { value: 'full', label: 'Full access', risk: 'high' }] },
+      choices: [
+        { value: 'read-only', label: 'Read only', description: 'Can read the project but not change it.' },
+        { value: 'workspace', label: 'Workspace write', description: 'Can edit files inside the project.' },
+        { value: 'full', label: 'Full access', description: 'No sandbox. Use with care.', risk: 'high' },
+        { value: 'ci', label: 'ci', group: 'Profiles', description: 'A profile from your configuration.' },
+      ] },
+    { id: 'approvals', type: 'select', category: '_permissions', label: 'Approvals', currentValue: 'untrusted',
+      choices: [
+        { value: 'untrusted', label: 'Ask for everything', description: 'Asks you before every command and edit, except known-safe reads such as ls or cat.' },
+        { value: 'on-failure', label: 'Ask on failure', description: 'Runs each command in the sandbox first, and asks you only when one fails there and needs more access.' },
+        { value: 'on-request', label: 'Agent decides', description: 'Works inside the sandbox, and asks you when it judges it needs more, such as the network or files outside the project.' },
+        { value: 'never', label: 'Never ask', description: 'Never asks: what the sandbox refuses simply fails. Use with care.', risk: 'high' },
+      ] },
+    { id: 'approvalsReviewer', type: 'select', category: '_permissions', label: 'Reviewed by', currentValue: 'user',
+      choices: [
+        { value: 'user', label: 'You', description: 'Every approval request comes to you, in this window.' },
+        { value: 'auto_review', label: 'Automatic review', description: 'A review step gathers context and decides by risk before asking you.', risk: 'elevated' },
+      ] },
     { id: 'mode', type: 'select', category: 'mode', label: 'Mode', currentValue: 'default',
       choices: [{ value: 'default', label: 'Default' }, { value: 'plan', label: 'Plan' }] },
   ] as ConfigOption[] },
