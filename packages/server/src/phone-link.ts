@@ -148,6 +148,8 @@ export const PHONE_POLICY: PhonePolicy = {
 export interface PhoneLinkOptions {
   /** Host lifecycle admission; a failed transition cannot leave a paired session with authority. */
   readonly available?: () => boolean
+  /** Whether the Lead is on as the link starts: the link tells connected phones when that changes. */
+  readonly leadOn?: () => boolean
   readonly home: string
   /** 0 picks a free port. */
   readonly port?: number
@@ -394,6 +396,18 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   }) : null
   // What a phone's `screen/state` turns on, as last heard from the window; a change to it is what `screenState` reports.
   let screenKey: string | undefined
+  let leadOn = options.leadOn?.() ?? null
+  // The Lead's record moving is announced on `lead`, but turning the Lead on or off moves no record, so a phone that
+  // last heard the Lead was off stopped asking and kept showing it off. Each switch is said once, with no new polling:
+  // on, with the Lead itself, read once here; off, as a presence change, which a phone answers by asking, being told
+  // the Lead is off, and reading the Lead's own words for why. An off Lead has no projection to send on `lead`.
+  const leadSwitched = (on: boolean) => {
+    feed.poke()
+    if (!on) { service.publish('presence', { v: 1 }); return }
+    void host.call('lead/thread/read', {} as never).then(
+      view => { if (!closed && leadOn === true) service.publish('lead', phoneResult('lead/thread/read', view)) },
+      () => { /* A read refused here leaves the phone to the Lead's next `lead/changed`, as before. */ })
+  }
   // One `thread` event at once, then at most one per interval while the conversation keeps moving; the last change
   // of a burst is always said, so the phone's final read is never older than what happened.
   const threadInterval = options.threadIntervalMs ?? THREAD_INTERVAL_MS
@@ -449,6 +463,10 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     // Session pages extend beyond the metadata snapshot's bounded session portion. Every index change invalidates
     // them, even when that snapshot is byte-for-byte identical.
     else if (notification.method === 'session/indexChanged' || notification.method === 'lead/chats/controlChanged') feed.poke(true)
+    else if (notification.method === 'app/features/changed') {
+      const on = notification.params.lead && !notification.params.problem
+      if (on !== leadOn) { leadOn = on; leadSwitched(on) }
+    }
     // The window's own state carries window titles and the session; a phone is told only that what decides whether it
     // may use the apps moved (the switch, a system grant, the lock, the macOS check), so it reads `screen/state` again.
     // A session or window change alone says nothing new to a phone's Apps page and publishes nothing.
