@@ -10054,7 +10054,9 @@ that was cancelled, declined or expired leaves that key behind. The desk stays
 on production while production holds a finished sign-in and staging does not.
 A desk that finished on both goes to staging, the default. Being signed out of
 production, from the desk or from anywhere else, returns it to staging at once,
-so the next sign-in is a staging one.
+so the next sign-in is a staging one. The record file a desk keeps for each
+service goes with the sealed one: on production it keeps production's record,
+and back on staging it reads staging's.
 `HARNESSDESK_CLOUD_URL` still wins, and a released build is never asked.
 
 Rule: a desk keeps its account and phone links across a change of default

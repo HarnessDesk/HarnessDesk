@@ -126,7 +126,7 @@ export class HarnessDeskAccount {
   readonly #fetch: typeof fetch
   #file: string
   /** This computer's record on the account, kept beside the sealed file and outside the keystore (`#readRecord`). */
-  readonly #recordFile: string
+  #recordFile: string
   /** What `#recordFile` holds, once read; every change goes through `#updateRecord`, one at a time. */
   #record: DeskRecordFile | undefined
   #recordWrites: Promise<unknown> = Promise.resolve()
@@ -221,10 +221,7 @@ export class HarnessDeskAccount {
       }
       if (this.#stay && this.#stay.origin !== this.#base.origin) {
         const kept = accountSecretsFile(this.#options.state.directory, this.#stay.origin)
-        if (!await this.#holdsSession(this.#file, this.#base.origin) && await this.#holdsSession(kept, this.#stay.origin)) {
-          this.#base = this.#stay
-          this.#file = kept
-        }
+        if (!await this.#holdsSession(this.#file, this.#base.origin) && await this.#holdsSession(kept, this.#stay.origin)) this.#useService(this.#stay)
       }
       let bytes: Buffer
       let legacy = false
@@ -329,8 +326,10 @@ export class HarnessDeskAccount {
   }
   /** Changes the record file one change at a time, best effort: a desk that cannot write it signs in as it did before. */
   #updateRecord(change: (record: DeskRecordFile) => DeskRecordFile | undefined): Promise<DeskRecordFile> {
-    const file = this.#recordFile
+    const file = this.#recordFile, origin = this.#base.origin
     const run = this.#recordWrites.catch(() => {}).then(async () => {
+      // A change queued for a service this desk has since left is not made in the file of the one it is on now.
+      if (file !== this.#recordFile) return {}
       const current = await this.#readRecord()
       const next = change(current)
       if (next === undefined) {
@@ -340,7 +339,7 @@ export class HarnessDeskAccount {
       if (next.deskId === current.deskId && next.secret === current.secret) return current
       try {
         await mkdir(this.#options.state.directory, { recursive: true })
-        await writeFile(`${file}.tmp`, JSON.stringify({ version: 1, origin: this.#base.origin, ...next }), { mode: 0o600 })
+        await writeFile(`${file}.tmp`, JSON.stringify({ version: 1, origin, ...next }), { mode: 0o600 })
         await rename(`${file}.tmp`, file)
         return this.#record = next
       } catch { return current }
@@ -880,9 +879,18 @@ export class HarnessDeskAccount {
    */
   #returnHome() {
     if (this.#base.origin === this.#configured.origin) return
-    this.#base = this.#configured
-    this.#file = accountSecretsFile(this.#options.state.directory, this.#base.origin)
+    this.#useService(this.#configured)
     this.#loaded = undefined
+  }
+  /**
+   * Signs in to `base` from now on. Its sealed file and its record file go with it: a desk on production keeps
+   * production's record, never staging's, and the record read for one service is not kept for another.
+   */
+  #useService(base: URL) {
+    this.#base = base
+    this.#file = accountSecretsFile(this.#options.state.directory, base.origin)
+    this.#recordFile = accountRecordFile(this.#options.state.directory, base.origin)
+    this.#record = undefined
   }
   /** Remove this desk's identity after deletion or a cloud rejection of its revoked credentials. */
   deleteAccount() { return this.#serialize(async () => {

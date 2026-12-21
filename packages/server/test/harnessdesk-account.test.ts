@@ -8,7 +8,7 @@ import { Client, start, stop } from './fixtures/harness.js'
 import { StateStore } from '../src/state.js'
 import { RelayUnavailableError } from '@harnessdesk/phone-link'
 import { HarnessDeskAccount, accountRefusalStatus, relayOrigin } from '../src/harnessdesk-account.js'
-import { accountSecretsFile } from '../src/cloud-origin.js'
+import { accountRecordFile, accountSecretsFile } from '../src/cloud-origin.js'
 
 const directories: string[] = []
 after(async () => { for (const dir of directories) await rm(dir, { recursive: true, force: true }) })
@@ -351,9 +351,13 @@ test('revocation detected on metadata refresh clears the stored session', async 
 /** A desk run from source: its own service is staging, and it stays on production (the rig's service) while it may. */
 const STAYING = { cloudUrl: 'https://staging.example.com', staySignedInAt: 'https://cloud.example.com' }
 const reopenStaying = (r: Awaited<ReturnType<typeof rig>>) => {
-  const origins: string[] = []
-  const fetch: typeof globalThis.fetch = (input, init) => { origins.push(new URL(String(input)).origin); return r.request(input, init) }
-  return { origins, service: new HarnessDeskAccount({ state: r.state, cipher: r.cipher, ...STAYING, now: () => 1_000_000, fetch, openExternal: async () => {}, changed: () => {} }) }
+  const origins: string[] = []; const sent: { origin: string; path: string; body: Record<string, string> }[] = []
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const url = new URL(String(input))
+    origins.push(url.origin); sent.push({ origin: url.origin, path: url.pathname, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, string> })
+    return r.request(input, init)
+  }
+  return { origins, sent, service: new HarnessDeskAccount({ state: r.state, cipher: r.cipher, ...STAYING, now: () => 1_000_000, fetch, openExternal: async () => {}, changed: () => {} }) }
 }
 /** Seals a copy of the rig's sign-in as one to `origin`, with or without its finished session. */
 const sealAs = async (r: Awaited<ReturnType<typeof rig>>, origin: string, finished: boolean) => {
@@ -400,6 +404,32 @@ test('a desk whose production session was ended while it was closed opens on its
   origins.length = 0
   await service.signIn().catch(() => {})
   assert.deepEqual([...new Set(origins)], ['https://staging.example.com'])
+  service.close()
+})
+
+test('a desk that stayed on production keeps its record there, and back on its own service uses that one', async () => {
+  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
+  const productionFile = accountRecordFile(r.dir, 'https://cloud.example.com'), ownFile = accountRecordFile(r.dir, 'https://staging.example.com')
+  const production = JSON.parse(await readFile(productionFile, 'utf8')) as { origin: string; deskId: string; secret: string }
+  assert.equal(production.origin, 'https://cloud.example.com')
+  // The record this computer has on its own service, from a sign-in there before.
+  const own = { version: 1, origin: 'https://staging.example.com', deskId: await idFromPub(randomBytes(32)), secret: b64u(randomBytes(32)) }
+  await writeFile(ownFile, JSON.stringify(own))
+  const { sent, service } = reopenStaying(r)
+  await service.setReachable(true)
+  await service.refreshPhones(); await service.relayAccess(true)
+  const renewal = sent.findLast(c => c.path === '/v1/desk/session')!
+  assert.equal(renewal.origin, 'https://cloud.example.com')
+  assert.equal(renewal.body.recordSecret, production.secret, 'it shows production the secret it keeps for that record')
+  assert.deepEqual(JSON.parse(await readFile(productionFile, 'utf8')), production)
+  assert.deepEqual(JSON.parse(await readFile(ownFile, 'utf8')), own, "its own service's record is left as it was")
+  await service.signOut(true)
+  sent.length = 0
+  await service.signIn().catch(() => {})
+  const start = sent.find(c => c.path === '/v1/desk-link/start')!
+  assert.equal(start.origin, 'https://staging.example.com')
+  assert.equal(start.body.replaces, own.deskId, 'and names the record it has there')
+  assert.equal(start.body.recordSecret, own.secret)
   service.close()
 })
 
