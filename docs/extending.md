@@ -121,7 +121,8 @@ the person enters it on the plugin's page in Plugins. The value is stored
 encrypted by the host, the way saved sign-ins are, and is never sent back to
 the window, to an agent, or to the plugin.
 
-Uninstalling asks first and names the stored secrets it deletes, with a
+Uninstalling asks first and names the stored secrets it deletes, counting
+any an earlier version stored that this one no longer declares, with a
 choice to keep them for a later install of the same plugin. An install of
 that id names the kept secrets in its review, before it is agreed to,
 because it will sign with them.

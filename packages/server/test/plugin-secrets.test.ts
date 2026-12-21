@@ -131,6 +131,20 @@ test('a host that cannot encrypt stores no plugin secret, and the signer gets no
   assert.equal(await broker.resolvePluginSecret('acme-deploy', 'deploy'), null)
 })
 
+test('secrets stored for a plugin that it no longer declares as they are are counted, so uninstalling can say they go too', async () => {
+  const broker = new CredentialBroker(join(tempDir('hd-plugin-secrets-'), 'credentials.json'), cipher)
+  await broker.putPluginSecret('acme-deploy', { name: 'deploy', label: 'Deploy token', kind: 'bearer' }, { kind: 'bearer', token: TOKEN }, 'person', '')
+  await broker.putPluginSecret('acme-deploy', { name: 'ci', label: 'CI login', kind: 'basic' }, { kind: 'basic', username: 'dev', password: PASSWORD }, 'person', '')
+  await broker.putPluginSecret('acme-other', { name: 'deploy', label: 'Deploy token', kind: 'bearer' }, { kind: 'bearer', token: TOKEN }, 'person', '')
+  const declared = [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' as const }, { name: 'ci', label: 'CI login', kind: 'basic' as const }]
+  assert.equal((await broker.pluginSecrets('acme-deploy', declared)).undeclared, undefined, 'every stored secret is a declared one')
+  // A later version dropped one and declares the other as another kind: neither is used, and both are still stored.
+  const view = await broker.pluginSecrets('acme-deploy', [{ name: 'deploy', label: 'Deploy login', kind: 'basic' }])
+  assert.deepEqual(view.items.map(item => item.set), [false])
+  assert.equal(view.undeclared, 2)
+  assert.doesNotMatch(JSON.stringify(view), /tok-host-held|pw-host-held/)
+})
+
 test('the vault the host signs with reads the broker, and an ES256 key stored here signs', async (t) => {
   const broker = new CredentialBroker(join(tempDir('hd-plugin-secrets-'), 'credentials.json'), cipher)
   const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })

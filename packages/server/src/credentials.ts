@@ -346,7 +346,13 @@ export class CredentialBroker {
         ...(secret.read ? { read: true as const } : {}),
       }
     })
-    return { pluginId, items, protection: this.protection, available: this.#canSaveSignIns }
+    // What uninstalling would also delete: stored under this id, but not as anything declared now.
+    let undeclared = 0
+    for (const entry of entries.values()) {
+      const stored = entry.writer === 'pluginSecret' && entry.plugin?.id === pluginId ? entry.plugin : undefined
+      if (stored && !declared.some(secret => secret.name === stored.secret && secret.kind === stored.kind)) undeclared++
+    }
+    return { pluginId, items, ...(undeclared ? { undeclared } : {}), protection: this.protection, available: this.#canSaveSignIns }
   }
 
   /** Stores or replaces one declared secret's value. The declaration is the host's record, never the caller's. */

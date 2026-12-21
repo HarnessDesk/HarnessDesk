@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { NO_PERMISSIONS, type PluginIndexState, type PluginInstance, type PluginUpdatesResult, type RuntimeInfo } from '@harnessdesk/protocol'
+import { NO_PERMISSIONS, type PluginIndexState, type PluginInstance, type PluginSecretStatus, type PluginSecretsView, type PluginUpdatesResult, type RuntimeInfo } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -83,7 +83,7 @@ const mount = (over: Partial<AppSnapshot> = {}) => {
     rollbackPlugin: vi.fn(async () => {}),
     setPluginIndex: vi.fn(async () => {}),
     uninstallPlugin: vi.fn(async () => {}),
-    listPluginSecrets: vi.fn(async (pluginId: string) => ({
+    listPluginSecrets: vi.fn(async (pluginId: string): Promise<PluginSecretsView> => ({
       pluginId, protection: 'test encryption', available: true,
       items: [
         { name: 'token', label: 'Test token', kind: 'bearer', set: true },
@@ -173,6 +173,32 @@ it('a git install’s page names the commit it runs and the digest it was instal
   expect(container.textContent).toContain(COMMIT.slice(0, 12))
   expect(container.textContent).toContain('v1.1.0')
   expect(container.textContent).toContain('sha256:7c7c7c7c7c7c')
+})
+
+it('Uninstall counts the secrets an earlier version stored that this one no longer declares, and offers to keep them too', async () => {
+  const { store } = mount()
+  const askUninstall = async (items: readonly PluginSecretStatus[], undeclared: number) => {
+    store.listPluginSecrets.mockImplementation(async (pluginId: string) => ({ pluginId, protection: 'test encryption', available: true, items, undeclared }))
+    const opener = [...container.querySelectorAll('button[class*="_rowButton_"]')].find((one) => one.textContent?.includes('Word count'))!
+    await act(async () => (opener as HTMLButtonElement).click())
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click())
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent === 'Uninstall…')!
+    await act(async () => item.click())
+    return document.querySelector('[role="alertdialog"]')!
+  }
+
+  const dialog = await askUninstall([{ name: 'ci', label: 'CI login', kind: 'basic', set: false }], 1)
+  expect(dialog.textContent).toContain('A secret an earlier version of it stored is deleted too.')
+  const keep = [...dialog.querySelectorAll<HTMLElement>('[role="checkbox"]')].find((one) => one.closest('label')?.textContent?.includes('Keep its stored secret'))!
+  await act(async () => keep.click())
+  expect(dialog.textContent).toContain('A secret an earlier version of it stored is kept for an install of the same plugin.')
+  await act(async () => button('Uninstall', dialog)!.click())
+  expect(store.uninstallPlugin).toHaveBeenLastCalledWith('word-count', { keepSecrets: true })
+
+  const both = await askUninstall([{ name: 'token', label: 'Test token', kind: 'bearer', set: true }], 2)
+  expect(both.textContent).toContain('Its 3 stored secrets, Test token, 2 from earlier versions, are deleted too.')
+  await act(async () => button('Uninstall', both)!.click())
+  expect(store.uninstallPlugin).toHaveBeenLastCalledWith('word-count', {})
 })
 
 it('Uninstall on a plugin’s page asks first, names the stored secrets it deletes, and can keep them (#2768)', async () => {

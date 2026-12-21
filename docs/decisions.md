@@ -10399,7 +10399,8 @@ Uninstall deleted a plugin's stored secrets on one click from its page. A
 secret is not shown again, so deleting one costs a trip to the service that
 issued it. Uninstall now asks first from every place that offers it, names
 the stored secrets it deletes, and can keep them for a later install of the
-same plugin. Kept secrets are tied to the plugin id, not to the package, so
+same plugin. It counts in the secrets an earlier version stored that this
+one no longer declares as they are, since they are deleted too. Kept secrets are tied to the plugin id, not to the package, so
 the review of a later install of that id names them before it is agreed to:
 the new package signs with them under the grants it asks for.
 
