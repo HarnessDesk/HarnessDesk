@@ -949,22 +949,16 @@ export class PluginHostProcess {
         return
       }
       // A crash after a long healthy run is a fresh incident, not the next
-      // rung of the backoff ladder. A process stopped for silence was healthy
-      // only until it last answered or worked (`limits.ts`).
+      // rung of the backoff ladder, and nothing else clears the ladder: a
+      // plugin's events do not, since loading it produces them. A process
+      // stopped for silence was healthy only until it last answered or worked
+      // (`limits.ts`). A counted window clears only with time.
       const restarts = this.#options.restarts
       const ranUntil = limit?.healthyUntil ?? Date.now()
       const lasted = ranUntil - this.#startedAt > (this.#options.healthyRunMs ?? 30_000)
       if (restarts ? Date.now() - this.#lastCrashAt > restarts.withinMs : lasted) this.#crashes = 0
       this.#lastCrashAt = Date.now()
       this.#crashes += 1
-      // A process stopped for a limit comes back looking healthy — it loads,
-      // and its plugin's events clear the ladder — so its limit stops are
-      // counted apart, and only a run that lasted clears them, however it ended.
-      if (lasted) this.#limitStops = 0
-      if (limit) {
-        this.#limitStops += 1
-        this.#crashes = Math.max(this.#crashes, this.#limitStops)
-      }
       this.#logger.warn?.('plugin host exited', { code, signal, crashes: this.#crashes })
       this.#options.onLog?.(`${new Date().toISOString()} ${reason.message}`)
       this.#options.onExit?.({ at: this.#lastCrashAt, code, signal, ...(limit ? { cause: limit.cause, reason: limit.reason } : {}) })
@@ -1142,9 +1136,6 @@ export class PluginHostProcess {
       this.#sendResolvedRoots()
       this.#options.onSnapshot?.()
     } else {
-      // A healthy event stream clears the backoff ladder; a counted window
-      // clears only with time, so a crash soon after a restart still counts.
-      if (!this.#options.restarts) this.#crashes = 0
       const event = this.#checkedEvent(notification.event)
       this.#sendResolvedRoots()
       if (event) this.#options.onEvent?.(event)
@@ -2592,8 +2583,6 @@ export class PluginHostProcess {
 
   /** The sentence of the last stop for a limit, while the crash it counted as is the latest. */
   #lastLimit: string | null = null
-  /** Limit stops in a row with no run between them that lasted. */
-  #limitStops = 0
 
   /** The flag that gives a plugin's JavaScript heap the memory limit; none for the installer. */
   #heapArgs(): readonly string[] {

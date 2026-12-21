@@ -9679,12 +9679,10 @@ the wall clock, so that sleep and a starved host both show — resets the count
 rather than adding to it. One timer per interval serves every process, so the
 cost does not grow with the number of plugins.
 
-**Limit stops are counted apart.** A plugin restarted after a limit stop
-loads, and its loading clears the crash ladder the way any event from a
-plugin does, so limit stops have their own count: only a run that lasted 30 s
-clears it, and a silent process's run is measured to its last answer, not to
-the stop. Where the system's reading is missing and the process's own report
-stands in, each report counts once.
+**A limit stop is a step on the crash ladder.** Only a run that lasted 30 s
+clears the ladder, and a silent process's run is measured to its last
+answer, not to the stop. Where the system's reading is missing and the
+process's own report stands in, each report counts once.
 
 The figures live in `DEFAULT_PLUGIN_LIMITS`
 (`packages/extension-host/src/limits.ts`); a host can pass its own, or turn
@@ -9795,3 +9793,25 @@ settling also changes a stable line, that line is breaking like any other.
   author needs to know why and what to write instead.
 
 Rule: whoever makes a major step writes its guide in the same change.
+
+## Only a run that lasted clears a plugin's restart ladder — 2026-12-20
+
+An installed plugin's process is restarted after 250 ms, 1 s and 4 s, and a
+fourth crash with no healthy run in between stops it until the person starts
+it again. A healthy run was 30 s up, or any event from the plugin. Loading a
+plugin produces events, so every restart counted as healthy as soon as the
+plugin loaded, and a plugin that crashed a few seconds after it loaded was
+restarted every 250 ms without end, its page never saying why.
+
+**Decided:** a healthy run is 30 s up, measured for a silent process to its
+last answer. A plugin's events no longer clear the ladder. A plugin with a
+screen keeps its counted window, which clears only with time. Limit stops
+(memory, silence) no longer need a count of their own: they are steps on the
+same ladder.
+
+**Rejected:** clearing the ladder on events after the first few seconds of a
+run. Any such mark is a second, shorter healthy run, and a plugin that crashes
+just after it would restart without end again.
+
+**The rule:** the restart ladder clears only with time — a run that lasted,
+or a screen's window — never on anything the plugin itself sends.
