@@ -1614,7 +1614,9 @@ that stays shown while the tick is up hears about it through
 
 Where the copy is the row's main action rather than a convenience beside
 some text, `caption` gives it words ("Copy link"), drawn as an outline
-button that reads "Copied" for the same moment.
+button that reads "Copied" for the same moment. Among a banner's actions it
+takes their shape instead: `action` is `primary` or `secondary`, drawn as
+`BannerAction` draws them, at the banner's small size.
 
 ### `CustomizeTabs`
 

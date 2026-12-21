@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from 'react'
 import type { PhoneRelayState } from '@harnessdesk/protocol'
-import { ActionError, Banner, BannerAction, Button, Chip, CodeText, ConfirmDialog, Dialog, PersonFace, Input, Note, NoticeHost, Row, RowAction, Rows, RowValue, Section, SectionHead, Spinner, Switch } from '../design'
+import { ActionError, Banner, BannerAction, Button, Chip, CodeText, ConfirmDialog, CopyButton, Dialog, PersonFace, Input, Note, NoticeHost, Row, RowAction, Rows, RowValue, Section, SectionHead, Spinner, Switch } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { shownDeskName } from '../lib/accounts'
 import { formatAge } from '../lib/usage'
@@ -24,24 +24,40 @@ export const useHarnessDeskAccountAction = () => {
   return { busy, error, run }
 }
 
-const signInLocation = (verifyUrl: string): string => {
+/**
+ * The page to sign in on, as a person would type it on another device: host and path, without the scheme or the code
+ * (the card shows the code beside it). Only a web address is named: a malformed approval URL must not name a
+ * different service, nor be offered to copy.
+ */
+const signInPage = (verifyUrl: string): string | null => {
   try {
     const url = new URL(verifyUrl)
-    if ((url.protocol === 'https:' || url.protocol === 'http:') && url.hostname) return `on ${url.hostname}`
-  } catch { /* A malformed approval URL must not name a different service. */ }
-  return 'using your browser'
+    if ((url.protocol === 'https:' || url.protocol === 'http:') && url.hostname) return `${url.host}${url.pathname === '/' ? '' : url.pathname}`
+  } catch { /* Named as "your browser" below. */ }
+  return null
 }
 
 export const HarnessDeskSignInPending = () => {
   const store = useStore()
   const { harnessDeskAccount: status } = useSnapshot()
   const { busy, error, run } = useHarnessDeskAccountAction()
+  const [copyFailed, setCopyFailed] = useState(false)
   if (status?.status !== 'pending' || !status.pending) return null
-  return <NoticeHost size="compact"><Banner title="Finish in your browser" icon={<Spinner />} role="status" measure="container" layout="stack"
-    actions={<><BannerAction size="sm" disabled={busy} onClick={() => void run(() => store.openHarnessDeskSignIn())}>Open the page again</BannerAction>
-      <BannerAction variant="secondary" size="sm" disabled={busy} onClick={() => void run(() => store.cancelHarnessDeskSignIn())}>Cancel</BannerAction></>}>
-    Sign in {signInLocation(status.pending.verifyUrl)}. Match this code: <CodeText>{status.pending.userCode}</CodeText>.
-    {(error || status.error) && <ActionError>{error || status.error}</ActionError>}
+  const { userCode, verifyUrl, openFailed } = status.pending
+  const page = signInPage(verifyUrl)
+  // The link is always there to copy: a desk reached over a remote session may open the page where nobody is looking.
+  // When the desk knows no browser opened, copying it is the way on, so it leads.
+  const copy = page && <CopyButton caption="Copy link" action={openFailed ? 'primary' : 'secondary'} text={verifyUrl} label="Copy link to the sign-in page"
+    onError={() => setCopyFailed(true)} onCopiedChange={copied => { if (copied) setCopyFailed(false) }} />
+  const reopen = <BannerAction variant={openFailed && page ? 'secondary' : 'primary'} size="sm" disabled={busy} onClick={() => void run(() => store.openHarnessDeskSignIn())}>{openFailed ? 'Try again' : 'Open the page again'}</BannerAction>
+  const cancel = <BannerAction variant="secondary" size="sm" disabled={busy} onClick={() => void run(() => store.cancelHarnessDeskSignIn())}>Cancel</BannerAction>
+  const shownError = copyFailed ? 'The link could not be copied. Type the address instead.' : error || status.error
+  return <NoticeHost size="compact"><Banner title={openFailed ? 'Couldn’t open a browser' : 'Finish in your browser'} icon={<Spinner />} role="status" measure="container" layout="stack"
+    actions={openFailed ? <>{copy}{reopen}{cancel}</> : <>{reopen}{copy}{cancel}</>}>
+    {openFailed
+      ? <>{page ? <>Open <CodeText>{page}</CodeText> on another device and sign in.</> : 'Open the sign-in page on another device.'} Match this code: <CodeText>{userCode}</CodeText>.</>
+      : <>Sign in {page ? <>at <CodeText>{page}</CodeText></> : 'using your browser'}. Match this code: <CodeText>{userCode}</CodeText>.</>}
+    {shownError && <ActionError>{shownError}</ActionError>}
   </Banner></NoticeHost>
 }
 

@@ -10061,3 +10061,38 @@ and back on staging it reads staging's.
 
 Rule: a desk keeps its account and phone links across a change of default
 service; the default applies to the next sign-in, not to one already made.
+
+## Sign in always offers its link — 2026-12-20
+
+Signing a desk in opens the account's link page in the system browser and
+shows a short code to match. On a Linux desktop with no browser installed,
+nothing opened, and the card still said **Finish in your browser** with only
+the host, no way to copy the page's address, and **Open the page again**,
+which asked the same missing browser. The code expired unused.
+
+Two things were wrong, and both are fixed. The card did not know, because on
+Linux Electron starts `xdg-open` and reports success whether or not a browser
+opened. The desktop now runs `xdg-open` itself for sign-in and decides by its
+exit: a non-zero exit, a signal or no `xdg-open` at all is a page that did not
+open. No timer guesses sooner, because an opener can stay running while the
+desktop's own error dialog is up and only fail once it is closed. So the host
+never waits on the open: Cancel and the poll go on, a new attempt clears the
+mark while it runs, and only the latest attempt's answer counts. A failure
+marks the pending sign-in (`openFailed`), and the card says
+**Couldn’t open a browser** and leads with **Copy link**. And the card offered no other way to the page, so it now
+always names the page, host and path, and always offers **Copy link**. The
+desk cannot tell whether a page that opened is in front of anyone: a desk
+reached through a remote session may open it on a screen nobody is looking at.
+
+The card names the page as a person would type it on another device, not the
+whole link. The link's fragment is only the code, which the card already shows,
+and the page asks for the code when it is opened without one. **Copy link**
+copies the whole link, so pasting it fills the code in.
+
+- **Rejected:** showing the link only after a failure, which leaves the
+  remote case, where the desk cannot know, with no way to the page. Also
+  rejected: a QR code of the link. It needs a camera on the other device, and
+  the page is one a person can type in a few seconds.
+
+Rule: a sign-in that needs another device's browser always offers the way to
+reach the page from that device.

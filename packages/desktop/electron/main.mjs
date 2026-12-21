@@ -39,6 +39,7 @@ import { readWindowState, writeWindowState } from './window-state.mjs'
 import { aboutWindowChrome, mainWindowChrome } from './window-chrome.mjs'
 import { isAppNavigation } from './navigation.mjs'
 import { helpLinks } from './help-links.mjs'
+import { createBrowserOpener } from './open-in-browser.mjs'
 import { createMachines } from './machines.mjs'
 import { createRemoteWindow } from './machines-window.mjs'
 
@@ -836,8 +837,9 @@ const start = async () => {
     // The indicator takes no clicks: a phone using an app may click what is under it, and under nothing else of ours.
     computerIndicatorWindows: () => computerIndicator.windowNumbers(),
     // The host pins the service origin and sign-in path before calling this.
-    // Cloud sign-in always leaves the embedded pane for the system browser.
-    accountOpenExternal: url => shell.openExternal(url),
+    // Cloud sign-in always leaves the embedded pane for the system browser,
+    // and fails when no browser opened, so the card can offer its link instead.
+    accountOpenExternal: createBrowserOpener({ platform: process.platform, openExternal: url => shell.openExternal(url) }),
     // A build run out of a checkout signs in to staging, and keeps a production sign-in it already has; a released app,
     // to production. HARNESSDESK_CLOUD_URL wins.
     accountCloudUrl: accountCloudUrl({ source: !app.isPackaged, env: process.env }),
