@@ -463,10 +463,20 @@ const leaseParams = (): { lease?: string } => {
   return lease === undefined ? {} : { lease }
 }
 const remoteWork: PluginWork = {
-  startJob: (_plugin, request) => askHost('jobs/start', { ...leaseParams(), kind: request.kind, ...(request.input !== undefined ? { input: request.input } : {}) }),
-  jobStatus: (_plugin, jobId) => askHost('jobs/status', { jobId }),
+  startJob: (_plugin, request) => askHost('jobs/start', {
+    ...leaseParams(), kind: request.kind,
+    ...(request.input !== undefined ? { input: request.input } : {}),
+    ...(request.waitMs !== undefined ? { waitMs: request.waitMs } : {}),
+  }),
+  // An agent's read names its lease, and the parent takes the reader from there: the reader given here is not sent.
+  jobStatus: (_plugin, jobId, read) => askHost('jobs/status', {
+    jobId,
+    ...(read ? { ...leaseParams(), agent: true } : {}),
+    ...(read?.waitMs !== undefined ? { waitMs: read.waitMs } : {}),
+    ...(read?.wholeLog ? { wholeLog: true } : {}),
+  }),
   listJobs: () => askHost('jobs/list', {}),
-  stopJob: (_plugin, jobId) => askHost('jobs/stop', { jobId }),
+  stopJob: (_plugin, jobId, agent) => askHost('jobs/stop', { jobId, ...(agent ? { ...leaseParams(), agent: true } : {}) }),
   jobProgress: async (_plugin, jobId, progress) => { await askHost('jobs/progress', { jobId, progress }) },
   jobLog: async (_plugin, jobId, line) => { await askHost('jobs/log', { jobId, line }) },
   putArtifact: (_plugin, request) => {

@@ -58,6 +58,7 @@ import { ExtensionsSection } from './Extensions'
 import { CeilingsSection } from './SettingsCeilings'
 import { QuestionWaitSection } from './SettingsQuestionWait'
 import { CarryOnSection } from './SettingsCarryOn'
+import { JobWakeSection } from './SettingsJobWake'
 import { ClientAnswersSection } from './SettingsClientAnswers'
 import { SavedSignIns } from './SettingsSignIns'
 import { BrowserSitesSection } from './SettingsBrowserSites'
@@ -615,6 +616,7 @@ const PermissionsSection = ({ focus = null }: { readonly focus?: string | null }
 
       <QuestionWaitSection />
       <CarryOnSection />
+      <JobWakeSection />
       <GitWriteSettings />
 
       <ClientAnswersSection />
