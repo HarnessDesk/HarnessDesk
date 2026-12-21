@@ -3903,6 +3903,13 @@ export class Host {
     this.#applyBrowserSettings()
     this.#applyTeamSettings()
     await this.#applyPluginSettings()
+    if (this.#disposed) return
+    // Launchers can load plugins before preferences. Apply the saved answer
+    // now that plugin jobs and settings have been restored.
+    await this.#proposedApi.reconsider().catch((error: unknown) => {
+      this.#logger.warn('could not apply the saved proposed API choice to plugins', { error: String(error) })
+    })
+    if (this.#disposed) return
     await this.#evidence.recoverProcesses()
     await this.#evidence.load().catch((error: unknown) => {
       this.#logger.error('the Seat records this desk keeps could not be read', {
