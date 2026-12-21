@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,13 +7,14 @@ import { test, type TestContext } from 'node:test'
 
 import { ExtensionKernel, mergePermissions, type HarnessContext } from '@harnessdesk/cordis-host'
 import { PluginHostProcess, SupervisedExtensionHost } from '@harnessdesk/extension-host'
-import { runtimeId, sessionId, type HostMethodName, type HostToClient, type PluginInstance } from '@harnessdesk/protocol'
+import { PROPOSED_API_PREFERENCE, runtimeId, sessionId, type HostMethodName, type HostToClient, type PluginInstance } from '@harnessdesk/protocol'
 import WebSocket from 'ws'
 
 import { CarryOnService } from '../src/carry-on/service.js'
 import { Host, Logger, StateStore, createDefaultHost, loadBuiltinPlugins, serve, type RunningServer } from '../src/index.js'
 import { ToolGateway } from '../src/tool-gateway.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { until } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
 /**
@@ -39,13 +40,18 @@ const deferred = () => {
 }
 const ENVSPY = fileURLToPath(new URL('../../../extension-host/test/fixtures/plugin-envspy', import.meta.url))
 
-const bootstrapWithInstalledPlugin = async (t: TestContext) => {
+const bootstrapWithInstalledPlugin = async (
+  t: TestContext,
+  prepare?: (saved: StateStore, pluginRoot: string) => Promise<void>,
+) => {
   const root = tempDir('hd-plugin-settings-')
   const pluginRoot = join(root, 'plugins')
   await cp(ENVSPY, join(pluginRoot, 'envspy'), { recursive: true })
-  const saved = new StateStore(join(root, 'state.json'))
+  const statePath = join(root, 'state.json')
+  const saved = new StateStore(statePath)
   await saved.load()
   await saved.setPreferences({ pluginSettings: { envspy: { greeting: 'saved' } } })
+  await prepare?.(saved, pluginRoot)
   const overrides = { HARNESSDESK_HOME: root, HARNESSDESK_PLUGINS: pluginRoot, HARNESSDESK_NO_UPDATE_CHECK: '1' }
   const previous = Object.entries(overrides).map(([name]) => [name, process.env[name]] as const)
   Object.assign(process.env, overrides)
@@ -63,7 +69,7 @@ const bootstrapWithInstalledPlugin = async (t: TestContext) => {
     await bootstrap.host.dispose()
     await bootstrap.extensions.dispose()
   })
-  return bootstrap
+  return { ...bootstrap, statePath }
 }
 
 test('desk startup applies saved plugin settings before opening the gateway or recovering Carry-on', async (t) => {
@@ -93,6 +99,94 @@ test('bare bootstrap starts without plugins from its inherited plugin directory'
   assert.deepEqual((await extensions.stats()).processes, [])
 })
 
+test('an installed plugin queuing a job during apply gets the remembered project', async (t) => {
+  const project = await realpath(tempDir('hd-plugin-project-'))
+  const bootstrap = await bootstrapWithInstalledPlugin(t, async (saved, pluginRoot) => {
+    const previous = new Host({ state: saved, logger: silent })
+    try {
+      await previous.start()
+      await previous.call('workspace/open', { path: project })
+    } finally {
+      await previous.dispose()
+    }
+    await saved.setPreferences({ [PROPOSED_API_PREFERENCE]: true })
+    const directory = join(pluginRoot, 'launch-job')
+    await mkdir(directory)
+    await writeFile(join(directory, 'harnessdesk.plugin.json'), JSON.stringify({
+      id: 'launch-job', name: 'Launch Job', version: '1.0.0', main: './index.js', proposedApi: ['jobs'], permissions: {},
+    }))
+    await writeFile(join(directory, 'index.js'), `export const plugin = {
+      name: 'launch-job',
+      inject: ['tools'],
+      apply(ctx) {
+        ctx.jobs.define('launch', { title: 'Launch job', run: async () => null })
+        // Start once the job definition from this apply has been published.
+        const started = new Promise((resolve) => setImmediate(resolve)).then(() => ctx.jobs.start('launch'))
+        started.catch(() => {})
+        ctx.tools.register({
+          name: 'launch_status', description: 'Wait for the launch job to be recorded.',
+          inputSchema: { type: 'object', properties: {} },
+          execute: async () => (await started).id,
+        })
+      },
+    }`)
+  })
+  const { host, extensions } = bootstrap
+  t.mock.method(ToolGateway.prototype, 'start', () => {})
+  const load = extensions.loadInstalledPlugins.bind(extensions)
+  t.mock.method(extensions, 'loadInstalledPlugins', async (configFor: Parameters<typeof load>[0]) => {
+    await load(configFor)
+    const tool = extensions.list('tool').find((entry) => entry.name === 'launch_status')
+    assert.ok(tool, JSON.stringify(extensions.plugins().find((entry) => entry.identity.id === 'launch-job')?.state))
+    const result = await extensions.invokeTool(tool.id, {}, {})
+    assert.ok(result.ok, JSON.stringify(result))
+  })
+  await loadBuiltinPlugins(bootstrap)
+  await host.start()
+  const jobs = await host.call('jobs/list', {})
+  assert.equal(jobs.length, 1)
+  assert.equal(jobs[0]?.project, project)
+})
+
+for (const failure of ['exitDuringApply', 'throwDuringApply']) {
+  test(`a failed plugin settings apply (${failure}) keeps the working settings`, { timeout: 10_000 }, async (t) => {
+    const bootstrap = await bootstrapWithInstalledPlugin(t)
+    const { host, extensions, statePath } = bootstrap
+    t.mock.method(ToolGateway.prototype, 'start', () => {})
+    await loadBuiltinPlugins(bootstrap)
+    await host.start()
+    const report = async () => {
+      const tool = extensions.list('tool').find((entry) => entry.name === 'spy')
+      assert.ok(tool)
+      const result = await extensions.invokeTool(tool.id, {}, {})
+      assert.ok(result.ok, JSON.stringify(result))
+      const content = result.content[0]
+      assert.ok(content?.type === 'text')
+      return JSON.parse(content.text) as { pid: number; greeting: string; applyGreetings: string[] }
+    }
+    const before = await report()
+    let restarted = false
+    t.after(extensions.subscribe((event) => {
+      if (event.type === 'plugin/added' && event.plugin.identity.id === 'envspy') restarted = true
+    }))
+    const config = { greeting: 'broken', [failure]: true }
+    const saved = await host.call('plugin/configure', { pluginId: 'envspy', config }).then(() => true, () => false)
+
+    const reopened = await new StateStore(statePath).load()
+    assert.deepEqual(reopened.preferences['pluginSettings'], { envspy: { greeting: 'saved' } })
+    assert.equal(saved, false)
+    if (failure === 'exitDuringApply') {
+      await until(() => restarted, 5_000, 'the plugin to restart')
+      const after = await report()
+      assert.notEqual(after.pid, before.pid)
+      assert.deepEqual(after.applyGreetings, ['saved'])
+    } else {
+      assert.equal((await report()).greeting, 'saved')
+    }
+    assert.deepEqual(extensions.plugins().find((entry) => entry.identity.id === 'envspy')?.config, { greeting: 'saved' })
+  })
+}
+
 test('two settings saves during plugin crash recovery leave the newer settings on disk', { timeout: 10_000 }, async (t) => {
   const statePath = join(tempDir('hd-plugin-recovery-'), 'state.json')
   const state = new StateStore(statePath)
@@ -106,11 +200,11 @@ test('two settings saves during plugin crash recovery leave the newer settings o
     },
     beforeStart: async () => { if (++starts > 1) await replacement.promise },
   })
-  const applying = { A: deferred(), B: deferred() }
+  const applying = deferred()
   const extensions = new ExtensionKernel()
   extensions.reconfigure = (_id, config) => {
     const request = proc.reconfigure(config)
-    applying[config['greeting'] as 'A' | 'B'].resolve()
+    if (config['greeting'] === 'A') applying.resolve()
     return request
   }
   const host = new Host({ state, extensions, logger: silent })
@@ -130,9 +224,8 @@ test('two settings saves during plugin crash recovery leave the newer settings o
   await assert.rejects(invoke('spy_exit'), /exited/)
   const save = (greeting: string) => host.call('plugin/configure', { pluginId: 'envspy', config: { greeting } })
   const first = save('A')
-  await applying.A.promise
+  await applying.promise
   const second = save('B')
-  await applying.B.promise
   replacement.resolve()
   await Promise.all([first, second])
 
@@ -140,9 +233,39 @@ test('two settings saves during plugin crash recovery leave the newer settings o
   assert.ok(result.ok)
   const report = result.content[0]
   assert.ok(report?.type === 'text')
-  assert.deepEqual(JSON.parse(report.text).applyGreetings, ['B'])
+  assert.deepEqual(JSON.parse(report.text).applyGreetings, [null, 'A', 'B'])
   const reopened = await new StateStore(statePath).load()
   assert.deepEqual(reopened.preferences['pluginSettings'], { envspy: { greeting: 'B' } })
+})
+
+test('settings saves for different plugins apply independently and both persist', { timeout: 10_000 }, async (t) => {
+  const statePath = join(tempDir('hd-plugin-concurrent-settings-'), 'state.json')
+  const state = new StateStore(statePath)
+  const applying = deferred()
+  const release = deferred()
+  const extensions = new ExtensionKernel()
+  extensions.reconfigure = async (id) => {
+    if (id === 'first') {
+      applying.resolve()
+      await release.promise
+    }
+  }
+  const host = new Host({ state, extensions, logger: silent })
+  t.after(async () => {
+    release.resolve()
+    await host.dispose()
+    await extensions.dispose()
+  })
+  await host.start()
+  const first = host.call('plugin/configure', { pluginId: 'first', config: { greeting: 'A' } })
+  await applying.promise
+  await host.call('plugin/configure', { pluginId: 'second', config: { greeting: 'B' } })
+  const whileApplying = await new StateStore(statePath).load()
+  assert.deepEqual(whileApplying.preferences['pluginSettings'], { second: { greeting: 'B' } })
+  release.resolve()
+  await first
+  const reopened = await new StateStore(statePath).load()
+  assert.deepEqual(reopened.preferences['pluginSettings'], { first: { greeting: 'A' }, second: { greeting: 'B' } })
 })
 
 /** Inspects, then installs what was shown, as the install dialog does. */

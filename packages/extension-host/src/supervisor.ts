@@ -491,10 +491,8 @@ export class PluginHostProcess {
   #startedAt = 0
   #lastCrashAt = 0
   #wantInstalled = false
-  /** The plugin's configuration, replayed into every restarted process. */
+  /** The last accepted configuration, replayed into every restarted process. */
   #config: Readonly<Record<string, unknown>> | null = null
-  /** The configuration included in the current process's load request. */
-  #startingConfig: Readonly<Record<string, unknown>> | null = null
   #disposed = false
   #starting: Promise<void> | null = null
   /** Why the last start was refused before a process was spawned, if it was. */
@@ -796,16 +794,15 @@ export class PluginHostProcess {
     return String(id).slice(this.#prefix.length)
   }
 
-  /** Stores the configuration and sends it; a restarted process is sent it again. */
+  /** Applies settings before replacing the configuration used on restart. */
   async reconfigure(config: Readonly<Record<string, unknown>>): Promise<void> {
     const plugin = this.#options.plugin
     if (!plugin) throw new Error('The installer process runs no plugin to configure.')
-    this.#config = config
     if (this.#wantInstalled && (this.#starting || !this.alive)) {
       await (this.#starting ?? this.ensure())
-      if (this.#startingConfig === config || this.#config !== config) return
     }
     await this.call('plugin/reconfigure', { pluginId: plugin.id, config })
+    this.#config = config
   }
 
   /** Brings the child up if it is not already. Concurrent callers share one start. */
@@ -830,7 +827,6 @@ export class PluginHostProcess {
 
   async #loadInstalled(): Promise<void> {
     const config = this.#config
-    this.#startingConfig = config
     await this.call('plugins/loadInstalled', config === null ? {} : { config })
   }
 
@@ -3733,8 +3729,9 @@ export class SupervisedExtensionHost {
     if (this.#kernelPluginIds().has(pluginId)) return this.#kernel.reconfigure(pluginId, config)
     const member = this.#members.get(pluginId)
     if (!member) return
-    member.config = config
     if (member.proc) await member.proc.reconfigure(config)
+    member.config = config
+    this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
   }
 
   async runCommand(

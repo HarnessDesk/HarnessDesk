@@ -3850,6 +3850,10 @@ export class Host {
     this.#goalWriter = writer
     await this.#state.load()
     if (this.#disposed) return
+    const shellFolder = this.#state.state.workspaces[0]?.realPath ?? this.#state.state.workspaces[0]?.path
+    // Restore the captured grant before a plugin can start a job in the open project.
+    const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
+    this.#shellProject = isShellProjectIdentity(shellIdentity) ? shellIdentity.project : shellFolder ?? null
     // Before any plugin can start a job: what the last desk left running is recorded as interrupted first.
     await this.#jobs.start().catch((error: unknown) => this.#logger.warn('the plugin jobs record could not be read', { error: String(error) }))
     if (this.#disposed) return
@@ -3897,10 +3901,6 @@ export class Host {
         error: error instanceof Error ? error.message : String(error),
       })
     })
-    const shellFolder = this.#state.state.workspaces[0]?.realPath ?? this.#state.state.workspaces[0]?.path
-    // Restore the captured grant, never derive one from Git during startup.
-    const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
-    this.#shellProject = isShellProjectIdentity(shellIdentity) ? shellIdentity.project : shellFolder ?? null
     await this.#laneStore.load()
     // A carry-on claim that was mid-send is asked again, never resent; a wait for a reset re-arms.
     void this.#carryOn.restore().catch(() => { this.#logger.warn('Carry-on incidents could not be restored') })
