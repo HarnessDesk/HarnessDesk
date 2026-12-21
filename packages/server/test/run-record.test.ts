@@ -221,6 +221,24 @@ test('a conversation in a subfolder delivers and records its paths from that sub
   assert.deepEqual((view.entries.find((entry) => entry.kind === 'delivered') as RunRecordDelivered).files.map((file) => file.path), ['src/notes.md'])
 })
 
+test('a turn the quit cuts still puts the files it changed in the run record before the desk is gone', async (t) => {
+  const { cwd, runtime, host, owner, stateDir } = await desk(t)
+  await host.call('turn/send', { ...owner, input: [{ type: 'text', text: 'Change the app.' }] })
+  const record = host.registry.get(owner.runtime, owner.sessionId)!
+  await until(() => record.running.size === 1, 5_000, 'the turn to run')
+  const turnId = [...record.running][0]! as TurnId
+  runtime.emit({
+    type: 'item/completed', sessionId: owner.sessionId, turnId,
+    item: { id: itemId('fc-quit'), type: 'fileChange', status: 'completed', changes: [{ path: 'src/app.ts', kind: { type: 'update' }, diff: '' }] },
+  })
+  await until(() => record.session.turns.some((turn) => turn.items.some((item) => item.id === 'fc-quit')), 5_000, 'the change to be folded in')
+
+  await host.dispose()
+  const after = new RunRecord({ directory: join(stateDir, 'run-record'), consent: async () => [], published: async () => [] })
+  const view = await after.read(cwd, { turnId })
+  assert.deepEqual(view.entries.map((entry) => entry.kind === 'turn' ? entry.changed : entry.kind), [[{ path: 'src/app.ts', change: 'update' }]])
+})
+
 test('a plugin job ends in the run record with the commit it ran at and what it made', async (t) => {
   const { cwd, head, kernel, owner, read, host } = await desk(t)
   await kernel.load({

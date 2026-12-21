@@ -1405,6 +1405,8 @@ export class Host {
   readonly #runRecord: RunRecord
   /** The desk's `deliver_files` tool: a turn's finished files, kept as artifacts (`deliverables.ts`). */
   readonly #deliveries: Deliveries
+  /** Run record lines still being written, which the quit waits for. */
+  readonly #runRecordWrites = new Set<Promise<void>>()
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -3050,7 +3052,7 @@ export class Host {
         return typeof admitted === 'string' ? admitted : admitted?.root
       },
       ends: this.#jobNotices,
-      record: (job, commit) => { void this.#runRecord.job(job, commit).catch(() => {}) },
+      record: (job, commit) => { this.#runRecordWrite(this.#runRecord.job(job, commit)) },
     })
     this.#deliveries = new Deliveries({
       offered: (runtime) => this.runtimeInfo(runtime)?.capabilities.pluginTools === true,
@@ -4774,6 +4776,8 @@ export class Host {
           const turn = record.session.turns.find((entry) => entry.id === id)
           if (turn) this.registry.apply(record.runtime, { type: 'turn/completed', sessionId: record.session.id, turn: cutTurn(turn, now) })
           record.running.delete(id)
+          // What it changed before the cut goes into the run record too; the quit waits for the line below.
+          if (turn) this.#recordTurnFiles(record, String(id))
         }
         if (!record.transcriptIncomplete && !this.#recoveredTranscriptBases.has(record.bodyGeneration)) {
           this.#transcripts.record(record.session, { now: true, insight: this.#turnInsight.forSession(record.runtime, record.session.id), generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch })
@@ -4904,6 +4908,9 @@ export class Host {
     this.#runtimeSubscriptions.clear()
     await serversGone
     await jobsGone.catch((error: unknown) => this.#logger.warn('the plugin jobs record was not closed', { error: String(error) }))
+    // The run record lines of the turns the quit cut and the jobs it stopped.
+    await Promise.all([...this.#runRecordWrites])
+    await this.#runRecord.settled()
     await this.#terminals.dispose()
     clearTimeout(this.#removalSweep)
     await this.#loadouts.close()
@@ -11069,13 +11076,22 @@ export class Host {
     return isAbsolute(own) && pathWithin(canonicalPath(checkout), canonicalPath(own)) ? own : checkout
   }
 
-  /** A turn this host saw run has ended: the files its agent reported changing go into the project's run record. */
+  /**
+   * A turn this host saw run has ended, or was cut by the quit: the files its
+   * agent reported changing go into the project's run record.
+   */
   #recordTurnFiles(record: SessionRecord, turnId: string): void {
     const turn = record.session.turns.find((one) => String(one.id) === turnId)
     if (!turn) return
     const cwd = this.#turnFolder(record)
-    void this.#runRecord.turn({ runtime: String(record.runtime), sessionId: String(record.session.id), turnId }, { cwd }, turn.items)
-      .catch((error: unknown) => this.#logger.warn('a turn\'s changed files could not be added to the run record', { error: describeError(error) }))
+    this.#runRecordWrite(this.#runRecord.turn({ runtime: String(record.runtime), sessionId: String(record.session.id), turnId }, { cwd }, turn.items)
+      .catch((error: unknown) => this.#logger.warn('a turn\'s changed files could not be added to the run record', { error: describeError(error) })))
+  }
+
+  /** A run record line on its way, held until it is written so the quit can wait for it. */
+  #runRecordWrite(write: Promise<void>): void {
+    const held = write.catch(() => {}).finally(() => this.#runRecordWrites.delete(held))
+    this.#runRecordWrites.add(held)
   }
 
   /**
