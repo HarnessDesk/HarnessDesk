@@ -355,6 +355,9 @@ importers:
       '@harnessdesk/responses-gateway':
         specifier: workspace:*
         version: link:../responses-gateway
+      '@lezer/markdown':
+        specifier: ^1.7.2
+        version: 1.7.2
       ws:
         specifier: ^8.22.0
         version: 8.22.0
