@@ -73,6 +73,10 @@ export class Programs {
       server.once('error', reject)
       server.listen(0, '127.0.0.1', () => resolve())
     })
+    // A stub only connects while the host runs it for a call the test awaits,
+    // so the server never has to hold the process open itself: a test that
+    // fails before it disposes its kit still lets the process end.
+    server.unref()
     await mkdir(this.directory, { recursive: true })
     await writeFile(join(this.directory, '.kit-program.mjs'), STUB((server.address() as AddressInfo).port))
     for (const [name, script] of Object.entries(scripts)) await this.set(name, script)

@@ -1836,6 +1836,8 @@ read with `kit.panels()`, which holds the data the plugin last sent.
 `agent.tape()` turns a sitting into a recording, and `agent.replay(tape)` plays
 it back and names each answer that moved. One kit runs at a time in a process,
 and `kit.dispose()` stops the plugin's process and removes the scratch folders.
+Register it with `t.after` as soon as the kit starts. A kit left running keeps
+its plugin's process alive, and with it the test file's.
 
 Like the host, the kit is private to HarnessDesk and is not published. A
 plugin kept elsewhere uses it from a HarnessDesk checkout pinned to the release
