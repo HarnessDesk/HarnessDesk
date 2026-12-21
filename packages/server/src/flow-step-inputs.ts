@@ -8,8 +8,14 @@ export function flowConsentValues(sentence: string, details: FlowJson, input: Fl
     !details || typeof details !== 'object' || Array.isArray(details)) throw new Error('Expected job input and consent details.')
   const values: Record<string, FlowJson> = Object.fromEntries(Object.entries(details))
   const args = input as Record<string, FlowJson>
+  // A consent detail resolves to a scalar, so a known object or array on either
+  // side can never match a value that is still to come.
+  const structured = (value: FlowJson) => value !== null && typeof value === 'object' && !deferred?.has(value)
   for (const [key, value] of Object.entries(values)) {
-    if (Object.hasOwn(args, key) && !deferred?.has(value) && !deferred?.has(args[key]!) && !isDeepStrictEqual(args[key], value)) {
+    if (!Object.hasOwn(args, key)) continue
+    const arg = args[key]!
+    const pending = deferred?.has(value) || deferred?.has(arg)
+    if (pending ? structured(value) || structured(arg) : !isDeepStrictEqual(arg, value)) {
       throw new Error(`Consent detail “${key}” conflicts with the job input.`)
     }
   }

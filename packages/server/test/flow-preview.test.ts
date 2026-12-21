@@ -1374,3 +1374,15 @@ test('consent preview defers build equality when either side comes from an earli
     assert.deepEqual(preview.hostSteps?.[1]?.unresolved, ['steps.make.result.build'])
   }
 })
+
+test('consent preview refuses a detail still to come against a job input that is an object', async () => {
+  const { previews } = setup()
+  const ref = '{ $ref: steps.make.result.build }'
+  const text = source
+    .replace(`details: { build: ${ref} }`, `details: { build: ${ref}, metadata: ${ref} }`)
+    .replace(`input: { build: ${ref} }`, `input: { build: ${ref}, metadata: { channel: "stable" } }`)
+  assert.notEqual(text, source)
+  const preview = await previews.preview('/repo', text)
+  assert.equal(preview.token, null)
+  assert.match(JSON.stringify(preview.problems), /Consent detail “metadata” conflicts with the job input/)
+})
