@@ -9980,3 +9980,60 @@ request that left before the answer.
 
 Rule: a refusal's reason is part of the answer and never waits behind a hold;
 a held queue is visible and releasable from every surface the person uses.
+## A phone waits on the relay for its desk — 2026-12-20
+
+A phone that came through the account relay while its desk was not connected was
+closed at once (`DESK_OFFLINE`), so a phone with its app open dialled again, and
+each dial asked the account service for a ticket, which is a read of its
+database. The phone's back-off bounded those reads, at the
+cost of a desk that came back waiting up to five minutes for an open phone. Now
+the relay holds the phone's socket and hands it to the desk the moment the desk
+connects: no wait, and no ticket while the desk is away.
+
+It is opt-in, so every phone already installed keeps working. A phone that can
+wait sends `x-hd-wait: 1` on the upgrade (`RelayHeaders.wait`); one that does not
+is closed at once as before. The relay says one of two words to a phone that
+waits, as JSON text beside the desk's binary frames (`RelayToPhone`): `away`,
+no desk is connected, and `here`, a desk is connected and has been told the phone
+is there (`open`). The first message on such a socket is always one of them. When
+the desk leaves, a phone that waits is told `away` and kept rather than closed;
+its session with that desk is over, and it starts a new handshake on the same
+socket at the next `here`. A desk that replaces another is the old one leaving and
+the new one arriving.
+
+A phone may have frames of its old session in flight when it is told `away`, and
+the relay cannot tell them from a new handshake. So each `here` carries a number,
+and the relay drops the phone's binary frames until the phone answers with `go`
+and that number (`PhoneToRelay`); the phone sends `go`, then its handshake. A frame
+sent before the phone read `away` arrives before that `go` and is dropped, and a
+`go` for an older `here` opens nothing. Rejected: holding the first frame until
+a desk arrives (the relay keeps no buffer, and that rule is what lets it hold a
+socket for nothing), and timing the phone's hello against a guess of when a word
+would have come.
+
+A phone tells a relay that holds from one that predates it without a timer: it
+says `ping` as it opens. A relay that holds has said its word before the phone
+can ask anything, so `pong` before any word means a relay that does not, and the
+phone starts its handshake as it always did. An old relay with no desk closes the
+phone with `DESK_OFFLINE`, and the phone's back-off applies as before. A query
+parameter or a claim in the ticket was rejected for the opt-in: the ticket is the
+account service's, and a header needs no change there; a WebSocket subprotocol
+names what the frames are, and the frames do not change.
+
+The hold is bounded. Held phones count against the same eight a room takes. A
+hold lasts at most six hours (`maxHoldSeconds`); the relay then closes the phone
+with `DESK_OFFLINE`, what it would have said at once, and the phone's own wait
+decides when to ask for a ticket again, so a computer away for a day costs a
+phone about four tickets. A held phone says `ping` every 25 seconds; one silent
+for 90 seconds is taken for gone when the room next looks (another phone, the
+desk, a hold ending) and is closed rather than handed to a desk. A held socket
+passed the same ticket and revocation checks as a connected one, and a
+revocation closes it the same way.
+
+Holding costs nothing while nothing happens. The room keeps no state of its own
+for a hold beyond the socket's attachment, so it hibernates; the relay answers
+`ping` itself without waking it, and Cloudflare bills neither a hibernated object's
+time nor those answers. The only wake a hold adds is one alarm when the earliest
+hold runs out. The relay has no database, and nothing it does while holding
+reaches the account service.
+

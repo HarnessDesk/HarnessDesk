@@ -1012,6 +1012,13 @@ that connects through the relay must prove the device key the relay names as
 linked, and the session is pinned to the desk key from the pairing code; a new
 phone still waits for **Allow this phone?** on the desk.
 
+A phone that comes while the desk is not connected may say it can wait
+(`RelayHeaders.wait` in `packages/contract/src/relay.ts`). The relay then keeps
+its socket instead of closing it, and announces it to the desk the moment the
+desk connects, exactly as a phone arriving then would be. While it waits, the
+relay tells that phone only whether a desk is connected (`away`, `here`),
+nothing else about it, and the desk sends and receives nothing new.
+
 The relay is also how the desk hears of account changes, since nothing reads the
 account on a timer. When the account ends a phone's link, the relay closes that
 phone's connection and names the phone (`revoked`), whether or not it is
