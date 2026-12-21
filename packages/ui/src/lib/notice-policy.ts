@@ -340,6 +340,7 @@ export const NOTICE_KINDS: readonly NoticeKind[] = [
     ['conversation:fork', 'Branch history', 'The new branch needs its history read again.'],
     ['conversation:verification', 'Verification cancelled', 'A verification request could not be completed.'],
     ['job:ended', 'Background job ends', 'A job the agent started ended while it could not be told, with why no turn started.'],
+    ['plugin:next-conversation', 'Plugins added during a conversation', 'An agent that takes its tools as a conversation opens gets a new plugin’s tools in the next one.'],
   ] as const).map(([kind, title, detail]): NoticeKind => ({ kind, title, detail, lifetime: 'occurrence', use: 'conversation', surfaces: ['conversation'] })),
   {
     kind: 'usage:pace',

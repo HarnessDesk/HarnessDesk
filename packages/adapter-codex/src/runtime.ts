@@ -1516,9 +1516,13 @@ export class CodexRuntime implements AgentRuntime {
     // An older close no longer owns this root's descendants, even while registering.
     this.#delegateSweeps.delete(id)
     // `dynamicTools` is only accepted on thread/start, so a resumed thread keeps
-    // whatever tool set it was created with. The session reports that as stale
-    // rather than pretending newly loaded plugins are available.
-    const session = await this.#register(response.thread, stateFromStartResponse(response), new ToolProjection(), {
+    // whatever tool set it was created with, which the desk did not keep. What
+    // the desk has as the thread opens here is the line a plugin installed
+    // while it is open is measured from (`unofferedTools`).
+    const state = stateFromStartResponse(response)
+    const offered = new ToolProjection()
+    this.#projectTools(offered, { workspaceRoot: state.cwd })
+    const session = await this.#register(response.thread, state, offered, {
       route: options.route ?? null,
       environment: options.environment,
       runtimeServers: options.runtimeServers,
@@ -1591,10 +1595,14 @@ export class CodexRuntime implements AgentRuntime {
       excludeTurns: true,
     })
     const history = await this.#forkedHistory(response.thread)
+    // A branch keeps the tools its thread had, as a resumed thread does.
+    const state = stateFromStartResponse(response)
+    const offered = new ToolProjection()
+    this.#projectTools(offered, { workspaceRoot: state.cwd })
     const session = await this.#register(
       { ...response.thread, turns: history ?? [] },
-      stateFromStartResponse(response),
-      new ToolProjection(),
+      state,
+      offered,
       { route: options.route ?? null, environment: options.environment, runtimeServers: options.runtimeServers },
     )
     if (gitCaller) this.#onGitSession?.(gitCaller, String(session.id))

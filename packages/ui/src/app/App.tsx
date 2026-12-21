@@ -31,6 +31,7 @@ import { Workbench } from '../panels/Workbench'
 import { ShellProvider } from '../panels/views'
 import { Toaster } from '../design'
 import { Notices } from '../components/Notices'
+import { PluginReview } from '../components/PluginReview'
 import { conversationAttention, useConversationOrder } from '../components/SessionTree'
 import { PhoneAsk } from '../components/PhoneSettings'
 import { CommandPalette } from '../components/CommandPalette'
@@ -667,6 +668,8 @@ export const App = () => {
           onClose={cancelled => store.closeRaceStart(cancelled)}
         />
       )}
+      {/* A save from the command line whose plugin now asks for something new: the same dialog as any update. */}
+      <PluginReview />
       {/* One mount for the sheet every door that starts an Agent can raise. */}
       {seatRefusal && (
         <SeatSheet

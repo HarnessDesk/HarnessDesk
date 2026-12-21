@@ -1106,7 +1106,7 @@ Both are [proposed APIs](#proposed-apis), so they can still change: name them
 in the manifest to get them.
 
 ```json
-{ "id": "acme.release", "proposedApi": ["jobs", "artifacts"] }
+{ "id": "acme-release", "proposedApi": ["jobs", "artifacts"] }
 ```
 
 A job's own `job.artifacts.put` comes with `jobs`; `ctx.artifacts` (putting
@@ -1577,8 +1577,9 @@ command line then keeps it honest ([the reference](cli.md)):
 
 ```sh
 harnessdesk plugin check [dir]   # what to change before it installs, one line each
-harnessdesk plugin dev [dir]     # the same check, again on every save
+harnessdesk plugin dev [dir]     # the same check on every save, and the desk reloads it
 harnessdesk plugin pack [dir]    # <id>-<version>.tgz, proved acceptable
+harnessdesk plugin inspect [id]  # what the running desk offers, or one plugin as it sees it
 ```
 
 `check` reads the folder with the host's own code, so it says what an install
@@ -1588,6 +1589,19 @@ folder, and that the package is one the installer accepts. Nothing in the
 plugin runs. `pack` unpacks its tarball the way the installer unpacks an npm
 package, checks it again and reads its manifest before it reports success; the
 tarball is installed with `file:` followed by its absolute path as the npm source. The folder is packed as it is, `node_modules` included, because a plugin's bundled dependencies are what it runs on (leave out what only your tests need); its `.git` folder and earlier tarballs are left out.
+
+`inspect` is the one that asks a running desk. Without an id it lists what
+that desk offers a plugin: the plugin API version a manifest's
+`engines.harnessdesk` is held to, the services every `ctx` has, and each
+proposed API with whether a plugin that names it runs there. With an id it
+shows that plugin as the desk sees it: running, starting, failed with the
+reason, or off; what it may do, in the install dialog's words; its tools with
+the fields each takes, its job kinds, the steps it asks the person about, and
+the fields of its settings. `--json` carries every schema whole. It shows
+names and shapes only: never what is stored in a plugin's settings, and its
+secrets by name, never by value. An agent reads the same through the
+`plugin_inspect` MCP tool, a read like `library_show`; the commands that write
+or watch a folder stay at the command line.
 
 An installable plugin is a directory:
 
@@ -1650,7 +1664,8 @@ what `ctx` offers (`HarnessContext`), the plugin definition
 (`PluginManifestFile` in `manifest-file.ts`), with every type they use from
 `cordis-host` and `protocol` listed under its own name. A test ties
 `PluginManifestFile` to the fields `parseManifest` reads, so a manifest field
-cannot be added without the report seeing it.
+cannot be added without the report seeing it. `harnessdesk plugin inspect`
+prints the version a desk runs, and its services.
 
 Which step a change needs:
 
@@ -1765,6 +1780,9 @@ service is served from the host for an installed plugin's process checks
 contributions, as a job kind and its tools do, is also given the kernel's
 runtime and the plugin as registered there, which owns them.
 
+`harnessdesk plugin inspect` lists the proposals a desk offers, and whether
+each runs there.
+
 This version offers six: `app`, the plugin's side of its own screen
 ([A screen of its own](#a-screen-of-its-own)); `jobs` and `artifacts`
 ([jobs and artifacts](#jobs-and-artifacts)); `consent`, its say before a step
@@ -1783,20 +1801,74 @@ fetched with `npm pack`, so package install scripts never run. Installation
 copies the directory into `~/.harnessdesk/plugins/<id>` (or
 `$HARNESSDESK_PLUGINS`) and records where it came from.
 
-**The development loop:** edit your plugin where it lives, with
-`harnessdesk plugin dev` checking each save (it does not reach the desk: an
-install is a consent given in the app, so the command line has no door to it),
-then press
-**Update from source** in the More menu of its page in Customize › Plugins
-(offered for a plugin installed from a local path). The manifest in your
-folder is read and shown, as for a first install; once you agree, the copy is
-refreshed and the module reloaded — imports are cache-busted, so the new code
-is really the code that runs.
+**The development loop:** install the plugin once by path, then edit it
+where it lives with `harnessdesk plugin dev` running in its folder. Each save
+is checked, and a save that passes is loaded by the desk:
+
+```
+$ harnessdesk plugin dev
+Watching /work/plugins/sample for changes. Press Ctrl-C to stop.
+No problems found.
+✓ Sample plugin: reloaded.
+```
+
+Saves are gathered for a quarter of a second, and the folder is read again
+after it is copied, so a file written in two steps never loads half written:
+a folder that changed while it was copied is read again, and after three tries
+the command waits for your next save.
+
+**The manifest is the line.** A save that leaves `harnessdesk.plugin.json`
+exactly as you agreed to it reloads with nothing to answer. A save that
+changes it loads nothing: the desk opens the same review as **Update from
+source**, with what the plugin now asks for, and the command says it is
+waiting for you. Agree there and the new code loads; close it and the old code
+goes on running, and that manifest is not put to you again.
+
+What the command can reach is narrow. It reloads only a plugin installed by
+path from that same folder, compared by real path, so a link elsewhere does
+not point it at another plugin. It never installs a plugin, never turns on one
+you turned off, and never loads a manifest you did not agree to. It answers
+every other case with one line:
+
+| It prints | Because |
+| --- | --- |
+| `Sample plugin: reloaded.` | the new code is running |
+| `Waiting for you in the desk: …` | the manifest changed; the review is open |
+| `No plugin on this desk was installed from this folder. …` | install it once by path first |
+| `… was not reloaded: … is off …` | turn it on in Customize › Plugins |
+| `… the new code did not start. …` | see below |
+| `Reload from the command line is off on this desk. …` | see below |
+| `No desk is running, so it is only checked.` | it goes on checking, and reloads once a desk answers |
+
+A call that is running when a save lands is not cut short by the copy: the
+plugin is stopped as at any stop, so the call fails with that reason rather
+than mixing old and new code, and a job behaves as it does when a plugin is
+turned off. When the new code fails to start, the old code does not go on
+running: the plugin stays stopped, with the reason on its page and in its log,
+until a save loads code that starts. When the copy itself is refused (a link
+that leaves the folder, a manifest that no longer parses), nothing is
+replaced and the old code runs on.
+
+**Reload from the command line** is a switch in Customize › Plugins, under
+Developer. A released build has it off; a build run from source has it always
+on. With it off, `plugin dev` still checks every save and says the desk did
+not reload. The command is one only the command line can use: an agent's
+tools and the Lead cannot call it (see
+[the decision](decisions.md#a-save-reloads-a-plugin-only-through-the-persons-switch--2026-12-20)).
+Each reload is recorded in the plugin's log and in the desk's audit of
+commands.
+
+**Update from source**, in the More menu of a path-installed plugin's page,
+does the same without the command line. The manifest in your folder is read
+and shown, as for a first install; once you agree, the copy is refreshed and
+the module reloaded. Either way, imports are cache-busted, so the new code is
+really the code that runs.
 
 What is installed is what was shown. The dialog carries back the digest of
 the manifest it displayed, the copy is checked against it before it replaces
 the installed one, and a manifest that changed in between is refused. That
-digest is what the host records as agreed to.
+digest is what the host records as agreed to, and it is the digest a reload
+from the command line compares against.
 
 [`examples/browser-plugin`](../examples/browser-plugin) is all of the above as
 one working plugin — install it by path and read it side by side with this
@@ -1912,8 +1984,93 @@ A plugin made with `harnessdesk plugin new` carries this test already
 `loadInstalled` into a real `ExtensionKernel` and runs the example tool. The
 host package is private to HarnessDesk, so that part of the test runs where
 `@harnessdesk/cordis-host` resolves from the plugin's folder, such as a
-HarnessDesk checkout, and reports itself skipped elsewhere; a test kit an
-author can install on its own is not available yet.
+HarnessDesk checkout, and reports itself skipped elsewhere.
+
+#### The test kit
+
+An in-process kernel answers whether the plugin registers what it should. It
+does not answer whether the plugin works the way a person will run it:
+installed, in a process of its own, with the permission gate between it and
+the machine. `@harnessdesk/plugin-testkit` (`packages/plugin-testkit`) does.
+`startKit` starts the real plugin host with a scratch git checkout as its
+workspace. `kit.load(path)` installs the plugin through the installer, as
+**Add plugin** does, and starts it confined (on Node 26 and later, where the
+runtime can confine it). From there the test plays everyone the plugin talks to:
+
+- **The agent.** `kit.callTool(name, args)` calls a tool the way an adapter does,
+  resolving it by name, running `preToolUse` hooks first and `postToolUse` hooks
+  after. `kit.agent()` is a conversation of its own, and every call it makes is
+  kept in its `transcript`.
+- **The person.** A step that waits for a person (an `action` or
+  `requiresApproval`) is decided by the host before the plugin runs it, as in
+  the app. `consent` answers `'yes'`, `'no'` or `'observe'`, or a function of the
+  question. With no answer the step is refused. `kit.consent.asked` keeps every
+  question with its sentence and action.
+- **The programs.** A program `ctx.shell` runs by name can be scripted with
+  `programs: { xcodebuild: (call) => ({ stdout: '…' }) }`. A function that
+  returns nothing marks the call unexpected. A program with no script runs for
+  real (git does, in the scratch checkout). `kit.ran` lists the scripted calls
+  and `kit.unexpected` the unscripted ones. A program run by an absolute path
+  cannot be scripted, so run it by name.
+- **Other agents.** `agents` is a recording of what `ctx.agents.ask` answers, in
+  order. An ask the recording does not have is refused.
+
+What the manifest does not grant is refused at the gate exactly as in the app,
+and the refusal is the tool's answer:
+
+```js
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { resultText, startKit } from '@harnessdesk/plugin-testkit'
+
+test('archiving waits for a person, and the archive is never uploaded', async (t) => {
+  const kit = await startKit({
+    checkout: { files: { 'VERSION': '1.4.0\n' }, remote: ['main'] },
+    programs: { xcodebuild: (call) => call.args.includes('archive') ? { stdout: 'ARCHIVE SUCCEEDED\n' } : undefined },
+  })
+  t.after(() => kit.dispose())
+  await kit.load(new URL('..', import.meta.url).pathname)
+
+  assert.equal((await kit.callTool('release_archive')).ok, false)       // nobody answered
+  kit.consent.answer('yes')
+  assert.match(resultText(await kit.callTool('release_archive')), /archived/)
+  assert.ok(kit.ran.every((call) => !call.args.includes('-exportArchive')))
+
+  const write = await kit.callTool('release_notes', { text: 'Fixes' })   // no workspace.write
+  assert.match(resultText(write), /Permission denied: workspace\.write/)
+})
+```
+
+A job runs in the plugin's process too. `kit.startJob(kind, input)` starts it
+the way an agent does, `kit.settled(id)` waits for it to end, and
+`kit.artifacts({ job })` and `kit.readArtifact(id)` read what it made. Panels are
+read with `kit.panels()`, which holds the data the plugin last sent.
+`agent.tape()` turns a sitting into a recording, and `agent.replay(tape)` plays
+it back and names each answer that moved. One kit runs at a time in a process,
+and `kit.dispose()` stops the plugin's process and removes the scratch folders.
+Register it with `t.after` as soon as the kit starts. A kit left running keeps
+its plugin's process alive, and with it the test file's.
+
+Like the host, the kit is private to HarnessDesk and is not published. A
+plugin kept elsewhere uses it from a HarnessDesk checkout pinned to the release
+it targets, after `pnpm run build:node`, by resolving the package from there
+(`packages/plugin-testkit/test/kit.test.ts` is the reference, on a sample
+plugin that does one of each thing). The kit needs no network, account or
+agent of the machine's.
+
+`@harnessdesk/plugin-types` (`packages/plugin-types`) is the API as declarations
+alone: `HarnessContext`, `HarnessPluginModule`, `HarnessPlugin` and
+`PluginManifestFile`, written from `packages/cordis-host/plugin-api.md` by
+`pnpm plugin-api` and versioned with `PLUGIN_API_VERSION`. A plugin typed
+against it is typed against exactly what that version promises, and the
+report's `--check` reads the package back with the report's own reader to hold
+it to that. It holds no code and is not published either.
+
+Every built-in plugin is held to the outside path the same way:
+`node script/plugins-out-of-process.mjs` packs each one with `plugin pack`,
+installs it from the `.tgz` into the kit's host, and requires it to come up
+confined with the same tools and contributions it has in process. CI runs it as
+**Built-in plugins out of process** whenever a change touches that path.
 
 ## Writing a runtime adapter
 

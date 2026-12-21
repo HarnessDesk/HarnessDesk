@@ -9613,6 +9613,56 @@ Rule: a plugin step that changes something outside the conversation is a
 declared action, and a public step that cannot be undone is never answered
 once for all.
 
+## A save reloads a plugin only through the person's switch — 2026-12-20
+
+`harnessdesk plugin dev` checks a plugin folder on every save, and on a desk
+that allows it the desk loads each save that passes. The door it uses,
+`plugin/reload`, can only reload. It reaches a plugin the person installed by
+path from that same folder, matched by real path, and only one that is on. It
+loads a copy whose manifest is byte for byte the one the person agreed to; a
+manifest that differs loads nothing, and the window opens the same review as
+Update from source, so a manifest never moves without the person. It never
+installs, never turns a plugin on and never widens what a plugin may reach.
+
+Who may call it follows from what it carries. A plugin runs with the grants
+the person agreed to at install, and an agent runs with the reach its own
+conversation gives it; the two are separate on purpose. Before this door, an
+edit to a plugin's source folder ran only after the person pressed Update
+from source. With it, the edit runs at the next save. The command line holds
+the `run` tier by default and an agent's shell can run the command line, so
+on a desk where anyone at a shell can reload, an edit made from a
+conversation becomes code running under the plugin's grants. That is the
+loop an author wants and a choice the person should make, so it is the
+person's switch: **Reload from the command line**, in Customize › Plugins
+under Developer, off in a released build and always on in a build run from
+source, where plugins are written. Like Allow proposed APIs it is
+machine-local, only its own control writes it, and a backup neither carries
+it nor restores it. The method answers only the command line: an agent's
+tools over MCP and the Lead's door refuse it, since neither is an author at a
+terminal. Each call is in the desk's audit of client calls, and each reload
+is written to the plugin's log with the folder it came from.
+
+A reload is a stop and a start. The running process stops as at any stop, so
+a call in flight fails with that reason rather than finishing on code that is
+gone, and jobs behave as they do when a plugin is turned off. The folder is
+fingerprinted before and after it is copied, so a save written in two steps
+is read again rather than loaded half written. When the new code fails to
+start, the plugin stays stopped with the reason on its page; the old code is
+not kept running.
+
+- **Rejected:** a card for each reload (a save loop asks every few seconds,
+  and a card answered that often is no longer read); loading a changed
+  manifest and showing its grants afterwards (what the person agrees to is
+  the manifest, so it moves only with them); keeping the old code running
+  when the new code fails (the page would show a plugin running code its
+  author has replaced, and the next save would race it); matching the folder
+  by the path the record names (a link would let one folder answer for
+  another plugin's); offering the door to agents' tools (the loop is for an
+  author at a terminal, and an agent that needs a reload can ask the person).
+
+Rule: a door that loads a plugin's code never changes its manifest, never
+turns it on, and opens only on the person's own switch.
+
 ## A job tells the agent that started it when it ends — 2026-12-20
 
 An agent that started a fifteen-minute archive had two choices: call
@@ -10292,3 +10342,36 @@ shows two jobs beneath it, with the rest counted, so a plugin that starts many
 jobs cannot push the desk off the lock screen. Notes, rows and summaries all
 leave with a plugin that stops or is removed, as its cards do; notes are kept
 in memory, so a restart of the desk forgets them as well.
+
+## A plugin installed during a conversation is told there, not carried — 2026-12-20
+
+Some agents take their tools once, as a conversation opens. A Codex thread
+accepts `dynamicTools` only on `thread/start`; resuming or branching it keeps
+the set it was made with. So a plugin installed while such a conversation is
+open never reaches it, and before this the agent was the one who said so, as
+"the requested tools are unavailable", with nothing on the desk to explain it.
+An agent behind the tool bridge has no such gap: the bridge relays MCP's
+`tools/list_changed`, and the agent lists its tools again.
+
+Carrying the tools in would mean starting a new thread under the conversation
+and moving its history across. That changes what the agent remembers and how
+the conversation is stored, for a plugin the person may not even mean to use
+there; a person who does can start a new conversation, which is cheaper and
+says what it does. So the conversation is told instead. A session that cannot
+be handed new tools answers `AgentSession.unofferedTools`: the tools the
+registry has now that it was not offered, by the names the agent would know.
+After a plugin change, once its burst of registry events settles, the host
+asks every open conversation and puts one note in each that names a tool it
+was not told about yet: the new tools arrive in the next conversation you
+start.
+
+The note is the person's, not the agent's: it starts no turn and never reaches
+the model, because the agent cannot act on it. It is said once per plugin,
+not once per registry event, and a note already standing at the end of the
+conversation covers a second plugin installed straight after. A removed tool
+is not counted, since a call to it is already answered with why it failed. A
+resumed or branched thread is measured from what the desk had as it opened
+here, because the set the thread was made with is the agent's and the desk
+did not keep it. Rejected: changing the install result to say the tools reach
+only new conversations, because for an agent behind the bridge that is not
+true; the conversation that misses them is where it needs saying.
