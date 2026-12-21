@@ -118,9 +118,10 @@ test('match narrows a hook to specific tools', async (t) => {
   assert.equal((await kernel.runHooks({ event: 'preToolUse', toolName: 'read', scope: {} })).decision, 'allow')
 })
 
-test('a hung hook is skipped rather than allowed to hang the turn', async (t) => {
+test('an overrunning hook is skipped and later hooks run', async (t) => {
   const kernel = new ExtensionKernel()
   t.after(() => kernel.dispose())
+  let laterRan = false
   await kernel.load(
     hookPlugin('slow', (ctx) =>
       ctx.hooks.register({
@@ -130,30 +131,59 @@ test('a hung hook is skipped rather than allowed to hang the turn', async (t) =>
       }),
     ),
   )
+  await kernel.load(hookPlugin('after-slow', (ctx) => ctx.hooks.register({
+    event: 'preToolUse',
+    priority: 200,
+    handle: () => { laterRan = true },
+  })))
   await settle()
 
   const started = Date.now()
   const verdict = await kernel.runHooks({ event: 'preToolUse', toolName: 'x', scope: {} })
-  assert.equal(verdict.decision, 'allow', 'skipping is fail-open; denying on a bug would be worse')
+  assert.deepEqual(verdict, { decision: 'allow' })
+  assert.equal(laterRan, true)
   assert.ok(Date.now() - started < 1_000, 'the turn was not held up')
 })
 
-test('a throwing hook does not block the turn either', async (t) => {
+test('a throwing preToolUse hook denies even if its error sounds like a timeout', async (t) => {
   const kernel = new ExtensionKernel()
   t.after(() => kernel.dispose())
   await kernel.load(
     hookPlugin('thrower', (ctx) =>
       ctx.hooks.register({
         event: 'preToolUse',
+        timeoutMs: 40,
         handle: () => {
-          throw new Error('hook bug')
+          throw new Error('timed out after 40ms')
         },
       }),
     ),
   )
   await settle()
-  assert.equal((await kernel.runHooks({ event: 'preToolUse', scope: {} })).decision, 'allow')
+  assert.deepEqual(await kernel.runHooks({ event: 'preToolUse', scope: {} }), {
+    decision: 'deny',
+    reason: 'A plugin hook could not run: thrower (preToolUse): timed out after 40ms',
+  })
 })
+
+for (const event of ['postToolUse', 'preTurn', 'postTurn'] as const) {
+  test(`a throwing ${event} observer is logged and later observers run`, async (t) => {
+    const warnings: unknown[] = []
+    const kernel = new ExtensionKernel({ logger: { warn: (_message, details) => warnings.push(details) } })
+    t.after(() => kernel.dispose())
+    let laterRan = false
+    await kernel.load(hookPlugin('observer', (ctx) => {
+      ctx.hooks.register({ event, priority: 10, handle: () => { throw new Error('observer failed') } })
+      ctx.hooks.register({ event, priority: 20, handle: () => { laterRan = true } })
+    }))
+    await settle()
+
+    assert.deepEqual(await kernel.runHooks({ event, scope: {} }), { decision: 'allow' })
+    assert.equal(laterRan, true)
+    assert.equal(warnings.length, 1)
+    assert.match(JSON.stringify(warnings[0]), /observer failed/)
+  })
+}
 
 test('context contributions resolve into labelled text', async (t) => {
   const kernel = new ExtensionKernel()

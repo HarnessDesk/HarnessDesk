@@ -16,6 +16,7 @@ import {
   type ContributionId,
   type ContributionKind,
   type ExtensionEvent,
+  type HookContribution,
   type HookInvocation,
   type HookVerdict,
   type JsonSchema,
@@ -790,20 +791,8 @@ export class ExtensionKernel implements CapabilityRegistry {
       .sort((a, b) => a.priority - b.priority)
 
     for (const hook of matching) {
-      const handler = this.#store.get(hook.id)?.hook
-      if (!handler) continue
-      try {
-        const verdict = await withTimeout(handler(invocation), hook.timeoutMs)
-        if (!verdict || verdict.decision === 'allow') continue
-        return verdict.decision === 'deny'
-          ? { decision: 'deny', reason: verdict.reason }
-          : { decision: 'ask', reason: verdict.reason }
-      } catch (error) {
-        this.#logger.warn?.('hook failed; treating as allow', {
-          event: hook.event,
-          error: String(error),
-        })
-      }
+      const verdict = await this.#invokeHook(hook, invocation)
+      if (verdict.decision !== 'allow') return verdict
     }
     return { decision: 'allow' }
   }
@@ -811,13 +800,16 @@ export class ExtensionKernel implements CapabilityRegistry {
   /**
    * One hook, by id. A plugin host that runs one plugin per process cannot
    * order hooks across plugins itself, so the host orders them and asks each
-   * process for one verdict at a time. A hook that throws or overruns is
-   * skipped, exactly as in `runHooks`.
+   * process for one verdict at a time.
    */
   async runHook(id: ContributionId, invocation: HookInvocation): Promise<HookVerdict> {
     const hook = this.#store.list('hook', invocation.scope).find((entry) => entry.id === id)
-    const handler = hook ? this.#store.get(hook.id)?.hook : undefined
-    if (!hook || !handler) return { decision: 'allow' }
+    return hook ? this.#invokeHook(hook, invocation) : { decision: 'allow' }
+  }
+
+  async #invokeHook(hook: HookContribution, invocation: HookInvocation): Promise<HookVerdict> {
+    const handler = this.#store.get(hook.id)?.hook
+    if (!handler) return { decision: 'allow' }
     try {
       const verdict = await withTimeout(handler(invocation), hook.timeoutMs)
       if (!verdict || verdict.decision === 'allow') return { decision: 'allow' }
@@ -825,7 +817,17 @@ export class ExtensionKernel implements CapabilityRegistry {
         ? { decision: 'deny', reason: verdict.reason }
         : { decision: 'ask', reason: verdict.reason }
     } catch (error) {
-      this.#logger.warn?.('hook failed; treating as allow', { event: hook.event, error: String(error) })
+      const timedOut = error instanceof CallbackTimeout
+      const message = failureText(error)
+      const plugin = [...this.#plugins.values()].find((entry) => entry.instanceId === hook.owner)?.identity.id ?? hook.owner
+      this.#logger.warn?.(timedOut ? 'plugin hook timed out' : 'plugin hook failed', {
+        plugin, hook: hook.id, event: hook.event, error: message,
+      })
+      // Callers ignore postToolUse verdicts, and preTurn and postTurn have no
+      // production callers today. Only preToolUse decides whether a tool runs.
+      if (!timedOut && hook.event === 'preToolUse') {
+        return { decision: 'deny', reason: `A plugin hook could not run: ${plugin} (${hook.event}): ${message}` }
+      }
       return { decision: 'allow' }
     }
   }
@@ -1134,6 +1136,8 @@ const failureText = (error: unknown): string =>
     ? `${error.message}: ${error.errors.map(failureText).join('; ')}`
     : error instanceof Error ? error.message : String(error)
 
+class CallbackTimeout extends Error {}
+
 /**
  * Bound a callback the host does not own.
  *
@@ -1148,7 +1152,7 @@ const withTimeout = <T>(promise: Promise<T> | T, ms: number): Promise<T> => {
   return Promise.race([
     Promise.resolve(promise),
     new Promise<T>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms)
+      timer = setTimeout(() => reject(new CallbackTimeout(`timed out after ${ms}ms`)), ms)
     }),
   ]).finally(() => clearTimeout(timer))
 }

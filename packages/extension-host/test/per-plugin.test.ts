@@ -294,6 +294,25 @@ test('hooks run in priority order across plugins, not in install order', async (
   }
 })
 
+test('installed hooks deny on a throw only when their verdict decides a tool call', async (t) => {
+  const harness = await start(['hook-outcomes'])
+  t.after(() => cleanup(harness))
+  assert.equal(harness.host.list('hook', scope).length, 3)
+
+  await t.test('a rejected preToolUse hook denies', async () => {
+    assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'broken_tool', scope }), {
+      decision: 'deny',
+      reason: 'A plugin hook could not run: hook-outcomes (preToolUse): fixture review failed',
+    })
+  })
+  await t.test('an overrunning preToolUse hook is skipped', async () => {
+    assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'slow_tool', scope }), { decision: 'allow' })
+  })
+  await t.test('a throwing postToolUse observer is skipped', async () => {
+    assert.deepEqual(await harness.host.runHooks({ event: 'postToolUse', toolName: 'broken_tool', scope }), { decision: 'allow' })
+  })
+})
+
 test('a plugin whose manifest changed after it was agreed to does not start', async () => {
   const first = await start(['good'])
   const { dir, store } = first
