@@ -2,18 +2,66 @@ import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join, sep } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
+import { ExtensionKernel } from '@harnessdesk/cordis-host'
+import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 
 import { tempDir } from './scratch.js'
+import { bridgeToolView } from '../src/tool-gateway.js'
 
 import {
   agentEnvironment,
   createToolServer,
   defaultToolBridgeEntry,
+  loadBuiltinPlugins,
   packagedPath,
   toolBridgeEntry,
   writeToolLauncher,
 } from '../src/bootstrap.js'
+
+const extensionsOn = async (t: TestContext, platform: string, release: string) => {
+  const extensions = new SupervisedExtensionHost(new ExtensionKernel(), {
+    env: { HARNESSDESK_PLUGINS: tempDir('hd-platform-plugins-') },
+  })
+  t.after(() => extensions.dispose())
+  await loadBuiltinPlugins(extensions, { platform, release })
+  return extensions
+}
+
+test('built-in plugin state reports a platform refusal once and keeps the reason', async (t) => {
+  const linux = await extensionsOn(t, 'linux', '6.12.0')
+  const mac = await extensionsOn(t, 'darwin', '25.0.0')
+  const oldMac = await extensionsOn(t, 'darwin', '22.6.0')
+  const states = (extensions: SupervisedExtensionHost) => Object.fromEntries(
+    extensions.plugins().map(plugin => [plugin.identity.id, plugin.state]),
+  )
+  const computer = { type: 'unavailable', reason: 'Computer use needs macOS 14 or later.' }
+  const simulator = { type: 'unavailable', reason: 'The iOS Simulator requires macOS and Xcode.' }
+  assert.deepEqual(states(linux)['computer'], computer)
+  assert.deepEqual(states(linux)['simulator'], simulator)
+  assert.deepEqual(states(mac)['computer'], { type: 'active' })
+  assert.deepEqual(states(mac)['simulator'], { type: 'active' })
+  assert.deepEqual(states(oldMac)['computer'], computer)
+  assert.deepEqual(states(oldMac)['simulator'], { type: 'active' })
+  await linux.setEnabled('computer', false)
+  await linux.setEnabled('computer', true)
+  assert.deepEqual(states(linux)['computer'], computer)
+  assert.equal(linux.plugins().find(plugin => plugin.identity.id === 'computer')?.enabled, false)
+})
+
+test('the shared registry and MCP bridge offer native tools only on supported platforms', async (t) => {
+  const linux = await extensionsOn(t, 'linux', '6.12.0')
+  const mac = await extensionsOn(t, 'darwin', '25.0.0')
+  const caller = { runtime: 'example', sessionId: 'example' }
+  const native = /^(computer|ios)_/
+  const macNames = bridgeToolView(mac, caller).tools.map(tool => tool.name)
+  assert.ok(macNames.includes('computer_apps'))
+  assert.ok(macNames.includes('ios_diagnose'))
+  assert.ok(macNames.includes('android_devices'))
+  const expected = macNames.filter(name => !native.test(name))
+  assert.deepEqual(bridgeToolView(linux, caller).tools.map(tool => tool.name), expected)
+  assert.deepEqual(linux.list('tool', bridgeToolView(linux, caller).scope).map(tool => tool.name), expected)
+})
 
 /**
  * The plugin-tool bridge, as the process that actually runs it sees it.

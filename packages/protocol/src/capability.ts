@@ -516,10 +516,11 @@ export type ContributionKind = CapabilityContribution['kind']
 // ------------------------------------------------------------------- plugins
 
 /**
- * Plugin lifecycle, mirroring Cordis fiber states so the UI can show what the
- * kernel actually believes rather than an approximation of it.
+ * A plugin's state on this host, including why it cannot run here before it
+ * has a lifecycle of its own.
  */
 export type PluginState =
+  | { readonly type: 'unavailable'; readonly reason: string }
   | { readonly type: 'pending'; readonly waitingFor: readonly string[] }
   | { readonly type: 'loading' }
   | { readonly type: 'active' }

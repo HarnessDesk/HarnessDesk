@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { SIMULATOR_UDID, leadDisplayName, runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
-import { ComputerEngine, ComputerHelper, IosEngine, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setConsentPort, setPluginSecretVault, withToolCall, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
+import { ComputerEngine, ComputerHelper, computerPlatformProblem, IosEngine, iosPlatformProblem, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setConsentPort, setPluginSecretVault, withToolCall, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { bridgeToolView, invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
@@ -1197,9 +1197,16 @@ const RUNNERS = new Set(['npx', 'bunx', 'pnpx', 'pnpm', 'yarn', 'bun'])
  * Separate from construction so tests can skip it, and ordered so a built-in id
  * cannot be shadowed by an installed plugin claiming the same name.
  */
-export const loadBuiltinPlugins = async (extensions: SupervisedExtensionHost): Promise<void> => {
+export const loadBuiltinPlugins = async (
+  extensions: SupervisedExtensionHost,
+  { platform = process.platform, release }: { platform?: string; release?: string } = {},
+): Promise<void> => {
+  const platformProblems = new Map([
+    ['computer', computerPlatformProblem(platform, release)],
+    ['simulator', iosPlatformProblem(platform)],
+  ])
   for (const plugin of builtinPlugins) {
-    await extensions.loadBuiltin(plugin)
+    await extensions.loadBuiltin(plugin, platformProblems.get(plugin.manifest.id))
   }
   await extensions.loadInstalledPlugins()
 }

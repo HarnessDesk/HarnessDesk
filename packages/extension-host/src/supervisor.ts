@@ -2940,8 +2940,8 @@ export class SupervisedExtensionHost {
   }
 
   /** Loads one of the repository's own plugins, in-proc. Not for third-party code. */
-  async loadBuiltin(plugin: HarnessPlugin): Promise<void> {
-    await this.#kernel.load(plugin)
+  async loadBuiltin(plugin: HarnessPlugin, unavailableReason?: string): Promise<void> {
+    await this.#kernel.load(plugin, unavailableReason)
   }
 
   /**
