@@ -541,6 +541,17 @@ test('plugin inspect says a plugin that is off is off, and refuses an id the des
   assert.equal(missing.stderr, 'No plugin called acme.missing on this desk.\n')
 })
 
+test('plugin inspect names where a plugin installed from git came from: its address, folder, tag and commit', async t => {
+  const commit = 'c0ffee'.padEnd(40, '0')
+  await libraryDesk(t, [], {}, {}, {
+    'plugin/describe': (params: { pluginId: string }) => params.pluginId === DESCRIBED.id
+      ? { ...DESCRIBED, source: { kind: 'git', url: 'https://example.com/acme/plugins.git', ref: 'v1.2.3', commit, directory: 'release' } } : null,
+  })
+  const result = await runCli(t, ['plugin', 'inspect', 'acme.release'])
+  assert.equal(result.code, 0, result.stderr)
+  assert.match(result.stdout, /^Source {2}git\+https:\/\/example\.com\/acme\/plugins\.git#v1\.2\.3:release at c0ffee000000$/m)
+})
+
 test('library show --text prints only the first readable definition, with human text sanitized', async t => {
   const entry = libraryEntry('skill', 'pipe-skill', [], [
     { path: '/home/dev/first', scope: 'user', readBy: [], hollow: false, digest: 'a', readOnly: false },
