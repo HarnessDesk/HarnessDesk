@@ -54,6 +54,32 @@ test('disabled compatibility actions preserve their refusal in More', async () =
   await act(async () => row.click())
   expect(run).not.toHaveBeenCalled()
 })
+test('a refusal every extra row shares is said once above them, not under each', async () => {
+  const run = vi.fn()
+  const extraMore = [
+    { label: 'Hand out', disabled: 'No member is idle' as const, run },
+    { label: 'Start with a team', run },
+  ]
+  render({ more: close => <MenuItem icon={<span />} label="Receipt" onSelect={close} />, extraMore, extraMoreRefusal: 'This Team is wrapped' })
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-topbar="more"] button')!.click())
+  const notes = [...document.querySelectorAll<HTMLElement>('[data-menu-note]')]
+  expect(notes.map(note => note.textContent)).toEqual(['This Team is wrapped'])
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  expect(rows.map(row => row.textContent)).toEqual(['Receipt', 'Hand out', 'Start with a team'])
+  expect(rows[0]!.getAttribute('aria-disabled')).not.toBe('true')
+  for (const row of rows.slice(1)) {
+    expect(row.getAttribute('aria-disabled')).toBe('true')
+    expect(row.querySelector('[data-menu-hint]')).toBeNull()
+    expect(row.title).toBe('This Team is wrapped')
+    expect(row.getAttribute('aria-describedby')).toBe(notes[0]!.id)
+    await act(async () => row.click())
+  }
+  expect(run).not.toHaveBeenCalled()
+})
+test('a refusal with no extra rows draws no note and brings no More', () => {
+  render({ extraMore: [], extraMoreRefusal: 'This Team is wrapped' })
+  expect(host.querySelector('[data-topbar="more"] button')).toBeNull()
+})
 test('the same fixed slots survive publications without tabs, views or worded verbs', () => {
   for (const place of ['Short', 'A long conversation title that must truncate within the design measure']) {
     render({ place, tabs: [{ value: 'board', label: 'Board', count: 7, run: () => {} }], tab: 'board',

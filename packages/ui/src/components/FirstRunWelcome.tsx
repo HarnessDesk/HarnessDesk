@@ -195,7 +195,7 @@ export const FirstRunWelcome = ({
                   {close => <Menu close={close}>
                     <MenuNote>Add to check whether an agent is ready.</MenuNote>
                     {foldedOffers.map(offer => <MenuItem key={offer.key} label={`Add ${offer.name}`}
-                      title={addInstalledTitle(offer.name)} disabled={installed.busy !== null}
+                      title={addInstalledTitle(offer.name)} busy={installed.busy !== null}
                       onSelect={() => void installed.add(offer.key)} />)}
                   </Menu>}
                 </Popover>} />

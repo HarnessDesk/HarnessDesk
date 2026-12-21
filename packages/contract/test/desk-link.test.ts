@@ -38,3 +38,27 @@ test('account profile updates accept exactly a nickname or explicit reset', () =
   assert.equal(update.safeParse({ nickname: null }).success, true)
   for (const value of [{}, { nickname: '' }, { nickname: ' ' }, { nickname: 'a'.repeat(81) }, { nickname: 1 }, { nickname: 'Jane', accountId: 'acct-b' }, { nickname: 'Jane', name: 'Other' }, { nickname: null, email: 'other@example.com' }]) assert.equal(update.safeParse(value).success, false)
 })
+
+// #2743: signing the same computer in again reuses its record instead of adding a second one.
+test('a sign-in may name the record it replaces, and only a real desk id', () => {
+  const start = { deskPub: 'A'.repeat(43), name: 'Studio Mac', challenge: 'A'.repeat(43), sig: 'A'.repeat(86) }
+  assert.equal(contract.StartDeskLinkRequest.safeParse({ ...start, replaces: deskId, recordSecret: 'A'.repeat(43) }).success, true)
+  assert.equal(contract.StartDeskLinkRequest.safeParse({ ...start, replaces: 'bad' }).success, false)
+  assert.equal(contract.StartDeskLinkRequest.safeParse({ ...start, recordSecret: 'A'.repeat(22) }).success, false, 'a record secret is 32 bytes')
+  // An older service strips the field, so a desk that sends it still starts a sign-in there.
+  assert.equal('replaces' in contract.StartDeskLinkRequest.omit({ replaces: true }).parse({ ...start, replaces: deskId }), false)
+  const session = { deskPub: 'A'.repeat(43), challenge: 'A'.repeat(43), sig: 'A'.repeat(86) }
+  assert.equal(contract.DeskSessionRequest.safeParse(session).success, true)
+  assert.equal(contract.DeskSessionRequest.safeParse({ ...session, deskId, recordSecret: 'A'.repeat(43) }).success, true)
+  assert.equal(contract.DeskSessionRequest.safeParse({ ...session, deskId: 'bad' }).success, false)
+})
+test('the approval page learns what approving reuses and may remove a stale copy in the same approval', () => {
+  const lookup = { name: 'Studio Mac', deskId, expiresAt: 1 }
+  assert.equal(contract.LookupDeskLinkResponse.safeParse(lookup).success, true, 'an older service says neither')
+  assert.equal(contract.LookupDeskLinkResponse.safeParse({ ...lookup, replaces: { deskId, name: 'Studio Mac' }, sameName: [{ deskId, createdAt: 1 }] }).success, true)
+  assert.equal(contract.LookupDeskLinkResponse.safeParse({ ...lookup, sameName: Array.from({ length: 9 }, () => ({ deskId, createdAt: 1 })) }).success, false)
+  assert.equal(contract.ApproveDeskLinkRequest.safeParse({ userCode: 'ABCD-EFGH' }).success, true)
+  assert.equal(contract.ApproveDeskLinkRequest.safeParse({ userCode: 'ABCD-EFGH', remove: [deskId] }).success, true)
+  assert.equal(contract.ApproveDeskLinkRequest.safeParse({ userCode: 'ABCD-EFGH', remove: ['bad'] }).success, false)
+  assert.equal(contract.ApproveDeskLinkRequest.safeParse({ userCode: 'ABCD-EFGH', remove: Array.from({ length: 9 }, () => deskId) }).success, false)
+})

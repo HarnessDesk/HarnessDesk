@@ -5444,9 +5444,11 @@ only while signed in (2026-11-01). These separate lifetimes keep each
 operation within the connection the person chose.
 
 What a phone still paired here can do after the desk signs in again
-(2026-12-11). Signing back in names the desk to the account with a new key, so
-the account's links to the old desk are gone and the phone's saved route to it
-ends. The phone-link registry is untouched, so a phone whose key it still holds
+(2026-12-11). Signing back in after a sign-out that reached the account names
+the desk to the account with a new key, so the account's links to the old desk
+are gone and the phone's saved route to it ends. (A record still on the
+account, such as one left by a desk that lost its key, is reused with its
+links instead: "One computer is one record on the account", 2026-12-20.) The phone-link registry is untouched, so a phone whose key it still holds
 (allowed once, not removed) signs in again with that key, near or through the
 relay, as soon as it has a route: from a new pairing code's invite, which links
 it to the new desk without spending the code. It is not asked about again,
@@ -9691,6 +9693,34 @@ first read is the whole end again, which is the safe answer.
 Rule: a job's end reaches the agent through the desk's existing ways of
 speaking into a conversation, as the desk's words, and only the person's own
 messages and choices decide how many turns it may start.
+## Cordis moves by an exact pin, and each move is read first — 2026-12-20
+
+`packages/cordis-host` depends on `@deepseek-ai/cordis` at one exact version,
+never a range, and the version moves only in a change of its own. Before it
+moves, the published package of the new version is compared with the old one:
+same publisher, same licence, no install scripts, and its source diff read for
+anything a kernel should not do (open a socket, start a program, read the
+environment). What changed is written here, one line per item that touches
+this package.
+
+**4.0.4 → 4.2.1.** Publisher, licence (MIT) and the optional loader and
+include peers are as before; `@deepseek-ai/cosmokit` moves to 1.10.1 with
+only its version changed.
+- A service call is attributed to the plugin that made it, now by a use-site
+  context Cordis carries separately from the definition site. `HostRuntime`
+  reads the owner from that context, so a call through another plugin's
+  service is the caller's, in its grants and its cleanup
+  (`packages/cordis-host/test/cordis.test.ts`).
+- A plugin that provides a service now stops only after the plugins using it
+  have finished stopping, so a dependent's teardown can still call it.
+- Every listener of an event runs even when one throws; the failures arrive
+  together as one `AggregateError` whose message names only the event. The
+  kernel spells out each reason when it reports a tool or command failure.
+- Renamed members (`Service.config`, `resolveConfig`, `ctx.root`) are not
+  used here; plugins never import Cordis, so none of them could see one.
+
+**The rule:** a Cordis version is changed alone, pinned exactly, and only
+after its published diff has been read and summarised here.
 
 ## A major plugin API step comes with an upgrade guide — 2026-12-20
 
@@ -9734,3 +9764,276 @@ settling also changes a stable line, that line is breaking like any other.
   author needs to know why and what to write instead.
 
 Rule: whoever makes a major step writes its guide in the same change.
+
+## Plugin secrets are a proposal — 2026-12-20
+
+Signing a request with a plugin's secret, and `ctx.secrets`, are new and
+will change once plugins use them, so they are a proposal rather than
+members of `HarnessContext`: `defineProposal('secrets', …)` in
+`packages/cordis-host/src/secrets.ts`, with `ctx.secrets` declared on `ProposedApis`
+beside it. A signed request goes through `ctx.http.fetch`, a stable member,
+so `auth` is held to the proposal where it is used: the host refuses it, with
+the proposal's own sentence, for a plugin whose start was not given
+`secrets`, and the parent of a plugin's process checks its own record
+(`assertProposal`) before it serves a `secrets` call or an `http` call with
+`auth`. The child's refusal is a courtesy; the parent's is the check.
+
+The declarations, `permissions.secrets`, are the versioned manifest. They
+were a list of names; they are now a list of names or objects, and a name
+still reads as a bearer token. Every manifest that was valid still is and
+still means the same, so the plugin API gate counts it as a wider input: a
+minor step.
+
+- **Rejected:** a major step for the widening (it would refuse every plugin
+  made for 1.x over a change none of them can notice); keeping `auth` off
+  `HttpRequestInit` and offering signing on `ctx.secrets` instead (a second
+  way to make a request, with its own grant checks to keep in step).
+
+Rule: a service that is part of a proposal but reached through a stable
+member checks the plugin's granted proposals at that member, and the parent
+checks again for a plugin's process.
+## The Permissions menu lists names; a risky level wears one word — 2026-12-20
+
+Reverses "A permission level says under its name what it lets through"
+(2026-12-09) for the menu, not for the chip. With every level's sentence
+under its name, the Permissions menu of an agent with sandbox levels,
+profiles, approvals and a reviewer ran past the window's height and read
+as a manual: eleven rows, nine of them two or three lines tall. Every
+other composer menu already lists names only (the pass of 2026-11-25 in
+docs/design.md), and the reason round 18 gave, that a name cannot say what
+the level lets through, is answered once the person hovers, and on the
+chip, whose name and hover open on "Permissions:" and carry the chosen
+level's sentence.
+
+So a permission choice keeps its runtime's sentence on hover only, where it
+is also the row's accessible description. A choice the adapter marks
+`risk: 'high'` (full access, never asking, bypassing permissions) wears a
+**Risky** chip on its label line: the one fact a person must not miss,
+said in a word, at no row height. The note over the menu says whom the
+setting is for in a few words ("For this chat."); how a level carries to
+the project's next chat stays on the chip's hover. A fact that varies by
+computer stays in view: Codex states that Workspace write asks before each
+edit where its Windows sandbox is not ready as one option note under the
+list, rather than as that row's second line.
+
+The same audit found menus whose rows grew a line only while something
+ran: a boolean `disabled` shows `title` as the reason, so rows greyed for a
+moment printed every hover at once. Changing what `disabled` does would have
+silenced the many refusals that are written as titles, so a row that is only
+waiting is a separate state, `busy`, which disables it and shows nothing.
+
+Rule: a composer menu row has no second line unless it is a refusal; a
+choice's meaning is its `title`, and a level that widens the agent the most
+is marked with a chip, not a sentence. A row greyed only while another of
+its menu's actions runs is `busy`, never a refusal.
+
+## A refusal every row of a group shares is the group's — 2026-12-20
+
+The Permissions pass found no other menu with lines in its resting state, but
+found menus that grew one line per row once refused, all for the same reason:
+a wrapped Team's row and place menu (Rename, Run again…, Stop run…), every
+action on a wrapped Team's board card, six of a stopped Seat's seven actions,
+and a composer option the agent will not change right now, which said why in a
+note and again under each of its choices. Rule 9 already said a sentence
+identical on every row belongs to the group as one `MenuNote`; what was missing
+was a way to say "these rows are refused for the reason the group states"
+without losing the reason for anyone who does not see the note.
+
+So the design system has `MenuGroup` with a `refusal`. It draws that reason as
+one note above its rows and turns its `MenuItem`, `MenuToggle` and `Submenu`
+rows off with no line; each row keeps the reason as its hover, and names the
+note as its accessible description, so a keyboard user still lands on the dim
+row and hears why. Without a refusal the group draws nothing, so a screen wraps
+the rows a state can refuse and leaves them wrapped. A row's own reason waits
+while the group refuses, and a nested group adds nothing, so the outer reason
+is the one said. The top bar's More, whose page rows arrive as data rather
+than as children, takes the same reason as `extraMoreRefusal` (a page's
+`moreRefusal`) and draws those rows inside a `MenuGroup`, so a wrapped Team's
+Hand out and Start with a team say it once too.
+
+Rejected: a refusal on `Menu` itself. Most of these menus have a row the reason
+does not touch — a wrapped Team's pull request, a stopped Seat's conversation,
+which the note itself points to — and a flyout is a level of its own. Also
+rejected: dropping the reason and leaving only `title`, as `busy` does. A busy
+row's neighbour says what is happening; a refused group has no such row, and a
+reason that only a pointer can find is not one a person is given.
+
+Rule: rows refused for one shared reason are a `MenuGroup` with that `refusal`;
+a reason only one row has stays on that row.
+## One computer is one record on the account — 2026-12-20
+
+A desk's account record was named by its key: the record id is a hash of the
+desk's public key, and the key lives only in the sealed account file. A desk
+that lost the key behind that file (a keystore reset, a new keyring) signed in
+again with a new key and so as a new record, and the account listed the same
+computer twice under one name. A phone linked to it stayed tied to the first
+record, whose relay room no desk joins any more, and kept trying it; the desk,
+on the new record, had no link for the phone and called it not signed in. Only
+Remove on the desk and a new pairing ended it (#2743).
+
+The desk now keeps the id of its record beside the sealed file, in
+`account-<origin hash>.desk.json` (mode 0600), outside the keystore and
+outside backups, with a random secret it made for that record; the service
+keeps only the secret's hash with the record, given at sign-in or, for a
+record approved before this, by the next session of the key that holds it. A
+desk whose sealed file can no longer be opened still has both. Signing in
+again names the record (`StartDeskLinkRequest.replaces`) and shows the secret.
+A desk id travels in every pairing code, so the id alone proves nothing; the
+secret is what shows this is the same computer. When the account that approves
+the sign-in is the one that owns that record, the record is still on the
+account, and the secret matches, the approval reuses it: the record takes the new key and the desk's name, the
+service ends whatever the old key still had open (desk and phone sockets, as a
+revocation does), and the record's phone links stay. The desk follows: the
+approved id may be its key's own or the one it named, nothing else, and a
+session for a reused record names it (`DeskSessionRequest.deskId`), signed with
+the key the record now holds. A phone that linked to the record keeps working:
+its next connection is to the same room, where the desk now is. The sealed
+file keeps the reused id, and the plain file is rewritten from every account
+read, kept across sign-out (an offline sign-out leaves the record on the
+account) and removed with the account.
+
+The service decides, and only for its own: `replaces` is ignored when the
+record belongs to another account, was removed, does not exist, or has no
+matching secret, and the sign-in adds a record as before. One account's sign-in never changes another
+account's record. A record removed from the account (a sign-out that reached
+the service, or Remove elsewhere) is not reused either; its links were revoked
+then, and they stay revoked, as the 2026-10-25 entry says of signing back in.
+
+A desk that lost the id as well, which is every desk that lost its key before
+this, cannot prove which record it was. For that, the approval page lists the
+account's other computers with the same name, each with the day it was added,
+and approving may remove the ones ticked in the same step
+(`ApproveDeskLinkRequest.remove`): the person, who knows the old copy, decides
+in the place they are already deciding. A phone linked only to a removed copy
+is told to pair again, on both sides. The desk lists a phone it holds that the
+account does not link to it as one to pair again (`signed-in-not-linked`), and
+says so whether or not the phone has said it is signed in, since a phone that
+cannot reach the desk reports nothing; only a phone that said it is signed out
+is called not signed in.
+
+Rejected: keying the record on a stable machine id. Every platform offers
+one, none is the same across a reinstall or a cloned disk, and the account
+would then trust a value any program on the computer can read and claim.
+Rejected: keeping the old key outside the keystore so it survives. The key is
+what makes the desk the desk; it belongs where the operating system guards it.
+The record secret outside it is worth far less: it only lets a sign-in that
+the account's owner approves take the record's place.
+Rejected: reusing a same-name record without the person's say. A name is not
+proof, and two computers may share one.
+
+Rule: a desk record is reused only on the proof of the computer that holds its
+secret and the approval of the account that owns it; anything else adds a record, and
+a stale copy is removed by the person, not inferred.
+## A refusal's reason goes next, and a phone can see and release held replies — 2026-12-20
+
+A Stop holds the queue, and that stays. It is the case the queue was designed
+around (`docs/message-queue.md`, "Delivery only on a clean finish"): a stop may
+mean "stop everything", and the cost of guessing wrong is a turn nobody wanted.
+
+Deny with a reason was caught by that rule by accident (#2746). Some agents
+take a refused command as the end of their turn, which the host records as
+interrupted, so the queue held, with the reason the person had just typed
+sitting inside it behind the replies they wrote earlier. The reason is the
+answer to the agent's own request: it belongs to the turn that asked, and it
+was never a message the person might want to take back. So `turn/queue` takes
+`afterDeny`, and a message queued with it goes next: to the head of the
+queue, past any hold. On an idle conversation it goes at once and the queue
+resumes behind it. Mid-turn it is marked the way **Send now** marks its message
+on a runtime that cannot steer, so the turn's end sends it even when that end
+is interrupted, and the drain carries on. This is the same path Send now
+already takes, with no runtime named and no capability needed, because every
+runtime ends a turn. A Stop the person presses after the reason was queued
+clears the mark, so a person's Stop still always holds. The desk's card and
+the phone's deny both use it; `afterDeny` with a send time is refused.
+
+The phone could not see any of this. It showed a held queue as a note telling
+the person to go to the desk, and a reply from the phone into a held queue was
+refused. Both are wrong for a person who is away from the desk, which is the
+phone's whole reason to exist. A thread now carries the queue (`queue`: each
+waiting reply's words, scrubbed like the transcript and cut to 600
+characters, and the hold's reason), `workspace/session/queue` continues or
+discards it at the Run tier, and the conversation's `session/queue` event
+pokes the phone's feed, so the phone's view follows the desk's strip rather
+than a stale snapshot. A desk with all of that says `capabilities.queue`.
+
+A reply the person sends from the phone into a held queue releases it and
+waits its turn behind the replies already there, in the order typed. That is
+the desk's own answer: **Send now** on a held queue sends the head and resumes.
+A phone has no strip to choose a row from, so the reply goes last, and the
+person who typed it has said, by typing it, that the agent should carry on.
+This is also what an older phone gets from a newer desk: its reply is no
+longer refused, it releases the queue. A message the Lead sends into a held
+queue is still refused; releasing replies the person held is the person's
+choice, not the Lead's.
+
+A held queue is no longer a reason a deny's reason goes unsent, as the
+2026-12-19 entry had it. `unsentReason` stays for a full queue and for a
+request that left before the answer.
+
+- **Rejected:** not holding on an interrupted turn whose last event was a
+  refused approval. The host would have to guess which ends were caused by the
+  refusal, per runtime, and a person's Stop pressed in the same moment would
+  look the same. Marking the message the person typed is exact.
+- **Rejected:** sending a phone reply into a held queue first, ahead of the
+  held ones. The desk never reorders what is waiting without the person moving
+  a row, and a phone that wants that can discard the waiting replies first.
+
+Rule: a refusal's reason is part of the answer and never waits behind a hold;
+a held queue is visible and releasable from every surface the person uses.
+## A phone waits on the relay for its desk — 2026-12-20
+
+A phone that came through the account relay while its desk was not connected was
+closed at once (`DESK_OFFLINE`), so a phone with its app open dialled again, and
+each dial asked the account service for a ticket, which is a read of its
+database. The phone's back-off bounded those reads, at the
+cost of a desk that came back waiting up to five minutes for an open phone. Now
+the relay holds the phone's socket and hands it to the desk the moment the desk
+connects: no wait, and no ticket while the desk is away.
+
+It is opt-in, so every phone already installed keeps working. A phone that can
+wait sends `x-hd-wait: 1` on the upgrade (`RelayHeaders.wait`); one that does not
+is closed at once as before. The relay says one of two words to a phone that
+waits, as JSON text beside the desk's binary frames (`RelayToPhone`): `away`,
+no desk is connected, and `here`, a desk is connected and has been told the phone
+is there (`open`). The first message on such a socket is always one of them. When
+the desk leaves, a phone that waits is told `away` and kept rather than closed;
+its session with that desk is over, and it starts a new handshake on the same
+socket at the next `here`. A desk that replaces another is the old one leaving and
+the new one arriving.
+
+A phone may have frames of its old session in flight when it is told `away`, and
+the relay cannot tell them from a new handshake. So each `here` carries a number,
+and the relay drops the phone's binary frames until the phone answers with `go`
+and that number (`PhoneToRelay`); the phone sends `go`, then its handshake. A frame
+sent before the phone read `away` arrives before that `go` and is dropped, and a
+`go` for an older `here` opens nothing. Rejected: holding the first frame until
+a desk arrives (the relay keeps no buffer, and that rule is what lets it hold a
+socket for nothing), and timing the phone's hello against a guess of when a word
+would have come.
+
+A phone tells a relay that holds from one that predates it without a timer: it
+says `ping` as it opens. A relay that holds has said its word before the phone
+can ask anything, so `pong` before any word means a relay that does not, and the
+phone starts its handshake as it always did. An old relay with no desk closes the
+phone with `DESK_OFFLINE`, and the phone's back-off applies as before. A query
+parameter or a claim in the ticket was rejected for the opt-in: the ticket is the
+account service's, and a header needs no change there; a WebSocket subprotocol
+names what the frames are, and the frames do not change.
+
+The hold is bounded. Held phones count against the same eight a room takes. A
+hold lasts at most six hours (`maxHoldSeconds`); the relay then closes the phone
+with `DESK_OFFLINE`, what it would have said at once, and the phone's own wait
+decides when to ask for a ticket again, so a computer away for a day costs a
+phone about four tickets. A held phone says `ping` every 25 seconds; one silent
+for 90 seconds is taken for gone when the room next looks (another phone, the
+desk, a hold ending) and is closed rather than handed to a desk. A held socket
+passed the same ticket and revocation checks as a connected one, and a
+revocation closes it the same way.
+
+Holding costs nothing while nothing happens. The room keeps no state of its own
+for a hold beyond the socket's attachment, so it hibernates; the relay answers
+`ping` itself without waking it, and Cloudflare bills neither a hibernated object's
+time nor those answers. The only wake a hold adds is one alarm when the earliest
+hold runs out. The relay has no database, and nothing it does while holding
+reaches the account service.
+

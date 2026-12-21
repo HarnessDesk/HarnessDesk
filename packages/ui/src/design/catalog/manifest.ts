@@ -827,7 +827,7 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'ImageAttachmentStrip': ['ComposerNoteChip', 'ImageAttachmentDropHint', 'ImageAttachmentPreview', 'ImageAttachmentTiles'],
   'Lightbox': ['Lightbox'],
   'MainDestination': ['DestinationBody', 'MainDestination'],
-  'Menu': ['ContextMenu', 'IssueMark', 'Menu', 'MenuAccountGroup', 'MenuAccountRow', 'MenuItem', 'MenuLabel', 'MenuNote', 'MenuSeparator', 'MenuToggle', 'Submenu', 'useContextMenu', 'useMenuClose'],
+  'Menu': ['ContextMenu', 'IssueMark', 'Menu', 'MenuAccountGroup', 'MenuAccountRow', 'MenuGroup', 'MenuItem', 'MenuLabel', 'MenuNote', 'MenuSeparator', 'MenuToggle', 'Submenu', 'useContextMenu', 'useMenuClose'],
   'ModalDialog': ['Dialog', 'DialogBody', 'DialogFooter', 'DialogHead', 'modalSurfaceClass'],
   'Notices': ['ComposerNotice', 'ComposerNoticeStack', 'ComposerTail', 'DecisionNotice', 'InboxPanel', 'NoticeCard', 'NoticeStrip', 'showToast'],
   'Page': ['Page', 'PageColumns', 'PageStack'],

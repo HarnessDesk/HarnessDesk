@@ -587,7 +587,13 @@ export interface PluginPermissions {
    * `true` retains the original publish-only grant. Destinations and credentials belong to the host.
    */
   readonly forge: boolean | { readonly publish?: boolean; readonly write?: boolean }
-  readonly secrets: readonly string[]
+  /**
+   * The secrets the plugin may have the host sign requests with, each named
+   * with its kind; a value is entered in the plugin's settings page and never
+   * reaches the plugin unless its declaration carries the raw-read grant.
+   * See `plugin-secrets.ts`.
+   */
+  readonly secrets: readonly import('./plugin-secrets.js').PluginSecretDeclaration[]
   /**
    * Show a screen of its own: the page its manifest's `app.entry` names, in a
    * sealed web view with its own origin, no network and no view of the desk.

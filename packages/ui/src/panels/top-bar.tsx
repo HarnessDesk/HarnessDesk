@@ -2,7 +2,11 @@ import { CaretIcon } from '../components/Icons'
 import { TerminalMenuItem } from '../components/TerminalToggle'
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { TopBar, PageOptions, Popover, type TopBarProps, type TopBarAction } from '../design'
-export type ViewSlots = Pick<TopBarProps, 'verb' | 'view'> & { readonly more?: readonly TopBarAction[] }
+export type ViewSlots = Pick<TopBarProps, 'verb' | 'view'> & {
+  readonly more?: readonly TopBarAction[]
+  /** A reason that refuses every `more` row; More says it once above them. */
+  readonly moreRefusal?: string | false
+}
 type Entry = {
   readonly base?: TopBarProps
   readonly view?: ViewSlots
@@ -106,5 +110,5 @@ export const TopBarOutlet = ({ owner, fallback, rightColumnWidth }: { owner: str
   const base = current?.base ?? fallback
   return <TopBar {...base} rightColumnWidth={rightColumnWidth ?? base.rightColumnWidth} verb={base.verb}
     view={undefined}
-    more={(close, compact) => <>{base.more(close)}{current?.more?.(close)}{base.terminal && !compact && <TerminalMenuItem close={close} />}</>} extraMore={current?.view?.more} />
+    more={(close, compact) => <>{base.more(close)}{current?.more?.(close)}{base.terminal && !compact && <TerminalMenuItem close={close} />}</>} extraMore={current?.view?.more} extraMoreRefusal={current?.view?.moreRefusal} />
 }

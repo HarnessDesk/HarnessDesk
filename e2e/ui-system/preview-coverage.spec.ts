@@ -1224,6 +1224,15 @@ test.describe('preview coverage', () => {
       for (const component of conflictCoverage.covered) covered.add(component)
     })
 
+    test(`coverage page: plugin secrets`, async () => {
+      const page = getPage(); test.setTimeout(360_000);
+      await page.goto('/preview.html?frame-wall=plugins&frame-plugin-page=secrets')
+      await expect(page.getByRole('region', { name: 'Secrets' })).toBeVisible()
+      const secretsCoverage = await collectCoverage(page)
+      expect(secretsCoverage.covered).toContain('components/PluginSecrets.tsx#PluginSecrets')
+      for (const component of secretsCoverage.covered) covered.add(component)
+    })
+
     for (const [item, query] of (['', '?composer']).entries()) test(`coverage page 16: query ${item}`, async () => {
       const page = getPage(); test.setTimeout(360_000);
       await page.goto(`/preview.html${query}`)

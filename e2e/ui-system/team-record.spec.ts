@@ -205,7 +205,10 @@ for (const theme of ['light', 'dark'] as const) {
     const missingOpen = page.getByRole('menuitem', { name: /^Open conversation(?:\s|$)/ })
     await expect(missingOpen).toHaveAttribute('aria-disabled', 'true')
     await expect(missingOpen).toHaveAttribute('title', 'Conversation not kept')
-    await expect(missingOpen).toContainText('Conversation not kept')
+    // The reason is the menu's, said once above the rows; each refused row keeps it as its description.
+    await expect(missingOpen).not.toContainText('Conversation not kept')
+    await expect(missingOpen).toHaveAccessibleDescription('Conversation not kept')
+    await expect(page.getByRole('menu').locator('[data-menu-note]')).toHaveText(['Conversation not kept'])
     await page.keyboard.press('Escape')
     await closeTeamDetails(older)
     await selectTeamPage(older, 'overview')
@@ -227,7 +230,9 @@ for (const theme of ['light', 'dark'] as const) {
       const menu = await seatActions(page.locator('#team-record-unlinked'), name)
       await expect(menu.getByRole('menuitem', { name: /^Open conversation(?:\s|$)/ })).toHaveAttribute('aria-disabled', 'true')
       await expect(menu.getByRole('menuitem', { name: /^Open conversation(?:\s|$)/ })).toHaveAttribute('title', 'Conversation not kept')
-      await expect(menu.getByRole('menuitem', { name: /^Open conversation(?:\s|$)/ })).toContainText('Conversation not kept')
+      await expect(menu.getByRole('menuitem', { name: /^Open conversation(?:\s|$)/ })).not.toContainText('Conversation not kept')
+      await expect(menu.getByRole('menuitem', { name: /^Open conversation(?:\s|$)/ })).toHaveAccessibleDescription('Conversation not kept')
+      await expect(menu.locator('[data-menu-note]')).toHaveText(['Conversation not kept'])
       await page.keyboard.press('Escape')
     }
     await expect((await members(page.locator('#team-record-unlinked'))).locator('[data-slot="list-row"]')).toHaveCount(2)
