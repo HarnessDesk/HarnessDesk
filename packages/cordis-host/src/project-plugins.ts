@@ -376,9 +376,10 @@ export interface ProjectPin {
 
 /**
  * Pins the installed copy of `id` in the project at `root`: its version as a
- * caret range, its manifest digest, and where it came from — the npm package,
- * or the folder when it is inside the project (written from the project, so
- * the file means the same on any machine). The rest of the file, the entry's
+ * caret range (none when it is not a version), its manifest digest, and
+ * where it came from — the npm package, or the folder when it is inside the
+ * project (written from the project, so the file means the same on any
+ * machine). The rest of the file, the entry's
  * settings included, is kept as it was. Refused, and nothing written, when
  * the file does not read.
  */
@@ -405,8 +406,9 @@ const writePin = async (root: string, path: string, id: string, pin: ProjectPin)
     : pin.source.kind === 'local' && isInside(resolve(root), resolve(pin.source.path))
       ? `./${relative(resolve(root), resolve(pin.source.path)).split(sep).join('/')}`
       : typeof previous['from'] === 'string' ? previous['from'] : undefined
+  // A version that is not one (`dev`) makes no range; the digest alone pins the build.
   const entry: Record<string, unknown> = {
-    ...(pin.version !== undefined ? { version: `^${pin.version}` } : {}),
+    ...(pin.version !== undefined && parseVersion(pin.version) !== null ? { version: `^${pin.version}` } : {}),
     ...(from !== undefined ? { from } : {}),
     digest: projectDigest(pin.digest),
     ...(previous['settings'] !== undefined ? { settings: previous['settings'] } : {}),

@@ -1714,8 +1714,9 @@ Each entry is keyed by plugin id, and every field is optional:
   manifest's `configSchema`, with the schema's defaults filled in.
 
 **Pin to this project**, in an installed plugin's More menu, writes the
-installed copy's version as a caret range, its digest and where it came from,
-and keeps the settings already there. A package installed by a tag or a range
+installed copy's version as a caret range (none when the manifest's version
+is not one, such as `dev`: the digest alone pins it), its digest and where it
+came from, and keeps the settings already there. A package installed by a tag or a range
 (`@latest`, `^1`) is written at the version npm installed, so `from` still
 fetches the build the digest names after the tag moves on.
 
