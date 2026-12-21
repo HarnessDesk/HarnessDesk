@@ -124,6 +124,13 @@ export interface PluginSecretStatus {
 export interface PluginSecretsView {
   readonly pluginId: string
   readonly items: readonly PluginSecretStatus[]
+  /**
+   * Secrets stored for this plugin id that it no longer declares as they are:
+   * a name an earlier version declared, or one it now declares as another
+   * kind. The plugin cannot use them; uninstalling deletes them with the rest
+   * unless they are kept. Absent when there are none.
+   */
+  readonly undeclared?: number
   /** How stored values are protected, in words: "macOS Keychain". */
   readonly protection: string
   /** False where this host cannot store a value encrypted; the form is then read-only. */

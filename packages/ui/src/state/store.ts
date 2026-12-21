@@ -12873,6 +12873,56 @@ export class AppStore {
     }
   }
 
+  /**
+   * Asks the sources of installed plugins whether they have something newer,
+   * or of one plugin. Only when asked: Customize › Plugins asks when it opens
+   * and on Check for updates; nothing asks on a timer.
+   */
+  async checkPluginUpdates(pluginId?: string): Promise<void> {
+    try {
+      const result = await this.transport.request('plugin/updates/check', pluginId !== undefined ? { pluginId } : {})
+      const earlier = this.#snapshot.pluginUpdates
+      // A check of one plugin replaces only that plugin's answer.
+      this.#patch({
+        pluginUpdates: pluginId === undefined || !earlier ? result : {
+          checkedAt: result.checkedAt,
+          updates: [...earlier.updates.filter(update => update.pluginId !== pluginId), ...result.updates],
+        },
+      })
+    } catch (error) {
+      // An older host has no update check; the rows simply offer none.
+      if (pluginId !== undefined) this.resultNotice('error', describe(error))
+    }
+  }
+
+  /** Puts back the copy a plugin's last update replaced. */
+  async rollbackPlugin(pluginId: string): Promise<void> {
+    const name = this.#snapshot.plugins.find(plugin => plugin.identity.id === pluginId)?.identity.name ?? pluginId
+    try {
+      await this.transport.request('plugin/rollback', { pluginId })
+      await this.loadPlugins()
+      const version = this.#snapshot.plugins.find(plugin => plugin.identity.id === pluginId)?.identity.version
+      this.resultNotice('info', version ? `${name} is back at ${version}.` : `${name} is back to its earlier copy.`)
+      await this.checkPluginUpdates(pluginId)
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  /** The plugin index, read again from its address when `refresh` is true. */
+  async readPluginIndex(refresh = false): Promise<void> {
+    try {
+      this.#patch({ pluginIndex: await this.transport.request('plugin/index/read', refresh ? { refresh } : {}) })
+    } catch {
+      // An older host has no index; the setting stays away.
+    }
+  }
+
+  /** Sets the plugin index's address, or clears it with null; the host reads it at once. Throws why an address is refused. */
+  async setPluginIndex(url: string | null): Promise<void> {
+    this.#patch({ pluginIndex: await this.transport.request('plugin/index/set', { url }) })
+  }
+
   async setPluginEnabled(pluginId: string, enabled: boolean): Promise<void> {
     try {
       await this.transport.request('plugin/setEnabled', { pluginId, enabled })
@@ -12911,9 +12961,10 @@ export class AppStore {
     return (await this.transport.request('plugin/log', { pluginId })).lines
   }
 
-  async uninstallPlugin(pluginId: string): Promise<void> {
+  /** Removes an installed plugin, and its stored secrets unless `keepSecrets`. */
+  async uninstallPlugin(pluginId: string, options: { readonly keepSecrets?: boolean } = {}): Promise<void> {
     try {
-      await this.transport.request('plugin/uninstall', { pluginId })
+      await this.transport.request('plugin/uninstall', { pluginId, ...(options.keepSecrets ? { keepSecrets: true } : {}) })
       await this.loadPlugins()
       // Hiding an app is a choice about this copy: one installed again starts shown.
       if (this.#snapshot.hiddenApps.includes(pluginId)) await this.setAppHidden(pluginId, false)

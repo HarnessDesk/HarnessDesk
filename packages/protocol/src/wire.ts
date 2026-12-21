@@ -57,6 +57,7 @@ import type {
   ScopeQuery,
 } from './capability.js'
 import type { EditorDocument, EditorEvent } from './editor.js'
+import type { PluginIndexState, PluginUpdateReview, PluginUpdatesResult } from './plugin-updates.js'
 import type { BoardEvidence, CeilingLevel, ProjectChecks, SeatId, SeatRecord, SessionPointer, Sha } from './evidence.js'
 import type { GoalMemoryIndex, MemoryFile, MemoryResolution, MemorySnapshot } from './memory.js'
 import type { FlowDryRun, FlowFile, FlowPermission, FlowRun, FlowSeat } from './flow.js'
@@ -3576,7 +3577,12 @@ export interface HostMethods {
    * names for it, the plugin id first.
    */
   'plugin/inspect': {
-    params: { readonly specifier: string; readonly projectPlugin?: string }
+    params: {
+      readonly specifier: string
+      readonly projectPlugin?: string
+      /** Holds a git source to this full commit, even if its tag has moved. */
+      readonly gitCommit?: string
+    }
     result: {
       readonly id: string
       readonly name: string
@@ -3594,6 +3600,14 @@ export interface HostMethods {
        * version or a build the project does not accept. The install is refused with the same words.
        */
       readonly refused?: string
+      /** The digest of the whole package read (`PluginInstallRecord.digest`). */
+      readonly packageDigest?: string
+      /** When a plugin with this id is installed: only what this package changes in its grants. */
+      readonly update?: PluginUpdateReview
+      /** The proposed APIs its manifest names; it starts only where they are allowed. */
+      readonly proposedApi?: readonly string[]
+      /** Labels of secrets kept from an earlier install of this id that this package would sign with again. */
+      readonly keptSecrets?: readonly string[]
     }
   }
   /**
@@ -3602,7 +3616,15 @@ export interface HostMethods {
    * the person agreed to is what is installed.
    */
   'plugin/install': {
-    params: { readonly specifier: string; readonly manifestDigest: string; readonly projectPlugin?: string }
+    params: {
+      readonly specifier: string
+      readonly manifestDigest: string
+      readonly projectPlugin?: string
+      /** The digest `plugin/inspect` reported for the package shown. */
+      readonly packageDigest?: string
+      /** The commit `plugin/inspect` reported in its git source. */
+      readonly gitCommit?: string
+    }
     result: { readonly pluginId: string }
   }
   /**
@@ -3613,11 +3635,12 @@ export interface HostMethods {
   'plugin/project/read': { params: Record<string, never>; result: ProjectPlugins | null }
   /**
    * Pins an installed plugin in the open project's file: its version range,
-   * manifest digest and source, the entry's settings kept. Answers the
+   * build digest and source, the entry's settings kept. Answers the
    * project as it then stands.
    */
   'plugin/project/pin': { params: { readonly pluginId: string }; result: ProjectPlugins }
-  'plugin/uninstall': { params: { readonly pluginId: string }; result: null }
+  /** Removes an installed plugin, and its stored secrets unless `keepSecrets`. */
+  'plugin/uninstall': { params: { readonly pluginId: string; readonly keepSecrets?: boolean }; result: null }
   /** What an installed plugin's process wrote to stderr lately, and how it ended: its app page's Show its log. */
   /** What this desk offers plugins: the plugin API version, the services of `ctx`, and the proposals with whether each runs here. */
   'plugin/api': { params: Record<string, never>; result: PluginApiOffer }
@@ -3628,6 +3651,24 @@ export interface HostMethods {
   'plugin/proposedApi/read': { params: Record<string, never>; result: ProposedApiState }
   /** Allow proposed APIs: plugins that name them start or stop at once. */
   'plugin/proposedApi/set': { params: { readonly allowed: boolean }; result: ProposedApiState }
+  /**
+   * Asks the source of each plugin installed from npm, git or the index
+   * whether it has something newer, or of one plugin. Runs only when asked:
+   * the window asks when Customize › Plugins opens and on Check for updates.
+   * Installs nothing; an update goes through `plugin/inspect` and
+   * `plugin/install` like any install.
+   */
+  'plugin/updates/check': { params: { readonly pluginId?: string }; result: PluginUpdatesResult }
+  /**
+   * Puts back the copy the plugin's last update replaced, with the manifest
+   * the person agreed to for it, and keeps the newer copy in its place, so a
+   * second rollback undoes the first.
+   */
+  'plugin/rollback': { params: { readonly pluginId: string }; result: null }
+  /** The plugin index, read again from its address when `refresh` is true. */
+  'plugin/index/read': { params: { readonly refresh?: boolean }; result: PluginIndexState }
+  /** Sets the plugin index's address, `https://` or `file://`, or clears it with null; reads it at once. */
+  'plugin/index/set': { params: { readonly url: string | null }; result: PluginIndexState }
   /**
    * The reload door, for `harnessdesk plugin dev`: loads the plugin installed
    * by path from `folder` again, from that folder, after a save that checked

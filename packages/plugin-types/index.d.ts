@@ -1,5 +1,5 @@
 /**
- * The HarnessDesk plugin API, version 1.5.0: what `ctx` offers (`HarnessContext`),
+ * The HarnessDesk plugin API, version 1.6.0: what `ctx` offers (`HarnessContext`),
  * the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json`
  * (`PluginManifestFile`).
  *
@@ -12,7 +12,7 @@
 declare const brand: unique symbol
 
 /** The plugin API version these declarations describe; `engines.harnessdesk` in a manifest names a range of it. */
-export type PluginApiVersion = '1.5.0'
+export type PluginApiVersion = '1.6.0'
 
 export type AndroidAction = { center: PixelPoint; durationMs: number; endDistance: number; frameId?: string; kind: "pinch"; startDistance: number } | { durationMs: number; frameId?: string; from: PixelPoint; kind: "swipe"; to: PixelPoint } | { durationMs: number; frameId?: string; kind: "longPress"; x: number; y: number } | { frameId?: string; kind: "drag"; path: readonly TimedPoint[] } | { kind: "rotateDevice"; orientation: IosOrientation }
 
@@ -998,7 +998,7 @@ export interface PluginSecretDeclaration {
   readonly read?: true
 }
 
-export type PluginSource = { readonly integrity?: string; readonly kind: "npm"; readonly specifier: string; readonly version?: string } | { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string }
+export type PluginSource = { readonly commit: string; readonly directory?: string; readonly kind: "git"; readonly ref: string; readonly url: string } | { readonly integrity?: string; readonly kind: "npm"; readonly specifier: string; readonly version?: string } | { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string }
 
 export interface PointerOptions {
   readonly button?: "left" | "middle" | "right"

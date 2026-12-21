@@ -2,7 +2,7 @@ import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/pro
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
 import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
 import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
-import { checkoutWait, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
+import { checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
 import { CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
 
@@ -966,6 +966,8 @@ function sectionLines<T>(io: CommandIo, title: string, items: readonly T[], line
 function pluginSourceText(source: NonNullable<HostResult<'plugin/describe'>>['source']): string {
   if (source.kind === 'builtin') return 'built in'
   if (source.kind === 'local') return source.path
+  // The address it can be installed from again, and the commit that runs.
+  if (source.kind === 'git') return `${gitSpecifier({ url: source.url, ref: source.ref, ...(source.directory ? { directory: source.directory } : {}) })} at ${source.commit.slice(0, 12)}`
   return source.version ? `${source.specifier} ${source.version}` : source.specifier
 }
 

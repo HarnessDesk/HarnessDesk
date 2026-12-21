@@ -174,7 +174,8 @@ state directory, with the plugin, the secret's name and kind, whose it is
 (the person's or the Lead's) and a role the person typed. A host that cannot
 encrypt stores none. Listing returns that metadata only; no answer to the
 window, an agent, a log or a transcript carries the value. Uninstalling the
-plugin removes its secrets.
+plugin removes its secrets, unless you choose to keep them for a later install
+of the same plugin; that install's review names them before you agree to it.
 
 The host uses a secret only to sign a request the plugin asked for, to a host
 in the plugin's network grant (and in the secret's pinned hosts, when it has
@@ -882,6 +883,31 @@ last good copy, or nothing, in its place.
 - **Plugins, on request.** The built-in **web** plugin fetches a page only
   from hosts you have added to its allowlist, which starts empty; a plugin you
   install from npm is downloaded when you install it.
+- **A plugin from a git repository.** Reading an install or update from a
+  `git+https://` address fetches one commit of that repository with `git`,
+  anonymously: no credential helper, no `.netrc`, no global or system git
+  configuration, redirects off, within 120 seconds and 256 MB. A tag is
+  resolved first with `git ls-remote --tags`, which sends nothing but the
+  request for the repository's refs. Only when you ask; a plugin never fetches
+  its own code. (`packages/cordis-host/src/git-source.ts`)
+- **Plugin update checks.** When Customize › Plugins opens, and when you
+  choose **Check for updates**, the host asks each installed plugin's source
+  whether it has something newer — never on a timer. For a plugin from npm,
+  `npm view <package>@latest version` asks the registry npm is set up with for
+  that one package's version; for a plugin from git, `git ls-remote --tags`
+  reads the repository's tags as above. The request names the package or
+  repository and nothing else; it sends no list of what is installed and
+  installs nothing. (`packages/cordis-host/src/plugin-updates.ts`)
+- **The plugin index.** None is set by default. When you set an address in
+  Customize › Plugins, the host reads it at once, then when that page opens
+  and when you choose **Check for updates** or **Read again** — never on a
+  timer. An `https://` index is
+  one GET with no cookies, no credentials, no redirects and nothing about you
+  or the desk in it, within 30 seconds and 1 MB; a `file://` index is read
+  from this computer. The address is kept in the window state, and left out of
+  a backup. Installing from the index fetches the package it names as above,
+  and refuses one whose digest differs from the index's.
+  (`packages/cordis-host/src/plugin-index.ts`)
 
 **Retention:** the caches and readings above are files in `~/.harnessdesk`,
 and deleting the folder deletes them. What the far end keeps of a request is

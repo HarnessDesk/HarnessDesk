@@ -1,5 +1,7 @@
 import { withIosScope } from './ios-invocation.js'
 import { randomUUID } from 'node:crypto'
+import { readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import { Context } from '@deepseek-ai/cordis'
 
@@ -29,6 +31,7 @@ import {
   type PluginSecretDeclaration,
   type PluginSource,
   type PluginState,
+  type PluginUpdateReview,
   type ScopeQuery,
   type WorkspaceAdmission,
   type ToolResult,
@@ -75,8 +78,10 @@ import { requirementsRefusal } from './requirements.js'
 import { attachNotes, type PluginNotes } from './notify.js'
 // Defines the `runRecord` proposal wherever a kernel runs, as importing `consent.js` and `jobs.js` defines theirs.
 import './run-record.js'
-import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
-import { describePermissions, manifestActionsProblem } from './manifest.js'
+import { install, inspect, listInstalled, loadInstalled, readInstalledForReview, uninstall } from './installer.js'
+import { updateReview } from './plugin-updates.js'
+import { manifestDigest as digestOf } from './plugin-consent.js'
+import { MANIFEST_FILENAME, describePermissions, manifestActionsProblem } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
 import { injectedProposalSentence, notNamedSentence, proposal, proposalsRefusedSentence, proposedApiProblem } from './proposals.js'
 import { ALL_PERMISSIONS, HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
@@ -965,7 +970,8 @@ export class ExtensionKernel implements CapabilityRegistry {
    * Nothing from the plugin is imported: the manifest is data, and the decision
    * to run its code comes after this, not before it.
    */
-  async inspectPlugin(specifier: string): Promise<{
+  /** `packageDigest`: the package must have it (an install from the index, which the host resolves before it gets here). */
+  async inspectPlugin(specifier: string, expect: { readonly packageDigest?: string; readonly gitCommit?: string; readonly index?: string | null } = {}): Promise<{
     id: string
     name: string
     description?: string
@@ -975,29 +981,52 @@ export class ExtensionKernel implements CapabilityRegistry {
     alreadyInstalled: boolean
     manifestDigest: string
     requires?: PluginRequirements
+    packageDigest?: string
+    update?: PluginUpdateReview
+    baselineDigest?: string
+    proposedApi?: readonly string[]
+    secrets?: readonly { name: string; label: string; kind: string }[]
   }> {
-    const pkg = await inspect(specifier)
-    const manifest = pkg.manifest
-    return {
-      id: manifest.id,
-      name: manifest.name,
-      ...(manifest.description ? { description: manifest.description } : {}),
-      ...(manifest.version ? { version: manifest.version } : {}),
-      source: manifest.source ?? { kind: 'local', path: pkg.directory },
-      permissions: describePermissions(mergePermissions(manifest.permissions)),
-      alreadyInstalled: this.#plugins.has(manifest.id),
-      manifestDigest: pkg.manifestDigest,
-      ...(manifest.requires ? { requires: manifest.requires } : {}),
+    const pkg = await inspect(specifier, expect)
+    try {
+      const manifest = pkg.manifest
+      // A plugin with this id already installed: the dialog shows only what this package changes in its grants.
+      const installed = await readInstalledForReview(manifest.id)
+      const bytes = installed?.manifest ? await readFile(join(pkg.directory, MANIFEST_FILENAME)) : null
+      const permissions = mergePermissions(manifest.permissions)
+      return {
+        id: manifest.id,
+        name: manifest.name,
+        ...(manifest.description ? { description: manifest.description } : {}),
+        ...(manifest.version ? { version: manifest.version } : {}),
+        source: manifest.source ?? { kind: 'local', path: pkg.directory },
+        permissions: describePermissions(permissions),
+        alreadyInstalled: this.#plugins.has(manifest.id),
+        manifestDigest: pkg.manifestDigest,
+        ...(manifest.requires ? { requires: manifest.requires } : {}),
+        ...(pkg.packageDigest ? { packageDigest: pkg.packageDigest } : {}),
+        ...(installed && bytes ? { update: updateReview(installed, { manifest, bytes }) } : {}),
+        // What the review compared with, so the host can keep it only while that is the manifest agreed to.
+        ...(installed?.bytes ? { baselineDigest: digestOf(installed.bytes) } : {}),
+        // The review says so before it is agreed to: the plugin starts only where they are allowed.
+        ...(manifest.proposedApi?.length ? { proposedApi: [...manifest.proposedApi] } : {}),
+        // So the host can say which secrets kept for this id it would sign with.
+        ...(permissions.secrets.length ? { secrets: permissions.secrets.map(({ name, label, kind }) => ({ name, label, kind })) } : {}),
+      }
+    } finally {
+      // Read for the dialog and no longer needed: the install that follows fetches it again and is held to what was shown.
+      if (pkg.fetched) await rm(pkg.directory, { recursive: true, force: true })
     }
   }
 
   /**
    * Installs and loads in one step; the consent decision happened already,
    * over the manifest whose digest is `manifestDigest`, and a package whose
-   * manifest is no longer that one is refused.
+   * manifest is no longer that one is refused, and so is a package whose
+   * digest is not `packageDigest`, when it is given.
    */
-  async installPlugin(specifier: string, manifestDigest: string): Promise<string> {
-    const installed = await install(specifier, manifestDigest)
+  async installPlugin(specifier: string, manifestDigest: string, options: { readonly packageDigest?: string; readonly gitCommit?: string } = {}): Promise<string> {
+    const installed = await install(specifier, manifestDigest, options)
     // Replacing an existing plugin means unloading the old one first, or two
     // revisions of the same id would both be live.
     if (this.#plugins.has(installed.id)) await this.unload(installed.id)

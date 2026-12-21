@@ -10,7 +10,7 @@ import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { localSessionCloseOrigin } from '@harnessdesk/protocol'
+import { localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
@@ -406,7 +406,7 @@ import { OpenUnavailableError, type OpenAuthority } from './open-coordinator.js'
 import { ownedResumePreparation } from './session-resume.js'
 
 /** Preferences that are a choice about this machine: a backup neither carries nor restores them. */
-const MACHINE_PREFERENCES: ReadonlySet<string> = new Set([ProposedApiSwitch.PREFERENCE, PluginReloadSwitch.PREFERENCE])
+const MACHINE_PREFERENCES: ReadonlySet<string> = new Set([ProposedApiSwitch.PREFERENCE, PluginReloadSwitch.PREFERENCE, PLUGIN_INDEX_PREFERENCE])
 
 /** The values an effort control has carried; a legacy pick on a vanished control with one is not a model. */
 const LEGACY_EFFORT_WORDS: ReadonlySet<string> = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
@@ -467,9 +467,9 @@ export interface ExtensionHost extends CapabilityRegistry {
   /**
    * Reads a manifest for the consent dialog; imports nothing. `projectPlugin`:
    * held to what the open project's `.harnessdesk/plugins.json` names for
-   * that plugin, which the package has to be.
+   * that plugin. `index`: the source for `index:` specifiers.
    */
-  inspectPlugin(specifier: string, options?: { readonly projectPlugin?: string }): Promise<{
+  inspectPlugin(specifier: string, options?: { readonly projectPlugin?: string; readonly index?: string | null; readonly gitCommit?: string }): Promise<{
     id: string
     name: string
     description?: string
@@ -479,9 +479,19 @@ export interface ExtensionHost extends CapabilityRegistry {
     alreadyInstalled: boolean
     manifestDigest: string
     refused?: string
+    packageDigest?: string
+    update?: import('@harnessdesk/protocol').PluginUpdateReview
+    proposedApi?: readonly string[]
+    secrets?: readonly { name: string; label: string; kind: string }[]
   }>
-  /** Installs what `inspectPlugin` showed, held to the digest it reported (and, with `projectPlugin`, to the open project's entry for it). */
-  installPlugin(specifier: string, manifestDigest: string, options?: { readonly projectPlugin?: string }): Promise<string>
+  /** Installs what `inspectPlugin` showed, held to the digests it reported and, for a project install, to the project's entry. */
+  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string }): Promise<string>
+  /** Asks the sources of installed plugins for newer versions; absent where plugins are not installed from a source. */
+  checkPluginUpdates?(options: { readonly pluginId?: string; readonly index: string | null }): Promise<import('@harnessdesk/protocol').PluginUpdatesResult>
+  /** Puts back the copy a plugin's last update replaced. */
+  rollbackPlugin?(pluginId: string): Promise<void>
+  /** The plugin index at `url`, read again when `refresh` or not yet read in this run. */
+  readPluginIndex?(url: string | null, refresh?: boolean): Promise<import('@harnessdesk/protocol').PluginIndexState>
   /** The open project's plugins, as they stand here; absent where nothing reads a project's file. */
   projectPlugins?(): Promise<import('@harnessdesk/protocol').ProjectPlugins | null>
   /** Pins an installed plugin in the open project's file. */
@@ -9387,7 +9397,7 @@ export class Host {
       exportedAt: Date.now(),
       hostVersion: this.options.version ?? '0.1.0',
       agents: this.options.agents?.entries() ?? [],
-      // Allow proposed APIs and Reload from the command line are choices about this machine, and never travel.
+      // Allow proposed APIs, Reload from the command line and the plugin index are choices about this machine, and never travel.
       preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => !MACHINE_PREFERENCES.has(key))),
       transcripts: await this.#transcripts.exportAll(),
       ...(limits.length === 0 ? {} : { limits }),

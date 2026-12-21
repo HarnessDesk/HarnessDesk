@@ -22,6 +22,7 @@ import { parseGrant, type CapabilityGrant } from './grant.js'
 import { INSIGHT_GOALS_LIMIT } from './insight.js'
 import { MCP_DAILY_STARTS_MAX } from './client-surface.js'
 import { PLUGIN_RELOAD_PREFERENCE, PROPOSED_API_PREFERENCE } from './capability.js'
+import { PLUGIN_INDEX_PREFERENCE, isFullCommit, isPackageDigest } from './plugin-updates.js'
 import type {
   ClientToHost,
   GitWorktreeCheckout,
@@ -76,6 +77,20 @@ const queueSendAt: Validator<number> = (value, path = '') => {
   const problem = sendAtProblem(at, Date.now())
   if (problem) throw new ValidationError(path, problem)
   return at
+}
+
+/** A package digest as `plugin/inspect` reports one: `sha256:` and 64 lowercase hex digits. */
+const packageDigestField: Validator<string> = (value, path = '') => {
+  const digest = isString(value, path)
+  if (!isPackageDigest(digest)) throw new ValidationError(path, 'expected sha256: and 64 lowercase hex digits')
+  return digest
+}
+
+/** A git source is held to a full commit SHA. */
+const pluginGitCommitField: Validator<string> = (value, path = '') => {
+  const commit = isString(value, path)
+  if (!isFullCommit(commit)) throw new ValidationError(path, 'expected a full git commit SHA')
+  return commit
 }
 
 /** A flag that is either set or absent: `true`, never `false`. */
@@ -1125,6 +1140,7 @@ const windowPreferences: Validator<Record<string, unknown>> = (value, path = '')
     }
     if (/^mcp/i.test(key)) throw new ValidationError(`${path}.${key}`, 'MCP client starts are set through their own control')
     if (key === PROPOSED_API_PREFERENCE) throw new ValidationError(`${path}.${key}`, 'Allow proposed APIs is set through its own control')
+    if (key === PLUGIN_INDEX_PREFERENCE) throw new ValidationError(`${path}.${key}`, 'The plugin index is set through its own control')
     if (key === PLUGIN_RELOAD_PREFERENCE) throw new ValidationError(`${path}.${key}`, 'Reload from the command line is set through its own control')
     if (key === QUESTION_WAIT_PREFERENCE && !(QUESTION_WAITS as readonly unknown[]).includes(patch[key])) {
       throw new ValidationError(`${path}.${key}`, `expected one of: ${QUESTION_WAITS.join(', ')}`)
@@ -2223,11 +2239,17 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/list': isObject,
   'plugin/setEnabled': shape({ pluginId: isString, enabled: isBoolean }),
   'plugin/configure': shape({ pluginId: isString, config: isObject }),
-  'plugin/inspect': shape({ specifier: isString, projectPlugin: optional(atMost(64, isFilled)) }),
-  'plugin/install': shape({ specifier: isString, manifestDigest: isString, projectPlugin: optional(atMost(64, isFilled)) }),
+  'plugin/inspect': shape({ specifier: isString, projectPlugin: optional(atMost(64, isFilled)), gitCommit: optional(pluginGitCommitField) }),
+  'plugin/install': shape({
+    specifier: isString,
+    manifestDigest: isString,
+    projectPlugin: optional(atMost(64, isFilled)),
+    packageDigest: optional(packageDigestField),
+    gitCommit: optional(pluginGitCommitField),
+  }),
   'plugin/project/read': isObject,
   'plugin/project/pin': shape({ pluginId: atMost(64, isFilled) }),
-  'plugin/uninstall': shape({ pluginId: isString }),
+  'plugin/uninstall': shape({ pluginId: isString, keepSecrets: optional(isBoolean) }),
   // Answered on the client surface too, so nothing beyond the id is taken.
   'plugin/api': goalShape({}),
   'plugin/describe': goalShape({ pluginId: atMost(64, isFilled) }),
@@ -2243,6 +2265,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/secrets/remove': goalShape({ pluginId: atMost(64, isFilled), name: pluginSecretName }),
   'plugin/proposedApi/read': isObject,
   'plugin/proposedApi/set': shape({ allowed: isBoolean }),
+  'plugin/updates/check': shape({ pluginId: optional(isString) }),
+  'plugin/rollback': shape({ pluginId: isString }),
+  'plugin/index/read': shape({ refresh: optional(isBoolean) }),
+  'plugin/index/set': shape({ url: nullableString }),
   'plugin/reload': goalShape({ folder: pluginFolder, fingerprint: folderFingerprint }),
   'plugin/reload/read': isObject,
   'plugin/reload/allow': shape({ allowed: isBoolean }),
