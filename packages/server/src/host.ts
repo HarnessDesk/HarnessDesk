@@ -17700,6 +17700,7 @@ export class Host {
       markPhone: (runtime, id) => this.#sessionIndex.markPhone(runtime, id),
       startTeam: async (root, goal) => (await this.call('goal/start', { root, sentence: `Phone · ${goal}`, checkout: 'isolated' })).goal.id,
       workspace: this.#phoneWorkspaceView(),
+      transcripts: this.#transcripts,
       noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,
       leadWork: () => readLead(async () => this.#leadWork ? await this.#leadWork.board() : null),
       leadInbox: () => readLead(async () => this.#leadWork ? await this.#leadInboxRead() : null),

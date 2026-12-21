@@ -67,6 +67,9 @@ export const PHONE_POLICY: PhonePolicy = {
     'phone/sessions/list': 'read',
     'phone/teams/list': 'read',
     'phone/dashboard/read': 'read',
+    // Content search over the conversations this phone lists: the host's transcript search, projected and redacted
+    // like a thread. Never the runtimes' own history search of sessions the phone does not list.
+    'phone/sessions/search': 'read',
     'workspace/read': 'read',
     'workspace/sessions/list': 'read',
     'workspace/team/start': 'run',
