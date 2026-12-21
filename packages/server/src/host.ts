@@ -41,6 +41,7 @@ import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork
 import { LeadAutonomyStore } from './lead/autonomy.js'
 import { TurnSignals } from './consent/call-signal.js'
 import { ConsentGate } from './consent/gate.js'
+import { PhoneCards } from './phone-cards.js'
 import { ConsentPolicy, consentProject } from './consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog } from './consent/store.js'
 import { LeadSlots } from './lead/slots.js'
@@ -1120,6 +1121,7 @@ export class Host {
   /** The person's say over plugin steps: each project's table, the record, and the gate that reads them (`consent/`). */
   #consentPolicy!: ConsentPolicy
   #consentGate!: ConsentGate
+  #consentRecord!: ConsentRecordLog
   /** Each conversation's live turn, as a signal its agent's tool calls carry (`consent/call-signal.ts`). */
   readonly #turnSignals: TurnSignals
   #leadAutomatic: { readonly project: LeadProject; readonly owner: LeadAutomaticGoals } | null = null
@@ -1371,6 +1373,8 @@ export class Host {
   readonly #jobs: PluginJobs
   /** Tells an agent that a job it started ended (`job-notices.ts`). */
   readonly #jobNotices: JobNotices
+  /** Plugins' cards for a paired phone (`phone-cards.ts`). */
+  readonly #phoneCards: PhoneCards
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -1486,9 +1490,10 @@ export class Host {
       const directory = join(this.#state.directory, 'consent')
       const policy = new ConsentPolicyStore(directory)
       this.#consentPolicy = new ConsentPolicy(policy, () => this.#extensions?.plugins() ?? [])
+      this.#consentRecord = new ConsentRecordLog(directory)
       this.#consentGate = new ConsentGate({
         policy: this.#consentPolicy,
-        record: new ConsentRecordLog(directory),
+        record: this.#consentRecord,
         projectOf: async scope => scope.workspaceRoot ? consentProject(scope.workspaceRoot) : null,
         ask: (caller, question, waitMs, signal) => this.#askHeld(caller.runtime, caller.sessionId, question, waitMs, signal),
         logger: this.#logger,
@@ -3003,6 +3008,13 @@ export class Host {
       ends: this.#jobNotices,
     })
     this.#extensions?.setPluginWork?.(this.#jobs.work)
+    this.#phoneCards = new PhoneCards({
+      plugins: () => this.#extensions?.plugins() ?? [],
+      runCommand: (name, argument, owner) => this.#extensions?.runCommand(name, argument, {}, owner) ?? Promise.resolve(false),
+      readArtifact: request => this.#jobs.readArtifact(request),
+      record: entry => this.#consentRecord.append(entry),
+      log: (message, fields) => this.#logger.info(message, fields),
+    })
     this.#extensions?.setShellWorkspaceResolver((scope) => this.#shellWorkspace(scope))
     this.#extensions?.setBrowserResolver?.((scope) => {
       if (!scope.runtime || !scope.sessionId) return undefined
@@ -8110,6 +8122,7 @@ export class Host {
       },
       phoneWorkspace: this.#phoneWorkspaceView(),
       phoneWork: this.#phoneWorkView(),
+      phoneCards: this.#phoneCards,
       leadWakesRead: async () => (await this.#leadWindow()).readWakes(),
       leadChatControl: {
         reset: () => this.#resetChatControl(),

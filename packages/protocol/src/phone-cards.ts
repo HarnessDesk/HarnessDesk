@@ -49,6 +49,12 @@ export const PHONE_TABLE_COLUMNS = 3
 /** At most this many blocks on one card, and this many rows, entries, items, buttons or points in one block. */
 export const PHONE_CARD_MAX_BLOCKS = 64
 export const PHONE_BLOCK_MAX_ROWS = 500
+/** A card's label and its plugin's name, as a phone is sent them, in characters: longer is cut. */
+export const PHONE_CARD_LABEL_CHARS = 80
+/** A card's title, as a phone is sent it, in characters: longer is cut. */
+export const PHONE_CARD_TITLE_CHARS = 120
+/** The cards one plugin may show on a phone: its phone panels past these, in their order, stay on the desk. */
+export const PHONE_CARDS_PER_PLUGIN = 16
 /** A card's name: what a note names to open it. Lower-case letters, digits and hyphens. */
 export const PHONE_CARD_NAME = /^[a-z0-9][a-z0-9-]{0,47}$/
 
@@ -69,7 +75,7 @@ export type PhoneBlock =
   | { readonly type: 'list'; readonly items: readonly { readonly label: string; readonly hint?: string; readonly done?: boolean }[] }
   | {
       readonly type: 'table'
-      /** At most `PHONE_TABLE_COLUMNS`, in the panel's order. */
+      /** At most `PHONE_TABLE_COLUMNS`, in the panel's order. What a phone reads, the desk keys `c0` onward. */
       readonly columns: readonly { readonly key: string; readonly label: string; readonly align?: 'start' | 'end' }[]
       /** Each row keyed by column; a cell a row does not carry is empty. */
       readonly rows: readonly Readonly<Record<string, string>>[]
@@ -283,3 +289,112 @@ export const phoneCardForSet = (body: PhoneCardBody, set: number | undefined): {
   const blocks = body.blocks.filter((one) => phoneBlockSetOf(one.type) <= draws)
   return { blocks, omitted: body.blocks.length - blocks.length }
 }
+
+// ------------------------------------------------------------ on the wire
+
+/**
+ * What a phone reads of cards, and how it presses a button. `docs/phone-cards.md`
+ * is the contract in prose; these are its shapes.
+ *
+ * A button reaches the phone as its words and a name for pressing it, never
+ * as the command and argument behind it: the phone presses what it was shown,
+ * and the desk finds the command again on the card as it is now.
+ */
+export interface PhoneCardButton {
+  readonly label: string
+  /** What `phone/cards/press` names. The same while the button's command and argument stay the same. */
+  readonly button: string
+  /** Pressing it asks first: the command performs a step the plugin declared as needing a person. */
+  readonly asks: boolean
+}
+
+/** A block as a phone is sent it: `PhoneBlock`, with an actions block's buttons as `PhoneCardButton`. */
+export type PhoneCardBlock =
+  | Exclude<PhoneBlock, { readonly type: 'actions' }>
+  | { readonly type: 'actions'; readonly actions: readonly PhoneCardButton[] }
+
+/** One card in the list: enough to draw its row and to know whether a held copy is current. */
+export interface PhoneCardSummary {
+  readonly card: string
+  /** The panel's label on the desk. */
+  readonly label: string
+  readonly title: string | null
+  /** Changes whenever the card's content does. */
+  readonly revision: string
+  /** When the desk last saw the card change, in ms since the epoch. */
+  readonly changedAt: number
+}
+
+export interface PhoneCardPlugin {
+  /** The plugin's manifest id. */
+  readonly plugin: string
+  readonly name: string
+  readonly cards: readonly PhoneCardSummary[]
+}
+
+/** `phone/cards/list`: every running plugin with a card for the phone, in the order the desk lists plugins. */
+export interface PhoneCardsList {
+  readonly v: 1
+  /** The block set the desk used for this phone: the lower of the phone's and the desk's. */
+  readonly blockSet: number
+  readonly plugins: readonly PhoneCardPlugin[]
+}
+
+/** `phone/cards/read`: one card, as the phone draws it. */
+export interface PhoneCard extends PhoneCardSummary {
+  readonly v: 1
+  readonly plugin: string
+  /** The plugin's name. */
+  readonly name: string
+  readonly blockSet: number
+  readonly blocks: readonly PhoneCardBlock[]
+  /** Blocks left out because they belong to a newer block set than the phone draws. */
+  readonly omitted: number
+}
+
+/** `phone/cards/media`: a piece of an artifact a media block on the card shows. */
+export interface PhoneCardMedia {
+  readonly artifact: string
+  readonly mimeType: string
+  /** The whole artifact, in bytes. */
+  readonly size: number
+  /** Hex SHA-256 of the whole artifact, to check the pieces once they are joined. */
+  readonly sha256: string
+  readonly offset: number
+  /** Base64; empty past the end, or when no length was asked for. */
+  readonly data: string
+}
+
+/** The desk's question for a button whose command performs a declared step. */
+export interface PhoneCardAsk {
+  /** What `phone/cards/answer` names. */
+  readonly ask: string
+  /** The step in its own words: "Close every open position". */
+  readonly sentence: string
+  readonly plugin: string
+  readonly name: string
+  readonly undoable: boolean
+  /** After this, the question is gone and an answer is refused with `askGone`. */
+  readonly expiresAt: number
+}
+
+export type PhoneCardPress = { readonly status: 'ran' } | { readonly status: 'ask'; readonly ask: PhoneCardAsk }
+export interface PhoneCardAnswer { readonly status: 'ran' | 'declined' }
+
+/** The most of an artifact one `phone/cards/media` answer carries, before base64. */
+export const PHONE_CARD_MEDIA_PIECE_BYTES = 512 * 1024
+/** How long a phone's question waits for its answer. */
+export const PHONE_CARD_ASK_MS = 5 * 60_000
+/** The least time between two `cards` topic events. */
+export const PHONE_CARDS_TOPIC_MS = 1000
+/** A button's name for pressing it: hex. */
+export const PHONE_CARD_BUTTON = /^[0-9a-f]{16}$/
+
+/**
+ * Refusals with a way out. `cardGone`: the plugin stopped, was removed or no
+ * longer shows the card, so the phone drops it. `buttonGone`: the card changed
+ * and no longer has that button, so the phone reads it again. `askGone`: the
+ * question expired, was answered, or its card or button went. `mediaGone`: the
+ * card no longer shows that artifact, or the desk no longer keeps it.
+ */
+export type PhoneCardsRefusal = 'cardGone' | 'buttonGone' | 'askGone' | 'mediaGone'

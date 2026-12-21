@@ -1108,6 +1108,18 @@ export interface HostMethods {
   'phone/teams/list': { params: { readonly limit?: number }; result: PhoneTeamsList }
   /** What a paired phone reads of spend and seats for a range. */
   'phone/dashboard/read': { params: { readonly range?: PhoneRange }; result: PhoneDashboard }
+  // Phone cards (docs/phone-cards.md): a plugin's panels the phone app draws from data. `blockSet` is the newest set
+  // the phone draws; the desk sends no block from a newer one.
+  /** Every running plugin with a card for the phone, and its cards. */
+  'phone/cards/list': { params: { readonly blockSet?: number }; result: import('./phone-cards.js').PhoneCardsList }
+  /** One card, as the phone draws it. Refused with `cardGone` when the plugin no longer shows it. */
+  'phone/cards/read': { params: { readonly plugin: string; readonly card: string; readonly blockSet?: number }; result: import('./phone-cards.js').PhoneCard }
+  /** A piece of an artifact a media block on the card shows, at most `PHONE_CARD_MEDIA_PIECE_BYTES`. */
+  'phone/cards/media': { params: { readonly plugin: string; readonly card: string; readonly artifact: string; readonly offset?: number; readonly length?: number }; result: import('./phone-cards.js').PhoneCardMedia }
+  /** Presses a button on the card: runs its command, or answers with the question the desk asks first. */
+  'phone/cards/press': { params: { readonly plugin: string; readonly card: string; readonly button: string }; result: import('./phone-cards.js').PhoneCardPress }
+  /** The person's answer to that question. A yes runs the command; either is recorded. */
+  'phone/cards/answer': { params: { readonly ask: string; readonly yes: boolean }; result: import('./phone-cards.js').PhoneCardAnswer }
   /**
    * The words a paired phone looks for inside the conversations it lists: the host's own transcript search, one line
    * for each conversation, redacted like a thread. Never a runtime's own history search, which reaches conversations
