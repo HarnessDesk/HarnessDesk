@@ -69,7 +69,15 @@ export const describePermissions = (permissions: PluginPermissions): string[] =>
   if (permissions.ui.contribute) out.push('Add panels to the interface')
   if (permissions.ui.phone === true) out.push(PHONE_CARDS_LINE)
   if (permissions.app === true) out.push(APP_SCREEN_LINE)
-  for (const secret of permissions.secrets) out.push(`Read the stored secret "${secret}"`)
+  // A secret is used by the host on the plugin's behalf; the value reaching
+  // the plugin itself is a grant of its own, so it is a line of its own.
+  for (const secret of permissions.secrets) {
+    const where = secret.hosts && secret.hosts.length > 0 ? ` to ${secret.hosts.join(', ')}` : ''
+    out.push(`Sign requests${where} with the "${secret.label}" secret you enter for it`)
+  }
+  for (const secret of permissions.secrets) {
+    if (secret.read) out.push(`Read the value of the "${secret.label}" secret itself`)
+  }
   return out.length > 0 ? out : ['Nothing beyond running in the plugin host']
 }
 

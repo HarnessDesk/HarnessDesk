@@ -526,7 +526,11 @@ readonly HookSpec.priority?: number
 readonly HookSpec.scope?: CapabilityScope
 readonly HookSpec.timeoutMs?: number
 HookVerdictLike: type = void | { decision: "allow" } | { decision: "ask"; reason: string } | { decision: "deny"; reason: string }
+HttpAuth: interface
+readonly HttpAuth.scopes?: readonly string[]
+readonly HttpAuth.secret: string
 HttpRequestInit: interface
+readonly HttpRequestInit.auth?: HttpAuth
 readonly HttpRequestInit.body?: string
 readonly HttpRequestInit.headers?: Readonly<Record<string, string>>
 readonly HttpRequestInit.method?: string
@@ -685,7 +689,7 @@ readonly PluginManifest.permissions.forge?: boolean | { readonly publish?: boole
 readonly PluginManifest.permissions.ios?: boolean
 readonly PluginManifest.permissions.network?: {…}
 readonly PluginManifest.permissions.network.hosts: readonly string[]
-readonly PluginManifest.permissions.secrets?: readonly string[]
+readonly PluginManifest.permissions.secrets?: readonly (PluginSecretDeclaration | string)[]
 readonly PluginManifest.permissions.shell?: boolean
 readonly PluginManifest.permissions.team?: boolean
 readonly PluginManifest.permissions.ui?: {…}
@@ -726,7 +730,7 @@ readonly PluginManifestPermissions.forge?: boolean | { readonly publish?: boolea
 readonly PluginManifestPermissions.ios?: boolean
 readonly PluginManifestPermissions.network?: {…}
 readonly PluginManifestPermissions.network.hosts?: readonly string[]
-readonly PluginManifestPermissions.secrets?: readonly string[]
+readonly PluginManifestPermissions.secrets?: readonly (PluginManifestSecret | string)[]
 readonly PluginManifestPermissions.shell?: boolean
 readonly PluginManifestPermissions.team?: boolean
 readonly PluginManifestPermissions.ui?: {…}
@@ -735,6 +739,18 @@ readonly PluginManifestPermissions.ui.phone?: boolean
 readonly PluginManifestPermissions.workspace?: {…}
 readonly PluginManifestPermissions.workspace.read?: boolean
 readonly PluginManifestPermissions.workspace.write?: boolean
+PluginManifestSecret: interface
+readonly PluginManifestSecret.hosts?: readonly string[]
+readonly PluginManifestSecret.kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
+readonly PluginManifestSecret.label?: string
+readonly PluginManifestSecret.name: string
+readonly PluginManifestSecret.read?: boolean
+PluginSecretDeclaration: interface
+readonly PluginSecretDeclaration.hosts?: readonly string[]
+readonly PluginSecretDeclaration.kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
+readonly PluginSecretDeclaration.label: string
+readonly PluginSecretDeclaration.name: string
+readonly PluginSecretDeclaration.read?: true
 PluginSource: type = { readonly integrity?: string; readonly kind: "npm"; readonly specifier: string; readonly version?: string } | { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string }
 PointerOptions: interface
 readonly PointerOptions.button?: "left" | "middle" | "right"
@@ -930,6 +946,7 @@ readonly HarnessContext.artifacts: ArtifactsApi
 readonly HarnessContext.consent: ConsentApi
 readonly HarnessContext.jobs: JobsApi
 readonly HarnessContext.notify: NotifyApi
+readonly HarnessContext.secrets: SecretsApi
 JobHandle: interface
 readonly JobHandle.artifacts: {…}
 JobHandle.artifacts.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
@@ -985,4 +1002,14 @@ readonly PluginNote.card?: string
 readonly PluginNote.title: string
 PluginNoteResult: interface
 readonly PluginNoteResult.status: "folded" | "sent"
+PluginSecretDescription: interface
+readonly PluginSecretDescription.owner?: PluginSecretOwner
+readonly PluginSecretDescription.ownerName?: string
+readonly PluginSecretDescription.role?: string
+readonly PluginSecretDescription.set: boolean
+PluginSecretOwner: type = "lead" | "person"
+PluginSecretValue: type = { readonly issuerId: string; readonly keyId: string; readonly kind: "asc-jwt"; readonly privateKey: string } | { readonly kind: "basic"; readonly password: string; readonly username: string } | { readonly kind: "bearer"; readonly token: string } | { readonly kind: "google-service-account"; readonly serviceAccount: string }
+SecretsApi: interface
+SecretsApi.describe: (name: string) => Promise<PluginSecretDescription>
+SecretsApi.read: (name: string) => Promise<PluginSecretValue>
 ```

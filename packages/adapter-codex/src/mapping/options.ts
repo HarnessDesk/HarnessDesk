@@ -414,6 +414,17 @@ const profileChoice = (profile: Profile, windowsSandbox: Catalog['windowsSandbox
   return here ? { ...builtin, description: here } : builtin
 }
 
+/**
+ * The same fact, said once under the Permissions list. A choice's
+ * description is its hover in the menu, which lists names only; this one
+ * varies by computer, so it stays in view (AGENTS.md rule 9).
+ */
+const windowsSandboxNotes = (catalog: Catalog): { notes?: readonly string[] } => {
+  const here = catalog.windowsSandbox ? WINDOWS_SANDBOX_NOT_READY[catalog.windowsSandbox] : undefined
+  if (!here || !catalog.profiles.some((profile) => profile.id === ':workspace')) return {}
+  return { notes: [`Workspace write ${here.charAt(0).toLowerCase()}${here.slice(1)}`] }
+}
+
 const APPROVALS: readonly OptionChoice[] = [
   { value: 'untrusted', label: 'Ask for everything', description: 'Asks you before every command and edit, except known-safe reads such as ls or cat.' },
   { value: 'on-failure', label: 'Ask on failure', description: 'Runs each command in the sandbox first, and asks you only when one fails there and needs more access.' },
@@ -564,6 +575,7 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
     category: '_permissions',
     label: 'Permissions',
     description: 'What the agent may touch without asking.',
+    ...windowsSandboxNotes(catalog),
     // Configured profiles have no place in this order: their reach is their own.
     carefulOrder: [':read-only', ':workspace', ':danger-full-access'],
     currentValue: state.permissions,

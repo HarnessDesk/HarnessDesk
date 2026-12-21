@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { parseManifest, type PluginManifestFile, type PluginManifestPermissions } from '../src/index.js'
+import type { PluginActionDeclaration } from '@harnessdesk/protocol'
+
+import { parseManifest, type PluginManifestFile, type PluginManifestPermissions, type PluginManifestSecret } from '../src/index.js'
 
 /**
  * `PluginManifestFile` is the manifest half of the plugin API report: it is
@@ -35,6 +37,11 @@ const NESTED = {
   ui: { contribute: true, phone: true } satisfies Fields<Block<PluginManifestPermissions['ui']>>,
   forge: { publish: true, write: true } satisfies Fields<Block<PluginManifestPermissions['forge']>>,
 } as const
+/** The fields of one entry of a list, read as `list[].field`. */
+const LISTS = {
+  'permissions.secrets': { name: true, label: true, kind: true, hosts: true, read: true } satisfies Fields<PluginManifestSecret>,
+  actions: { id: true, sentence: true, undoable: true, audience: true, default: true, fromNowOn: true } satisfies Fields<PluginActionDeclaration>,
+} as const
 
 const declared = [
   ...Object.keys(FILE),
@@ -42,18 +49,23 @@ const declared = [
   ...Object.keys(APP).map((key) => `app.${key}`),
   ...Object.keys(PERMISSIONS).map((key) => `permissions.${key}`),
   ...Object.entries(NESTED).flatMap(([block, fields]) => Object.keys(fields).map((key) => `permissions.${block}.${key}`)),
+  ...Object.entries(LISTS).flatMap(([list, fields]) => Object.keys(fields).map((key) => `${list}[].${key}`)),
 ].sort()
 
-/** Wrap a JSON object so every key read from it, at any depth, is noted by its dotted path. */
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * Wrap a JSON object so every key read from it, at any depth, is noted by its
+ * dotted path. An object inside a list is noted as `list[].key`.
+ */
 const recording = (value: Record<string, unknown>, reads: Set<string>, prefix = ''): Record<string, unknown> =>
   new Proxy(value, {
     get(target, key, receiver) {
       const inner = Reflect.get(target, key, receiver) as unknown
       if (typeof key !== 'string') return inner
       reads.add(`${prefix}${key}`)
-      return typeof inner === 'object' && inner !== null && !Array.isArray(inner)
-        ? recording(inner as Record<string, unknown>, reads, `${prefix}${key}.`)
-        : inner
+      if (Array.isArray(inner)) return inner.map((one: unknown) => (isObject(one) ? recording(one, reads, `${prefix}${key}[].`) : one))
+      return isObject(inner) ? recording(inner, reads, `${prefix}${key}.`) : inner
     },
     has(target, key) {
       if (typeof key === 'string') reads.add(`${prefix}${key}`)
@@ -73,7 +85,9 @@ const everything: PluginManifestFile = {
   permissions: {
     workspace: { read: true, write: true }, shell: true, network: { hosts: ['api.example.com'] },
     agents: { invoke: true }, ui: { contribute: true }, browser: true, computer: true, ios: true,
-    android: true, editor: true, team: true, forge: { publish: true, write: true }, secrets: ['deploy-token'], app: true,
+    android: true, editor: true, team: true, forge: { publish: true, write: true },
+    secrets: ['deploy-token', { name: 'store', label: 'Store key', kind: 'asc-jwt', hosts: ['api.acme.dev'], read: true }],
+    app: true,
   },
   configSchema: { type: 'object', properties: {} },
   proposedApi: [],

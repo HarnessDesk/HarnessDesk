@@ -176,7 +176,11 @@ export const phoneReach = (status: HarnessDeskAccountStatus | null, devices: rea
   // A phone that says it is signed out has no push registration with the account (signing out withdraws it), whatever
   // link the account still lists for it.
   if (report?.account === 'signedOut') return 'not-linked'
-  if (!device || !status.phones.some(phone => phone.deviceId === deviceId)) return report?.account === 'signedIn' ? 'signed-in-not-linked' : 'not-linked'
+  if (!device) return 'not-linked'
+  // A phone this desk holds that the account does not link to it is told the one thing that links it, a new code shown
+  // while signed in, whether or not it has said it is signed in: a phone that cannot reach the desk says nothing, and
+  // one whose link went with an earlier record of this computer is exactly that phone.
+  if (!status.phones.some(phone => phone.deviceId === deviceId)) return 'signed-in-not-linked'
   if (!(typeof device.pushKey === 'string' && device.pushKey.length > 0 && Number.isInteger(device.kid) && device.kid >= 1)) return 'no-push-key'
   if (report?.notifications !== undefined && report.notifications !== 'allowed') return 'not-allowed'
   if (report?.registered === false) return 'not-registered'

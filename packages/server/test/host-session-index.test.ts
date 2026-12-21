@@ -823,12 +823,13 @@ test('a new turn announcement outside a read advances an indexed conversation', 
   assert.equal(after.data[0]?.updatedAt, 300)
 })
 
-test('a turn that ends on the desk shows the phone when the conversation last worked', async t => {
+test('a turn that ends on the desk shows the phone when the conversation last worked, before and after a restart', async t => {
   const root = tempDir('hd-index-turn-end-')
   const runtime = new FakeRuntime()
-  const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')),
-    builtinAgents: join(root, 'agents'), libraryHome: join(root, 'library'), catalogRefreshMs: 0 })
-  t.after(() => host.dispose())
+  const options = { logger: silent, builtinAgents: join(root, 'agents'), libraryHome: join(root, 'library'), catalogRefreshMs: 0 }
+  const host = new Host({ ...options, state: new StateStore(join(root, 'state.json')) })
+  let disposed = false
+  t.after(() => disposed ? undefined : host.dispose())
   host.register(runtime)
   await host.start()
   const created = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: root } })
@@ -845,4 +846,15 @@ test('a turn that ends on the desk shows the phone when the conversation last wo
   // The index keeps the runtime's own time: a kept transcript's base is checked against it.
   const indexed = (await host.call('session/index', {})).data.find(one => one.id === created.id)
   assert.ok(indexed && indexed.updatedAt < before)
+  // After a restart the runtime's list still says when the conversation was opened; the turn's end is the desk's own
+  // record and comes back with the row (#2747).
+  await host.dispose()
+  disposed = true
+  const reopened = new Host({ ...options, state: new StateStore(join(root, 'state.json')) })
+  reopened.register(new FakeRuntime())
+  t.after(() => reopened.dispose())
+  await reopened.start()
+  const again = (await reopened.call('workspace/sessions/list', {})).items.find(one => one.id === `${runtime.info.id}:${created.id}`)
+  assert.ok(again, 'the conversation is listed after the restart')
+  assert.equal(again.updatedAt, row.updatedAt, 'the same last activity as before the restart')
 })
