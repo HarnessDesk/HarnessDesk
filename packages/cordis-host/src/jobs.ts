@@ -67,7 +67,48 @@ export interface JobStartRequest {
   /** The host's scope for the call that started it: its conversation and checkout. */
   readonly scope?: ScopeQuery
   readonly startedBy: PluginJobStarter
+  /** How long to wait for it to end before answering, in milliseconds; at most `JOB_WAIT_LIMIT_MS`. */
+  readonly waitMs?: number
 }
+
+/**
+ * An agent's read of a job, which its tools make and nothing else does: the
+ * plugin's own `ctx.jobs.status` and the person's read pass none, and move
+ * nobody's place in the log.
+ */
+export interface AgentJobRead {
+  /**
+   * The conversation reading, from the host's scope for the agent's call,
+   * never the plugin's say. Its place in the log is its own; without one,
+   * every read is of the log's end.
+   */
+  readonly reader?: ScopeQuery
+  /** How long to wait for the job to end before answering, in milliseconds; at most `JOB_WAIT_LIMIT_MS`. */
+  readonly waitMs?: number
+  /** The log's whole end again, rather than what came after this reader's last read. */
+  readonly wholeLog?: boolean
+}
+
+/** A job as an agent's read answers it. */
+export interface AgentJobStatus extends PluginJobStatus {
+  /** True when `log` starts where this reader's last read ended. */
+  readonly logSinceLastRead?: boolean
+}
+
+/**
+ * The longest an agent's tool waits on a job before it answers: well under a
+ * plugin tool call's deadline (30 seconds), so a wait answers with the job's
+ * state either way and never as a failed call.
+ */
+export const JOB_WAIT_LIMIT_MS = 20_000
+
+/** A wait asked for, held to the limit: a number of milliseconds from 0 to `JOB_WAIT_LIMIT_MS`. */
+export const jobWaitMs = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.min(JOB_WAIT_LIMIT_MS, Math.max(0, Math.trunc(value))) : 0
+
+/** The key a conversation's place in a log is kept under. */
+const readerKey = (reader: ScopeQuery | undefined): string | undefined =>
+  reader && typeof reader.runtime === 'string' && typeof reader.sessionId === 'string' ? JSON.stringify([String(reader.runtime), String(reader.sessionId)]) : undefined
 
 /** What a plugin hands `ctx.artifacts.put`: a file it wrote, or bytes. */
 export interface ArtifactPutSpec {
@@ -101,10 +142,13 @@ export interface ArtifactRange {
  * from the plugin's own say.
  */
 export interface PluginWork {
+  /** Answers with the record once it has ended, or when `waitMs` runs out: at once when none is asked. */
   startJob(plugin: PluginRef, request: JobStartRequest): Promise<PluginJob>
-  jobStatus(plugin: PluginRef, jobId: string): Promise<PluginJobStatus>
+  /** `read` makes it an agent's read: see `AgentJobRead`. */
+  jobStatus(plugin: PluginRef, jobId: string, read?: AgentJobRead): Promise<AgentJobStatus>
   listJobs(plugin: PluginRef): Promise<readonly PluginJob[]>
-  stopJob(plugin: PluginRef, jobId: string): Promise<boolean>
+  /** `agent` is the conversation whose agent stopped it, from the host's scope for its call; without one the plugin did. */
+  stopJob(plugin: PluginRef, jobId: string, agent?: ScopeQuery): Promise<boolean>
   jobProgress(plugin: PluginRef, jobId: string, progress: PluginJobProgress): Promise<void>
   jobLog(plugin: PluginRef, jobId: string, line: string): Promise<void>
   /**
@@ -161,6 +205,11 @@ export interface PluginWorkHostOptions {
   readonly describeKind: (plugin: string, kind: string) => { readonly title: string } | null
   /** The commit checked out in a folder, when it is a Git checkout. */
   readonly commitOf?: (root: string) => Promise<string | undefined>
+  /**
+   * An agent has seen that a job ended: its read answered with the end, or it
+   * stopped the job itself. `reader` is the conversation its call came from.
+   */
+  readonly onAgentSaw?: (job: PluginJob, reader: ScopeQuery) => void
 }
 
 const STATUS_LOG_BYTES = 4 * 1024
@@ -184,7 +233,7 @@ export class PluginWorkHost implements PluginWork {
     if (!isJobKindName(request.kind)) throw new Error('A job kind is a lowercase name of letters, digits and underscores.')
     const kind = this.options.describeKind(plugin.id, request.kind)
     if (!kind) throw new Error(`This plugin defines no job kind ${request.kind}.`)
-    return this.options.board.start({
+    const job = this.options.board.start({
       plugin: plugin.id,
       kind: request.kind,
       title: kind.title,
@@ -192,23 +241,46 @@ export class PluginWorkHost implements PluginWork {
       ...(request.scope ? { scope: request.scope } : {}),
       startedBy: request.startedBy,
     })
+    const wait = jobWaitMs(request.waitMs)
+    return wait > 0 ? this.options.board.waitFor(job.id, wait) : job
   }
 
-  async jobStatus(plugin: PluginRef, jobId: string): Promise<PluginJobStatus> {
-    const job = this.#ownJob(plugin, jobId)
-    const log = await this.options.board.readLog(job.id, STATUS_LOG_BYTES)
+  async jobStatus(plugin: PluginRef, jobId: string, read?: AgentJobRead): Promise<AgentJobStatus> {
+    let job = this.#ownJob(plugin, jobId)
+    const wait = jobWaitMs(read?.waitMs)
+    if (wait > 0 && !isFinishedJobState(job.state)) job = await this.options.board.waitFor(job.id, wait)
+    const reader = read ? readerKey(read.reader) : undefined
+    const log = read
+      ? await this.options.board.readFor(job.id, reader, STATUS_LOG_BYTES, read.wholeLog === true)
+      : { ...await this.options.board.readLog(job.id, STATUS_LOG_BYTES), since: false }
+    // A read that waited answers with the record as it is now: it may have ended while the log was read.
+    job = this.options.board.get(job.id) ?? job
     const artifacts = job.artifacts.map((reference) => this.options.store.get(artifactIdOf(reference) ?? ''))
       .filter((facts): facts is ArtifactFacts => facts !== undefined)
-    return { job, log: log.text, logTruncated: log.truncated, artifacts }
+    if (read?.reader && reader !== undefined && isFinishedJobState(job.state)) this.#saw(job, read.reader)
+    return { job, log: log.text, logTruncated: log.truncated, artifacts, ...(log.since ? { logSinceLastRead: true } : {}) }
+  }
+
+  #saw(job: PluginJob, reader: ScopeQuery): void {
+    try {
+      this.options.onAgentSaw?.(job, reader)
+    } catch {
+      // Bookkeeping: an answer is never refused for it.
+    }
   }
 
   async listJobs(plugin: PluginRef): Promise<readonly PluginJob[]> {
     return this.options.board.list({ plugin: plugin.id })
   }
 
-  async stopJob(plugin: PluginRef, jobId: string): Promise<boolean> {
+  async stopJob(plugin: PluginRef, jobId: string, agent?: ScopeQuery): Promise<boolean> {
     const job = this.#ownJob(plugin, jobId)
-    return this.options.board.stop(job.id, 'Stopped by the plugin.')
+    const by = agent && readerKey(agent) !== undefined ? agent : undefined
+    const stopped = by
+      ? this.options.board.stop(job.id, 'Stopped by the agent.', 'agent')
+      : this.options.board.stop(job.id, 'Stopped by the plugin.', 'plugin')
+    if (stopped && by) this.#saw(this.options.board.get(job.id) ?? job, by)
+    return stopped
   }
 
   async jobProgress(plugin: PluginRef, jobId: string, progress: PluginJobProgress): Promise<void> {
@@ -337,6 +409,13 @@ export interface JobKindSpec {
   readonly description?: string
   /** The input's JSON Schema; the agent's start tool takes it as its own. */
   readonly inputSchema?: JsonSchema
+  /**
+   * How long an agent's start tool waits for the job to end, in milliseconds.
+   * A job that ends in that time is answered in full, as `job_status` answers
+   * it; one still going is answered with its id, as always. For work that is
+   * usually quick and sometimes slow. None unless said; at most 20 000.
+   */
+  readonly waitMs?: number
   run(input: Record<string, unknown>, job: JobHandle): unknown
 }
 
@@ -492,7 +571,7 @@ export const artifactForAgent = (facts: ArtifactFacts) => ({
 })
 
 /** A job as an agent reads it. */
-export const jobForAgent = (status: PluginJobStatus) => ({
+export const jobForAgent = (status: AgentJobStatus) => ({
   job: status.job.id,
   kind: status.job.kind,
   title: status.job.title,
@@ -505,21 +584,18 @@ export const jobForAgent = (status: PluginJobStatus) => ({
   artifacts: status.artifacts.map(artifactForAgent),
   log: status.log,
   ...(status.logTruncated ? { logTruncated: true } : {}),
+  // Said, so an empty log reads as "nothing new" rather than "nothing logged".
+  ...(status.logSinceLastRead ? { logSince: 'your last read; pass wholeLog for the whole end' } : {}),
 })
 
 const statusTools = (runtime: HostRuntime, owner: RegisteredPlugin, wiring: JobWiring) => {
   const namespace = String(owner.instanceId)
   const ref = refOf(owner)
-  const jobInput: JsonSchema = {
-    type: 'object',
-    properties: { job: { type: 'string', description: 'The job id a start tool answered with.' } },
-    required: ['job'],
-    additionalProperties: false,
-  }
+  const job = { type: 'string', description: 'The job id a start tool answered with.' }
   const jobOf = (args: unknown): string => {
-    const job = (args as { job?: unknown } | null)?.job
-    if (typeof job !== 'string') throw new Error('Name the job: { "job": "job_…" }.')
-    return job
+    const value = (args as { job?: unknown } | null)?.job
+    if (typeof value !== 'string') throw new Error('Name the job: { "job": "job_…" }.')
+    return value
   }
   const base = {
     kind: 'tool' as const,
@@ -527,27 +603,50 @@ const statusTools = (runtime: HostRuntime, owner: RegisteredPlugin, wiring: JobW
     scope: GLOBAL_SCOPE,
     namespace,
     ...(owner.toolsDescription ? { namespaceDescription: owner.toolsDescription } : {}),
-    inputSchema: jobInput,
   }
+  const limit = JOB_WAIT_LIMIT_MS / 1000
   return [
     runtime.store.add({
       ...base,
       name: 'job_status',
       title: 'Job status',
-      description: 'Reads one of this plugin’s background jobs: its state, progress, the end of its log, its result, and the artifacts it made, by reference. Answers at once; call it again later to see more.',
+      description: `Reads one of this plugin’s background jobs: its state, progress, its log, its result, and the artifacts it made, by reference. The log is what is new since your last read of this job. Answers at once, or with wait, once the job ends or after that many seconds (at most ${limit}), with its state either way.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          job,
+          wait: { type: 'number', minimum: 0, maximum: limit, description: `Seconds to wait for the job to end before answering, at most ${limit}.` },
+          wholeLog: { type: 'boolean', description: 'The end of the whole log, rather than what is new since your last read.' },
+        },
+        required: ['job'],
+        additionalProperties: false,
+      },
     }, {
-      executor: async (args) => text(JSON.stringify(jobForAgent(await wiring.host().jobStatus(ref, jobOf(args))), null, 2)),
+      executor: async (args, scope) => {
+        const given = (args ?? {}) as { wait?: unknown; wholeLog?: unknown }
+        if (given.wait !== undefined && (typeof given.wait !== 'number' || !Number.isFinite(given.wait) || given.wait < 0)) throw new Error('wait is a number of seconds.')
+        if (given.wholeLog !== undefined && typeof given.wholeLog !== 'boolean') throw new Error('wholeLog is true or false.')
+        const reader = trustedScope(owner, scope)
+        const status = await wiring.host().jobStatus(ref, jobOf(args), {
+          ...(reader ? { reader } : {}),
+          ...(typeof given.wait === 'number' ? { waitMs: given.wait * 1000 } : {}),
+          ...(given.wholeLog === true ? { wholeLog: true } : {}),
+        })
+        return text(JSON.stringify(jobForAgent(status), null, 2))
+      },
     }),
     runtime.store.add({
       ...base,
       name: 'job_stop',
       title: 'Stop job',
       description: 'Stops one of this plugin’s background jobs. A job that already ended is left as it is.',
+      inputSchema: { type: 'object', properties: { job }, required: ['job'], additionalProperties: false },
     }, {
-      executor: async (args) => {
-        const job = jobOf(args)
-        const stopped = await wiring.host().stopJob(ref, job)
-        return text(stopped ? `Stopped ${job}.` : `${job} had already ended.`)
+      executor: async (args, scope) => {
+        const id = jobOf(args)
+        const reader = trustedScope(owner, scope)
+        const stopped = await wiring.host().stopJob(ref, id, reader)
+        return text(stopped ? `Stopped ${id}.` : `${id} had already ended.`)
       },
     }),
   ]
@@ -557,9 +656,10 @@ const statusTools = (runtime: HostRuntime, owner: RegisteredPlugin, wiring: JobW
 export interface JobsApi {
   /**
    * Defines a kind of background job. An agent gets a `start_<kind>` tool
-   * that answers with the job's id at once, and `job_status` and `job_stop`
-   * to follow it; a panel button can start one too. Withdrawn by the
-   * function it returns, or when the plugin stops.
+   * that answers with the job's id — at once, or after `waitMs` for a job
+   * still going — and `job_status` and `job_stop` to follow it; a panel
+   * button can start one too. Withdrawn by the function it returns, or when
+   * the plugin stops.
    */
   define(kind: string, spec: JobKindSpec): () => void
   /** Starts one of this plugin's own kinds. Answers at once. */
@@ -625,6 +725,10 @@ export class JobsService implements JobsApi {
     const plugin = pluginIdOf(String(owner.instanceId))
     const key = JobWiring.key(plugin, kind)
     if (this.wiring.kinds.has(key)) throw new Error(`This plugin already defines the job kind ${kind}.`)
+    if (spec.waitMs !== undefined && (typeof spec.waitMs !== 'number' || !Number.isFinite(spec.waitMs) || spec.waitMs < 0 || spec.waitMs > JOB_WAIT_LIMIT_MS)) {
+      throw new Error(`A job kind waits from 0 to ${JOB_WAIT_LIMIT_MS} milliseconds.`)
+    }
+    const waitMs = jobWaitMs(spec.waitMs)
     const inputSchema: JsonSchema = spec.inputSchema ?? { type: 'object', properties: {} }
     const ref = refOf(owner)
     const wiring = this.wiring
@@ -646,22 +750,28 @@ export class JobsService implements JobsApi {
       ...(owner.toolsDescription ? { namespaceDescription: owner.toolsDescription } : {}),
       name: `start_${kind}`,
       title: `Start: ${spec.title.trim().slice(0, 100)}`,
-      description: `${spec.description ? `${spec.description.trim()} ` : ''}Runs in the background: answers at once with a job id, and the work goes on after this turn. Follow it with job_status.`,
+      description: `${spec.description ? `${spec.description.trim()} ` : ''}Runs in the background: ${waitMs > 0 ? `answers in full if it ends within ${Math.ceil(waitMs / 1000)} seconds, otherwise` : 'answers at once'} with a job id, and the work goes on after this turn. When it ends, the desk adds a notice to this conversation. Follow it with job_status.`,
       inputSchema,
     }, {
       executor: async (args, scope) => {
         const trusted = trustedScope(owner, scope)
-        const job = await wiring.host().startJob(ref, {
+        const host = wiring.host()
+        const job = await host.startJob(ref, {
           kind,
           input: args ?? {},
           ...(trusted ? { scope: trusted } : {}),
           startedBy: 'agent',
+          ...(waitMs > 0 ? { waitMs } : {}),
         })
+        // Over in the time it may wait: the whole answer now, as job_status gives it.
+        if (isFinishedJobState(job.state)) {
+          return text(JSON.stringify(jobForAgent(await host.jobStatus(ref, job.id, trusted ? { reader: trusted } : {})), null, 2))
+        }
         return text(JSON.stringify({
           job: job.id,
           state: job.state,
           title: job.title,
-          next: 'The job runs in the background. Call job_status with this id to read its progress, log, result and artifacts.',
+          next: 'The job runs in the background. When it ends, the desk adds a notice to this conversation. To follow it now, call job_status with this id; pass wait to wait for its end.',
         }, null, 2))
       },
     })
