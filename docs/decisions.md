@@ -9734,3 +9734,31 @@ settling also changes a stable line, that line is breaking like any other.
   author needs to know why and what to write instead.
 
 Rule: whoever makes a major step writes its guide in the same change.
+
+## Plugin secrets are a proposal — 2026-12-20
+
+Signing a request with a plugin's secret, and `ctx.secrets`, are new and
+will change once plugins use them, so they are a proposal rather than
+members of `HarnessContext`: `defineProposal('secrets', …)` in
+`packages/cordis-host/src/secrets.ts`, with `ctx.secrets` declared on `ProposedApis`
+beside it. A signed request goes through `ctx.http.fetch`, a stable member,
+so `auth` is held to the proposal where it is used: the host refuses it, with
+the proposal's own sentence, for a plugin whose start was not given
+`secrets`, and the parent of a plugin's process checks its own record
+(`assertProposal`) before it serves a `secrets` call or an `http` call with
+`auth`. The child's refusal is a courtesy; the parent's is the check.
+
+The declarations, `permissions.secrets`, are the versioned manifest. They
+were a list of names; they are now a list of names or objects, and a name
+still reads as a bearer token. Every manifest that was valid still is and
+still means the same, so the plugin API gate counts it as a wider input: a
+minor step.
+
+- **Rejected:** a major step for the widening (it would refuse every plugin
+  made for 1.x over a change none of them can notice); keeping `auth` off
+  `HttpRequestInit` and offering signing on `ctx.secrets` instead (a second
+  way to make a request, with its own grant checks to keep in step).
+
+Rule: a service that is part of a proposal but reached through a stable
+member checks the plugin's granted proposals at that member, and the parent
+checks again for a plugin's process.
