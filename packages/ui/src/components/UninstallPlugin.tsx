@@ -46,6 +46,7 @@ export const UninstallPlugin = ({ pluginId, name, onCancel, onConfirmed }: {
 
   return (
     <ConfirmDialog title={`Uninstall ${name}?`} confirmLabel="Uninstall" tone="destructive"
+      cancelLabel="Keep installed"
       pending={secrets === null}
       onCancel={onCancel}
       onConfirm={() => onConfirmed?.(store.uninstallPlugin(pluginId, keep && stored ? { keepSecrets: true } : {}))}>

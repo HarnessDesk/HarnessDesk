@@ -185,6 +185,8 @@ it('Uninstall on a plugin’s page asks first, names the stored secrets it delet
   expect(dialog.textContent).toContain('Uninstall Word count?')
   expect(store.listPluginSecrets).toHaveBeenCalledWith('word-count')
   expect(dialog.textContent).toContain('Its stored secret, Test token, is deleted too.')
+  // The way out names what it keeps, so it is not read as keeping the secret.
+  expect(button('Keep installed', dialog)).toBeTruthy()
   const keep = [...dialog.querySelectorAll<HTMLElement>('[role="checkbox"]')].find((one) => one.closest('label')?.textContent?.includes('Keep its stored secret'))!
   expect(keep.getAttribute('aria-checked')).toBe('false')
   await act(async () => keep.click())
