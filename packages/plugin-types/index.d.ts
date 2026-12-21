@@ -60,6 +60,7 @@ export interface CheckRun {
 export type CommandHandler = (argument: string, scope: ScopeQuery) => Promise<void> | void
 
 export interface CommandSpec {
+  readonly action?: string
   readonly argumentHint?: string
   readonly description: string
   readonly name: string
@@ -640,6 +641,7 @@ export interface HarnessContext extends ProposedApis {
     register: (spec: ToolSpec) => () => void
   }
   readonly ui: {
+    readonly blocks: PanelBlocks
     register: (spec: UiSpec) => () => void
   }
   readonly workspace: {
@@ -764,6 +766,66 @@ export interface NetworkEntry {
   readonly url: string
 }
 
+export interface PanelBlock {
+  readonly type: string
+  readonly [key: string]: unknown
+}
+
+export interface PanelBlocks {
+  actions: (buttons: readonly PanelButton[]) => PanelBlock
+  chart: (chart: PanelChart) => PanelBlock
+  keyValue: (entries: Readonly<Record<string, number | string>> | readonly { readonly label: string; readonly value: number | string }[]) => PanelBlock
+  list: (items: readonly (PanelListItem | string)[]) => PanelBlock
+  markdown: (text: string) => PanelBlock
+  media: (media: PanelMedia) => PanelBlock
+  progress: (progress: PanelProgress) => PanelBlock
+  table: (table: PanelTable) => PanelBlock
+}
+
+export interface PanelButton {
+  readonly argument?: string
+  readonly command: string
+  readonly label: string
+}
+
+export interface PanelChart {
+  readonly kind: "bar" | "line"
+  readonly label: string
+  readonly points: readonly (number | { readonly label?: string; readonly value: number })[]
+  readonly value?: string
+}
+
+export interface PanelListItem {
+  readonly done?: boolean
+  readonly hint?: string
+  readonly label: string
+}
+
+export interface PanelMedia {
+  readonly alt?: string
+  readonly artifact: string
+  readonly caption?: string
+  readonly kind?: "image" | "video"
+}
+
+export interface PanelProgress {
+  readonly fraction: null | number
+  readonly label: string
+  readonly value?: string
+}
+
+export interface PanelTable {
+  readonly caption?: string
+  readonly columns: readonly (PanelTableColumn | string)[]
+  readonly rows: readonly (Readonly<Record<string, number | string>> | readonly (number | string)[])[]
+}
+
+export interface PanelTableColumn {
+  readonly align?: "end" | "start"
+  readonly key: string
+  readonly label: string
+}
+
 export interface PersonNoticeInput {
   readonly body?: string
   readonly task?: string
@@ -850,6 +912,7 @@ export interface PluginManifest {
     readonly team?: boolean
     readonly ui?: {
       readonly contribute: boolean
+      readonly phone?: boolean
     }
     readonly workspace?: {
       readonly read: boolean
@@ -901,6 +964,7 @@ export interface PluginManifestPermissions {
   readonly team?: boolean
   readonly ui?: {
     readonly contribute?: boolean
+    readonly phone?: boolean
   }
   readonly workspace?: {
     readonly read?: boolean
@@ -1082,6 +1146,7 @@ export type UiDock = "bottom" | "right" | "sidebar"
 export type UiSlot = "composer.action" | "composer.row" | "conversation.hero" | "conversation.item" | "details.tab" | "session.header" | "settings.section" | "sidebar.header" | "sidebar.panel" | "status.bar"
 
 export interface UiSpec {
+  readonly card?: string
   readonly component: string
   readonly data?: unknown
   readonly icon?: string
@@ -1090,7 +1155,10 @@ export interface UiSpec {
   readonly order?: number
   readonly scope?: CapabilityScope
   readonly slot: UiSlot
+  readonly surfaces?: readonly UiSurface[]
 }
+
+export type UiSurface = "desk" | "phone"
 
 export interface WaitOptions {
   readonly gone?: string
@@ -1201,6 +1269,7 @@ export interface ProposedApis {
   readonly artifacts: ArtifactsApi
   readonly consent: ConsentApi
   readonly jobs: JobsApi
+  readonly notify: NotifyApi
   readonly secrets: SecretsApi
 }
 
@@ -1234,6 +1303,9 @@ export interface JobsApi {
   status: (jobId: string) => Promise<PluginJobStatus>
   stop: (jobId: string) => Promise<boolean>
 }
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export type NotifyApi = (note: PluginNote) => Promise<PluginNoteResult>
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface PluginJob {
@@ -1275,6 +1347,17 @@ export interface PluginJobStatus {
   readonly job: PluginJob
   readonly log: string
   readonly logTruncated: boolean
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface PluginNote {
+  readonly card?: string
+  readonly title: string
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface PluginNoteResult {
+  readonly status: "folded" | "sent"
 }
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */

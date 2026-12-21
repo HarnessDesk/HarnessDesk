@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { TYPES, TYPES_PACKAGE, packageWithVersion, readReport, typeSyntax, typesFromReport, typesProblems } from './plugin-types.mjs'
+import { TYPES, TYPES_PACKAGE, packageWithVersion, readReport, roundTripProblems, typeSyntax, typesFromReport, typesProblems } from './plugin-types.mjs'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const report = (stable, proposed = ['(none)'], version = '2.4.0') =>
@@ -40,11 +40,46 @@ test('the declarations follow the report: groups nest, proposed members of ctx e
   assert.match(text, /Proposed:[^\n]*\nexport interface JobsApi \{\n {2}define: \(kind: string\) => void\n\}/)
 })
 
+test('an index signature in the report is one in the declarations, and reads back as the same line', () => {
+  const text = report([
+    'HarnessContext: interface',
+    'HarnessContext.block: PanelBlock',
+    'readonly HarnessContext.counts: {…}',
+    'HarnessContext.counts.total: number',
+    'HarnessContext.counts[string]: number',
+    'readonly HarnessContext.counts[number]#2: 1',
+    'PanelBlock: interface',
+    'readonly PanelBlock.type: string',
+    'readonly PanelBlock[string]: unknown',
+    'HarnessPluginModule: interface',
+    'HarnessPluginModule.id: string',
+    'HarnessPlugin: interface',
+    'HarnessPlugin.id: string',
+    'PluginManifestFile: interface',
+    'PluginManifestFile.id: string',
+  ], ['HarnessContext.extra: string'])
+  const { text: types } = typesFromReport(text)
+  assert.match(types, /^export interface PanelBlock \{\n {2}readonly type: string\n {2}readonly \[key: string\]: unknown\n\}$/m)
+  assert.match(types, /^ {2}readonly counts: \{\n {4}total: number\n {4}\[key: string\]: number\n {4}readonly \[key: number\]: 1\n {2}\}$/m)
+  const root = mkdtempSync(join(tmpdir(), 'plugin-types-'))
+  try {
+    mkdirSync(join(root, 'packages/plugin-types'), { recursive: true })
+    writeFileSync(join(root, TYPES), types)
+    assert.deepEqual(roundTripProblems(root, text), [])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('a line the declarations cannot hold is refused by name', () => {
   assert.throws(() => typesFromReport(report(['A: interface', 'A: interface'])), /A is declared twice/)
   assert.throws(() => typesFromReport(report(['A: interface', 'A.one: string', 'A.one: number'])), /A\.one is listed twice/)
   assert.throws(() => typesFromReport(report(['A: interface', 'A.group.one: string'])), /a group the report does not open/)
   assert.throws(() => typesFromReport(report(['what is this'])), /neither a declaration nor a member/)
+  assert.throws(() => typesFromReport(report(['B: string'])), /neither a declaration nor a member: B: string/)
+  assert.throws(() => typesFromReport(report(['A: interface', 'A[string]: number', 'A[string]: string'])), /A\[string\] is listed twice/)
+  assert.throws(() => typesFromReport(report(['A: interface', 'A[string]?: number'])), /an index signature cannot be optional/)
+  assert.throws(() => typesFromReport(report(['A: interface', 'A[iterator]: () => Iterator<string>'])), /a member keyed by a symbol cannot be declared here yet/)
   assert.throws(() => typesFromReport(report(['A: interface'], ['B.extra: string'])), /B has members but is declared nowhere/)
 })
 

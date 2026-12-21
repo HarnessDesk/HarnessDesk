@@ -29,8 +29,15 @@ export const TYPES_PACKAGE = 'packages/plugin-types/package.json'
 const REPORT_FILE = 'packages/cordis-host/plugin-api.md'
 
 const DECLARATION = /^([A-Za-z_$][\w$]*): (interface(?:<(.*)>)?|type(?:<(.*?)>)? = (.*))$/
-const MEMBER = /^(readonly )?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)(\?)?: (.*)$/
+// A member is a path, `Owner.group.name`, or an index signature on one,
+// `Owner.group[string]`. The report numbers a second signature on the same
+// object `[number]#2`; the number only keeps its lines apart.
+const MEMBER = /^(readonly )?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)(?:\[([^\]]+)\](?:#\d+)?)?(\?)?: (.*)$/
 const GROUP = '{…}'
+// What the report prints between the brackets of an index signature: its key
+// type. A member keyed by a symbol is printed in brackets too, `[iterator]`,
+// and is not one of these.
+const INDEX_KEY = /^(?:string|number|symbol|`[^`]*`)(?: \| (?:string|number|symbol|`[^`]*`))*$/
 
 /** The version and the two blocks of lines in a report. */
 export const readReport = (text) => {
@@ -44,7 +51,8 @@ export const readReport = (text) => {
 /**
  * Declarations from report lines. A member path names its declaration first,
  * then each group down to the member: `HarnessContext.fs.read` is `read` in
- * the `fs` group of `HarnessContext`.
+ * the `fs` group of `HarnessContext`. `PanelBlock[string]` is the index
+ * signature of `PanelBlock` itself, `[key: string]`.
  */
 const parse = (lines, where) => {
   const declarations = new Map()
@@ -59,9 +67,11 @@ const parse = (lines, where) => {
       continue
     }
     const member = MEMBER.exec(line)
-    if (!member) throw new Error(`${where}: this line is neither a declaration nor a member: ${line}`)
-    const [, readonly, path, optional, type] = member
-    const [owner, ...names] = path.split('.')
+    const [, readonly, path, index, optional, type] = member ?? []
+    const [owner, ...names] = path?.split('.') ?? []
+    if (!member || (!names.length && index === undefined)) throw new Error(`${where}: this line is neither a declaration nor a member: ${line}`)
+    if (index !== undefined && !INDEX_KEY.test(index)) throw new Error(`${where}: a member keyed by a symbol cannot be declared here yet: ${line}`)
+    if (index !== undefined && optional) throw new Error(`${where}: an index signature cannot be optional: ${line}`)
     let into = declarations.get(owner)
     if (!into) {
       // A proposed member of a stable interface: it belongs to that interface's proposals.
@@ -70,14 +80,20 @@ const parse = (lines, where) => {
     }
     if (!into.members) throw new Error(`${where}: ${path} is a member of ${owner}, which is not an object the report opens.`)
     let members = into.members
-    for (const name of names.slice(0, -1)) {
+    for (const name of index === undefined ? names.slice(0, -1) : names) {
       const group = members.get(name)
       if (!group || !group.members) throw new Error(`${where}: ${path} is in a group the report does not open.`)
       members = group.members
     }
-    const name = names.at(-1)
-    if (members.has(name)) throw new Error(`${where}: ${path} is listed twice.`)
-    members.set(name, { readonly: Boolean(readonly), optional: Boolean(optional), type, members: type === GROUP ? new Map() : null })
+    const name = index === undefined ? names.at(-1) : `[${index}]`
+    if (members.has(name)) throw new Error(`${where}: ${index === undefined ? path : `${path}${name}`} is listed twice.`)
+    members.set(name, {
+      readonly: Boolean(readonly),
+      optional: Boolean(optional),
+      index: index ?? null,
+      type,
+      members: index === undefined && type === GROUP ? new Map() : null,
+    })
   }
   return declarations
 }
@@ -90,7 +106,8 @@ const parse = (lines, where) => {
 export const typeSyntax = (type) => type.replace(/([[,]\s*)([^,[\](){}<>?]*\|[^,[\](){}<>?]*)\?(?=\s*[,\]])/g, '$1($2)?')
 
 const renderMembers = (members, indent) => [...members].flatMap(([name, member]) => {
-  const head = `${indent}${member.readonly ? 'readonly ' : ''}${name}${member.optional ? '?' : ''}: `
+  const key = member.index === null ? `${name}${member.optional ? '?' : ''}` : `[key: ${member.index}]`
+  const head = `${indent}${member.readonly ? 'readonly ' : ''}${key}: `
   if (!member.members) return [`${head}${typeSyntax(member.type)}`]
   return [`${head}{`, ...renderMembers(member.members, `${indent}  `), `${indent}}`]
 })
