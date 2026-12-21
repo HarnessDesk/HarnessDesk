@@ -44,9 +44,13 @@ import type {
   ContextImage,
   ContextSuggestion,
   ContributionKind,
+  PluginApiOffer,
+  PluginDescription,
   ExtensionEvent,
   PluginInstance,
   ProposedApiState,
+  PluginReloadResult,
+  PluginReloadState,
   PluginSource,
   ScopeQuery,
 } from './capability.js'
@@ -973,7 +977,8 @@ export interface HarnessDeskAccountStatus {
   readonly status: 'signedOut' | 'pending' | 'signedIn'
   readonly account?: { readonly id?: string; readonly nickname?: string | null; readonly name: string | null; readonly email: string | null; readonly pictureUrl: string | null; readonly pictureDataUrl?: string }
   readonly desk: { readonly name: string; readonly reachable: boolean }
-  readonly pending?: { readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number }
+  /** `openFailed`: the desk could not open the page in a browser, so the page has to be opened another way (its link, on another device). */
+  readonly pending?: { readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number; readonly openFailed?: boolean }
   readonly phones: readonly HarnessDeskPhone[]
   readonly error?: string
 }
@@ -1107,6 +1112,31 @@ export interface HostMethods {
   'phone/teams/list': { params: { readonly limit?: number }; result: PhoneTeamsList }
   /** What a paired phone reads of spend and seats for a range. */
   'phone/dashboard/read': { params: { readonly range?: PhoneRange }; result: PhoneDashboard }
+  // Phone cards (docs/phone-cards.md): a plugin's panels the phone app draws from data. `blockSet` is the newest set
+  // the phone draws; the desk sends no block from a newer one.
+  /** Every running plugin with a card for the phone, and its cards. */
+  'phone/cards/list': { params: { readonly blockSet?: number }; result: import('./phone-cards.js').PhoneCardsList }
+  /** One card, as the phone draws it. Refused with `cardGone` when the plugin no longer shows it. */
+  'phone/cards/read': { params: { readonly plugin: string; readonly card: string; readonly blockSet?: number }; result: import('./phone-cards.js').PhoneCard }
+  /** A piece of an artifact a media block on the card shows, at most `PHONE_CARD_MEDIA_PIECE_BYTES`. */
+  'phone/cards/media': { params: { readonly plugin: string; readonly card: string; readonly artifact: string; readonly offset?: number; readonly length?: number }; result: import('./phone-cards.js').PhoneCardMedia }
+  /** Presses a button on the card: runs its command, or answers with the question the desk asks first. */
+  'phone/cards/press': { params: { readonly plugin: string; readonly card: string; readonly button: string }; result: import('./phone-cards.js').PhoneCardPress }
+  /** The person's answer to that question. A yes runs the command; either is recorded. */
+  'phone/cards/answer': { params: { readonly ask: string; readonly yes: boolean }; result: import('./phone-cards.js').PhoneCardAnswer }
+  /**
+   * The words a paired phone looks for inside the conversations it lists: the host's own transcript search, one line
+   * for each conversation, redacted like a thread. Never a runtime's own history search, which reaches conversations
+   * the phone does not list.
+   */
+  'phone/sessions/search': { params: import('./phone.js').PhoneSessionSearchParams; result: import('./phone.js').PhoneSessionSearchResult }
+  /**
+   * The notes plugins sent this phone (`ctx.notify`), newest first, and every plugin that may send one with whether this
+   * phone muted it. The phone link names the calling phone (`phone`); a phone cannot read another's.
+   */
+  'phone/cards/notes': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone-cards.js').PhoneCardNotes }
+  /** Mutes or unmutes one plugin's notes on the calling phone. Its asks are the desk's and still come. */
+  'phone/cards/mute': { params: { readonly plugin: string; readonly muted: boolean; readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: { readonly muted: boolean } }
   /**
    * Everything a paired phone's Sessions, Teams and Dashboard tabs draw, in the shapes the phone decodes. Pushed whole
    * on the `workspace` topic when it changes. Not the window's `workspace/*` file methods: those are folders and files.
@@ -3552,11 +3582,31 @@ export interface HostMethods {
   }
   'plugin/uninstall': { params: { readonly pluginId: string }; result: null }
   /** What an installed plugin's process wrote to stderr lately, and how it ended: its app page's Show its log. */
+  /** What this desk offers plugins: the plugin API version, the services of `ctx`, and the proposals with whether each runs here. */
+  'plugin/api': { params: Record<string, never>; result: PluginApiOffer }
+  /** One installed or built-in plugin by id, names and schemas only; null when the desk has none by that id. */
+  'plugin/describe': { params: { readonly pluginId: string }; result: PluginDescription | null }
   'plugin/log': { params: { readonly pluginId: string }; result: { readonly lines: readonly string[] } }
   /** Whether plugins that name proposed APIs may run, and the switch that decides it in a released build. */
   'plugin/proposedApi/read': { params: Record<string, never>; result: ProposedApiState }
   /** Allow proposed APIs: plugins that name them start or stop at once. */
   'plugin/proposedApi/set': { params: { readonly allowed: boolean }; result: ProposedApiState }
+  /**
+   * The reload door, for `harnessdesk plugin dev`: loads the plugin installed
+   * by path from `folder` again, from that folder, after a save that checked
+   * clean. It never installs, never turns a plugin on and never changes what
+   * one may do: a changed manifest loads nothing and asks the person in the
+   * window. `fingerprint` is `folderFingerprint` of the folder as it was
+   * checked; a folder that has changed since is not copied.
+   */
+  'plugin/reload': {
+    params: { readonly folder: string; readonly fingerprint: string }
+    result: PluginReloadResult
+  }
+  /** Whether the command line may reload plugins here, and the switch that decides it in a released build. */
+  'plugin/reload/read': { params: Record<string, never>; result: PluginReloadState }
+  /** Reload from the command line, on or off. */
+  'plugin/reload/allow': { params: { readonly allowed: boolean }; result: PluginReloadState }
 
   // -- a plugin's secrets (window only). Values go in once and never come back.
   /** What each secret a plugin declares is: set or not, whose, and its role. Never a value. */
@@ -3585,6 +3635,8 @@ export interface HostMethods {
       readonly argument: string
       readonly runtime?: RuntimeId
       readonly sessionId?: SessionId
+      /** The plugin whose command it is, by instance id: a panel's button runs its own plugin's command and no other. */
+      readonly owner?: string
     }
     result: { readonly handled: boolean }
   }

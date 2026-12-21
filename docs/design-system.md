@@ -1614,7 +1614,9 @@ that stays shown while the tick is up hears about it through
 
 Where the copy is the row's main action rather than a convenience beside
 some text, `caption` gives it words ("Copy link"), drawn as an outline
-button that reads "Copied" for the same moment.
+button that reads "Copied" for the same moment. Among a banner's actions it
+takes their shape instead: `action` is `primary` or `secondary`, drawn as
+`BannerAction` draws them, at the banner's small size.
 
 ### `CustomizeTabs`
 
@@ -3488,6 +3490,7 @@ before anyone edits the source.
 | `plugins-capabilities` | 14 | 1 | 0 |
 | `plugins-detail` | 5 | 1 | 0 |
 | `plugins-failed` | 4 | 1 | 0 |
+| `plugins-stopped` | 2 | 0 | 0 |
 | `plugins-secrets` | 2 | 0 | 0 |
 | `plugins-from-source` | 2 | 0 | 0 |
 | `dashboard-overview` | 17 | 2 | 0 |
@@ -3531,4 +3534,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 731 | 162 | 11 |
+| **total** | 733 | 162 | 11 |

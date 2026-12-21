@@ -13,7 +13,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 
-import { planChange, sharedInputs, themeDiff } from './ci-changes.mjs'
+import { planChange, pluginsPlan, sharedInputs, themeDiff } from './ci-changes.mjs'
 import { recordedSeconds } from './ci-browser-shards.mjs'
 import { IMPORT, SPEC, uiPackages } from './ci-imports.mjs'
 import { unitPlan } from './ci-unit-tests.mjs'
@@ -46,7 +46,7 @@ export const GATES = [
   gate('check-alignment-census', [/^packages\/ui\/src\/design\/alignment-census\.json$/, /^e2e\/ui-system\/alignment-census\.spec\.ts$/], 'the census table and its spec'),
   gate('design-doc', [/^packages\/ui\/src\/design\//, /^packages\/ui\/src\/styles\//, /^docs\/design-system\.md$/, designScripts], 'design source and generated reference', ['--check']),
   gate('cli-doc', [/^packages\/cli\//, /^docs\/cli\.md$/], 'CLI source and generated reference', ['--check']),
-  gate('plugin-api-report', [/^packages\/(?:cordis-host|protocol)\/src\//, /^packages\/cordis-host\/plugin-api(?:\.md|-history\.json)$/, /^docs\/plugin-api\/upgrades\//], 'plugin API sources, its report, recorded versions and upgrade guides', ['--check']),
+  gate('plugin-api-report', [/^packages\/(?:cordis-host|protocol)\/src\//, /^packages\/cordis-host\/plugin-api(?:\.md|-history\.json)$/, /^docs\/plugin-api\/upgrades\//, /^packages\/plugin-types\//, /^script\/plugin-types\.mjs$/], 'plugin API sources, its report, recorded versions, upgrade guides and the types package', ['--check']),
   gate('check-verify-drift', [/^script\/verify\.mjs$/, /^\.github\/workflows\/ci\.yml$/, /^script\/node-tests\.mjs$/, /^script\/node-test-durations\.json$/], 'the full gate, the Node test manifest and workflow commands'),
   gate('check-verify-steps', [/^(?:AGENTS|CONTRIBUTING)\.md$/, /^script\/verify\.mjs$/], 'the full gate and its two descriptions'),
 ]
@@ -240,7 +240,10 @@ export function createPlan(root, { paths, base = 'origin/main', mergeBase = null
   const browserReason = fast ? '--fast leaves browser specs to CI.'
     : browserFiles.length === 0 ? 'No edited spec or bounded reached set to run.'
       : !(chromium ?? chromiumInstalled(root)) ? 'Chromium is not installed for this checkout; run pnpm exec playwright install chromium separately. CI runs these specs.' : ''
-  const consumers = [cli, typecheck, related, ...(scriptsNeedBuild ? [scriptStep] : [])]
+  // The built-ins packed, installed and started out of process, as the plugins job does in CI.
+  const plugins = add('Built-in plugins out of process', 'node', ['script/plugins-out-of-process.mjs'],
+    fast ? '--fast leaves the built-in plugins’ outside path to CI.' : pluginsPlan('bounded', paths) ? '' : 'No change on the built-in plugins’ outside path.')
+  const consumers = [cli, typecheck, related, plugins, ...(scriptsNeedBuild ? [scriptStep] : [])]
   const build = add('Node build', 'pnpm', ['run', 'build:node'],
     // The specs import compiled host fixtures; CI builds before it runs them, and so does this.
     consumers.some(step => step.status === 'run') || !browserReason || (!nodeReason && selected.length) ? '' : nodeReason || 'No selected step reads a Node build.')

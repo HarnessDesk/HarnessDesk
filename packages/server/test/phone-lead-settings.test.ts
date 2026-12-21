@@ -14,7 +14,12 @@ const door = async (answer: (method: string, params: unknown) => unknown = () =>
   const home = await mkdtemp(join(tmpdir(), 'hd-phone-settings-'))
   const reached: { method: string; params: unknown }[] = []
   const host = {
-    call: async (method: string, params: unknown) => { reached.push({ method, params }); return answer(method, params) },
+    call: async (method: string, params: unknown) => {
+      // The link reads the plugins' cards once as it starts, so it can tell the first change; that is no phone's request.
+      if (method === 'phone/cards/list') return { v: 1, blockSet: 1, plugins: [] }
+      reached.push({ method, params })
+      return answer(method, params)
+    },
     addBroadcaster: (_listener: (notification: WireNotification) => void) => () => {},
     attachPhoneLink: () => {},
   }

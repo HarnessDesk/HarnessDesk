@@ -1,0 +1,7 @@
+{
+  "id": "phone-forger",
+  "name": "Plugin that marks a panel for the phone without the grant",
+  "version": "1.0.0",
+  "main": "./index.js",
+  "permissions": { "ui": { "contribute": true } }
+}

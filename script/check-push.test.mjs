@@ -396,6 +396,19 @@ test('--fast skips only Node-package tests and browser specs from the ordinary s
   })
 })
 
+test('the built-in plugins’ outside path runs after a Node build for a change on it, and --fast leaves it to CI', async () => {
+  await fixture(async directory => {
+    const { createPlan } = await api()
+    const step = plan => plan.steps.find(entry => entry.name === 'Built-in plugins out of process')
+    const on = createPlan(directory, { paths: ['packages/cordis-host/src/kernel.ts'], chromium: true })
+    assert.equal(step(on).status, 'run')
+    assert.deepEqual(step(on).needs, ['Node build'])
+    assert.equal(on.steps.find(entry => entry.name === 'Node build').status, 'run')
+    assert.match(step(createPlan(directory, { paths: ['packages/cordis-host/src/kernel.ts'], fast: true, chromium: true })).reason, /--fast/)
+    assert.match(step(createPlan(directory, { paths: ['docs/guide.md'] })).reason, /No change on the built-in plugins/)
+  })
+})
+
 test('planner dependencies select planner tests, alongside changed scripts and their own tests', async () => {
   const { createPlan } = await api()
   const plan = createPlan(root, { paths: ['script/ci-browser-shards.mjs', 'script/check-push.test.mjs', 'script/check-layering.mjs'], fast: true })

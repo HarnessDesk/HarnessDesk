@@ -18,7 +18,9 @@ export const copyButtonIconMarkup = copyIconMarkup
  *
  * Where the copy is the row's main action rather than a convenience beside
  * some text, `caption` gives it words ("Copy link"), drawn as an outline
- * button that reads "Copied" for the same moment.
+ * button that reads "Copied" for the same moment. Among a banner's actions it
+ * takes their shape instead: `action` is `primary` or `secondary`, drawn as
+ * `BannerAction` draws them, at the banner's small size.
  */
 export const CopyButton = ({
   text,
@@ -26,6 +28,7 @@ export const CopyButton = ({
   onError,
   onCopiedChange,
   caption,
+  action,
   className,
 }: {
   text: string
@@ -35,6 +38,8 @@ export const CopyButton = ({
   onCopiedChange?: (copied: boolean) => void
   /** Visible words, for a copy that is the row's action; without it the button is an icon. */
   caption?: string
+  /** With `caption`: a banner action's emphasis, at its size, rather than an outline button. */
+  action?: 'primary' | 'secondary'
   className?: string
 }) => {
   const [copied, setCopied] = useState(false)
@@ -44,8 +49,8 @@ export const CopyButton = ({
   }
   return (
     <Button
-      variant={caption ? 'outline' : 'quiet'}
-      size={caption ? 'default' : 'icon-xs'}
+      variant={!caption ? 'quiet' : action === 'primary' ? 'default' : action === 'secondary' ? 'secondary' : 'outline'}
+      size={!caption ? 'icon-xs' : action ? 'sm' : 'default'}
       title={caption ? undefined : 'Copy'}
       aria-label={label}
       className={className}

@@ -144,9 +144,16 @@ export const confinedArgs = (entry: string, pluginDirectory: string): readonly s
   '--permission',
   '--no-allow-net',
   '--no-addons',
-  ...[...new Set([...cachedCodeGrants(entry), resolve(pluginDirectory), real(pluginDirectory)])].map((path) => `--allow-fs-read=${path}`),
+  ...confinedReads(entry, pluginDirectory).map((path) => `--allow-fs-read=${path}`),
   unpacked(entry),
 ]
+
+/** What a confined process may read: its code and its plugin's directory. The sandbox grants the same (`sandbox.ts`). */
+export const confinedReads = (entry: string, pluginDirectory: string): readonly string[] =>
+  [...new Set([...cachedCodeGrants(entry), resolve(pluginDirectory), real(pluginDirectory)])]
+
+/** The child's entry, as a runtime that is not Electron opens it. */
+export const childEntryPath = (entry: string): string => unpacked(entry)
 
 /** The process's environment marker for Electron; plain Node ignores it. */
 export const runtimeEnvironment = (env: NodeJS.ProcessEnv, runtime: PluginRuntime): NodeJS.ProcessEnv => {

@@ -95,6 +95,14 @@ describe('the page’s place', () => {
       .toBe('Calls from its page kept running after they were stopped, again and again, so HarnessDesk stopped it at 2:31 PM. It waits for you.')
   })
 
+  it('says which limit stopped it, in the desk’s own sentence', () => {
+    const reason = 'Video Studio used 1.2 GB of memory, more than its limit of 1 GB, so HarnessDesk stopped it.'
+    const state = appPageState(app('a', 'A', { app: { icon: null, stopped: { at: 1, code: null, signal: 'SIGKILL', cause: 'memory', reason } } }))
+    expect(state).toEqual({ kind: 'crashed', at: 1, code: null, signal: 'SIGKILL', cause: 'memory', reason })
+    expect(stoppedSentence(state as Extract<typeof state, { kind: 'crashed' }>, 'en-US'))
+      .toBe(`${reason} It was started again once and stopped again, so it waits for you.`)
+  })
+
   it('names where a plugin was installed from, never a publisher it claims', () => {
     expect(appSourceLabel(app('a', 'A'))).toBe('From a folder')
     expect(appSourceTitle(app('a', 'A'))).toBe('Installed from /plugins/a')
