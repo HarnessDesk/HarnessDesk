@@ -8,6 +8,7 @@ import {
   type PluginSecretDeclaration,
 } from '@harnessdesk/protocol'
 
+import { describePlugin, pluginApiOffer } from '../plugin-describe.js'
 import type { HostContext, MethodsUnder } from './context.js'
 
 /**
@@ -85,6 +86,10 @@ export const pluginMethods = {
     await ctx.credentials.removePluginSecret(params.pluginId)
     return null
   },
+
+  'plugin/api': (ctx) => pluginApiOffer(ctx.proposedApi.read().allowed),
+
+  'plugin/describe': (ctx, params) => describePlugin(ctx.extensions().plugins(), params.pluginId),
 
   'plugin/log': (ctx, params) => ({ lines: ctx.extensions().pluginLog?.(params.pluginId) ?? [] }),
 

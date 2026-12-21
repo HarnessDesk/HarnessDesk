@@ -76,6 +76,9 @@ export const CLIENT_METHODS = {
   'library/read': 'read',
   'library/definition': 'read',
   'library/usage': 'read',
+  // What the desk offers plugins, and one plugin by id: names and schemas, never a stored setting or a secret.
+  'plugin/api': 'read',
+  'plugin/describe': 'read',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
 /** The action, not the broad method name, grants the verb. Omitted and

@@ -89,6 +89,7 @@ Every command ends with one of these. A command's own section lists the codes th
 | [`card answer`](#harnessdesk-card-answer) | Answers a card a flow addressed to a person, with one of its role's outcomes. | answer |
 | [`card abandon`](#harnessdesk-card-abandon) | Abandons a card. | run |
 | [`waiting`](#harnessdesk-waiting) | Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. | read |
+| [`plugin inspect`](#harnessdesk-plugin-inspect) | Shows what the desk offers plugins, or one plugin. | read |
 | [`plugin new`](#harnessdesk-plugin-new) | Starts a plugin in a new folder named for its id. | none |
 | [`plugin check`](#harnessdesk-plugin-check) | Says what to change in a plugin folder before it installs. | none |
 | [`plugin pack`](#harnessdesk-plugin-pack) | Packs a plugin that passes `plugin check` into a tarball, and proves it. | none |
@@ -673,6 +674,29 @@ A single object, `{ "waiting": [...] }`, each item with `id`, `team`, `kind` (`c
 - `130`: Interrupted with Ctrl-C (with `--watch`).
 - `143`: Terminated (with `--watch`).
 
+### `harnessdesk plugin inspect`
+
+```
+harnessdesk plugin inspect [<id>]
+```
+
+Shows what the desk offers plugins, or one plugin. Without an id: the plugin API version a manifest is held to, the services every plugin's `ctx` has, and each proposed API with whether a plugin that names it runs here. With an id: that plugin's state and the reason for it, what it may do, its tools, job kinds, the steps it asks the person about, and the shape of its settings. Names and schemas only: never what is stored in a plugin's settings, and secrets by name, never by value.
+
+Needs the **read** tier.
+
+**Arguments**
+
+- `<id>`: A plugin id, as its manifest names it. Left out, the desk itself is shown.
+
+**With `--json`**
+
+Without an id, a single object: `apiVersion`, `services` and `proposals` (`name`, `description`, `allowed`). With one, a single object: `id`, `name`, `version`, `description`, `source`, `enabled`, `state`, `permissions`, `grants` (the permissions as the install dialog words them), `tools`, `jobs`, `actions` and `settingsSchema`, each schema whole.
+
+**Exit codes**
+
+- `0`: Shown.
+- `1`: The desk has no plugin with that id.
+
 ### `harnessdesk plugin new`
 
 ```
@@ -831,6 +855,7 @@ Each command listed below is one tool. Its schema describes the available argume
 | `card_answer` | [`card answer`](#harnessdesk-card-answer) | answer |
 | `card_abandon` | [`card abandon`](#harnessdesk-card-abandon) | run |
 | `waiting` | [`waiting`](#harnessdesk-waiting) | read |
+| `plugin_inspect` | [`plugin inspect`](#harnessdesk-plugin-inspect) | read |
 
 - **Starting work is off until you turn it on.** A tool that starts a flow is refused, with `mcpStartsOff`, until **Let MCP clients start work** is on in Settings › Permissions › MCP clients. Then it counts against a number of starts a day that you choose there, 5 unless you change it, counted from midnight in your own time zone; past it, starts are refused with `mcpDailyCap`. A start that fails is not counted. Only a flow saved in the project, in your flows or in the app can be started, and always attended: a seat that would need a higher ceiling than it holds asks you, and an MCP client cannot pass `--unattended`. Runs started this way carry an **MCP** chip in the app. A desk started by a script can set `HARNESSDESK_MCP_MAY_START=1` in its environment instead of the switch.
 - **Answers.** `card_answer` speaks as you, so it needs the same **answer** tier as the command line, which is off by default. The Team's channel shows the answer as given from an MCP client, with the name the client gave.

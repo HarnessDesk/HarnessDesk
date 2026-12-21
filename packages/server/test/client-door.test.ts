@@ -157,6 +157,25 @@ test('the client hello exposes library reads and the door refuses its write meth
   }
 })
 
+test('an outside client reads what the desk offers plugins, and one plugin, but not the list they are built from', async t => {
+  const { door } = await rig(t)
+  const peer = await Peer.open(door.socketPath)
+  t.after(() => peer.socket.close())
+  const hello = await peer.call('client/hello', { client: { name: 'example-client', version: '1.0.0' }, protocol: 1, pid: 42, surface: 'mcp' })
+  assert.equal(hello.ok, true, JSON.stringify(hello))
+  for (const method of ['plugin/api', 'plugin/describe']) assert.ok(hello.result.methods.includes(method), method)
+  const offer = await peer.call('plugin/api', {})
+  assert.match(offer.result?.apiVersion ?? '', /^\d+\.\d+\.\d+$/, JSON.stringify(offer))
+  // This rig runs no extension kernel, so the answer is the handler's own; what matters here is that the door let it through.
+  const described = await peer.call('plugin/describe', { pluginId: 'acme.missing' })
+  assert.notEqual(described.error?.code, 'notOnClientSurface', JSON.stringify(described))
+  assert.notEqual(described.error?.code, 'forbidden', JSON.stringify(described))
+  assert.equal((await peer.call('plugin/describe', { pluginId: 'acme.missing', config: true })).error?.code, 'badRequest')
+  for (const method of ['plugin/list', 'plugin/configure', 'plugin/log']) {
+    assert.equal((await peer.call(method, {})).error?.code, 'notOnClientSurface', method)
+  }
+})
+
 const source = `version: 2
 name: Demo
 roles:

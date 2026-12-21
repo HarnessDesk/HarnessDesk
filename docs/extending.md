@@ -1579,6 +1579,7 @@ command line then keeps it honest ([the reference](cli.md)):
 harnessdesk plugin check [dir]   # what to change before it installs, one line each
 harnessdesk plugin dev [dir]     # the same check on every save, and the desk reloads it
 harnessdesk plugin pack [dir]    # <id>-<version>.tgz, proved acceptable
+harnessdesk plugin inspect [id]  # what the running desk offers, or one plugin as it sees it
 ```
 
 `check` reads the folder with the host's own code, so it says what an install
@@ -1588,6 +1589,19 @@ folder, and that the package is one the installer accepts. Nothing in the
 plugin runs. `pack` unpacks its tarball the way the installer unpacks an npm
 package, checks it again and reads its manifest before it reports success; the
 tarball is installed with `file:` followed by its absolute path as the npm source. The folder is packed as it is, `node_modules` included, because a plugin's bundled dependencies are what it runs on (leave out what only your tests need); its `.git` folder and earlier tarballs are left out.
+
+`inspect` is the one that asks a running desk. Without an id it lists what
+that desk offers a plugin: the plugin API version a manifest's
+`engines.harnessdesk` is held to, the services every `ctx` has, and each
+proposed API with whether a plugin that names it runs there. With an id it
+shows that plugin as the desk sees it: running, starting, failed with the
+reason, or off; what it may do, in the install dialog's words; its tools with
+the fields each takes, its job kinds, the steps it asks the person about, and
+the fields of its settings. `--json` carries every schema whole. It shows
+names and shapes only: never what is stored in a plugin's settings, and its
+secrets by name, never by value. An agent reads the same through the
+`plugin_inspect` MCP tool, a read like `library_show`; the commands that write
+or watch a folder stay at the command line.
 
 An installable plugin is a directory:
 
@@ -1650,7 +1664,8 @@ what `ctx` offers (`HarnessContext`), the plugin definition
 (`PluginManifestFile` in `manifest-file.ts`), with every type they use from
 `cordis-host` and `protocol` listed under its own name. A test ties
 `PluginManifestFile` to the fields `parseManifest` reads, so a manifest field
-cannot be added without the report seeing it.
+cannot be added without the report seeing it. `harnessdesk plugin inspect`
+prints the version a desk runs, and its services.
 
 Which step a change needs:
 
@@ -1764,6 +1779,9 @@ service is served from the host for an installed plugin's process checks
 `inject` is not started, and says to take it out. A proposal that adds
 contributions, as a job kind and its tools do, is also given the kernel's
 runtime and the plugin as registered there, which owns them.
+
+`harnessdesk plugin inspect` lists the proposals a desk offers, and whether
+each runs there.
 
 This version offers six: `app`, the plugin's side of its own screen
 ([A screen of its own](#a-screen-of-its-own)); `jobs` and `artifacts`
