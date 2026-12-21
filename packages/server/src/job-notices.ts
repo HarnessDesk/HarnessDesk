@@ -387,6 +387,13 @@ const jobBlock = (job: PluginJob, log: string, artifacts: readonly { readonly re
   return parts.join('\n')
 }
 
+/** Read the titles and outcomes in the detailed stanzas of a recorded job-end context block. */
+export const jobNoticeDetails = (text: string) => {
+  // Only a desk-written stanza has an unquoted header and Title line. Log and artifact lines start with `| `.
+  const stanzas = /^job_[a-z0-9]+: (succeeded|failed|stopped|interrupted) \(plugin [^\n]+\)\nTitle:\n\| ([^\n]*)/gm
+  return Array.from(text.matchAll(stanzas), (match) => ({ title: match[2]!, outcome: match[1]! }))
+}
+
 /** The notice an agent reads. Everything a plugin wrote is inside a quoted line. */
 export const noticeText = (jobs: readonly PluginJob[], blocks: readonly string[], woke: boolean): string => {
   const head = jobs.length === 1 ? 'A background job you started has ended.' : `${jobs.length} background jobs you started have ended.`
