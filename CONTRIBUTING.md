@@ -76,7 +76,7 @@ same runtime — the Swift simulator tests (macOS with Xcode 27; otherwise skipp
 Swift Mac Control tests (macOS with Swift 6), the UI typecheck, the layering rules,
 the half-applied-fixes check, a tracked-secrets scan, the
 reachable-methods check, the data-boundaries check, the third-party notices check, the design-system
-gates, the UI-system architecture gate, interface drift, the command-line reference check, the plugin API surface check, the recorded-claims link, the doc-paths check, the
+gates, the UI-system architecture gate, interface drift, the command-line reference check, the plugin API surface check, the built-in plugins out of process (each packed with `plugin pack`, installed from the .tgz and started confined), the recorded-claims link, the doc-paths check, the
 check that holds this gate and CI to one list, Codex protocol drift, and the
 check that this paragraph names every step and AGENTS.md links here. CI runs
 these checks except protocol drift, which needs a real `codex` binary, and

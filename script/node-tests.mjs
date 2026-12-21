@@ -106,7 +106,8 @@ export const GROUPS = [
     // A plugin's process runs confined only on a runtime whose permission
     // model refuses the network (`--no-allow-net`), which Node 22 does not
     // have: there these cases would test the unconfined fallback instead.
-    patterns: ['packages/extension-host/dist/test/confinement.test.js'],
+    // The plugin test kit's own tests load plugins into confined processes too.
+    patterns: ['packages/extension-host/dist/test/confinement.test.js', 'packages/plugin-testkit/dist/test/*.test.js'],
     timeout: 120_000, node: 26,
   },
   {

@@ -70,6 +70,7 @@ export const DESCRIBED_AS = new Map([
   ['design doc', /design-system gates/i],
   ['cli doc', /command-line reference/i],
   ['plugin API', /plugin API (?:surface|report)/i],
+  ['built-in plugins out of process', /built-in plugins out of process/i],
   ['interface drift', /interface drift/i],
   ['alignment census', /design-system gates/i],
   ['recorded claims', /recorded-claims/i],

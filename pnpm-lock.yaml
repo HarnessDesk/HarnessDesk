@@ -277,6 +277,24 @@ importers:
         specifier: ^8.18.2
         version: 8.18.2
 
+  packages/plugin-testkit:
+    dependencies:
+      '@harnessdesk/cordis-host':
+        specifier: workspace:*
+        version: link:../cordis-host
+      '@harnessdesk/extension-host':
+        specifier: workspace:*
+        version: link:../extension-host
+      '@harnessdesk/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
+  packages/plugin-types:
+    devDependencies:
+      '@harnessdesk/cordis-host':
+        specifier: workspace:*
+        version: link:../cordis-host
+
   packages/plugins:
     dependencies:
       '@harnessdesk/cordis-host':
