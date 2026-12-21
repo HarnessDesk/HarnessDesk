@@ -39,7 +39,7 @@ const usePluginNames = (): ((plugin: string) => string) => {
   }, [plugins])
 }
 
-const JobRow = ({ job, now }: { job: PluginJob; now: number }) => {
+export const JobRow = ({ job, now }: { job: PluginJob; now: number }) => {
   const store = useStore()
   const pluginName = usePluginNames()
   const [log, setLog] = useState<{ state: 'closed' | 'reading' | 'failed' } | { state: 'open'; status: PluginJobStatus }>({ state: 'closed' })

@@ -1,0 +1,11 @@
+{
+  "id": "acme-release",
+  "name": "Acme Release",
+  "version": "1.0.0",
+  "main": "./index.js",
+  "permissions": {},
+  "proposedApi": ["flows", "jobs", "artifacts"],
+  "actions": [
+    { "id": "upload-testing", "sentence": "Upload build {build} for testing", "undoable": true, "audience": "private", "fromNowOn": true }
+  ]
+}

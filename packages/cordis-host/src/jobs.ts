@@ -230,6 +230,7 @@ export class PluginWorkHost implements PluginWork {
   }
 
   async startJob(plugin: PluginRef, request: JobStartRequest): Promise<PluginJob> {
+    if (request.startedBy === 'flow') throw new Error('Only the host can reserve a Flow job.')
     if (!isJobKindName(request.kind)) throw new Error('A job kind is a lowercase name of letters, digits and underscores.')
     const kind = this.options.describeKind(plugin.id, request.kind)
     if (!kind) throw new Error(`This plugin defines no job kind ${request.kind}.`)
@@ -430,7 +431,7 @@ interface DefinedKind {
  * project. The scope is the one the host admitted for the run, never one the
  * plugin named.
  */
-const currentJob = new AsyncLocalStorage<{ readonly id: string; readonly plugin: string; readonly scope: ScopeQuery }>()
+const currentJob = new AsyncLocalStorage<{ readonly startedBy: PluginJobStarter; readonly id: string; readonly plugin: string; readonly scope: ScopeQuery }>()
 
 /** Each kernel's wiring, by the runtime its proposals are given. */
 const wirings = new WeakMap<HostRuntime, JobWiring>()
@@ -515,7 +516,7 @@ export class JobWiring {
     })
     const input = (typeof request.input === 'object' && request.input !== null ? request.input : {}) as Record<string, unknown>
     if (signal.aborted) throw new Error('Stopped before it started.')
-    const running = { id: request.jobId, plugin: request.plugin, scope: request.scope }
+    const running = { startedBy: request.startedBy, id: request.jobId, plugin: request.plugin, scope: request.scope }
     return enter(project ?? undefined, (reads) => currentJob.run(running, () => inJobSignal(signal, () => defined.spec.run(input, handleFor(reads)))))
   }
 }
@@ -788,6 +789,8 @@ export class JobsService implements JobsApi {
   }
 
   start(kind: string, input: Record<string, unknown> = {}): Promise<PluginJob> {
+    const running = currentJob.getStore()
+    if (running?.startedBy === 'flow') return Promise.reject(new Error('Flow jobs must use declared Flow steps to start other jobs.'))
     const ref = refOf(this.owner)
     const host = this.wiring.host()
     const startedBy = starterNow()
@@ -795,7 +798,6 @@ export class JobsService implements JobsApi {
       host.startJob(ref, { kind, input, ...(scope ? { scope } : {}), startedBy })
     // A call's own scope first; inside this plugin's running job, whose call has ended, the job's;
     // outside both (its page's call, its own background work), the open project and no conversation.
-    const running = currentJob.getStore()
     const scope = liveInvocationScope(String(this.owner.instanceId)) ?? (running?.plugin === ref.id ? running.scope : undefined)
     return scope ? started(scope) : this.wiring.openProject().then(started)
   }

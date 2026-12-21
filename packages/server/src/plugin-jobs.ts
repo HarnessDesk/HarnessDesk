@@ -6,10 +6,12 @@ import {
 } from '@harnessdesk/cordis-host'
 import {
   artifactIdOf, isFinishedJobState, NO_PERMISSIONS, sessionKey,
-  type ArtifactFacts, type BackgroundTask, type BackgroundTaskState, type CapabilityContribution, type PluginInstance,
+  type ArtifactFacts, type FlowArtifactFact, type BackgroundTask, type BackgroundTaskState, type CapabilityContribution, type PluginInstance,
   type PluginJob, type PluginJobState, type PluginJobStatus, type RuntimeId, type ScopeQuery, type SessionId,
 } from '@harnessdesk/protocol'
 
+import { HostJobExpired, type FlowJobRequest, type FlowJobReservation } from './flow-host-steps.js'
+import { ensureDirectory, syncDirectory } from './directory-sync.js'
 import { readGit } from './git-read.js'
 import type { HostContext } from './methods/context.js'
 
@@ -81,6 +83,9 @@ export interface JobEnds {
  * none, and nothing here reads a file on a plugin's behalf.
  */
 export class PluginJobs {
+  readonly #flowScopes = new WeakMap<ScopeQuery, () => Promise<string>>()
+  #loaded = false
+  #cleanupReady = false
   readonly board: JobBoard
   readonly store: ArtifactStore
   readonly work: PluginWork
@@ -96,6 +101,7 @@ export class PluginJobs {
   constructor(private readonly context: () => HostContext, private readonly options: PluginJobsOptions) {
     this.board = new JobBoard({
       directory: join(options.directory, 'jobs'),
+      syncDirectory,
       ...(options.concurrency !== undefined ? { concurrency: options.concurrency } : {}),
       onChange: (job) => this.#changed(job),
       // A log line changes no record, so the desk's list stays as it is; the conversation's card shows the log's end.
@@ -105,6 +111,8 @@ export class PluginJobs {
       onError: (message, error) => this.context().logger.warn(message, { error: String(error) }),
     })
     this.store = new ArtifactStore({
+      pinned: id => this.board.pinned(id),
+      cleanupReady: () => this.#cleanupReady,
       directory: join(options.directory, 'artifacts'),
       // Its files stay where they are, unswept, until someone has looked.
       onDamaged: (report) => this.context().logger.warn('an artifact record could not be read; its folder is kept as it is', { ...report }),
@@ -122,6 +130,12 @@ export class PluginJobs {
     this.board.setRunner(async (run) => {
       const extensions = this.options.extensions()
       if (!extensions?.runJob) throw new Error('Plugins are not running on this desk.')
+      if (run.job.flow) {
+        const admit = this.#flowScopes.get(run.scope)
+        if (!admit) throw new Error('The Flow job has no live admission.')
+        await admit()
+        run.signal.throwIfAborted()
+      }
       return extensions.runJob({
         plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input,
         scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy,
@@ -129,17 +143,71 @@ export class PluginJobs {
     })
   }
 
-  /** Reads the record — a job the last desk left running is interrupted, and says so — and starts the cleanup pass. */
+  /** Restore interrupted jobs and their pins before the first cleanup pass. */
   async start(): Promise<void> {
+    await ensureDirectory(join(this.options.directory, 'jobs'))
     await this.board.load()
     await this.store.load()
     this.options.ends?.restored(this.board.untold())
+    this.#loaded = true
+  }
+
+  /** Until Flow recovery finishes, even cleanup inside put() must wait. */
+  startCleanup(): void {
+    if (!this.#loaded || !this.board.associationsTrusted || this.#disposed || this.#cleanupReady) return
+    this.#cleanupReady = true
     const sweep = (): void => {
       void this.store.cleanup().catch((error: unknown) => this.context().logger.warn('the artifact cleanup did not finish', { error: String(error) }))
     }
     sweep()
     this.#cleanup = setInterval(sweep, CLEANUP_EVERY_MS)
     this.#cleanup.unref?.()
+  }
+
+  /** The exact object created below is the authority. A copied workspace hint has none. */
+  flowWorkspace(scope: ScopeQuery): Promise<string> | undefined {
+    return this.#flowScopes.get(scope)?.()
+  }
+
+  async reserveFlow(request: FlowJobRequest): Promise<FlowJobReservation> {
+    const { role, identity, project, pins, input, signal, deadline } = request
+    if (!this.#loaded || this.#disposed) throw new Error('The job record is unavailable.')
+    const { plugin, kind } = role.job
+    const description = this.#describe(plugin, kind)
+    if (!description) throw new Error('This Flow job is unavailable.')
+    const scope: ScopeQuery = { workspaceRoot: project }
+    const live = (): void => {
+      signal.throwIfAborted()
+      if (this.#disposed) throw new Error('The job record is unavailable.')
+      if (Date.now() >= deadline) throw new HostJobExpired()
+    }
+    live()
+    const held = await this.board.reserveFlow({
+      plugin, kind, title: description.title, scope, input, startedBy: 'flow', flow: identity,
+    })
+    const jobId = held.job.id
+    const cancel = (): void => { this.board.stop(jobId, 'The Flow stopped this job.', 'desk') }
+    this.#flowScopes.set(scope, async () => {
+      try {
+        live()
+        await this.context().flowSteps.validate(project, pins, role, input)
+        live()
+        if (this.board.get(jobId)?.state !== 'running') throw new Error('The Flow job stopped.')
+        return project
+      } catch (error) {
+        this.board.stop(jobId, error instanceof Error ? error.message : String(error), 'desk')
+        throw error
+      }
+    })
+    signal.addEventListener('abort', cancel, { once: true })
+    if (signal.aborted) cancel()
+    const terminal = this.board.durableTerminal(jobId).finally(() => {
+      signal.removeEventListener('abort', cancel)
+      this.#flowScopes.delete(scope)
+    })
+    // The Flow journal may still be saving the association when Stop wins.
+    void terminal.catch(() => {})
+    return { jobId, terminal, cancel, launch: () => { live(); held.launch() } }
   }
 
   #describe(plugin: string, kind: string): { readonly title: string } | null {
@@ -241,6 +309,27 @@ export class PluginJobs {
     const jobs = this.board.list({ runtime: owner.runtime, sessionId: owner.sessionId })
     if (!jobs.length && !tasks.some((task) => task.job)) return tasks
     return [...tasks.filter((task) => !task.job), ...jobs.map((job) => this.#task(job))]
+  }
+
+  /** Freeze only display facts while retention still protects this job. */
+  flowArtifactFacts(job: PluginJob): readonly FlowArtifactFact[] {
+    const result: FlowArtifactFact[] = []
+    let remaining = 64 * 1024 - 2
+    for (const reference of job.artifacts) {
+      const facts = this.store.get(artifactIdOf(reference) ?? '')
+      if (!facts || facts.job !== job.id || facts.plugin !== job.plugin || facts.project !== job.project) continue
+      const { name, kind, size, sha256 } = facts
+      const fact = { reference, name, kind, size, sha256 }
+      remaining -= Buffer.byteLength(JSON.stringify(fact)) + 1
+      if (remaining < 0) break
+      result.push(fact)
+    }
+    return result
+  }
+
+  flowArtifactAvailable(fact: FlowArtifactFact): boolean {
+    const current = this.store.get(artifactIdOf(fact.reference) ?? '')
+    return current !== undefined && current.sha256 === fact.sha256 && current.size === fact.size
   }
 
   /** A job's artifacts, by reference, name and kind, as its card lists them. */

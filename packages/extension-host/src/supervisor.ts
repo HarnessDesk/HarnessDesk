@@ -2,6 +2,7 @@ import { answerComputerCall } from './computer.js'
 import { asAppJson, assertAppEventFits, isAppName, namesAppProposal, screenWithoutProposalSentence, type AppJson } from '@harnessdesk/cordis-host'
 import { readAppInfo, servedAppRoot, type MemberApp } from './app-page.js'
 import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import { FLOWS_PROPOSAL, PLUGIN_FLOW_LIMIT, isPluginFlowId, isPluginFlowSource } from '@harnessdesk/cordis-host'
 import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
 import { cleanNote, type PluginNotes } from '@harnessdesk/cordis-host'
 import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
@@ -408,6 +409,11 @@ export class PluginHostProcess {
    */
   readonly #agentBrowserLeases = new Set<string>()
   #plugins: readonly PluginInstance[] = []
+  #restartMessage: string | undefined
+
+  /** The previous process exited and the replacement has yet to report its plugin. */
+  get restartMessage(): string | undefined { return this.#restartMessage }
+
   #contributions: readonly CapabilityContribution[] = []
   /**
    * Conversations with a scope-carrying request in flight to the child,
@@ -552,7 +558,13 @@ export class PluginHostProcess {
    */
   async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
     await this.ensure()
-    if (signal.aborted) throw new Error('Stopped before it started.')
+    // The handshake needs a live pipe before registrations are restored.
+    // A queued job needs the completed start, including the new snapshot.
+    if (this.#starting) await this.#starting
+    if (this.#disposed || signal.aborted) throw new Error('Stopped before it started.')
+    if (!this.alive || this.#restartMessage || !this.#contributions.some(entry => entry.kind === 'job' && entry.name === request.kind)) {
+      throw new Error(`The plugin no longer defines the job "${request.kind}".`)
+    }
     const lifetime: ForgeLease = { controller: new AbortController(), resume: AsyncLocalStorage.snapshot(), hold: () => () => {},
       scope: { ...request.scope, actor: request.startedBy === 'agent' ? 'agent' : 'human' } }
     let capabilityLease: string | undefined
@@ -564,7 +576,7 @@ export class PluginHostProcess {
         hold: () => lifetime.hold(),
         // A job this job starts is started by whoever started this one, as it
         // is in the host's own process: an agent's job stays an agent's.
-        started: { scope: request.scope, by: request.startedBy === 'agent' ? 'agent' : request.startedBy === 'person' ? 'person' : 'plugin' },
+        started: { scope: request.scope, by: request.startedBy },
         // The job's Stop ends the programs it asked the host to run.
         job: signal,
       })
@@ -642,6 +654,11 @@ export class PluginHostProcess {
     const agent = params['agent'] === true && leased?.started?.by === 'agent' ? leased.started.scope : undefined
     switch (method) {
       case 'jobs/start': {
+        // A child may omit its lease. During Flow work only a separately
+        // attributed call can start another job, including during Stop grace.
+        if (leased?.started?.by === 'flow' || (!leased?.started && [...this.#capabilityLeases.values()].some(entry => entry.started?.by === 'flow'))) {
+          throw new Error('Use declared Flow steps or start the job from a separate invocation.')
+        }
         const kind = text('kind')
         const scope = leased?.started ? leased.started.scope : await this.#options.openProject?.()
         return waiting(() => work.startJob(plugin, {
@@ -903,7 +920,9 @@ export class PluginHostProcess {
     child.stdin?.on('error', (error) => this.#logger.warn?.('plugin host stdin', { error: error.message }))
     child.on('error', (error) => this.#logger.warn?.('plugin host process', { error: error.message }))
     const lines = createInterface({ input: child.stdout! })
-    lines.on('line', (line) => this.#onLine(line))
+    lines.on('line', (line) => {
+      if (this.#child === child && !this.#disposed) this.#onLine(line)
+    })
     const errors = createInterface({ input: child.stderr! })
     errors.on('line', (line) => {
       this.#logger.debug?.('plugin host', { line })
@@ -923,11 +942,6 @@ export class PluginHostProcess {
       // process ran it itself.
       this.#capabilityRuns.abort()
       this.#capabilityRuns = new AbortController()
-      // The snapshot is deliberately kept: the plugins are still installed and
-      // will return with the restart, and a Settings page that flickers empty
-      // on every crash would be lying about what is installed. Consumers see
-      // `alive` for the difference.
-      //
       // Every waiting caller learns immediately: a turn blocked on a tool
       // must fail now, not when a timeout eventually fires.
       const how = signal ? ` (${signal})` : code !== null ? ` (code ${code})` : ''
@@ -942,6 +956,20 @@ export class PluginHostProcess {
           ? `${bound.identity.name} exited${how}. Its tools are unavailable until it restarts.`
           : `The plugin installer exited${how}.`,
       )
+      // Retain the Settings row and hook protections through a restart. Neither
+      // a Flow's source nor a job definition may outlive the process that sent it.
+      this.#restartMessage = reason.message
+      const previous = this.#contributions
+      this.#contributions = previous.filter(entry => entry.kind !== 'flow' && entry.kind !== 'job')
+      this.#plugins = this.#plugins.map(plugin => ({
+        ...plugin, state: { type: 'loading', message: reason.message }, contributions: this.#contributions,
+      }))
+      if (previous.length !== this.#contributions.length) {
+        for (const plugin of this.#plugins) {
+          this.#options.onEvent?.({ type: 'contributions/changed', owner: plugin.instanceId,
+            revision: plugin.revision, contributions: this.#contributions })
+        }
+      }
       for (const pending of this.#pending.values()) {
         if (pending.timer) clearTimeout(pending.timer)
         pending.reject(reason)
@@ -966,6 +994,7 @@ export class PluginHostProcess {
           this.#options.onEvent?.({ type: 'extension/log', owner: this.instanceId ?? pluginInstanceId('plugin-host'), level: 'error', message })
           return
         }
+        this.#options.onExit?.({ at, code, signal, cause: 'would-not-stop' })
         this.#logger.warn?.('plugin host restarted for a page call that would not stop')
         this.#options.onLog?.(`${new Date().toISOString()} ${reason.message}`)
         this.#options.onEvent?.({ type: 'extension/log', owner: this.instanceId ?? pluginInstanceId('plugin-host'), level: 'warn', message: reason.message })
@@ -1162,6 +1191,10 @@ export class PluginHostProcess {
       const live = new Set(contributions.map((entry) => String(entry.id)))
       for (const key of this.#roots.keys()) if (!live.has(key.slice(0, key.indexOf('\0')))) this.#roots.delete(key)
       this.#sendResolvedRoots()
+      if (this.#restartMessage && this.#plugins[0]) {
+        this.#restartMessage = undefined
+        this.#options.onEvent?.({ type: 'plugin/updated', plugin: this.#plugins[0] })
+      }
       this.#options.onSnapshot?.()
     } else {
       const event = this.#checkedEvent(notification.event)
@@ -1198,7 +1231,7 @@ export class PluginHostProcess {
         instanceId: own,
         identity: bound.identity,
         permissions: bound.permissions,
-        contributions: this.#allowed(reported.instanceId, reported.contributions),
+        contributions: kept,
       }],
       contributions: kept,
     }
@@ -1219,10 +1252,31 @@ export class PluginHostProcess {
     const bound = this.#options.plugin
     const own = this.instanceId
     if (!bound || !own || !Array.isArray(contributions)) return []
-    return contributions
-      .filter((entry) => isRecord(entry) && entry.owner === owner && (entry.kind !== 'ui' || bound.permissions.ui.contribute) &&
-        (entry.kind !== 'job' || this.#granted(JOBS_PROPOSAL)))
-      .map((entry) => withoutPhone({ ...entry, owner: own }, bound.permissions.ui.phone === true))
+    const kept: CapabilityContribution[] = []
+    const names = new Set<string>()
+    const ids = new Set<string>()
+    // A Flow must never claim another contribution's id, even if it arrives first.
+    for (const entry of contributions) {
+      if (isRecord(entry) && entry.owner === owner && entry.kind !== 'flow' && typeof entry.id === 'string') ids.add(entry.id)
+    }
+    for (const entry of contributions as readonly CapabilityContribution[]) {
+      if (!isRecord(entry) || entry.owner !== owner) continue
+      if (entry.kind === 'flow') {
+        if (names.size >= PLUGIN_FLOW_LIMIT || !this.#granted(FLOWS_PROPOSAL) ||
+          !isPluginFlowId(entry.name) || names.has(entry.name) || !isPluginFlowSource(entry.source) ||
+          typeof entry.id !== 'string' || !/^c[1-9][0-9]{0,15}$/.test(entry.id) || ids.has(entry.id) ||
+          !Number.isSafeInteger(entry.revision) || entry.revision < 0 || entry.scope?.kind !== 'global') continue
+        names.add(entry.name)
+        ids.add(entry.id)
+        kept.push({ kind: 'flow', id: entry.id, revision: entry.revision, owner: own,
+          scope: { kind: 'global' }, name: entry.name, source: entry.source })
+        continue
+      }
+      if (entry.kind === 'ui' && !bound.permissions.ui.contribute) continue
+      if (entry.kind === 'job' && !this.#granted(JOBS_PROPOSAL)) continue
+      kept.push(withoutPhone({ ...entry, owner: own }, bound.permissions.ui.phone === true))
+    }
+    return kept
   }
 
   /**
@@ -2993,9 +3047,7 @@ export class SupervisedExtensionHost {
     // Pages opened for an earlier start reach no later one.
     this.#retireLines(member.id)
     const current = (): boolean => !this.#disposed && !member.uninstalling && member.generation === generation
-    const previous = member.proc
-    member.proc = null
-    await previous?.dispose()
+    await this.#detach(member)?.dispose()
     let proc: PluginHostProcess | null = null
     let screenRead = false
     try {
@@ -3096,10 +3148,8 @@ export class SupervisedExtensionHost {
           // that follows it, so the person can read why it happened.
           const limited = exit.cause === 'memory' || exit.cause === 'unresponsive'
           if (limited && proc && member.proc === proc) member.lastStop = { at: exit.at, cause: exit.cause as 'memory' | 'unresponsive', reason: exit.reason ?? '' }
-          // An exit that stops it until the person acts changes what every
-          // window draws (its screen's Stopped state, its row's chip): say so
-          // now, not at the next unrelated change.
-          if (proc && member.proc === proc && (proc.failed || limited)) this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
+          // Every exit invalidates provider bindings, even during automatic recovery.
+          if (proc && member.proc === proc && current()) this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
         },
         // A plugin with a screen of its own is restarted once by itself; a
         // second crash within five minutes waits for the person's Restart.
@@ -3136,11 +3186,12 @@ export class SupervisedExtensionHost {
           this.#emit({ type: 'contributions/changed', owner: installedInstanceId(member.id), revision: 0, contributions: [] })
           this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
         },
-        onEvent: (event) => this.#emit(
-          event.type === 'plugin/added' || event.type === 'plugin/updated'
+        onEvent: (event) => {
+          if (member.proc !== proc || !current()) return
+          this.#emit(event.type === 'plugin/added' || event.type === 'plugin/updated'
             ? { type: event.type, plugin: this.#hostLifecycle(member, event.plugin) }
-            : event,
-        ),
+            : event)
+        },
         onSnapshot: () => {
           // The proc (re)announced itself; replay what it cannot know.
           if (this.#workspace.root !== null && proc?.alive) {
@@ -3164,8 +3215,7 @@ export class SupervisedExtensionHost {
       }
       member.problem = error instanceof Error ? error.message : String(error)
       remember(member.log, `${new Date().toISOString()} ${member.problem}`)
-      member.proc = null
-      await proc?.dispose()
+      await this.#detach(member)?.dispose()
       this.#logger.error?.('installed plugin failed to start', { plugin: member.id, error: member.problem })
       if (!screenRead) {
         // A manifest refused before its screen was read (one made for another
@@ -3191,11 +3241,15 @@ export class SupervisedExtensionHost {
     member.generation += 1
     member.lastStop = null
     this.#retireLines(member.id)
+    await this.#detach(member)?.dispose()
+  }
+
+  /** Fence the old generation before disposal can yield to an answer or dispatch. */
+  #detach(member: Member): PluginHostProcess | null {
     const proc = member.proc
     member.proc = null
-    if (!proc) return
-    await proc.dispose()
-    this.#emit({ type: 'contributions/changed', owner: installedInstanceId(member.id), revision: 0, contributions: [] })
+    if (proc) this.#emit({ type: 'contributions/changed', owner: installedInstanceId(member.id), revision: 0, contributions: [] })
+    return proc
   }
 
   /**
@@ -3211,9 +3265,11 @@ export class SupervisedExtensionHost {
    */
   #hostLifecycle(member: Member, reported: PluginInstance): PluginInstance {
     const state = reported.state
+    const restarting = member.proc?.restartMessage
     return {
       ...reported,
-      state: state?.type === 'failed' ? { type: 'failed', message: String(state.message) }
+      state: restarting ? { type: 'loading', message: restarting }
+        : state?.type === 'failed' ? { type: 'failed', message: String(state.message) }
         : state?.type === 'loading' ? { type: 'loading' }
         : state?.type === 'pending' ? { type: 'pending', waitingFor: Array.isArray(state.waitingFor) ? state.waitingFor.map(String) : [] }
         : { type: 'active' },
@@ -3499,7 +3555,7 @@ export class SupervisedExtensionHost {
   definesJob(plugin: string, kind: string): boolean {
     const member = this.#members.get(plugin)
     if (!member) return this.#kernel.definesJob(plugin, kind)
-    return member.enabled && member.proc !== null &&
+    return member.enabled && member.proc !== null && member.proc.alive &&
       member.proc.contributions.some((entry) => entry.kind === 'job' && entry.name === kind)
   }
 
@@ -3685,15 +3741,16 @@ export class SupervisedExtensionHost {
    * none, is not touched, so asking with nothing changed starts nothing over.
    */
   async reconsiderProposedApis(): Promise<void> {
-    await this.#kernel.reconsiderProposedApis()
     const changed = (member: Member): boolean =>
       member.enabled && !member.uninstalling && this.#members.get(member.id) === member &&
       Boolean(member.proposedApi?.length) && member.proposalsAllowed !== this.#proposalsAllowed()
-    await Promise.all([...this.#members.values()]
-      .filter(changed)
-      .map((member) => this.#serially(member.id, async () => {
+    // A slow built-in disposal cannot delay withdrawal of an installed provider.
+    await Promise.all([
+      this.#kernel.reconsiderProposedApis(),
+      ...[...this.#members.values()].filter(changed).map(member => this.#serially(member.id, async () => {
         if (changed(member)) await this.#start(member)
-      })))
+      })),
+    ])
   }
 
   #proposalsAllowed(): boolean {
@@ -4058,14 +4115,19 @@ export class SupervisedExtensionHost {
    * an uninstall landing while an install copied files was followed by the
    * install starting the plugin it had just removed.
    */
-  #serially<T>(pluginId: string, work: () => Promise<T>): Promise<T> {
-    const next = (this.#lifecycle.get(pluginId) ?? Promise.resolve()).then(work, work)
-    const settled = next.then(() => undefined, () => undefined)
+  async #serially<T>(pluginId: string, work: () => Promise<T>): Promise<T> {
+    // Claim the slot before notifying listeners. An idle plugin can stop synchronously.
+    const previous = this.#lifecycle.get(pluginId)
+    let release!: () => void
+    const settled = new Promise<void>(resolve => { release = resolve })
     this.#lifecycle.set(pluginId, settled)
-    void settled.then(() => {
+    try {
+      if (previous) await previous
+      return await work()
+    } finally {
+      release()
       if (this.#lifecycle.get(pluginId) === settled) this.#lifecycle.delete(pluginId)
-    })
-    return next
+    }
   }
 
   #processes(): PluginHostProcess[] {

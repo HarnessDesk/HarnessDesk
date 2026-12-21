@@ -289,7 +289,7 @@ export class FlowUpdates {
   readonly #queue: TreeQueue
   readonly #journal: StateJournal
   #tokens = new Map<string, Token>()
-  #customizeTokens = new Map<string, { readonly expires: number; readonly root: string; readonly path: string; readonly source: string }>()
+  #customizeTokens = new Map<string, { readonly revision?: number; readonly expires: number; readonly root: string; readonly path: string; readonly source: string }>()
   constructor(options: FlowUpdatesOptions) {
     this.#stateDir = options.stateDir
     this.#catalogue = options.catalogue
@@ -347,7 +347,7 @@ export class FlowUpdates {
     const edits: readonly FlowFileEdit[] = [{ path, before: null, after: found.source }]
     if (problems.some((one) => one.level === 'error')) return { token: this.#mint(project.root, null), resuming: false, edits, problems }
     const token = crypto.randomUUID()
-    this.#customizeTokens.set(token, { expires: this.#now() + 10 * 60_000, root: project.root, path, source: found.source })
+    this.#customizeTokens.set(token, { expires: this.#now() + 10 * 60_000, root: project.root, path, source: found.source, ...(found.entry.provider ? { revision: found.entry.provider.revision } : {}) })
     return { token, resuming: false, edits, problems }
   }
 
@@ -366,6 +366,10 @@ export class FlowUpdates {
     if (!project.writable) return { state: 'refused', written: [], message: 'HarnessDesk cannot change project files on this system, so nothing was written.' }
     return this.#queue.run(project.root, async () => {
       try {
+        if (held.revision !== undefined) {
+          const current = await this.#catalogue.locate(project, id, 'plugin')
+          if (current.entry.provider?.revision !== held.revision || current.source !== held.source) return expired
+        }
         // A project that never had a flow of its own has no folder for one yet: made through the same confined writer.
         await confinedWrites(project, { agents: PROJECT_AGENT_DIR.split(/[\\/]/).join('/') }).create(held.path, held.source)
         return { state: 'applied', written: [held.path], message: 'The flow was copied into the project.' }

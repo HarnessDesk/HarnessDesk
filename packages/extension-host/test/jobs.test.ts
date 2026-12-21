@@ -155,13 +155,16 @@ test('a job an installed plugin’s job starts is started by whoever started the
   assert.equal(board.get(second.result as string)?.startedBy, 'person')
 })
 
-/** A job that skips `ctx.editor` and writes the editor frame itself, and answers with what came back. */
-const WRITES_DIRECTLY = `
+/** A synthetic child request that reaches the parent independently of the child SDK. */
+const REQUEST = `
 const speak = (method, params) => new Promise(resolve => {
   const id = 900000 + Math.floor(Math.random() * 10000)
   const listen = chunk => { if (!String(chunk).includes(String(id))) return; process.stdin.off('data', listen); resolve(String(chunk)) }
   process.stdin.on('data', listen); process.stdout.write(JSON.stringify({ request: id, method, params }) + '\\n')
 })
+`
+const WRITES_DIRECTLY = `
+${REQUEST}
 export const plugin = { name: 'clips', inject: [], apply(ctx) {
   ctx.jobs.define('touch', {
     title: 'Touch a file',
@@ -466,4 +469,23 @@ test('an installed plugin is answered for jobs and artifacts only as far as the 
   await new Promise((resolve) => setTimeout(resolve, 500))
   assert.equal(host.plugins().find((plugin) => plugin.identity.id === 'clips')?.state.type, 'active')
   assert.deepEqual(artifacts.list({ plugin: 'clips' }), [], 'from one that names jobs alone, a put outside a job is refused by the host')
+})
+
+test('the parent refuses an unleased child job request while a Flow job runs', async t => {
+  const source = `
+    ${REQUEST}
+    export const plugin = { name: 'clips', apply(ctx) {
+      ctx.jobs.define('note', { title: 'Note', run: async () => 'done' })
+      ctx.jobs.define('touch', { title: 'Touch', run: () => speak('jobs/start', { kind: 'note' }) })
+    } }`
+  const { project, board } = await setup(t, 1500, { source })
+  const held = await board.reserveFlow({
+    plugin: 'clips', kind: 'touch', title: 'Touch', scope: { workspaceRoot: project }, startedBy: 'flow',
+    flow: { run: 'run', operation: 'run:1:touch:1', role: 'touch', card: 1, kind: 'job' },
+  })
+  held.launch()
+  const parent = await board.settled(held.job.id)
+  assert.equal(parent.state, 'succeeded', parent.error ?? 'the parent job failed')
+  assert.match(String(parent.result), /declared Flow steps/)
+  assert.equal(board.list().length, 1)
 })

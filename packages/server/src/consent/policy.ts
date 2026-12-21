@@ -153,10 +153,10 @@ export class ConsentPolicy {
   }
 
   /** The person's "from now on" on a card: Act for this row, tied to the plugin as it is now. */
-  async standing(project: string, plugin: string, action: PluginAction): Promise<void> {
+  async standing(project: string, plugin: string, action: PluginAction, recheck?: () => Promise<void>): Promise<void> {
     const instance = this.#plugins().find((candidate) => candidate.identity.id === plugin)
     if (!instance) throw new Error('The plugin that asked is not installed any more.')
-    await this.#store.set(project, plugin, action.id, 'act', consentBinding(instance, action))
+    await this.#store.set(project, plugin, action.id, 'act', consentBinding(instance, action), recheck)
   }
 
   /** A Lead's suggestion. It changes no mode: the row shows it until the person applies or declines it. */

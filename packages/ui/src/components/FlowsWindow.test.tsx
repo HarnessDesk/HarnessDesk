@@ -635,3 +635,12 @@ it('offers the folder a first run is asked for right beside the ask', async () =
   await act(async () => button.click())
   expect(choose).toHaveBeenCalledOnce()
 })
+
+it('offers the Plugin filter when a plugin contributes a Flow and wraps its refusal', async () => {
+  const problem = 'This plugin is currently unavailable in this project. Enable the plugin to start this Flow.'
+  await mount(store => vi.spyOn(store, 'flowCatalog').mockResolvedValue([{ ...entry('release', 'plugin'), problem }]))
+  expect(container.querySelector('option[value="plugin"]')).not.toBeNull()
+  const card = container.querySelector<HTMLButtonElement>('button[aria-label="Open Release notes"]')!
+  expect(card.disabled).toBe(true)
+  expect(card.textContent).toContain(problem)
+})

@@ -899,6 +899,30 @@ run across processes in priority order, and one whose process is down denies.
 Built-in plugins run in-process on the same API. `docs/plugin-isolation.md` is
 the design.
 
+### Plugin Flows and host steps
+
+The proposed `ctx.flows` service registers global source contributions in
+the extension kernel. The supervisor checks the child, owner, scope and
+proposal before publishing them. The server's `PluginFlows` indexes current
+definitions, job kinds and actions. `FlowCatalog` merges them between personal
+and built-in files. Selection carries `pluginSource` through both preview
+paths and when saving a copy. The preview pins the project, source,
+provider incarnation, revision and relevant declarations. The host checks
+these again before dispatch and when a queued job starts.
+
+`FlowExecutions` persists a prepared operation, reserves its job or question,
+then saves the association before launch. `PluginJobs` supplies the same
+board, logs, cancellation and artifact store as other jobs. The admitted
+project comes from the host. `PendingConsent` supplies a Flow requester to
+the existing `ConsentGate`, independent of an Agent conversation or Lead.
+Its live request id and revision govern answering. Spending an approval
+binds it to the exact target operation and resolved input.
+
+Recovery reads the Run's step events and the matching durable job or
+decision. It reconciles known results and preserves uncertain work for
+inspection. Provider loss withdraws live questions and fences dispatch.
+A restarted provider has a new incarnation, even with identical source.
+
 ## The renderer
 
 `packages/ui` is one store (`state/store.ts`) holding an immutable snapshot,

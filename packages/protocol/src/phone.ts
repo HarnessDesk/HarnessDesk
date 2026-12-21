@@ -3,6 +3,11 @@ import type { ConfigOption } from './options.js'
 import type { LeadStage } from './lead-stage.js'
 import type { UsageStandingStatus } from './usage.js'
 
+/** A paired phone receives complete current facts or a pointer back to the desktop. */
+export type PhonePendingConsent =
+  | (import('./plugin-actions.js').PendingConsentView & { readonly team: string; readonly deskOnly: false })
+  | { readonly id: string; readonly revision: number; readonly deskOnly: true; readonly message: 'Continue on desktop' }
+
 /**
  * What a paired phone may do. `answer` is the verb that settles a decision for the person. `screen` uses this
  * computer's apps from the phone; it is never a default tier, and the person grants it per phone at the desk.

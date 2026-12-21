@@ -41,6 +41,7 @@ interface Fixture {
   readonly db: DatabaseSync
   live: PhoneLiveSession[]
   stopped?: Set<string>
+  waitingTeams?: Set<string>
   teams: PhoneTeamInput[]
   reports: UsageReport[]
   ledger: (query: LedgerQuery) => LedgerReport
@@ -75,6 +76,7 @@ const fixture = async (): Promise<Fixture> => {
     seatName: (runtime: import('@harnessdesk/protocol').RuntimeId) => runtime === agent ? 'Fake Agent' : null,
     seatBrand: (runtime: import('@harnessdesk/protocol').RuntimeId) => runtime === agent ? state.brand : null,
     knowsStart: () => state.knowsStart,
+    flowConsentTeams: () => state.waitingTeams ?? new Set(),
     teams: async () => state.teams,
     teamWaiting: goal => state.waiting[goal] ?? null,
     reports: async () => state.reports,
@@ -1591,4 +1593,30 @@ test('only unsupported automatic classifications fall back to a phone request', 
   assert.equal(phoneSubject(row, false).title, 'Greet the team')
   assert.equal(phoneSubject(row, true), row)
   assert.equal(phoneSubject({ ...row, preview: 'Review a policy violation' }, false).title, row.title)
+})
+
+test('Flow consent with no seat or Lead needs attention once, independently of another Team wait', async () => {
+  const f = await fixture()
+  try {
+    f.teams = [team('release', { run: 'running', seats: [] })]
+    f.waitingTeams = new Set(['release'])
+    const item = (await f.workspace.workItems()).find(row => row.id === 'release')!
+    assert.equal(item.phase, 'needsYou')
+    assert.equal(item.stage, 'you-answer')
+    assert.match(item.team!.waiting!, /Continue on desktop/)
+    const consent = [{ id: 'abc', team: 'release', sentence: 'Upload', createdAt: NOW }]
+    const { leadInbox } = await import('../src/lead/inbox.js')
+    const read = async () => leadInbox({ window: null, desk: await f.workspace.deskSummary({}), kept: [], now: NOW, consent })
+    assert.equal((await f.workspace.deskSummary({})).totals.teams.needsYou, 1)
+    assert.equal((await read()).needsYou, 1)
+    assert.equal((await read()).items[0]?.kind, 'consent')
+    f.teams = [team('release', { activity: 'needs-you' })]
+    assert.equal((await read()).needsYou, 2)
+    f.teams = Array.from({ length: 23 }, (_, i) => team('team-' + i, { run: 'running', seats: [] }))
+    f.waitingTeams = new Set(f.teams.map(t => t.view.goal.id))
+    const all = f.teams.map(t => ({ ...consent[0]!, team: t.view.goal.id, id: 'request-' + t.view.goal.id }))
+    const summary = await f.workspace.deskSummary({})
+    assert.equal(summary.needsYouMore, 3)
+    assert.equal(leadInbox({ window: null, desk: summary, kept: [], now: NOW, consent: all }).needsYou, 23)
+  } finally { await f.done() }
 })

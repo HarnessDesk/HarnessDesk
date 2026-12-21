@@ -188,6 +188,13 @@ export interface CommandContribution extends ContributionBase {
   readonly action?: string
 }
 
+/** A plugin's YAML flow. The host parses it before it can be run. */
+export interface FlowContribution extends ContributionBase {
+  readonly kind: 'flow'
+  readonly name: string
+  readonly source: string
+}
+
 /**
  * A kind of long work a plugin can run in the background (`ctx.jobs.define`).
  * The host owns each job started from it: its record, its log and its Stop.
@@ -510,6 +517,7 @@ export type CapabilityContribution =
   | AgentContribution
   | ResourceContribution
   | JobContribution
+  | FlowContribution
 
 export type ContributionKind = CapabilityContribution['kind']
 
@@ -521,7 +529,7 @@ export type ContributionKind = CapabilityContribution['kind']
  */
 export type PluginState =
   | { readonly type: 'pending'; readonly waitingFor: readonly string[] }
-  | { readonly type: 'loading' }
+  | { readonly type: 'loading'; readonly message?: string }
   | { readonly type: 'active' }
   | { readonly type: 'failed'; readonly message: string }
   | { readonly type: 'unloading' }

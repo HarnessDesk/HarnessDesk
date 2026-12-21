@@ -1063,3 +1063,129 @@ test('a relative path in a job resolves inside its own folder, never above it', 
   release()
   await board.settled(job.id)
 })
+
+const flowRequest = {
+  plugin: 'acme', kind: 'archive', title: 'Archive', startedBy: 'flow', scope: { workspaceRoot: '/repo' },
+  flow: { run: 'run', operation: 'run:1:archive:1', card: 1, role: 'archive', kind: 'job' },
+} as const
+
+test('Flow reservations persist once before launch and survive retention while the run waits', async t => {
+  const directory = await temporary(t, 'hd-flow-job-')
+  const board = new JobBoard({ directory, keepFinished: 1 })
+  later(t)(() => board.dispose())
+  await board.load()
+  let calls = 0
+  board.setRunner(async () => ++calls)
+  const [first, duplicate] = await Promise.all([board.reserveFlow(flowRequest), board.reserveFlow(flowRequest)])
+  assert.equal(first.job.id, duplicate.job.id)
+  assert.equal(calls, 0)
+  const record = () => JSON.parse(readFileSync(join(directory, 'jobs.json'), 'utf8')).jobs[0]
+  assert.deepEqual(record().flow, flowRequest.flow)
+  first.launch()
+  duplicate.launch()
+  assert.equal((await board.durableTerminal(first.job.id)).state, 'succeeded')
+  assert.equal(record().state, 'succeeded')
+  assert.equal(calls, 1)
+  assert.equal(board.forget([first.job.id]), 0)
+  const store = new ArtifactStore({ directory: join(directory, 'artifacts'), pinned: id => board.pinned(id) })
+  const put = (job: string) => store.put({ plugin: 'acme', name: 'a', job, retention: { keep: 1 }, source: { bytes: Buffer.from(job) } })
+  const artifact = await put(first.job.id)
+  await new Promise(resolve => setTimeout(resolve, 5))
+  await put('other')
+  assert.ok(store.get(artifact.id))
+  board.releaseFlow('run')
+  await store.cleanup()
+  assert.equal(store.get(artifact.id), undefined)
+  assert.equal(board.forget([first.job.id]), 1)
+})
+
+test('Flow reservation refuses a failed write before any code can run', async t => {
+  const directory = await temporary(t, 'hd-flow-job-')
+  const board = new JobBoard({ directory })
+  later(t)(() => board.dispose())
+  await board.load()
+  await mkdir(join(directory, 'jobs.json'))
+  let calls = 0
+  board.setRunner(async () => ++calls)
+  await assert.rejects(board.reserveFlow(flowRequest))
+  assert.equal(calls, 0)
+  assert.equal(board.heldInputs, 0)
+})
+
+test('Flow terminal write failure rejects the durability barrier', async t => {
+  const directory = await temporary(t, 'hd-flow-job-')
+  const board = new JobBoard({ directory })
+  later(t)(() => board.dispose())
+  await board.load()
+  board.setRunner(async () => 1)
+  const held = await board.reserveFlow(flowRequest)
+  await rm(join(directory, 'jobs.json'))
+  await mkdir(join(directory, 'jobs.json'))
+  held.launch()
+  await assert.rejects(board.durableTerminal(held.job.id))
+})
+
+test('a restored Flow job keeps its operation and artifacts pinned until the waiting run ends', async t => {
+  const directory = await temporary(t, 'hd-flow-restored-')
+  const board = new JobBoard({ directory })
+  await board.load()
+  board.setRunner(async () => ({ ok: true }))
+  const original = await board.reserveFlow(flowRequest)
+  original.launch()
+  await board.durableTerminal(original.job.id)
+  await board.dispose()
+  const restored = new JobBoard({ directory, keepFinished: 1 })
+  later(t)(() => restored.dispose())
+  await restored.load()
+  let calls = 0
+  restored.setRunner(async () => ++calls)
+  const again = await restored.reserveFlow(flowRequest)
+  again.launch()
+  assert.equal(again.job.id, original.job.id)
+  assert.equal(calls, 0)
+  assert.ok(restored.pinned(original.job.id))
+  const other = restored.start({ plugin: 'acme', kind: 'archive', title: 'Other', startedBy: 'person' })
+  await restored.settled(other.id)
+  assert.equal((await restored.lookupFlow(flowRequest.flow.operation))?.id, original.job.id)
+  restored.releaseFlow('run')
+  assert.equal(restored.pinned(original.job.id), false)
+})
+
+test('a Flow job cannot start an undeclared child while ordinary plugin jobs still can', async t => {
+  const { board, store } = await workHost(t)
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
+  later(t)(() => kernel.dispose())
+  let admission = 0
+  const work = new PluginWorkHost({ board, store, describeKind: () => { admission++; return { title: 'Child' } } })
+  kernel.setPluginWork(work)
+  board.setRunner(run => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input,
+    scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
+  await kernel.load({
+    manifest: { id: 'acme.flow', name: 'Archive', proposedApi: ['jobs'] },
+    plugin: { name: 'archive', apply(ctx: HarnessContext) {
+      ctx.jobs.define('archive', { title: 'Archive', run: async () => (await ctx.jobs.start('child')).id })
+      ctx.jobs.define('child', { title: 'Child', run: async () => 'done' })
+    } },
+  })
+  const held = await board.reserveFlow({ ...flowRequest, plugin: 'acme.flow' })
+  held.launch()
+  const terminal = await board.settled(held.job.id)
+  assert.match(terminal.error ?? '', /declared Flow steps/)
+  assert.equal(admission, 0)
+  assert.equal(board.list().length, 1)
+  const normal = board.start({ plugin: 'acme.flow', kind: 'archive', title: 'Archive', startedBy: 'plugin' })
+  const child = (await board.settled(normal.id)).result
+  assert.equal((await board.settled(String(child))).result, 'done')
+})
+
+test('malformed persisted Flow success cannot reach terminal reconciliation', async t => {
+  const directory = await temporary(t, 'flow-malformed-')
+  const job = { ...flowRequest, id: 'job_12345678', project: '/repo', state: 'succeeded', createdAt: 1, endedAt: 2, artifacts: [] }
+  const changes = [{ endedAt: null }, { artifacts: ['wrong'] }, { result: 'é'.repeat(32769) }, { flow: null },
+    { flow: { ...job.flow, card: 0 } }, { flow: { ...job.flow, kind: 'consent' } }]
+  await writeFile(join(directory, 'jobs.json'), JSON.stringify({ jobs: changes.map((patch, i) => ({ ...job, ...patch, id: 'job_1234567' + i })) }))
+  const board = new JobBoard({ directory })
+  later(t)(() => board.dispose())
+  await board.load()
+  assert.equal(board.list().length, 0)
+})

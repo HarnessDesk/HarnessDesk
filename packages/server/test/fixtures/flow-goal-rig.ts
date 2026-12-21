@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { DEFAULT_TRIGGER_BUDGET, type AgentEntry, type Evidence, type EvidenceRecord, type EvidenceView, type FlowExecution, type GoalOrigin, type Lane, type RuntimeId, type SeatRecord, type TeamState, type TriggerDefinition } from '@harnessdesk/protocol'
 
+import type { FlowHostSteps } from '../../src/flow-host-steps.js'
 import { FlowReview, type ReviewAppendOutcome, type ReviewSubjectPort } from '../../src/flow-evidence.js'
 import { ExecutionFiles, FlowExecutions, sourceDigest, type FlowExecutionPort, type StoredFlowExecution } from '../../src/flow-execution.js'
 import { compileFlowPolicy, parseFlowPolicy } from '../../src/flow-policy.js'
@@ -20,6 +21,12 @@ import { Team, type TeamPeer, type TeamPort } from '../../src/team.js'
  * host's authority, only while the run says that card's Seat is opening.
  * Nothing here spends; every step is recorded in `events`, in order.
  */
+
+export const validateFixtureProvider: FlowHostSteps['validate'] = async (_project, pins, role) => {
+  const pin = pins?.[role.id]
+  if (!pin) throw new Error('Missing fixture provider.')
+  return pin
+}
 
 export class Crash extends Error {
   constructor(where: string) { super(`simulated crash ${where}`) }
@@ -582,7 +589,15 @@ export const goalRig = async (
   rig.compile = (source, agents) => {
     const parsed = parseFlowPolicy(source)
     if (!parsed.document) throw new Error(JSON.stringify(parsed.problems))
-    return compileFlowPolicy(parsed.document, agents)
+    const compiled = compileFlowPolicy(parsed.document, agents)
+    if (parsed.document.format !== 'agents') return compiled
+    const hosts = parsed.document.flow.roles.filter(role => role.kind === 'job' || role.kind === 'consent')
+    if (!hosts.length) return compiled
+    const providers = Object.fromEntries(hosts.map(role => [role.id, {
+      plugin: role.kind === 'job' ? role.job.plugin : role.consent.plugin,
+      version: '1', digest: sourceDigest(role.id), sourceDigest: sourceDigest(source),
+    }]))
+    return { ...compiled, providers }
   }
   rig.start = (source, agents) => rig.flows.startGoal({
     root: '/repo', sentence: 'Finish the change', source, sourcePath: null, compiled: rig.compile(source, agents),

@@ -328,3 +328,4 @@ export { LeadAskOptions } from './patterns/LeadAskOptions'
 export { LeadWorking } from './patterns/LeadWorking'
 
 export { FileChangeChip } from './patterns/FileChangeChip'
+export { FlowHostPreview, FlowConsentFacts, FlowOutputFacts } from './patterns/FlowHostFacts'

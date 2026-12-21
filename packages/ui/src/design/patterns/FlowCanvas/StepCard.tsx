@@ -1,9 +1,9 @@
-import { AgentIcon, TerminalIcon, UserIcon, ArrowRightIcon, NoteIcon } from '../../../components/Icons'
+import { PluginIcon, ShieldIcon, AgentIcon, TerminalIcon, UserIcon, ArrowRightIcon, NoteIcon } from '../../../components/Icons'
 import { Chip, Text } from '../Settings'
 import type { FlowCanvasNodeProps } from './types'
 import styles from './FlowCanvas.module.css'
 
-const marks = { start: ArrowRightIcon, agent: AgentIcon, check: TerminalIcon, person: UserIcon, note: NoteIcon }
+const marks = { start: ArrowRightIcon, job: PluginIcon, consent: ShieldIcon, agent: AgentIcon, check: TerminalIcon, person: UserIcon, note: NoteIcon }
 const states = {
   future: ['Next', 'neutral'], done: ['Done', 'success'], working: ['Running', 'brand'],
   waiting: ['Needs you', 'warning'], blocked: ['Waiting', 'warning'],

@@ -10,6 +10,7 @@ import {
   type ScopeQuery,
 } from '@harnessdesk/protocol'
 
+import { StandingWriteUncertain } from './store.js'
 import type { HeldQuestion } from '../ceilings/gate.js'
 
 /**
@@ -37,12 +38,22 @@ import type { HeldQuestion } from '../ceilings/gate.js'
 
 export type HeldAnswer = 'allowed' | 'standing' | 'refused' | 'unanswered'
 
+// This argument never crosses the plugin port. Only the host can own a Flow operation.
+type Requester = { readonly kind: 'conversation' } | {
+  readonly kind: 'flow'
+  readonly flow: NonNullable<ConsentRecordEntry['flow']>
+  ask(standing: boolean): Promise<HeldAnswer>
+  recheck(): Promise<void>
+  commitAnswer(): Promise<void>
+  standingResult(saved: boolean | 'unknown'): void
+}
+
 export interface ConsentGateOptions {
   readonly policy: {
     /** The person's mode for one row; undefined where they chose none. A lasting yes the plugin no longer matches reads as Ask. */
     modeFor(project: string, plugin: string, action: PluginAction): Promise<ConsentMode | undefined>
     /** The person's "from now on": Act for this row, tied to the plugin as it is now. */
-    standing(project: string, plugin: string, action: PluginAction): Promise<void>
+    standing(project: string, plugin: string, action: PluginAction, recheck?: () => Promise<void>): Promise<void>
   }
   readonly record: { append(entry: ConsentRecordEntry): Promise<void> }
   /** The project a conversation works in — the main checkout of its folder — or null when it has none. */
@@ -89,7 +100,7 @@ export class ConsentGate implements ConsentPort {
     this.#formatTime = options.formatTime ?? defaultFormatTime
   }
 
-  async decide(question: ConsentQuestion): Promise<ConsentAnswer> {
+  async decide(question: ConsentQuestion, requester: Requester = { kind: 'conversation' }): Promise<ConsentAnswer> {
     const project = await this.#options.projectOf(question.scope).catch(() => null)
     const action = question.action
     const chosen = action && project !== null ? await this.#options.policy.modeFor(project, question.plugin, action) : undefined
@@ -100,6 +111,7 @@ export class ConsentGate implements ConsentPort {
     // table says: anything else is asked.
     if (action && !consentModeAllowed(action, mode)) mode = 'ask'
     const entry = (answer: ConsentRecordEntry['answer'], by: ConsentAnsweredBy, extra: Partial<ConsentRecordEntry> = {}): ConsentRecordEntry => ({
+      ...(requester.kind === 'flow' ? { flow: requester.flow } : {}),
       at: this.#now(),
       project,
       plugin: question.plugin,
@@ -115,6 +127,11 @@ export class ConsentGate implements ConsentPort {
       ...extra,
     })
 
+    if (requester.kind === 'flow') {
+      if (!project) return this.#no(entry('no', 'host'), 'The Flow project could not be determined.')
+      if (question.signal?.aborted) return this.#no(entry('withdrawn', 'host'), 'The Flow was stopped.')
+      if (this.#now() >= question.deadlineAt) return this.#no(entry('no', 'deadline'), 'The Flow question expired.')
+    }
     switch (mode) {
       case 'off':
         return this.#no(entry('no', 'policy', { reason: `Off in this project’s policy` }),
@@ -124,7 +141,7 @@ export class ConsentGate implements ConsentPort {
       case 'act':
         return this.#yes(entry('yes', 'policy'), { answer: 'yes', mode })
       case 'ask':
-        return this.#ask(question, project, entry)
+        return this.#ask(question, project, entry, requester)
     }
   }
 
@@ -132,9 +149,13 @@ export class ConsentGate implements ConsentPort {
    * Where a plugin spent a yes it asked for: one line in the record, beside the answer it came from, written before
    * the step goes ahead. Throws when the line cannot be written, and the spend is refused (`spendConsentToken`).
    */
-  async spent(spend: ConsentSpend): Promise<void> {
+  async spent(spend: ConsentSpend, flow?: ConsentRecordEntry['flow'], standing?: boolean | 'unknown'): Promise<void> {
     const project = await this.#options.projectOf(spend.scope).catch(() => null)
+    if (flow && !project) throw new Error('The Flow project is no longer available.')
     await this.#options.record.append({
+      ...(flow ? { flow } : {}),
+      ...(standing === 'unknown' ? { reason: 'The standing preference could not be confirmed. Check Settings before another run.' }
+        : standing === true ? { fromNowOn: true } : standing === false ? { reason: 'From now on could not be saved; allowed once.' } : {}),
       at: this.#now(),
       project,
       plugin: spend.plugin,
@@ -156,6 +177,7 @@ export class ConsentGate implements ConsentPort {
     question: ConsentQuestion,
     project: string | null,
     entry: (answer: ConsentRecordEntry['answer'], by: ConsentAnsweredBy, extra?: Partial<ConsentRecordEntry>) => ConsentRecordEntry,
+    requester: Requester,
   ): Promise<ConsentAnswer> {
     const now = this.#now()
     const when = this.#formatTime(question.deadlineAt)
@@ -164,7 +186,7 @@ export class ConsentGate implements ConsentPort {
         `Refused: the step’s deadline (${when}) had passed, so it was not asked and not done.`)
     }
     const runtime = question.scope.runtime, sessionId = question.scope.sessionId
-    if (!runtime || !sessionId) {
+    if (requester.kind === 'conversation' && (!runtime || !sessionId)) {
       return this.#no(entry('no', 'host', { reason: 'no conversation to ask in' }),
         'Refused: this step waits for a person, and the call came from no conversation the question could be put in.')
     }
@@ -196,7 +218,7 @@ export class ConsentGate implements ConsentPort {
     // The call's own clock stands still while its card is open, and only then.
     question.waiting?.(true)
     try {
-      said = await this.#held(question, { runtime: String(runtime), sessionId: String(sessionId) }, held, question.deadlineAt - now)
+      said = requester.kind === 'flow' ? await requester.ask(standing) : await this.#held(question, { runtime: String(runtime), sessionId: String(sessionId) }, held, question.deadlineAt - now)
     } catch (error) {
       return this.#no(entry('no', 'host', { reason: 'the question could not be asked' }),
         `Refused: the question could not be put to the person (${error instanceof Error ? error.message : String(error)}).`)
@@ -211,11 +233,37 @@ export class ConsentGate implements ConsentPort {
     if (question.signal?.aborted && said !== 'refused') {
       return this.#no(entry('withdrawn', 'host', { reason: 'the call was gone before an answer it could act on' }), WITHDRAWN(question.sentence))
     }
+    if (requester.kind === 'flow' && (said === 'standing' || said === 'allowed')) {
+      try {
+        await requester.recheck()
+      } catch {
+        return this.#no(entry('withdrawn', 'host'), 'The Flow or its provider changed before the answer could be used.')
+      }
+      if (question.signal?.aborted) return this.#no(entry('withdrawn', 'host'), 'The Flow was stopped.')
+      if (this.#now() >= question.deadlineAt) return this.#no(entry('no', 'deadline'), 'The Flow question expired.')
+    }
     switch (said) {
       case 'allowed':
         return this.#yes(entry('yes', 'person'), { answer: 'yes', mode: 'ask' })
       case 'standing': {
         if (standing && action && project) {
+          if (requester.kind === 'flow') {
+            // A failed audit write must never install Act for subsequent runs.
+            const decision = await this.#yes(entry('yes', 'person', { reason: 'From now on requested.' }), { answer: 'yes', mode: 'ask' })
+            if (decision.answer !== 'yes') return decision
+            await requester.commitAnswer()
+            // The question is answered. Expiry is only for unanswered asks.
+            // A later Stop fences work, without revoking a recorded answer.
+            try {
+              await requester.recheck()
+              await this.#options.policy.standing(project, question.plugin, action, requester.recheck)
+              requester.standingResult(true)
+            } catch (error) {
+              requester.standingResult(error instanceof StandingWriteUncertain ? 'unknown' : false)
+              this.#options.logger?.warn('the standing choice could not be confirmed', { error: String(error) })
+            }
+            return decision
+          }
           try {
             await this.#options.policy.standing(project, question.plugin, action)
             return this.#yes(entry('yes', 'person', { fromNowOn: true }), { answer: 'yes', mode: 'ask' })
@@ -296,6 +344,7 @@ export class ConsentGate implements ConsentPort {
       await this.#options.record.append(record)
     } catch (error) {
       this.#options.logger?.warn('a consent answer could not be recorded, so it was not given', { error: error instanceof Error ? error.message : String(error) })
+      if (record.flow) throw error
       return { answer: 'no', mode: answer.mode, reason: 'Refused: the answer could not be recorded, so it was not acted on.' }
     }
     return answer
@@ -304,6 +353,7 @@ export class ConsentGate implements ConsentPort {
   async #no(record: ConsentRecordEntry, reason: string): Promise<ConsentAnswer> {
     await this.#options.record.append({ ...record, reason: record.reason ?? reason }).catch((error: unknown) => {
       this.#options.logger?.warn('a consent refusal could not be recorded', { error: error instanceof Error ? error.message : String(error) })
+      if (record.flow) throw error
     })
     return { answer: 'no', mode: record.mode, reason }
   }

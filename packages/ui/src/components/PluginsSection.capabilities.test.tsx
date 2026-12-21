@@ -393,3 +393,9 @@ it('E7 leaving Plugins dismisses its install dialog instead of retaining a porta
   mount(store)
   expect(document.querySelector('[role="dialog"]')).toBeNull()
 })
+
+it('names a Flow contribution without exposing its source', async () => {
+  const { describeContribution, contributionIcon } = await import('./PluginsSection')
+  expect(describeContribution({ ...tool('demo', 'print', ''), kind: 'flow', name: 'Print', source: 'private bytes' })).toBe('Print')
+  expect(contributionIcon('flow')).toBeTruthy()
+})

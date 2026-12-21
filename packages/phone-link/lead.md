@@ -61,7 +61,7 @@ the phone's Inbox tab lists the same one. It answers `LeadInbox`:
 - `kind` is `lead` (the Lead waits on the person; `detail` is its
   `stageReason` slug), `ask` (its open question; `target` is the message id),
   `chat` (`target` is `runtime:session`), `team` (`target` is the Team's goal
-  id) or `notice` (a notice the desk kept; never counted).
+  id) or `notice` (a kept notice, or the counted desktop fallback described below).
 - Items that need the person come first, newest first, then kept notices,
   newest first; at most 40 of each (`LEAD_INBOX_LIMIT`).
 - `count`, on the Lead's row only, is how many things the Lead waits on when it
@@ -77,6 +77,45 @@ the phone's Inbox tab lists the same one. It answers `LeadInbox`:
   takes it away.
 - Titles are untrusted text the desk has scrubbed; draw them as plain text.
 - Read it when the Inbox opens and when a `presence` or `notices` push arrives.
+
+## Flow questions and jobs
+
+The [phone fixtures](test/fixtures/flow-consent.json) show the wire objects.
+The desk owns a question even when Lead is off and the Team has no conversation.
+The Inbox lists one row per question. It uses the existing `team` kind and
+Team goal `target`, with **Continue on desktop** in `detail`. A client that
+understands `consentId` opens the matching question. If the desk cannot
+confirm the Team, the row is a visible, counted `notice` with no action.
+An unknown or unsupported target must stay visible with the desktop instruction.
+Use the Inbox count as returned. The Team's Needs you status can refer to
+that same question.
+
+| Method | Tier | Request | Response |
+| --- | --- | --- | --- |
+| `consent/pending/read` | `read` | `{}` or `{run}` | Current `PhonePendingConsent[]` |
+| `consent/pending/answer` | `answer` | `{id, expectedRevision, answer, fromNowOn?}` | `{recorded:true}` |
+
+Read on open, reconnect and every `presence` event. Clear old controls while
+refreshing or disconnected. A missing request is closed. Display the fallback
+when the method is unavailable, `deskOnly` is true, or any part cannot be
+shown faithfully. Never offer Allow from a notification, cached row or history.
+Show the plugin, action, sentence with marked values, complete details, Team,
+run, card, role, target job and all resolved input, reversibility and deadline.
+Render untrusted text literally. The desk sends only a fallback for values
+that need shortening, redaction or unsupported formatting.
+
+Only Answer may offer **Allow once** (`allow`) or **Refuse** (`refuse`).
+Offer **From now on** only when the complete live view says `fromNowOn: true`,
+and send that flag only with an explicit standing Allow. Use the displayed
+`id` and `revision` as `id` and `expectedRevision`. The desk checks the
+live view again. A changed, withdrawn, expired or already answered question
+cannot be answered. Refresh after either outcome. A receipt records a choice,
+and job progress arrives separately.
+
+`workspace/read.pluginJobs` still lists up to two queued or running jobs
+with the remainder in `more`. A row may include `flow: {run, team?, role, card}`.
+These are identifiers only. A missing Team gives no navigation target.
+`workspace/team/start` still accepts only `flow: 'plan'`.
 
 ## Read schedule and run history
 

@@ -10375,3 +10375,23 @@ here, because the set the thread was made with is the agent's and the desk
 did not keep it. Rejected: changing the install result to say the tools reach
 only new conversations, because for an agent behind the bridge that is not
 true; the conversation that misses them is where it needs saying.
+
+## A plugin Flow keeps its provider and records each job once — 2026-12-21
+
+A personal or project file wins over a plugin template, and a plugin wins
+over a built-in. A collision between plugins makes that choice unavailable.
+Silently choosing a provider could turn a familiar name into different work.
+Only the current desk process remembers unavailable descriptions. A selected
+template remains bound to its provider even if all its steps use Agents.
+
+The same project policy decides a declared action whether a conversation or
+a Flow asks. Observe records the decision and ends the Flow before the job.
+Ask can offer a standing choice only where the action allows it. Act records
+a yes without a prompt. A recorded decision can explain a Run after restart
+but can never recreate authorization to perform an external action.
+
+The Run owns the sequence of preparation, association, consumption and
+terminal facts. A `FlowStepRecorder` can rebuild from those persisted events,
+deduplicating by Run, operation and phase. This keeps one record of what
+happened when a process dies between an external effect and its result.
+Uncertain work needs inspection before a fresh attempt.

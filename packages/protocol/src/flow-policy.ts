@@ -1,6 +1,7 @@
+import type { FlowHostRole, FlowJson, FlowProviderPin, FlowStepEnd, FlowStepEvent } from './flow-steps.js'
 import type { AgentDefinition, AgentEntry, SeatPlan } from './agent.js'
 import type { AttachmentDeclaration } from './attachments.js'
-import type { StartContext } from './authoring.js'
+import type { PluginFlowSource, StartContext } from './authoring.js'
 import type { CeilingLevel, ReviewTargetBinding } from './evidence.js'
 import type { FindingRunState } from './findings.js'
 import type { Flow, FlowCheck, FlowInput, FlowProblem, FlowRun, FlowSeat, FlowThen } from './flow.js'
@@ -46,7 +47,7 @@ export const FLOW_ASK_LIMITS = {
   timeoutSeconds: { min: 30, max: 900, default: 300 },
 } as const
 
-export type FlowPolicyRole = FlowAgentRole
+export type FlowPolicyRole = FlowAgentRole | FlowHostRole
   | { readonly id: string; readonly kind: 'check'; readonly check: FlowCheck }
   | {
     readonly id: string
@@ -152,6 +153,10 @@ export interface FlowBinding {
 }
 
 export interface CompiledFlow {
+  readonly pluginSource?: PluginFlowSource
+  /** Selected source provider incarnation and canonical project identity, frozen together. */
+  readonly sourceProjectDigest?: string
+  readonly providers?: Readonly<Record<string, FlowProviderPin>>
   readonly document: FlowDocument
   readonly bindings: readonly FlowBinding[]
   readonly problems: readonly FlowProblem[]
@@ -283,6 +288,7 @@ export interface FlowIntake {
 
 /** Structured cause of a Run's departure from running. */
 export type FlowExecutionEnd =
+  | FlowStepEnd
   | { readonly kind: 'complete' }
   | { readonly kind: 'unrouted'; readonly card: number; readonly outcome: string }
   | { readonly kind: 'stopped'; readonly by: 'person' | 'desk' }
@@ -294,6 +300,10 @@ export type FlowExecutionEnd =
  * Goal's Seats; this holds no member list of its own.
  */
 export interface FlowExecution {
+  /** Present only for a source explicitly selected from a plugin. */
+  readonly pluginSource?: PluginFlowSource
+  readonly providers?: Readonly<Record<string, FlowProviderPin>>
+  readonly steps?: readonly FlowStepEvent[]
   readonly version: 2
   readonly id: string
   readonly goal: string
@@ -448,12 +458,21 @@ export interface ReviewInput {
 
 // --------------------------------------------------------------- catalogue
 
-export type FlowOrigin = 'project' | 'user' | 'builtin'
+export type FlowOrigin = 'project' | 'user' | 'plugin' | 'builtin'
+
+export interface FlowPluginProvider {
+  readonly id: string
+  readonly name: string
+  readonly version: string | null
+  readonly contributionId: string
+  readonly revision: number
+}
 
 /** One flow the catalogue offers, from whichever layer's file wins. */
 export interface FlowEntry {
   readonly id: string
   readonly origin: FlowOrigin
+  readonly provider?: FlowPluginProvider
   readonly path: string
   readonly name: string
   readonly description: string | null
@@ -464,7 +483,7 @@ export interface FlowEntry {
   readonly policy?: FlowPolicy | null
   readonly inputs?: FlowPolicy['inputs']
   readonly roles?: readonly Pick<FlowPolicyRole, 'id' | 'kind'>[]
-  readonly shadows: readonly { readonly origin: FlowOrigin; readonly path: string }[]
+  readonly shadows: readonly { readonly origin: FlowOrigin; readonly path: string; readonly provider?: FlowPluginProvider }[]
   /**
    * What this entry's own `layout.frontDoor` says, read once when the
    * catalogue is listed rather than by a second bulk call: `order` positions
@@ -530,7 +549,22 @@ export interface FlowPreviewSeat {
  * everything wrong with it. Opens no session, allocates no lane, sends no
  * turn, runs no command and creates no Goal.
  */
+export interface FlowPreviewHostStep {
+  readonly target?: string
+  readonly role: string
+  readonly kind: FlowHostRole['kind']
+  readonly plugin: string
+  readonly version: string | null
+  readonly available: boolean
+  readonly description: string
+  readonly input: FlowJson
+  /** Seconds after this step starts. */
+  readonly timeout: number
+  readonly unresolved: readonly string[]
+}
+
 export interface FlowPreview {
+  readonly hostSteps?: readonly FlowPreviewHostStep[]
   /** Null when the flow has an error a start could not get past. */
   readonly token: string | null
   readonly attended?: boolean

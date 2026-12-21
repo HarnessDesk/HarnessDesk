@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -721,4 +721,122 @@ test('every failed phone request carries a code, and the log names the code the 
     assert.deepEqual(codes, ['methodFailed', NO_MODELS_AVAILABLE])
     phone.close()
   } finally { await running.close(); await rm(home, { recursive: true, force: true }) }
+})
+
+test('Flow consent exposes only pending reads and answers, with separate phone tiers', () => {
+  assert.deepEqual(Object.entries(PHONE_POLICY.methods).filter(([name]) => name.startsWith('consent/') || name.startsWith('flow/')), [
+    ['consent/pending/read', 'read'], ['consent/pending/answer', 'answer'],
+  ])
+})
+
+test('Flow consent stays visible on an older phone and routes only to a known Team', () => {
+  const question = { id: 'consent:abc', kind: 'consent', target: 'abc', team: 'release', title: 'Upload', at: 90, needsYou: true }
+  const inbox = { version: 1, needsYou: 2, items: [question, { ...question, id: 'consent:def', target: 'def', team: undefined }] }
+  const result = phoneResult('lead/inbox/read', inbox) as typeof inbox
+  assert.equal(result.needsYou, 2)
+  assert.equal(result.items[0]?.kind, 'team')
+  assert.equal(result.items[0]?.target, 'release')
+  assert.equal(result.items[1]?.kind, 'notice')
+  assert.equal(result.items[1]?.target, undefined)
+  for (const item of result.items) assert.match(JSON.stringify(item), /Continue on desktop/)
+  assert.equal(question.kind, 'consent')
+})
+
+const flowQuestion = {
+  id: 'a'.repeat(64), revision: 2, run: 'flow-1', team: 'release', card: 1, role: 'ask', target: 'upload', job: 'upload',
+  input: { build: 42, flag: true }, plugin: 'release', pluginName: 'Release', action: 'publish', sentence: 'Upload “42”',
+  parts: [{ text: 'Upload ' }, { name: 'build', value: '42' }], details: [{ key: 'build', label: 'Build', value: '42' }],
+  undoable: true, fromNowOn: false, createdAt: 100, deadlineAt: 4102444800000,
+}
+const allowFlow = { id: flowQuestion.id, expectedRevision: 2, answer: 'allow' as const }
+
+test('Flow consent checks current complete facts, tier, expiry, revision and standing on the host', async () => {
+  const { phoneConsentCall } = await import('../src/phone-work.js')
+  let current: import('@harnessdesk/protocol').PendingConsentView = flowQuestion
+  let answered = 0
+  const port = { read: async () => [current], answer: async () => { answered++; return { recorded: true as const } } }
+  const read = () => phoneConsentCall(port, ['read'], 'consent/pending/read', {})
+  const answer = (data: unknown = allowFlow) => phoneConsentCall(port, ['answer'], 'consent/pending/answer', data)
+  assert.deepEqual(await read(), [{ ...flowQuestion, deskOnly: false }])
+  await assert.rejects(phoneConsentCall(port, ['read'], 'consent/pending/answer', allowFlow))
+  await assert.rejects(answer({ ...allowFlow, expectedRevision: 1 }))
+  await assert.rejects(answer({ ...allowFlow, fromNowOn: true }))
+  await assert.rejects(answer({ ...allowFlow, complete: true }))
+  const changes: Partial<import('@harnessdesk/protocol').PendingConsentView>[] = [
+    { input: { path: '/home/dev/acme' } }, { input: { token: 'private' } }, { input: { notes: 'large '.repeat(3000) } },
+    { details: [{ key: 'x', label: 'X', value: '…', full: 'private' }] }, { parts: [{ name: 'x', value: '‹x›', missing: true as const }] },
+    { sentence: 'Upload dev@example.com' }, { team: '' }, { deadlineAt: 120 }, { details: [] },
+    { input: { nested: [{ file: '/tmp/secrets' }] } }, { input: { apiKey: 'private' } }, { input: { bytes: [0, 1, 2] } },
+  ]
+  for (const change of changes) {
+    current = { ...flowQuestion, ...change }
+    assert.deepEqual(await read(), [{ id: flowQuestion.id, revision: 2, deskOnly: true, message: 'Continue on desktop' }])
+    await assert.rejects(answer())
+    await assert.rejects(answer({ ...allowFlow, answer: 'refuse' }))
+  }
+  assert.equal(answered, 0)
+  current = { ...flowQuestion, fromNowOn: true }
+  assert.deepEqual(await answer({ ...allowFlow, fromNowOn: true }), { recorded: true })
+  assert.equal(answered, 1)
+})
+
+test('paired Flow consent refreshes without Lead and a Read phone cannot answer', async () => {
+  const s = await rig('Test desk', undefined, () => false)
+  try {
+    let decisions = 0
+    Object.assign(s.ctx, { pendingConsent: { read: () => [flowQuestion], answer: () => { decisions++; return { recorded: true } } } })
+    const reader = await s.pair(['read'])
+    const writer = await s.pair(['read', 'answer'])
+    assert.equal((await reader.request('consent/pending/read', {})).result[0].id, flowQuestion.id)
+    assert.equal((await reader.request('consent/pending/answer', allowFlow)).error.code, 'tierNotGranted')
+    assert.equal((await writer.request('consent/pending/answer', allowFlow)).result.recorded, true)
+    assert.equal(decisions, 1)
+    s.broadcast({ method: 'consent/pending/changed', params: { run: flowQuestion.run } })
+    await reader.next(m => m.t === 'evt' && m.topic === 'presence')
+    reader.close()
+    writer.close()
+  } finally { await s.done() }
+})
+
+test('Flow consent companion fixtures match the phone contract and allow only a current decision', async () => {
+  const { phoneConsentCall, phoneInbox } = await import('../src/phone-work.js')
+  const { leadInbox } = await import('../src/lead/inbox.js')
+  const fixtures = JSON.parse(await readFile(new URL('../../../phone-link/test/fixtures/flow-consent.json', import.meta.url), 'utf8'))
+  const inbox = leadInbox({ desk: null, window: null, kept: [], now: 100, consent: [flowQuestion] })
+  assert.deepEqual(phoneInbox(inbox), fixtures.inbox)
+  let decision: unknown
+  const port = {
+    read: async (run?: string) => { if (run) assert.equal(run, flowQuestion.run); return [flowQuestion] },
+    answer: async (choice: unknown) => { decision = choice; return { recorded: true as const } },
+  }
+  assert.deepEqual(await phoneConsentCall(port, ['read'], 'consent/pending/read', fixtures.read), fixtures.complete)
+  assert.deepEqual(await phoneConsentCall({ ...port, read: async () => [{ ...flowQuestion, input: { file: '/private/tmp/file' } }] },
+    ['read'], 'consent/pending/read', {}), fixtures.incomplete)
+  for (const answer of [fixtures.refuse, fixtures.allow]) {
+    assert.deepEqual(await phoneConsentCall(port, ['answer'], 'consent/pending/answer', answer), fixtures.recorded)
+    assert.deepEqual(decision, answer)
+  }
+})
+
+test('Flow consent with structured secret names never exports short values or accepts either Allow', async () => {
+  const { phoneConsentCall } = await import('../src/phone-work.js')
+  let decisions = 0
+  for (const key of ['db.password', 'cloud.accessKey', 'settings.api_key', 'auth.pass', 'pass', 'accessKey', 'access_key', 'AWS_SECRET_ACCESS_KEY', 'serviceAccessKey', 'db-credentials', 'access key']) {
+    for (const change of [
+      { input: { nested: [{ [key]: 'tiny42' }] } },
+      { details: [...flowQuestion.details, { key, label: 'Value', value: 'tiny42' }] },
+    ]) {
+      const port = {
+        read: async () => [{ ...flowQuestion, fromNowOn: true, ...change }],
+        answer: async () => { decisions++; return { recorded: true as const } },
+      }
+      const view = await phoneConsentCall(port, ['read'], 'consent/pending/read', {})
+      assert.doesNotMatch(JSON.stringify(view), /tiny42/, key)
+      assert.deepEqual(view, [{ id: flowQuestion.id, revision: 2, deskOnly: true, message: 'Continue on desktop' }])
+      for (const choice of [allowFlow, { ...allowFlow, fromNowOn: true }]) {
+        await assert.rejects(phoneConsentCall(port, ['answer'], 'consent/pending/answer', choice))
+      }
+    }
+  }
+  assert.equal(decisions, 0)
 })

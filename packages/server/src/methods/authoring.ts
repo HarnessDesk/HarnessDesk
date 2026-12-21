@@ -17,6 +17,7 @@ export const authoringMethods = {
     target: params.target,
     expected: params.expected,
     source: params.source,
+    ...(params.pluginSource ? { pluginSource: params.pluginSource } : {}),
     ...(params.agents ? { agents: params.agents } : {}),
   }, params.expectedFolder),
   'authoring/save/apply': (ctx: HostContext, params) => ctx.authoring.apply(params.token),

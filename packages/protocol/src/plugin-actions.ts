@@ -371,6 +371,7 @@ export type ConsentAnsweredBy = 'person' | 'policy' | 'deadline' | 'host'
 
 /** One answer, kept by the host: what was asked, in which mode, and what came of it. */
 export interface ConsentRecordEntry {
+  readonly flow?: { readonly run: string; readonly operation: string; readonly consentId: string; readonly targetOperation: string; readonly binding: string }
   readonly at: number
   readonly project: string | null
   readonly plugin: string
@@ -446,4 +447,53 @@ export const parseConsentPolicyDecline: Validator<ConsentPolicyDecline> = (value
     plugin: pluginId(source['plugin'], at(path, 'plugin')),
     action: actionId(source['action'], at(path, 'action')),
   }
+}
+
+/** One host-owned card. The target input is the complete value the job would receive. */
+export interface PendingConsentView {
+  /** Owning Team, only while the host can match this request to a live Flow step. */
+  readonly team?: string
+  readonly id: string
+  readonly revision: number
+  readonly run: string
+  readonly card: number
+  readonly role: string
+  readonly target: string
+  readonly job: string
+  readonly input: import('./flow-steps.js').FlowJson
+  readonly plugin: string
+  readonly pluginName: string
+  readonly action: string
+  readonly sentence: string
+  readonly parts: readonly ActionSentencePart[]
+  readonly details: readonly ConsentDetail[]
+  readonly undoable: boolean
+  readonly fromNowOn: boolean
+  readonly createdAt: number
+  readonly deadlineAt: number
+}
+export interface PendingConsentAnswer {
+  readonly id: string
+  readonly expectedRevision: number
+  readonly answer: 'allow' | 'refuse'
+  readonly fromNowOn?: boolean
+}
+
+export const parsePendingConsentRead: Validator<{ readonly run?: string }> = (value, path = '') => {
+  const source = only(['run'])(value, path)
+  if (source['run'] === undefined) return {}
+  const run = isString(source['run'], path)
+  return run.trim() && run.length <= 256 ? { run } : fail(path, 'expected a run id')
+}
+export const parsePendingConsentAnswer: Validator<PendingConsentAnswer> = (value, path = '') => {
+  const source = only(['id', 'expectedRevision', 'answer', 'fromNowOn'])(value, path)
+  const id = isString(source['id'], path)
+  const expectedRevision = source['expectedRevision']
+  const answer = literalUnion('allow', 'refuse')(source['answer'], path)
+  const standing = source['fromNowOn']
+  if (!/^[a-f0-9]{64}$/.test(id) || typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
+    return fail(path, 'expected a request id and revision')
+  }
+  if (standing !== undefined && (typeof standing !== 'boolean' || (standing && answer !== 'allow'))) return fail(path, 'invalid standing choice')
+  return { id, expectedRevision, answer, ...(standing ? { fromNowOn: true } : {}) }
 }

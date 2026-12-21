@@ -68,7 +68,7 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
  let path:TeamPathSegment[]=[]
  if(input.execution){
   const model=flowModel(input.execution.document.flow)
-  const overlay=flowOverlay({execution:input.execution,model,cards:input.team.intents,
+  const overlay=flowOverlay({execution:input.execution,pendingConsent:input.pendingConsent,model,cards:input.team.intents,
    waitingSeats:new Set(row.seats.filter(seat=>seat.state==='needs-you').map(seat=>seat.seat))})
   path=model.steps.map(step=>{
    const state=overlay.steps.get(step.id)?.state

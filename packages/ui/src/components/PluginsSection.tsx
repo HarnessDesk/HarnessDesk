@@ -88,6 +88,7 @@ export const contributionIcon = (kind: CapabilityContribution['kind'], size = 14
       return <AgentIcon size={size} />
     case 'resource':
       return <ResourceIcon size={size} />
+    case 'flow': return <BranchIcon size={size} />
     case 'job':
       return <JobIcon size={size} />
   }
@@ -110,6 +111,7 @@ export const describeContribution = (contribution: CapabilityContribution): stri
       return contribution.displayName
     case 'resource':
       return contribution.label
+    case 'flow': return contribution.name
     case 'job':
       return contribution.title
   }
@@ -152,6 +154,7 @@ const KIND_LABEL: Record<CapabilityContribution['kind'], [string, string]> = {
   ui: ['panel', 'panels'],
   agent: ['agent', 'agents'],
   resource: ['resource', 'resources'],
+  flow: ['Flow', 'Flows'],
   job: ['job', 'jobs'],
 }
 
@@ -167,6 +170,7 @@ const KIND_HEADING: Record<CapabilityContribution['kind'], string> = {
   ui: 'Panels',
   agent: 'Agents',
   resource: 'Resources',
+  flow: 'Flows',
   job: 'Jobs it can run',
 }
 
@@ -233,7 +237,7 @@ const contributionCounts = (plugin: PluginInstance): [CapabilityContribution['ki
   for (const contribution of plugin.contributions) {
     counts.set(contribution.kind, (counts.get(contribution.kind) ?? 0) + 1)
   }
-  const order: CapabilityContribution['kind'][] = ['tool', 'command', 'context', 'hook', 'ui', 'agent', 'resource']
+  const order: CapabilityContribution['kind'][] = ['tool', 'command', 'context', 'hook', 'ui', 'agent', 'resource', 'job', 'flow']
   return order.filter((kind) => counts.has(kind)).map((kind) => [kind, counts.get(kind) ?? 0])
 }
 

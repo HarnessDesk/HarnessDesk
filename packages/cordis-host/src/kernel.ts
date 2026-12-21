@@ -65,6 +65,7 @@ import type { ComputerCapability } from '@harnessdesk/protocol'
 import { IosService } from './ios.js'
 import type { IosCapability } from './ios-types.js'
 import { AndroidService } from './android.js'
+import './flows.js'
 import { attachJobWiring, JobWiring, sameJobProject, type JobRunRequest, type PluginWork } from './jobs.js'
 import { attachNotes, type PluginNotes } from './notify.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
@@ -496,6 +497,8 @@ export class ExtensionKernel implements CapabilityRegistry {
     const fiber = entry.fiber
     entry.fiber = null
     if (fiber) {
+      // Observers must withdraw work before the plugin can yield during disposal.
+      this.#store.emit({ type: 'plugin/updated', plugin: this.#describe(entry) })
       try {
         await fiber.dispose()
       } catch (error) {
@@ -515,7 +518,7 @@ export class ExtensionKernel implements CapabilityRegistry {
   // ------------------------------------------------------------ proposed APIs
 
   /** The reconsideration under way, which the next one waits for. */
-  #reconsidering: Promise<void> = Promise.resolve()
+  #reconsidering: Promise<void> | null = null
 
   /**
    * Asks again, for every plugin that names proposed APIs, whether it may
@@ -526,19 +529,26 @@ export class ExtensionKernel implements CapabilityRegistry {
    * One runs at a time, each looking at the plugins as the one before left
    * them, so two overlapping asks never start the same plugin twice.
    */
-  reconsiderProposedApis(): Promise<void> {
-    const run = this.#reconsidering.then(() => this.#reconsiderProposedApis())
-    this.#reconsidering = run.catch(() => {})
-    return run
+  async reconsiderProposedApis(): Promise<void> {
+    const previous = this.#reconsidering
+    let release!: () => void
+    const settled = new Promise<void>(resolve => { release = resolve })
+    this.#reconsidering = settled
+    try {
+      if (previous) await previous
+      await this.#reconsiderProposedApis()
+    } finally {
+      release()
+      if (this.#reconsidering === settled) this.#reconsidering = null
+    }
   }
 
   async #reconsiderProposedApis(): Promise<void> {
-    for (const entry of [...this.#plugins.values()]) {
-      if (this.#plugins.get(entry.identity.id) !== entry) continue
-      if (!entry.enabled || !entry.definition.manifest.proposedApi?.length) continue
-      const allowed = this.#proposalRefusal(entry.definition.manifest, entry.definition.plugin) === null
-      if (allowed === !entry.refused) continue
-      await this.#stop(entry)
+    const changed = [...this.#plugins.values()].filter(entry => entry.enabled && entry.definition.manifest.proposedApi?.length &&
+      (this.#proposalRefusal(entry.definition.manifest, entry.definition.plugin) === null) === Boolean(entry.refused))
+    // Fence all providers before waiting for any one plugin's disposal.
+    await Promise.all(changed.map(entry => this.#stop(entry)))
+    for (const entry of changed) {
       // Turned off or removed while it stopped: left as that left it.
       if (this.#plugins.get(entry.identity.id) !== entry || !entry.enabled) continue
       await this.#start(entry)

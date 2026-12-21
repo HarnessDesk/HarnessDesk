@@ -1,3 +1,4 @@
+import { hostOutcomeWords, pendingFlowCards, type LiveFlowConsent } from '@harnessdesk/client/views'
 import type { FlowExecution, Intent, Session, SessionKey } from '@harnessdesk/protocol'
 import type { FlowModel } from './flow-model'
 import { currentRunEnd, runCardTiming, type RunTimelineRow } from './run-timeline'
@@ -23,7 +24,8 @@ export interface OverlayCheckHistory {
   readonly complete: boolean
 }
 export interface FlowOverlayInput {
-  readonly execution: Pick<FlowExecution, 'rounds' | 'operations' | 'state' | 'currentEndedAt'>
+  readonly execution: Pick<FlowExecution, 'rounds' | 'operations' | 'state' | 'steps' | 'currentEndedAt'> & Partial<Pick<FlowExecution, 'id'>>
+  readonly pendingConsent?: readonly LiveFlowConsent[] | null
   readonly sessions?: ReadonlyMap<SessionKey, Session>
   readonly model: FlowModel
   readonly cards: readonly Intent[]
@@ -32,7 +34,8 @@ export interface FlowOverlayInput {
 }
 
 /** The Run's recorded journey, never a prediction from the current answers. */
-export const flowOverlay = ({ execution, model, cards, attempts, sessions, waitingSeats }: FlowOverlayInput): FlowOverlay => {
+export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendingConsent, waitingSeats }: FlowOverlayInput): FlowOverlay => {
+  const pending = pendingFlowCards(execution, pendingConsent)
   const rounds = [...execution.rounds].sort((a, b) => a.n - b.n)
   const byCard = new Map(cards.map(card => [card.id, card]))
   const checkOperations = execution.operations.filter(one => one.kind === 'check')
@@ -44,6 +47,16 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, waiti
   for (const step of model.steps) {
     const visits = rounds.filter(round => round.role === step.id)
     const latest = visits.at(-1)
+    if (step.kind === 'job' || step.kind === 'consent') {
+      const events = execution.steps?.filter(event => latest?.cards.includes(event.card) && event.role === step.id)
+      const terminal = events?.reverse().find(event => event.phase === 'terminal')
+      const stopped = execution.state === 'stopped' || execution.state === 'settled'
+      steps.set(step.id, { seats: [], runs: visits.length, durationMs: null, since: null,
+        state: !latest ? 'future' : terminal ? (terminal.output.outcome === 'yes' || terminal.output.outcome === 'succeeded' ? 'done' : 'stopped')
+          : latest.cards.some(id => pending.has(id)) ? 'waiting' : stopped ? 'stopped' : execution.state === 'stalled' ? 'blocked' : 'working',
+        line: terminal ? hostOutcomeWords(terminal.output) : null })
+      continue
+    }
     const retry = step.kind === 'check' ? [...visits].reverse().find(round => checkOperations.some(one => one.state === 'started'
       && one.card !== null && round.cards.includes(one.card) && hasActiveCard(one.card))) : undefined
     const current = retry ?? latest
