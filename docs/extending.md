@@ -967,7 +967,7 @@ Both are [proposed APIs](#proposed-apis), so they can still change: name them
 in the manifest to get them.
 
 ```json
-{ "id": "acme.release", "proposedApi": ["jobs", "artifacts"] }
+{ "id": "acme-release", "proposedApi": ["jobs", "artifacts"] }
 ```
 
 A job's own `job.artifacts.put` comes with `jobs`; `ctx.artifacts` (putting
