@@ -68,6 +68,7 @@ const fixture = async (): Promise<Fixture> => {
       isOwn: (runtime, id) => index.isOwn(runtime, id),
       counts: () => index.phoneCounts(),
       touchedSince: since => index.touchedSince(since),
+      isTouchedSince: (runtime, id, since) => index.isTouchedSince(runtime, id, since),
       coldStoppedSince: (since, live) => index.coldStoppedSince(since, live),
       costliestSince: (since, limit) => index.costliestSince(since, limit),
     },
@@ -714,7 +715,7 @@ test('a session the person stopped says Stopped with its own stage reason, and i
   try {
     f.index.upsert(summary('stopped', { updatedAt: NOW - HOUR }))
     f.index.upsert(summary('finished', { updatedAt: NOW - HOUR }))
-    f.live = [{ runtime: agent, id: sessionId('stopped'), running: false, waiting: false, cost: null, stopped: true, updatedAt: NOW - HOUR }]
+    f.live = [{ runtime: agent, id: sessionId('stopped'), running: false, waiting: false, cost: null, stopped: true }]
     const items = Object.fromEntries(f.workspace.workSessions({}).items.map(item => [item.id.split(':')[1], item]))
     assert.equal(items.stopped!.stage, 'idle')
     assert.equal(items.stopped!.stageReason, 'stopped')
@@ -763,6 +764,38 @@ test('cold stopped work is excluded from both dashboard and work usage periods',
     assert.equal(usage.month.finished, 1)
     assert.equal((await f.workspace.workItems()).find(item => item.id.endsWith(':stopped'))?.line, 'Stopped')
   } finally { await f.done() }
+})
+
+test('finished counts subtract busy conversations in the indexed activity window', async t => {
+  const older = midnight(32)
+  const recent = NOW - HOUR
+  for (const [name, indexedUpdatedAt, lastCompletedAt, liveUpdatedAt] of [
+    ['live update ahead of indexed activity', older, older - HOUR, recent],
+    ['indexed update newer than the last completion', recent, older, recent],
+    ['last completion newer than the live and indexed updates', older, recent, older],
+  ] as const) {
+    await t.test(name, async () => {
+      const f = await fixture()
+      try {
+        const busy = summary('busy', { createdAt: midnight(33), updatedAt: indexedUpdatedAt })
+        f.index.upsert(busy)
+        f.index.completed(busy.runtime, busy.id, lastCompletedAt, 'previous-turn')
+        f.index.upsert(summary('finished', { updatedAt: recent }))
+        // Model a live record whose update time may disagree with the index.
+        const live = { runtime: busy.runtime, id: busy.id, running: true, waiting: false, cost: null, updatedAt: liveUpdatedAt }
+        f.live = [live]
+        f.ledger = () => ledgerOf([], 0)
+        const dashboard = await f.workspace.dashboardRead({ range: '7d' })
+        const usage = (await f.workspace.workUsage())!
+        assert.deepEqual({
+          doneToday: dashboard.counts.doneToday,
+          dashboardFinished: dashboard.period.finished,
+          weekFinished: usage.week.finished,
+          monthFinished: usage.month.finished,
+        }, { doneToday: 1, dashboardFinished: 1, weekFinished: 1, monthFinished: 1 })
+      } finally { await f.done() }
+    })
+  }
 })
 
 test('ready Teams, stopped Teams and failed sessions now count as needing you', async () => {
