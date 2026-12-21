@@ -178,6 +178,8 @@ export const lastStopTime = (at: number, locale?: string): string =>
 
 export const stateLabel = (state: PluginState): string => {
   switch (state.type) {
+    case 'unavailable':
+      return 'Unavailable on this computer'
     case 'pending':
       return state.waitingFor.length > 0 ? `Waiting for ${state.waitingFor.join(', ')}` : 'Waiting'
     case 'failed':
@@ -413,6 +415,7 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
   const [wire, setWire] = useState(false)
   const [updating, setUpdating] = useState<string | null>(null)
   const localSource = plugin.identity.source.kind === 'local' ? plugin.identity.source.path ?? null : null
+  const unavailable = plugin.state.type === 'unavailable' ? plugin.state : null
   const counts = contributionCounts(plugin)
   const grants = describePermissions(plugin.permissions)
   const byKind = useMemo(() => {
@@ -443,8 +446,9 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
       {updating && <InstallPlugin source={updating} onClose={() => setUpdating(null)} />}
       <Rows><Row
         title={stateLabel(plugin.state)}
+        desc={unavailable?.reason}
         {...(plugin.identity.source.kind === 'builtin' ? { titleChip: <Chip tone="neutral">Built in</Chip> } : {})}
-        control={<PluginToggle plugin={plugin} />}
+        control={unavailable ? undefined : <PluginToggle plugin={plugin} />}
       /></Rows>
       {(plugin.identity.source.kind === 'builtin'
         ? plugin.identity.version && `Version ${plugin.identity.version}`
@@ -660,25 +664,29 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
 
   const runtime = useRuntime()
   const pluginToolsReach = runtime.capabilities.pluginTools
-  const pluginRow = (plugin: PluginInstance) => (
-    <RowButton
-      key={plugin.instanceId}
-      data-plugin-id={plugin.instanceId}
-      data-plugin-name={plugin.identity.name}
-      mark={marked ? pluginGlyph(plugin, 16) : undefined}
-      onClick={() => setOpenId(plugin.instanceId)}
-      kind="record"
-      title={plugin.identity.name}
-      {...(plugin.identity.description ? { desc: plugin.identity.description } : {})}
-      action={<PluginToggle plugin={plugin} />}
-      control={
-        <>
-          {plugin.state.type === 'failed' && <Chip state="broken" label="Failed" />}
-          {plugin.identity.source.kind !== 'builtin' && <RowValue>{originLabel(plugin)}</RowValue>}
-        </>
-      }
-    />
-  )
+  const pluginRow = (plugin: PluginInstance) => {
+    const unavailable = plugin.state.type === 'unavailable' ? plugin.state : null
+    return (
+      <RowButton
+        key={plugin.instanceId}
+        data-plugin-id={plugin.instanceId}
+        data-plugin-name={plugin.identity.name}
+        mark={marked ? pluginGlyph(plugin, 16) : undefined}
+        onClick={() => setOpenId(plugin.instanceId)}
+        kind="record"
+        title={plugin.identity.name}
+        titleChip={unavailable ? <Chip tone="neutral" label="Unavailable" /> : undefined}
+        desc={unavailable?.reason ?? plugin.identity.description}
+        action={unavailable ? undefined : <PluginToggle plugin={plugin} />}
+        control={
+          <>
+            {plugin.state.type === 'failed' && <Chip state="broken" label="Failed" />}
+            {plugin.identity.source.kind !== 'builtin' && <RowValue>{originLabel(plugin)}</RowValue>}
+          </>
+        }
+      />
+    )
+  }
 
   /* The host's answer for "here", fetched when the question changes.
      `capability/list` takes one kind, so "all kinds" is a fan-out — these are
