@@ -49,8 +49,10 @@ content edges, and 12px between row text and a one-line trailing value.
 Action menus give every row an icon, including destructive rows in danger
 ink; choice menus have no row icons and put the selected check at the end.
 Agent/account lists show each entry's mark. Labels are unique and group
-labels have no icons. Permissions keep visible reasons only for Full access
-and Never ask; a model update is one row with its command in the title.
+labels have no icons. Permission levels are names with their sentence on
+hover, and the widest ones (`risk: 'high'`, such as Full access and Never
+ask) wear a Risky chip; a model update is one row with its command in the
+title.
 The popup-wall contract enforces the full rule in docs/design.md.
 
 ## Foundation
@@ -1612,7 +1614,9 @@ that stays shown while the tick is up hears about it through
 
 Where the copy is the row's main action rather than a convenience beside
 some text, `caption` gives it words ("Copy link"), drawn as an outline
-button that reads "Copied" for the same moment.
+button that reads "Copied" for the same moment. Among a banner's actions it
+takes their shape instead: `action` is `primary` or `secondary`, drawn as
+`BannerAction` draws them, at the banner's small size.
 
 ### `CustomizeTabs`
 
@@ -2335,6 +2339,26 @@ A complete short explanation for a record. Longer diagnostics stay available on 
 `packages/ui/src/design/patterns/Menu.tsx`
 
 A single-line warning or error with an explanation on hover and in the accessible name.
+
+### `MenuGroup`
+
+`packages/ui/src/design/patterns/Menu.tsx`
+
+Rows refused for one reason, which the group says once (AGENTS.md rule 9).
+
+With a `refusal`, the group opens on it as one `MenuNote`, and every row
+inside — `MenuItem`, `MenuToggle`, `Submenu` — is off with no line of its
+own. The reason stays each row's: it is the row's hover, and the note is
+its accessible description, so the arrows still stop on a refused row and a
+screen reader still says why. Without one the group draws nothing and its
+rows are as they would be anywhere else, so a screen can wrap its rows in
+a group for the state that refuses them all and leave it there.
+
+While the group refuses, a row's own reason (`disabled`) is not shown: the
+group's is the one that holds. A group inside a refusing one adds nothing.
+A row the reason does not touch belongs outside the group; when one comes
+first, the group opens on a rule, so its note does not read as that row's
+second line.
 
 ### `MenuAccountGroup`
 

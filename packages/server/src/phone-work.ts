@@ -1,19 +1,20 @@
 import { createHash } from 'node:crypto'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { brandKeyField, declinedWithReason, NO_MODELS_AVAILABLE, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
-import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneSessionPermission, PhoneStartDefaults } from '@harnessdesk/protocol'
+import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneSessionPermission, PhoneStartDefaults, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneApprovalState, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
   type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionSummary,
 } from '@harnessdesk/protocol'
-import { assessApproval, buildThread, questionCard, phoneApprovalId, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
+import { assessApproval, buildThread, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, scrub, scrubText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
 import type { StateStore } from './state.js'
 import type { PhoneWorkspace } from './phone-workspace.js'
+import type { TranscriptStore } from './transcripts.js'
 
 /**
  * The phone's view of the desk and its ordinary session controls. It composes the projections in
@@ -61,7 +62,9 @@ export interface PhoneWorkPorts {
   readonly cancelRecovery?: (id: string) => Promise<boolean>
   /** Host-only provenance, never supplied by the phone. */
   readonly chatControl?: (id: string, cwd: string) => Promise<LeadChatControl | undefined>
-  readonly workspace: Pick<PhoneWorkspace, 'workItems' | 'workUsage' | 'workSessions'>
+  readonly workspace: Pick<PhoneWorkspace, 'workItems' | 'workUsage' | 'workSessions'> & Partial<Pick<PhoneWorkspace, 'teamSeats'>>
+  /** The host's own transcript search, for a phone that looks for words inside its conversations. */
+  readonly transcripts?: Pick<TranscriptStore, 'searchMessages'>
   /** The Lead's work board, the same projection the window's right rail draws; null while no Lead runs here. */
   readonly leadWork?: () => Promise<LeadWorkBoard | null>
   /** The desk's one inbox, the one the bell and the phone's Inbox list: what the Work list's Needs you must agree with. */
@@ -72,6 +75,8 @@ export interface PhoneWorkPorts {
   readonly leadAutonomy?: () => Promise<LeadAutonomyView | null>
   /** The Lead's memory as the thread needs it: the proposals waiting and how much is kept; null while no Lead runs. */
   readonly leadMemory?: () => Promise<PhoneLeadMemory | null>
+  /** Plugin jobs as the Live Activity's rows (`PhoneCards.jobRows`); null when none runs or waits. */
+  readonly pluginJobs?: () => import('@harnessdesk/protocol').PhoneJobRows | null
   /** What the desk is called to the phone that paired with it. */
   readonly deskName: () => string
   readonly home: string | null
@@ -86,7 +91,7 @@ export interface PhoneWorkPorts {
   /** Scoped callers validate the same raw transcript's cwd before display-path normalization. */
   readonly read: (runtime: RuntimeId, id: SessionId, admitCwd?: DispatchAdmission<string>) => Promise<Session>
   /** What this host holds of a conversation right now. */
-  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly pending: readonly Approval[]; readonly cwd: string | null; readonly queued?: number }
+  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly pending: readonly Approval[]; readonly cwd: string | null; readonly queued?: number; readonly queue?: SessionQueue }
   readonly respond: (params: HostParams<'approval/respond'>) => Promise<void | HostResult<'approval/respond'>>
   readonly defaultRuntime: () => RuntimeId | null
   /** Runtimes that can start a session now or on demand, in the desk's stable order. */
@@ -108,7 +113,13 @@ export interface PhoneWorkPorts {
    * allocation, queue mutation, send or interrupt. Never take these from wire data. */
   readonly create: (params: HostParams<'session/create'>, effectStarted?: () => void) => Promise<HostResult<'session/create'>>
   readonly send: (params: HostParams<'turn/send'>, admitCwd?: DispatchAdmission<string>, effectStarted?: () => void) => Promise<void>
-  readonly queue: (params: HostParams<'turn/queue'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>) => Promise<HostResult<'turn/queue'>>
+  /**
+   * `releases`: the person's own reply, which releases replies held after a stopped or failed turn and waits behind
+   * them. Without it a held queue refuses the message, unless the message is a refusal's reason (`afterDeny`).
+   */
+  readonly queue: (params: HostParams<'turn/queue'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>, releases?: boolean) => Promise<HostResult<'turn/queue'>>
+  /** Continues a held queue, or discards one waiting reply (`reply`) or all of them. Host-only receipt as `queue`. */
+  readonly queueControl?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly action: 'continue' | 'discard'; readonly reply?: string }, effectStarted?: () => void) => Promise<void>
   readonly interrupt: (params: HostParams<'turn/interrupt'>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>) => Promise<void>
   /** A session's option list as the desk already holds it, never by opening the session; null when it holds none. */
   readonly options?: (runtime: RuntimeId, id: SessionId) => readonly ConfigOption[] | null
@@ -133,8 +144,13 @@ export interface PhoneWorkPorts {
 /** The controls the desk honours for a phone so far. The rest are left false, and the phone leaves them out. */
 const CAPABILITIES: PhoneWorkCapabilities = {
   startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false,
-  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true,
+  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, searchContent: true,
 }
+
+/** How long a phone's search looks before it answers with what it found, and how long a line it sends. */
+const SEARCH_TIME = 3000
+const SEARCH_LINE = 140
+const SEARCH_HITS = 20
 
 const AGENTS = 8
 /**
@@ -636,6 +652,8 @@ export class PhoneWork {
       return { id: String(id), name: scrub(this.#ports.seatName(id) ?? '', 60) || 'Agent', ...brandKeyField(this.#ports.seatBrand?.(id)),
         models, ...(unavailable ? { unavailable } : {}), ...(loading ? { loading } : {}), ...(id === runtime ? { default: true as const } : {}) }
     })
+    let pluginJobs: import('@harnessdesk/protocol').PhoneJobRows | null = null
+    try { pluginJobs = this.#ports.pluginJobs?.() ?? null } catch { /* A jobs list that cannot be read shows no rows. */ }
     let projects: string[] = []
     try { projects = [...this.#projectNames()].filter(([, roots]) => roots.length === 1).map(([name]) => name).sort().slice(0, 50) } catch { /* Unreadable admission metadata is not a project choice. */ }
     return {
@@ -647,6 +665,7 @@ export class PhoneWork {
       ...(autonomy ? { autonomy: phoneAutonomy(autonomy) } : {}),
       ...(memory ? { memory: phoneMemory(memory) } : {}),
       ...(waiting.length ? { workWaiting: waiting.map(entry => ({ ...entry, title: scrub(entry.title, 120) || 'Untitled' })) } : {}),
+      ...(pluginJobs ? { pluginJobs } : {}),
       models, agents, flows: this.#ports.startTeam && projects.length > 0 ? [{ id: 'plan', name: 'Plan on desktop', seats: [] }] : [], commands: [],
       ...(startDefaults && Object.keys(startDefaults).length ? { startDefaults } : {}),
       capabilities: { ...CAPABILITIES, attach: ids.some(id => this.#ports.imageInput?.(id)), startTeam: !!this.#ports.startTeam && projects.length > 0, choosePermissions: this.#ports.setOption !== undefined && this.#ports.liveOptions !== undefined, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: agents.some(agent => agent.models.length > 0 || agent.loading) || models.length > 0, chooseAgent: agents.length > 1 },
@@ -741,11 +760,14 @@ export class PhoneWork {
     // The model the session runs on, as its own list names it: a fact for the conversation's header. A phone cannot
     // change it, so it is read whatever the phone may set, and left out when the desk holds no list for the session.
     const model = phoneSessionModel(this.#ports.options?.(runtime, session) ?? read.options ?? null)
+    // What waits to be sent, as the desk's strip lists it. A Team seat takes its messages from its Team, not the phone.
+    const queue = live.queue && !seat ? phoneQueue(live.queue, now) : null
     const thread = buildThread({
       ...(onMessage ? { onMessage } : {}),
       ...(control ? { leadControl: control } : {}),
       ...(permissions.length ? { permissions } : {}),
       ...(model ? { model } : {}),
+      ...(queue ? { queue } : {}),
       id: key, session: read, running: live.running, pending: live.pending,
       project: summary?.repo ? folderName(summary.repo.root) : this.#openedProject(read.cwd), title: summary?.title, opening: summary?.preview, decided,
     }, this.#context(runtime))
@@ -754,6 +776,50 @@ export class PhoneWork {
 
   sessionsList(params: HostParams<'workspace/sessions/list'>): HostResult<'workspace/sessions/list'> {
     return this.#ports.workspace.workSessions(params)
+  }
+
+  /**
+   * Words inside the conversations the phone lists: its own sessions (open or archived, as it asks) and, among the
+   * open ones, the Teams whose seats it may open, each named by the id the phone lists it under. A line is redacted as
+   * a thread's text is, and a match counts only where the words survive that, so a search never tells the phone of
+   * words it could not read in the thread itself.
+   */
+  async sessionsSearch(params: HostParams<'phone/sessions/search'>): Promise<HostResult<'phone/sessions/search'>> {
+    const archived = params.archived === true
+    const search = this.#ports.transcripts
+    if (!search) return { v: 1, hits: [], complete: true }
+    const seats: ReadonlyMap<string, string> = archived ? new Map() : await this.#ports.workspace.teamSeats?.() ?? new Map()
+    const needle = params.query.trim().replace(/\s+/g, ' ').toLowerCase()
+    const listed = (runtime: string, id: string): { id: string; kind: 'session' | 'team' } | null => {
+      const team = seats.get(`${runtime}\u0000${id}`)
+      if (team !== undefined) return { id: team, kind: 'team' }
+      const agent = runtimeId(runtime), session = makeSessionId(id)
+      if (this.#ports.seatName(agent) === null || !this.#ports.isOwn(agent, session, archived)) return null
+      return (this.#ports.summary(agent, session)?.archived === true) === archived ? { id: `${runtime}:${id}`, kind: 'session' } : null
+    }
+    // A Team is one row on the phone however many of its seats matched.
+    const named = new Map<string, { id: string; kind: 'session' | 'team' } | null>()
+    const shown = new Set<string>()
+    const now = this.#ports.now
+    const { hits, complete } = search.searchMessages(needle, {
+      limit: Math.min(params.limit ?? SEARCH_HITS, 50), deadline: now() + SEARCH_TIME, now,
+      accept: (runtime, id) => {
+        const key = `${runtime}:${id}`
+        if (!named.has(key)) named.set(key, listed(runtime, id))
+        const row = named.get(key)
+        return row !== null && row !== undefined && !shown.has(row.id)
+      },
+      // The message as its thread shows it: a value hidden there as a whole stays hidden when one of its lines matches.
+      view: message => scrubText(message, Infinity),
+      pick: found => {
+        const row = named.get(`${found.runtime}:${found.id}`)
+        const clipped = row && !shown.has(row.id) ? searchLine(scrub(found.line, Infinity), needle) : null
+        if (!row || !clipped) return null
+        shown.add(row.id)
+        return { id: row.id, kind: row.kind, ...clipped, role: found.role }
+      },
+    })
+    return { v: 1, hits, complete }
   }
 
   /** Scrub before comparing, so every advertised name round-trips and redaction cannot hide an ambiguity. */
@@ -877,8 +943,22 @@ export class PhoneWork {
     const problem = this.#ports.agentProblem?.(runtime)
     if (problem && !input) return refuse(problem)
     if (params.images?.length && !this.#ports.imageInput?.(runtime)) return refuse('This agent does not accept photos.')
-    const result = await guarded(() => this.#ports.queue({ runtime, sessionId: session, input: input ?? this.#content(params) }, admit, effectStarted, admitCwd))
+    // The phone's own reply is the person's, and releases what is held; the Lead's (`input`) leaves that to them.
+    const result = await guarded(() => this.#ports.queue({ runtime, sessionId: session, input: input ?? this.#content(params) }, admit, effectStarted, admitCwd, input === undefined))
     return result.sent ? {} : { queued: true }
+  }
+
+  /**
+   * What the person does with a session's waiting replies from a phone: continue a held queue, take one reply back, or
+   * discard them all, the desk strip's own three answers. Not for a Team seat or an archived conversation.
+   */
+  async sessionQueue(params: HostParams<'workspace/session/queue'>): Promise<HostResult<'workspace/session/queue'>> {
+    const { runtime, session } = this.#target(params.id)
+    const control = this.#ports.queueControl
+    if (!control) return refuse('Continue or discard waiting replies on the desk.')
+    if (params.action === 'continue' && params.reply !== undefined) return refuse('Continue releases every waiting reply.')
+    await guarded(() => control({ runtime, sessionId: session, action: params.action, ...(params.reply !== undefined ? { reply: params.reply } : {}) }))
+    return {}
   }
 
   /**
@@ -1044,7 +1124,8 @@ export class PhoneWork {
     if (reason === undefined) return {}
     // No agent takes words with a deny, so they follow as the person's next message, the way the desk's card sends
     // them. The refusal stands either way; a reason the desk could not send goes back to the phone to keep.
-    try { await this.#ports.queue({ runtime, sessionId: session, input: [{ type: 'text', text: declinedWithReason(reason) }] }) }
+    // It goes next, past the hold a turn the refusal itself ended would put on the queue (`afterDeny`).
+    try { await this.#ports.queue({ runtime, sessionId: session, input: [{ type: 'text', text: declinedWithReason(reason) }], afterDeny: true }) }
     catch { return { unsentReason: true } }
     return {}
   }
@@ -1142,4 +1223,24 @@ export class WorkspaceFeed {
     if (this.#timer) clearTimeout(this.#timer)
     this.#timer = null
   }
+}
+
+/** The mark the scrub leaves where it took something out. */
+const REDACTED = '…'
+
+/**
+ * The redacted line cut to about `SEARCH_LINE` characters around the match, or null where it has none a person can read.
+ * A match that touches the scrub's mark is not counted: the words the mark stands in for were never shown.
+ */
+const searchLine = (line: string, needle: string): { line: string; start: number; end: number } | null => {
+  const lower = line.toLowerCase()
+  let at = lower.indexOf(needle)
+  while (at !== -1 && lower.slice(at, at + needle.length).includes(REDACTED)) at = lower.indexOf(needle, at + 1)
+  if (at === -1) return null
+  if (line.length <= SEARCH_LINE) return { line, start: at, end: at + needle.length }
+  const before = Math.max(0, Math.floor((SEARCH_LINE - needle.length) / 3))
+  const to = Math.min(line.length, Math.max(0, at - before) + SEARCH_LINE)
+  const from = Math.max(0, to - SEARCH_LINE)
+  const start = at - from + (from > 0 ? 1 : 0)
+  return { line: `${from > 0 ? '…' : ''}${line.slice(from, to)}${to < line.length ? '…' : ''}`, start, end: start + needle.length }
 }

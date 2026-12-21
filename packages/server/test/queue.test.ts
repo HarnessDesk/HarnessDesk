@@ -669,3 +669,76 @@ test('“Send now” between a held turn’s end and the agent saying it is idle
   assert.deepEqual(prompts(harness, session.id), ['the first thing', 'third'])
   assert.deepEqual(queueOf(client)?.messages.map(text), ['second'])
 })
+
+const REASON = 'I declined that: use the staging database'
+const queueReason = (client: Client, id: string) => client.call('turn/queue', {
+  runtime: FAKE_RUNTIME_ID, sessionId: id, input: [{ type: 'text', text: REASON }], afterDeny: true,
+}) as Promise<{ queuedId: string | null; sent: boolean }>
+
+test('a refusal’s reason goes next, past the hold that the refusal’s own end of the turn puts on the queue', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+
+  // Refused mid-turn: the reason waits at the head, ahead of what was typed before it.
+  const result = await queueReason(client, session.id)
+  assert.equal(result.sent, false)
+  await client.until(() => queueOf(client)?.messages.length === 3)
+  assert.deepEqual(queueOf(client)?.messages.map(text), [REASON, 'second', 'third'])
+
+  // The agent ends the turn on the refusal, as some do: the turn reads as stopped, and the reason still goes.
+  await live.interrupt()
+  await client.until(() => prompts(harness, session.id).length === 2)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', REASON])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
+  assert.equal(queueOf(client)?.status, 'waiting')
+})
+
+test('a reason that arrives after the refusal already ended the turn goes first and releases the held queue', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  await live.interrupt()
+  await client.until(() => queueOf(client)?.status === 'paused')
+
+  await queueReason(client, session.id)
+  await client.until(() => prompts(harness, session.id).length === 2)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', REASON])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
+  assert.equal(queueOf(client)?.status, 'waiting')
+})
+
+test('a Stop pressed after a refusal’s reason still holds the queue, the reason first in it', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  await queueReason(client, session.id)
+  await client.until(() => queueOf(client)?.messages.length === 3)
+
+  // The agent carried on after the refusal; the person then stops it, which always holds.
+  await client.call('turn/interrupt', { runtime: FAKE_RUNTIME_ID, sessionId: session.id })
+  await client.until(() => queueOf(client)?.status === 'paused')
+  assert.deepEqual(queueOf(client)?.messages.map(text), [REASON, 'second', 'third'])
+  assert.deepEqual(prompts(harness, session.id), ['the first thing'])
+})
+
+test('a refusal’s reason is never timed, and the flag is either set or absent', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session } = await busySession(client, harness)
+  const base = { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: REASON }] }
+  await assert.rejects(client.call('turn/queue', { ...base, afterDeny: true, sendAt: Date.now() + 60_000 }), /never at a time/)
+  await assert.rejects(client.call('turn/queue', { ...base, afterDeny: false }), /expected true/)
+  assert.equal(harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))!.queue.messages.length, 0)
+})

@@ -8,6 +8,7 @@ import { Client, start, stop } from './fixtures/harness.js'
 import { StateStore } from '../src/state.js'
 import { RelayUnavailableError } from '@harnessdesk/phone-link'
 import { HarnessDeskAccount, accountRefusalStatus, relayOrigin } from '../src/harnessdesk-account.js'
+import { accountRecordFile, accountSecretsFile } from '../src/cloud-origin.js'
 
 const directories: string[] = []
 after(async () => { for (const dir of directories) await rm(dir, { recursive: true, force: true }) })
@@ -44,8 +45,12 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
   let nickname: string | null = null
   let profileOwner = 'account-jane'
   let approved = options.approved ?? false; let denied = false; let name = 'Studio Mac'; let deskId = ''; let revoked = false
+  /** The record the fake account approved: the key's own id unless a test says it reused another (`reuseRecord`). */
+  const recordId = () => pollDeskId ?? deskId
   let waitPath: string | null = null; let releasePath: (() => void) | null = null; let requestWait: Promise<void> | null = null
   let refuse = false; let deferPoll: (() => void) | null = null; let pollWait: Promise<void> | null = null
+  let noBrowser = false
+  let heldOpens: Array<{ url: string, resolve: () => void, reject: (error: Error) => void }> | undefined
   const request: typeof fetch = async (input, init) => {
     const url = new URL(String(input)); const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, string>
     calls.push({ path: url.pathname, body })
@@ -56,6 +61,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     if (url.pathname === '/v1/desk/challenge') return Response.json({ challenge: 'A'.repeat(43), expiresAt: 99999 })
     if (url.pathname === '/v1/desk-link/start') {
       deskId = await idFromPub(fromB64u(body.deskPub!))
+      // The proof always names the key's own id; `replaces` is only the earlier record the desk asks the account to reuse.
       assert.equal(await verifyEd25519(fromB64u(body.deskPub!), fromB64u(body.sig!), webDeskLinkProofMessage(deskId, body.challenge!)), true)
       name = body.name!
       return Response.json({ userCode: 'ABCD-EFGH', pollSecret: 'p'.repeat(43), verifyUrl: options.verifyUrl ?? 'https://cloud.example.com/link#code=ABCD-EFGH', expiresAt: 99999, intervalSeconds: 3 })
@@ -66,19 +72,22 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     }
     if (url.pathname === '/v1/desk/session') {
       if (!approved || cloudRevoked) return Response.json({ error: { code: 'unauthorized' } }, { status: 401 })
-      assert.equal(await verifyEd25519(fromB64u(body.deskPub!), fromB64u(body.sig!), webDeskProofMessage(deskId, body.challenge!)), true)
+      // A desk on a reused record names it, and signs for it with the key that record now holds.
+      const sessionDesk = body.deskId ?? await idFromPub(fromB64u(body.deskPub!))
+      assert.equal(sessionDesk, recordId())
+      assert.equal(await verifyEd25519(fromB64u(body.deskPub!), fromB64u(body.sig!), webDeskProofMessage(sessionDesk, body.challenge!)), true)
       return Response.json({ deskToken: 'fake-desk-session', expiresAt: Math.max(99999, Math.floor(now / 1000) + 3600), relayUrl: 'wss://relay.example.com',
         ...(options.relayToken === null ? {} : { relayToken: options.relayToken ?? 'fake-relay-session' }) })
     }
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fake-desk-session')
     if (refuse) return Response.json({ error: { code: 'unauthorized' } }, { status: 401 })
     if (url.pathname === '/v1/account/profile') { nickname = body.nickname ?? null; return Response.json({ ...account, id: profileOwner, nickname }) }
-    if (url.pathname === '/v1/desk/account') return Response.json({ account: { ...account, ...(nickname ? { id: 'account-jane', nickname } : {}), pictureUrl: options.pictureUrl ?? null }, desk: { deskId, name }, phones: revoked ? [] : [{ deviceId, name: 'Phone', lastSeenAt: null }] })
+    if (url.pathname === '/v1/desk/account') return Response.json({ account: { ...account, ...(nickname ? { id: 'account-jane', nickname } : {}), pictureUrl: options.pictureUrl ?? null }, desk: { deskId: recordId(), name }, phones: revoked ? [] : [{ deviceId, name: 'Phone', lastSeenAt: null }] })
     if (url.pathname === '/v1/invites') return Response.json({ inviteId: 'invite-id', token: 'i'.repeat(43), expiresAt: 99999 })
     if (url.pathname === '/v1/push/send') return Response.json({ status: 'sent', apnsId: 'apns-1' })
     if (url.pathname === '/v1/desk/rename') { name = body.name!; return Response.json({ deskId, name }) }
     if (url.pathname === '/v1/links/revoke') {
-      assert.equal(body.deskId, deskId)
+      assert.equal(body.deskId, recordId())
       if (revoked) return Response.json({ error: { code: 'not_found' } }, { status: 404 })
       revoked = true; return Response.json({ ok: true })
     }
@@ -89,10 +98,10 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
       if (lostDeleteReply === 500) return Response.json({ error: { code: 'fake_response_lost' } }, { status: 500 })
       return Response.json({ ok: true })
     }
-    if (url.pathname === '/v1/desks/revoke') { assert.equal(body.deskId, deskId); cloudRevoked = true; return Response.json({ ok: true }) }
+    if (url.pathname === '/v1/desks/revoke') { assert.equal(body.deskId, recordId()); cloudRevoked = true; return Response.json({ ok: true }) }
     throw new Error('unexpected fake route')
   }
-  const service = new HarnessDeskAccount({ state, deskName: options.deskName, readPicture: options.readPicture, cipher: options.plain ? undefined : cipher, cloudUrl: 'https://cloud.example.com', fetch: request, openExternal: async (url: string) => { opened.push(url) }, changed: (status: unknown) => changes.push(status), now: () => now,
+  const service = new HarnessDeskAccount({ state, deskName: options.deskName, readPicture: options.readPicture, cipher: options.plain ? undefined : cipher, cloudUrl: 'https://cloud.example.com', fetch: request, openExternal: async (url: string) => { if (heldOpens) return new Promise<void>((resolve, reject) => { heldOpens!.push({ url, resolve, reject }) }); if (noBrowser) throw new Error('no browser'); opened.push(url) }, changed: (status: unknown) => changes.push(status), now: () => now,
     setTimer: (fn: () => Promise<void>, ms: number) => { timers.push(fn); scheduled.push({ fn, at: now + ms, ms }); return fn },
     clearTimer: (timer: unknown) => { const at = scheduled.findIndex(one => one.fn === timer); if (at >= 0) scheduled.splice(at, 1) } })
   /** Moves the test's clock on by `ms`, running each timer that falls due on the way, in order, as it comes due. */
@@ -110,7 +119,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     now = end
   }
   if (options.watchPhones !== false) service.watchPhones(true)
-  return { service, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => { faults.delete('/v1' + path); faultHeaders.delete('/v1' + path) }, loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline', headers?: Record<string, string>) => { faults.set('/v1' + path, status); if (headers) faultHeaders.set('/v1' + path, headers); else faultHeaders.delete('/v1' + path) }, wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, advance, scheduled, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
+  return { service, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => { faults.delete('/v1' + path); faultHeaders.delete('/v1' + path) }, loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline', headers?: Record<string, string>) => { faults.set('/v1' + path, status); if (headers) faultHeaders.set('/v1' + path, headers); else faultHeaders.delete('/v1' + path) }, wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, reuseRecord: (id: string | undefined) => { pollDeskId = id }, unrevoke: () => { cloudRevoked = false }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, advance, scheduled, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, noBrowser: (value: boolean) => { noBrowser = value }, holdOpens: (list: Array<{ url: string, resolve: () => void, reject: (error: Error) => void }>) => { heldOpens = list }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
 }
 
 test('browser sign-in shows matching code, proves key, polls, and persists only encrypted secrets', async () => {
@@ -124,6 +133,8 @@ test('browser sign-in shows matching code, proves key, polls, and persists only 
   assert.equal(signedIn.status, 'signedIn'); assert.deepEqual(signedIn.account, account)
   const files = (await readdir(r.dir)).filter(file => file.endsWith('.sealed'))
   assert.equal(files.length, 1)
+  // The file a launcher looks for to keep a desk on the service it is signed in to (`accountCloudUrl`).
+  assert.equal(join(r.dir, files[0]!), accountSecretsFile(r.dir, 'https://cloud.example.com'))
   const persisted = await readFile(join(r.dir, files[0]!))
   const syntheticSecrets = JSON.parse(cipher.decrypt(persisted)) as { key: string }
   assert.equal(persisted.includes(syntheticSecrets.key), false)
@@ -132,6 +143,58 @@ test('browser sign-in shows matching code, proves key, polls, and persists only 
   assert.equal(JSON.stringify(signedIn).includes('fake-desk-session'), false)
   assert.ok(r.changes.length >= 2); r.service.close()
 })
+test('says when the page could not be opened, keeps saying it while pending, and stops once it opens', async () => {
+  const r = await rig()
+  const settled = () => new Promise<void>(resolve => setImmediate(resolve))
+  r.noBrowser(true)
+  const pending = await r.service.signIn()
+  assert.equal(pending.status, 'pending'); assert.equal(pending.pending?.verifyUrl, 'https://cloud.example.com/link#code=ABCD-EFGH')
+  await settled()
+  assert.equal((await r.service.status()).pending?.openFailed, true)
+  assert.equal((await r.service.status()).error, undefined)
+  // Polling while nobody has approved yet leaves the card as it is.
+  await r.timers.shift()!()
+  assert.equal((await r.service.status()).pending?.openFailed, true)
+  // Trying again where there is still no browser ends as it was, and is not an error.
+  await r.service.openSignIn(); await settled()
+  assert.equal((await r.service.status()).pending?.openFailed, true)
+  r.noBrowser(false)
+  await r.service.openSignIn(); await settled()
+  const opened = await r.service.status()
+  assert.equal(opened.pending?.openFailed, undefined); assert.equal(opened.pending?.userCode, 'ABCD-EFGH')
+  assert.deepEqual(r.opened, ['https://cloud.example.com/link#code=ABCD-EFGH'])
+  r.approve(); await r.timers.shift()!()
+  assert.equal((await r.service.status()).status, 'signedIn')
+  r.service.close()
+})
+
+test('a page still opening holds nothing up, and only the latest attempt decides', async () => {
+  const opens: Array<{ url: string, resolve: () => void, reject: (error: Error) => void }> = []
+  const r = await rig()
+  r.holdOpens(opens)
+  const settled = () => new Promise<void>(resolve => setImmediate(resolve))
+  // The opener is still waiting on the system: the card is up, and Cancel does not wait behind it.
+  assert.equal((await r.service.signIn()).status, 'pending')
+  await settled(); assert.equal(opens.length, 1)
+  await r.service.openSignIn(); await settled(); assert.equal(opens.length, 2)
+  // The newer attempt opened the page; the older one failing afterwards says nothing.
+  opens[1]!.resolve(); await settled()
+  opens[0]!.reject(new Error('no browser')); await settled()
+  assert.equal((await r.service.status()).pending?.openFailed, undefined)
+  // A failure that arrives late, after the system's own error was closed, still reaches the card.
+  await r.service.openSignIn(); await settled()
+  opens[2]!.reject(new Error('no browser')); await settled()
+  assert.equal((await r.service.status()).pending?.openFailed, true)
+  // Trying again clears the mark while the new attempt runs.
+  await r.service.openSignIn(); await settled()
+  assert.equal((await r.service.status()).pending?.openFailed, undefined)
+  // Once signed out of the pending sign-in, a late answer changes nothing.
+  assert.equal((await r.service.cancel()).status, 'signedOut')
+  opens[3]!.reject(new Error('no browser')); await settled()
+  assert.equal((await r.service.status()).status, 'signedOut')
+  r.service.close()
+})
+
 test('turning Mobile on reads the account once, within a second, and sets nothing to read it again', async () => {
   const r = await rig({ watchPhones: false })
   try {
@@ -339,6 +402,112 @@ test('revocation detected on metadata refresh clears the stored session', async 
   r.refuse(); await assert.rejects(r.service.refreshPhones())
   assert.equal((await r.service.status()).status, 'signedOut'); r.service.close()
 })
+/** A desk run from source: its own service is staging, and it stays on production (the rig's service) while it may. */
+const STAYING = { cloudUrl: 'https://staging.example.com', staySignedInAt: 'https://cloud.example.com' }
+const reopenStaying = (r: Awaited<ReturnType<typeof rig>>) => {
+  const origins: string[] = []; const sent: { origin: string; path: string; body: Record<string, string> }[] = []
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const url = new URL(String(input))
+    origins.push(url.origin); sent.push({ origin: url.origin, path: url.pathname, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, string> })
+    return r.request(input, init)
+  }
+  return { origins, sent, service: new HarnessDeskAccount({ state: r.state, cipher: r.cipher, ...STAYING, now: () => 1_000_000, fetch, openExternal: async () => {}, changed: () => {} }) }
+}
+/** Seals a copy of the rig's sign-in as one to `origin`, with or without its finished session. */
+const sealAs = async (r: Awaited<ReturnType<typeof rig>>, origin: string, finished: boolean) => {
+  const data = JSON.parse(r.cipher.decrypt(await readFile(accountSecretsFile(r.dir, 'https://cloud.example.com')))) as Record<string, unknown>
+  data['origin'] = origin
+  if (!finished) delete data['session']
+  await writeFile(accountSecretsFile(r.dir, origin), r.cipher.encrypt(JSON.stringify(data)))
+}
+
+test('a desk stays on the service where its sign-in finished, and returns to its own once it signs out there', async () => {
+  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
+  const { origins, service } = reopenStaying(r)
+  assert.equal((await service.status()).status, 'signedIn')
+  await service.refreshPhones()
+  assert.deepEqual([...new Set(origins)], ['https://cloud.example.com'])
+  await service.signOut(true)
+  origins.length = 0
+  // Its own service answers with a page the rig made for the other one, so this sign-in goes no further.
+  await service.signIn().catch(() => {})
+  assert.deepEqual([...new Set(origins)], ['https://staging.example.com'])
+  service.close()
+})
+
+test('a desk that stayed on production and is signed out from elsewhere signs in next on its own service', async () => {
+  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
+  const { origins, service } = reopenStaying(r)
+  assert.equal((await service.status()).status, 'signedIn')
+  r.refuse(); await assert.rejects(service.refreshPhones())
+  const status = await service.status()
+  assert.equal(status.status, 'signedOut')
+  assert.match(status.error ?? '', /signed out/)
+  origins.length = 0
+  await service.signIn().catch(() => {})
+  assert.deepEqual([...new Set(origins)], ['https://staging.example.com'])
+  service.close()
+})
+
+test('a desk whose production session was ended while it was closed opens on its own service', async () => {
+  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
+  r.refuse()
+  const { origins, service } = reopenStaying(r)
+  await service.refreshPhones().catch(() => {})
+  assert.equal((await service.status()).status, 'signedOut')
+  origins.length = 0
+  await service.signIn().catch(() => {})
+  assert.deepEqual([...new Set(origins)], ['https://staging.example.com'])
+  service.close()
+})
+
+test('a desk that stayed on production keeps its record there, and back on its own service uses that one', async () => {
+  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
+  const productionFile = accountRecordFile(r.dir, 'https://cloud.example.com'), ownFile = accountRecordFile(r.dir, 'https://staging.example.com')
+  const production = JSON.parse(await readFile(productionFile, 'utf8')) as { origin: string; deskId: string; secret: string }
+  assert.equal(production.origin, 'https://cloud.example.com')
+  // The record this computer has on its own service, from a sign-in there before.
+  const own = { version: 1, origin: 'https://staging.example.com', deskId: await idFromPub(randomBytes(32)), secret: b64u(randomBytes(32)) }
+  await writeFile(ownFile, JSON.stringify(own))
+  const { sent, service } = reopenStaying(r)
+  await service.setReachable(true)
+  await service.refreshPhones(); await service.relayAccess(true)
+  const renewal = sent.findLast(c => c.path === '/v1/desk/session')!
+  assert.equal(renewal.origin, 'https://cloud.example.com')
+  assert.equal(renewal.body.recordSecret, production.secret, 'it shows production the secret it keeps for that record')
+  assert.deepEqual(JSON.parse(await readFile(productionFile, 'utf8')), production)
+  assert.deepEqual(JSON.parse(await readFile(ownFile, 'utf8')), own, "its own service's record is left as it was")
+  await service.signOut(true)
+  sent.length = 0
+  await service.signIn().catch(() => {})
+  const start = sent.find(c => c.path === '/v1/desk-link/start')!
+  assert.equal(start.origin, 'https://staging.example.com')
+  assert.equal(start.body.replaces, own.deskId, 'and names the record it has there')
+  assert.equal(start.body.recordSecret, own.secret)
+  service.close()
+})
+
+test('a sign-in that never finished keeps no desk off its own service', async () => {
+  const r = await rig(); await r.service.signIn(); r.deny(); await r.timers.shift()!(); r.service.close()
+  assert.equal((await readdir(r.dir)).filter(file => file.endsWith('.sealed')).length, 1, 'the declined sign-in left its key sealed')
+  const { origins, service } = reopenStaying(r)
+  assert.equal((await service.status()).status, 'signedOut')
+  assert.ok(origins.every(origin => origin === 'https://staging.example.com'), origins.join(', '))
+  service.close()
+})
+
+test('a desk signed in to production stays there past an unfinished sign-in on its own service, not past a finished one', async () => {
+  const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
+  await sealAs(r, 'https://staging.example.com', false)
+  const kept = reopenStaying(r)
+  assert.equal((await kept.service.status()).status, 'signedIn')
+  assert.deepEqual([...new Set(kept.origins)], ['https://cloud.example.com']); kept.service.close()
+  await sealAs(r, 'https://staging.example.com', true)
+  const own = reopenStaying(r)
+  assert.equal((await own.service.status()).status, 'signedIn')
+  assert.deepEqual([...new Set(own.origins)], ['https://staging.example.com']); own.service.close()
+})
+
 test('saved desk preferences are visible before any sign-in', async () => {
   const r = await rig(); r.service.close()
   await r.state.setPreferences({ accountDeskName: 'Office Mac', accountReachable: true })
@@ -913,4 +1082,144 @@ test('nickname responses from another account are rejected and host actor reads 
   await assert.rejects(r.service.updateProfile('Wrong person'), /did not match/)
   assert.equal((await r.service.status()).account?.nickname, 'Work Jane')
   r.service.close()
+})
+
+/** The record file beside the sealed one: what a computer keeps of its account record outside the keystore. */
+async function recordOf(dir: string): Promise<{ version: number; origin: string; deskId?: string; secret?: string } | undefined> {
+  const file = (await readdir(dir)).find(name => name.endsWith('.desk.json'))
+  return file === undefined ? undefined : JSON.parse(await readFile(join(dir, file), 'utf8'))
+}
+/** The record file's id, after checking it belongs to this origin and carries a secret of the right shape. */
+async function recordedId(dir: string): Promise<string | undefined> {
+  const record = await recordOf(dir)
+  if (record === undefined) return undefined
+  assert.equal(record.version, 1); assert.equal(record.origin, 'https://cloud.example.com')
+  assert.match(record.secret ?? '', /^[A-Za-z0-9_-]{43}$/, 'the record keeps a 32-byte secret')
+  return record.deskId
+}
+/** Signs in once, then loses the key the way a keystore does: the sealed file goes, the record beside it stays. */
+async function signedInThenKeyLost() {
+  const r = await rig()
+  await r.service.signIn()
+  const first = r.calls.find(c => c.path === '/v1/desk-link/start')!.body
+  assert.equal('replaces' in first, false, 'a computer signing in for the first time has no record to reuse')
+  // The secret is kept before the sign-in starts, so an approval that lands while the app is closed still has it.
+  assert.equal(first.recordSecret, (await recordOf(r.dir))?.secret)
+  r.approve(); await r.timers.shift()!()
+  assert.equal((await r.service.status()).status, 'signedIn')
+  const firstId = await idFromPub(fromB64u(first.deskPub!))
+  assert.equal(await recordedId(r.dir), firstId)
+  assert.equal(r.calls.find(c => c.path === '/v1/desk/session')!.body.recordSecret, first.recordSecret)
+  r.service.close()
+  for (const file of (await readdir(r.dir)).filter(name => name.endsWith('.sealed'))) await rm(join(r.dir, file))
+  const timers: (() => Promise<void>)[] = []
+  const reopen = () => new HarnessDeskAccount({ state: r.state, cipher: r.cipher, cloudUrl: 'https://cloud.example.com', now: () => 1_000_000, fetch: r.request,
+    openExternal: async () => {}, changed: () => {}, setTimer: fn => { timers.push(fn); return fn } })
+  const again = reopen()
+  assert.equal((await again.status()).status, 'signedOut')
+  r.calls.length = 0
+  await again.signIn()
+  const start = r.calls.find(c => c.path === '/v1/desk-link/start')!.body
+  return { r, again, reopen, timers, first, firstId, start }
+}
+
+test('a computer that lost its key asks the account to reuse its record, and signs in as that record', async () => {
+  const { r, again, reopen, timers, first, firstId, start } = await signedInThenKeyLost()
+  assert.notEqual(start.deskPub, first.deskPub, 'signing in again makes a new key')
+  assert.equal(start.replaces, firstId, 'and names the record this computer had')
+  assert.equal(start.recordSecret, first.recordSecret, 'with the secret that shows it is the same computer')
+  r.reuseRecord(firstId); await timers.shift()!()
+  assert.equal((await again.status()).status, 'signedIn')
+  assert.equal(r.calls.find(c => c.path === '/v1/desk/session')!.body.deskId, firstId, 'a session for the reused record names it')
+  // The relay sees the reused record, proved with the new key.
+  await again.setReachable(true)
+  const access = await again.relayAccess()
+  assert.equal(access.deskId, firstId)
+  const challenge = 'C'.repeat(43)
+  assert.equal(await verifyEd25519(fromB64u(start.deskPub!), fromB64u(await access.prove(challenge)), relayDeskProofMessage(firstId, challenge)), true)
+  // Unlinking a phone names that record too (the fake refuses any other).
+  await again.unlinkPhone(deviceId)
+  assert.equal(await recordedId(r.dir), firstId)
+  again.close()
+  // The approval is kept in the sealed file: a restart goes on signing in as the reused record.
+  const restarted = reopen()
+  assert.equal((await restarted.status()).status, 'signedIn')
+  r.calls.length = 0
+  await restarted.setReachable(true)
+  assert.equal((await restarted.relayAccess(true)).deskId, firstId)
+  assert.equal(r.calls.find(c => c.path === '/v1/desk/session')!.body.deskId, firstId)
+  // Signing out takes the reused record off the account, and keeps the record file for the next sign-in.
+  await restarted.signOut()
+  assert.equal(r.calls.find(c => c.path === '/v1/desks/revoke')!.body.deskId, firstId)
+  assert.equal(await recordedId(r.dir), firstId)
+  restarted.close()
+})
+
+test('an account that makes a new record instead is followed, and the computer keeps that one', async () => {
+  const { r, again, timers, firstId, start } = await signedInThenKeyLost()
+  assert.equal(start.replaces, firstId)
+  // A service older than reuse ignores `replaces` and approves the new key as a record of its own.
+  r.reuseRecord(undefined); await timers.shift()!()
+  assert.equal((await again.status()).status, 'signedIn')
+  const newId = await idFromPub(fromB64u(start.deskPub!))
+  assert.equal('deskId' in r.calls.find(c => c.path === '/v1/desk/session')!.body, false, 'a desk on its own record sends what it always sent')
+  assert.equal(await recordedId(r.dir), newId)
+  again.close()
+})
+
+test('an approval that names a record the sign-in did not ask for is refused', async () => {
+  const { r, again, timers, start } = await signedInThenKeyLost()
+  assert.ok(start.replaces)
+  r.reuseRecord('C'.repeat(21) + 'A'); await timers.shift()!()
+  const status = await again.status()
+  assert.equal(status.status, 'signedOut'); assert.equal(status.error, 'The approved desk did not match this desk.')
+  assert.equal(r.calls.some(c => c.path === '/v1/desk/session'), false)
+  again.close()
+})
+
+test('a sign-in that quit after its approval reused the record leaves that record on the account', async () => {
+  const { r, again, reopen, firstId, start } = await signedInThenKeyLost()
+  assert.equal(start.replaces, firstId)
+  r.reuseRecord(firstId)
+  // The app quits before it hears of the approval; the next start tidies the unfinished sign-in up.
+  again.close()
+  r.calls.length = 0
+  const next = reopen()
+  assert.equal((await next.status()).status, 'signedOut')
+  assert.ok(r.calls.some(c => c.path === '/v1/desk-link/poll'))
+  assert.equal(r.calls.some(c => c.path === '/v1/desks/revoke'), false, 'the reused record and its phones were there before this sign-in')
+  next.close()
+})
+
+test('deleting the account forgets the computer’s record; signing out keeps it for the next sign-in', async () => {
+  const r = await rig()
+  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  const firstId = await idFromPub(fromB64u(r.calls.find(c => c.path === '/v1/desk-link/start')!.body.deskPub!))
+  await r.service.signOut()
+  assert.equal(await recordedId(r.dir), firstId)
+  r.unrevoke(); r.calls.length = 0
+  await r.service.signIn()
+  assert.equal(r.calls.find(c => c.path === '/v1/desk-link/start')!.body.replaces, firstId)
+  await r.timers.shift()!()
+  assert.equal((await r.service.status()).status, 'signedIn')
+  await r.service.deleteAccount()
+  assert.equal(await recordOf(r.dir), undefined)
+  r.service.close()
+})
+
+test('a desk signed in before it kept its record keeps it on the next start, and gives the record its secret', async () => {
+  const r = await rig()
+  await r.service.signIn(); r.approve(); await r.timers.shift()!(); r.service.close()
+  const id = await idFromPub(fromB64u(r.calls.find(c => c.path === '/v1/desk-link/start')!.body.deskPub!))
+  for (const file of (await readdir(r.dir)).filter(name => name.endsWith('.desk.json'))) await rm(join(r.dir, file))
+  const reopened = new HarnessDeskAccount({ state: r.state, cipher: r.cipher, cloudUrl: 'https://cloud.example.com', now: () => 1_000_000, fetch: r.request, changed: () => {} })
+  assert.equal((await reopened.status()).status, 'signedIn')
+  assert.equal(await recordedId(r.dir), id)
+  r.calls.length = 0
+  await reopened.setReachable(true)
+  await reopened.relayAccess(true)
+  const session = r.calls.find(c => c.path === '/v1/desk/session')!.body
+  assert.equal('deskId' in session, false)
+  assert.equal(session.recordSecret, (await recordOf(r.dir))?.secret, 'the key that holds the record names its secret')
+  reopened.close()
 })

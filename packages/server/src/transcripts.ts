@@ -1354,24 +1354,9 @@ export class TranscriptStore {
     const limit = Math.max(0, Math.floor(options.limit ?? 20))
     const needle = query.trim().toLowerCase()
     if (!needle || !limit) return []
-    // Quoting the complete literal hides FTS operators. One/two-character
-    // searches use the same columns directly: trigram has no shorter tokens.
-    const columns = options.includeTools ? '{message_text tool_text}' : 'message_text'
-    const match = [...needle].length >= 3 ? `items_fts MATCH ? AND ` : ''
-    const params: string[] = match ? [`${columns} : "${needle.replaceAll('"', '""')}"`] : []
-    params.push(needle)
-    if (options.includeTools) params.push(needle)
-    const rows = this.#database.db.prepare(`SELECT i.runtime,i.id,i.kind,b.payload AS facts,
-      CASE WHEN i.kind IN ('assistantMessage','userMessage') THEN i.text ELSE substr(i.text,1,${TOOL_INDEX_CAP}) END AS text
-      FROM items_fts JOIN items i ON i.rowid=items_fts.rowid
-      JOIN bodies b ON b.runtime=i.runtime AND b.id=i.id
-      JOIN sessions s ON s.runtime=i.runtime AND s.id=i.id
-      JOIN turns t ON t.runtime=i.runtime AND t.id=i.id AND t.turn_id=i.turn_id
-      WHERE s.origin='desk' AND s.removed_at IS NULL AND ${match}(instr(items_fts.message_text,?)>0${options.includeTools ? ' OR instr(items_fts.tool_text,?)>0' : ''})
-      ORDER BY s.saved_at DESC,i.runtime,i.id,t.seq,i.position`).iterate(...params)
     const hits: TranscriptHit[] = []
     const seen = new Set<string>()
-    for (const row of rows) {
+    for (const row of this.#matchingItems(needle, options.includeTools === true)) {
       const key = JSON.stringify([row.runtime, row.id])
       if (seen.has(key)) continue
       const message = row.kind === 'assistantMessage' || row.kind === 'userMessage'
@@ -1397,6 +1382,65 @@ export class TranscriptStore {
       if (hits.length >= limit) break
     }
     return hits
+  }
+
+  /**
+   * The same search for a paired phone: messages only (never tool output), at most one hit for each conversation
+   * `accept` admits. Lines are taken from `view(message)`, the whole message as the caller shows it, so a rule that
+   * needs the whole message (a quoted value over several lines) has applied before a line is chosen. `pick` sees a
+   * matching line whole, with who said it, and returns the hit or null; a null passes on to the message's next matching
+   * line, then the conversation's next matching message. It stops after `limit` hits or at `deadline`, and says whether
+   * it had looked everywhere.
+   */
+  searchMessages<T>(query: string, options: { readonly limit: number; readonly deadline: number; readonly now: () => number;
+    readonly accept: (runtime: string, id: string) => boolean;
+    readonly view: (message: string) => string;
+    readonly pick: (found: { runtime: string; id: string; role: 'person' | 'agent'; line: string }) => T | null }): { hits: T[]; complete: boolean } {
+    const needle = query.trim().toLowerCase()
+    const limit = Math.max(0, Math.floor(options.limit))
+    if (!needle || !limit) return { hits: [], complete: true }
+    const hits: T[] = []
+    const settled = new Set<string>()
+    for (const row of this.#matchingItems(needle, false)) {
+      if (options.now() > options.deadline) return { hits, complete: false }
+      const runtime = String(row.runtime), id = String(row.id)
+      const key = JSON.stringify([runtime, id])
+      if (settled.has(key)) continue
+      if (!options.accept(runtime, id)) { settled.add(key); continue }
+      // A line the caller turns down (its match did not survive redaction) passes on to the next matching line.
+      let hit: T | null = null
+      for (const found of matchingLines(options.view(String(row.text)), needle, true)) {
+        hit = options.pick({ runtime, id, role: row.kind === 'userMessage' ? 'person' : 'agent', line: found.line })
+        if (hit !== null) break
+      }
+      if (hit === null) continue
+      settled.add(key)
+      // A full page is not the end: another conversation may still match, so the answer says it stopped short.
+      if (hits.length === limit) return { hits, complete: false }
+      hits.push(hit)
+    }
+    return { hits, complete: true }
+  }
+
+  /**
+   * The items whose words hold `needle`, newest conversation first and in reading order within one. Quoting the
+   * complete literal hides FTS operators; one- and two-character searches use the same columns directly, since a
+   * trigram index has no shorter tokens.
+   */
+  #matchingItems(needle: string, includeTools: boolean) {
+    const columns = includeTools ? '{message_text tool_text}' : 'message_text'
+    const match = [...needle].length >= 3 ? `items_fts MATCH ? AND ` : ''
+    const params: string[] = match ? [`${columns} : "${needle.replaceAll('"', '""')}"`] : []
+    params.push(needle)
+    if (includeTools) params.push(needle)
+    return this.#database.db.prepare(`SELECT i.runtime,i.id,i.kind,b.payload AS facts,
+      CASE WHEN i.kind IN ('assistantMessage','userMessage') THEN i.text ELSE substr(i.text,1,${TOOL_INDEX_CAP}) END AS text
+      FROM items_fts JOIN items i ON i.rowid=items_fts.rowid
+      JOIN bodies b ON b.runtime=i.runtime AND b.id=i.id
+      JOIN sessions s ON s.runtime=i.runtime AND s.id=i.id
+      JOIN turns t ON t.runtime=i.runtime AND t.id=i.id AND t.turn_id=i.turn_id
+      WHERE s.origin='desk' AND s.removed_at IS NULL AND ${match}(instr(items_fts.message_text,?)>0${includeTools ? ' OR instr(items_fts.tool_text,?)>0' : ''})
+      ORDER BY s.saved_at DESC,i.runtime,i.id,t.seq,i.position`).iterate(...params)
   }
 
   /** Every retained body in the existing version-1 backup shape. An unreadable database refuses the backup. */
@@ -1619,13 +1663,21 @@ export const plainLine = (raw: string): string =>
     .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, '$1')
 
 /** A literal match with the palette's existing clipping and offsets. */
-const lineMatch = (text: string, needle: string, message = false): { line: string; start: number; end: number } | null => {
+/** Each line of `text` that holds `needle`, whole, and where in it, in reading order. */
+function* matchingLines(text: string, needle: string, message = false): Generator<{ line: string; at: number }> {
   for (const raw of text.split('\n')) {
     const plain = message ? plainLine(raw) : raw.trim()
     // A needle that only matches with its marks (someone searching `**`) still finds the raw line.
     const line = plain.toLowerCase().includes(needle) ? plain : raw.trim()
     const at = line.toLowerCase().indexOf(needle)
-    if (at === -1) continue
+    if (at !== -1) yield { line, at }
+  }
+}
+
+const lineMatch = (text: string, needle: string, message = false): { line: string; start: number; end: number } | null => {
+  const found = matchingLines(text, needle, message).next().value
+  if (found) {
+    const { line, at } = found
     if (line.length <= 200) return { line, start: at, end: at + needle.length }
     const from = Math.max(0, at - 60)
     const to = Math.min(line.length, at + needle.length + 120)

@@ -63,6 +63,18 @@ export const scopeHere = (
 }
 
 /**
+ * The scope a command runs in: the conversation the desk addresses, exactly as
+ * `store.runCommand` sends it to `command/run`, which picks the first of the
+ * plugin's commands of that name whose scope applies. A control that asks
+ * about a command before running it resolves the command here, so it asks
+ * about the one that will run.
+ */
+export const commandScope = (key: SessionKey | null): ScopeQuery => {
+  const addressed = key ? splitSessionKey(key) : null
+  return addressed ? { runtime: addressed.runtime, sessionId: addressed.id } : {}
+}
+
+/**
  * The contributions that apply in a scope — the host's own rule, applied to the
  * list the renderer was pushed.
  *

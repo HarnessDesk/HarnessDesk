@@ -70,7 +70,6 @@ const fixture = async (): Promise<Fixture> => {
       touchedSince: since => index.touchedSince(since),
       coldStoppedSince: (since, live) => index.coldStoppedSince(since, live),
       costliestSince: (since, limit) => index.costliestSince(since, limit),
-      lastRanAt: (runtime, id) => index.lastRanAt(runtime, id),
     },
     live: () => state.live,
     seatName: (runtime: import('@harnessdesk/protocol').RuntimeId) => runtime === agent ? 'Fake Agent' : null,
@@ -167,7 +166,7 @@ test('a session row carries only the redacted fields, and the live figure beats 
       { project: 'acme-api', state: 'running', startedBy: 'you', seat: 'Fake Agent', cost: 2.5, pinned: false })
     assert.equal(running!.lastActivityAt, NOW - HOUR)
     assert.equal(running!.startedAt, NOW - 30 * HOUR, 'the phone reads how long a session has been open from when it began')
-    f.index.ranUntil(agent, sessionId('running'), NOW - 5 * 60_000)
+    f.index.completed(agent, sessionId('running'), NOW - 5 * 60_000, 'later-turn')
     assert.equal(f.workspace.sessionsList({}).rows[0]!.lastActivityAt, NOW - 5 * 60_000, 'a turn that ended on the desk is its last activity')
     assert.equal(waiting!.state, 'needs-you')
     assert.equal(waiting!.cost, null, 'no figure is zero, not invented')
@@ -638,21 +637,22 @@ test('a phone without the read tier is refused all three, and bad params are ref
   const d = await door(f.workspace)
   try {
     const runOnly = await d.pair(['run'])
-    for (const method of ['phone/sessions/list', 'phone/teams/list', 'phone/dashboard/read']) {
-      const reply = await runOnly.request(method, {})
+    for (const method of ['phone/sessions/list', 'phone/teams/list', 'phone/dashboard/read', 'phone/sessions/search']) {
+      const reply = await runOnly.request(method, method === 'phone/sessions/search' ? { v: 1, query: 'sign-in' } : {})
       assert.equal(reply.ok, false, method)
       assert.equal(reply.error.code, 'tierNotGranted', method)
     }
     runOnly.close()
     const reader = await d.pair(['read'])
-    for (const [method, params] of [['phone/sessions/list', { state: 'everything' }], ['phone/sessions/list', { limit: 'ten' }], ['phone/dashboard/read', { range: '1y' }], ['phone/teams/list', { limit: {} }]] as const) {
+    for (const [method, params] of [['phone/sessions/list', { state: 'everything' }], ['phone/sessions/list', { limit: 'ten' }], ['phone/dashboard/read', { range: '1y' }], ['phone/teams/list', { limit: {} }],
+      ['phone/sessions/search', { v: 1, query: 'a' }], ['phone/sessions/search', { query: 'sign-in' }]] as const) {
       const reply = await reader.request(method, params)
       assert.equal(reply.error.code, 'badRequest', `${method} ${JSON.stringify(params)}`)
     }
     const stale = await reader.request('phone/sessions/list', { cursor: 'not-a-cursor' })
     assert.equal(stale.ok, false)
     assert.equal(stale.error.code, 'methodFailed', 'a cursor the desk did not issue is refused, not guessed at')
-    for (const method of ['sessions/list', 'session/index', 'usage/reports', 'usage/ledger', 'flow/executions', 'goal/list', 'insight/goal']) {
+    for (const method of ['sessions/list', 'session/index', 'usage/reports', 'usage/ledger', 'flow/executions', 'goal/list', 'insight/goal', 'transcripts/search', 'session/search']) {
       const reply = await reader.request(method, {})
       assert.equal(reply.error.code, 'notOnPhoneSurface', `${method}: the raw method stays behind the window`)
     }

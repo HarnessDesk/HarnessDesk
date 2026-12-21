@@ -106,6 +106,7 @@ export const ALLOWED = new Map([
   ['lead/memory-conversation.jsonl', "the Lead's search copy of its conversation in the desk's state folder, written at run time, not a file in this tree"],
   ['lead/memory.json', "the Lead's earlier memory file in the desk's state folder, read once to carry its lines across, not a file in this tree"],
   ['packages/acp/acp/src/index.ts', "DeepSeek Harness's own tree, as the sentence naming it says"],
+  ['phone-cards/mutes.json', "the plugins each paired phone muted, in the desk's state folder, written at run time, not a file in this tree"],
   ['phone-screen/fits.json', "the phone screen's record of the windows it fitted, in the desk's state folder, written at run time, not a file in this tree"],
   ['rmcp-client/src/oauth/store_lock.rs', "DeepSeek Harness's own Rust source"],
   ['sdk/packages/core/src/services/usage.ts', "upstream Cline's own source, quoted for evidence — not vendored here"],

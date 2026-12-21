@@ -64,7 +64,8 @@ export interface PluginManifestPermissions {
   readonly shell?: boolean
   readonly network?: { readonly hosts?: readonly string[] }
   readonly agents?: { readonly invoke?: boolean }
-  readonly ui?: { readonly contribute?: boolean }
+  /** `phone`: mark panels for the phone app (`surfaces: ['desk', 'phone']`), drawn there as cards. */
+  readonly ui?: { readonly contribute?: boolean; readonly phone?: boolean }
   readonly browser?: boolean
   readonly computer?: boolean
   readonly ios?: boolean

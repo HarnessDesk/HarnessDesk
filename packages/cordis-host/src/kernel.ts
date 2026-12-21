@@ -70,6 +70,7 @@ import { attachJobWiring, JobWiring, sameJobProject, type JobRunRequest, type Pl
 // Defines the `config` proposal, so every process that runs a plugin offers it.
 import './config.js'
 import { requirementsRefusal } from './requirements.js'
+import { attachNotes, type PluginNotes } from './notify.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
 import { describePermissions, manifestActionsProblem } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
@@ -208,7 +209,7 @@ export const mergePermissions = (
   shell: requested?.shell ?? false,
   network: { hosts: requested?.network?.hosts ?? [] },
   agents: { invoke: requested?.agents?.invoke ?? false },
-  ui: { contribute: requested?.ui?.contribute ?? false },
+  ui: { contribute: requested?.ui?.contribute ?? false, ...(requested?.ui?.phone === true ? { phone: true } : {}) },
   browser: requested?.browser ?? false,
   computer: requested?.computer ?? false,
   ios: requested?.ios ?? false,
@@ -350,6 +351,8 @@ export class ExtensionKernel implements CapabilityRegistry {
     // Plugin jobs and artifacts: the host's record behind `setPluginWork`,
     // which the `jobs` and `artifacts` proposals reach through this runtime.
     attachJobWiring(runtime, this.#jobs)
+    // Notes on the person's phone: the host's sender behind `setPluginNotes`, which the `notify` proposal reaches.
+    attachNotes(runtime, this.#notes)
     this.#jobs.openProject = async () => {
       const { workspaceRoot } = (await this.#shellScope({})).scope
       return workspaceRoot === undefined ? undefined : { workspaceRoot }
@@ -659,6 +662,11 @@ export class ExtensionKernel implements CapabilityRegistry {
   /** The host's record of jobs and artifacts. Until it is set, `ctx.jobs` and `ctx.artifacts` refuse. */
   setPluginWork(work: PluginWork | null): void { this.#jobs.work = work }
 
+  readonly #notes: { notes: PluginNotes | null } = { notes: null }
+
+  /** What a plugin's `ctx.notify` becomes. Until it is set, `ctx.notify` refuses. */
+  setPluginNotes(notes: PluginNotes | null): void { this.#notes.notes = notes }
+
   /** True when a plugin loaded here defines the kind: the host asks before it runs a job here. */
   definesJob(plugin: string, kind: string): boolean {
     return this.#jobs.kinds.has(JobWiring.key(plugin, kind))
@@ -767,12 +775,12 @@ export class ExtensionKernel implements CapabilityRegistry {
       if (!result.ok) return { ok: false, error: redact(result.error) }
       return { ok: true, content: result.content.map(part => part.type === 'text' ? { ...part, text: redact!(part.text) } : part) }
     } catch (error) {
-      if (redact) return { ok: false, error: redact(error instanceof Error ? error.message : String(error)) }
+      if (redact) return { ok: false, error: redact(failureText(error)) }
       if (error instanceof PermissionDenied) {
         return { ok: false, error: error.message }
       }
-      this.#logger.warn?.('plugin tool threw', { id: String(id), error: String(error) })
-      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      this.#logger.warn?.('plugin tool threw', { id: String(id), error: failureText(error) })
+      return { ok: false, error: failureText(error) }
     }
   }
 
@@ -898,8 +906,9 @@ export class ExtensionKernel implements CapabilityRegistry {
     return this.#store.get(id) === entry ? rows : null
   }
 
-  async runCommand(name: string, argument: string, scope: ScopeQuery): Promise<boolean> {
-    const found = this.#store.list('command', scope).find((entry) => entry.name === name)
+  /** Runs the command called `name`; with `owner`, a plugin's instance id, only that plugin's. */
+  async runCommand(name: string, argument: string, scope: ScopeQuery, owner?: string): Promise<boolean> {
+    const found = this.#store.list('command', scope).find((entry) => entry.name === name && (owner === undefined || String(entry.owner) === owner))
     if (!found) return false
     const handler = this.#store.get(found.id)?.command
     if (!handler) return false
@@ -911,7 +920,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       // A command that exists and fails is not "unhandled" — it failed, and
       // the person who typed it deserves the reason, named.
       throw new Error(
-        `/${name} failed: ${error instanceof Error ? error.message : String(error)}`,
+        `/${name} failed: ${failureText(error)}`,
       )
     }
     return true
@@ -1122,6 +1131,17 @@ const normaliseProvide = (plugin: any): string[] => {
   if (!provide) return []
   return Array.isArray(provide) ? provide.map(String) : [String(provide)]
 }
+
+/**
+ * What went wrong, as one line. Cordis runs every listener of an event and
+ * throws their failures together as one `AggregateError`, whose own message
+ * names only the event; each listener's reason follows it here, so the agent
+ * and the log still read why.
+ */
+const failureText = (error: unknown): string =>
+  error instanceof AggregateError && error.errors.length > 0
+    ? `${error.message}: ${error.errors.map(failureText).join('; ')}`
+    : error instanceof Error ? error.message : String(error)
 
 /**
  * Bound a callback the host does not own.

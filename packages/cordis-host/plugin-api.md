@@ -36,6 +36,7 @@ readonly CheckRun.state: "cancelled" | "failed" | "passed" | "pending" | "skippe
 readonly CheckRun.url: null | string
 CommandHandler: type = (argument: string, scope: ScopeQuery) => Promise<void> | void
 CommandSpec: interface
+readonly CommandSpec.action?: string
 readonly CommandSpec.argumentHint?: string
 readonly CommandSpec.description: string
 readonly CommandSpec.name: string
@@ -495,6 +496,7 @@ HarnessContext.team.status: (scope?: ScopeQuery) => Promise<string>
 readonly HarnessContext.tools: {…}
 HarnessContext.tools.register: (spec: ToolSpec) => () => void
 readonly HarnessContext.ui: {…}
+readonly HarnessContext.ui.blocks: PanelBlocks
 HarnessContext.ui.register: (spec: UiSpec) => () => void
 readonly HarnessContext.workspace: {…}
 readonly HarnessContext.workspace.branch: null | string
@@ -582,6 +584,48 @@ readonly NetworkEntry.resourceType?: string
 readonly NetworkEntry.status?: number
 readonly NetworkEntry.statusText?: string
 readonly NetworkEntry.url: string
+PanelBlock: interface
+readonly PanelBlock.type: string
+readonly PanelBlock[string]: unknown
+PanelBlocks: interface
+PanelBlocks.actions: (buttons: readonly PanelButton[]) => PanelBlock
+PanelBlocks.chart: (chart: PanelChart) => PanelBlock
+PanelBlocks.keyValue: (entries: Readonly<Record<string, number | string>> | readonly { readonly label: string; readonly value: number | string }[]) => PanelBlock
+PanelBlocks.list: (items: readonly (PanelListItem | string)[]) => PanelBlock
+PanelBlocks.markdown: (text: string) => PanelBlock
+PanelBlocks.media: (media: PanelMedia) => PanelBlock
+PanelBlocks.progress: (progress: PanelProgress) => PanelBlock
+PanelBlocks.table: (table: PanelTable) => PanelBlock
+PanelButton: interface
+readonly PanelButton.argument?: string
+readonly PanelButton.command: string
+readonly PanelButton.label: string
+PanelChart: interface
+readonly PanelChart.kind: "bar" | "line"
+readonly PanelChart.label: string
+readonly PanelChart.points: readonly (number | { readonly label?: string; readonly value: number })[]
+readonly PanelChart.value?: string
+PanelListItem: interface
+readonly PanelListItem.done?: boolean
+readonly PanelListItem.hint?: string
+readonly PanelListItem.label: string
+PanelMedia: interface
+readonly PanelMedia.alt?: string
+readonly PanelMedia.artifact: string
+readonly PanelMedia.caption?: string
+readonly PanelMedia.kind?: "image" | "video"
+PanelProgress: interface
+readonly PanelProgress.fraction: null | number
+readonly PanelProgress.label: string
+readonly PanelProgress.value?: string
+PanelTable: interface
+readonly PanelTable.caption?: string
+readonly PanelTable.columns: readonly (PanelTableColumn | string)[]
+readonly PanelTable.rows: readonly (Readonly<Record<string, number | string>> | readonly (number | string)[])[]
+PanelTableColumn: interface
+readonly PanelTableColumn.align?: "end" | "start"
+readonly PanelTableColumn.key: string
+readonly PanelTableColumn.label: string
 PersonNoticeInput: interface
 readonly PersonNoticeInput.body?: string
 readonly PersonNoticeInput.task?: string
@@ -650,6 +694,7 @@ readonly PluginManifest.permissions.shell?: boolean
 readonly PluginManifest.permissions.team?: boolean
 readonly PluginManifest.permissions.ui?: {…}
 readonly PluginManifest.permissions.ui.contribute: boolean
+readonly PluginManifest.permissions.ui.phone?: boolean
 readonly PluginManifest.permissions.workspace?: {…}
 readonly PluginManifest.permissions.workspace.read: boolean
 readonly PluginManifest.permissions.workspace.write: boolean
@@ -694,6 +739,7 @@ readonly PluginManifestPermissions.shell?: boolean
 readonly PluginManifestPermissions.team?: boolean
 readonly PluginManifestPermissions.ui?: {…}
 readonly PluginManifestPermissions.ui.contribute?: boolean
+readonly PluginManifestPermissions.ui.phone?: boolean
 readonly PluginManifestPermissions.workspace?: {…}
 readonly PluginManifestPermissions.workspace.read?: boolean
 readonly PluginManifestPermissions.workspace.write?: boolean
@@ -823,6 +869,7 @@ readonly UiDecoration.toLine?: number
 UiDock: type = "bottom" | "right" | "sidebar"
 UiSlot: type = "composer.action" | "composer.row" | "conversation.hero" | "conversation.item" | "details.tab" | "session.header" | "settings.section" | "sidebar.header" | "sidebar.panel" | "status.bar"
 UiSpec: interface
+readonly UiSpec.card?: string
 readonly UiSpec.component: string
 readonly UiSpec.data?: unknown
 readonly UiSpec.icon?: string
@@ -831,6 +878,8 @@ readonly UiSpec.mounts?: readonly UiDock[]
 readonly UiSpec.order?: number
 readonly UiSpec.scope?: CapabilityScope
 readonly UiSpec.slot: UiSlot
+readonly UiSpec.surfaces?: readonly UiSurface[]
+UiSurface: type = "desk" | "phone"
 WaitOptions: interface
 readonly WaitOptions.gone?: string
 readonly WaitOptions.ms?: number
@@ -906,6 +955,7 @@ readonly HarnessContext.artifacts: ArtifactsApi
 readonly HarnessContext.config: ConfigApi
 readonly HarnessContext.consent: ConsentApi
 readonly HarnessContext.jobs: JobsApi
+readonly HarnessContext.notify: NotifyApi
 readonly HarnessContext.secrets: SecretsApi
 JobHandle: interface
 readonly JobHandle.artifacts: {…}
@@ -928,6 +978,7 @@ JobsApi.list: () => Promise<readonly PluginJob[]>
 JobsApi.start: (kind: string, input?: Record<string, unknown>) => Promise<PluginJob>
 JobsApi.status: (jobId: string) => Promise<PluginJobStatus>
 JobsApi.stop: (jobId: string) => Promise<boolean>
+NotifyApi: type = (note: PluginNote) => Promise<PluginNoteResult>
 PluginJob: interface
 readonly PluginJob.artifacts: readonly string[]
 readonly PluginJob.conversation?: {…}
@@ -956,6 +1007,11 @@ readonly PluginJobStatus.artifacts: readonly ArtifactFacts[]
 readonly PluginJobStatus.job: PluginJob
 readonly PluginJobStatus.log: string
 readonly PluginJobStatus.logTruncated: boolean
+PluginNote: interface
+readonly PluginNote.card?: string
+readonly PluginNote.title: string
+PluginNoteResult: interface
+readonly PluginNoteResult.status: "folded" | "sent"
 PluginSecretDescription: interface
 readonly PluginSecretDescription.owner?: PluginSecretOwner
 readonly PluginSecretDescription.ownerName?: string

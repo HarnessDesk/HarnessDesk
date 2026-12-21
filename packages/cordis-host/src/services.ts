@@ -10,10 +10,15 @@ import {
   type ToolResultPart,
   type UiDock,
   type UiSlot,
+  type UiSurface,
   type ScopeQuery,
+  PHONE_CARD_NAME,
+  phoneCardNameOf,
+  phoneCardOf,
 } from '@harnessdesk/protocol'
 
 import type { HostRuntime } from './runtime.js'
+import { PANEL_BLOCKS, type PanelBlocks } from './blocks.js'
 import { CONSENT_MISSING, consentLedger, currentConsentToken, withConsentToken, type ToolConsent } from './consent.js'
 import type {
   CommandHandler,
@@ -246,6 +251,12 @@ export interface CommandSpec {
   readonly description: string
   readonly argumentHint?: string
   readonly scope?: CapabilityScope
+  /**
+   * The declared action (manifest `actions`) this command performs. A panel
+   * button that names the command asks the person first, with the action's
+   * sentence, on the desk or on a phone, and the command runs only after a yes.
+   */
+  readonly action?: string
   run: CommandHandler
 }
 
@@ -269,6 +280,7 @@ export class CommandsService extends Service {
         name: spec.name,
         description: spec.description,
         ...(spec.argumentHint ? { argumentHint: spec.argumentHint } : {}),
+        ...(typeof spec.action === 'string' && spec.action ? { action: spec.action } : {}),
       },
       { command: spec.run },
     )
@@ -299,6 +311,50 @@ export interface UiSpec {
    * shows something rather than nothing.
    */
   readonly mounts?: readonly UiDock[]
+  /**
+   * Where the panel is drawn. The desk always draws it; `['desk', 'phone']`
+   * also makes it a card in the phone app, which draws it from the same data
+   * with its own components. Needs `ui.phone` in the manifest and an
+   * `hd.panel` whose blocks a phone draws; anything else is refused here,
+   * with the reason. Absent is the desk only.
+   */
+  readonly surfaces?: readonly UiSurface[]
+  /**
+   * The name the phone card goes by, unique within the plugin: what
+   * a phone note names to open it. Lower-case letters, digits and hyphens;
+   * the label, written that way, when absent.
+   */
+  readonly card?: string
+}
+
+/** Why `surfaces` cannot be read, or null when it can. */
+const surfacesProblem = (surfaces: unknown): string | null => {
+  if (!Array.isArray(surfaces) || surfaces.some((one) => one !== 'desk' && one !== 'phone')) {
+    return "surfaces lists where a panel is drawn: 'desk', and 'phone' beside it"
+  }
+  return surfaces.includes('desk') ? null : "surfaces must list 'desk': a phone card is a desk panel too, and the desk is where it opens in full"
+}
+
+/**
+ * The card's name when a panel lists the phone and a phone can draw it; null
+ * for a desk panel. Throws the reason otherwise. A function rather than a
+ * method: a service is reached through the kernel's proxy, which a private
+ * member does not survive.
+ */
+const phoneCardFor = (spec: UiSpec, gate: { assertUiPhone(): void }): string | null => {
+  if (spec.surfaces === undefined) return null
+  const problem = surfacesProblem(spec.surfaces)
+  if (problem) throw new Error(`${spec.label}: ${problem}.`)
+  if (!spec.surfaces.includes('phone')) return null
+  gate.assertUiPhone()
+  if (spec.component !== 'hd.panel') throw new Error(`${spec.label} cannot be a phone card: only an hd.panel can, and this is ${spec.component}.`)
+  const card = spec.card ?? phoneCardNameOf(spec.label)
+  if (typeof card !== 'string' || !PHONE_CARD_NAME.test(card)) {
+    throw new Error(`${spec.label}: card ${JSON.stringify(card)} is not a card name; use lower-case letters, digits and hyphens.`)
+  }
+  const check = phoneCardOf(spec.data)
+  if (!check.ok) throw new Error(`${spec.label} cannot be a phone card: ${check.reason}.`)
+  return card
 }
 
 export class UiService extends Service {
@@ -311,9 +367,13 @@ export class UiService extends Service {
     super(ctx, 'ui')
   }
 
+  /** One call for each block a panel is made of (`blocks.ts`). */
+  readonly blocks: PanelBlocks = PANEL_BLOCKS
+
   register(spec: UiSpec): () => void {
     const owner = this.runtime.owner(this.ctx)
     owner.gate.assertUiContribute()
+    const phone = phoneCardFor(spec, owner.gate)
     const added = this.runtime.store.add({
       kind: 'ui',
       owner: owner.instanceId,
@@ -324,6 +384,7 @@ export class UiService extends Service {
       ...(spec.icon ? { icon: spec.icon } : {}),
       ...(spec.data !== undefined ? { data: spec.data } : {}),
       ...(spec.mounts && spec.mounts.length > 0 ? { mounts: spec.mounts } : {}),
+      ...(phone ? { surfaces: ['desk', 'phone'] as const, card: phone } : {}),
       order: spec.order ?? 100,
     })
     return this.ctx.effect(() => () => added.dispose(), `ui:${spec.slot}`) as unknown as () => void

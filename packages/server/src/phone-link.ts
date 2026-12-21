@@ -12,6 +12,7 @@ import type { Host } from './host.js'
 import type { Logger } from './log.js'
 import { phoneReach, PhonePushSender, type PushNoticeRequest } from './phone-push.js'
 import type { PhoneDone } from './phone-done.js'
+import { PhoneCardsFeed } from './phone-cards.js'
 import type { PhoneScreenLink } from './phone-screen.js'
 import { phoneAutonomy, WorkspaceFeed } from './phone-work.js'
 import { phoneAlertsOf } from '@harnessdesk/protocol'
@@ -31,6 +32,11 @@ export interface PhoneLinkControl {
    * `report` is what the phone says of itself; it is kept, in memory, for the phone's row in Settings › Mobile.
    */
   alerts(device: string, report?: PhoneAlertsReport): Promise<import('@harnessdesk/protocol').PhoneAlerts>
+  /**
+   * A plugin's note (`PhoneNotes`), told to open phones as `notes` and pushed to each phone that can get a push and is
+   * not in `mutedOn`. Null: the notes changed another way (a plugin went, a mute moved), and open phones read again.
+   */
+  notes(note: import('@harnessdesk/protocol').PhoneCardNote | null, mutedOn: ReadonlySet<string>): void
   onChange(listener: () => void): () => void
   /** What this computer's apps on a phone reach through the link: the phone, its media lane, the `screen` topic. */
   readonly screen: PhoneScreenLink
@@ -67,6 +73,9 @@ export const PHONE_POLICY: PhonePolicy = {
     'phone/sessions/list': 'read',
     'phone/teams/list': 'read',
     'phone/dashboard/read': 'read',
+    // Content search over the conversations this phone lists: the host's transcript search, projected and redacted
+    // like a thread. Never the runtimes' own history search of sessions the phone does not list.
+    'phone/sessions/search': 'read',
     'workspace/read': 'read',
     'workspace/sessions/list': 'read',
     'workspace/team/start': 'run',
@@ -75,6 +84,8 @@ export const PHONE_POLICY: PhonePolicy = {
     // One of a session's permission controls, never to a risky choice: the desk keeps those (`PhoneWork.sessionOption`).
     'workspace/session/option': 'run',
     'workspace/stop': 'run',
+    // Continue or discard the replies waiting in a session's queue: Run, as sending one is.
+    'workspace/session/queue': 'run',
     'workspace/session/rename': 'run',
     'workspace/session/archive': 'run',
     'workspace/session/pin': 'run',
@@ -132,13 +143,25 @@ export const PHONE_POLICY: PhonePolicy = {
     'phone/unpair': 'read',
     // Whether a notification can reach this phone while its app is closed: a fact about the phone that asks.
     'phone/alerts/read': 'read',
+    // Plugins' cards (docs/phone-cards.md). Reading them, their media included, is read; a press runs one of the
+    // plugin's commands; answering the question a declared step brings is an answer.
+    'phone/cards/list': 'read',
+    'phone/cards/read': 'read',
+    'phone/cards/media': 'read',
+    'phone/cards/press': 'run',
+    'phone/cards/answer': 'answer',
+    // Plugins' notes, and muting one on the phone that asks: what this phone is told, so read.
+    'phone/cards/notes': 'read',
+    'phone/cards/mute': 'read',
   },
   // `screenState` carries no state, only that `screen/state` may read differently now (a desk switch, a grant, a lock,
   // or a phone's own Use apps): read-tier, so a phone not yet allowed hears the change that allows it.
   // `thread` carries no words either, only which conversation moved (`{ v: 1, id }`), so a phone showing it reads it again.
   // `alerts` carries nothing either (`{ v: 1 }`): whether this computer can alert a phone with its app closed may read
   // differently now (the account, Reachable, a link, a phone's own report), so a phone asks `phone/alerts/read` again.
-  topics: { lead: 'read', workspace: 'read', notices: 'read', presence: 'read', screen: 'screen', screenState: 'read', thread: 'read', alerts: 'read' },
+  // `cards` names only the plugins whose cards changed (`{ v: 1, plugins }`), at most once a second; a phone reads them.
+  // `notes` carries nothing (`{ v: 1 }`): a plugin sent a note, or one went, or a mute moved; a phone reads its own.
+  topics: { lead: 'read', workspace: 'read', notices: 'read', presence: 'read', screen: 'screen', screenState: 'read', thread: 'read', alerts: 'read', cards: 'read', notes: 'read' },
   // A phone the person allows can answer a card, which is what a phone is for; the window can narrow it later.
   defaultTiers: ['read', 'run', 'answer'],
 }
@@ -146,6 +169,8 @@ export const PHONE_POLICY: PhonePolicy = {
 export interface PhoneLinkOptions {
   /** Host lifecycle admission; a failed transition cannot leave a paired session with authority. */
   readonly available?: () => boolean
+  /** Whether the Lead is on as the link starts: the link tells connected phones when that changes. */
+  readonly leadOn?: () => boolean
   readonly home: string
   /** 0 picks a free port. */
   readonly port?: number
@@ -156,6 +181,8 @@ export interface PhoneLinkOptions {
   readonly workspaceDelayMs?: number
   /** The least time between two `thread` events for one conversation. */
   readonly threadIntervalMs?: number
+  /** For tests: the least time between two `cards` events. */
+  readonly cardsIntervalMs?: number
   /**
    * Whether a phone can read this conversation (one of the person's own, as `workspace/thread/read` admits). A
    * `thread` event is published only for those; with no answer given, for none.
@@ -203,11 +230,12 @@ export interface RunningPhoneLink {
 
 /**
  * What may have changed the phone's snapshot: a session or Team starting, finishing, being renamed or removed, an
- * approval asked or answered. Token and cost updates are left out on purpose: they arrive many times a second.
+ * approval asked or answered, its waiting replies held, released or cleared (a held queue is something that needs the
+ * person). Token and cost updates are left out on purpose: they arrive many times a second.
  */
 const WORKSPACE_EVENTS = new Set([
   'session/started', 'session/status', 'session/title', 'session/closed', 'turn/started', 'turn/completed',
-  'approval/requested', 'approval/resolved',
+  'approval/requested', 'approval/resolved', 'session/queue',
 ])
 /**
  * What moves inside a conversation without moving the snapshot: a step starting or ending, a command printing, an
@@ -215,7 +243,7 @@ const WORKSPACE_EVENTS = new Set([
  * working conversation saw it stand still between the turn's start and its end (or its next approval). They say only
  * that the conversation moved, at most once per `threadIntervalMs` for each: the phone that has it open reads it again.
  */
-const THREAD_EVENTS = new Set(['item/started', 'item/delta', 'item/completed', 'turn/plan', 'turn/diff'])
+const THREAD_EVENTS = new Set(['item/started', 'item/delta', 'item/completed', 'turn/plan', 'turn/diff', 'session/queue'])
 const THREAD_INTERVAL_MS = 1000
 export const changesPhoneUsage = (event: WireNotification): boolean =>
   event.method === 'usage/updated' || event.method === 'usage/removed' ||
@@ -235,8 +263,12 @@ const PHONE_DEVICE_METHODS = new Set([
   // The screen session belongs to the phone that started it, so every screen call says which phone is asking.
   // Disconnect names the phone that asks, so a phone can never remove another.
   'phone/unpair', 'phone/alerts/read',
+  // A phone reads its own notes and mutes a plugin for itself only.
+  'phone/cards/notes', 'phone/cards/mute',
   'screen/state', 'screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
 ])
+/** Methods about the asking phone itself: the link names it as `phone`, over anything the phone sent. */
+const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute'])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,
   label: device.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 40) || 'Phone',
@@ -303,7 +335,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       if (params !== undefined && params !== null && (typeof params !== 'object' || Array.isArray(params)))
         throw new PhoneCallError(method.startsWith('screen/') ? 'badInput' : 'badRequest', 'The request is not valid.')
       // Removing a phone goes by the id the desk holds, never the shown one, which is cleaned and cut to fit.
-      params = { ...(params ?? {}), device: phoneDeviceRef(device), ...(method === 'phone/unpair' || method === 'phone/alerts/read' ? { phone: device.id } : {}) }
+      params = { ...(params ?? {}), device: phoneDeviceRef(device), ...(PHONE_OWN_METHODS.has(method) ? { phone: device.id } : {}) }
     }
     try { parsed = parseClientMessage({ id: 0, method, params: params ?? {} }) } catch (error) {
       // The screen's contract names its own refusal, and never echoes what was sent: input can carry a password.
@@ -329,6 +361,15 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     listening: () => service.listening('workspace'),
     delayMs: options.workspaceDelayMs,
     onError: error => log.info('workspace snapshot failed', { error: error instanceof Error ? error.name : 'error' }),
+  })
+  // Which plugins' cards changed: a plugin starting, stopping, going or showing a panel anew. The list is read again
+  // when the second is up, and only the plugins whose cards differ are named.
+  const cards = new PhoneCardsFeed({
+    build: () => host.call('phone/cards/list', {}),
+    publish: plugins => service.publish('cards', { v: 1, plugins }),
+    listening: () => service.listening('cards'),
+    ...(options.cardsIntervalMs === undefined ? {} : { intervalMs: options.cardsIntervalMs }),
+    onError: error => log.info('phone cards read failed', { error: error instanceof Error ? error.name : 'error' }),
   })
   const account = options.account
   const now = options.now ?? Date.now
@@ -391,6 +432,18 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   }) : null
   // What a phone's `screen/state` turns on, as last heard from the window; a change to it is what `screenState` reports.
   let screenKey: string | undefined
+  let leadOn = options.leadOn?.() ?? null
+  // The Lead's record moving is announced on `lead`, but turning the Lead on or off moves no record, so a phone that
+  // last heard the Lead was off stopped asking and kept showing it off. Each switch is said once, with no new polling:
+  // on, with the Lead itself, read once here; off, as a presence change, which a phone answers by asking, being told
+  // the Lead is off, and reading the Lead's own words for why. An off Lead has no projection to send on `lead`.
+  const leadSwitched = (on: boolean) => {
+    feed.poke()
+    if (!on) { service.publish('presence', { v: 1 }); return }
+    void host.call('lead/thread/read', {} as never).then(
+      view => { if (!closed && leadOn === true) service.publish('lead', phoneResult('lead/thread/read', view)) },
+      () => { /* A read refused here leaves the phone to the Lead's next `lead/changed`, as before. */ })
+  }
   // One `thread` event at once, then at most one per interval while the conversation keeps moving; the last change
   // of a burst is always said, so the phone's final read is never older than what happened.
   const threadInterval = options.threadIntervalMs ?? THREAD_INTERVAL_MS
@@ -423,6 +476,11 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     threadMoves.set(id, { timer: arm(), again: false, visible })
   }
   const detach = host.addBroadcaster((notification: WireNotification) => {
+    // A plugin starting, stopping, going or changing its grant moves its cards, and whether its jobs are Live Activity
+    // rows, which the workspace snapshot carries; the feed publishes only when the snapshot differs.
+    if (notification.method === 'extension') { cards.poke(); feed.poke() }
+    // A plugin job started, moved or ended: the Live Activity's rows are in the workspace snapshot.
+    if (notification.method === 'jobs/changed') feed.poke()
     if (notification.method === 'event' && THREAD_EVENTS.has(notification.params.event.type)) {
       const event = notification.params.event as { readonly sessionId?: unknown }
       if (typeof event.sessionId === 'string') threadMoved(notification.params.runtime, event.sessionId)
@@ -446,6 +504,10 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     // Session pages extend beyond the metadata snapshot's bounded session portion. Every index change invalidates
     // them, even when that snapshot is byte-for-byte identical.
     else if (notification.method === 'session/indexChanged' || notification.method === 'lead/chats/controlChanged') feed.poke(true)
+    else if (notification.method === 'app/features/changed') {
+      const on = notification.params.lead && !notification.params.problem
+      if (on !== leadOn) { leadOn = on; leadSwitched(on) }
+    }
     // The window's own state carries window titles and the session; a phone is told only that what decides whether it
     // may use the apps moved (the switch, a system grant, the lock, the macOS check), so it reads `screen/state` again.
     // A session or window change alone says nothing new to a phone's Apps page and publishes nothing.
@@ -621,6 +683,12 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       if (before !== tiers.includes('screen')) service.publish('screenState', { v: 1 })
       return state()
     }),
+    // A plugin's note: open phones hear that notes moved and read their own; the rest get a push, unless they muted it.
+    notes: (note, mutedOn) => {
+      if (closed) return
+      service.publish('notes', { v: 1 })
+      if (note && push) void push.sendNote(note, mutedOn).catch(error => log.info('phone note push failed', { error: error instanceof Error ? error.name : 'error' }))
+    },
     // Without an account no push is ever sent: the sender does not exist.
     alerts: async (device, report) => {
       if (service.devices().some(known => known.id === device)) {
@@ -665,7 +733,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   return {
     service, control,
     noticeRequest: pushId => push?.noticeRequest(pushId) ?? null,
-    close: async (reason = 'desk-closed') => { closed = true; dropLaterRead(); dropEventRead(); service.seal(reason); detach(); for (const held of threadMoves.values()) clearTimeout(held.timer); threadMoves.clear(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
+    close: async (reason = 'desk-closed') => { closed = true; dropLaterRead(); dropEventRead(); service.seal(reason); detach(); for (const held of threadMoves.values()) clearTimeout(held.timer); threadMoves.clear(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); cards.close(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
   }
 }
 
