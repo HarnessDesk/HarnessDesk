@@ -83,6 +83,7 @@ never runs half-wired.
 | `ctx.android` | Android devices and emulators, via `adb` |
 | `ctx.jobs` | Long work in the background — a build, a render, an export — that outlives the turn which started it; see [jobs and artifacts](#jobs-and-artifacts). A [proposed API](#proposed-apis): name `jobs` in `proposedApi` |
 | `ctx.artifacts` | The files that work makes, kept by the desk outside the checkout and handed to agents as `artifact:<id>` references. A proposed API: name `artifacts` in `proposedApi` |
+| `ctx.runRecord` | The project's run record, read-only: jobs, answers to steps, what was published and each turn's files — see [the run record](#the-run-record). A proposed API: name `runRecord` in `proposedApi`; it also needs `workspace.read` |
 | `ctx.workspace` | The root the call runs in, and its git branch when that is the open project |
 | `ctx.harness` | This plugin's identity and logging |
 
@@ -120,6 +121,12 @@ A plugin that talks to a service with a credential declares the secret, and
 the person enters it on the plugin's page in Plugins. The value is stored
 encrypted by the host, the way saved sign-ins are, and is never sent back to
 the window, to an agent, or to the plugin.
+
+Uninstalling asks first and names the stored secrets it deletes, counting
+any an earlier version stored that this one no longer declares, with a
+choice to keep them for a later install of the same plugin. An install of
+that id names the kept secrets in its review, before it is agreed to,
+because it will sign with them.
 
 Using a secret is the `secrets` [proposed API](#proposed-apis): a signed
 request and `ctx.secrets` are reached only by a plugin that names it in its
@@ -277,6 +284,8 @@ apply(ctx) {
 }
 ```
 
+A timer or external event listener registered outside `ctx.effect` outlives
+its plugin instance unless you clean it up yourself.
 If you need cleanup of your own — a timer, a watcher — use `ctx.effect`:
 
 ```ts
@@ -804,9 +813,12 @@ never needed to: their *outcomes* are what a chip carries.
 
 ### Hooks
 
-Hooks observe or veto. They run in priority order, the first non-allow verdict
-wins, and one that overruns its deadline is skipped rather than awaited — a hook
-must never be able to hang a turn.
+Hooks observe or veto. They run in priority order and the first non-allow verdict
+wins. A `preToolUse` hook that throws denies the tool call, an observer that
+throws is logged and skipped, and a handler still pending after its own budget
+is spent is skipped. For installed plugins, the host waits for a reply for the
+hook's budget plus one second from dispatch. If that wait expires, a `preToolUse`
+hook denies the tool call and other hooks are skipped. Late replies are ignored.
 
 ```ts
 ctx.hooks.register({
@@ -1243,6 +1255,54 @@ address to load.
 Jobs and artifacts are new API, offered as the `jobs` and `artifacts`
 proposals; the two panel blocks belong to `artifacts`.
 
+#### The run record
+
+Each project has a **run record**: one list, newest first, of what was done
+there and what came of it. It holds five kinds of entry:
+
+- `job`: a plugin job that ended, with its kind, id, state, the commit it ran
+  at, and its artifacts by reference.
+- `consent`: every answer to a step that waited for a person, with the
+  action, the answer, who gave it and when.
+- `publication`: what the desk published from the project and where: a push,
+  a pull request, a merge, a comment or a review, as the project's Git record
+  says, for the repository the project is pinned to.
+- `delivered`: the files an agent handed over as a turn's result (below).
+- `turn`: the files a turn changed, from what the agent reported.
+
+The record is a view over the stores the desk already keeps (the consent
+record and the Git record), plus a small log of its own for jobs and turns.
+Nothing rewrites or removes an entry. Every checkout of one repository shares
+one record.
+
+A plugin reads it with the `runRecord` proposal and `workspace.read`:
+
+```json
+{ "id": "acme-ledger", "permissions": { "workspace": { "read": true } }, "proposedApi": ["runRecord"] }
+```
+
+```ts
+const page = await ctx.runRecord.read({ kinds: ['delivered', 'turn'], limit: 50 })
+const older = page.more ? await ctx.runRecord.read({ before: page.entries.at(-1)!.at }) : null
+```
+
+The project is the one the call runs in, never one the plugin names. A read
+takes `limit` (up to 500), `before`, `kinds`, `sessionId` and `turnId`, and
+any other field is refused. At the command line, `harnessdesk record` reads
+the same list.
+
+**Delivered files.** An agent whose runtime takes the desk's tools (the
+runtime's `pluginTools` capability) is offered `deliver_files`. It names up
+to 20 finished files in the project as the turn's result. The desk copies
+each one into its artifact store, by reference, with the commit checked out,
+and keeps it for 30 days. The run record then lists each file with its path,
+reference, size and SHA-256. A path outside the project, a link that leads
+out of it, a missing file, a folder and files that come to more than 2 GB
+together are all refused, and so is the whole call, so nothing is half
+delivered. It works only from a turn that is
+running. A delivered file belongs to the desk, not to any plugin, so no
+plugin's `ctx.artifacts` lists it.
+
 ### A screen of its own
 
 Panels are data because most of what a plugin shows fits in nine blocks. A
@@ -1370,7 +1430,8 @@ drawn in its own chrome above the page, never the page's.
 a failed job or one running), the app's name and icon from the manifest, the top bar
 with Reload and **⋯** (Restart, Show its log, Plugin settings…, Uninstall…),
 a chip saying where the plugin was installed from (**Built in**, **From
-npm** or **From a folder**, with the package or folder on hover),
+npm**, **From git** or **From a folder**, with the package, repository and
+commit, or folder on hover),
 an offline notice above the page (the page also hears `{ online: false }`
 through `onDesk`), and the page's place when it cannot run: turned off,
 refused at start with the reason, stopped after crashing, or closed by the
@@ -1765,9 +1826,12 @@ A plugin asks for one by name in its manifest:
   is absent from `ctx`, and touching it throws `ctx.jobs is a proposed API.
   Add "jobs" to proposedApi in harnessdesk.plugin.json to use it.`
 - A released build runs a plugin that names any proposal only while **Allow
-  proposed APIs** is on in Customize › Plugins. Until then the plugin is
-  listed as failed with that reason, and can be uninstalled; turning the
-  switch on starts it at once. The choice is kept on this machine, is set
+  proposed APIs** is on in Customize › Plugins. The install dialog lists the
+  proposals a plugin names and, in a released build, offers the switch beside
+  them, saying the plugin starts only with it on; an install that does not
+  start says so, and why, rather than that it was installed. Until the switch
+  is on the plugin is listed as failed with that reason, and can be
+  uninstalled; turning the switch on starts it at once. The choice is kept on this machine, is set
   only through its own method (`plugin/proposedApi/set`, never as an ordinary
   window preference), and is not part of a backup.
 - A build run from source always allows proposed APIs: that is where plugins
@@ -1788,11 +1852,12 @@ runtime and the plugin as registered there, which owns them.
 `harnessdesk plugin inspect` lists the proposals a desk offers, and whether
 each runs there.
 
-This version offers seven: `app`, the plugin's side of its own screen
+This version offers eight: `app`, the plugin's side of its own screen
 ([A screen of its own](#a-screen-of-its-own)); `jobs` and `artifacts`
 ([jobs and artifacts](#jobs-and-artifacts)); `consent`, its say before a step
 ([steps that wait for a person](#steps-that-wait-for-a-person)); `notify`, a
 note on the person's phone ([a note on the phone](#a-note-on-the-phone));
+`runRecord`, the project's [run record](#the-run-record);
 `secrets`, which adds `ctx.secrets` and `auth` on `ctx.http.fetch`: requests
 the host signs with the secrets the plugin declares ([Secrets](#secrets)); and
 `config`, its settings for the project a call runs in
@@ -1800,13 +1865,92 @@ the host signs with the secrets the plugin declares ([Secrets](#secrets)); and
 
 ### Installation and development
 
-Install it from **Customize › Plugins → Add plugin**. Two install sources
+Install it from **Customize › Plugins → Add plugin**. Three install sources
 exist, each recording its provenance so Customize can badge it: a **local
-path** and an **npm** package name. The manifest is read and its requested
-grants are shown *before* any code is imported or run; npm packages are
-fetched with `npm pack`, so package install scripts never run. Installation
-copies the directory into `~/.harnessdesk/plugins/<id>` (or
-`$HARNESSDESK_PLUGINS`) and records where it came from.
+path**, an **npm** package name, and a **git** repository at a tag or a
+commit. The manifest is read and its requested grants are shown *before* any
+code is imported or run; npm packages are fetched with `npm pack`, so package
+install scripts never run. Installation copies the directory into
+`~/.harnessdesk/plugins/<id>` (or `$HARNESSDESK_PLUGINS`) and records where it
+came from.
+
+**From git.** Name the repository, the tag or full commit, and the plugin's
+folder in it when it is not at the root:
+
+```text
+git+https://example.com/acme/plugins.git#v1.2.0:word-count
+git+https://example.com/acme/plugins.git#3f2a9c41d07e5b8a6c1f0e9d2b4a7c6e5f8d1a20
+```
+
+The host fetches that one commit anonymously (`https://`, or `file://` for a
+repository on this computer) and writes out the folder's files; nothing in
+the repository runs, and a submodule is refused. A branch is refused too,
+because it moves: name a tag or a full commit. The commit read is recorded,
+and the plugin's page shows it.
+
+**Updates.** When Customize › Plugins opens, and when you choose **Check for
+updates**, the host asks each plugin installed from npm, git or an index
+whether it has something newer: npm's `latest`, a newer tag named like the
+one installed (`v1.2.0` → `v1.3.0`), or a tag that now names another commit.
+Nothing checks on a timer. The row then offers **Update to v1.3.0**, which
+opens the update dialog. That dialog shows only what the new version changes
+in what the plugin may do — its permissions, the steps that wait for a person,
+the proposed APIs it uses, and what it needs on the computer (`requires`) —
+marked New, Changed or Removed, and not the rest of the manifest again. It
+compares with the manifest you agreed to; an installed copy whose manifest is
+no longer that one gets every grant listed instead. A version made for a
+newer major plugin API links to that step's upgrade guide in
+`docs/plugin-api/upgrades/`. **Update from source** shows the same dialog.
+What is installed is the package the dialog showed, held to its package
+digest. For git, the install fetches the reviewed commit by SHA, even when
+its tag moves. If npm's `latest` now serves different bytes, install
+refuses them and the dialog has to read the package again.
+
+**Rollback.** An update keeps the copy it replaced, and the plugin's row
+offers **Roll back to v1.2.0** in one click. The copy kept is put back only
+while its manifest is still the one you agreed to for it, and the copy it
+replaces is kept in turn, so a second rollback undoes the first. Uninstalling
+removes both.
+
+**A failed install or update leaves nothing behind.** The new copy is made
+and checked in a staging folder, then moved into place by renames inside the
+plugins folder; a step that fails puts back what the steps before it moved,
+so the installed copy and the kept one are exactly as they were, byte for
+byte.
+
+**The plugin index.** Customize › Plugins can read an index of plugins you
+choose to trust — none is set by default. It is a JSON file over `https://`,
+or a `file://` path:
+
+```json
+{ "plugins": [
+  { "id": "word-count", "name": "Word count", "version": "1.2.0",
+    "engines": { "harnessdesk": "^1.4" },
+    "source": { "kind": "git", "url": "https://example.com/acme/plugins.git",
+                "commit": "3f2a9c41d07e5b8a6c1f0e9d2b4a7c6e5f8d1a20", "directory": "word-count" },
+    "digest": "sha256:…" },
+  { "id": "release-notes", "version": "0.3.1",
+    "source": { "kind": "npm", "specifier": "@acme/release-notes@0.3.1" },
+    "digest": "sha256:…" }
+] }
+```
+
+An entry with anything wrong refuses the whole index, with where and why. One
+made for a plugin API this desk does not provide stays listed, unavailable,
+with the reason. The index is read again when Customize › Plugins opens and
+on **Check for updates**, so a version it lists since shows up. Installing
+from the index goes through the same dialog as any other install, and the package fetched must have the digest the index
+lists, or nothing is installed. A plugin installed from the index checks that
+index for its updates first.
+
+The **package digest** is `sha256:` and the SHA-256, in hex, of one line per
+file and link in the plugin's folder, sorted by path byte by byte: `F <path>`,
+a NUL, the file's SHA-256 in hex and a newline for a file; `L <path>`, a NUL,
+the link's target and a newline for a link. Paths are relative, with `/`
+between parts. The folder's own `.git` and the records an install writes
+beside the plugin (`.harnessdesk-source.json`, `.harnessdesk-install.json`)
+are left out, so the same package has the same digest wherever it is
+unpacked. The plugin's page shows the digest it was installed with.
 
 **The development loop:** install the plugin once by path, then edit it
 where it lives with `harnessdesk plugin dev` running in its folder. Each save
@@ -1920,8 +2064,8 @@ Each entry is keyed by plugin id, and every field is optional:
   inside the project written from the project (`./tools/notes`). An absolute
   path, a URL and a folder above the project are refused, so the file means
   the same on every computer and points nowhere else.
-- `digest` pins one build: the `sha256:` of the manifest the install dialog
-  showed, which is what the person agreed to.
+- `digest` pins one build. Use the package digest shown on the plugin's
+  page. A manifest digest from an older install still works.
 - `settings` are the plugin's settings for this project, checked against its
   manifest's `configSchema`, with the schema's defaults filled in.
 

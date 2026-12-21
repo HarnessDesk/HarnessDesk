@@ -1,5 +1,5 @@
 import { withComputerRemoteInvocations, currentComputerRemoteInvocation } from '@harnessdesk/cordis-host'
-import type { ComputerCapability } from '@harnessdesk/protocol'
+import { isObject, type ComputerCapability } from '@harnessdesk/protocol'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -11,6 +11,9 @@ import {
   ExtensionKernel,
   install,
   uninstall,
+  rollback,
+  checkInstalled,
+  fetchPluginIndex,
   iosReplyTimeoutMs, computerReplyTimeoutMs, currentIosInvocation, withIosInvocation, type IosCapability,
   setBrowserEngine,
   setBrowserSettings,
@@ -27,6 +30,7 @@ import {
   setCapabilityBroker,
   setConsentEngine,
   setProjectConfigEngine,
+  setRunRecordEngine,
   withUpstreamConsent,
   capabilityWorkMs,
   runBrowserInvocation,
@@ -40,6 +44,7 @@ import {
   type ForgeScope,
 } from '@harnessdesk/cordis-host'
 import {
+  boundHookFailure,
   EXTENSION_PROTOCOL_VERSION,
   isHostRequest,
   isHostResponse,
@@ -458,6 +463,18 @@ setProjectConfigEngine({
   },
 })
 
+/**
+ * `ctx.runRecord` for the plugin in this process. The record lives with the
+ * host; the parent checks the proposal and the grant again and reads the
+ * project the lease's call runs in, so the folder this side saw is not sent.
+ */
+setRunRecordEngine({
+  read: (query) => {
+    const lease = capabilityLease.getStore()
+    return askHost('runRecord/read', { ...(lease === undefined ? {} : { lease }), query })
+  },
+})
+
 /** `ctx.forge` for plugins in this process: the seat and the record live with the host, so every verb crosses. */
 const suggestionForgeLease = new AsyncLocalStorage<string | undefined>()
 const forgeScope = (scope: ForgeScope) => {
@@ -619,20 +636,41 @@ const handlers: Handlers = {
     setBrowserSettings(params.settings)
     return null
   },
-  'plugins/loadInstalled': async () => {
+  'plugins/loadInstalled': async (params) => {
     const plugin = onlyBound()
-    await kernel.loadInstalledPlugin(plugin.directory, plugin.id, plugin.permissions)
+    const { config } = isObject(params, 'params')
+    await kernel.loadInstalledPlugin(plugin.directory, plugin.id, plugin.permissions,
+      config === undefined ? undefined : isObject(config, 'config'))
     snapshot()
     return null
   },
-  'plugin/inspect': (params) => {
+  'plugin/inspect': ({ specifier, ...expect }) => {
     onlyInstaller('inspect packages')
-    return kernel.inspectPlugin(params.specifier)
+    return kernel.inspectPlugin(specifier, expect)
   },
   // Copies the package into place and nothing more: the plugin's own process imports it.
   'plugin/install': async (params) => {
     onlyInstaller('install packages')
-    return { id: (await install(params.specifier, params.manifestDigest)).id }
+    return {
+      id: (await install(params.specifier, params.manifestDigest, {
+        ...(params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {}),
+        ...(params.gitCommit !== undefined ? { gitCommit: params.gitCommit } : {}),
+        ...(params.index !== undefined ? { index: params.index } : {}),
+      })).id,
+    }
+  },
+  'plugin/rollback': async (params) => {
+    onlyInstaller('roll packages back')
+    return rollback(params.pluginId, params.expect)
+  },
+  // The host's fetches for plugins happen here, as installs do: the update check and the index.
+  'plugin/updates': async (params) => {
+    onlyInstaller('check packages for updates')
+    return checkInstalled(params.plugins, params.index)
+  },
+  'plugin/index/fetch': async (params) => {
+    onlyInstaller('read the plugin index')
+    return { entries: await fetchPluginIndex(params.url) }
   },
   'plugin/uninstall': async (params) => {
     onlyInstaller('remove packages')
@@ -644,7 +682,7 @@ const handlers: Handlers = {
     return null
   },
   'plugin/reconfigure': async (params) => {
-    await kernel.reconfigure(onlyBound(params.pluginId).id, params.config)
+    await kernel.reconfigure(onlyBound(params.pluginId).id, isObject(params.config, 'config'))
     return null
   },
   'command/run': async (params) => ({
@@ -656,15 +694,19 @@ const handlers: Handlers = {
       withUpstreamConsent(params.consent, () => kernel.invokeTool(params.id as never, params.args, params.scope, params.browser ?? null))))),
   'hooks/run': (params) => withCapabilityLease(params.capabilityLease, () =>
     withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHooks(params.invocation)))),
-  'hooks/runOne': (params) => {
+  'hooks/runOne': async (params) => {
     // The host routes only hooks this process announced. One it no longer
     // has was lost with a reload, and the kernel would read it as `allow`:
     // refused here, the host fails the check closed instead.
     const known = kernel.plugins().some((plugin) =>
       plugin.contributions.some((entry) => entry.kind === 'hook' && entry.id === params.id))
     if (!known) throw new Error('This plugin no longer has that hook.')
-    return withCapabilityLease(params.capabilityLease, () =>
-      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHook(params.id as never, params.invocation))))
+    let failure: string | undefined
+    const verdict = await withCapabilityLease(params.capabilityLease, () =>
+      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHook(params.id as never, params.invocation, (detail) => {
+        failure = boundHookFailure(detail)
+      }))))
+    return { ...verdict, ...(failure === undefined ? {} : { failure }) }
   },
   'context/resolve': (params) => withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
     withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.resolveContext(params.query))))),

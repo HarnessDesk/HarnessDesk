@@ -79,6 +79,8 @@ const mount = (projectPlugins: ProjectPlugins | null, request = vi.fn(async () =
     getSnapshot: () => snapshot,
     listCapabilities: async () => [],
     loadProjectPlugins,
+    checkPluginUpdates: async () => {},
+    readPluginIndex: async () => {},
     transport: { request },
   } as unknown as AppStore
   act(() => {
@@ -111,10 +113,13 @@ it('lists what the project names, with the state and the reason, and asks the ho
   expect(projectRow('shipper')?.textContent).toContain('settings.track must be one of "beta", "stable".')
 })
 
-it('Install on a project row opens the consent dialog held to that row’s plugin, and a refusal keeps Install off', async () => {
+it.each([
+  ['Install and enable', undefined],
+  ['Update and enable', { from: { version: '1.3.0' }, changes: [] }],
+] as const)('a project install refusal explains why "%s" is disabled', async (action, update) => {
   const request = vi.fn(async (method: string) => method === 'plugin/inspect'
     ? { id: 'notes', name: 'Notes', version: '1.4.0', permissions: ['Read workspace files'], alreadyInstalled: true, manifestDigest: 'a'.repeat(64),
-        refused: 'This package is notes 1.4.0, and this project accepts ^2.0.0. Nothing was installed.' }
+        update, refused: 'This package is notes 1.4.0, and this project accepts ^2.0.0. Nothing was installed.' }
     : undefined)
   mount(PROJECT, request as never)
   await act(async () => projectRow('notes')!.querySelector('button')!.click())
@@ -122,7 +127,7 @@ it('Install on a project row opens the consent dialog held to that row’s plugi
   const dialog = document.querySelector('[role="dialog"]')!
   expect(dialog.textContent).toContain('Install for this project')
   expect(dialog.textContent).toContain('This package is notes 1.4.0, and this project accepts ^2.0.0.')
-  const install = [...dialog.querySelectorAll('button')].find((button) => button.textContent === 'Install and enable')!
+  const install = [...dialog.querySelectorAll('button')].find((button) => button.textContent === action)!
   expect(install.hasAttribute('disabled')).toBe(true)
 })
 

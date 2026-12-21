@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { SIMULATOR_UDID, leadDisplayName, runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
-import { ComputerEngine, ComputerHelper, computerPlatformProblem, IosEngine, iosPlatformProblem, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setConsentPort, setPluginSecretVault, withToolCall, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
+import { ComputerEngine, ComputerHelper, computerPlatformProblem, IosEngine, iosPlatformProblem, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setConsentPort, setPluginSecretVault, setRunRecordEngine, RUN_RECORD_NO_PROJECT, withToolCall, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { bridgeToolView, invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
@@ -50,6 +50,7 @@ import { ComputerControl } from './computer-control.js'
 import { ComputerSettingsStore } from './computer-settings.js'
 import { PhoneScreen } from './phone-screen.js'
 import { ComputerRegistry } from './computer-registry.js'
+import { DeliveryRegistry } from './deliverables.js'
 import { CallSignalRegistry } from './consent/call-signal.js'
 
 /**
@@ -375,10 +376,12 @@ export const createDefaultHost = (
   )
   // Every runtime sees the same capability surface; the gate consults the
   // host only when a tool is invoked, after the host below exists.
-  const gated = new GatedRegistry(new ComputerRegistry(
+  const gated = new GatedRegistry(new DeliveryRegistry(new ComputerRegistry(
     // Each tool call carries its turn's life, so a question it asks is withdrawn when the turn is over.
     new CallSignalRegistry(extensions, scope => host.toolCallSignal(scope)),
-    scope => host.computerInvocation(scope)), () => host.ceilingGate)
+    scope => host.computerInvocation(scope)),
+    // The desk's own `deliver_files`, for every runtime whose sessions take the desk's tools; none until the host below exists.
+    () => { try { return host.deliveries } catch { return null } }), () => host.ceilingGate)
 
   // Whether a newer build of an agent is published: one registry read a day
   // per package, cached here, and off entirely with HARNESSDESK_NO_UPDATE_CHECK.
@@ -904,6 +907,9 @@ export const createDefaultHost = (
     return name ? leadDisplayName(name) : null
   }))
   host.onDispose(() => setPluginSecretVault(null))
+  // `ctx.runRecord` reads the record of the project the plugin's call runs in.
+  setRunRecordEngine({ read: (query, root) => root ? host.runRecord.read(root, query) : Promise.reject(new Error(RUN_RECORD_NO_PROJECT)) })
+  host.onDispose(() => setRunRecordEngine(null))
 
   // Codex writes its rollouts where the ledger can read them, and meters
   // itself over its own API — so it needs a corpus and no meter.
@@ -1200,15 +1206,17 @@ export const ownCli = (agent: Pick<AcpAgentConfig, 'command' | 'args'>): string 
 const RUNNERS = new Set(['npx', 'bunx', 'pnpx', 'pnpm', 'yarn', 'bun'])
 
 /**
- * Loads the built-in plugins, then anything the user installed.
+ * Loads the built-in plugins and schedules installed ones for `Host.start()`.
  *
  * Separate from construction so tests can skip it, and ordered so a built-in id
  * cannot be shadowed by an installed plugin claiming the same name.
  */
-export const loadBuiltinPlugins = async (
-  extensions: SupervisedExtensionHost,
-  { platform = process.platform, release }: { platform?: string; release?: string } = {},
-): Promise<void> => {
+export const loadBuiltinPlugins = async ({ host, extensions, platform = process.platform, release }: {
+  readonly host: Pick<Host, 'loadInstalledPluginsOnStart'>
+  readonly extensions: SupervisedExtensionHost
+  readonly platform?: string
+  readonly release?: string
+}): Promise<void> => {
   const platformProblems = new Map([
     ['computer', computerPlatformProblem(platform, release)],
     ['simulator', iosPlatformProblem(platform)],
@@ -1216,5 +1224,5 @@ export const loadBuiltinPlugins = async (
   for (const plugin of builtinPlugins) {
     await extensions.loadBuiltin(plugin, platformProblems.get(plugin.manifest.id))
   }
-  await extensions.loadInstalledPlugins()
+  host.loadInstalledPluginsOnStart((configFor) => extensions.loadInstalledPlugins(configFor))
 }

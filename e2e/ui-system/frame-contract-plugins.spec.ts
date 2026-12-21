@@ -114,7 +114,7 @@ test('E7 Plugins failed detail keeps its reason and guarded source actions', asy
   await expect(page.getByText('Synthetic manifest could not be loaded.', { exact: true })).toBeVisible()
   await page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'More', exact: true }).click()
   await expect(page.getByRole('menuitem', { name: 'Update from source', exact: true })).toHaveCount(1)
-  await expect(page.getByRole('menuitem', { name: 'Uninstall', exact: true })).toHaveCount(1)
+  await expect(page.getByRole('menuitem', { name: 'Uninstall…', exact: true })).toHaveCount(1)
 })
 
 {

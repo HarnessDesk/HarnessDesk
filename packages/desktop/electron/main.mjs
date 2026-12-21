@@ -873,7 +873,7 @@ const start = async () => {
   // The built-in plugins are what give every agent its tools — browser,
   // simulators, tests, search. The standalone host loads them in bin.ts;
   // the shell has to do the same or the app ships with an empty toolbox.
-  await loadBuiltinPlugins(extensions)
+  await loadBuiltinPlugins(bootstrap)
   await host.start()
 
   if (!existsSync(uiRoot)) {

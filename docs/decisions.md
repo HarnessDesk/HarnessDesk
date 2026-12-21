@@ -9975,10 +9975,10 @@ Choices this rests on:
   an npm package name or a folder inside the project, nothing else, so the
   file means the same on every computer and names only the registry or the
   project itself.
-- **The pin is the manifest digest.** It is what the install dialog showed
-  and the consent record keeps, so "this build" means the build a person
-  agreed to. **Pin to this project** writes it from the copy the person
-  agreed to, never from a manifest that changed since.
+- **The pin is the package digest when the install recorded one.** Existing
+  manifest pins remain valid, and the manifest digest is what the consent
+  record keeps. **Pin to this project** checks that record before it writes
+  the installed copy's digest.
 - **A refusal holds tool calls, not the plugin.** A plugin out of range, not
   the pinned build, or with settings its schema refuses, keeps running for
   other projects; its tool calls in the refusing project are answered with
@@ -10397,6 +10397,75 @@ jobs cannot push the desk off the lock screen. Notes, rows and summaries all
 leave with a plugin that stops or is removed, as its cards do; notes are kept
 in memory, so a restart of the desk forgets them as well.
 
+## A plugin updates from where it came, and the copy it replaced is kept — 2026-12-20
+
+An installed plugin stayed the version it was installed at until someone
+uninstalled it and installed it again, and that second install showed every
+grant as if the plugin were new. Nobody reads a whole manifest twice, so the
+lines that changed were the ones least likely to be read. A plugin from a git
+repository could not be installed at all, short of a folder someone cloned
+by hand.
+
+The host now fetches a git source itself, at a tag or a full commit and one
+folder, and records the commit it read. A branch is refused: a branch says
+which commit only at the moment it is read, so the dialog could show one
+version and the install copy another. The install fetches the reviewed git
+commit by SHA, even if the tag moves. It also carries the package digest the
+dialog showed, so an npm version that has changed is refused. The fetch is
+anonymous and writes out the folder's blobs without checking anything out,
+so no hook, filter or submodule in the repository runs. An address starting
+`git+` now goes only to the host's git, so a git source is read one way,
+whichever form it is written in.
+
+Updates are checked when Customize › Plugins opens and when the person asks,
+never on a timer. A timer is a request about every installed plugin made on
+nobody's behalf, and the place a person decides about an update is the page
+they opened. The dialog an update opens shows only what changes in the
+grants — permissions, steps that wait for a person, proposed APIs and
+requirements — because those are what the person agreed to the first time,
+and a change to them is what needs an answer. The changes are counted
+against the manifest the person agreed to, not whatever the installed copy
+says now; when the two differ, the dialog lists every grant, as a first
+install does. A version made for a newer major plugin API links to that
+step's upgrade guide.
+
+An update keeps the copy it replaced, and Roll back puts it back in one
+click. The kept copy carries the consent it was installed under; a rollback
+restores both together, so a rolled-back plugin is held to the grants agreed
+for that version and not the newer ones. One copy is kept, not a history: a
+second rollback undoes the first, and that covers what rollback is for.
+
+Every step that replaces a copy is a rename inside the plugins folder, after
+the new copy was made and checked in a staging folder there, and a step that
+fails undoes the renames before it. A test compares the bytes of the
+installed and kept copies before and after a failure at each step.
+
+The plugin index is a list someone else keeps, so it is off until the person
+sets one. An entry names the source and the package digest, and an install
+from it is refused unless what was fetched has that digest; the index is
+trusted for which package, never for what the package may do, so its installs
+go through the same dialog. The digest is defined over files and links by
+path, without times or modes, so an index author can compute it from any
+unpacked copy.
+
+Uninstall deleted a plugin's stored secrets on one click from its page. A
+secret is not shown again, so deleting one costs a trip to the service that
+issued it. Uninstall now asks first from every place that offers it, names
+the stored secrets it deletes, and can keep them for a later install of the
+same plugin. It counts in the secrets an earlier version stored that this
+one no longer declares as they are, since they are deleted too. Kept secrets are tied to the plugin id, not to the package, so
+the review of a later install of that id names them before it is agreed to:
+the new package signs with them under the grants it asks for.
+
+- **Rejected:** a background check with a badge, for the reason above; a
+  full manifest in the update dialog with the changes highlighted, which is
+  the whole manifest again; keeping every earlier copy, which grows without
+  a person asking for it; keeping secrets by default, when deleting them is
+  what uninstalling has always meant.
+
+Rule: an update shows what changes in the grants, and nothing an update or
+install does is left half done.
+
 ## A plugin installed during a conversation is told there, not carried — 2026-12-20
 
 Some agents take their tools once, as a conversation opens. A Codex thread
@@ -10429,3 +10498,55 @@ here, because the set the thread was made with is the agent's and the desk
 did not keep it. Rejected: changing the install result to say the tools reach
 only new conversations, because for an agent behind the bridge that is not
 true; the conversation that misses them is where it needs saying.
+
+## A project's run record is a view over the records the desk keeps — 2026-12-20
+
+A person or a plugin that wanted to know what had been done in a project, and
+what came of it, had to piece it together. Job ends were on the job board,
+which keeps only the newest 200 finished jobs. Answers to plugin steps were in
+the consent record, and outcomes that left the machine were in the Git record. What an agent handed
+over as its result was nowhere. The run record answers that from one place.
+
+It is a view, not a third store. The consent record and the Git record already
+keep their facts with their own integrity rules, so a read joins them for the
+project rather than copying them. A copy could drift from its source, and would
+be a second place to keep in step. Only the facts that had no home get a log of
+their own: a job's end with the commit it ran at, the files a turn changed, and
+the files a turn delivered. Lines are only ever appended to that log. No wire
+method, command or proposal rewrites or removes an entry, so a reader can trust
+that what it read stays as it was. Past 8 MB the log is moved aside once, as the
+consent record is past 4 MB, so the oldest lines of a long-lived project fall
+away rather than the file growing without bound. Keying on the project as the consent policy names it means
+every checkout of one repository shares one record, which is how a person
+thinks of a project.
+
+Publications come from the Git record for the repository the project is pinned
+to, and only those that left the machine: a recorded intent, a refusal or a row
+seen from outside is not something the desk did from this project. A turn's
+changed files come from what the agent reported, relative to the repository. A
+path outside the repository is counted and never named, since the record should
+not hold the names of files elsewhere on the machine.
+
+`deliver_files` exists so that "the turn's result" is something the agent says,
+not something inferred from a diff. A turn can change twenty files to produce
+one report, and only the agent knows which file is the report. The tool takes
+only finished files inside the project. It checks every path before storing any
+of them, so a delivery is whole or refused. It stores the bytes in the artifact
+store under the desk's own owner, so no plugin lists or opens them as its own.
+The tool is offered by `capabilities.pluginTools`, the capability that says a
+runtime takes the desk's tools, never by which runtime it is. It sits at a read
+seat's ceiling because it writes only the desk's own store, never the checkout.
+
+Reading is narrow on purpose. The command line has `harnessdesk record`, and
+neither MCP nor the Lead is offered the method: the record names files and
+conversations, and an agent that wants a turn's files already has them. Plugins
+read it through the `runRecord` proposal, which also needs `workspace.read`,
+for the project the call runs in. A proposal can still change before it
+settles, and the record's entries are likely to gain kinds. There is no screen;
+one can be built on the same read when there is a reason to.
+
+- **Rejected:** writing the record into the provenance journal. Provenance
+  records what Git observed and links it to Seats; a job's end or an answer is
+  not a Git observation, and its replay budget is sized for capture.
+- **Rejected:** inferring delivered files from the turn's diff. The diff says
+  what changed, not what the result is.

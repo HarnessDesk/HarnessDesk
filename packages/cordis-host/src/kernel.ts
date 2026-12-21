@@ -1,5 +1,7 @@
 import { withIosScope } from './ios-invocation.js'
 import { randomUUID } from 'node:crypto'
+import { readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import { Context } from '@deepseek-ai/cordis'
 
@@ -16,6 +18,8 @@ import {
   type ContributionId,
   type ContributionKind,
   type ExtensionEvent,
+  type HookContribution,
+  type HookEvent,
   type HookInvocation,
   type HookVerdict,
   type JsonSchema,
@@ -27,6 +31,7 @@ import {
   type PluginSecretDeclaration,
   type PluginSource,
   type PluginState,
+  type PluginUpdateReview,
   type ScopeQuery,
   type WorkspaceAdmission,
   type ToolResult,
@@ -71,8 +76,12 @@ import { attachJobWiring, JobWiring, sameJobProject, type JobRunRequest, type Pl
 import './config.js'
 import { requirementsRefusal } from './requirements.js'
 import { attachNotes, type PluginNotes } from './notify.js'
-import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
-import { describePermissions, manifestActionsProblem } from './manifest.js'
+// Defines the `runRecord` proposal wherever a kernel runs, as importing `consent.js` and `jobs.js` defines theirs.
+import './run-record.js'
+import { install, inspect, listInstalled, loadInstalled, readInstalledForReview, uninstall } from './installer.js'
+import { updateReview } from './plugin-updates.js'
+import { manifestDigest as digestOf } from './plugin-consent.js'
+import { MANIFEST_FILENAME, describePermissions, manifestActionsProblem } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
 import { injectedProposalSentence, notNamedSentence, proposal, proposalsRefusedSentence, proposedApiProblem } from './proposals.js'
 import { ALL_PERMISSIONS, HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
@@ -808,20 +817,8 @@ export class ExtensionKernel implements CapabilityRegistry {
       .sort((a, b) => a.priority - b.priority)
 
     for (const hook of matching) {
-      const handler = this.#store.get(hook.id)?.hook
-      if (!handler) continue
-      try {
-        const verdict = await withTimeout(handler(invocation), hook.timeoutMs)
-        if (!verdict || verdict.decision === 'allow') continue
-        return verdict.decision === 'deny'
-          ? { decision: 'deny', reason: verdict.reason }
-          : { decision: 'ask', reason: verdict.reason }
-      } catch (error) {
-        this.#logger.warn?.('hook failed; treating as allow', {
-          event: hook.event,
-          error: String(error),
-        })
-      }
+      const verdict = await this.#invokeHook(hook, invocation)
+      if (verdict.decision !== 'allow') return verdict
     }
     return { decision: 'allow' }
   }
@@ -829,21 +826,45 @@ export class ExtensionKernel implements CapabilityRegistry {
   /**
    * One hook, by id. A plugin host that runs one plugin per process cannot
    * order hooks across plugins itself, so the host orders them and asks each
-   * process for one verdict at a time. A hook that throws or overruns is
-   * skipped, exactly as in `runHooks`.
+   * process for one verdict at a time.
    */
-  async runHook(id: ContributionId, invocation: HookInvocation): Promise<HookVerdict> {
+  async runHook(id: ContributionId, invocation: HookInvocation, onFailure?: (detail: string) => void): Promise<HookVerdict> {
     const hook = this.#store.list('hook', invocation.scope).find((entry) => entry.id === id)
-    const handler = hook ? this.#store.get(hook.id)?.hook : undefined
-    if (!hook || !handler) return { decision: 'allow' }
+    return hook ? this.#invokeHook(hook, invocation, onFailure) : { decision: 'allow' }
+  }
+
+  async #invokeHook(hook: HookContribution, invocation: HookInvocation, onFailure?: (detail: string) => void): Promise<HookVerdict> {
+    const handler = this.#store.get(hook.id)?.hook
+    if (!handler) return { decision: 'allow' }
+    const timeout = new CallbackTimeout(`timed out after ${hook.timeoutMs}ms`)
     try {
-      const verdict = await withTimeout(handler(invocation), hook.timeoutMs)
+      const started = performance.now()
+      const result = handler(invocation)
+      const remaining = hook.timeoutMs - (performance.now() - started)
+      // After synchronous preparation spends the budget, an already settled
+      // result gets the first microtask. A pending result gets no extra time.
+      const expired = Symbol()
+      const verdict = remaining <= 0
+        ? await Promise.race([Promise.resolve(result), Promise.resolve<typeof expired>(expired)])
+        : await withTimeout(result, remaining, timeout)
+      if (verdict === expired) throw timeout
       if (!verdict || verdict.decision === 'allow') return { decision: 'allow' }
       return verdict.decision === 'deny'
         ? { decision: 'deny', reason: verdict.reason }
         : { decision: 'ask', reason: verdict.reason }
     } catch (error) {
-      this.#logger.warn?.('hook failed; treating as allow', { event: hook.event, error: String(error) })
+      const timedOut = error === timeout
+      const message = failureText(error)
+      const plugin = [...this.#plugins.values()].find((entry) => entry.instanceId === hook.owner)?.identity.id ?? hook.owner
+      this.#logger.warn?.(timedOut ? 'plugin hook timed out' : 'plugin hook failed', {
+        plugin, hook: hook.id, event: hook.event, error: message,
+      })
+      if (!timedOut) onFailure?.(message)
+      // Callers ignore postToolUse verdicts, and preTurn and postTurn have no
+      // production callers today. Only preToolUse decides whether a tool runs.
+      if (!timedOut && hook.event === 'preToolUse') {
+        return { decision: 'deny', reason: hookFailureReason(plugin, hook.event) }
+      }
       return { decision: 'allow' }
     }
   }
@@ -949,7 +970,8 @@ export class ExtensionKernel implements CapabilityRegistry {
    * Nothing from the plugin is imported: the manifest is data, and the decision
    * to run its code comes after this, not before it.
    */
-  async inspectPlugin(specifier: string): Promise<{
+  /** `packageDigest`: the package must have it (an install from the index, which the host resolves before it gets here). */
+  async inspectPlugin(specifier: string, expect: { readonly packageDigest?: string; readonly gitCommit?: string; readonly index?: string | null } = {}): Promise<{
     id: string
     name: string
     description?: string
@@ -959,29 +981,52 @@ export class ExtensionKernel implements CapabilityRegistry {
     alreadyInstalled: boolean
     manifestDigest: string
     requires?: PluginRequirements
+    packageDigest?: string
+    update?: PluginUpdateReview
+    baselineDigest?: string
+    proposedApi?: readonly string[]
+    secrets?: readonly { name: string; label: string; kind: string }[]
   }> {
-    const pkg = await inspect(specifier)
-    const manifest = pkg.manifest
-    return {
-      id: manifest.id,
-      name: manifest.name,
-      ...(manifest.description ? { description: manifest.description } : {}),
-      ...(manifest.version ? { version: manifest.version } : {}),
-      source: manifest.source ?? { kind: 'local', path: pkg.directory },
-      permissions: describePermissions(mergePermissions(manifest.permissions)),
-      alreadyInstalled: this.#plugins.has(manifest.id),
-      manifestDigest: pkg.manifestDigest,
-      ...(manifest.requires ? { requires: manifest.requires } : {}),
+    const pkg = await inspect(specifier, expect)
+    try {
+      const manifest = pkg.manifest
+      // A plugin with this id already installed: the dialog shows only what this package changes in its grants.
+      const installed = await readInstalledForReview(manifest.id)
+      const bytes = installed?.manifest ? await readFile(join(pkg.directory, MANIFEST_FILENAME)) : null
+      const permissions = mergePermissions(manifest.permissions)
+      return {
+        id: manifest.id,
+        name: manifest.name,
+        ...(manifest.description ? { description: manifest.description } : {}),
+        ...(manifest.version ? { version: manifest.version } : {}),
+        source: manifest.source ?? { kind: 'local', path: pkg.directory },
+        permissions: describePermissions(permissions),
+        alreadyInstalled: this.#plugins.has(manifest.id),
+        manifestDigest: pkg.manifestDigest,
+        ...(manifest.requires ? { requires: manifest.requires } : {}),
+        ...(pkg.packageDigest ? { packageDigest: pkg.packageDigest } : {}),
+        ...(installed && bytes ? { update: updateReview(installed, { manifest, bytes }) } : {}),
+        // What the review compared with, so the host can keep it only while that is the manifest agreed to.
+        ...(installed?.bytes ? { baselineDigest: digestOf(installed.bytes) } : {}),
+        // The review says so before it is agreed to: the plugin starts only where they are allowed.
+        ...(manifest.proposedApi?.length ? { proposedApi: [...manifest.proposedApi] } : {}),
+        // So the host can say which secrets kept for this id it would sign with.
+        ...(permissions.secrets.length ? { secrets: permissions.secrets.map(({ name, label, kind }) => ({ name, label, kind })) } : {}),
+      }
+    } finally {
+      // Read for the dialog and no longer needed: the install that follows fetches it again and is held to what was shown.
+      if (pkg.fetched) await rm(pkg.directory, { recursive: true, force: true })
     }
   }
 
   /**
    * Installs and loads in one step; the consent decision happened already,
    * over the manifest whose digest is `manifestDigest`, and a package whose
-   * manifest is no longer that one is refused.
+   * manifest is no longer that one is refused, and so is a package whose
+   * digest is not `packageDigest`, when it is given.
    */
-  async installPlugin(specifier: string, manifestDigest: string): Promise<string> {
-    const installed = await install(specifier, manifestDigest)
+  async installPlugin(specifier: string, manifestDigest: string, options: { readonly packageDigest?: string; readonly gitCommit?: string } = {}): Promise<string> {
+    const installed = await install(specifier, manifestDigest, options)
     // Replacing an existing plugin means unloading the old one first, or two
     // revisions of the same id would both be live.
     if (this.#plugins.has(installed.id)) await this.unload(installed.id)
@@ -1000,9 +1045,13 @@ export class ExtensionKernel implements CapabilityRegistry {
    * A directory whose manifest names another id is refused: the host chose
    * the plugin, and the directory does not get to change its mind.
    */
-  async loadInstalledPlugin(directory: string, expectedId: string, permissions?: PluginPermissions): Promise<void> {
-    // Asked again after a restart's own load: once is enough, and a reload
-    // would hand the plugin a new instance mid-invocation.
+  async loadInstalledPlugin(
+    directory: string,
+    expectedId: string,
+    permissions?: PluginPermissions,
+    config?: Readonly<Record<string, unknown>>,
+  ): Promise<void> {
+    // A repeated load should leave the running instance in place.
     if (this.#plugins.has(expectedId)) return
     const definition = await loadInstalled(directory)
     if (definition.manifest.id !== expectedId) {
@@ -1011,7 +1060,11 @@ export class ExtensionKernel implements CapabilityRegistry {
     // When the host says what the plugin may do, that is what it may do: the
     // host checked those permissions against what the person agreed to, and
     // the manifest on disk may have changed since.
-    await this.load(permissions ? { ...definition, manifest: { ...definition.manifest, permissions } } : definition)
+    await this.load({
+      ...definition,
+      ...(permissions ? { manifest: { ...definition.manifest, permissions } } : {}),
+      ...(config === undefined ? {} : { config }),
+    })
   }
 
   /** Loads everything already installed. Called once at startup. */
@@ -1150,10 +1203,22 @@ const normaliseProvide = (plugin: any): string[] => {
  * names only the event; each listener's reason follows it here, so the agent
  * and the log still read why.
  */
-const failureText = (error: unknown): string =>
-  error instanceof AggregateError && error.errors.length > 0
-    ? `${error.message}: ${error.errors.map(failureText).join('; ')}`
-    : error instanceof Error ? error.message : String(error)
+export function failureText(error: unknown): string {
+  try {
+    if (error instanceof AggregateError && error.errors.length > 0) {
+      return `${error.message}: ${error.errors.map(failureText).join('; ')}`
+    }
+    return String(error instanceof Error ? error.message : error)
+  } catch {
+    return 'The error could not be read.'
+  }
+}
+
+/** The tool result names the check. The exception belongs in the logs. */
+export const hookFailureReason = (plugin: string, event: HookEvent): string =>
+  `The ${plugin} plugin’s ${event} hook could not run, so this tool call was stopped.`
+
+class CallbackTimeout extends Error {}
 
 /**
  * Bound a callback the host does not own.
@@ -1164,12 +1229,12 @@ const failureText = (error: unknown): string =>
  * hang this exists to prevent. Clearing it when the race settles is what keeps
  * a resolved call from holding the process open instead.
  */
-const withTimeout = <T>(promise: Promise<T> | T, ms: number): Promise<T> => {
+const withTimeout = <T>(promise: Promise<T> | T, ms: number, timeout?: CallbackTimeout): Promise<T> => {
   let timer: ReturnType<typeof setTimeout> | undefined
   return Promise.race([
     Promise.resolve(promise),
     new Promise<T>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms)
+      timer = setTimeout(() => reject(timeout ?? new CallbackTimeout(`timed out after ${ms}ms`)), ms)
     }),
   ]).finally(() => clearTimeout(timer))
 }

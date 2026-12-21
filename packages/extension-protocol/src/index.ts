@@ -2,6 +2,7 @@ import type { ComputerCapability } from '@harnessdesk/protocol'
 import type { IosCapability, IosInvocationAuthority } from '@harnessdesk/protocol'
 import type { ForgeAssociatedPullRequest, ForgePush, ForgeCreate, ForgeUpdate, ForgeMerge, ForgeReview, ForgeComment, ForgeRecordQuery, ForgeAttribute, ForgeRequester, ForgeGitEntry, ForgeWriteResult, ForgeThreadsQuery, ForgeReviewThreads, ForgeThreadSettle, ForgeThreadSettled } from '@harnessdesk/protocol'
 import type { ArtifactFacts, ArtifactKind, ArtifactRetention, PluginJob, PluginJobProgress, PluginJobStarter, PluginJobStatus } from '@harnessdesk/protocol'
+import type { RunRecordQuery, RunRecordView } from '@harnessdesk/protocol'
 import type {
   CapabilityContribution,
   ContextSuggestion,
@@ -19,6 +20,9 @@ import type {
   HookVerdict,
   PluginInstance,
   PluginSource,
+  PluginIndexEntry,
+  PluginUpdate,
+  PluginUpdateReview,
   RaiseFindingInput,
   RepairFindingInput,
   ReviewCandidate,
@@ -145,7 +149,27 @@ import type {
 //    copy and the call's checkout, and the child is told neither. Refused for
 //    a plugin whose manifest does not name the `config` proposal.
 //    `InspectedPlugin` carries the manifest's `requires`.
-export const EXTENSION_PROTOCOL_VERSION = 29
+// 30 lets a hook reply carry `failure`, and an unanswered `preToolUse` hook denies.
+// 31 adds `runRecord/read` — `{ lease?, query? }` — for `ctx.runRecord`: one
+//    page of the project's run record. The parent refuses it for a plugin
+//    whose manifest does not name the `runRecord` proposal or that was not
+//    granted `workspace.read`, and reads the project the lease's call runs
+//    in, or the open one, never a folder the child names.
+// 32 adds install and update to the installer: `plugin/inspect` takes
+//    `packageDigest` and `gitCommit` and answers the package's own digest, the proposed APIs
+//    and secrets it names and, for a plugin already installed, what it
+//    changes; `plugin/install` takes `packageDigest`, `gitCommit` and `index`; and
+//    `plugin/rollback` — `{ pluginId, expect }`, the kept copy's agreed
+//    manifest digest —, `plugin/updates` — `{ plugins, index }` — and
+//    `plugin/index/fetch` — `{ url }` — are new. A git source is fetched
+//    there, as npm is.
+export const EXTENSION_PROTOCOL_VERSION = 32
+
+const MAX_HOOK_FAILURE_LENGTH = 2_000
+
+/** Hook exception details are diagnostics carried on a hook reply. */
+export const boundHookFailure = (detail: string): string =>
+  detail.length > MAX_HOOK_FAILURE_LENGTH ? `${detail.slice(0, MAX_HOOK_FAILURE_LENGTH - 1)}…` : detail
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -160,6 +184,20 @@ export interface InspectedPlugin {
   readonly manifestDigest: string
   /** What it needs of the computer, as its manifest says; the parent checks it. */
   readonly requires?: import('@harnessdesk/protocol').PluginRequirements
+  /** The digest of the whole package read. */
+  readonly packageDigest?: string
+  /** For a plugin already installed: only what this package changes in its grants. */
+  readonly update?: PluginUpdateReview
+  /**
+   * The sha256 of the installed manifest `update` compares with. The parent
+   * keeps `update` only while that is the manifest agreed to, and never
+   * passes this on.
+   */
+  readonly baselineDigest?: string
+  /** The proposed APIs its manifest names. */
+  readonly proposedApi?: readonly string[]
+  /** The secrets its manifest declares: name, label and kind, never a value. */
+  readonly secrets?: readonly { readonly name: string; readonly label: string; readonly kind: string }[]
 }
 
 /** Resource accounting the child reports about itself. */
@@ -268,15 +306,31 @@ export interface PluginHostMethods {
    */
   'browser/settings': { params: { readonly settings: BrowserSettingsWire }; result: null }
   /**
-   * Loads the plugin this process was bound to in `host/hello`. A failure is
-   * the answer, so the parent can say why the plugin is not running.
+   * Loads the plugin this process was bound to in `host/hello` with its saved
+   * config, if any. A failure is the answer, so the parent can say why the
+   * plugin is not running.
    */
-  'plugins/loadInstalled': { params: Record<string, never>; result: null }
-  'plugin/inspect': { params: { readonly specifier: string }; result: InspectedPlugin }
+  'plugins/loadInstalled': { params: { readonly config?: Readonly<Record<string, unknown>> }; result: null }
+  /** `packageDigest`: the package must have this digest, or nothing is shown (an install from the index). */
+  'plugin/inspect': { params: { readonly specifier: string; readonly packageDigest?: string; readonly gitCommit?: string }; result: InspectedPlugin }
+  /**
+   * `packageDigest` holds the copy to that digest; `index` is the address of
+   * the index it came from, recorded so its update check reads that index.
+   * The copy it replaces is kept for `plugin/rollback`.
+   */
   'plugin/install': {
-    params: { readonly specifier: string; readonly manifestDigest: string }
+    params: { readonly specifier: string; readonly manifestDigest: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly index?: string }
     result: { readonly id: string }
   }
+  /** Swaps the installed copy and the one its last update replaced; answers the manifest digest of the copy now installed. */
+  'plugin/rollback': { params: { readonly pluginId: string; readonly expect: string }; result: { readonly manifestDigest: string } }
+  /** Asks each plugin's source for something newer; `index` is the index's entries, when one is set. */
+  'plugin/updates': {
+    params: { readonly plugins: readonly string[]; readonly index: readonly PluginIndexEntry[] | null }
+    result: readonly PluginUpdate[]
+  }
+  /** Reads a plugin index from its address. */
+  'plugin/index/fetch': { params: { readonly url: string }; result: { readonly entries: readonly PluginIndexEntry[] } }
   'plugin/uninstall': { params: { readonly pluginId: string }; result: null }
   'plugin/setEnabled': {
     params: { readonly pluginId: string; readonly enabled: boolean }
@@ -310,7 +364,7 @@ export interface PluginHostMethods {
    * time, so the first `deny` or `ask` decides across plugins as it does
    * within one.
    */
-  'hooks/runOne': { params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly id: string; readonly invocation: HookInvocation }; result: HookVerdict }
+  'hooks/runOne': { params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly id: string; readonly invocation: HookInvocation }; result: HookVerdict & { readonly failure?: string } }
   'context/resolve': {
     params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly query: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: readonly { readonly label: string; readonly text: string }[]
@@ -640,6 +694,7 @@ export interface ChildToHostMethods {
     params: { readonly lease?: string }
     result: Readonly<Record<string, unknown>>
   }
+  'runRecord/read': { params: { readonly lease?: string; readonly query?: RunRecordQuery }; result: RunRecordView }
   'team/board': { params: { readonly scope: TeamCallScope }; result: string }
   'team/addIntent': {
     params: {

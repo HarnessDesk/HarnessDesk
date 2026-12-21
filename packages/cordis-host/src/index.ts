@@ -37,7 +37,8 @@ export {
   type PluginRef,
   type PluginWork,
 } from './jobs.js'
-export { ExtensionKernel, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginAppManifest, type PluginManifest } from './kernel.js'
+export { ExtensionKernel, failureText, hookFailureReason, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginAppManifest, type PluginManifest } from './kernel.js'
+export { MAX_HOOK_TIMEOUT_MS } from './services.js'
 export { PermissionDenied, PermissionGate, hostAllowed, pathWithin } from './permissions.js'
 export { appStoreConnectJwt, describeSecret, readHttpAuth, readSecret, SECRETS_PROPOSAL, setPluginSecretVault, setTokenEndpointPolicy, signedFetch, type HttpAuth, type PluginSecretDescription, type PluginSecretVault, type SecretsApi, type SecretsOwner } from './secrets.js'
 export { ContributionStore } from './store.js'
@@ -87,7 +88,20 @@ export {
   type InstalledManifest,
   type InstalledPlugin,
 } from './installer.js'
-export { ConsentRecord, consentPath, manifestDigest, type ConsentCheck } from './plugin-consent.js'
+export {
+  previousCopy,
+  readInstallRecord,
+  readInstalledForReview,
+  recordedIndex,
+  rollback,
+  type InstallOptions,
+  type SwapFs,
+} from './installer.js'
+export { GitSourceError, fetchGitSource, listRemoteTags, parseTags } from './git-source.js'
+export { packageDigest } from './package-digest.js'
+export { checkInstalled, checkUpdates, grantChanges, updateReview, type InstalledForCheck, type UpdateSources } from './plugin-updates.js'
+export { PluginIndexError, checkIndexUrl, fetchPluginIndex, parsePluginIndex } from './plugin-index.js'
+export { ConsentRecord, consentPath, manifestDigest, type ConsentCheck, type ConsentEntry } from './plugin-consent.js'
 export { parseVersion, satisfiesRange, versionRangeProblem } from './version-range.js'
 export { checkConfig, type ConfigCheck } from './config-schema.js'
 export {
@@ -181,6 +195,7 @@ export {
   type WaitOptions,
 } from './browser.js'
 export { EditorService, setEditorEngine, type EditorEngine } from './editor.js'
+export { readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, RUN_RECORD_UNAVAILABLE, setRunRecordEngine, type RunRecordApi, type RunRecordEngine } from './run-record.js'
 export { APP_MESSAGE_LIMIT, answerAppCall, asAppJson, assertAppEventFits, createAppApi, isAppName, namesAppProposal, screenWithoutProposalSentence, setAppEngine, type AppApi, type AppCall, type AppEngine, type AppHandler, type AppJson } from './app.js'
 export { TeamService, setTeamEngine, type TeamEngine, type TeamScope } from './team.js'
 export { AgentsService, setAgentsEngine, type AgentsEngine, type AgentsScope, type AskAnswer, type AskInput } from './agents.js'

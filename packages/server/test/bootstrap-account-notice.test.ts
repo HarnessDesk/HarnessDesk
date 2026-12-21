@@ -20,6 +20,7 @@ test('the production host resolves a Codex seat when the account notice lands on
     ...process.env,
     // No real home is read, no login shell is asked, no update is checked.
     HOME: tempDir('hd-notice-bootstrap-home-'),
+    HARNESSDESK_HOME: root, HARNESSDESK_PLUGINS: join(root, 'plugins'),
     HARNESSDESK_NO_UPDATE_CHECK: '1',
     HD_STATE: root, HD_WORK: work,
     HD_BOOTSTRAP: new URL('../src/bootstrap.js', import.meta.url).href,
@@ -46,6 +47,7 @@ test('a real Codex callback folds a matching fileless managed session', { timeou
   const root = tempDir('hd-session-fold-')
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOME: tempDir('hd-session-fold-home-'), HARNESSDESK_NO_UPDATE_CHECK: '1', HD_STATE: root,
+    HARNESSDESK_HOME: root, HARNESSDESK_PLUGINS: join(root, 'plugins'),
     HD_BOOTSTRAP: new URL('../src/bootstrap.js', import.meta.url).href,
     HD_FAKE: fileURLToPath(new URL('../../../adapter-codex/test/fixtures/fake-codex.mjs', import.meta.url)),
     // Agents start from an allowlist (`agent-env.ts`); the fake reads its script from FAKE_*.

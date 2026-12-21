@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
-import type { PluginSource } from '@harnessdesk/protocol'
+import { isFullCommit, isGitSpecifier, isPackageDigest, parseGitSpecifier, type PluginInstallRecord, type PluginSource } from '@harnessdesk/protocol'
 
 import type { HarnessPlugin } from './kernel.js'
 import { pathWithin } from './permissions.js'
@@ -19,7 +19,9 @@ import {
   type PluginPackage,
 } from './manifest.js'
 import type { PluginAppManifest } from './kernel.js'
-import { manifestDigest } from './plugin-consent.js'
+import { ConsentRecord, consentPath, manifestDigest } from './plugin-consent.js'
+import { fetchGitSource, GitSourceError } from './git-source.js'
+import { packageDigest } from './package-digest.js'
 
 /**
  * Installing and loading plugins from disk and from npm.
@@ -123,6 +125,8 @@ export interface InspectedPackage extends PluginPackage {
    * person named: that is their source, and it is never deleted.
    */
   readonly fetched: boolean
+  /** The digest of the whole package (`package-digest.ts`), for one fetched or held to a digest. */
+  readonly packageDigest?: string
 }
 
 const inspectAt = async (directory: string, source: PluginSource, fetched: boolean): Promise<InspectedPackage> => {
@@ -136,7 +140,41 @@ const inspectAt = async (directory: string, source: PluginSource, fetched: boole
  * This is what the consent dialog is built from: the user sees what a plugin
  * asks for before any of its code is imported.
  */
-export const inspect = async (specifier: string): Promise<InspectedPackage> => {
+export const inspect = async (specifier: string, expect: InspectExpectation = {}): Promise<InspectedPackage> => {
+  const inspected = await inspectSource(specifier, expect.gitCommit)
+  // The review records the package, including a local folder a project can pin.
+  // A package named by the index must already match the digest the index lists.
+  try {
+    const digest = await packageDigest(inspected.directory)
+    if (expect.packageDigest !== undefined && digest !== expect.packageDigest) {
+      throw differentPackage(inspected.manifest.id, expect.fromIndex !== false)
+    }
+    return { ...inspected, packageDigest: digest }
+  } catch (error) {
+    if (inspected.fetched) await rm(inspected.directory, { recursive: true, force: true })
+    throw error
+  }
+}
+
+/**
+ * What an inspection is held to: `packageDigest`, the digest the index lists
+ * for the package or, with `fromIndex` false, the one the person was shown.
+ */
+export interface InspectExpectation {
+  /** The commit shown in the review, when reading the package again for install. */
+  readonly gitCommit?: string
+  readonly packageDigest?: string
+  readonly fromIndex?: boolean
+}
+
+const differentPackage = (id: string, fromIndex: boolean): InstallError =>
+  new InstallError(fromIndex
+    ? `The package fetched for ${id} is not the one the index lists: its digest differs, so nothing was installed.`
+    : `The package fetched for ${id} is not the one you were shown: it changed since, so nothing was installed. Read it again before installing.`)
+
+const inspectSource = async (specifier: string, gitCommit?: string): Promise<InspectedPackage> => {
+  if (isGitSpecifier(specifier)) return inspectGit(specifier, gitCommit)
+  if (gitCommit !== undefined) throw reviewedGitSourceChanged()
   if (isLocalPath(specifier)) {
     const directory = resolve(specifier)
     return inspectAt(directory, { kind: 'local', path: directory }, false)
@@ -146,6 +184,37 @@ export const inspect = async (specifier: string): Promise<InspectedPackage> => {
   const staging = join(pluginsRoot(), '.staging', sanitise(specifier))
   const packed = await fetchFromNpm(specifier, staging)
   return inspectAt(staging, { kind: 'npm', specifier, ...packed }, true)
+}
+
+/**
+ * A git source is fetched by the host at one commit, into the same staging
+ * folder an npm package is, and nothing in it runs (`git-source.ts`).
+ */
+const reviewedGitSourceChanged = (): InstallError =>
+  new InstallError('The source no longer names the commit you reviewed. Read it again before installing.')
+
+const inspectGit = async (specifier: string, gitCommit?: string): Promise<InspectedPackage> => {
+  let wanted
+  try {
+    wanted = parseGitSpecifier(specifier)
+  } catch (error) {
+    throw new InstallError((error as Error).message)
+  }
+  if (gitCommit !== undefined && (!isFullCommit(gitCommit) || (isFullCommit(wanted.ref) && wanted.ref !== gitCommit))) {
+    throw reviewedGitSourceChanged()
+  }
+  // Its own folder each time: two dialogs reading the same source never share one.
+  const staging = join(pluginsRoot(), '.staging', `git-${randomUUID()}`)
+  await mkdir(dirname(staging), { recursive: true })
+  try {
+    const { commit } = await fetchGitSource({ ...wanted, ...(gitCommit !== undefined ? { reviewedCommit: gitCommit } : {}) }, staging)
+    return await inspectAt(staging, { kind: 'git', url: wanted.url, ref: wanted.ref, commit, ...(wanted.directory ? { directory: wanted.directory } : {}) }, true)
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true })
+    if (error instanceof InstallError || error instanceof ManifestError) throw error
+    if (gitCommit !== undefined && error instanceof GitSourceError) throw new InstallError(redactCredentials(error.message))
+    throw new InstallError(redactCredentials(`Could not fetch ${specifier}: ${(error as Error).message}`))
+  }
 }
 
 const isLocalPath = (specifier: string): boolean =>
@@ -254,8 +323,14 @@ export interface InstalledPlugin {
 /** Where the installed copy remembers what it was installed from. */
 const SOURCE_FILENAME = '.harnessdesk-source.json'
 
-export const install = async (specifier: string, reviewed?: string): Promise<InstalledPlugin> => {
-  const inspected = await inspect(specifier)
+export const install = async (specifier: string, reviewed?: string, options: InstallOptions = {}): Promise<InstalledPlugin> => {
+  if (reviewed !== undefined && isGitSpecifier(specifier) && options.gitCommit === undefined) {
+    throw new InstallError('Read this git source again before installing so the reviewed commit can be used.')
+  }
+  const inspected = await inspect(specifier, {
+    ...(options.gitCommit !== undefined ? { gitCommit: options.gitCommit } : {}),
+    ...(options.packageDigest !== undefined ? { packageDigest: options.packageDigest, fromIndex: options.index !== undefined } : {}),
+  })
   const id = inspected.manifest.id
   const target = join(pluginsRoot(), id)
 
@@ -296,8 +371,8 @@ export const install = async (specifier: string, reviewed?: string): Promise<Ins
         join(incoming, SOURCE_FILENAME),
         JSON.stringify(await sourceRecord(inspected.manifest.source ?? { kind: 'local', path: resolve(specifier) }, inspected.directory)),
       )
-      await rm(target, { recursive: true, force: true })
-      await rename(incoming, target)
+      await recordInstall(id, incoming, options)
+      await swapIntoPlace(id, incoming, options.fs)
     } catch (error) {
       await rm(incoming, { recursive: true, force: true })
       throw error
@@ -316,6 +391,194 @@ export const install = async (specifier: string, reviewed?: string): Promise<Ins
     directory: target,
     source: inspected.manifest.source ?? { kind: 'local', path: target },
   }
+}
+
+// ------------------------------------------------------------- update and rollback
+
+/** What an install is held to beyond the manifest, and what it records. */
+export interface InstallOptions {
+  /** The git commit shown in the review; the original ref is kept for update checks. */
+  readonly gitCommit?: string
+  /** The digest the index lists, or the one the person was shown: the copy installed must have it. */
+  readonly packageDigest?: string
+  /** The address of the index the package came from, recorded so its update check reads that index. */
+  readonly index?: string
+  /** The renames that move copies into place; a test passes one that fails part way. */
+  readonly fs?: SwapFs
+}
+
+/** Beside the source record, the install's own: the package's digest and the index it came from. */
+const INSTALL_FILENAME = '.harnessdesk-install.json'
+
+/** Where the copy an update replaced is kept, for one rollback. */
+export const previousCopy = (id: string, root: string = pluginsRoot()): string => join(root, '.previous', id)
+
+export interface SwapFs {
+  readonly rename: (from: string, to: string) => Promise<void>
+}
+const LIVE_FS: SwapFs = { rename }
+
+const exists = (path: string): Promise<boolean> => lstat(path).then(() => true, () => false)
+
+const recordInstall = async (id: string, incoming: string, options: InstallOptions): Promise<void> => {
+  const digest = await packageDigest(incoming)
+  if (options.packageDigest !== undefined && digest !== options.packageDigest) throw differentPackage(id, options.index !== undefined)
+  await writeFile(join(incoming, INSTALL_FILENAME), JSON.stringify({ digest, ...(options.index ? { index: options.index } : {}) }))
+}
+
+/**
+ * Moves a checked copy into place and keeps the one it replaces. Each step is
+ * a rename inside the plugins directory, and a step that fails puts back what
+ * the steps before it moved, so a failed update leaves the installed copy and
+ * the kept one exactly as they were.
+ */
+const swapIntoPlace = async (id: string, incoming: string, fs: SwapFs = LIVE_FS): Promise<void> => {
+  const root = pluginsRoot()
+  const target = join(root, id)
+  const kept = previousCopy(id, root)
+  const aside = join(root, '.staging', `${id}.previous-${randomUUID()}`)
+  const hadTarget = await exists(target)
+  const hadKept = hadTarget && await exists(kept)
+  if (hadTarget) await mkdir(dirname(kept), { recursive: true })
+  const undo = async (error: unknown, steps: readonly (() => Promise<void>)[]): Promise<never> => {
+    try {
+      for (const step of steps) await step()
+    } catch (undoError) {
+      throw new InstallError(
+        `${error instanceof Error ? error.message : String(error)}. The copy installed before could not be put back ` +
+          `(${undoError instanceof Error ? undoError.message : String(undoError)}); it is in ${kept}.`,
+      )
+    }
+    throw error
+  }
+  if (hadKept) await fs.rename(kept, aside)
+  if (hadTarget) {
+    try {
+      await fs.rename(target, kept)
+    } catch (error) {
+      await undo(error, hadKept ? [() => fs.rename(aside, kept)] : [])
+    }
+  }
+  try {
+    await fs.rename(incoming, target)
+  } catch (error) {
+    await undo(error, [
+      ...(hadTarget ? [() => fs.rename(kept, target)] : []),
+      ...(hadKept ? [() => fs.rename(aside, kept)] : []),
+    ])
+  }
+  if (hadKept) await rm(aside, { recursive: true, force: true })
+}
+
+/**
+ * Puts back the copy the last update replaced, which must still have the
+ * manifest `expect` names — the one the person agreed to for it — and keeps
+ * the copy it replaces in its place, so a second rollback undoes the first.
+ */
+export const rollback = async (id: string, expect: string, fs: SwapFs = LIVE_FS): Promise<{ readonly manifestDigest: string }> => {
+  if (!isPluginId(id)) throw new InstallError(`"${id}" is not a plugin id`)
+  const root = pluginsRoot()
+  const target = join(root, id)
+  const kept = previousCopy(id, root)
+  if (!(await exists(kept))) throw new InstallError(`There is no earlier copy of ${id} to go back to.`)
+  const digest = manifestDigest(await readManifestBytes(kept))
+  if (digest !== expect) {
+    throw new InstallError(`The earlier copy of ${id} is no longer the one you agreed to, so it was not put back.`)
+  }
+  await assertSelfContained(kept)
+  const aside = join(root, '.staging', `${id}.rollback-${randomUUID()}`)
+  await mkdir(dirname(aside), { recursive: true })
+  const hadTarget = await exists(target)
+  if (hadTarget) await fs.rename(target, aside)
+  try {
+    await fs.rename(kept, target)
+  } catch (error) {
+    if (hadTarget) await fs.rename(aside, target)
+    throw error
+  }
+  if (hadTarget) {
+    // The copy replaced is kept, so a second rollback undoes this one. Where
+    // it cannot be kept, both copies go back where they were and the
+    // rollback fails, rather than losing the newer copy.
+    try {
+      await fs.rename(aside, kept)
+    } catch (error) {
+      await fs.rename(target, kept)
+      await fs.rename(aside, target)
+      throw error
+    }
+  }
+  return { manifestDigest: digest }
+}
+
+/**
+ * What an installed plugin's install recorded, for its row: the package's
+ * digest, whether it came from the index, and the version of the copy kept
+ * for rollback. A plugin installed before these were recorded has none.
+ */
+export const readInstallRecord = async (id: string, root: string = pluginsRoot()): Promise<PluginInstallRecord> => {
+  const directory = join(root, id)
+  const own = await readJson(join(directory, INSTALL_FILENAME))
+  const kept = previousCopy(id, root)
+  let previous: PluginInstallRecord['previous']
+  if (await exists(join(kept, MANIFEST_FILENAME))) {
+    const manifest = await readJson(join(kept, MANIFEST_FILENAME))
+    const source = await recordedSource(kept)
+    previous = {
+      ...(typeof manifest?.['version'] === 'string' ? { version: manifest['version'] } : {}),
+      ...(source.kind === 'git' ? { commit: source.commit } : {}),
+    }
+  }
+  return {
+    ...(typeof own?.['digest'] === 'string' && isPackageDigest(own['digest']) ? { digest: own['digest'] } : {}),
+    ...(previous ? { previous } : {}),
+    ...(typeof own?.['index'] === 'string' ? { fromIndex: true } : {}),
+  }
+}
+
+/** The index an installed plugin came from, for its update check; undefined when it came from elsewhere. */
+export const recordedIndex = async (id: string, root: string = pluginsRoot()): Promise<string | undefined> => {
+  const own = await readJson(join(root, id, INSTALL_FILENAME))
+  return typeof own?.['index'] === 'string' ? own['index'] : undefined
+}
+
+const readJson = async (path: string): Promise<Record<string, unknown> | null> => {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(path, 'utf8'))
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The installed copy of `id`, for the update dialog to compare a new package
+ * with: its manifest and bytes when they match consent, plus the version and
+ * source for checking for updates. Null when nothing is installed under that id.
+ */
+export const readInstalledForReview = async (id: string, root: string = pluginsRoot()): Promise<{
+  readonly manifest: PluginPackage['manifest'] | null
+  readonly bytes: Uint8Array | null
+  readonly version?: string
+  readonly source: PluginSource
+} | null> => {
+  if (!isPluginId(id)) return null
+  const directory = join(root, id)
+  if (!(await exists(directory))) return null
+  const source = await recordedSource(directory)
+  const bytes = await readFile(join(directory, MANIFEST_FILENAME)).catch(() => null)
+  let manifest: PluginPackage['manifest'] | null = null
+  if (bytes) {
+    try {
+      manifest = parseManifestBytes(bytes, directory, source).manifest
+    } catch {
+      manifest = null
+    }
+  }
+  const version = manifest?.version
+  const consent = new ConsentRecord(consentPath(root))
+  const agreed = manifest !== null && bytes !== null && await consent.matches(id, bytes).catch(() => false)
+  return { manifest: agreed ? manifest : null, bytes: agreed ? bytes : null, source, ...(version ? { version } : {}) }
 }
 
 export const uninstall = async (id: string): Promise<void> => {
@@ -343,6 +606,7 @@ export const uninstall = async (id: string): Promise<void> => {
     throw new InstallError(`Refusing to remove ${target}: "${id}" is not a plugin id`)
   }
   await rm(target, { recursive: true, force: true })
+  await rm(previousCopy(id, root), { recursive: true, force: true })
 }
 
 /**
@@ -397,11 +661,20 @@ const isPluginSource = (value: unknown): value is PluginSource => {
   // A path or a specifier of spaces names nothing, as an empty one doesn't (#172).
   if (source.kind === 'local') return typeof source.path === 'string' && source.path.trim() !== ''
   if (source.kind === 'npm') return typeof source.specifier === 'string' && source.specifier.trim() !== ''
+  if (source.kind === 'git') {
+    const git = value as { url?: unknown; ref?: unknown; commit?: unknown; directory?: unknown }
+    return typeof git.url === 'string' && git.url.trim() !== '' && typeof git.ref === 'string' && git.ref.trim() !== '' &&
+      typeof git.commit === 'string' && isFullCommit(git.commit) && (git.directory === undefined || typeof git.directory === 'string')
+  }
   return false
 }
 
 /** A recorded origin with only the fields it may carry: an npm record's version and integrity are kept when they are words. */
 const cleanSource = (source: PluginSource): PluginSource => {
+  if (source.kind === 'git') {
+    const { url, ref, commit, directory } = source
+    return { kind: 'git', url, ref, commit, ...(directory ? { directory } : {}) }
+  }
   // A folder's real path is the reload door's to read (`installedFrom`), not part of the origin a page shows.
   if (source.kind === 'local') return { kind: 'local', path: source.path }
   if (source.kind !== 'npm') return source
@@ -541,6 +814,7 @@ export const stageReload = async (
     const copied = parseManifestBytes(bytes, incoming, { kind: 'local', path: from.path })
     if (copied.manifest.id !== id) throw new InstallError(`The folder holds ${JSON.stringify(copied.manifest.id)}, not ${JSON.stringify(id)}.`)
     await writeFile(join(incoming, SOURCE_FILENAME), JSON.stringify({ kind: 'local', path: from.path, real: from.real }))
+    await recordInstall(id, incoming, {})
   } catch (error) {
     await discard()
     throw error

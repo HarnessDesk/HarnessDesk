@@ -10,7 +10,7 @@ import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { localSessionCloseOrigin } from '@harnessdesk/protocol'
+import { localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
@@ -324,6 +324,9 @@ import { consultUsageOf, type SeatOpening } from './evidence/records.js'
 import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { DevelopmentServers } from './servers.js'
 import { PluginJobs } from './plugin-jobs.js'
+import { RunRecord } from './run-record.js'
+import { Deliveries } from './deliverables.js'
+import { readGit } from './git-read.js'
 import { JobNotices, JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, type NoticeStanding } from './job-notices.js'
 import { PluginToolsTold, PLUGIN_TOOLS_NOTICE, PLUGIN_TOOLS_NOTICE_KIND, PLUGIN_TOOLS_SETTLE_MS } from './plugin-tools-notice.js'
 import { Terminals } from './terminals.js'
@@ -403,7 +406,7 @@ import { OpenUnavailableError, type OpenAuthority } from './open-coordinator.js'
 import { ownedResumePreparation } from './session-resume.js'
 
 /** Preferences that are a choice about this machine: a backup neither carries nor restores them. */
-const MACHINE_PREFERENCES: ReadonlySet<string> = new Set([ProposedApiSwitch.PREFERENCE, PluginReloadSwitch.PREFERENCE])
+const MACHINE_PREFERENCES: ReadonlySet<string> = new Set([ProposedApiSwitch.PREFERENCE, PluginReloadSwitch.PREFERENCE, PLUGIN_INDEX_PREFERENCE])
 
 /** The values an effort control has carried; a legacy pick on a vanished control with one is not a model. */
 const LEGACY_EFFORT_WORDS: ReadonlySet<string> = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
@@ -464,9 +467,9 @@ export interface ExtensionHost extends CapabilityRegistry {
   /**
    * Reads a manifest for the consent dialog; imports nothing. `projectPlugin`:
    * held to what the open project's `.harnessdesk/plugins.json` names for
-   * that plugin, which the package has to be.
+   * that plugin. `index`: the source for `index:` specifiers.
    */
-  inspectPlugin(specifier: string, options?: { readonly projectPlugin?: string }): Promise<{
+  inspectPlugin(specifier: string, options?: { readonly projectPlugin?: string; readonly index?: string | null; readonly gitCommit?: string }): Promise<{
     id: string
     name: string
     description?: string
@@ -476,9 +479,19 @@ export interface ExtensionHost extends CapabilityRegistry {
     alreadyInstalled: boolean
     manifestDigest: string
     refused?: string
+    packageDigest?: string
+    update?: import('@harnessdesk/protocol').PluginUpdateReview
+    proposedApi?: readonly string[]
+    secrets?: readonly { name: string; label: string; kind: string }[]
   }>
-  /** Installs what `inspectPlugin` showed, held to the digest it reported (and, with `projectPlugin`, to the open project's entry for it). */
-  installPlugin(specifier: string, manifestDigest: string, options?: { readonly projectPlugin?: string }): Promise<string>
+  /** Installs what `inspectPlugin` showed, held to the digests it reported and, for a project install, to the project's entry. */
+  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string }): Promise<string>
+  /** Asks the sources of installed plugins for newer versions; absent where plugins are not installed from a source. */
+  checkPluginUpdates?(options: { readonly pluginId?: string; readonly index: string | null }): Promise<import('@harnessdesk/protocol').PluginUpdatesResult>
+  /** Puts back the copy a plugin's last update replaced. */
+  rollbackPlugin?(pluginId: string): Promise<void>
+  /** The plugin index at `url`, read again when `refresh` or not yet read in this run. */
+  readPluginIndex?(url: string | null, refresh?: boolean): Promise<import('@harnessdesk/protocol').PluginIndexState>
   /** The open project's plugins, as they stand here; absent where nothing reads a project's file. */
   projectPlugins?(): Promise<import('@harnessdesk/protocol').ProjectPlugins | null>
   /** Pins an installed plugin in the open project's file. */
@@ -487,6 +500,8 @@ export interface ExtensionHost extends CapabilityRegistry {
   /** An installed plugin's recent stderr and exits; absent where plugins run in no process of their own. */
   pluginLog?(pluginId: string): readonly string[]
 }
+
+type StartInstalledPlugins = (configFor: (id: string) => Readonly<Record<string, unknown>> | null) => Promise<void>
 
 /**
  * A conversation opened on a seat, and what it is actually running.
@@ -1112,6 +1127,7 @@ export class Host {
   readonly #logger: Logger
 
   readonly #extensions: ExtensionHost | null
+  #startInstalledPlugins: StartInstalledPlugins | null = null
   readonly #proposedApi: ProposedApiSwitch
   readonly #pluginReload: PluginReloadSwitch
   readonly #worktrees: Worktrees
@@ -1407,6 +1423,12 @@ export class Host {
   readonly #pluginToolsTold = new PluginToolsTold()
   /** The look at open conversations a burst of plugin changes is waiting on. */
   #pluginToolsLook: ReturnType<typeof setTimeout> | null = null
+  /** Each project's run record: jobs, answers, publications and each turn's files (`run-record.ts`). */
+  readonly #runRecord: RunRecord
+  /** The desk's `deliver_files` tool: a turn's finished files, kept as artifacts (`deliverables.ts`). */
+  readonly #deliveries: Deliveries
+  /** Run record lines still being written, which the quit waits for. */
+  readonly #runRecordWrites = new Set<Promise<void>>()
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -3034,6 +3056,16 @@ export class Host {
       artifacts: (job) => this.#jobs.artifactsOf(job),
       told: (ids) => this.#jobs.board.told(ids),
     })
+    this.#runRecord = new RunRecord({
+      directory: join(this.#state.directory, 'run-record'),
+      consent: () => this.#consentRecord.all(),
+      // What left the machine is the git record's, for the repository the project is pinned to publish to.
+      published: async (project, limit) => {
+        const repository = await this.#gitGateway.pins.pinned(project)
+        return repository ? this.#gitGateway.record({ repository, limit }) : []
+      },
+      onError: (message, error) => this.#logger.warn(message, { error: describeError(error) }),
+    })
     this.#jobs = new PluginJobs(() => this.#context, {
       directory: this.#state.directory,
       extensions: () => this.#extensions,
@@ -3042,6 +3074,17 @@ export class Host {
         return typeof admitted === 'string' ? admitted : admitted?.root
       },
       ends: this.#jobNotices,
+      record: (job, commit) => { this.#runRecordWrite(this.#runRecord.job(job, commit)) },
+    })
+    this.#deliveries = new Deliveries({
+      offered: (runtime) => this.runtimeInfo(runtime)?.capabilities.pluginTools === true,
+      place: (scope) => this.#deliveryPlace(scope),
+      store: () => this.#jobs.store,
+      record: this.#runRecord,
+      commitOf: async (root) => {
+        const { stdout } = await readGit(root, ['rev-parse', '--verify', 'HEAD'], { timeout: 5_000 })
+        return /^[0-9a-f]{7,64}$/.test(stdout.trim()) ? stdout.trim() : null
+      },
     })
     this.#extensions?.setPluginWork?.(this.#jobs.work)
     this.#phoneCards = new PhoneCards({
@@ -3840,6 +3883,11 @@ export class Host {
     }
   }
 
+  /** Registers the installed-plugin loader for startup. */
+  loadInstalledPluginsOnStart(start: StartInstalledPlugins): void {
+    this.#startInstalledPlugins = start
+  }
+
   async start(): Promise<void> {
     if (this.#disposed) return
     this.#startCalled = true
@@ -3849,15 +3897,34 @@ export class Host {
       return
     }
     this.#goalWriter = writer
+    await this.#state.load()
+    if (this.#disposed) return
+    const shellFolder = this.#state.state.workspaces[0]?.realPath ?? this.#state.state.workspaces[0]?.path
+    // Restore the captured grant before a plugin can start a job in the open project.
+    const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
+    this.#shellProject = isShellProjectIdentity(shellIdentity) ? shellIdentity.project : shellFolder ?? null
+    // Before any plugin can start a job: what the last desk left running is recorded as interrupted first.
+    await this.#jobs.start().catch((error: unknown) => this.#logger.warn('the plugin jobs record could not be read', { error: String(error) }))
+    if (this.#disposed) return
+    // The gateway and startup recovery can invoke tools or send turns as soon
+    // as they start. Those calls need the installed tools and hooks in place.
+    this.#applyBrowserSettings()
+    this.#applyTeamSettings()
+    await this.#applyPluginSettings()
+    if (this.#disposed) return
+    await this.#startInstalledPlugins?.((id) => this.#storedPluginSettings(id))
+    if (this.#disposed) return
+    // Launchers can load built-in plugins before preferences. Apply the saved
+    // proposed API answer now that plugin jobs and settings have been restored.
+    await this.#proposedApi.reconsider().catch((error: unknown) => {
+      this.#logger.warn('could not apply the saved proposed API choice to plugins', { error: String(error) })
+    })
+    if (this.#disposed) return
     this.options.startToolGateway?.()
     if (this.#leadEnabled === true) await cleanupLeadClientDoors(this.#state.directory).catch(() => {
       this.#leadListenersAvailable = false
       this.#logger.warn('Lead listener cleanup is unavailable; ordinary desk startup continues')
     })
-    await this.#state.load()
-    if (this.#disposed) return
-    // Before any plugin can start a job: what the last desk left running is recorded as interrupted first.
-    await this.#jobs.start().catch((error: unknown) => this.#logger.warn('the plugin jobs record could not be read', { error: String(error) }))
     if (this.#disposed) return
     // Chat folders removed from disk leave the record that every window reads and scans (#1752).
     await pruneChatFolders(this.#state).then(count => {
@@ -3889,27 +3956,9 @@ export class Host {
         error: error instanceof Error ? error.message : String(error),
       })
     })
-    const shellFolder = this.#state.state.workspaces[0]?.realPath ?? this.#state.state.workspaces[0]?.path
-    // Restore the captured grant, never derive one from Git during startup.
-    const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
-    this.#shellProject = isShellProjectIdentity(shellIdentity) ? shellIdentity.project : shellFolder ?? null
     await this.#laneStore.load()
     // A carry-on claim that was mid-send is asked again, never resent; a wait for a reset re-arms.
     void this.#carryOn.restore().catch(() => { this.#logger.warn('Carry-on incidents could not be restored') })
-    // Everything that restores a stored setting runs here, after the file has
-    // been read, and never in the constructor. Until it did, a board left
-    // holding inbound messages came back accepting them, and every plugin's
-    // settings came back at their defaults (#258).
-    this.#applyBrowserSettings()
-    this.#applyTeamSettings()
-    await this.#applyPluginSettings()
-    if (this.#disposed) return
-    // Launchers can load plugins before preferences. Apply the saved answer
-    // now that plugin jobs and settings have been restored.
-    await this.#proposedApi.reconsider().catch((error: unknown) => {
-      this.#logger.warn('could not apply the saved proposed API choice to plugins', { error: String(error) })
-    })
-    if (this.#disposed) return
     await this.#evidence.recoverProcesses()
     await this.#evidence.load().catch((error: unknown) => {
       this.#logger.error('the Seat records this desk keeps could not be read', {
@@ -4762,6 +4811,8 @@ export class Host {
           const turn = record.session.turns.find((entry) => entry.id === id)
           if (turn) this.registry.apply(record.runtime, { type: 'turn/completed', sessionId: record.session.id, turn: cutTurn(turn, now) })
           record.running.delete(id)
+          // What it changed before the cut goes into the run record too; the quit waits for the line below.
+          if (turn) this.#recordTurnFiles(record, String(id))
         }
         if (!record.transcriptIncomplete && !this.#recoveredTranscriptBases.has(record.bodyGeneration)) {
           this.#transcripts.record(record.session, { now: true, insight: this.#turnInsight.forSession(record.runtime, record.session.id), generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch })
@@ -4892,6 +4943,9 @@ export class Host {
     this.#runtimeSubscriptions.clear()
     await serversGone
     await jobsGone.catch((error: unknown) => this.#logger.warn('the plugin jobs record was not closed', { error: String(error) }))
+    // The run record lines of the turns the quit cut and the jobs it stopped.
+    await Promise.all([...this.#runRecordWrites])
+    await this.#runRecord.settled()
     await this.#terminals.dispose()
     clearTimeout(this.#removalSweep)
     await this.#loadouts.close()
@@ -8342,6 +8396,7 @@ export class Host {
         publications: (input) => this.#findings.publications(input),
         publish: (input) => this.#findings.publish(input),
       },
+      runRecord: { read: (root, query) => this.#runRecord.read(root, query) },
       provenance: {
         read: (root, shas) => this.#provenance.read(root, shas),
         status: (root) => this.#provenance.status(root),
@@ -9342,7 +9397,7 @@ export class Host {
       exportedAt: Date.now(),
       hostVersion: this.options.version ?? '0.1.0',
       agents: this.options.agents?.entries() ?? [],
-      // Allow proposed APIs and Reload from the command line are choices about this machine, and never travel.
+      // Allow proposed APIs, Reload from the command line and the plugin index are choices about this machine, and never travel.
       preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => !MACHINE_PREFERENCES.has(key))),
       transcripts: await this.#transcripts.exportAll(),
       ...(limits.length === 0 ? {} : { limits }),
@@ -9846,13 +9901,10 @@ export class Host {
     if (event.type === 'plugin/added' || event.type === 'plugin/updated' || event.type === 'plugin/removed' || event.type === 'contributions/changed') {
       this.#lookForUnofferedTools()
     }
-    // The plugin has just appeared, carrying whatever config the kernel has
-    // — which after a restart is nothing. Hand it what was stored, so the
-    // settings page shows the rules in force rather than an empty form
-    // beside a board that is holding messages. This covers a plugin that
-    // arrives after boot; the ones loaded before `start()` — which is every
-    // built-in — are caught by `#applyPluginSettings`.
-    if (event.type === 'plugin/added') {
+    // Restore settings for kernel plugins that arrive after boot. Installed
+    // plugins started by the launcher already get their settings on load.
+    if (event.type === 'plugin/added' &&
+      (event.plugin.identity.source.kind === 'builtin' || !this.#startInstalledPlugins)) {
       const id = event.plugin.identity.id
       const stored = this.#storedPluginSettings(id)
       if (stored && Object.keys(stored).length > 0) {
@@ -11019,6 +11071,66 @@ export class Host {
   /** What decides a plugin step that waits for a person, installed into the extension host at bootstrap. */
   get consentPort(): import('@harnessdesk/cordis-host').ConsentPort {
     return this.#consentGate
+  }
+
+  /** Each project's run record, for the `ctx.runRecord` engine bootstrap installs. */
+  get runRecord(): RunRecord {
+    return this.#runRecord
+  }
+
+  /** The desk's `deliver_files` tool, for the registry every runtime is handed. */
+  get deliveries(): Deliveries {
+    return this.#deliveries
+  }
+
+  /**
+   * Where a running turn's `deliver_files` may take files from: the checkout
+   * its tool calls are admitted to, and its working folder. Nothing for a
+   * conversation the host does not hold, or a turn that is not running.
+   */
+  async #deliveryPlace(scope: ScopeQuery): Promise<{ readonly root: string; readonly cwd: string } | undefined> {
+    if (!scope.runtime || !scope.sessionId || !scope.turnId) return undefined
+    const record = this.registry.get(scope.runtime, scope.sessionId)
+    if (!record?.running.has(scope.turnId)) return undefined
+    const admitted = await this.#shellWorkspace(scope)
+    const root = typeof admitted === 'string' ? admitted : admitted?.root
+    return root ? { root, cwd: this.#turnFolder(record) } : undefined
+  }
+
+  /**
+   * The folder a conversation's agent names its paths from: the
+   * conversation's own, which may be a subfolder of its checkout, unless its
+   * tool calls were moved to a checkout that does not hold it.
+   */
+  #turnFolder(record: SessionRecord): string {
+    const own = record.session.cwd
+    const checkout = record.shellCheckout?.cwd
+    if (!checkout) return own
+    return isAbsolute(own) && pathWithin(canonicalPath(checkout), canonicalPath(own)) ? own : checkout
+  }
+
+  /**
+   * A turn this host saw run has ended, or was cut by the quit: the files its
+   * agent reported changing go into the project's run record.
+   */
+  #recordTurnFiles(record: SessionRecord, turnId: string): void {
+    const turn = record.session.turns.find((one) => String(one.id) === turnId)
+    if (!turn) return
+    const cwd = this.#turnFolder(record)
+    const write = async (): Promise<void> => {
+      // The project the conversation is admitted to, which `deliver_files` keeps the same turn's deliveries under.
+      const admitted = await this.#shellWorkspace({ runtime: record.runtime, sessionId: record.session.id }).catch(() => undefined)
+      const root = typeof admitted === 'string' ? admitted : admitted?.root
+      await this.#runRecord.turn({ runtime: String(record.runtime), sessionId: String(record.session.id), turnId }, { cwd, ...(root ? { root } : {}) }, turn.items)
+    }
+    this.#runRecordWrite(write()
+      .catch((error: unknown) => this.#logger.warn('a turn\'s changed files could not be added to the run record', { error: describeError(error) })))
+  }
+
+  /** A run record line on its way, held until it is written so the quit can wait for it. */
+  #runRecordWrite(write: Promise<void>): void {
+    const held = write.catch(() => {}).finally(() => this.#runRecordWrites.delete(held))
+    this.#runRecordWrites.add(held)
   }
 
   /**
@@ -15852,6 +15964,8 @@ export class Host {
     const eventSession = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId :
       'sessionId' in event ? event.sessionId : undefined
     const priorRecord = eventSession ? this.registry.get(runtime, eventSession) : undefined
+    // Read before the fold clears it: only a turn this host saw running puts its changed files in the run record.
+    const ranHere = event.type === 'turn/completed' && priorRecord?.running.has(event.turn.id) === true
     // An idle status that differs from the idle before it only in
     // `subagentsRunning`, with no turn started since the last idle the host
     // handled as a turn ending, says a sub-agent started or stopped while the
@@ -16000,6 +16114,7 @@ export class Host {
       this.#recordSessionIndex(record.session, event.type === 'turn/completed' || event.type === 'session/started' || event.type === 'session/title')
       // last_completed_turn makes replayed completion observations inert.
       if (event.type === 'turn/completed') this.#sessionIndex.completed(runtime, record.session.id, Date.now(), String(event.turn.id))
+      if (ranHere && event.type === 'turn/completed') this.#recordTurnFiles(record, String(event.turn.id))
     }
     // The numbers moved because a turn just spent some: re-read that agent
     // only, and only when someone could be looking. Cheaper and fresher than

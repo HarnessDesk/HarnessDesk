@@ -64,6 +64,8 @@ const mount = (proposedApi: ProposedApiState | null, setProposedApi = vi.fn()) =
     getSnapshot: () => snapshot,
     listCapabilities: async () => [],
     loadProjectPlugins: async () => {},
+    checkPluginUpdates: async () => {},
+    readPluginIndex: async () => {},
     setProposedApi,
   } as unknown as AppStore
   act(() => {

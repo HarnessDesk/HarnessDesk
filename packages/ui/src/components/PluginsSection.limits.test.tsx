@@ -51,7 +51,7 @@ const plugin = (state: PluginState): PluginInstance =>
 
 const renderPlugins = (plugins: PluginInstance[]) => {
   const snapshot: AppSnapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id, runtimes: [runtime], plugins, contributions: [] }
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, listCapabilities: async () => [], loadProjectPlugins: async () => {} } as unknown as AppStore
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, listCapabilities: async () => [], loadProjectPlugins: async () => {}, checkPluginUpdates: async () => {}, readPluginIndex: async () => {} } as unknown as AppStore
   act(() => { root.render(<StoreProvider store={store}><PluginsTestPage /></StoreProvider>) })
 }
 
