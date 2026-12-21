@@ -851,6 +851,17 @@ line to every connected bridge, and the bridge relays it to its agent as MCP's
 `notifications/tools/list_changed`, so the agent asks for the list again
 instead of keeping the one it fetched at start.
 
+A Codex thread cannot be handed new tools: `dynamicTools` is accepted only on
+`thread/start`, and resuming or branching keeps the set the thread was made
+with. So its session answers `AgentSession.unofferedTools` instead — the tools
+the registry has now that its projection did not offer (a resumed or branched
+thread is measured from what the desk had as it opened here). After a plugin
+change the host asks every open conversation and puts one note
+(`plugin:next-conversation`) in each that names a tool it was not told about,
+saying the new tools arrive in the next conversation
+(`packages/server/src/plugin-tools-notice.ts`). The note starts no turn, and a
+conversation whose runtime leaves the method out is never told.
+
 Three rules the live runs taught, all load-bearing:
 
 1. **Resolve by name at call time, never by a pinned id.** Reloading a plugin

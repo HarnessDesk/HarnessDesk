@@ -322,6 +322,7 @@ import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { DevelopmentServers } from './servers.js'
 import { PluginJobs } from './plugin-jobs.js'
 import { JobNotices, JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, type NoticeStanding } from './job-notices.js'
+import { PluginToolsTold, PLUGIN_TOOLS_NOTICE, PLUGIN_TOOLS_NOTICE_KIND, PLUGIN_TOOLS_SETTLE_MS } from './plugin-tools-notice.js'
 import { Terminals } from './terminals.js'
 import { SeatHeldCards } from './seat-held-cards.js'
 import { SessionArchive } from './archive.js'
@@ -1367,6 +1368,10 @@ export class Host {
   readonly #jobs: PluginJobs
   /** Tells an agent that a job it started ended (`job-notices.ts`). */
   readonly #jobNotices: JobNotices
+  /** What each open conversation was told a plugin change did not bring it (`plugin-tools-notice.ts`). */
+  readonly #pluginToolsTold = new PluginToolsTold()
+  /** The look at open conversations a burst of plugin changes is waiting on. */
+  #pluginToolsLook: ReturnType<typeof setTimeout> | null = null
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -4713,6 +4718,8 @@ export class Host {
     const phoneScreenGone = this.options.phoneScreen?.dispose().catch(() => {})
     const serversGone = this.#servers.dispose()
     this.#jobNotices.dispose()
+    if (this.#pluginToolsLook) clearTimeout(this.#pluginToolsLook)
+    this.#pluginToolsLook = null
     const jobsGone = this.#jobs.dispose()
     this.options.computer?.engine.dispose()
     try { this.#consultAuthority?.close() } catch { this.#consultAuthorityFailed = true }
@@ -9766,6 +9773,9 @@ export class Host {
 
   #onExtensionEvent(event: ExtensionEvent): void {
     this.#push({ method: 'extension', params: { event } })
+    if (event.type === 'plugin/added' || event.type === 'plugin/updated' || event.type === 'plugin/removed' || event.type === 'contributions/changed') {
+      this.#lookForUnofferedTools()
+    }
     // The plugin has just appeared, carrying whatever config the kernel has
     // — which after a restart is nothing. Hand it what was stored, so the
     // settings page shows the rules in force rather than an empty form
@@ -9779,6 +9789,45 @@ export class Host {
         void this.#extensions?.reconfigure(id, stored).catch(() => undefined)
       }
     }
+  }
+
+  /**
+   * After a plugin change, once its burst of registry events settles: one note
+   * in each open conversation whose agent took its tools as it opened and now
+   * misses one it was not told about (`plugin-tools-notice.ts`). The note is
+   * the person's; no turn starts. A conversation whose agent hears of the
+   * change itself has a runtime that does not answer, and is left alone.
+   */
+  #lookForUnofferedTools(): void {
+    if (this.#pluginToolsLook || this.#disposed) return
+    this.#pluginToolsLook = setTimeout(() => {
+      this.#pluginToolsLook = null
+      if (this.#disposed) return
+      const open = this.registry.all().flatMap((record) => {
+        const live = record.live
+        if (!live?.unofferedTools) return []
+        let unoffered: readonly string[]
+        try { unoffered = live.unofferedTools() } catch { return [] }
+        return [{ key: String(sessionKey(record.runtime, record.session.id)), unoffered, record }]
+      })
+      const tell = new Set(this.#pluginToolsTold.look(open))
+      for (const { key, record } of open) {
+        if (!tell.has(key)) continue
+        // Said already, with nothing but notes since: the line still standing covers this plugin too.
+        const items = record.session.turns.at(-1)?.items ?? []
+        let standing = false
+        for (let at = items.length - 1; at >= 0 && items[at]!.type === 'notice'; at--) {
+          if ((items[at] as { kind?: string }).kind === PLUGIN_TOOLS_NOTICE_KIND) standing = true
+        }
+        if (standing) continue
+        // Each note is its own line: a later plugin's is never folded into an earlier one's count.
+        this.#onEvent(record.runtime, {
+          type: 'notice', class: 'conversation', kind: PLUGIN_TOOLS_NOTICE_KIND, sessionId: record.session.id,
+          contentKey: `${PLUGIN_TOOLS_NOTICE_KIND}:${randomBytes(6).toString('hex')}`, level: 'info', message: PLUGIN_TOOLS_NOTICE,
+        })
+      }
+    }, PLUGIN_TOOLS_SETTLE_MS)
+    this.#pluginToolsLook.unref?.()
   }
 
   async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']) {
