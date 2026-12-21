@@ -602,6 +602,14 @@ export class PhoneWorkspace {
     }
   }
 
+  /** The conversation of each Team seat the phone may open, keyed as `keyOf` keys it, to the id of the Team it lists. */
+  async teamSeats(): Promise<ReadonlyMap<string, string>> {
+    const seats = new Map<string, string>()
+    for (const input of await this.#ports.teams())
+      for (const member of input.members ?? []) if (member.readable !== false) seats.set(keyOf(member.session.runtime, member.session.id), input.view.goal.id)
+    return seats
+  }
+
   /** Open sessions and Teams as the phone lists them, newest first. */
   async workItems(limit = WORK_ITEMS): Promise<PhoneWorkItem[]> {
     const [{ rows: sessions }, inputs] = [this.sessionsList({ limit }), await this.#ports.teams()]

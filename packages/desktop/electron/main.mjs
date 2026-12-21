@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { accountCloudUrl, createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
+import { accountCloudUrl, accountStayCloudUrl, createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
 import electronUpdater from 'electron-updater'
 
 import { createInlineBrowserEngine } from './browser-engine.mjs'
@@ -39,6 +39,7 @@ import { readWindowState, writeWindowState } from './window-state.mjs'
 import { aboutWindowChrome, mainWindowChrome } from './window-chrome.mjs'
 import { isAppNavigation } from './navigation.mjs'
 import { helpLinks } from './help-links.mjs'
+import { createBrowserOpener } from './open-in-browser.mjs'
 import { createMachines } from './machines.mjs'
 import { createRemoteWindow } from './machines-window.mjs'
 
@@ -836,10 +837,13 @@ const start = async () => {
     // The indicator takes no clicks: a phone using an app may click what is under it, and under nothing else of ours.
     computerIndicatorWindows: () => computerIndicator.windowNumbers(),
     // The host pins the service origin and sign-in path before calling this.
-    // Cloud sign-in always leaves the embedded pane for the system browser.
-    accountOpenExternal: url => shell.openExternal(url),
-    // A build run out of a checkout signs in to staging, a released app to production; HARNESSDESK_CLOUD_URL wins.
+    // Cloud sign-in always leaves the embedded pane for the system browser,
+    // and fails when no browser opened, so the card can offer its link instead.
+    accountOpenExternal: createBrowserOpener({ platform: process.platform, openExternal: url => shell.openExternal(url) }),
+    // A build run out of a checkout signs in to staging, and keeps a production sign-in it already has; a released app,
+    // to production. HARNESSDESK_CLOUD_URL wins.
     accountCloudUrl: accountCloudUrl({ source: !app.isPackaged, env: process.env }),
+    accountStayCloudUrl: accountStayCloudUrl({ source: !app.isPackaged, env: process.env }),
     deskName: systemDeskName(),
     // At-rest protection for stored credentials comes from the OS: the
     // macOS Keychain, or the keystore Windows or Linux provides. Only the

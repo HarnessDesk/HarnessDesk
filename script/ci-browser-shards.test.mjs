@@ -245,18 +245,18 @@ test('Node tests run as the manifest deals them, each on its group’s runtime, 
   for (const gone of ['node-e2e', 'lead-e2e']) assert.throws(() => job(gone), undefined, `${gone} is dealt by the manifest now`)
 })
 
-const GATE_PARTS = [['node-tests', 'NODE_TESTS_RESULT'], ['ui-tests', 'UI_TESTS_RESULT'], ['gates', 'GATES_RESULT'], ['ios-native-tests', 'IOS_NATIVE_RESULT']]
+const GATE_PARTS = [['node-tests', 'NODE_TESTS_RESULT'], ['ui-tests', 'UI_TESTS_RESULT'], ['gates', 'GATES_RESULT'], ['ios-native-tests', 'IOS_NATIVE_RESULT'], ['plugins', 'PLUGINS_RESULT']]
 
 test('the gate check waits for every part of the gate and packaging waits for it', () => {
   const gate = job('verify')
   assert.ok(gate.includes("|| 'Build, typecheck, test'"))
-  assert.match(gate, /^    needs: \[node-tests, ui-tests, gates, ios-native-tests\]$/m)
+  assert.match(gate, /^    needs: \[changes, node-tests, ui-tests, gates, ios-native-tests, plugins\]$/m)
   assert.match(gate, /^    runs-on: ubuntu-latest$/m)
   for (const [part, key] of GATE_PARTS) {
     assert.ok(gate.includes(`${key}: \${{ needs.${part}.result }}`), key)
     // Each part builds what it runs against: none of them borrows another's checkout.
     if (part === 'ios-native-tests') { assert.match(job(part), /runs-on: macos-15/); assert.match(job(part), /run: node script\/test-ios-control\.mjs/); continue }
-    if (part !== 'ui-tests') assert.match(job(part), part === 'node-tests' ? /^      - name: Build\n        run: pnpm run build:node$/m : /^      - name: Build\n        run: pnpm run build$/m, `${part} builds`)
+    if (part !== 'ui-tests') assert.match(job(part), part === 'node-tests' || part === 'plugins' ? /^      - name: Build\n        run: pnpm run build:node$/m : /^      - name: Build\n        run: pnpm run build$/m, `${part} builds`)
     else assert.match(job(part), /^    needs: \[changes, ui-typecheck, ui-unit-tests\]$/m, 'UI tests aggregates jobs that build their own inputs')
   }
   assert.match(job('package'), /^    needs: verify$/m)
@@ -272,6 +272,24 @@ test('the gate check passes only when every part succeeded', () => {
       assert.match(output.stdout, new RegExp(`${part} did not succeed`))
     }
   }
+})
+
+test('the plugins part may be left out only when the planner ran and left it out', () => {
+  const all = Object.fromEntries(GATE_PARTS.map(([, key]) => [key, 'success']))
+  const plugins = job('plugins')
+  assert.match(plugins, /^    needs: changes$/m)
+  assert.match(plugins, /^    if: needs\.changes\.outputs\.plugins == 'true'$/m)
+  assert.match(plugins, /^          node-version: 26$/m)
+  assert.match(plugins, /^        run: node script\/plugins-out-of-process\.mjs$/m)
+  assert.ok(job('changes').includes('      plugins: ${{ steps.paths.outputs.plugins }}'))
+  const leftOut = { ...all, PLUGINS_RESULT: 'skipped', CHANGES_RESULT: 'success', PLUGINS_SELECTED: 'false' }
+  assert.equal(runAggregate('verify', leftOut).status, 0)
+  for (const [key, value] of [['PLUGINS_SELECTED', 'true'], ['PLUGINS_SELECTED', ''], ['CHANGES_RESULT', 'failure']]) {
+    const output = runAggregate('verify', { ...leftOut, [key]: value })
+    assert.equal(output.status, 1, `${key}=${value}`)
+    assert.match(output.stdout, /plugins did not succeed/)
+  }
+  assert.equal(runAggregate('verify', { ...leftOut, PLUGINS_RESULT: 'failure' }).status, 1, 'a failure is never left out')
 })
 
 test('changes compares the merge to its first parent and falls back on failed diff', () => {

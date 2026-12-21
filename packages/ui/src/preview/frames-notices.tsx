@@ -131,8 +131,30 @@ export const NoticesFrame = () => {
         },
       ],
     }
+    // A plugin installed while this conversation was open, for an agent that
+    // took its tools as the conversation opened: the desk's one line, as the
+    // host writes it. The task and file are placeholders.
+    const pluginScene = scene === 'conversation-plugin-added'
+    const pluginConversation: Session = {
+      ...emptyConversation,
+      title: 'Tidy the release notes',
+      updatedAt: original.createdAt + 300_000,
+      turns: [
+        {
+          id: 'plugin-turn-1' as never,
+          status: 'completed',
+          items: [
+            { id: 'plugin-user-1' as never, type: 'userMessage', content: [{ type: 'text', text: 'Fix the typos in RELEASE_NOTES.md.' }] },
+            { id: 'plugin-answer-1' as never, type: 'assistantMessage', phase: 'final', text: 'Fixed three typos in RELEASE_NOTES.md.' },
+            { id: 'plugin-note-1' as never, type: 'notice', kind: 'plugin:next-conversation', text: 'Plugin tools added since this conversation started arrive in your next conversation.' },
+          ],
+        },
+      ],
+    }
     const session = jobScene
       ? jobConversation
+      : pluginScene
+      ? pluginConversation
       : carryOnScene
       ? stuckConversation
       : mergeBackScene

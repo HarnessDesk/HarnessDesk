@@ -14,7 +14,12 @@ const door = async () => {
   const reached: { method: string; params: unknown }[] = []
   let attached: PhoneLinkControl | null = null
   const host = {
-    call: async (method: string, params: unknown) => { reached.push({ method, params }); return null },
+    call: async (method: string, params: unknown) => {
+      // The link reads the plugins' cards once as it starts, so it can tell the first change; that is no phone's request.
+      if (method === 'phone/cards/list') return { v: 1, blockSet: 1, plugins: [] }
+      reached.push({ method, params })
+      return null
+    },
     addBroadcaster: (_listener: (notification: WireNotification) => void) => () => {},
     attachPhoneLink: (control: PhoneLinkControl) => { attached = control },
   }

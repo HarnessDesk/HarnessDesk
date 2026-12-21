@@ -1,0 +1,22 @@
+{
+  "name": "@harnessdesk/plugin-testkit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tests a HarnessDesk plugin against the real plugin host: its own confined process, the permission gate, a scratch checkout and scripted agents.",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
+    }
+  },
+  "dependencies": {
+    "@harnessdesk/cordis-host": "workspace:*",
+    "@harnessdesk/extension-host": "workspace:*",
+    "@harnessdesk/protocol": "workspace:*"
+  },
+  "files": ["dist/src"],
+  "license": "MIT"
+}

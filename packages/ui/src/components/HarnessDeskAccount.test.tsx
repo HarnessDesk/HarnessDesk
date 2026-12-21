@@ -174,14 +174,54 @@ it('keeps other sign-out failures retryable', async () => {
 
 it('names the configured cloud host in the pending sign-in banner', () => {
   mount({ status: 'pending', desk: account.desk, phones: [], pending: { userCode: 'ABCD-EFGH', verifyUrl: 'https://staging.example.com/link#code=ABCD-EFGH', expiresAt: Math.floor(Date.now() / 1000) + 60 } }, true)
-  expect(container.textContent).toContain('Sign in on staging.example.com.')
+  expect(container.textContent).toContain('Sign in at staging.example.com/link.')
   expect(container.textContent).not.toContain('app.harnessdesk.app')
+})
+
+const pending = (openFailed?: boolean): HarnessDeskAccountStatus => ({ status: 'pending', desk: account.desk, phones: [],
+  pending: { userCode: 'ABCD-EFGH', verifyUrl: 'https://app.harnessdesk.app/link#code=ABCD-EFGH', expiresAt: Math.floor(Date.now() / 1000) + 60, ...(openFailed ? { openFailed } : {}) } })
+const actionNames = () => [...container.querySelectorAll('[data-slot="alert"] button, [role="status"] button')].map(one => one.textContent)
+
+it('always offers the sign-in link to copy, after opening the page again', async () => {
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  try {
+    mount(pending(), true)
+    expect(container.textContent).toContain('Finish in your browser')
+    expect(container.textContent).toContain('Sign in at app.harnessdesk.app/link. Match this code: ABCD-EFGH.')
+    expect(actionNames()).toEqual(['Open the page again', 'Copy link', 'Cancel'])
+    await act(async () => button('Copy link').click())
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('https://app.harnessdesk.app/link#code=ABCD-EFGH')
+    expect(container.textContent).toContain('Copied')
+  } finally { vi.unstubAllGlobals() }
+})
+
+// Linux desk with no browser, 2026-12-20: the card still said "Finish in your browser" and offered no way to the page.
+it('says when no browser opened, names the page to open on another device, and leads with Copy link', async () => {
+  mount(pending(true), true)
+  expect(container.textContent).toContain('Couldn’t open a browser')
+  expect(container.textContent).not.toContain('Finish in your browser')
+  expect(container.textContent).toContain('Open app.harnessdesk.app/link on another device and sign in. Match this code: ABCD-EFGH.')
+  expect(actionNames()).toEqual(['Copy link', 'Try again', 'Cancel'])
+  expect(button('Copy link').getAttribute('aria-label')).toBe('Copy link to the sign-in page')
+})
+
+it('says so when the link could not be copied', async () => {
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn(async () => { throw new Error('denied') }) } })
+  const exec = document.execCommand
+  document.execCommand = () => false
+  try {
+    mount(pending(true), true)
+    await act(async () => button('Copy link').click())
+    expect(container.textContent).toContain('The link could not be copied. Type the address instead.')
+  } finally { vi.unstubAllGlobals(); document.execCommand = exec }
 })
 
 it.each(['not a URL', 'javascript:alert(1)', 'file:///tmp/link'])('uses a generic browser instruction for an invalid approval URL: %s', verifyUrl => {
   mount({ status: 'pending', desk: account.desk, phones: [], pending: { userCode: 'ABCD-EFGH', verifyUrl, expiresAt: Math.floor(Date.now() / 1000) + 60 } }, true)
   expect(container.textContent).toContain('Sign in using your browser.')
   expect(container.textContent).not.toContain('app.harnessdesk.app')
+  expect(container.textContent).not.toContain('Copy link')
 })
 
 it('opens the existing phone route from the Mobile settings link', async () => {

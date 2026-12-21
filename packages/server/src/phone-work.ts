@@ -14,6 +14,7 @@ import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
 import type { StateStore } from './state.js'
 import type { PhoneWorkspace } from './phone-workspace.js'
+import type { TranscriptStore } from './transcripts.js'
 
 /**
  * The phone's view of the desk and its ordinary session controls. It composes the projections in
@@ -61,7 +62,9 @@ export interface PhoneWorkPorts {
   readonly cancelRecovery?: (id: string) => Promise<boolean>
   /** Host-only provenance, never supplied by the phone. */
   readonly chatControl?: (id: string, cwd: string) => Promise<LeadChatControl | undefined>
-  readonly workspace: Pick<PhoneWorkspace, 'workItems' | 'workUsage' | 'workSessions'>
+  readonly workspace: Pick<PhoneWorkspace, 'workItems' | 'workUsage' | 'workSessions'> & Partial<Pick<PhoneWorkspace, 'teamSeats'>>
+  /** The host's own transcript search, for a phone that looks for words inside its conversations. */
+  readonly transcripts?: Pick<TranscriptStore, 'searchMessages'>
   /** The Lead's work board, the same projection the window's right rail draws; null while no Lead runs here. */
   readonly leadWork?: () => Promise<LeadWorkBoard | null>
   /** The desk's one inbox, the one the bell and the phone's Inbox list: what the Work list's Needs you must agree with. */
@@ -72,6 +75,8 @@ export interface PhoneWorkPorts {
   readonly leadAutonomy?: () => Promise<LeadAutonomyView | null>
   /** The Lead's memory as the thread needs it: the proposals waiting and how much is kept; null while no Lead runs. */
   readonly leadMemory?: () => Promise<PhoneLeadMemory | null>
+  /** Plugin jobs as the Live Activity's rows (`PhoneCards.jobRows`); null when none runs or waits. */
+  readonly pluginJobs?: () => import('@harnessdesk/protocol').PhoneJobRows | null
   /** What the desk is called to the phone that paired with it. */
   readonly deskName: () => string
   readonly home: string | null
@@ -139,8 +144,13 @@ export interface PhoneWorkPorts {
 /** The controls the desk honours for a phone so far. The rest are left false, and the phone leaves them out. */
 const CAPABILITIES: PhoneWorkCapabilities = {
   startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false,
-  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true,
+  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, searchContent: true,
 }
+
+/** How long a phone's search looks before it answers with what it found, and how long a line it sends. */
+const SEARCH_TIME = 3000
+const SEARCH_LINE = 140
+const SEARCH_HITS = 20
 
 const AGENTS = 8
 /**
@@ -642,6 +652,8 @@ export class PhoneWork {
       return { id: String(id), name: scrub(this.#ports.seatName(id) ?? '', 60) || 'Agent', ...brandKeyField(this.#ports.seatBrand?.(id)),
         models, ...(unavailable ? { unavailable } : {}), ...(loading ? { loading } : {}), ...(id === runtime ? { default: true as const } : {}) }
     })
+    let pluginJobs: import('@harnessdesk/protocol').PhoneJobRows | null = null
+    try { pluginJobs = this.#ports.pluginJobs?.() ?? null } catch { /* A jobs list that cannot be read shows no rows. */ }
     let projects: string[] = []
     try { projects = [...this.#projectNames()].filter(([, roots]) => roots.length === 1).map(([name]) => name).sort().slice(0, 50) } catch { /* Unreadable admission metadata is not a project choice. */ }
     return {
@@ -653,6 +665,7 @@ export class PhoneWork {
       ...(autonomy ? { autonomy: phoneAutonomy(autonomy) } : {}),
       ...(memory ? { memory: phoneMemory(memory) } : {}),
       ...(waiting.length ? { workWaiting: waiting.map(entry => ({ ...entry, title: scrub(entry.title, 120) || 'Untitled' })) } : {}),
+      ...(pluginJobs ? { pluginJobs } : {}),
       models, agents, flows: this.#ports.startTeam && projects.length > 0 ? [{ id: 'plan', name: 'Plan on desktop', seats: [] }] : [], commands: [],
       ...(startDefaults && Object.keys(startDefaults).length ? { startDefaults } : {}),
       capabilities: { ...CAPABILITIES, attach: ids.some(id => this.#ports.imageInput?.(id)), startTeam: !!this.#ports.startTeam && projects.length > 0, choosePermissions: this.#ports.setOption !== undefined && this.#ports.liveOptions !== undefined, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: agents.some(agent => agent.models.length > 0 || agent.loading) || models.length > 0, chooseAgent: agents.length > 1 },
@@ -763,6 +776,50 @@ export class PhoneWork {
 
   sessionsList(params: HostParams<'workspace/sessions/list'>): HostResult<'workspace/sessions/list'> {
     return this.#ports.workspace.workSessions(params)
+  }
+
+  /**
+   * Words inside the conversations the phone lists: its own sessions (open or archived, as it asks) and, among the
+   * open ones, the Teams whose seats it may open, each named by the id the phone lists it under. A line is redacted as
+   * a thread's text is, and a match counts only where the words survive that, so a search never tells the phone of
+   * words it could not read in the thread itself.
+   */
+  async sessionsSearch(params: HostParams<'phone/sessions/search'>): Promise<HostResult<'phone/sessions/search'>> {
+    const archived = params.archived === true
+    const search = this.#ports.transcripts
+    if (!search) return { v: 1, hits: [], complete: true }
+    const seats: ReadonlyMap<string, string> = archived ? new Map() : await this.#ports.workspace.teamSeats?.() ?? new Map()
+    const needle = params.query.trim().replace(/\s+/g, ' ').toLowerCase()
+    const listed = (runtime: string, id: string): { id: string; kind: 'session' | 'team' } | null => {
+      const team = seats.get(`${runtime}\u0000${id}`)
+      if (team !== undefined) return { id: team, kind: 'team' }
+      const agent = runtimeId(runtime), session = makeSessionId(id)
+      if (this.#ports.seatName(agent) === null || !this.#ports.isOwn(agent, session, archived)) return null
+      return (this.#ports.summary(agent, session)?.archived === true) === archived ? { id: `${runtime}:${id}`, kind: 'session' } : null
+    }
+    // A Team is one row on the phone however many of its seats matched.
+    const named = new Map<string, { id: string; kind: 'session' | 'team' } | null>()
+    const shown = new Set<string>()
+    const now = this.#ports.now
+    const { hits, complete } = search.searchMessages(needle, {
+      limit: Math.min(params.limit ?? SEARCH_HITS, 50), deadline: now() + SEARCH_TIME, now,
+      accept: (runtime, id) => {
+        const key = `${runtime}:${id}`
+        if (!named.has(key)) named.set(key, listed(runtime, id))
+        const row = named.get(key)
+        return row !== null && row !== undefined && !shown.has(row.id)
+      },
+      // The message as its thread shows it: a value hidden there as a whole stays hidden when one of its lines matches.
+      view: message => scrubText(message, Infinity),
+      pick: found => {
+        const row = named.get(`${found.runtime}:${found.id}`)
+        const clipped = row && !shown.has(row.id) ? searchLine(scrub(found.line, Infinity), needle) : null
+        if (!row || !clipped) return null
+        shown.add(row.id)
+        return { id: row.id, kind: row.kind, ...clipped, role: found.role }
+      },
+    })
+    return { v: 1, hits, complete }
   }
 
   /** Scrub before comparing, so every advertised name round-trips and redaction cannot hide an ambiguity. */
@@ -1166,4 +1223,24 @@ export class WorkspaceFeed {
     if (this.#timer) clearTimeout(this.#timer)
     this.#timer = null
   }
+}
+
+/** The mark the scrub leaves where it took something out. */
+const REDACTED = '…'
+
+/**
+ * The redacted line cut to about `SEARCH_LINE` characters around the match, or null where it has none a person can read.
+ * A match that touches the scrub's mark is not counted: the words the mark stands in for were never shown.
+ */
+const searchLine = (line: string, needle: string): { line: string; start: number; end: number } | null => {
+  const lower = line.toLowerCase()
+  let at = lower.indexOf(needle)
+  while (at !== -1 && lower.slice(at, at + needle.length).includes(REDACTED)) at = lower.indexOf(needle, at + 1)
+  if (at === -1) return null
+  if (line.length <= SEARCH_LINE) return { line, start: at, end: at + needle.length }
+  const before = Math.max(0, Math.floor((SEARCH_LINE - needle.length) / 3))
+  const to = Math.min(line.length, Math.max(0, at - before) + SEARCH_LINE)
+  const from = Math.max(0, to - SEARCH_LINE)
+  const start = at - from + (from > 0 ? 1 : 0)
+  return { line: `${from > 0 ? '…' : ''}${line.slice(from, to)}${to < line.length ? '…' : ''}`, start, end: start + needle.length }
 }

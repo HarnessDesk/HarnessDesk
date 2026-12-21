@@ -892,6 +892,8 @@ export class FakeSession implements AgentSession {
   readonly decisions: ApprovalDecision[] = []
   /** Every steer, with whether the host said it was relayed rather than the person's own. */
   readonly steers: { readonly input: readonly UserContent[]; readonly relayed: boolean }[] = []
+  /** Set by a test to play an agent whose tool list was fixed as its conversation opened. */
+  unofferedTools?: () => readonly string[]
 
   #values: Record<string, OptionValue>
 

@@ -63,6 +63,18 @@ const NATIVE = [
   /^script\/lib\//, // Native launch helpers and temporary-directory cleanup.
 ]
 
+// What a built-in plugin's packed copy is made from, installed by and run in
+// (script/plugins-out-of-process.mjs): that job runs when one of these changes.
+const PLUGIN_PATH = [
+  ...SHARED,
+  /^packages\/(?:plugins|protocol|cordis-host|extension-host|extension-protocol|cli|plugin-testkit|plugin-types)\//,
+  /^script\/plugins-out-of-process(?:\.test)?\.mjs$/,
+]
+
+/** Whether the built-ins' outside path needs checking: always, unless a bounded change names its paths and none is on it. */
+export const pluginsPlan = (tier, paths) => tier !== 'bounded' || !Array.isArray(paths) || paths.length === 0
+  || paths.some(path => PLUGIN_PATH.some(pattern => pattern.test(path)))
+
 export function serverSpecs(root, inputs) {
   const suite = join(root, 'e2e/ui-system')
   const files = directory => readdirSync(directory, { withFileTypes: true }).flatMap(entry =>
@@ -318,7 +330,7 @@ export function planChange(root, { event, paths, headBranch = '', refName = '', 
   return {
     browser: plan.browser, native: decision.native, server_specs: JSON.stringify(specs),
     browser_specs: plan.specs, matrix: plan.matrix, shard_count: plan.count, shards: plan.shards,
-    record: plan.record, tier, summary: plan.summary,
+    record: plan.record, tier, plugins: pluginsPlan(tier, knownPaths ? paths : null), summary: plan.summary,
   }
 }
 
@@ -414,6 +426,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   process.stdout.write([
     `browser=${plan.browser}`, `native=${plan.native}`, `server_specs=${plan.server_specs}`,
     `browser_specs=${plan.browser_specs}`, `matrix=${plan.matrix}`, `shard_count=${plan.shard_count}`, `shards=${plan.shards}`, `record=${plan.record}`,
-    `tier=${plan.tier}`, `summary=${plan.summary}`, '',
+    `tier=${plan.tier}`, `plugins=${plan.plugins}`, `summary=${plan.summary}`, '',
   ].join('\n'))
 }
