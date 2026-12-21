@@ -31,11 +31,13 @@ type DynamicToolCallParams = CodexProtocol.v2.DynamicToolCallParams
 export class ToolProjection {
   #byKey = new Map<string, ContributionId>()
   #revision = new Map<string, number>()
+  #withheld: readonly string[] = []
 
   /** Rebuilds the projection for a scope and returns what Codex should be told. */
   build(registry: CapabilityRegistry, scope: ScopeQuery, withheld: readonly string[] = []): DynamicToolSpec[] {
     this.#byKey.clear()
     this.#revision.clear()
+    this.#withheld = [...withheld]
     // 0.149.0 replaced the flat `{ namespace, name }` spec with a tagged union:
     // a namespace is now one spec carrying its tools, so the projection groups
     // rather than emitting one entry per tool.
@@ -105,6 +107,18 @@ export class ToolProjection {
       }
     }
     return undefined
+  }
+
+  /**
+   * The tools `registry` has now for `scope` that this projection did not
+   * offer, as Codex would know them (`namespace/name`), holding back what it
+   * held back. Codex takes `dynamicTools` only on `thread/start`, so these
+   * are tools the thread cannot call until a new one starts.
+   */
+  unoffered(registry: CapabilityRegistry, scope: ScopeQuery): string[] {
+    const now = new ToolProjection()
+    now.build(registry, scope, this.#withheld)
+    return [...now.#byKey.keys()].filter((key) => !this.#byKey.has(key))
   }
 
   get size(): number {

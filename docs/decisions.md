@@ -10342,3 +10342,36 @@ shows two jobs beneath it, with the rest counted, so a plugin that starts many
 jobs cannot push the desk off the lock screen. Notes, rows and summaries all
 leave with a plugin that stops or is removed, as its cards do; notes are kept
 in memory, so a restart of the desk forgets them as well.
+
+## A plugin installed during a conversation is told there, not carried — 2026-12-20
+
+Some agents take their tools once, as a conversation opens. A Codex thread
+accepts `dynamicTools` only on `thread/start`; resuming or branching it keeps
+the set it was made with. So a plugin installed while such a conversation is
+open never reaches it, and before this the agent was the one who said so, as
+"the requested tools are unavailable", with nothing on the desk to explain it.
+An agent behind the tool bridge has no such gap: the bridge relays MCP's
+`tools/list_changed`, and the agent lists its tools again.
+
+Carrying the tools in would mean starting a new thread under the conversation
+and moving its history across. That changes what the agent remembers and how
+the conversation is stored, for a plugin the person may not even mean to use
+there; a person who does can start a new conversation, which is cheaper and
+says what it does. So the conversation is told instead. A session that cannot
+be handed new tools answers `AgentSession.unofferedTools`: the tools the
+registry has now that it was not offered, by the names the agent would know.
+After a plugin change, once its burst of registry events settles, the host
+asks every open conversation and puts one note in each that names a tool it
+was not told about yet: the new tools arrive in the next conversation you
+start.
+
+The note is the person's, not the agent's: it starts no turn and never reaches
+the model, because the agent cannot act on it. It is said once per plugin,
+not once per registry event, and a note already standing at the end of the
+conversation covers a second plugin installed straight after. A removed tool
+is not counted, since a call to it is already answered with why it failed. A
+resumed or branched thread is measured from what the desk had as it opened
+here, because the set the thread was made with is the agent's and the desk
+did not keep it. Rejected: changing the install result to say the tools reach
+only new conversations, because for an agent behind the bridge that is not
+true; the conversation that misses them is where it needs saying.

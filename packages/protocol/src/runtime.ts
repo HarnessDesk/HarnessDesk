@@ -1503,6 +1503,19 @@ export interface AgentSession {
   settings(): SessionSettings
   /** Reserve history identities retained by the host but possibly omitted by a replay. */
   reserveTurnIds?(ids: readonly TurnId[]): void
+  /**
+   * The plugin tools the desk has now that this conversation's agent was
+   * never offered, by the names the agent would know them by.
+   *
+   * Only a runtime that fixes an agent's tool list when its conversation
+   * opens implements this. One whose agent hears of a change mid-conversation
+   * (MCP's `tools/list_changed`) leaves it out: nothing is missing there.
+   * After a plugin change the host asks every open conversation, and puts a
+   * note in each one that names a tool it has not been told about yet — the
+   * new tools arrive in the next conversation, not this one. A tool taken
+   * away is not missing: a call to it is answered with why it failed.
+   */
+  unofferedTools?(): readonly string[]
 
   /**
    * Start a turn. Resolves once the runtime has accepted the input.
