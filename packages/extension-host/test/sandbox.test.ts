@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after, test } from 'node:test'
+import { join, resolve } from 'node:path'
+import { after, test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 import { runtimeId, sessionId } from '@harnessdesk/protocol'
 
-import { choosePluginRuntime, hostPluginRuntime, real, type PluginRuntime } from '../src/confinement.js'
+import { hostPluginRuntime, probePluginRuntime, real, type PluginRuntime, type PluginRuntimeChoice } from '../src/confinement.js'
 import { choosePluginSandbox, probePluginSandbox, runtimeFolder, sandboxed, seatbeltProfile, SANDBOX_EXEC } from '../src/sandbox.js'
 import { Hosts } from './hosts.js'
 
@@ -24,51 +26,94 @@ import { Hosts } from './hosts.js'
 const hosts = new Hosts()
 after(() => hosts.settle())
 
-const CHILD_ENTRY = new URL('../src/child.js', import.meta.url).pathname
+const probePath = (relative: string): string => fileURLToPath(new URL(relative, import.meta.url))
+const CHILD_ENTRY = probePath('../src/child.js')
+const DESKTOP_NODE = probePath(`../../../desktop/.lead-node/${process.arch}/bin/node`)
+// Packaging sets this to the executable inside the app, which must pass both probes.
+const requiredNode = process.env['HARNESSDESK_SANDBOX_TEST_NODE']
+const unsupportedHost = requiredNode === undefined && process.versions.node.startsWith('22.')
+  ? 'Node 22 lacks --no-allow-net'
+  : false
+const exec = promisify(execFile)
 
-/**
- * A runtime that runs under the sandbox here: this Node, the desktop's own
- * (`packages/desktop/.lead-node`, once a desktop start has prepared it), or
- * the one named by `HARNESSDESK_SANDBOX_TEST_NODE`. A Node that loads its
- * libraries from outside its own folder, as a package manager's build can,
- * does not run under it, and falls back as the host would.
- */
-const sandboxable = await (async (): Promise<{ readonly runtime: PluginRuntime } | { readonly runtime: null; readonly reason: string }> => {
-  if (process.platform !== 'darwin') return { runtime: null, reason: 'the operating-system sandbox is built for macOS only' }
-  const candidates: PluginRuntime[] = [hostPluginRuntime()]
-  const desktop = new URL(`../../../desktop/.lead-node/${process.arch}/bin/node`, import.meta.url).pathname
-  for (const named of [process.env['HARNESSDESK_SANDBOX_TEST_NODE'], existsSync(desktop) ? desktop : undefined]) {
-    if (!named) continue
-    const version = await new Promise<string>((resolve) => {
-      const child = spawn(named, ['-p', 'process.versions.node'], { stdio: ['ignore', 'pipe', 'ignore'] })
-      let out = ''
-      child.stdout.on('data', (chunk: Buffer) => { out += chunk.toString() })
-      child.once('close', () => resolve(out.trim()))
-      child.once('error', () => resolve(''))
-    })
-    if (version) candidates.push({ binary: named, version, electron: false, label: 'a self-contained runtime' })
+const checkConfinement = async (binary?: string): Promise<PluginRuntimeChoice> => {
+  try {
+    const runtime: PluginRuntime = binary === undefined ? hostPluginRuntime() : {
+      binary,
+      version: (await exec(binary, ['-p', 'process.versions.node'])).stdout.trim(),
+      electron: false,
+      label: 'a self-contained runtime',
+    }
+    const probe = await probePluginRuntime(runtime, CHILD_ENTRY)
+    return probe.supported ? { runtime } : { runtime: null, reason: `${runtime.binary}: ${probe.reason}` }
+  } catch (error) {
+    return { runtime: null, reason: `${binary ?? process.execPath}: ${String(error)}` }
   }
-  const reasons: string[] = []
-  for (const runtime of candidates) {
+}
+
+let confinement: Promise<PluginRuntimeChoice> | undefined
+const confinementChoice = (): Promise<PluginRuntimeChoice> =>
+  confinement ??= unsupportedHost
+    ? Promise.resolve({ runtime: null, reason: unsupportedHost })
+    : checkConfinement(requiredNode)
+
+const requireConfinement = async (): Promise<PluginRuntime> => {
+  const choice = await confinementChoice()
+  if (!choice.runtime) assert.fail(`confinement probe failed: ${choice.reason}`)
+  return choice.runtime
+}
+
+const checkSandbox = async (choice: PluginRuntimeChoice): Promise<PluginRuntimeChoice> => {
+  if (!choice.runtime) return choice
+  const { runtime } = choice
+  try {
     const probe = await probePluginSandbox(runtime, CHILD_ENTRY)
-    if (probe.supported) return { runtime }
-    reasons.push(`${runtime.binary}: ${probe.reason}`)
+    return probe.supported ? choice : { runtime: null, reason: `${runtime.binary}: ${probe.reason}` }
+  } catch (error) {
+    return { runtime: null, reason: `${runtime.binary}: ${String(error)}` }
   }
-  return { runtime: null, reason: `no runtime here runs under the sandbox (${reasons.join('; ')}); set HARNESSDESK_SANDBOX_TEST_NODE to a self-contained Node` }
-})()
-const onMac = sandboxable.runtime ? {} : { skip: sandboxable.reason }
+}
 
-/**
- * The sandbox is asked for only around a confined process, and a process
- * runs confined only on a runtime whose permission model refuses the
- * network (`--no-allow-net`), which Node 22 does not have. There a plugin
- * runs unconfined, so the cases of a confined plugin without the sandbox
- * cannot arise, and they say so when they skip.
- */
-const confining = await choosePluginRuntime([hostPluginRuntime()], CHILD_ENTRY)
-const confines = confining.runtime ? {} : { skip: `this Node cannot confine a plugin's process, so no sandbox is asked for: ${confining.reason}` }
+const sandboxChoice = async (): Promise<PluginRuntimeChoice> => {
+  if (process.platform !== 'darwin') return { runtime: null, reason: 'the operating-system sandbox is built for macOS only' }
+  const first = await checkSandbox(await confinementChoice())
+  if (first.runtime || requiredNode !== undefined || !existsSync(DESKTOP_NODE)) return first
+  const desktop = await checkSandbox(await checkConfinement(DESKTOP_NODE))
+  return desktop.runtime ? desktop : { runtime: null, reason: `${first.reason}; ${desktop.reason}` }
+}
+
+let sandbox: Promise<PluginRuntimeChoice> | undefined
+const runtimeUnderSandbox = async (t: TestContext): Promise<PluginRuntime | null> => {
+  const choice = await (sandbox ??= sandboxChoice())
+  if (choice.runtime) return choice.runtime
+  if (requiredNode !== undefined) assert.fail(`the required sandbox runtime failed verification: ${choice.reason}`)
+  t.skip(choice.reason)
+  return null
+}
 
 // ------------------------------------------------------------ the profile
+
+test('probe paths use the checkout’s filesystem spelling, including spaces', () => {
+  assert.equal(probePath('../src/child with spaces.js'), resolve(import.meta.dirname, '../src/child with spaces.js'))
+  assert.equal(CHILD_ENTRY, resolve(import.meta.dirname, '../src/child.js'))
+  assert.equal(DESKTOP_NODE, resolve(import.meta.dirname, `../../../desktop/.lead-node/${process.arch}/bin/node`))
+})
+
+test('a missing explicitly named runtime fails the confinement cases', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'hd-sandbox-runtime-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const binary = join(directory, 'missing-node')
+  const run = spawnSync(process.execPath, [
+    '--test', '--test-name-pattern=^turned off, a confined plugin', import.meta.filename,
+  ], {
+    encoding: 'utf8',
+    env: { ...process.env, NODE_TEST_CONTEXT: undefined, HARNESSDESK_SANDBOX_TEST_NODE: binary },
+    timeout: 10_000,
+  })
+  assert.ifError(run.error)
+  assert.equal(run.status, 1, run.stdout + run.stderr)
+  assert.match(run.stdout, /confinement probe failed: .*ENOENT/)
+})
 
 test('every grant in the profile is the path it resolves to, and the path given is only resolved through', async (t) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-sandbox-profile-')))
@@ -153,8 +198,9 @@ socket.once('connect', () => { out.connect = 'done'; socket.destroy(); console.l
 socket.once('error', (error) => { out.connect = error.code; console.log(JSON.stringify(out)) })
 `
 
-test('inside the sandbox the kernel refuses reads outside the grants, the home folder, every write, programs, signals to others and the network', onMac, async (t) => {
-  const runtime = sandboxable.runtime!
+test('inside the sandbox the kernel refuses reads outside the grants, the home folder, every write, programs, signals to others and the network', async (t) => {
+  const runtime = await runtimeUnderSandbox(t)
+  if (!runtime) return
   // Named through a link, as the temporary folder is on macOS (`/var`), so
   // the grant only holds if the profile names it canonically.
   const made = await realpath(await mkdtemp(join(tmpdir(), 'hd-sandbox-')))
@@ -194,8 +240,10 @@ test('inside the sandbox the kernel refuses reads outside the grants, the home f
   assert.equal(existsSync(join(outside, 'new.txt')) || existsSync(join(allowed, 'new.txt')) || existsSync(join(outside, 'made')), false, 'nothing was written')
 })
 
-test('the probe accepts the runtime only because the kernel refused all six', onMac, async () => {
-  assert.deepEqual(await probePluginSandbox(sandboxable.runtime!, CHILD_ENTRY), { supported: true })
+test('the probe accepts the runtime only because the kernel refused all six', async (t) => {
+  const runtime = await runtimeUnderSandbox(t)
+  if (!runtime) return
+  assert.deepEqual(await probePluginSandbox(runtime, CHILD_ENTRY), { supported: true })
   assert.ok(existsSync(SANDBOX_EXEC))
 })
 
@@ -222,9 +270,11 @@ export const plugin = {
   return store
 }
 
-test('an installed plugin on a runtime that passes runs inside the sandbox and the permission model, and works', onMac, async (t) => {
+test('an installed plugin on a runtime that passes runs inside the sandbox and the permission model, and works', async (t) => {
+  const runtime = await runtimeUnderSandbox(t)
+  if (!runtime) return
   const store = await installed(t)
-  const host = hosts.make('sandbox', { env: { HARNESSDESK_PLUGINS: store }, runtimes: [sandboxable.runtime!] })
+  const host = hosts.make('sandbox', { env: { HARNESSDESK_PLUGINS: store }, runtimes: [runtime] })
   t.after(() => host.dispose())
   await host.loadInstalledPlugins()
   const tool = host.list('tool').find((entry) => entry.name === 'greet')
@@ -232,15 +282,16 @@ test('an installed plugin on a runtime that passes runs inside the sandbox and t
   const result = await host.invokeTool(tool.id, {}, scope)
   assert.ok(result.ok && result.content[0]?.type === 'text' && result.content[0].text.startsWith('from its own folder '))
   const stats = await host.stats()
-  assert.deepEqual(stats.processes?.[0]?.confinement, { confined: true, runtime: `${sandboxable.runtime!.label} (Node ${sandboxable.runtime!.version})`, sandbox: { applied: true } })
+  assert.deepEqual(stats.processes?.[0]?.confinement, { confined: true, runtime: `${runtime.label} (Node ${runtime.version})`, sandbox: { applied: true } })
   // The process the host watches and stops is the sandboxed runtime itself.
   const pid = Number(result.ok && result.content[0]?.type === 'text' ? result.content[0].text.split(' ').pop() : NaN)
   assert.equal(pid, stats.processes?.[0]?.pid)
 })
 
-test('a later runtime that runs under the sandbox is preferred to an earlier one that only confines', onMac, async (t) => {
+test('a later runtime that runs under the sandbox is preferred to an earlier one that only confines', async (t) => {
+  const passing = await runtimeUnderSandbox(t)
+  if (!passing) return
   const store = await installed(t)
-  const passing = sandboxable.runtime!
   const host = hosts.make('later runtime', {
     env: { HARNESSDESK_PLUGINS: store },
     runtimes: [{ ...passing, label: 'the first candidate' }, passing],
@@ -252,10 +303,12 @@ test('a later runtime that runs under the sandbox is preferred to an earlier one
   assert.deepEqual((await host.stats()).processes?.[0]?.confinement, { confined: true, runtime: `${passing.label} (Node ${passing.version})`, sandbox: { applied: true } })
 })
 
-test('a runtime the sandbox cannot hold runs its plugins confined without it, and says why', confines, async (t) => {
+test('a runtime the sandbox cannot hold runs its plugins confined without it, and says why', { skip: unsupportedHost }, async (t) => {
+  const runtime = await requireConfinement()
   const store = await installed(t)
   const host = hosts.make('no sandbox', {
     env: { HARNESSDESK_PLUGINS: store },
+    runtimes: [runtime],
     probeSandbox: async () => ({ supported: false, reason: 'could not run under the sandbox (SIGABRT)' }),
   })
   t.after(() => host.dispose())
@@ -270,9 +323,10 @@ test('a runtime the sandbox cannot hold runs its plugins confined without it, an
   assert.match(sandbox?.reason ?? '', process.platform === 'darwin' ? /could not run under the sandbox \(SIGABRT\)$/ : /^no operating-system sandbox on /)
 })
 
-test('turned off, a confined plugin runs without the sandbox', confines, async (t) => {
+test('turned off, a confined plugin runs without the sandbox', { skip: unsupportedHost }, async (t) => {
+  const runtime = await requireConfinement()
   const store = await installed(t)
-  const host = hosts.make('sandbox off', { env: { HARNESSDESK_PLUGINS: store }, sandbox: false })
+  const host = hosts.make('sandbox off', { env: { HARNESSDESK_PLUGINS: store }, runtimes: [runtime], sandbox: false })
   t.after(() => host.dispose())
   await host.loadInstalledPlugins()
   const confinement = (await host.stats()).processes?.[0]?.confinement
