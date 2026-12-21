@@ -94,7 +94,7 @@ test('root help reports an output failure through the normal error boundary', as
 })
 
 test('the executable command table covers exactly the public client surface', () => {
-  assert.deepEqual(COMMANDS.map(command => command.name), ['desks', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run start', 'run show', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
+  assert.deepEqual(COMMANDS.map(command => command.name), ['desks', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run start', 'run show', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting', 'plugin inspect', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
   const methods = new Set<string>(COMMANDS.flatMap(command => [...command.methods]))
   for (const command of COMMANDS) for (const method of command.methods) { const tier = clientTierFor(method, 'action' in command ? { action: command.action } : undefined); assert.ok(tier === 'read' || tier === command.tier, `${command.name}: ${method}`) }
   for (const method of methods) assert.ok(Object.hasOwn(CLIENT_METHODS, method), method)
@@ -454,6 +454,91 @@ test('library show sanitizes descriptions and prints copies, agent reach, usage 
   assert.match(result.stdout, /counted in conversations this desk stored/)
   assert.match(result.stdout, /examples\/demo\.md.*12 bytes/)
   assert.deepEqual(rig.calls.map(call => call.method), ['client/hello', 'library/read', 'library/definition', 'library/definition', 'library/usage'])
+})
+
+const PLUGIN_OFFER = {
+  apiVersion: '1.3.0',
+  services: ['commands', 'fs', 'tools'],
+  proposals: [{ name: 'app', description: 'A screen of its own.', allowed: false }, { name: 'jobs', description: 'Long work.', allowed: true }],
+}
+const DESCRIBED = {
+  id: 'acme.release', name: 'Release', version: '1.2.3', description: 'Ships a \u001b[31mbuild\u001b[0m.',
+  source: { kind: 'local', path: '/work/plugins/release' }, enabled: true,
+  state: { type: 'failed', message: 'It failed to load: \u001b[31mboom\u001b[0m' },
+  permissions: { workspace: { read: false, write: false }, shell: true, network: { hosts: [] }, agents: { invoke: false }, ui: { contribute: false }, browser: false, computer: false, ios: false, android: false, editor: false, team: false, forge: false, secrets: [{ name: 'release', label: 'Release token', kind: 'bearer', hosts: ['api.acme.dev'] }] },
+  grants: ['Run programs on this machine', 'Sign requests to api.acme.dev with the "Release token" secret you enter for it'],
+  tools: [{ name: 'status', namespace: 'acme.release', title: 'Release status', description: 'Says where the release is.', inputSchema: { type: 'object', properties: { build: { type: 'string' }, note: { type: 'string' } }, required: ['build'] }, requiresApproval: true, action: null }],
+  jobs: [{ name: 'upload', title: 'Upload a build', description: null, inputSchema: { type: 'object', properties: {} } }],
+  actions: [{ id: 'publish', sentence: 'Publish {build}', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false }],
+  settingsSchema: { type: 'object', properties: { channel: { type: 'string' }, retries: { type: 'integer' } }, required: ['channel'] },
+}
+
+test('plugin inspect without an id shows what the desk offers plugins', async t => {
+  const rig = await libraryDesk(t, [], {}, {}, { 'plugin/api': PLUGIN_OFFER })
+  const result = await runCli(t, ['plugin', 'inspect'])
+  assert.equal(result.code, 0, result.stderr)
+  assert.equal(result.stdout, [
+    'Plugin API  1.3.0',
+    'Services  commands, fs, tools',
+    'Proposals',
+    '  app  off here  A screen of its own.',
+    '  jobs  runs here  Long work.',
+    'A plugin that names one runs once Allow proposed APIs is on in Customize › Plugins, under Developer.',
+    '',
+  ].join('\n'))
+  assert.deepEqual(rig.calls.map(call => call.method), ['client/hello', 'plugin/api'])
+
+  const json = await runCli(t, ['plugin', 'inspect', '--json'])
+  assert.equal(json.code, 0, json.stderr)
+  assert.deepEqual(JSON.parse(json.stdout), PLUGIN_OFFER)
+})
+
+test('plugin inspect <id> shows one plugin, its state and reason, grants, tools, jobs, steps and settings shape', async t => {
+  const rig = await libraryDesk(t, [], {}, {}, { 'plugin/describe': (params: { pluginId: string }) => params.pluginId === DESCRIBED.id ? DESCRIBED : null })
+  const result = await runCli(t, ['plugin', 'inspect', 'acme.release'])
+  assert.equal(result.code, 0, result.stderr)
+  assert.doesNotMatch(result.stdout, /\x1b/)
+  assert.equal(result.stdout, [
+    'Release  acme.release  1.2.3',
+    'Description  Ships a build.',
+    'Source  /work/plugins/release',
+    'State  failed: It failed to load: boom',
+    'May',
+    '  Run programs on this machine',
+    '  Sign requests to api.acme.dev with the "Release token" secret you enter for it',
+    'Tools',
+    '  acme.release.status  asks first  Says where the release is.',
+    '    input  build: string, note?: string',
+    'Job kinds',
+    '  upload  Upload a build',
+    '    input  nothing',
+    'Steps it asks about',
+    '  publish  Publish {build}  final  public',
+    'Settings  channel: string, retries?: integer',
+    'Whole schemas: --json',
+    '',
+  ].join('\n'))
+  assert.deepEqual(rig.calls.filter(call => call.method !== 'client/hello'), [{ method: 'plugin/describe', params: { pluginId: 'acme.release' } }])
+
+  const json = await runCli(t, ['plugin', 'inspect', 'acme.release', '--json'])
+  assert.deepEqual(JSON.parse(json.stdout), DESCRIBED, 'the whole schemas, as the desk said them')
+})
+
+test('plugin inspect says a plugin that is off is off, and refuses an id the desk does not have', async t => {
+  await libraryDesk(t, [], {}, {}, {
+    'plugin/describe': (params: { pluginId: string }) => params.pluginId === DESCRIBED.id
+      ? { ...DESCRIBED, enabled: false, state: { type: 'disposed' }, tools: [], jobs: [], actions: [], settingsSchema: null } : null,
+  })
+  const off = await runCli(t, ['plugin', 'inspect', 'acme.release'])
+  assert.equal(off.code, 0, off.stderr)
+  assert.match(off.stdout, /^State {2}off$/m)
+  assert.match(off.stdout, /^Tools {2}none$/m)
+  assert.match(off.stdout, /^Settings {2}none$/m)
+
+  const missing = await runCli(t, ['plugin', 'inspect', 'acme.missing'])
+  assert.equal(missing.code, 1)
+  assert.equal(missing.stdout, '')
+  assert.equal(missing.stderr, 'No plugin called acme.missing on this desk.\n')
 })
 
 test('library show --text prints only the first readable definition, with human text sanitized', async t => {
