@@ -67,7 +67,7 @@ const scope = { runtime: runtimeId('fixture'), sessionId: sessionId('s1') }
 const setup = async (
   t: { after(fn: () => Promise<void>): void },
   limits: Partial<PluginLimits> | null,
-  more: { readonly readResident?: null; readonly healthyRunMs?: number } = {},
+  more: { readonly readResident?: null; readonly healthyRunMs?: number; readonly confine?: false } = {},
 ) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-limits-')))
   const store = join(base, 'plugins')
@@ -174,6 +174,26 @@ test('memory readings asked for together cost one reading', async () => {
   assert.deepEqual(asked, [[1, 2]])
 })
 
+test('stopped watches get no reading and only live pids reach the system reader', async () => {
+  const asked: number[][] = []
+  const read = coalescedResident(async (pids) => {
+    asked.push([...pids])
+    return new Map(pids.map((pid) => [pid, pid * 10]))
+  })
+  const lastWatch = new AbortController()
+  const abandoned = read(1, lastWatch.signal)
+  lastWatch.abort()
+  assert.equal(await abandoned, undefined)
+
+  const otherWatch = new AbortController()
+  const canceled = read(2, otherWatch.signal)
+  const kept = read(3)
+  otherWatch.abort()
+  assert.equal(await canceled, undefined)
+  assert.equal(await kept, 30)
+  assert.deepEqual(asked, [[3]])
+})
+
 test('the system reader counts a process’s memory from outside it', {
   skip: systemResidentReader() === null ? `no system reader on ${process.platform}: the process's own report is used there` : false,
 }, async (t) => {
@@ -196,6 +216,23 @@ test('sizes read as the sentence says them', () => {
 })
 
 // ------------------------------------------------------------ in a process
+
+test('disposing a host with one queued memory reading clears the gathering timer', {
+  skip: systemResidentReader() === null ? 'no system memory reader on this platform' : false,
+}, async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { host } = await setup(t, { heartbeatMs: 100 }, { confine: false })
+  const timeouts = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length
+  const before = timeouts()
+  t.mock.timers.tick(100)
+  assert.equal(timeouts(), before + 1, 'the beat queued a system memory read')
+  const stopped = host.dispose()
+  try {
+    assert.equal(timeouts(), before, 'the last watch left no timer to start a system memory read')
+  } finally {
+    await stopped
+  }
+})
 
 test('a plugin’s JavaScript heap is given its memory limit from the start', async (t) => {
   const { call } = await setup(t, { memoryBytes: 256 * 2 ** 20 })

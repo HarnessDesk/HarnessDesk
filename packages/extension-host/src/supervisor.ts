@@ -379,6 +379,7 @@ interface LimitWatch {
   readonly limits: PluginLimits
   readonly heartbeat: Heartbeat
   readonly off: () => void
+  readonly resident: AbortController
   /** The id of the question out, while one is. */
   question: number | null
   /** Readings in a row over the memory limit. */
@@ -2680,6 +2681,7 @@ export class PluginHostProcess {
       limits,
       heartbeat: new Heartbeat(limits.heartbeatMs, limits.missedHeartbeats),
       off: onBeat(limits.heartbeatMs, () => this.#onBeat(watch)),
+      resident: new AbortController(),
       question: null,
       over: 0,
       reported: null,
@@ -2693,6 +2695,7 @@ export class PluginHostProcess {
     const watch = this.#watch
     this.#watch = null
     watch?.off()
+    watch?.resident.abort()
   }
 
   #onBeat(watch: LimitWatch): void {
@@ -2741,7 +2744,7 @@ export class PluginHostProcess {
     try {
       const given = this.#options.readResident
       bytes = given === undefined
-        ? await sharedResident()?.(pid)
+        ? await sharedResident()?.(pid, watch.resident.signal)
         : given === null ? undefined : (await given([pid]).catch(() => new Map<number, number>())).get(pid)
     } finally {
       watch.reading = false

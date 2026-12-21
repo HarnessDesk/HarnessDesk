@@ -95,6 +95,14 @@ test('unsigned packaging proves the app builds without retaining an unused bundl
   assert.equal([...workflow.matchAll(/uses: actions\/upload-artifact@/g)].length, 10)
 })
 
+test('macOS packaging runs the sandbox suite against the Node inside the built app', () => {
+  const packaging = job('package')
+  assert.match(packaging, /^    runs-on: macos-15$/m)
+  assert.match(packaging, /name: Build app bundle[\s\S]+name: Test bundled plugin sandbox/)
+  assert.match(packaging, /release\/mac\*\/HarnessDesk\.app\/Contents\/Resources\/lead-node\/bin\/node/)
+  assert.match(packaging, /HARNESSDESK_SANDBOX_TEST_NODE="\$\{runtimes\[0\]\}" \\\n\s+node --test packages\/extension-host\/dist\/test\/sandbox\.test\.js$/m)
+})
+
 // Execute the workflow's actual shell, so the required checks cannot report
 // green for a cancelled job or a skip that the path decision did not request.
 const runAggregate = (name, env) => {
