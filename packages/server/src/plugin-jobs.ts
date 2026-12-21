@@ -2,7 +2,7 @@ import { join } from 'node:path'
 
 import {
   ArtifactStore, JobBoard, PluginWorkHost, pluginIdOf,
-  type JobRunRequest, type PluginWork,
+  type JobRunRequest, type JobStopper, type PluginWork,
 } from '@harnessdesk/cordis-host'
 import {
   artifactIdOf, isFinishedJobState, NO_PERMISSIONS, sessionKey,
@@ -64,6 +64,15 @@ export interface PluginJobsOptions {
   readonly admit: (scope: ScopeQuery) => Promise<string | undefined>
   /** How many jobs each plugin may run at once; the rest wait their turn. */
   readonly concurrency?: number
+  /** Told of every job's end, of an agent seeing one, and of the ends the last desk never told (`job-notices.ts`). */
+  readonly ends?: JobEnds
+}
+
+/** Who hears that jobs ended. */
+export interface JobEnds {
+  settled(job: PluginJob, stoppedBy?: JobStopper): void
+  saw(job: PluginJob, reader: ScopeQuery): void
+  restored(jobs: readonly PluginJob[]): void
 }
 
 /**
@@ -92,6 +101,7 @@ export class PluginJobs {
       // A log line changes no record, so the desk's list stays as it is; the conversation's card shows the log's end.
       onLog: (job) => this.#changed(job, false),
       onForget: (jobs) => { for (const job of jobs) { this.#tails.delete(job.id); this.#changed(job) } },
+      onSettled: (job, stoppedBy) => { if (!this.#disposed) options.ends?.settled(job, stoppedBy) },
       onError: (message, error) => this.context().logger.warn(message, { error: String(error) }),
     })
     this.store = new ArtifactStore({
@@ -107,6 +117,7 @@ export class PluginJobs {
         const { stdout } = await readGit(root, ['rev-parse', '--verify', 'HEAD'], { timeout: 5_000 })
         return stdout.trim() || undefined
       },
+      onAgentSaw: (job, reader) => options.ends?.saw(job, reader),
     })
     this.board.setRunner(async (run) => {
       const extensions = this.options.extensions()
@@ -122,6 +133,7 @@ export class PluginJobs {
   async start(): Promise<void> {
     await this.board.load()
     await this.store.load()
+    this.options.ends?.restored(this.board.untold())
     const sweep = (): void => {
       void this.store.cleanup().catch((error: unknown) => this.context().logger.warn('the artifact cleanup did not finish', { error: String(error) }))
     }
@@ -229,6 +241,14 @@ export class PluginJobs {
     const jobs = this.board.list({ runtime: owner.runtime, sessionId: owner.sessionId })
     if (!jobs.length && !tasks.some((task) => task.job)) return tasks
     return [...tasks.filter((task) => !task.job), ...jobs.map((job) => this.#task(job))]
+  }
+
+  /** A job's artifacts, by reference, name and kind, as its card lists them. */
+  artifactsOf(job: PluginJob): readonly { readonly reference: string; readonly name: string; readonly kind: string }[] {
+    return job.artifacts.flatMap((reference) => {
+      const facts = this.store.get(artifactIdOf(reference) ?? '')
+      return facts ? [{ reference: facts.reference, name: facts.name, kind: facts.kind }] : []
+    })
   }
 
   hasTask(id: string): boolean {

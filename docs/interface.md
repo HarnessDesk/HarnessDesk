@@ -1403,6 +1403,23 @@ asked. The card is absent while there are none, and opens itself while a job
 runs or one needs a look. A job the desk's restart cut short reads
 **Interrupted**, with that reason, rather than running forever.
 
+**When an agent's job ends, its conversation hears of it once.** The agent
+gets a notice with the job's state, why it failed, the end of its log and its
+artifacts, with the plugin's own text quoted. In a running turn the notice
+goes into that turn. In an idle conversation it opens one turn, and the
+transcript shows it as **Context added · Background job ended**, the desk's
+words, never as the person's message. Jobs that end close together share one
+notice. When nobody may be woken, the conversation gets a quiet line instead,
+such as *Background job "Upload" stopped. The agent was not woken: you stopped
+its last turn.* (muted as *Background job ends*). Nobody is woken when the
+person stopped the job or the last turn, or for a job a restart interrupted.
+The same holds when the conversation is closed, archived, waiting on an
+approval or a question, run by the Lead or a Team run, or its agent cannot
+reopen it, and after five wakes since the person last wrote there. A closed
+conversation's line waits until it is opened.
+**Settings › Permissions › When a background job ends › Wake the agent that
+started it** (on by default) turns waking off and keeps the notices.
+
 A plugin's panel can show a picture or a video it keeps as an artifact. The
 window reads it from the desk on that plugin's behalf; a picture opens larger
 on a click, a video plays in place with the platform's controls, and one past
