@@ -66,6 +66,7 @@ import { IosService } from './ios.js'
 import type { IosCapability } from './ios-types.js'
 import { AndroidService } from './android.js'
 import { attachJobWiring, JobWiring, sameJobProject, type JobRunRequest, type PluginWork } from './jobs.js'
+import { attachNotes, type PluginNotes } from './notify.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
 import { describePermissions, manifestActionsProblem } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
@@ -202,7 +203,7 @@ export const mergePermissions = (
   shell: requested?.shell ?? false,
   network: { hosts: requested?.network?.hosts ?? [] },
   agents: { invoke: requested?.agents?.invoke ?? false },
-  ui: { contribute: requested?.ui?.contribute ?? false },
+  ui: { contribute: requested?.ui?.contribute ?? false, ...(requested?.ui?.phone === true ? { phone: true } : {}) },
   browser: requested?.browser ?? false,
   computer: requested?.computer ?? false,
   ios: requested?.ios ?? false,
@@ -344,6 +345,8 @@ export class ExtensionKernel implements CapabilityRegistry {
     // Plugin jobs and artifacts: the host's record behind `setPluginWork`,
     // which the `jobs` and `artifacts` proposals reach through this runtime.
     attachJobWiring(runtime, this.#jobs)
+    // Notes on the person's phone: the host's sender behind `setPluginNotes`, which the `notify` proposal reaches.
+    attachNotes(runtime, this.#notes)
     this.#jobs.openProject = async () => {
       const { workspaceRoot } = (await this.#shellScope({})).scope
       return workspaceRoot === undefined ? undefined : { workspaceRoot }
@@ -646,6 +649,11 @@ export class ExtensionKernel implements CapabilityRegistry {
   /** The host's record of jobs and artifacts. Until it is set, `ctx.jobs` and `ctx.artifacts` refuse. */
   setPluginWork(work: PluginWork | null): void { this.#jobs.work = work }
 
+  readonly #notes: { notes: PluginNotes | null } = { notes: null }
+
+  /** What a plugin's `ctx.notify` becomes. Until it is set, `ctx.notify` refuses. */
+  setPluginNotes(notes: PluginNotes | null): void { this.#notes.notes = notes }
+
   /** True when a plugin loaded here defines the kind: the host asks before it runs a job here. */
   definesJob(plugin: string, kind: string): boolean {
     return this.#jobs.kinds.has(JobWiring.key(plugin, kind))
@@ -885,8 +893,9 @@ export class ExtensionKernel implements CapabilityRegistry {
     return this.#store.get(id) === entry ? rows : null
   }
 
-  async runCommand(name: string, argument: string, scope: ScopeQuery): Promise<boolean> {
-    const found = this.#store.list('command', scope).find((entry) => entry.name === name)
+  /** Runs the command called `name`; with `owner`, a plugin's instance id, only that plugin's. */
+  async runCommand(name: string, argument: string, scope: ScopeQuery, owner?: string): Promise<boolean> {
+    const found = this.#store.list('command', scope).find((entry) => entry.name === name && (owner === undefined || String(entry.owner) === owner))
     if (!found) return false
     const handler = this.#store.get(found.id)?.command
     if (!handler) return false

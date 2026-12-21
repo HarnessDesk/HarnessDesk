@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
-import { accountCloudUrl, runsFromCheckout } from './cloud-origin.js'
+import { accountCloudUrl, accountStayCloudUrl, runsFromCheckout } from './cloud-origin.js'
 import type { ManagedDoor } from './managed-host.js'
 
 const usage = `Usage: harnessdesk-host [start|status|stop] [options]
@@ -87,8 +87,10 @@ const main = async (): Promise<number> => {
       syntheticScreen: !managed && process.env['HD_SCREEN_SYNTHETIC'] === '1',
       // The installed host service is a release; a run from a checkout is not.
       packaged: managed,
-      // A host run out of a checkout signs in to staging; one installed from the archive, to production.
+      // A host run out of a checkout signs in to staging, and keeps a production sign-in it already has; one installed
+      // from the archive, to production.
       accountCloudUrl: accountCloudUrl({ source: runsFromCheckout(here), env: process.env }),
+      accountStayCloudUrl: accountStayCloudUrl({ source: runsFromCheckout(here), env: process.env }),
     })
     let running
     let door

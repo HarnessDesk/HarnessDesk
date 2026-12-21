@@ -64,7 +64,7 @@ export const readPermissions = (value: unknown): PluginPermissions => {
     shell: source['shell'] === true,
     network: { hosts: asStringArray(network['hosts']) },
     agents: { invoke: agents['invoke'] === true },
-    ui: { contribute: ui['contribute'] === true },
+    ui: { contribute: ui['contribute'] === true, ...(ui['phone'] === true ? { phone: true } : {}) },
     browser: source['browser'] === true,
     computer: source['computer'] === true,
     ios: source['ios'] === true,

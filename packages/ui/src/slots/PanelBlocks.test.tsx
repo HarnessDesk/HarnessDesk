@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { CapabilityContribution, UiBlock } from '@harnessdesk/protocol'
+import { sessionKey, type CapabilityContribution, type RuntimeId, type SessionId, type UiBlock } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -61,17 +61,26 @@ afterEach(() => {
 
 const setListPrefs = vi.fn()
 
+/** Changes the snapshot the mounted panel reads, as the store does when the host says something moved. */
+let changeSnapshot: (change: Partial<AppSnapshot>) => void = () => {}
+
 const mount = (
   blocks: readonly UiBlock[],
   title?: string,
-  options: { owner?: string; label?: string; id?: string; collapsed?: string[]; inTool?: boolean } = {},
+  options: { owner?: string; label?: string; id?: string; collapsed?: string[]; inTool?: boolean; snapshot?: Partial<AppSnapshot> } = {},
 ): void => {
-  const snapshot: AppSnapshot = {
+  let snapshot: AppSnapshot = {
     ...emptySnapshot(),
     listPrefs: { ...emptySnapshot().listPrefs, panelsCollapsed: options.collapsed ?? [] },
+    ...options.snapshot,
+  }
+  const listeners = new Set<() => void>()
+  changeSnapshot = (change) => {
+    snapshot = { ...snapshot, ...change }
+    act(() => { for (const listener of listeners) listener() })
   }
   const store = {
-    subscribe: () => () => {},
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     getSnapshot: () => snapshot,
     runCommand,
     setListPrefs,
@@ -199,14 +208,14 @@ describe('tree', () => {
     expect(runCommand).not.toHaveBeenCalled()
   })
 
-  it('runs a leaf as a named command, with its argument', () => {
+  it('runs a leaf as its panel\'s plugin\'s named command, with its argument', () => {
     mount([{ type: 'tree', nodes: [{ ...nodes[0]!, expanded: true }] }])
     const leaf = [...container.querySelectorAll('button')].find((button) =>
       button.textContent?.includes('index.ts'),
     )
     expect(leaf).toBeDefined()
     click(leaf!)
-    expect(runCommand).toHaveBeenCalledWith('open', 'src/index.ts')
+    expect(runCommand).toHaveBeenCalledWith('open', 'src/index.ts', 'test')
   })
 
   it('renders a node with no action as a label rather than a control', () => {
@@ -318,7 +327,7 @@ describe('the panel as a whole', () => {
   it('runs an action button as a command in the plugin host', () => {
     mount([{ type: 'actions', actions: [{ label: 'Go', command: 'go' }] }], undefined)
     click(container.querySelector('button')!)
-    expect(runCommand).toHaveBeenCalledWith('go', '')
+    expect(runCommand).toHaveBeenCalledWith('go', '', 'test')
   })
 })
 
@@ -368,7 +377,7 @@ it('renders contributed code and diff as flat right-tool sections while retainin
   expect(container.textContent).toContain('const recorded = true')
   const button = [...container.querySelectorAll('button')].find(one => one.textContent === 'Run recorded check')!
   click(button)
-  expect(runCommand).toHaveBeenCalledWith('fixture.check', 'same-argument')
+  expect(runCommand).toHaveBeenCalledWith('fixture.check', 'same-argument', 'test')
 })
 
 
@@ -383,8 +392,219 @@ it('composes contributed Markdown as canonical tool prose while preserving its p
   expect(prose.querySelector('strong')?.textContent).toBe('work')
   expect(prose.querySelector('a')?.getAttribute('href')).toBe('https://example.com/source')
   click([...container.querySelectorAll('button')].find(one => one.textContent === 'Check recorded work')!)
-  expect(runCommand).toHaveBeenCalledWith('fixture.check', 'same-work')
+  expect(runCommand).toHaveBeenCalledWith('fixture.check', 'same-work', 'test')
   mount(blocks, 'Recorded work')
   expect(container.querySelector('[data-slot="tool-prose"]')).toBeNull()
   expect(container.querySelector('strong')?.textContent).toBe('work')
+})
+
+describe('progress', () => {
+  it('draws a bar at its fraction, with the label and the plugin\'s own figure', () => {
+    mount([{ type: 'progress', label: 'Launch cut', fraction: 0.42, value: '42%' }])
+    const bar = container.querySelector('[role="progressbar"]')!
+    expect(bar.getAttribute('aria-valuenow')).toBe('42')
+    expect(bar.getAttribute('aria-label')).toBe('Launch cut')
+    expect(text()).toContain('Launch cut')
+    expect(text()).toContain('42%')
+  })
+
+  it('says it cannot tell when the fraction is null, or not a number at all', () => {
+    mount([
+      { type: 'progress', label: 'Waiting', fraction: null },
+      { type: 'progress', label: 'Odd', fraction: 'half' as unknown as number },
+    ])
+    const bars = [...container.querySelectorAll('[role="progressbar"]')]
+    expect(bars.map((bar) => bar.getAttribute('aria-valuetext'))).toEqual(['not reported', 'not reported'])
+  })
+
+  it('holds a fraction past either end to the bar', () => {
+    mount([{ type: 'progress', label: 'Over', fraction: 3 }])
+    expect(container.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')).toBe('100')
+  })
+})
+
+describe('chart', () => {
+  it('draws a line from the design system, and says the series in words', () => {
+    mount([{ type: 'chart', kind: 'line', label: 'Profit', value: '+4.2%', points: [{ value: 0 }, { value: 1.5 }, { value: 4.2 }] }])
+    const line = container.querySelector('[data-slot="sparkline"]')!
+    expect(line.getAttribute('aria-label')).toBe('Profit: 3 points, from 0 to 4.2')
+    expect(text()).toContain('+4.2%')
+    // Data geometry in a token, never a colour the plugin chose.
+    expect(line.querySelector('path[stroke]')!.getAttribute('stroke')).toMatch(/^var\(--hd-tint-/)
+  })
+
+  it('draws bars with their labels, and leaves out a point that is not a number', () => {
+    mount([{ type: 'chart', kind: 'bar', label: 'Renders', points: [
+      { value: 2, label: 'Mon' }, { value: Number.NaN, label: 'Tue' }, { value: 5, label: 'Wed' },
+      'seven' as unknown as { value: number },
+    ] }])
+    const bars = container.querySelector('[data-slot="bars"]')!
+    expect(bars.getAttribute('aria-label')).toBe('Renders: 2 points, from 2 to 5')
+    expect(bars.textContent).toBe('MonWed')
+  })
+
+  it('draws a loss below a zero line, to the same scale as the gains', () => {
+    mount([{ type: 'chart', kind: 'bar', label: 'Profit a day', points: [{ value: 3 }, { value: -1 }, { value: -2 }] }])
+    const bars = container.querySelector('[data-slot="bars"]')!
+    expect(bars.getAttribute('aria-label')).toBe('Profit a day: 3 points, from 3 to -2')
+    const drawn = [...bars.querySelectorAll<HTMLElement>('[data-bar]')]
+    expect(drawn.map((bar) => bar.style.height)).toEqual(['60%', '20%', '40%'])
+    // The gain stands on the zero line, three fifths of the way down; the losses hang from it.
+    expect(drawn[0]!.style.bottom).toBe('40%')
+    expect(drawn.slice(1).map((bar) => bar.style.top)).toEqual(['60%', '60%'])
+  })
+
+  it('draws an empty frame for a series with no points rather than throwing', () => {
+    mount([{ type: 'chart', kind: 'line', label: 'Nothing', points: 'none' as unknown as [] }])
+    expect(container.querySelector('[data-slot="sparkline"]')!.getAttribute('aria-label')).toBe('Nothing: no points')
+  })
+})
+
+describe('a button whose command is a declared action', () => {
+  const declared = (): Partial<AppSnapshot> => ({
+    contributions: [{ kind: 'command', id: 'c1', owner: 'acme', scope: { kind: 'global' }, name: 'stop-all', description: 'Stop', action: 'stop-trading' }] as unknown as AppSnapshot['contributions'],
+    plugins: [{ instanceId: 'acme', identity: { id: 'acme-arena', name: 'Arena', source: { kind: 'installed' } }, actions: [
+      { id: 'stop-trading', sentence: 'Close every open position', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false },
+    ] }] as unknown as AppSnapshot['plugins'],
+  })
+
+  it('asks first, with the action\'s sentence, and runs only after a yes', () => {
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click(container.querySelector('button')!)
+    expect(runCommand).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('Close every open position?')
+    expect(document.body.textContent).toContain('It cannot be undone.')
+    const yes = [...document.body.querySelectorAll('button')].find((button) => button.textContent === 'Stop all trading' && !container.contains(button))!
+    click(yes)
+    expect(runCommand).toHaveBeenCalledWith('stop-all', '', 'acme')
+  })
+
+  it('runs nothing when the person says no', () => {
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click(container.querySelector('button')!)
+    click([...document.body.querySelectorAll('button')].find((button) => button.textContent === "Don't")!)
+    expect(runCommand).not.toHaveBeenCalled()
+  })
+
+  it('runs its own plugin\'s command, never another\'s of the same name', () => {
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'other', snapshot: declared() })
+    click(container.querySelector('button')!)
+    expect(runCommand).toHaveBeenCalledWith('stop-all', '', 'other')
+  })
+
+  const asked = (): boolean => document.body.textContent?.includes('Close every open position?') === true
+  const yesButton = (label: string): HTMLButtonElement | undefined =>
+    [...document.body.querySelectorAll('button')].find((button) => button.textContent === label && !container.contains(button))
+
+  it('withdraws the question when the plugin points the command at another step while it is open', () => {
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click(container.querySelector('button')!)
+    expect(asked()).toBe(true)
+    const before = declared()
+    changeSnapshot({
+      contributions: [{ ...(before.contributions![0] as object), action: 'withdraw-funds' }] as unknown as AppSnapshot['contributions'],
+      plugins: [{ ...(before.plugins![0] as object), actions: [
+        ...(before.plugins![0]!.actions ?? []),
+        { id: 'withdraw-funds', sentence: 'Withdraw every fund', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false },
+      ] }] as unknown as AppSnapshot['plugins'],
+    })
+    expect(asked()).toBe(false)
+    expect(yesButton('Stop all trading')).toBeUndefined()
+    expect(runCommand).not.toHaveBeenCalled()
+    // Pressed again, the person is asked about the step it performs now.
+    click(container.querySelector('button')!)
+    expect(document.body.textContent).toContain('Withdraw every fund?')
+  })
+
+  it('withdraws the question when the plugin takes its button away, or changes what it passes, while it is open', () => {
+    const stop = { label: 'Stop all trading', command: 'stop-all', argument: 'all' }
+    const options = { owner: 'acme', snapshot: declared() }
+    mount([{ type: 'actions', actions: [stop] }], undefined, options)
+    click(container.querySelector('button')!)
+    expect(asked()).toBe(true)
+    // The plugin refreshes the block: the same step stays declared, but the button now passes another argument.
+    mount([{ type: 'actions', actions: [{ ...stop, argument: 'one' }] }], undefined, options)
+    expect(asked()).toBe(false)
+    expect(yesButton('Stop all trading')).toBeUndefined()
+    // Asked again from the button as it is now, then the block drops the button altogether.
+    click(container.querySelector('button')!)
+    expect(asked()).toBe(true)
+    mount([{ type: 'actions', actions: [{ label: 'Refresh', command: 'refresh' }] }], undefined, options)
+    expect(asked()).toBe(false)
+    expect(runCommand).not.toHaveBeenCalled()
+  })
+
+  it('withdraws a tree row\'s question when the row is given another command', () => {
+    const options = { owner: 'acme', snapshot: declared() }
+    mount([{ type: 'tree', nodes: [{ label: 'Stop the bot', action: { label: 'Stop', command: 'stop-all' } }] }], undefined, options)
+    click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Stop the bot'))!)
+    expect(asked()).toBe(true)
+    mount([{ type: 'tree', nodes: [{ label: 'Stop the bot', action: { label: 'Stop', command: 'stop-all', argument: 'other' } }] }], undefined, options)
+    expect(asked()).toBe(false)
+    expect(runCommand).not.toHaveBeenCalled()
+  })
+
+  it('withdraws the question when the desk moves to another conversation while it is open', () => {
+    const here = sessionKey('codex' as RuntimeId, 'chat-a' as SessionId)
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: { ...declared(), activeSessionKey: here } })
+    click(container.querySelector('button')!)
+    expect(asked()).toBe(true)
+    // The same step is declared everywhere, but the command would now run in the other conversation.
+    changeSnapshot({ activeSessionKey: sessionKey('codex' as RuntimeId, 'chat-b' as SessionId) })
+    expect(asked()).toBe(false)
+    expect(yesButton('Stop all trading')).toBeUndefined()
+    expect(runCommand).not.toHaveBeenCalled()
+    // Back where it was asked, nothing old comes back: the next press asks again, and a yes runs it there.
+    changeSnapshot({ activeSessionKey: here })
+    expect(asked()).toBe(false)
+    click(container.querySelector('button')!)
+    click(yesButton('Stop all trading')!)
+    expect(runCommand).toHaveBeenCalledWith('stop-all', '', 'acme')
+  })
+
+  it('withdraws the question when the step\'s own sentence or undo changes', () => {
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click(container.querySelector('button')!)
+    const before = declared()
+    changeSnapshot({ plugins: [{ ...(before.plugins![0] as object), actions: [
+      { id: 'stop-trading', sentence: 'Close every open position', undoable: true, audience: 'public', defaultMode: 'ask', fromNowOn: false },
+    ] }] as unknown as AppSnapshot['plugins'] })
+    expect(asked()).toBe(false)
+    expect(runCommand).not.toHaveBeenCalled()
+  })
+
+  it('asks first from a tree row too', () => {
+    mount([{ type: 'tree', nodes: [{ label: 'Stop the bot', action: { label: 'Stop', command: 'stop-all' } }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Stop the bot'))!)
+    expect(runCommand).not.toHaveBeenCalled()
+    expect(asked()).toBe(true)
+    click(yesButton('Stop the bot')!)
+    expect(runCommand).toHaveBeenCalledWith('stop-all', '', 'acme')
+  })
+
+  it('asks about the command that will run: one scoped to another conversation is not it', () => {
+    const before = declared()
+    const elsewhere = { kind: 'command', id: 'c0', owner: 'acme', scope: { kind: 'session', sessionId: 'other-chat' }, name: 'stop-all', description: 'Stop there' }
+    const here = { ...(before.contributions![0] as object), scope: { kind: 'session', sessionId: 'this-chat' } }
+    const snapshot = { ...before, contributions: [elsewhere, here] as unknown as AppSnapshot['contributions'], activeSessionKey: sessionKey('codex' as RuntimeId, 'this-chat' as SessionId) }
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot })
+    click(container.querySelector('button')!)
+    expect(runCommand).not.toHaveBeenCalled()
+    expect(asked()).toBe(true)
+  })
+
+  it('runs a tree row\'s command that declares no step at once, as its own plugin\'s', () => {
+    mount([{ type: 'tree', nodes: [{ label: 'Refresh', action: { label: 'Refresh', command: 'refresh', argument: 'all' } }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Refresh'))!)
+    expect(runCommand).toHaveBeenCalledWith('refresh', 'all', 'acme')
+  })
+
+  it('runs a tree row as its own plugin\'s command, never another plugin\'s step of the same name', () => {
+    // `other` has no step for stop-all; `acme`, registered first, does. The row must not run acme's step unasked.
+    mount([{ type: 'tree', nodes: [{ label: 'Stop', action: { label: 'Stop', command: 'stop-all' } }] }], undefined, { owner: 'other', snapshot: declared() })
+    click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Stop'))!)
+    expect(asked()).toBe(false)
+    expect(runCommand).toHaveBeenCalledWith('stop-all', '', 'other')
+    expect(runCommand).not.toHaveBeenCalledWith('stop-all', '')
+  })
 })

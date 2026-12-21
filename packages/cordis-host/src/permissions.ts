@@ -340,6 +340,13 @@ export class PermissionGate {
     }
   }
 
+  /** A panel marked for the phone, or a note to one: the `ui.phone` grant, agreed to at install. */
+  assertUiPhone(): void {
+    if (this.permissions.ui.phone !== true) {
+      throw new PermissionDenied('ui.phone', 'this plugin cannot show cards on a phone; ask for "ui": { "phone": true } in its manifest')
+    }
+  }
+
   /** The declaration of a secret this plugin may use, or the refusal. */
   assertSecret(name: string): PluginSecretDeclaration {
     const declared = this.permissions.secrets.find((secret) => secret.name === name)

@@ -252,6 +252,10 @@ test('a confined plugin reaches no file, socket, program or worker of its own', 
   const stats = await host.stats()
   assert.deepEqual(stats.processes?.map((one) => one.confinement?.confined), [true], JSON.stringify(stats.processes))
 
+  // A process the operating system's sandbox also holds (`sandbox.ts`) cannot
+  // even ask whether another process exists; the permission model alone lets it.
+  const sandboxed = (stats.processes?.[0]?.confinement as { sandbox?: { applied: boolean } } | undefined)?.sandbox?.applied === true
+
   const before = await readFile(own, 'utf8')
   const consent = await readFile(paths.consent, 'utf8').catch(() => null)
   assert.deepEqual(await invoke('escape'), {
@@ -266,7 +270,7 @@ test('a confined plugin reaches no file, socket, program or worker of its own', 
     signal: 'ERR_ACCESS_DENIED',
     rawSignal: 'ERR_ACCESS_DENIED',
     groupSignal: 'ERR_ACCESS_DENIED',
-    exists: 'allowed',
+    exists: sandboxed ? 'EPERM' : 'allowed',
     self: 'allowed',
   })
   assert.equal(connections(), 0, 'nothing reached the listener')

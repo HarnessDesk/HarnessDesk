@@ -170,6 +170,10 @@ const KIND_HEADING: Record<CapabilityContribution['kind'], string> = {
   job: 'Jobs it can run',
 }
 
+/** When the desk last stopped a plugin for a limit, as its page says it. */
+export const lastStopTime = (at: number, locale?: string): string =>
+  new Date(at).toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+
 export const stateLabel = (state: PluginState): string => {
   switch (state.type) {
     case 'pending':
@@ -366,6 +370,17 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
         <Section level="heading" title="Why it did not load">
           <Rows>
             <Row title={stateLabel(plugin.state)} desc={plugin.state.message} />
+          </Rows>
+        </Section>
+      )}
+
+      {/* The desk stopped its process for a limit and started it again: why
+          stays here until the plugin is turned off, updated or removed. Once
+          it waits for the person instead, the failure above says it. */}
+      {plugin.lastStop && plugin.state.type !== 'failed' && (
+        <Section level="heading" title="Last stopped">
+          <Rows>
+            <Row title={plugin.lastStop.reason} desc={`${lastStopTime(plugin.lastStop.at)}, then started again`} />
           </Rows>
         </Section>
       )}

@@ -6232,7 +6232,8 @@ not a defence against code written to escape it. A plugin that escapes it, or
 runs where no confining runtime passed the probe, has the user account's own
 access. The host says so in the plugin host's status rather than implying
 otherwise, and an operating-system sandbox per plugin process is the layer
-planned after it.
+planned after it (built on macOS since; see "A confined plugin process runs
+inside the operating system's sandbox, where one applies — 2026-12-20").
 
 **Confinement, as built.** A confined process reads its own code and its
 plugin's directory and nothing else, so everything it once did for itself
@@ -9722,6 +9723,117 @@ only its version changed.
 **The rule:** a Cordis version is changed alone, pinned exactly, and only
 after its published diff has been read and summarised here.
 
+## A plugin process is held to a memory limit and an answer heartbeat — 2026-12-20
+
+An installed plugin's process is stopped from the host's side when it goes
+over its memory limit, or when it stops answering while nothing it was asked
+to do explains the silence. Either stop is a crash: its calls and jobs in
+flight fail with the reason, it is restarted on the usual backoff, and its
+page says what happened under *Last stopped*. Built-ins run in the host and
+are not plugin processes; the installer's short-lived inspection process is
+never held to either limit.
+
+**Memory: 1 GB, two readings in a row.** Measured idle on macOS (arm64), an
+installed plugin's process holds 72 to 88 MB as the operating system counts
+it: about 73 to 75 MB on a Node 26 the host found, confined or not, and 87 to
+88 MB on the Node the packaged app bundles. 1 GB is about twelve times the
+largest of those, room for a plugin that holds a large document while it works
+and still small on a machine that runs several. A plugin's runtime reports a
+different figure from the operating system's on some builds, so the host
+reads the operating system's: `/proc/<pid>/status` on Linux, one `ps` for
+every process on macOS, at each beat. Windows has no reader of its own yet,
+so there the heap limit below is what holds the figure. Two readings over the
+limit, not one, so that a peak the runtime is about to collect does not stop a
+plugin.
+
+**Heap limit of the same figure.** The runtime is started with its old
+generation capped at the memory limit, so a heap that fills between readings
+ends there instead of growing until the next one. A process that runs out of
+heap that way is told apart from any other crash by its last words on stderr,
+and its page says it ran out of memory at its limit.
+
+**Heartbeat: every 5 s, six unanswered (30 s).** The question is the existing
+`host/stats` request, which the plugin process answers from its own event
+loop, so the protocol does not move. 30 s matches the deadline a single call
+already has. A beat counts as missed only when it was on time and nothing else
+was in flight on that pipe: a call or a job, however long, is the plugin
+working, and a beat that went out late — measured on both the monotonic and
+the wall clock, so that sleep and a starved host both show — resets the count
+rather than adding to it. One timer per interval serves every process, so the
+cost does not grow with the number of plugins.
+
+**A limit stop is a step on the crash ladder.** Only a run that lasted 30 s
+clears the ladder, and a silent process's run is measured to its last
+answer, not to the stop. Where the system's reading is missing and the
+process's own report stands in, each report counts once.
+
+The figures live in `DEFAULT_PLUGIN_LIMITS`
+(`packages/extension-host/src/limits.ts`); a host can pass its own, or turn
+them off, through the supervisor's options.
+
+**The rule:** a plugin process is stopped only for what the host itself
+measured, never for a guess at how long work should take, and a change to the
+default limit comes with new measurements recorded here.
+
+## A confined plugin process runs inside the operating system's sandbox, where one applies — 2026-12-20
+
+On macOS a confined plugin process is started through `/usr/bin/sandbox-exec`
+with a Seatbelt profile written for that process: deny by default, the
+system's base profile, the runtime's own folder, and exactly the reads layer
+5 grants (the plugin process's code and its plugin's directory). It allows no
+writes, no network, no new processes and no signal to another process. The
+profile is applied before the runtime's first instruction, and the launcher
+hands its process over to the runtime, so the host watches, measures and
+stops the same pid as before. `packages/extension-host/src/sandbox.ts` builds
+the profile.
+
+**The same grants as layer 5, canonical.** The kernel checks the path a file
+resolves to, so every grant is the real path, and the path as the host names
+it is kept only so it can be resolved through (`/tmp` is `/private/tmp`; a
+pnpm link is its target). Two reads beyond layer 5's grants are allowed
+because the runtime's loader needs them and the permission model lets the
+loader make them: seeing that the folders above a grant exist, without
+listing them, and reading the `package.json` in each folder above the
+plugin's directory, which Node reads to decide how to load a file.
+
+**Applied when a probe says it holds, otherwise reported.** A probe starts
+each runtime under the profile a plugin would get, without the permission
+model, and has it try a read and a listing outside the grants, a write, a
+loopback connection to a listener the host owns, a program, and a signal to
+the host. Only a runtime the kernel refuses all six runs under the sandbox.
+The probe runs once per runtime for the host's life (about 0.2 s measured).
+Of the candidates that confine, the first that also runs under the sandbox
+is preferred, so a bundled Node that passes both is not passed over for an
+earlier one that only confines.
+The Node the desktop bundles passes, both in the signed app and as a source
+build fetches it; a Node that loads its libraries from outside its folder
+does not start under the profile and fails the probe.
+
+**When it cannot be applied, the plugin runs confined without it.** This is
+the rule layer 5 already follows for a runtime that cannot confine: the
+plugin the person installed still runs, and the gap is said out loud rather
+than hidden. The process's confinement record in the plugin host's stats
+carries `sandbox: { applied: false, reason }`, and the host logs a warning
+the first time a plugin starts outside it. Refusing to start the plugin was
+the alternative; it would make a plugin stop working because of which Node a
+person's machine found, which is not something they chose or can see, and it
+would leave layer 5 doing the same work either way. An unconfined process
+gets no sandbox, since the profile mirrors layer 5's grants and layer 5 is
+what decided the process could not be confined.
+
+**macOS first, then the others.** Linux and Windows report the sandbox as not
+in place. On Linux the kernel's own file-access restriction (Landlock) and a
+seccomp filter for the network and new processes are the natural layer, but
+applying them needs native code or a launcher binary, and the desktop ships
+neither for Linux today, so it is not a small step. Windows would need an
+AppContainer or a restricted token, with the same need for a native
+launcher.
+
+**The rule:** the sandbox mirrors layer 5's grants and never widens them, a
+read added to the profile names why the runtime needs it, and a platform
+reports the sandbox as applied only after its probe has seen the kernel
+refuse each thing the profile denies.
+
 ## A major plugin API step comes with an upgrade guide — 2026-12-20
 
 The gate said that the plugin API broke, and by how much. It did not say to
@@ -10037,3 +10149,146 @@ time nor those answers. The only wake a hold adds is one alarm when the earliest
 hold runs out. The relay has no database, and nothing it does while holding
 reaches the account service.
 
+## Only a run that lasted clears a plugin's restart ladder — 2026-12-20
+
+An installed plugin's process is restarted after 250 ms, 1 s and 4 s, and a
+fourth crash with no healthy run in between stops it until the person starts
+it again. A healthy run was 30 s up, or any event from the plugin. Loading a
+plugin produces events, so every restart counted as healthy as soon as the
+plugin loaded, and a plugin that crashed a few seconds after it loaded was
+restarted every 250 ms without end, its page never saying why.
+
+**Decided:** a healthy run is 30 s up, measured for a silent process to its
+last answer. A plugin's events no longer clear the ladder. A plugin with a
+screen keeps its counted window, which clears only with time. Limit stops
+(memory, silence) no longer need a count of their own: they are steps on the
+same ladder.
+
+**Rejected:** clearing the ladder on events after the first few seconds of a
+run. Any such mark is a second, shorter healthy run, and a plugin that crashes
+just after it would restart without end again.
+
+**The rule:** the restart ladder clears only with time — a run that lasted,
+or a screen's window — never on anything the plugin itself sends.
+## A desk run from source keeps the service it is signed in to — 2026-12-20
+
+A desktop or host run from a checkout signs in to the staging account service,
+so development and test desks never create production accounts or wake
+production's database. A desk that was already signed in to production before
+that default arrived would otherwise have lost its sign-in and every phone it
+had linked, and been asked to set `HARNESSDESK_CLOUD_URL` to get them back.
+
+So a launcher running from source names production as the service the desk
+may stay on (`accountStayCloudUrl`), and the account decides when it loads.
+It can open both sealed files, so it asks of each whether a sign-in there
+finished: a file holding a desk session. A sealed key is not enough. The
+account saves its key before the first request of a sign-in, and a sign-in
+that was cancelled, declined or expired leaves that key behind. The desk stays
+on production while production holds a finished sign-in and staging does not.
+A desk that finished on both goes to staging, the default. Being signed out of
+production, from the desk or from anywhere else, returns it to staging at once,
+so the next sign-in is a staging one. The record file a desk keeps for each
+service goes with the sealed one: on production it keeps production's record,
+and back on staging it reads staging's.
+`HARNESSDESK_CLOUD_URL` still wins, and a released build is never asked.
+
+Rule: a desk keeps its account and phone links across a change of default
+service; the default applies to the next sign-in, not to one already made.
+
+## Sign in always offers its link — 2026-12-20
+
+Signing a desk in opens the account's link page in the system browser and
+shows a short code to match. On a Linux desktop with no browser installed,
+nothing opened, and the card still said **Finish in your browser** with only
+the host, no way to copy the page's address, and **Open the page again**,
+which asked the same missing browser. The code expired unused.
+
+Two things were wrong, and both are fixed. The card did not know, because on
+Linux Electron starts `xdg-open` and reports success whether or not a browser
+opened. The desktop now runs `xdg-open` itself for sign-in and decides by its
+exit: a non-zero exit, a signal or no `xdg-open` at all is a page that did not
+open. No timer guesses sooner, because an opener can stay running while the
+desktop's own error dialog is up and only fail once it is closed. So the host
+never waits on the open: Cancel and the poll go on, a new attempt clears the
+mark while it runs, and only the latest attempt's answer counts. A failure
+marks the pending sign-in (`openFailed`), and the card says
+**Couldn’t open a browser** and leads with **Copy link**. And the card offered no other way to the page, so it now
+always names the page, host and path, and always offers **Copy link**. The
+desk cannot tell whether a page that opened is in front of anyone: a desk
+reached through a remote session may open it on a screen nobody is looking at.
+
+The card names the page as a person would type it on another device, not the
+whole link. The link's fragment is only the code, which the card already shows,
+and the page asks for the code when it is opened without one. **Copy link**
+copies the whole link, so pasting it fills the code in.
+
+- **Rejected:** showing the link only after a failure, which leaves the
+  remote case, where the desk cannot know, with no way to the page. Also
+  rejected: a QR code of the link. It needs a camera on the other device, and
+  the page is one a person can type in a few seconds.
+
+Rule: a sign-in that needs another device's browser always offers the way to
+reach the page from that device.
+## A phone card is data the desk builds again, and its buttons are names — 2026-12-20
+
+A plugin can show a panel on the phone, so the question was what the phone
+gets: the plugin's panel as it arrived, or something the desk makes from it.
+The desk makes it. On every read it takes the plugin's panel, checks it again
+against the blocks the phone knows, and writes a card from those fields alone,
+with its words scrubbed as the phone's other text is. A plugin that sends an
+extra field, an odd value or a card too large for a phone loses the card, not
+the phone; the plugin was told why when it showed the panel.
+
+A button reaches the phone as its label and a short name derived from its
+command and argument, never as the command. A press names the button, and the
+desk looks for it on the card as it is at that moment and runs the command it
+finds there, for that plugin only. A card that changed under the person's thumb
+answers that the button is gone rather than running what used to be there, and
+the phone cannot name a command the card does not show.
+
+Reading a card and pressing a button are different tiers, so a phone can be
+allowed to look without being allowed to act. A button whose command performs
+one of the plugin's declared steps asks first, on the phone that pressed it,
+and the answer needs the Answer tier, as every answer from a phone does. The
+desk has no question to show without a conversation, and mirroring the phone's
+question onto the desk would leave two places to say yes to one press. The
+answer is written to the consent record with the desk's own answers, a yes
+that cannot be written runs nothing, a question waits five minutes and is
+then a no, and no card offers a lasting yes. A yes is to the step the question
+showed: a plugin that changes what the button performs while the question
+waits withdraws it, and the next press asks about the step as it is.
+
+The phone says which block set it draws, and the desk never sends a block
+from a newer one; it counts what it left out, so an older phone can say that
+part of the card needs a newer app instead of guessing. Media comes from the
+plugin's own kept artifacts, in pieces small enough for one frame, and only
+while the card shows them.
+
+## A plugin's note is the desk's to send, and an ask is never a note — 2026-12-20
+
+A plugin that can show cards on the phone can also ask the desk to tell the
+person something there. The plugin never reaches the phone: the desk sends the
+note under the plugin's name, through the same sealed push as the desk's own,
+and a phone that has the app open hears only that its notes changed and reads
+its own. That keeps one place that decides what leaves the desk, and lets a
+phone that muted a plugin read nothing of it without the desk sending a
+different topic to each phone.
+
+A busy plugin should not be able to train the person to ignore the phone, so
+three of a plugin's notes reach it in an hour and the rest wait for one
+summary when the hour is up. The summary is the desk's and does not count
+against the next hour, so a plugin that keeps sending gets three notes and one
+summary an hour, never more. Notes are pushed on a budget of their own, so
+however many plugins send, an ask is never held back behind them.
+
+Muting is per plugin and per phone, and it touches notes only. Asks are the
+desk's: a session's request, a Lead's question and the question a card's
+button brings all still arrive from a muted plugin, because silencing them
+would leave work waiting where the person cannot see it.
+
+A plugin's running jobs are rows in the desk's one Live Activity rather than
+activities of their own: the lock screen keeps the desk's count first and
+shows two jobs beneath it, with the rest counted, so a plugin that starts many
+jobs cannot push the desk off the lock screen. Notes, rows and summaries all
+leave with a plugin that stops or is removed, as its cards do; notes are kept
+in memory, so a restart of the desk forgets them as well.

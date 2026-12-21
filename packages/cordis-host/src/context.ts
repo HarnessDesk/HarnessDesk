@@ -36,6 +36,7 @@ import type {
 import type { ForgeIdentity, ForgeSeat } from './forge.js'
 import type { ShellResult } from './capabilities.js'
 import type { ProposedApis } from './proposals.js'
+import type { PanelBlocks } from './blocks.js'
 
 /**
  * `ProposedApis` adds the proposed APIs' members, each present only for a
@@ -52,8 +53,12 @@ export interface HarnessContext extends ProposedApis {
   readonly context: { register(spec: ContextSpec): () => void }
   /** Slash commands. */
   readonly commands: { register(spec: CommandSpec): () => void }
-  /** Panels, rows, and settings sections. Requires the `ui` permission. */
-  readonly ui: { register(spec: UiSpec): () => void }
+  /**
+   * Panels, rows, and settings sections. Requires the `ui` permission; a panel
+   * that also lists the phone (`surfaces`) requires `ui.phone`. `blocks` writes
+   * a panel's blocks.
+   */
+  readonly ui: { register(spec: UiSpec): () => void; readonly blocks: PanelBlocks }
 
   /** Filesystem access, confined to the open workspace by the permission gate. */
   readonly fs: {

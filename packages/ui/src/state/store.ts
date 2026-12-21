@@ -12872,13 +12872,14 @@ export class AppStore {
    * a command that ran and failed reports its own error here and reads as
    * handled, so the caller does not add a second, wronger message.
    */
-  async runCommand(name: string, argument: string): Promise<boolean> {
+  async runCommand(name: string, argument: string, owner?: string): Promise<boolean> {
     try {
       const key = this.#snapshot.activeSessionKey
       const result = await this.transport.request('command/run', {
         name,
         argument,
         ...(key ? address(key) : {}),
+        ...(owner ? { owner } : {}),
       })
       return result.handled
     } catch (error) {
