@@ -10,12 +10,14 @@ export type { PreparedSignIn } from './browser-sign-in.js'
 export type { PictureEngine, Comparison } from './pictures.js'
 export type { ServerEngine, ServerRequest } from './servers.js'
 export { ArtifactStore, artifactKindOf, artifactMimeType, readRetention, type ArtifactPutRequest } from './artifact-store.js'
-export { JobBoard, RESTARTED_WHILE_QUEUED, RESTARTED_WHILE_RUNNING, SHUT_DOWN_WHILE_RUNNING, type JobRun, type JobRunner, type JobStart } from './job-board.js'
+export { JobBoard, RESTARTED_WHILE_QUEUED, RESTARTED_WHILE_RUNNING, SHUT_DOWN_WHILE_RUNNING, type JobRun, type JobRunner, type JobStart, type JobStopper, type LogRead, type ReaderLogRead } from './job-board.js'
 export {
   ARTIFACT_BYTES_LIMIT,
   ARTIFACTS_PROPOSAL,
   JOBS_PROPOSAL,
+  JOB_WAIT_LIMIT_MS,
   PluginWorkHost,
+  jobWaitMs,
   artifactForAgent,
   jobForAgent,
   JOB_PROJECT_MOVED,
@@ -30,6 +32,8 @@ export {
   type JobKindSpec,
   type JobRunRequest,
   type JobStartRequest,
+  type AgentJobRead,
+  type AgentJobStatus,
   type PluginRef,
   type PluginWork,
 } from './jobs.js'

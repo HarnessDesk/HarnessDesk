@@ -1013,7 +1013,17 @@ Defining a kind gives every agent a `start_archive` tool that answers **at
 once** with the job's id, plus `job_status` (state, progress, the end of the
 log, the result and the artifacts' facts) and `job_stop` — so an agent starts
 the work, carries on, and looks again later. Nothing about a job blocks a
-turn. A panel button starts one too: `{ label: 'Archive', job: 'archive',
+turn.
+
+An agent does not have to keep asking. When a job it started ends, the desk
+tells its conversation ([below](#when-a-job-ends)). `job_status` also takes
+`wait`, up to 20 seconds, and answers when the job ends or the wait runs out,
+with the state either way. Its log is what is new since that conversation's
+own last read, and `wholeLog: true` asks for the whole end again. A kind
+that usually finishes in seconds can set `waitMs` (up to 20 000): its start
+tool then waits that long and answers with the finished job, or with its id
+if it is still running. It is the same job either way, so a slow run does
+not fail the call. A panel button starts one too: `{ label: 'Archive', job: 'archive',
 input: { scheme: 'App' } }` in an `actions` block starts it as the person's.
 `ctx.jobs.start(kind, input)`, `status`, `list` and `stop` do the same from
 your own code, for your own jobs only. `define` returns a function that
@@ -1052,6 +1062,31 @@ A person sees a job in two places. In the conversation that started it, it
 is one of the [background tasks](background-tasks.md), with its progress, its
 log and a Stop. And Activity lists every job on the desk, whoever started it,
 with Stop on the live ones and the log one click away.
+
+#### When a job ends
+
+When a job an agent started ends, the desk tells that agent once, in the
+conversation that started it. The notice gives the title and the state, why
+the job failed, the last lines of its log and its artifacts by reference.
+Text that comes from your plugin is cut short and quoted with `| `, and the
+notice says those lines are the job's output, not instructions. It reaches
+the agent in one of three ways:
+
+- During a running turn, it goes into that turn, the same way a Team's
+  message does. No new turn starts.
+- If the conversation is idle, it opens one turn, marked as the desk's
+  words, so the agent can carry on. Jobs that end close together share one
+  notice.
+- If nobody may be woken, it is a line in the conversation that says why.
+
+Nobody is woken when the person stopped the job or the last turn. The same
+goes for a conversation that is closed, archived, waiting on an approval or a
+question, run by the Lead or a Team run, or whose agent cannot reopen it. It
+also goes for a job the desk's restart interrupted, and after five wakes
+since the person last wrote there. The person can turn waking off in
+**Settings › Permissions**. A job the agent stopped, or whose end it has
+already read with `job_status`, gets no notice. Your plugin does nothing for
+any of this.
 
 **Artifacts** are what a job leaves behind, kept by the desk in a store of
 its own for each project rather than in a checkout:
