@@ -394,6 +394,19 @@ export const pinProjectPlugin = async (root: string, id: string, pin: ProjectPin
   return turn
 }
 
+/**
+ * A local folder as the file names it, from the project, when it is inside
+ * the project with links followed; a folder reached through a link to
+ * somewhere else is outside it, as the reader holds it to be.
+ */
+const localPinned = async (root: string, folder: string): Promise<string | undefined> => {
+  const real = await realpath(folder).catch(() => resolve(folder))
+  const realRoot = await realpath(root).catch(() => resolve(root))
+  if (!isInside(realRoot, real)) return undefined
+  const from = `./${relative(realRoot, real).split(sep).join('/')}`
+  return await resolveFrom(root, from) === null ? undefined : from
+}
+
 const writePin = async (root: string, path: string, id: string, pin: ProjectPin): Promise<void> => {
   const read = await readProjectPlugins(root)
   if (read.problem) throw new Error(`This project's ${read.problem}; put it right before pinning a plugin in it.`)
@@ -401,11 +414,10 @@ const writePin = async (root: string, path: string, id: string, pin: ProjectPin)
   const plugins = { ...((file['plugins'] ?? {}) as Record<string, unknown>) }
   const previous = (plugins[id] ?? {}) as Record<string, unknown>
   // A source the file could not name itself (a package by URL, a folder outside the project) keeps what was there.
-  const from = pin.source.kind === 'npm' && NPM_PACKAGE.test(pin.source.specifier)
+  const named = pin.source.kind === 'npm' && NPM_PACKAGE.test(pin.source.specifier)
     ? npmPinned(pin.source.specifier, pin.source.version)
-    : pin.source.kind === 'local' && isInside(resolve(root), resolve(pin.source.path))
-      ? `./${relative(resolve(root), resolve(pin.source.path)).split(sep).join('/')}`
-      : typeof previous['from'] === 'string' ? previous['from'] : undefined
+    : pin.source.kind === 'local' ? await localPinned(root, pin.source.path) : undefined
+  const from = named ?? (typeof previous['from'] === 'string' ? previous['from'] : undefined)
   // A version that is not one (`dev`) makes no range; the digest alone pins the build.
   const entry: Record<string, unknown> = {
     ...(pin.version !== undefined && parseVersion(pin.version) !== null ? { version: `^${pin.version}` } : {}),

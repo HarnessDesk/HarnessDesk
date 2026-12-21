@@ -202,6 +202,11 @@ test('a pin writes the range, the source and the build, keeps the settings, and 
   await pinProjectPlugin(root, 'tagged', { version: '2.0.0+build.3', digest: DIGEST, source: { kind: 'npm', specifier: 'acme-tagged@^2', version: '2.0.0+build.3' } })
   await pinProjectPlugin(root, 'unreported', { version: '0.1.0', digest: DIGEST, source: { kind: 'npm', specifier: 'acme-unreported@next' } })
   await pinProjectPlugin(root, 'in-progress', { version: 'dev', digest: OTHER, source: { kind: 'local', path: join(root, 'tools', 'in-progress') } })
+  // A folder in the project that is a link to one outside it is outside it, as the reader holds it.
+  const away = await realpath(await project(t))
+  await mkdir(join(root, 'tools', 'vendored'), { recursive: true })
+  await symlink(away, join(root, 'tools', 'vendored', 'linked'))
+  await pinProjectPlugin(root, 'linked-out', { version: '1.0.0', digest: OTHER, source: { kind: 'local', path: join(root, 'tools', 'vendored', 'linked') } })
   const file = JSON.parse(await readFile(join(root, '.harnessdesk', 'plugins.json'), 'utf8')) as Record<string, unknown>
   assert.deepEqual(file, {
     $schema: 'x',
@@ -213,14 +218,17 @@ test('a pin writes the range, the source and the build, keeps the settings, and 
       tagged: { version: '^2.0.0+build.3', from: 'acme-tagged@2.0.0+build.3', digest: `sha256:${DIGEST}` },
       unreported: { version: '^0.1.0', from: 'acme-unreported@next', digest: `sha256:${DIGEST}` },
       'in-progress': { from: './tools/in-progress', digest: `sha256:${OTHER}` },
+      'linked-out': { version: '^1.0.0', digest: `sha256:${OTHER}` },
     },
-  }, 'a tag or range is pinned at the version npm installed; no range for a version that is not one; a folder outside the project is not written as a source')
+  }, 'a tag or range is pinned at the version npm installed; no range for a version that is not one; a folder outside the project, links followed, is not written as a source')
   const stood = await standProjectPlugins(root, (id) => id === 'release' ? installed({ version: '1.4.2' })
     : id === 'tagged' ? { version: '2.0.0+build.3', digest: DIGEST }
-    : id === 'in-progress' ? { version: 'dev', digest: OTHER } : undefined)
+    : id === 'in-progress' ? { version: 'dev', digest: OTHER }
+    : id === 'linked-out' ? { version: '1.0.0', digest: OTHER } : undefined)
   assert.equal(stood.plugins.find((one) => one.id === 'release')?.state, 'ready', 'what was pinned reads back as ready')
   assert.equal(stood.plugins.find((one) => one.id === 'tagged')?.state, 'ready', 'a version with build metadata reads back as ready')
   assert.equal(stood.plugins.find((one) => one.id === 'in-progress')?.state, 'ready', 'a copy whose version is not one is pinned by its build alone')
+  assert.equal(stood.plugins.find((one) => one.id === 'linked-out')?.state, 'ready', 'a copy from a folder linked out of the project is pinned, never refused by its own pin')
 
   const bare = await realpath(await project(t))
   const outside = await project(t)
