@@ -3515,11 +3515,12 @@ export interface HostMethods {
   }
   /**
    * Reads a plugin's manifest without installing or importing anything.
-   * `project`: the Install was started from a row of the open project's
-   * plugins, and the package is held to what that project names.
+   * `projectPlugin`: the Install was started from that plugin's row of the
+   * open project's plugins, and the package is held to what the project
+   * names for it, the plugin id first.
    */
   'plugin/inspect': {
-    params: { readonly specifier: string; readonly project?: boolean }
+    params: { readonly specifier: string; readonly projectPlugin?: string }
     result: {
       readonly id: string
       readonly name: string
@@ -3533,8 +3534,8 @@ export interface HostMethods {
       readonly manifestDigest: string
       /**
        * Why it will not be installed, in a sentence: a program or a system
-       * this computer lacks, or — with `project` — a version or a build the
-       * project does not accept. The install is refused with the same words.
+       * this computer lacks, or — with `projectPlugin` — another plugin, or a
+       * version or a build the project does not accept. The install is refused with the same words.
        */
       readonly refused?: string
     }
@@ -3545,7 +3546,7 @@ export interface HostMethods {
    * the person agreed to is what is installed.
    */
   'plugin/install': {
-    params: { readonly specifier: string; readonly manifestDigest: string; readonly project?: boolean }
+    params: { readonly specifier: string; readonly manifestDigest: string; readonly projectPlugin?: string }
     result: { readonly pluginId: string }
   }
   /**

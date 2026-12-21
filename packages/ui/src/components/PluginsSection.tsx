@@ -298,7 +298,7 @@ const reasonSentence = (reason: string): string =>
  * and one the project says where to get carries Install — the same consent
  * dialog as any install, held to the project's range and build.
  */
-const ProjectPluginsSection = ({ marked, onInstall }: { marked: boolean; onInstall: (source: string) => void }) => {
+const ProjectPluginsSection = ({ marked, onInstall }: { marked: boolean; onInstall: (row: { readonly id: string; readonly source: string }) => void }) => {
   const { projectPlugins: project, plugins } = useSnapshot()
   if (!project || (!project.exists && !project.problem)) return null
   const installed = (id: string) => plugins.find((plugin) => plugin.identity.id === id)
@@ -330,7 +330,7 @@ const ProjectPluginsSection = ({ marked, onInstall }: { marked: boolean; onInsta
                   {entry.state === 'ready' && entry.installedVersion && <RowValue>{entry.installedVersion}</RowValue>}
                   {entry.install && (entry.state === 'missing' || entry.state === 'outOfRange' || entry.state === 'mismatch') && (
                     <Button variant="outline" size="sm" title={`Install from ${entry.install}`}
-                      onClick={() => onInstall(entry.install!)}>Install</Button>
+                      onClick={() => onInstall({ id: entry.id, source: entry.install! })}>Install</Button>
                   )}
                 </>
               }
@@ -583,7 +583,7 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
   const [installing, setInstalling] = useState(false)
   useEffect(() => { if (!active) setInstalling(false) }, [active])
   // What the open project names, asked again when the project changes.
-  const [projectInstall, setProjectInstall] = useState<string | null>(null)
+  const [projectInstall, setProjectInstall] = useState<{ readonly id: string; readonly source: string } | null>(null)
   const projectRoot = snapshot.workspace?.path
   useEffect(() => {
     if (!active) { setProjectInstall(null); return }
@@ -748,7 +748,7 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
         : `Tools, guardrails, context and panels. ${runtime.presentation.name} does not take them in the session request, so they reach it only through its own configuration.`}</PageExplanation>
 
       {active && installing && <InstallPlugin onClose={() => setInstalling(false)} />}
-      {active && projectInstall && <InstallPlugin source={projectInstall} project onClose={() => setProjectInstall(null)} />}
+      {active && projectInstall && <InstallPlugin source={projectInstall.source} projectPlugin={projectInstall.id} onClose={() => setProjectInstall(null)} />}
 
       {tab === 'list' ? (
         <>

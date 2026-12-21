@@ -3546,9 +3546,9 @@ export class SupervisedExtensionHost {
    * proc runs no plugins, so whether one with this id is already installed,
    * and would be replaced, is the host's to answer from its own inventory.
    */
-  async inspectPlugin(specifier: string, options: { readonly project?: boolean } = {}): Promise<InspectedPlugin & { readonly refused?: string }> {
+  async inspectPlugin(specifier: string, options: { readonly projectPlugin?: string } = {}): Promise<InspectedPlugin & { readonly refused?: string }> {
     const inspected = await this.#installer.call('plugin/inspect', { specifier })
-    const refused = await this.#installRefusal(inspected, options.project === true)
+    const refused = await this.#installRefusal(inspected, options.projectPlugin)
     return {
       ...inspected,
       alreadyInstalled: this.#members.has(inspected.id),
@@ -3558,17 +3558,17 @@ export class SupervisedExtensionHost {
 
   /**
    * Why a package is not installed here, said before anything is copied:
-   * what it needs of this computer, and — for an Install a project started —
-   * whether it is the plugin, the version range and the pinned build that
-   * project names.
+   * what it needs of this computer, and — for an Install a project's row
+   * started — whether it is that row's plugin, in the version range and the
+   * pinned build the project names for it.
    */
-  async #installRefusal(inspected: InspectedPlugin, project: boolean): Promise<string | null> {
+  async #installRefusal(inspected: InspectedPlugin, projectPlugin: string | undefined): Promise<string | null> {
     const unmet = requirementsRefusal(inspected.name, inspected.requires)
     if (unmet) return `${unmet} Nothing was installed.`
-    if (!project) return null
+    if (projectPlugin === undefined) return null
     const root = this.#workspace.root
     if (root === null) return 'No project is open, so there is nothing to install it for.'
-    return projectInstallRefusal(root, inspected)
+    return projectInstallRefusal(root, projectPlugin, inspected)
   }
 
   /**
@@ -3581,7 +3581,7 @@ export class SupervisedExtensionHost {
    * has exactly that manifest, and that digest, not the copy's, is what the
    * consent record keeps.
    */
-  async installPlugin(specifier: string, manifestDigest: string, options: { readonly project?: boolean } = {}): Promise<string> {
+  async installPlugin(specifier: string, manifestDigest: string, options: { readonly projectPlugin?: string } = {}): Promise<string> {
     // An older version of the same plugin stops before its files are
     // replaced: a process left running through the install could rewrite the
     // new manifest before the host records it. The id comes from inspecting
@@ -3594,7 +3594,7 @@ export class SupervisedExtensionHost {
       )
     }
     // Asked again here, not only when it was shown: the computer, or the project's file, may have changed since.
-    const refused = await this.#installRefusal(inspected, options.project === true)
+    const refused = await this.#installRefusal(inspected, options.projectPlugin)
     if (refused) throw new Error(refused)
     if (this.#members.get(inspected.id)?.uninstalling) {
       throw new Error(`${inspected.name} is being uninstalled; install it again once that is done.`)

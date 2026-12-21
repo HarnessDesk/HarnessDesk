@@ -66,10 +66,10 @@ export const pluginMethods = {
   },
 
   'plugin/inspect': (ctx, params) =>
-    ctx.extensions().inspectPlugin(params.specifier, params.project === true ? { project: true } : {}),
+    ctx.extensions().inspectPlugin(params.specifier, params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
 
   'plugin/install': async (ctx, params) => ({
-    pluginId: await ctx.extensions().installPlugin(params.specifier, params.manifestDigest, params.project === true ? { project: true } : {}),
+    pluginId: await ctx.extensions().installPlugin(params.specifier, params.manifestDigest, params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
   }),
 
   // The project is the one open on the desk: the window names no folder, so it cannot point the host at another.

@@ -6,7 +6,7 @@ import { parseClientMessage, ValidationError } from '../src/index.js'
 /**
  * The open project's plugins over the wire. The window names no folder: the
  * host answers for the project it has open, so neither method takes a path,
- * and an install the project started says so with a yes or no.
+ * and an install a project's row started names that row's plugin.
  */
 const request = (method: string, params: unknown) => parseClientMessage({ id: 1, method, params })
 
@@ -18,10 +18,12 @@ test('reading the project takes nothing, and a pin takes a plugin id', () => {
   }
 })
 
-test('inspect and install take the project flag as a yes or no, and still pass without it', () => {
+test('inspect and install name the project row’s plugin by id, and still pass without it', () => {
   assert.doesNotThrow(() => request('plugin/inspect', { specifier: '@acme/notes' }))
-  assert.doesNotThrow(() => request('plugin/inspect', { specifier: '@acme/notes', project: true }))
-  assert.doesNotThrow(() => request('plugin/install', { specifier: '@acme/notes', manifestDigest: 'a'.repeat(64), project: false }))
-  assert.throws(() => request('plugin/inspect', { specifier: '@acme/notes', project: 'yes' }), ValidationError)
-  assert.throws(() => request('plugin/install', { specifier: '@acme/notes', manifestDigest: 'a'.repeat(64), project: 1 }), ValidationError)
+  assert.doesNotThrow(() => request('plugin/inspect', { specifier: '@acme/notes', projectPlugin: 'notes' }))
+  assert.doesNotThrow(() => request('plugin/install', { specifier: '@acme/notes', manifestDigest: 'a'.repeat(64), projectPlugin: 'notes' }))
+  for (const projectPlugin of [true, '', 7, 'x'.repeat(65)]) {
+    assert.throws(() => request('plugin/inspect', { specifier: '@acme/notes', projectPlugin }), ValidationError, `${JSON.stringify(projectPlugin)} is refused`)
+    assert.throws(() => request('plugin/install', { specifier: '@acme/notes', manifestDigest: 'a'.repeat(64), projectPlugin }), ValidationError)
+  }
 })

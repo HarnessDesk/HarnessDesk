@@ -322,19 +322,22 @@ export const projectConfig = async (
 
 /**
  * Why a package may not be installed for the project at `root`, or null: an
- * Install the project's row started is held to that row. The project has to
- * name the plugin, and the package has to be inside its range and, when the
- * project pins one, the very build it pins. Settings are not asked about:
- * they can be put right after the install, and the row says how.
+ * Install the project's row for `id` started is held to that row. The
+ * package has to be that plugin, the project has to name it, and the package
+ * has to be inside its range and, when the project pins one, the very build
+ * it pins. Settings are not asked about: they can be put right after the
+ * install, and the row says how.
  */
 export const projectInstallRefusal = async (
   root: string,
+  id: string,
   inspected: { readonly id: string; readonly version?: string; readonly manifestDigest: string },
 ): Promise<string | null> => {
+  if (inspected.id !== id) return `This package is ${inspected.id}, not ${id}, the plugin this project's row is for. Nothing was installed.`
   const read = await readProjectPlugins(root)
   if (read.problem) return `This project's ${read.problem}, so it cannot say what to install. Nothing was installed.`
-  const named = read.entries.get(inspected.id)
-  if (!named) return `This project does not name ${inspected.id} in ${PROJECT_PLUGINS_FILE}, so it was not installed for it.`
+  const named = read.entries.get(id)
+  if (!named) return `This project does not name ${id} in ${PROJECT_PLUGINS_FILE}, so it was not installed for it.`
   if ('problem' in named) return `${refusalSentence(inspected.id, named.problem)} Nothing was installed.`
   const { entry } = named
   if (entry.version !== undefined && entry.version !== '*' && (inspected.version === undefined || !satisfiesRange(inspected.version, entry.version))) {
@@ -358,6 +361,9 @@ const npmPinned = (specifier: string, version: string | undefined): string => {
   return `${at === -1 ? specifier : specifier.slice(0, at)}@${version}`
 }
 
+/** The pin each project file is in the middle of, so the next waits its turn. */
+const pinning = new Map<string, Promise<void>>()
+
 /** What `pinProjectPlugin` writes for an installed copy. */
 export interface ProjectPin {
   readonly version?: string
@@ -376,6 +382,15 @@ export interface ProjectPin {
 export const pinProjectPlugin = async (root: string, id: string, pin: ProjectPin): Promise<void> => {
   if (!isPluginId(id)) throw new Error(`${JSON.stringify(id)} is not a plugin id.`)
   const path = join(root, PROJECT_PLUGINS_FILE)
+  // One pin at a time per file, read to rename: two that overlapped would each write the file as it was before the other.
+  const turn = (pinning.get(path) ?? Promise.resolve()).then(() => writePin(root, path, id, pin))
+  const settled = turn.then(() => {}, () => {})
+  pinning.set(path, settled)
+  void settled.then(() => { if (pinning.get(path) === settled) pinning.delete(path) })
+  return turn
+}
+
+const writePin = async (root: string, path: string, id: string, pin: ProjectPin): Promise<void> => {
   const read = await readProjectPlugins(root)
   if (read.problem) throw new Error(`This project's ${read.problem}; put it right before pinning a plugin in it.`)
   const file: Record<string, unknown> = read.exists ? JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown> : {}

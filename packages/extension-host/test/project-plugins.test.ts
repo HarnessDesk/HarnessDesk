@@ -213,22 +213,28 @@ test('an Install a project started is held to the plugin, range and build the pr
   await writeProject(project, { plugins: { notes: { version: '^2.0.0', from: './tools/notes' } } })
   const stood = await host.projectPlugins()
   assert.deepEqual(stood?.plugins.map((plugin) => [plugin.id, plugin.state, plugin.install]), [['notes', 'missing', source]])
-  const outOfRange = await host.inspectPlugin(source, { project: true })
+  const outOfRange = await host.inspectPlugin(source, { projectPlugin: 'notes' })
   assert.equal(outOfRange.refused, 'This package is notes 1.4.0, and this project accepts ^2.0.0. Nothing was installed.')
-  await assert.rejects(host.installPlugin(source, outOfRange.manifestDigest, { project: true }), { message: outOfRange.refused })
+  await assert.rejects(host.installPlugin(source, outOfRange.manifestDigest, { projectPlugin: 'notes' }), { message: outOfRange.refused })
   assert.equal((await host.inspectPlugin(source)).refused, undefined, 'an Install the project did not start is not held to it')
 
   await writeProject(project, { plugins: { notes: { version: '^1.0.0', from: './tools/notes', digest: `sha256:${'a'.repeat(64)}` } } })
-  const mismatch = await host.inspectPlugin(source, { project: true })
+  const mismatch = await host.inspectPlugin(source, { projectPlugin: 'notes' })
   assert.equal(mismatch.refused, `This package is not the build of notes this project pins (sha256:${'a'.repeat(12)}…). Nothing was installed.`)
 
   await writeProject(project, { plugins: { other: {} } })
-  assert.match((await host.inspectPlugin(source, { project: true })).refused ?? '', /does not name notes/)
+  assert.match((await host.inspectPlugin(source, { projectPlugin: 'notes' })).refused ?? '', /does not name notes/)
+
+  // Another row's source that turns out to be this package is held to that row, not to this package's own entry.
+  await writeProject(project, { plugins: { other: { version: '^9.0.0', from: './tools/notes' }, notes: { version: '^1.0.0' } } })
+  const wrong = await host.inspectPlugin(source, { projectPlugin: 'other' })
+  assert.equal(wrong.refused, "This package is notes, not other, the plugin this project's row is for. Nothing was installed.")
+  await assert.rejects(host.installPlugin(source, wrong.manifestDigest, { projectPlugin: 'other' }), { message: wrong.refused })
 
   await writeProject(project, { plugins: { notes: { version: '^1.0.0', from: './tools/notes', settings: { scheme: 'Notes' } } } })
-  const fits = await host.inspectPlugin(source, { project: true })
+  const fits = await host.inspectPlugin(source, { projectPlugin: 'notes' })
   assert.equal(fits.refused, undefined)
-  assert.equal(await host.installPlugin(source, fits.manifestDigest, { project: true }), 'notes')
+  assert.equal(await host.installPlugin(source, fits.manifestDigest, { projectPlugin: 'notes' }), 'notes')
   assert.equal((await host.projectPlugins())?.plugins[0]?.state, 'ready')
 
   const pinned = await host.pinToProject('notes')

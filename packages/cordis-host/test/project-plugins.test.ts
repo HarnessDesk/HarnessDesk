@@ -209,16 +209,26 @@ test('a pin writes the range, the source and the build, keeps the settings, and 
 
   const broken = await project(t, '{ "plugins": ')
   await assert.rejects(pinProjectPlugin(broken, 'release', { digest: DIGEST, source: { kind: 'npm', specifier: 'release' } }), /is not valid JSON; put it right before pinning/)
+
+  // Pins that overlap each take their turn, so neither writes over the other.
+  const busy = await realpath(await project(t, { plugins: {} }))
+  const ids = ['alpha', 'beta', 'gamma', 'delta', 'epsilon']
+  await Promise.all(ids.map((id) => pinProjectPlugin(busy, id, { version: '1.0.0', digest: DIGEST, source: { kind: 'npm', specifier: `acme-${id}` } })))
+  const all = JSON.parse(await readFile(join(busy, '.harnessdesk', 'plugins.json'), 'utf8')) as { plugins: Record<string, unknown> }
+  assert.deepEqual(Object.keys(all.plugins).sort(), [...ids].sort())
 })
 
 test('an Install the project started is held to the id, range and build it names', async (t) => {
-  const root = await project(t, { plugins: { release: { version: '^1.4.0', digest: `sha256:${DIGEST}` } } })
-  assert.equal(await projectInstallRefusal(root, { id: 'release', version: '1.4.2', manifestDigest: DIGEST }), null)
-  assert.equal(await projectInstallRefusal(root, { id: 'release', version: '1.3.0', manifestDigest: DIGEST }),
+  const root = await project(t, { plugins: { release: { version: '^1.4.0', digest: `sha256:${DIGEST}` }, other: { version: '^9.0.0' } } })
+  assert.equal(await projectInstallRefusal(root, 'release', { id: 'release', version: '1.4.2', manifestDigest: DIGEST }), null)
+  assert.equal(await projectInstallRefusal(root, 'release', { id: 'release', version: '1.3.0', manifestDigest: DIGEST }),
     'This package is release 1.3.0, and this project accepts ^1.4.0. Nothing was installed.')
-  assert.equal(await projectInstallRefusal(root, { id: 'release', version: '1.4.2', manifestDigest: OTHER }),
+  assert.equal(await projectInstallRefusal(root, 'release', { id: 'release', version: '1.4.2', manifestDigest: OTHER }),
     `This package is not the build of release this project pins (sha256:${'ab'.repeat(6)}…). Nothing was installed.`)
-  assert.match(await projectInstallRefusal(root, { id: 'other', version: '1.0.0', manifestDigest: OTHER }) ?? '', /does not name other/)
+  assert.equal(await projectInstallRefusal(root, 'other', { id: 'release', version: '1.4.2', manifestDigest: DIGEST }),
+    "This package is release, not other, the plugin this project's row is for. Nothing was installed.",
+    'a row is held to its own plugin, even when the package is one the project names elsewhere')
+  assert.match(await projectInstallRefusal(root, 'notes', { id: 'notes', version: '1.0.0', manifestDigest: OTHER }) ?? '', /does not name notes/)
 })
 
 test('a project that names no plugins touches none, and ctx.config answers the defaults', async (t) => {

@@ -53,13 +53,14 @@ interface Inspected {
   readonly refused?: string
 }
 
-export const InstallPlugin = ({ onClose, source, project = false }: {
+export const InstallPlugin = ({ onClose, source, projectPlugin }: {
   onClose: () => void
   /** An installed plugin's source folder, or where a project says to install from: reads it at once. */
   source?: string
-  /** Started from the open project's row: held to the range and build that project names. */
-  project?: boolean
+  /** Started from this plugin's row of the open project: held to that plugin, and the range and build the project names for it. */
+  projectPlugin?: string
 }) => {
+  const project = projectPlugin !== undefined
   const store = useStore()
   const plugins = useSnapshot().plugins
   const [specifier, setSpecifier] = useState(source ?? '')
@@ -73,14 +74,14 @@ export const InstallPlugin = ({ onClose, source, project = false }: {
     setBusy(true)
     setError(null)
     try {
-      setInspected(await store.transport.request('plugin/inspect', { specifier: value, ...(project ? { project } : {}) }))
+      setInspected(await store.transport.request('plugin/inspect', { specifier: value, ...(projectPlugin !== undefined ? { projectPlugin } : {}) }))
     } catch (thrown) {
       setError(thrown instanceof Error ? thrown.message : String(thrown))
       setInspected(null)
     } finally {
       setBusy(false)
     }
-  }, [project, specifier, store])
+  }, [projectPlugin, specifier, store])
 
   const started = useRef(false)
   useEffect(() => {
@@ -97,7 +98,7 @@ export const InstallPlugin = ({ onClose, source, project = false }: {
       await store.transport.request('plugin/install', {
         specifier: specifier.trim(),
         manifestDigest: inspected.manifestDigest,
-        ...(project ? { project } : {}),
+        ...(projectPlugin !== undefined ? { projectPlugin } : {}),
       })
       await store.loadPlugins()
       store.notice('info', project ? `${inspected.name} installed for this project.`
@@ -108,7 +109,7 @@ export const InstallPlugin = ({ onClose, source, project = false }: {
     } finally {
       setBusy(false)
     }
-  }, [inspected, onClose, project, source, specifier, store])
+  }, [inspected, onClose, project, projectPlugin, source, specifier, store])
 
   return (
     <Dialog

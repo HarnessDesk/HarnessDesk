@@ -111,14 +111,14 @@ it('lists what the project names, with the state and the reason, and asks the ho
   expect(projectRow('shipper')?.textContent).toContain('settings.track must be one of "beta", "stable".')
 })
 
-it('Install on a project row opens the consent dialog held to the project, and a refusal keeps Install off', async () => {
+it('Install on a project row opens the consent dialog held to that row’s plugin, and a refusal keeps Install off', async () => {
   const request = vi.fn(async (method: string) => method === 'plugin/inspect'
     ? { id: 'notes', name: 'Notes', version: '1.4.0', permissions: ['Read workspace files'], alreadyInstalled: true, manifestDigest: 'a'.repeat(64),
         refused: 'This package is notes 1.4.0, and this project accepts ^2.0.0. Nothing was installed.' }
     : undefined)
   mount(PROJECT, request as never)
   await act(async () => projectRow('notes')!.querySelector('button')!.click())
-  expect(request).toHaveBeenCalledWith('plugin/inspect', { specifier: '/work/acme-app/tools/notes', project: true })
+  expect(request).toHaveBeenCalledWith('plugin/inspect', { specifier: '/work/acme-app/tools/notes', projectPlugin: 'notes' })
   const dialog = document.querySelector('[role="dialog"]')!
   expect(dialog.textContent).toContain('Install for this project')
   expect(dialog.textContent).toContain('This package is notes 1.4.0, and this project accepts ^2.0.0.')
@@ -142,7 +142,7 @@ it('a project file that does not read says so as one row', () => {
   expect(section?.textContent).toContain('.harnessdesk/plugins.json is not valid JSON.')
 })
 
-it('an Install the project started is installed with the project flag', async () => {
+it('an Install the project started is installed for that row’s plugin', async () => {
   const box = document.createElement('div'); document.body.append(box)
   const inner = createRoot(box)
   const request = vi.fn(async (method: string) => method === 'plugin/inspect'
@@ -152,10 +152,10 @@ it('an Install the project started is installed with the project flag', async ()
   const empty = emptySnapshot()
   const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice } as unknown as AppStore
   try {
-    await act(async () => inner.render(<StoreProvider store={store}><InstallPlugin source="/work/acme-app/tools/notes" project onClose={() => {}} /></StoreProvider>))
+    await act(async () => inner.render(<StoreProvider store={store}><InstallPlugin source="/work/acme-app/tools/notes" projectPlugin="notes" onClose={() => {}} /></StoreProvider>))
     const footer = document.querySelector('[data-slot="dialog-footer"]')!
     await act(async () => [...footer.querySelectorAll('button')].find((button) => button.textContent === 'Install and enable')!.click())
-    expect(request).toHaveBeenCalledWith('plugin/install', { specifier: '/work/acme-app/tools/notes', manifestDigest: 'b'.repeat(64), project: true })
+    expect(request).toHaveBeenCalledWith('plugin/install', { specifier: '/work/acme-app/tools/notes', manifestDigest: 'b'.repeat(64), projectPlugin: 'notes' })
     expect(notice).toHaveBeenCalledWith('info', 'Notes installed for this project.')
   } finally { await act(async () => inner.unmount()); box.remove() }
 })

@@ -445,10 +445,11 @@ export interface ExtensionHost extends CapabilityRegistry {
   /** Starts or stops the plugins that name proposed APIs, after Allow proposed APIs changed. */
   reconsiderProposedApis?(): Promise<void>
   /**
-   * Reads a manifest for the consent dialog; imports nothing. `project`: held
-   * to what the open project's `.harnessdesk/plugins.json` names.
+   * Reads a manifest for the consent dialog; imports nothing. `projectPlugin`:
+   * held to what the open project's `.harnessdesk/plugins.json` names for
+   * that plugin, which the package has to be.
    */
-  inspectPlugin(specifier: string, options?: { readonly project?: boolean }): Promise<{
+  inspectPlugin(specifier: string, options?: { readonly projectPlugin?: string }): Promise<{
     id: string
     name: string
     description?: string
@@ -459,8 +460,8 @@ export interface ExtensionHost extends CapabilityRegistry {
     manifestDigest: string
     refused?: string
   }>
-  /** Installs what `inspectPlugin` showed, held to the digest it reported (and, with `project`, to the open project). */
-  installPlugin(specifier: string, manifestDigest: string, options?: { readonly project?: boolean }): Promise<string>
+  /** Installs what `inspectPlugin` showed, held to the digest it reported (and, with `projectPlugin`, to the open project's entry for it). */
+  installPlugin(specifier: string, manifestDigest: string, options?: { readonly projectPlugin?: string }): Promise<string>
   /** The open project's plugins, as they stand here; absent where nothing reads a project's file. */
   projectPlugins?(): Promise<import('@harnessdesk/protocol').ProjectPlugins | null>
   /** Pins an installed plugin in the open project's file. */

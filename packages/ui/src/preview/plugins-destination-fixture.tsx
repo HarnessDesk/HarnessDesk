@@ -76,7 +76,7 @@ store.transport.request = (async (method, params) => {
     if (query.get('frame-plugin-pending') === '1') return new Promise(() => {})
     return snapshot.contributions.filter(contribution => contribution.kind === (params as { kind: string }).kind)
   }
-  if (method === 'plugin/inspect') return (params as { project?: boolean }).project
+  if (method === 'plugin/inspect') return (params as { projectPlugin?: string }).projectPlugin
     ? { id: 'release-notes', name: 'Release notes', version: '2.4.0', permissions: ['Read workspace files'], alreadyInstalled: true, manifestDigest: '0'.repeat(64),
         refused: 'This package is release-notes 2.4.0, and this project accepts ^3.1.0. Nothing was installed.' }
     : { id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files'], alreadyInstalled: false, manifestDigest: '0'.repeat(64) }
