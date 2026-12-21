@@ -21,7 +21,8 @@ const desk = async (t: TestContext, bulk = false, interrupt = true, startTimes?:
   const index = new SessionIndex(join(root, 'sessions.sqlite'))
   index.upsert(row('priced', { title: `Fix the sign-in for dev@example.com in ${root}/acme-api/src/auth.ts`, updatedAt: 30 }), { archived: false })
   index.upsert(row('free', { title: 'Tidy the settings page', updatedAt: 20 }), { archived: false })
-  index.completed(runtime.info.id, sessionId('free'), 100, 'turn-free')
+  // Its last turn ended after the runtime's own time, but before the priced one was last touched: unread, and second.
+  index.completed(runtime.info.id, sessionId('free'), 25, 'turn-free')
   index.upsert(row('shelved', { title: 'Old idea', updatedAt: 10 }), { archived: true })
   index.upsert(row('seat', { title: 'A Team seat', updatedAt: 40 }), { archived: false, teamId: 'team-1' })
   index.upsert(row('removed', {}), { archived: false })
