@@ -148,6 +148,7 @@ import {
   type TriggerPreferences,
   type McpStartsView,
   type NewSignIn,
+  type PluginSecretWrite,
   type BrowserSitesChange,
   type BrowserSitesView,
   type TriggerProjectView,
@@ -1034,6 +1035,20 @@ export class AppStore {
 
   removeSignIn(id: string) {
     return this.transport.request('app/signIns/remove', { id })
+  }
+
+  /** A plugin's declared secrets: whether each is set, whose and its role. Never a value. */
+  listPluginSecrets(pluginId: string) {
+    return this.transport.request('plugin/secrets/list', { pluginId })
+  }
+
+  /** Stores one secret for a plugin. The value goes to the host and the answer carries none. */
+  setPluginSecret(input: PluginSecretWrite) {
+    return this.transport.request('plugin/secrets/set', input)
+  }
+
+  removePluginSecret(pluginId: string, name: string) {
+    return this.transport.request('plugin/secrets/remove', { pluginId, name })
   }
 
   /** Settings › Browser › Sites: the local default and the standing rules. `null` when the desk cannot say. */
@@ -10924,6 +10939,20 @@ export class AppStore {
    * conversation (Send later).
    */
   async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: (message: string) => void): Promise<boolean> {
+    return this.#queue(input, key, sendAt, onRefusal, false)
+  }
+
+  /**
+   * The reason for a refusal the person just gave, as their next message. It
+   * goes next — ahead of anything waiting, and past the hold a turn that the
+   * refusal itself ended would put on the queue — because it is the answer to
+   * what the agent asked. False when it did not get anywhere, as `queue`.
+   */
+  async queueDeclineReason(input: readonly UserContent[], key: SessionKey): Promise<boolean> {
+    return this.#queue(input, key, undefined, undefined, true)
+  }
+
+  async #queue(input: readonly UserContent[], key: SessionKey | null, sendAt: number | undefined, onRefusal: ((message: string) => void) | undefined, afterDeny: boolean): Promise<boolean> {
     if (!key) {
       key = await this.#startDraft(input)
       if (!key) return false
@@ -10934,7 +10963,7 @@ export class AppStore {
       return false
     }
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }) }))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }), ...(afterDeny ? { afterDeny: true as const } : {}) }))
       return true
     } catch (error) {
       this.#dropFirstSend(key)

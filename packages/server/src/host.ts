@@ -4953,6 +4953,7 @@ export class Host {
       if (enabled) {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
           { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
+            leadOn: () => this.#features.read().lead && !this.#features.read().problem,
             threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true) || this.#phoneSeat(runtimeId(runtime), makeSessionId(id)),
             approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval),
             done: this.#phoneDone() })
@@ -8480,6 +8481,10 @@ export class Host {
         busy: (record) => this.#queueBusy(record),
         sendNow: (record, input, held, effectStarted, admitLive, personSeat) => this.#sendNow(record, input, held, effectStarted, admitLive, personSeat),
         sendQueuedNow: (record, id, how) => this.#sendQueuedNow(record, id, how),
+        // Send now's own path with nothing to steer and nothing to stop: idle, it goes first; mid-turn, the turn's end
+        // sends it whether the turn finished or was ended.
+        goesNext: (record, id) => this.#sendQueuedNow(record, id, { steer: false, stop: async () => {} }),
+        stopHolds: (record) => { this.#sendAfterStop.delete(recordKey(record)) },
       },
       accounts: {
         add: (runtime, gateway, name) => this.#addAccount(runtime, gateway, name),
@@ -15728,8 +15733,6 @@ export class Host {
     const eventSession = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId :
       'sessionId' in event ? event.sessionId : undefined
     const priorRecord = eventSession ? this.registry.get(runtime, eventSession) : undefined
-    // Read before the fold clears it: only a turn this host saw running moves the conversation's activity time.
-    const ranHere = event.type === 'turn/completed' && priorRecord?.running.has(event.turn.id) === true
     // An idle status that differs from the idle before it only in
     // `subagentsRunning`, with no turn started since the last idle the host
     // handled as a turn ending, says a sub-agent started or stopped while the
@@ -15878,7 +15881,6 @@ export class Host {
       this.#recordSessionIndex(record.session, event.type === 'turn/completed' || event.type === 'session/started' || event.type === 'session/title')
       // last_completed_turn makes replayed completion observations inert.
       if (event.type === 'turn/completed') this.#sessionIndex.completed(runtime, record.session.id, Date.now(), String(event.turn.id))
-      if (ranHere) this.#sessionIndex.ranUntil(runtime, record.session.id, Date.now())
     }
     // The numbers moved because a turn just spent some: re-read that agent
     // only, and only when someone could be looking. Cheaper and fresher than
@@ -17344,7 +17346,6 @@ export class Host {
         coldStoppedSince: (since, live) => this.#sessionIndex.coldStoppedSince(since, live),
         costliestSince: (since, limit) => this.#sessionIndex.costliestSince(since, limit)
           .map(row => ({ ...row, summary: this.#phoneSummary(row.summary) })),
-        lastRanAt: (runtime, id) => this.#sessionIndex.lastRanAt(runtime, id),
       },
       lastIssue: (runtime, id) => this.registry.get(runtime, id) ? undefined : this.#sessionIndex.lastTurnIssue(runtime, id),
       stopped: (runtime, id) => !this.registry.get(runtime, id) && this.#transcripts.lastTurnStopped(runtime, id),
@@ -17762,7 +17763,7 @@ export class Host {
         const record = this.registry.get(runtime, id)
         const key = `${runtime}:${id}`, project = this.#leadChatProject
         const retrying = project && this.#leadChatControl?.current(project.path).chats.some(chat => chat.id === key && chat.holder === 'lead') && this.#leadChats?.incidents?.waiting(key)
-        return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0 }
+        return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record?.queue.messages.length ? { queue: record.queue } : {}) }
       },
       respond: (params) => this.call('approval/respond', params),
       options: (runtime, id) => {
@@ -17826,7 +17827,7 @@ export class Host {
         this.#noteReach(params)
         await sendTurn(this.#context, params, this.#scopedLiveAdmission(params, admitCwd), false, effectStarted)
       },
-      queue: async (params, admit, effectStarted, admitCwd) => {
+      queue: async (params, admit, effectStarted, admitCwd, releases) => {
         if (!this.registry.get(params.runtime, params.sessionId)) {
           // A preload is not an explicit desk open: it must not undo a removal
           // or restore an archive while its transcript is being read.
@@ -17834,15 +17835,53 @@ export class Host {
           if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
           this.registry.upsert(session, this.registry.get(params.runtime, params.sessionId)?.live ?? null)
         }
-        if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
-        if (this.registry.get(params.runtime, params.sessionId)?.queue.status === 'paused') {
-          throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
+        // Held replies wait for the person. Their own reply releases them, behind them; a refusal's reason goes past
+        // them; anyone else (the Lead) is told to leave them to the person.
+        const held = (): void => {
+          if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
+          if (!releases && params.afterDeny !== true && this.registry.get(params.runtime, params.sessionId)?.queue.status === 'paused') {
+            throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
+          }
         }
+        held()
         await admit?.()
-        if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
-        if (this.registry.get(params.runtime, params.sessionId)?.queue.status === 'paused') throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
+        held()
         this.#noteReach(params)
-        return queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd))
+        const result = await queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd))
+        const record = this.registry.get(params.runtime, params.sessionId)
+        if (releases && !result.sent && record?.queue.status === 'paused') {
+          // In the order typed: the held ones go first, one per turn, and this one after them.
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
+          if (!this.#queueBusy(record)) void this.#drain(record)
+        }
+        return result
+      },
+      queueControl: async (params, effectStarted) => {
+        const record = this.registry.get(params.runtime, params.sessionId)
+        if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
+        // Nothing held here: nothing waits, so there is nothing to continue or discard.
+        if (!record || record.queue.messages.length === 0) return
+        if (params.action === 'continue') {
+          this.#assertDispatchable(params)
+          this.#noteReach(params)
+          effectStarted?.()
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
+          // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
+          if (!this.#queueBusy(record)) void this.#drain(record)
+          return
+        }
+        effectStarted?.()
+        if (params.reply === undefined) this.registry.clearQueue(record)
+        else {
+          const reply = record.queue.messages.find(message => message.id === params.reply)
+          // Gone already: it was sent or taken back, either way there is nothing to take back now.
+          if (!reply) return
+          if (reply.state === 'sending') throw new Error('That reply is already on its way to the agent.')
+          this.registry.cancelQueued(record, reply.id)
+        }
+        this.#pushQueue(record)
       },
       interrupt: async (params, effectStarted, admitCwd) => {
         this.#noteReach(params)
@@ -17851,7 +17890,10 @@ export class Host {
         await admission?.(live)
         admission?.assertDispatch?.()
         effectStarted?.()
-        // A phone's Stop and the Lead's both arrive here, past the recovery-only path.
+        // A phone's Stop and the Lead's both arrive here, past the recovery-only path. Either holds the queue, as the
+        // desk's Stop does, even a message that was to go next.
+        const record = this.registry.get(params.runtime, params.sessionId)
+        if (record) this.#sendAfterStop.delete(recordKey(record))
         this.#browserTurnStopped(String(params.runtime), String(params.sessionId))
         this.options.computer?.engine.stop(JSON.stringify([String(params.runtime), String(params.sessionId)]))
         await this.#interruptLive(params.runtime, live)
