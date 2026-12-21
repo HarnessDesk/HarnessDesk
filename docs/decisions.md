@@ -10320,8 +10320,11 @@ nobody's behalf, and the place a person decides about an update is the page
 they opened. The dialog an update opens shows only what changes in the
 grants — permissions, steps that wait for a person, proposed APIs and
 requirements — because those are what the person agreed to the first time,
-and a change to them is what needs an answer. A version made for a newer
-major plugin API links to that step's upgrade guide.
+and a change to them is what needs an answer. The changes are counted
+against the manifest the person agreed to, not whatever the installed copy
+says now; when the two differ, the dialog lists every grant, as a first
+install does. A version made for a newer major plugin API links to that
+step's upgrade guide.
 
 An update keeps the copy it replaced, and Roll back puts it back in one
 click. The kept copy carries the consent it was installed under; a rollback

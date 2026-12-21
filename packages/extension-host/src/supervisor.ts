@@ -3815,9 +3815,15 @@ export class SupervisedExtensionHost {
    * and would be replaced, is the host's to answer from its own inventory.
    */
   async inspectPlugin(specifier: string, options: { readonly index?: string | null } = {}): Promise<InspectedPlugin> {
-    const inspected = await this.#inspectResolved(await this.#resolveIndexed(specifier, options.index))
+    const { baselineDigest, update, ...inspected } = await this.#inspectResolved(await this.#resolveIndexed(specifier, options.index))
+    // An update lists only what changes against the manifest agreed to. An
+    // installed copy that is not that manifest is no baseline, so the dialog
+    // shows every grant instead, as for a first install.
+    const agreed = update !== undefined && baselineDigest !== undefined
+      && (await this.#consent.entry(inspected.id).catch(() => undefined))?.manifest === baselineDigest
     return {
       ...inspected,
+      ...(agreed ? { update } : {}),
       alreadyInstalled: this.#members.has(inspected.id),
     }
   }

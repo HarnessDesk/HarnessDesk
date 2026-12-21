@@ -57,6 +57,9 @@ const index: PluginIndexState = {
   entries: [
     { id: 'changelog-lint', name: 'Changelog lint', version: '2.0.1', source: { kind: 'npm', specifier: '@acme/changelog-lint@2.0.1' }, digest: `sha256:${'1a'.repeat(32)}` },
     { id: 'changelog-lint', name: 'Changelog lint', version: '1.9.0', source: { kind: 'npm', specifier: '@acme/changelog-lint@1.9.0' }, digest: `sha256:${'1b'.repeat(32)}` },
+    // A pre-release of the newest version comes before it, though the text runs longer.
+    { id: 'changelog-lint', name: 'Changelog lint', version: '2.0.1-beta.1', source: { kind: 'npm', specifier: '@acme/changelog-lint@2.0.1-beta.1' }, digest: `sha256:${'1c'.repeat(32)}` },
+    { id: 'changelog-lint', name: 'Changelog lint', version: '2.0.0', source: { kind: 'npm', specifier: '@acme/changelog-lint@2.0.0' }, digest: `sha256:${'1d'.repeat(32)}` },
     { id: 'word-count', name: 'Word count', version: '0.3.1', source: { kind: 'npm', specifier: '@acme/word-count@0.3.1' }, digest: `sha256:${'2b'.repeat(32)}` },
     { id: 'far-future', name: 'Far future', version: '9.0.0', source: { kind: 'npm', specifier: 'far-future@9.0.0' }, digest: `sha256:${'3c'.repeat(32)}`, unavailable: 'It needs a newer HarnessDesk.' },
   ],

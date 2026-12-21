@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  comparePluginVersionText,
   gitSpecifier,
   indexSpecifier,
   isPackageDigest,
@@ -61,6 +62,11 @@ test('an index specifier names one version of one plugin, and a digest is sha256
   assert.equal(isPackageDigest(`sha256:${'a'.repeat(64)}`), true)
   assert.equal(isPackageDigest(`sha256:${'A'.repeat(64)}`), false)
   assert.equal(isPackageDigest('sha512:abc'), false)
+})
+
+test('versions order the way semver does: a pre-release before its release, and text that is no version first', () => {
+  const sorted = ['2.0.1', 'next', '2.0.1-beta.10', '1.10.0', '2.0.1-beta.2', '1.9.0', 'v2.0.0'].sort(comparePluginVersionText)
+  assert.deepEqual(sorted, ['next', '1.9.0', '1.10.0', 'v2.0.0', '2.0.1-beta.2', '2.0.1-beta.10', '2.0.1'])
 })
 
 test('a major step’s upgrade guide is the one the plugin API report requires', () => {

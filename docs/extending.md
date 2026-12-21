@@ -1815,9 +1815,11 @@ Nothing checks on a timer. The row then offers **Update to v1.3.0**, which
 opens the update dialog. That dialog shows only what the new version changes
 in what the plugin may do — its permissions, the steps that wait for a person,
 the proposed APIs it uses, and what it needs on the computer (`requires`) —
-marked New, Changed or Removed, and not the rest of the manifest again. A
-version made for a newer major plugin API links to that step's upgrade guide
-in `docs/plugin-api/upgrades/`. **Update from source** shows the same dialog.
+marked New, Changed or Removed, and not the rest of the manifest again. It
+compares with the manifest you agreed to; an installed copy whose manifest is
+no longer that one gets every grant listed instead. A version made for a
+newer major plugin API links to that step's upgrade guide in
+`docs/plugin-api/upgrades/`. **Update from source** shows the same dialog.
 What is installed is the package the dialog showed, held to its package
 digest: a tag or `latest` that has moved on to anything else since is
 refused, and the dialog has to read it again.

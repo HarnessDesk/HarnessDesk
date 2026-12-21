@@ -72,6 +72,7 @@ import { attachJobWiring, JobWiring, sameJobProject, type JobRunRequest, type Pl
 import { attachNotes, type PluginNotes } from './notify.js'
 import { install, inspect, listInstalled, loadInstalled, readInstalledForReview, uninstall } from './installer.js'
 import { updateReview } from './plugin-updates.js'
+import { manifestDigest as digestOf } from './plugin-consent.js'
 import { MANIFEST_FILENAME, describePermissions, manifestActionsProblem } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
 import { injectedProposalSentence, notNamedSentence, proposal, proposalsRefusedSentence, proposedApiProblem } from './proposals.js'
@@ -941,6 +942,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     manifestDigest: string
     packageDigest?: string
     update?: PluginUpdateReview
+    baselineDigest?: string
     proposedApi?: readonly string[]
     secrets?: readonly { name: string; label: string; kind: string }[]
   }> {
@@ -962,6 +964,8 @@ export class ExtensionKernel implements CapabilityRegistry {
         manifestDigest: pkg.manifestDigest,
         ...(pkg.packageDigest ? { packageDigest: pkg.packageDigest } : {}),
         ...(installed && bytes ? { update: updateReview(installed, { manifest, bytes }) } : {}),
+        // What the review compared with, so the host can keep it only while that is the manifest agreed to.
+        ...(installed?.bytes ? { baselineDigest: digestOf(installed.bytes) } : {}),
         // The review says so before it is agreed to: the plugin starts only where they are allowed.
         ...(manifest.proposedApi?.length ? { proposedApi: [...manifest.proposedApi] } : {}),
         // So the host can say which secrets kept for this id it would sign with.

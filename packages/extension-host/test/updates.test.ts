@@ -108,6 +108,33 @@ test('an update found by the check is reviewed as a change of grants, and rollba
   }
 })
 
+test('an update is reviewed against the manifest agreed to: an installed copy edited since gets every grant shown instead', async () => {
+  const d = await desk('review baseline')
+  try {
+    const v1 = `git+${d.repo}#v1.0.0`
+    await d.host.installPlugin(v1, (await d.host.inspectPlugin(v1)).manifestDigest)
+    const v11 = `git+${d.repo}#v1.1.0`
+
+    const reviewed = await d.host.inspectPlugin(v11)
+    assert.deepEqual(reviewed.update?.changes.map((change) => [change.area, change.change]), [['permission', 'added']])
+    assert.equal('baselineDigest' in reviewed, false, 'the digest the review compared with stays in the host')
+
+    // The installed manifest now asks for what the update adds, so a review against it would list no change.
+    await writeFile(
+      join(d.store, 'good', 'harnessdesk.plugin.json'),
+      JSON.stringify({ ...GOOD, permissions: { workspace: { read: true } } }, null, 2),
+    )
+    const shown = await d.host.inspectPlugin(v11)
+    assert.equal(shown.alreadyInstalled, true)
+    assert.equal(shown.update, undefined)
+    assert.equal('baselineDigest' in shown, false)
+    assert.deepEqual(shown.permissions, reviewed.permissions)
+    assert.ok(shown.permissions.length > 0)
+  } finally {
+    await cleanup(d)
+  }
+})
+
 test('an install from the index goes through the same review, and a package without the listed digest is refused', async () => {
   const d = await desk('index install')
   try {

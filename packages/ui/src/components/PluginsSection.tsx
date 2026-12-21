@@ -2,6 +2,7 @@ import { CustomizeNavigation } from '../panels/customize-navigation'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import {
+  comparePluginVersionText,
   describePermissions,
   indexSpecifier,
   splitSessionKey,
@@ -353,7 +354,7 @@ const newestEntries = (entries: readonly PluginIndexEntry[]): PluginIndexEntry[]
   const byId = new Map<string, PluginIndexEntry>()
   for (const entry of entries) {
     const held = byId.get(entry.id)
-    if (!held || (held.unavailable && !entry.unavailable) || (!entry.unavailable === !held.unavailable && entry.version.localeCompare(held.version, undefined, { numeric: true }) > 0)) byId.set(entry.id, entry)
+    if (!held || (held.unavailable && !entry.unavailable) || (!entry.unavailable === !held.unavailable && comparePluginVersionText(entry.version, held.version) > 0)) byId.set(entry.id, entry)
   }
   return [...byId.values()].sort((a, b) => (a.name ?? a.id).localeCompare(b.name ?? b.id, undefined, { numeric: true }))
 }

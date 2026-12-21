@@ -167,6 +167,12 @@ export interface InspectedPlugin {
   readonly packageDigest?: string
   /** For a plugin already installed: only what this package changes in its grants. */
   readonly update?: PluginUpdateReview
+  /**
+   * The sha256 of the installed manifest `update` compares with. The parent
+   * keeps `update` only while that is the manifest agreed to, and never
+   * passes this on.
+   */
+  readonly baselineDigest?: string
   /** The proposed APIs its manifest names. */
   readonly proposedApi?: readonly string[]
   /** The secrets its manifest declares: name, label and kind, never a value. */

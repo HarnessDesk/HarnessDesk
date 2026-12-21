@@ -2,10 +2,12 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 import {
+  comparePluginVersions as compareVersions,
   describePermissions,
   gitSpecifier,
   indexSpecifier,
   isFullCommit,
+  parsePluginVersion as parseVersion,
   upgradeGuideUrl,
   type PluginGrantChange,
   type PluginIndexEntry,
@@ -32,38 +34,6 @@ import { readInstalledForReview, recordedIndex, redactCredentials } from './inst
 const run = promisify(execFile)
 
 // ------------------------------------------------------------- versions
-
-interface Version {
-  readonly parts: readonly number[]
-  readonly pre: readonly string[]
-}
-
-const VERSION = /^v?(\d{1,9}(?:\.\d{1,9}){0,3})(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
-
-export const parseVersion = (text: string): Version | null => {
-  const match = VERSION.exec(text.trim())
-  if (!match) return null
-  return { parts: match[1]!.split('.').map(Number), pre: match[2] ? match[2].split('.') : [] }
-}
-
-/** Orders two versions the way semver does: numbers first, and a pre-release before its release. */
-export const compareVersions = (a: Version, b: Version): number => {
-  for (let index = 0; index < Math.max(a.parts.length, b.parts.length); index += 1) {
-    const diff = (a.parts[index] ?? 0) - (b.parts[index] ?? 0)
-    if (diff !== 0) return Math.sign(diff)
-  }
-  if (a.pre.length === 0 || b.pre.length === 0) return Math.sign(b.pre.length - a.pre.length)
-  for (let index = 0; index < Math.max(a.pre.length, b.pre.length); index += 1) {
-    const x = a.pre[index], y = b.pre[index]
-    if (x === undefined) return -1
-    if (y === undefined) return 1
-    const nx = /^\d+$/.test(x) ? Number(x) : null, ny = /^\d+$/.test(y) ? Number(y) : null
-    if (nx !== null && ny !== null) { if (nx !== ny) return Math.sign(nx - ny) } else if (nx !== null) return -1
-    else if (ny !== null) return 1
-    else if (x !== y) return x < y ? -1 : 1
-  }
-  return 0
-}
 
 const newer = (candidate: string, than: string | undefined): boolean => {
   const a = parseVersion(candidate)

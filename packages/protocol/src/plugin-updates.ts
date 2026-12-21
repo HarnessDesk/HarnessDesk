@@ -9,6 +9,51 @@
  * fetches without credentials (`docs/data-boundaries.md`).
  */
 
+/** A plugin version read for ordering: its numbers, and its pre-release parts. */
+export interface PluginVersion {
+  readonly parts: readonly number[]
+  readonly pre: readonly string[]
+}
+
+const PLUGIN_VERSION = /^v?(\d{1,9}(?:\.\d{1,9}){0,3})(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
+
+/** `1.2.0`, `v1.2.0-beta.1` and the like; null for text that is not a version. */
+export const parsePluginVersion = (text: string): PluginVersion | null => {
+  const match = PLUGIN_VERSION.exec(text.trim())
+  if (!match) return null
+  return { parts: match[1]!.split('.').map(Number), pre: match[2] ? match[2].split('.') : [] }
+}
+
+/** Orders two versions the way semver does: numbers first, and a pre-release before its release. */
+export const comparePluginVersions = (a: PluginVersion, b: PluginVersion): number => {
+  for (let index = 0; index < Math.max(a.parts.length, b.parts.length); index += 1) {
+    const diff = (a.parts[index] ?? 0) - (b.parts[index] ?? 0)
+    if (diff !== 0) return Math.sign(diff)
+  }
+  if (a.pre.length === 0 || b.pre.length === 0) return Math.sign(b.pre.length - a.pre.length)
+  for (let index = 0; index < Math.max(a.pre.length, b.pre.length); index += 1) {
+    const x = a.pre[index], y = b.pre[index]
+    if (x === undefined) return -1
+    if (y === undefined) return 1
+    const nx = /^\d+$/.test(x) ? Number(x) : null, ny = /^\d+$/.test(y) ? Number(y) : null
+    if (nx !== null && ny !== null) { if (nx !== ny) return Math.sign(nx - ny) } else if (nx !== null) return -1
+    else if (ny !== null) return 1
+    else if (x !== y) return x < y ? -1 : 1
+  }
+  return 0
+}
+
+/**
+ * Orders two version texts as `comparePluginVersions` does. Text that is not
+ * a version comes before any version, and two such texts in natural order.
+ */
+export const comparePluginVersionText = (a: string, b: string): number => {
+  const x = parsePluginVersion(a), y = parsePluginVersion(b)
+  if (x && y) return comparePluginVersions(x, y)
+  if (x || y) return x ? 1 : -1
+  return a.localeCompare(b, undefined, { numeric: true })
+}
+
 /** What an install recorded about an installed plugin, for its page and its row. */
 export interface PluginInstallRecord {
   /**
