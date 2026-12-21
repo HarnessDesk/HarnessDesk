@@ -4,6 +4,13 @@
   position: relative;
 }
 
+/* A registered length lets the fold calculation read the resolved pixels. */
+@property --composer-turn-actions-width {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 .toolbarWidth {
   container: composer-toolbar / inline-size;
 }
@@ -57,8 +64,14 @@
   display: flex;
 }
 
-/* Short of room while a turn runs, the corner already holds Add to this turn, the queue and Stop. Send later beside
-   them drew over the model's name; it is back as soon as the turn ends. */
+/* Count the widest turn corner when choosing folds so typing keeps the same
+   labels. The visible corner still sizes to its actions. */
+.tools [data-count-turn-actions] {
+  --composer-turn-actions-width: calc(var(--hd-btn-h-sm) + 2 * var(--hd-composer-send-size) + 2 * var(--hd-space-1));
+}
+
+/* Below 600px, Add to this turn, Queue and Stop take priority. Send later
+   returns when steering goes away. The corner sizes to the visible controls. */
 @container composer-tools (max-width: 599.98px) {
   .tools [data-composer-later]:has(~ [data-composer-steer]) {
     display: none;
@@ -66,8 +79,8 @@
 }
 
 @container composer-tools (min-width: 600px) {
-  .tools [data-reserve-turn-actions][data-composer-track='send'] {
-    width: calc(6 * var(--hd-btn-h-sm) + 2 * var(--hd-composer-send-size) + 3 * var(--hd-space-1));
+  .tools [data-count-turn-actions] {
+    --composer-turn-actions-width: calc(6 * var(--hd-btn-h-sm) + 2 * var(--hd-composer-send-size) + 3 * var(--hd-space-1));
   }
 
   .tools [data-composer-track='send'] [data-composer-steer] {

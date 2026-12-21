@@ -246,6 +246,11 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
     const previousShrink = track.style.flexShrink
     if (trackName === 'work-in') track.style.flexShrink = '0'
     let width = track.getBoundingClientRect().width
+    if (trackName === 'send' && track.hasAttribute('data-count-turn-actions')) {
+      // Keep the same folds as actions appear and disappear. CSS resolves
+      // the registered length for this toolbar's container width.
+      width = Math.max(width, px(getComputedStyle(track).getPropertyValue('--composer-turn-actions-width')))
+    }
     if (trackName === 'work-in') {
       // The folder's name is the one word in the row that may shorten: it is
       // a name, its whole path is on hover, and the track already lets it
@@ -417,6 +422,10 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
       if (entry) update()
     })
     resizeObserver?.observe(toolbar)
+    // A corner without a declared turn width can change the fold threshold
+    // even when the toolbar itself stays the same size.
+    const corner = toolbar.querySelector('[data-composer-track="send"]')
+    if (corner) resizeObserver?.observe(corner)
     // Layout, foundation and viewport changes can alter the threshold without
     // changing this element's width. Re-read and render only across a step.
     const mutationObserver = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => {
