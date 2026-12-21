@@ -516,6 +516,34 @@ describe('a button whose command is a declared action', () => {
     expect(document.body.textContent).toContain('Withdraw every fund?')
   })
 
+  it('withdraws the question when the plugin takes its button away, or changes what it passes, while it is open', () => {
+    const stop = { label: 'Stop all trading', command: 'stop-all', argument: 'all' }
+    const options = { owner: 'acme', snapshot: declared() }
+    mount([{ type: 'actions', actions: [stop] }], undefined, options)
+    click(container.querySelector('button')!)
+    expect(asked()).toBe(true)
+    // The plugin refreshes the block: the same step stays declared, but the button now passes another argument.
+    mount([{ type: 'actions', actions: [{ ...stop, argument: 'one' }] }], undefined, options)
+    expect(asked()).toBe(false)
+    expect(yesButton('Stop all trading')).toBeUndefined()
+    // Asked again from the button as it is now, then the block drops the button altogether.
+    click(container.querySelector('button')!)
+    expect(asked()).toBe(true)
+    mount([{ type: 'actions', actions: [{ label: 'Refresh', command: 'refresh' }] }], undefined, options)
+    expect(asked()).toBe(false)
+    expect(runCommand).not.toHaveBeenCalled()
+  })
+
+  it('withdraws a tree row\'s question when the row is given another command', () => {
+    const options = { owner: 'acme', snapshot: declared() }
+    mount([{ type: 'tree', nodes: [{ label: 'Stop the bot', action: { label: 'Stop', command: 'stop-all' } }] }], undefined, options)
+    click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Stop the bot'))!)
+    expect(asked()).toBe(true)
+    mount([{ type: 'tree', nodes: [{ label: 'Stop the bot', action: { label: 'Stop', command: 'stop-all', argument: 'other' } }] }], undefined, options)
+    expect(asked()).toBe(false)
+    expect(runCommand).not.toHaveBeenCalled()
+  })
+
   it('withdraws the question when the desk moves to another conversation while it is open', () => {
     const here = sessionKey('codex' as RuntimeId, 'chat-a' as SessionId)
     mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: { ...declared(), activeSessionKey: here } })

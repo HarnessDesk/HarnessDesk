@@ -757,8 +757,10 @@ and the command runs only after a yes. The question is to the step it showed:
 if the plugin changes the command's action, or the action's sentence or
 undo, while the question is open, the question is withdrawn and the next
 press asks about the step as it is. On the desk a question also belongs to
-the conversation it was opened in, where the command would run: moving to
-another conversation withdraws it. A button on
+the control that asked it and the conversation it was opened in, where the
+command would run: a panel update that takes the control away or gives it
+another command or argument, or moving to another conversation, withdraws
+it. A button on
 a phone card is the only way a phone reaches a plugin, so a command that moves
 money, publishes or deletes should carry one. A press is the person's own act,
 so it is asked every time and leaves no lasting yes behind.

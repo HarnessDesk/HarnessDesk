@@ -112,14 +112,16 @@ interface Asking { readonly command: string; readonly argument: string; readonly
  * tree row, a code block's save) comes through here. A command that performs
  * one of the plugin's declared steps asks first, in the step's own sentence,
  * and runs, as the panel's own plugin's, only after a yes. The question is to
- * the step it showed, in the conversation it was opened in: a plugin that
- * changes the step, or the desk moving to another conversation, while the
- * question is open withdraws it, and a yes is checked against both again
- * before anything runs, since the command runs in the conversation the desk
- * addresses then. Any other command runs at once, as its own plugin's when
- * `own` says so.
+ * the step it showed, from the control that showed it, in the conversation it
+ * was opened in: a plugin that changes the step or takes the control away
+ * (or gives it another command or argument), or the desk moving to another
+ * conversation, while the question is open withdraws it, and a yes is checked
+ * against all three again before anything runs, since the command runs in
+ * the conversation the desk addresses then. `offered` says whether the
+ * control still offers a command and argument, from the block as it is now.
+ * Any other command runs at once, as its own plugin's when `own` says so.
  */
-const useCommandPress = (): {
+const useCommandPress = (offered: (command: string, argument: string) => boolean): {
   readonly press: (command: string, argument: string, label: string, options?: { readonly own?: boolean }) => void
   readonly question: ReactNode
 } => {
@@ -128,7 +130,8 @@ const useCommandPress = (): {
   const { activeSessionKey } = useSnapshot()
   const stepOf = useDeclaredAction()
   const [asking, setAsking] = useState<Asking | null>(null)
-  const stale = asking !== null && (asking.at !== activeSessionKey || !sameStep(asking.step, stepOf(asking.command)))
+  const stale = asking !== null
+    && (asking.at !== activeSessionKey || !offered(asking.command, asking.argument) || !sameStep(asking.step, stepOf(asking.command)))
   useEffect(() => { if (stale) setAsking(null) }, [stale])
   const press = (command: string, argument: string, label: string, options?: { readonly own?: boolean }): void => {
     const step = stepOf(command)
@@ -145,7 +148,7 @@ const useCommandPress = (): {
         const held = asking
         setAsking(null)
         // The store's own address, read at the click: the command runs where the desk is then, so that must be where it was asked.
-        if (owner && held.at === store.getSnapshot().activeSessionKey && sameStep(held.step, stepOf(held.command))) {
+        if (owner && held.at === store.getSnapshot().activeSessionKey && offered(held.command, held.argument) && sameStep(held.step, stepOf(held.command))) {
           void store.runCommand(held.command, held.argument, owner)
         }
       }}
@@ -166,7 +169,8 @@ const useCommandPress = (): {
 const ActionsBlock = ({ block }: { block: Extract<UiBlock, { type: 'actions' }> }) => {
   const store = useStore()
   const owner = useContext(PanelOwner)
-  const { press, question } = useCommandPress()
+  const { press, question } = useCommandPress((command, argument) =>
+    block.actions.some((action) => 'command' in action && action.command === command && (action.argument ?? '') === argument))
   return (
     <RowEdge><div className={styles.actions}>
       {block.actions.map((action, index) => (
@@ -251,7 +255,8 @@ const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => 
   const theme = useTheme()
   const { editorPrefs } = useSnapshot()
   const appearance = useMemo(() => editorLook(editorPrefs), [editorPrefs])
-  const { press, question } = useCommandPress()
+  // What a save carries is the person's own text; the block has to go on offering the save itself.
+  const { press, question } = useCommandPress((command) => block.editable === true && block.onSave?.command === command)
   const [draft, setDraft] = useState<string | null>(null)
 
   // A block that says it is editable but names nothing to run on save would
@@ -352,7 +357,7 @@ const TreeText = ({ node }: { node: UiTreeNode }) => (
 )
 
 const TreeNode = ({ node }: { node: UiTreeNode }) => {
-  const { press, question } = useCommandPress()
+  const { press, question } = useCommandPress((command, argument) => node.action?.command === command && (node.action.argument ?? '') === argument)
   const children = node.children ?? []
   const [open, setOpen] = useState(node.expanded === true)
   const hasChildren = children.length > 0
