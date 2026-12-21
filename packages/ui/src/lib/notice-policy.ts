@@ -338,6 +338,7 @@ export const NOTICE_KINDS: readonly NoticeKind[] = [
     ['conversation:rerouted', 'Model changed', 'The runtime changed the model for this conversation.'],
     ['conversation:fork', 'Branch history', 'The new branch needs its history read again.'],
     ['conversation:verification', 'Verification cancelled', 'A verification request could not be completed.'],
+    ['job:ended', 'Background job ends', 'A job the agent started ended while it could not be told, with why no turn started.'],
   ] as const).map(([kind, title, detail]): NoticeKind => ({ kind, title, detail, lifetime: 'occurrence', use: 'conversation', surfaces: ['conversation'] })),
   {
     kind: 'usage:pace',
