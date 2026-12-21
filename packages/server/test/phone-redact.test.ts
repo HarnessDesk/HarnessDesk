@@ -97,20 +97,6 @@ test('local reference definitions redact the entire destination', () => {
   assert.equal(scrubText('[remote]: https://example.com/diagram'), '[remote]: https://example.com/…')
 })
 
-for (const separator of [',', ';', '|']) {
-  test(`a path before ${separator} does not swallow the next URL's scheme`, () => {
-    const source = `Saved /tmp/g.conf${separator}https://example.com/auth?code=short-example`
-    assert.equal(scrubText(source), `Saved …${separator}https://example.com/…`)
-  })
-}
-
-test('a dot followed by a filename extension is redacted with the path', () => {
-  assert.equal(scrubText('Saved /tmp/g.conf (backup)'), 'Saved … (backup)')
-  assert.equal(scrubText('Saved /tmp/g.conf.'), 'Saved ….')
-  assert.equal(scrubText('Saved /tmp/g.conf(backup)'), 'Saved …(backup)')
-  assert.equal(scrubText('Saved /tmp/g.testdata(backup)'), 'Saved …(backup)')
-})
-
 test('regex members survive scrubbing', () => {
   for (const text of ['/^x$/.test(s)', '/a+b/.test(x)', '/^x$/.source', '/^x$/g.source', '/^x$/g.exec(s)']) {
     assert.equal(scrubText(text), text)

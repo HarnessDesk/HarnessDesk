@@ -19,25 +19,16 @@ const TEXT_LIMIT = 4000
 
 const EMAIL = /[^\s@<>()"']+@[^\s@<>()"']+\.[^\s@<>()"']+/g
 const URL_WITH_REST = /\bhttps?:\/\/[^\s<>"'`)\]/?#]+[/?#][^\s<>"'`)\]]*/g
-const URL_SCHEME = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\//.source
-const URL_TOKEN = new RegExp(URL_SCHEME + /[^\s<>"'`)\]]+/.source, 'g')
-// Stop slash tokens before a URL scheme, leaving adjacent separators in the surrounding text.
-const BEFORE_URL = `(?![,;|]?${URL_SCHEME})`
 // Require nonempty segments, and exclude regex syntax. URLs and regex literals are protected tokens below. A path
 // begins a token: a slash glued to a word, a glob's `*`, a closing bracket (`${root}/src`) or a `.` or `..` that
 // opens its own token continues a relative path, and rewriting it would show code that is not what the agent wrote.
 // A full stop glued to a path (`file.txt./home/…`) does not make it relative.
-const PATH_START = /(?<![\w:/*)\]}])(?<!(?:^|[\s"'`(\[{<>=,;|&/])\.{1,2})/.source
-const PATH_SEGMENT = `(?:${BEFORE_URL}${/[^\s"'`)<>{}\[\]\\/]/.source})+`
-const PATH = new RegExp(String.raw`${PATH_START}(?:[A-Za-z]:\\${PATH_SEGMENT}(?:\\${PATH_SEGMENT})+|~\/${PATH_SEGMENT}(?:\/${PATH_SEGMENT})*|\/(?:${PATH_SEGMENT}\/)+${PATH_SEGMENT})`, 'g')
-const REGEX_MEMBER = /\.(?:(?:test|exec|toString)\(|(?:source|flags|global|ignoreCase|multiline|sticky|unicode|dotAll|hasIndices|lastIndex)(?![\w$]))/y
-const REGEX_FLAGS = '[dgimsuvyDGIMSUVY]'
-const REGEX = new RegExp(String.raw`(?<![\w/])\/(?:${BEFORE_URL}(?:\\${BEFORE_URL}.|[^\\/\r\n]))+\/(?:${REGEX_FLAGS}*(?=[\s,);\]}]|${REGEX_MEMBER.source}|$)|(?=\.))`, 'g')
+const PATH = /(?<![\w:/*)\]}])(?<!(?:^|[\s"'`(\[{<>=,;|&/])\.{1,2})(?:[A-Za-z]:\\[^\s"'`)<>{}\[\]\\/]+(?:\\[^\s"'`)<>{}\[\]\\/]+)+|~\/[^\s"'`)<>{}\[\]\\/]+(?:\/[^\s"'`)<>{}\[\]\\/]+)*|\/(?:[^\s"'`)<>{}\[\]\\/]+\/)+[^\s"'`)<>{}\[\]\\/]+)/g
+const URL_TOKEN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`)\]]+/gi
+const REGEX = /(?<![\w/])\/(?:\\.|[^\\/\r\n])+\/[dgimsuvy]*(?=[\s,);.\]}]|$)/g
 const REGEX_LITERAL = new RegExp(`^(?:${REGEX.source})$`, 'i')
 const ABSOLUTE_PATH = new RegExp(`^(?:${PATH.source})$`, 'i')
-// An extension that resembles a regex call belongs to the path. Leave the parenthetical text after it intact.
-const PATH_BEFORE_PARENS = String.raw`${PATH_START}\/${PATH_SEGMENT}\/${REGEX_FLAGS}+\.[A-Za-z_$][\w$]*(?=\()`
-const TEXT_TOKEN = new RegExp(`${URL_TOKEN.source}|${REGEX.source}|${PATH_BEFORE_PARENS}|${PATH.source}`, 'g')
+const TEXT_TOKEN = new RegExp(`${URL_TOKEN.source}|${REGEX.source}|${PATH.source}`, 'gi')
 const CREDENTIALLED_URL = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi
 const ASSIGNMENT_KEY = /\b([a-z][a-z0-9_-]*(?:[ \t]+key)?["']?[ \t]*(?:=|:(?!\/\/))[ \t]*)/gi
 const ASSIGNMENT_VALUE = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:bearer|basic)[ \t]+[^\s,;"'<>)}\]]+|[^\s,;"'<>)}\]]+)/i
@@ -178,7 +169,6 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection): strin
     result += withoutIdentities(safe.slice(at, match.index))
     const token = match[0]
     const end = match.index + token.length
-    REGEX_MEMBER.lastIndex = end
     while (kept[spanIndex] && kept[spanIndex]!.to <= match.index) spanIndex++
     const span = kept[spanIndex]
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(token)) {
@@ -186,7 +176,7 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection): strin
       const [, scheme = '', host = '', rest = ''] = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(token) ?? []
       const link = scheme + withoutKeyShapes(host) + withoutIdentities(rest)
       result += cwd ? link : withoutLinkRests(link)
-    } else if (REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]\s*$/.test(safe.slice(0, match.index)) || REGEX_MEMBER.test(safe))) {
+    } else if (REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]\s*$/.test(safe.slice(0, match.index)) || safe[match.index + token.length] === '.')) {
       result += withoutIdentities(token)
     } else if (projection && span && span.from < match.index && end < span.to && !seenRoots.has(span.root.toLowerCase())) {
       if (!projection.restored.has(span.from)) {
