@@ -70,6 +70,8 @@ const UNREACHED = {
     'likewise — the paired phone reads Teams through this projection, and the window already holds the full records',
   'phone/dashboard/read':
     'likewise — the paired phone reads spend and seats through this projection; the window has the usage dashboard itself',
+  'phone/sessions/search':
+    'likewise — the paired phone looks for words inside the conversations it lists; the window searches with transcripts/search',
   'workspace/read':
     'likewise — the paired phone asks for its snapshot of the work under this name, which the iOS app ships with; the window reads the planes themselves',
   'workspace/sessions/list':
@@ -110,6 +112,20 @@ const UNREACHED = {
     'likewise — every room a workspace holds arrives by push, so nothing needs to ask',
   'phone/triage/list':
     'likewise — the native phone lists mention triage decisions read only; the window reads them per trigger through trigger/decisions',
+  'phone/cards/list':
+    'likewise — the native phone lists plugins\' cards (docs/phone-cards.md); the window draws the same panels from its own snapshot',
+  'phone/cards/read':
+    'likewise — the native phone reads one card as data it draws itself',
+  'phone/cards/media':
+    'likewise — the native phone reads a card\'s picture or video in pieces; the window reads artifacts through artifacts/read',
+  'phone/cards/press':
+    'likewise — a button pressed on a phone card; the window runs a panel button through command/run',
+  'phone/cards/answer':
+    'likewise — the person\'s answer, on the phone, to the question a phone card\'s button asks first; the window asks in its own dialog',
+  'phone/cards/notes':
+    'likewise — the native phone reads the notes plugins sent it and its own mutes; the desk has no list of notes',
+  'phone/cards/mute':
+    'likewise — a phone mutes a plugin\'s notes for itself only; the window sends no notes to mute',
   'screen/windows':
     'likewise — a paired phone with Use apps lists the desk\'s windows here (docs/phone-screen.md); the window reaches only screen/state, the switch and an id-less screen/stop',
   'screen/apps':

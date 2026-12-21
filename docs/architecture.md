@@ -329,7 +329,9 @@ sample.
   `HARNESSDESK_CLOUD_URL` selects an HTTPS origin (HTTP loopback is allowed
   for local rigs). Without it, a packaged app or an installed host uses
   `https://app.harnessdesk.app` and a build run from source uses
-  `https://app-staging.harnessdesk.app` (`packages/server/src/cloud-origin.ts`).
+  `https://app-staging.harnessdesk.app`, but stays on production while its
+  production sign-in holds a finished session and its staging one does not
+  (`packages/server/src/cloud-origin.ts`, `staySignedInAt`).
   Polling and metadata refresh stop with the host. Cancel fences queued and
   in-flight approval work. The `harnessdesk://` protocol only focuses the app,
   except `harnessdesk://new`, which only fills a draft (docs/decisions.md);
@@ -851,6 +853,17 @@ line to every connected bridge, and the bridge relays it to its agent as MCP's
 `notifications/tools/list_changed`, so the agent asks for the list again
 instead of keeping the one it fetched at start.
 
+A Codex thread cannot be handed new tools: `dynamicTools` is accepted only on
+`thread/start`, and resuming or branching keeps the set the thread was made
+with. So its session answers `AgentSession.unofferedTools` instead — the tools
+the registry has now that its projection did not offer (a resumed or branched
+thread is measured from what the desk had as it opened here). After a plugin
+change the host asks every open conversation and puts one note
+(`plugin:next-conversation`) in each that names a tool it was not told about,
+saying the new tools arrive in the next conversation
+(`packages/server/src/plugin-tools-notice.ts`). The note starts no turn, and a
+conversation whose runtime leaves the method out is never told.
+
 Three rules the live runs taught, all load-bearing:
 
 1. **Resolve by name at call time, never by a pinned id.** Reloading a plugin
@@ -1263,6 +1276,33 @@ one frame of credit at a time while the phone's connection keeps up and its
 `screen/stats` acknowledgements arrive, so the helper drops frames before
 encoding rather than queueing them.
 
+Plugins' cards reach a phone through `PhoneCards`
+(`packages/server/src/phone-cards.ts`, [phone cards](phone-cards.md)), which
+the handlers reach as `ctx.phoneCards`. It holds narrow ports, not the
+supervisor: the plugin list, running one plugin's command, reading one of its
+artifacts and appending to the consent record. Every read builds the cards
+again from the running plugins' `hd.panel` contributions that list the phone,
+through `phoneCardOf` in `packages/protocol`, so a card stopped, removed or
+changed is never served from a copy. `PHONE_POLICY` gives `phone/cards/list`,
+`read` and `media` to `read`, `press` to `run` and `answer` to `answer`; the
+`cards` topic (`read`) is `PhoneCardsFeed` in the phone link, which reads the
+list again a second after a plugin event and names the plugins whose cards
+differ.
+
+A plugin's `ctx.notify` (the `notify` proposal, `packages/cordis-host/src/notify.ts`)
+reaches `PhoneNotes` (`packages/server/src/phone-notes.ts`): in the kernel
+through `setPluginNotes`, and from an installed plugin's process as the child
+request `notify/send`, which the supervisor answers for the process's own
+plugin after checking its proposal and `ui.phone`. `PhoneNotes` keeps the
+hour's count per plugin and the folded summary's timer, the notes in memory,
+and each phone's mutes in `phone-cards/mutes.json`; it hands a note to the
+running phone link through `PhoneLinkControl.notes`, which publishes the
+empty `notes` topic and asks `PhonePushSender.sendNote` to push it to the
+phones that have not muted the plugin. `phone/cards/notes` and
+`phone/cards/mute` are device methods: the link names the asking phone. Plugin
+jobs reach the Live Activity as `pluginJobs` on the workspace snapshot, built
+by `PhoneCards.jobRows`; the phone link rebuilds the snapshot on `jobs/changed`.
+
 The phone's `workspace/read` snapshot carries capabilities, Teams and recent
 sessions, and its usage. Every `PhoneWorkItem` carries the host's `stage` and
 `stageReason`: `you-answer`, `you-review`, `you-blocked`, `working`, `queued`
@@ -1318,7 +1358,8 @@ Session rows carry the desk index's `unread` comparison of last completed and la
 `workspace/sessions/list` pages the same session index for active
 and archived conversations, so the recent snapshot is not a limit on what a
 phone can show. The native client follows those pages and refreshes them on
-workspace changes. `workspace/session/start`, `workspace/session/send` and
+workspace changes.
+`phone/sessions/search` {`v: 1`, `query`, `limit?`, `archived?`} (Read) finds words inside the conversations the phone lists: `PhoneWork.sessionsSearch` runs the host's own transcript search over messages only (`TranscriptStore.searchMessages`, never tool output and never a runtime's own history search), admits a person's own conversation in the state the phone asked for and, among open conversations, a Team seat the phone may open (named by its Team's id), and returns at most one line for each, taken from the whole message scrubbed as its thread shows it (so a value the thread hides across several lines stays hidden) and cut to about 140 characters around the match. A match counts only in words the scrub leaves readable: one that touches the mark the scrub leaves in place of what it took out (`…`) is not counted, and the search tries the line's next match, the message's next line and the conversation's next message. It answers within three seconds and says `complete: false` when the clock or `limit` (20, at most 50) stopped it first. A desk that answers it says `capabilities.searchContent`; an older desk leaves it absent and the phone keeps to titles. `workspace/session/start`, `workspace/session/send` and
 `workspace/stop` require Run and reach the ordinary session creation, turn
 dispatch and interrupt paths. They do not change a conversation's permissions
 or model. A phone reply into a held queue releases it and waits behind the

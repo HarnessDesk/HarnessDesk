@@ -170,6 +170,10 @@ const KIND_HEADING: Record<CapabilityContribution['kind'], string> = {
   job: 'Jobs it can run',
 }
 
+/** When the desk last stopped a plugin for a limit, as its page says it. */
+export const lastStopTime = (at: number, locale?: string): string =>
+  new Date(at).toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+
 export const stateLabel = (state: PluginState): string => {
   switch (state.type) {
     case 'pending':
@@ -254,25 +258,43 @@ const PluginToggle = ({ plugin }: { plugin: PluginInstance }) => {
  */
 const ProposedApiSection = () => {
   const store = useStore()
-  const state = useSnapshot().proposedApi
-  if (!state) return null
+  const { proposedApi: state, pluginReload: reload } = useSnapshot()
+  if (!state && !reload) return null
   return (
     <Section title="Developer" level="heading" data-plugin-section="developer">
       <Rows>
-        <Row
-          title="Allow proposed APIs"
-          desc={state.packaged
-            ? 'Plugins that ask for them may use APIs that can change or be removed in any update.'
-            : 'Always on in a build run from source.'}
-          control={
-            <Switch
-              aria-label="Allow proposed APIs"
-              checked={state.allowed}
-              disabled={!state.packaged}
-              onCheckedChange={(next) => void store.setProposedApi(next)}
-            />
-          }
-        />
+        {state && (
+          <Row
+            title="Allow proposed APIs"
+            desc={state.packaged
+              ? 'Plugins that ask for them may use APIs that can change or be removed in any update.'
+              : 'Always on in a build run from source.'}
+            control={
+              <Switch
+                aria-label="Allow proposed APIs"
+                checked={state.allowed}
+                disabled={!state.packaged}
+                onCheckedChange={(next) => void store.setProposedApi(next)}
+              />
+            }
+          />
+        )}
+        {reload && (
+          <Row
+            title="Reload from the command line"
+            desc={reload.packaged
+              ? <>Each save of a plugin you installed from a folder loads when <CodeText as="code">harnessdesk plugin dev</CodeText> asks. A changed manifest still asks you first.</>
+              : 'Always on in a build run from source.'}
+            control={
+              <Switch
+                aria-label="Reload from the command line"
+                checked={reload.allowed}
+                disabled={!reload.packaged}
+                onCheckedChange={(next) => void store.setPluginReload(next)}
+              />
+            }
+          />
+        )}
       </Rows>
     </Section>
   )
@@ -366,6 +388,17 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
         <Section level="heading" title="Why it did not load">
           <Rows>
             <Row title={stateLabel(plugin.state)} desc={plugin.state.message} />
+          </Rows>
+        </Section>
+      )}
+
+      {/* The desk stopped its process for a limit and started it again: why
+          stays here until the plugin is turned off, updated or removed. Once
+          it waits for the person instead, the failure above says it. */}
+      {plugin.lastStop && plugin.state.type !== 'failed' && (
+        <Section level="heading" title="Last stopped">
+          <Rows>
+            <Row title={plugin.lastStop.reason} desc={`${lastStopTime(plugin.lastStop.at)}, then started again`} />
           </Rows>
         </Section>
       )}

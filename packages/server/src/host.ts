@@ -41,6 +41,8 @@ import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork
 import { LeadAutonomyStore } from './lead/autonomy.js'
 import { TurnSignals } from './consent/call-signal.js'
 import { ConsentGate } from './consent/gate.js'
+import { PhoneCards } from './phone-cards.js'
+import { PhoneNotes } from './phone-notes.js'
 import { ConsentPolicy, consentProject } from './consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog } from './consent/store.js'
 import { LeadSlots } from './lead/slots.js'
@@ -303,6 +305,7 @@ import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity } from './state.js'
 import { ProposedApiSwitch } from './proposed-api.js'
+import { PluginReloadSwitch } from './plugin-reload.js'
 import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
 import { EditorPlane } from './editor-plane.js'
 import { EvidencePlane } from './evidence/plane.js'
@@ -322,6 +325,7 @@ import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { DevelopmentServers } from './servers.js'
 import { PluginJobs } from './plugin-jobs.js'
 import { JobNotices, JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, type NoticeStanding } from './job-notices.js'
+import { PluginToolsTold, PLUGIN_TOOLS_NOTICE, PLUGIN_TOOLS_NOTICE_KIND, PLUGIN_TOOLS_SETTLE_MS } from './plugin-tools-notice.js'
 import { Terminals } from './terminals.js'
 import { SeatHeldCards } from './seat-held-cards.js'
 import { SessionArchive } from './archive.js'
@@ -398,6 +402,9 @@ import { managedResumeAttempt } from './managed-resume-attempt.js'
 import { OpenUnavailableError, type OpenAuthority } from './open-coordinator.js'
 import { ownedResumePreparation } from './session-resume.js'
 
+/** Preferences that are a choice about this machine: a backup neither carries nor restores them. */
+const MACHINE_PREFERENCES: ReadonlySet<string> = new Set([ProposedApiSwitch.PREFERENCE, PluginReloadSwitch.PREFERENCE])
+
 /** The values an effort control has carried; a legacy pick on a vanished control with one is not a model. */
 const LEGACY_EFFORT_WORDS: ReadonlySet<string> = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
 
@@ -423,7 +430,8 @@ const folderReadDeadline = (root: string, startFolder?: string): number =>
 export interface ExtensionHost extends CapabilityRegistry {
   setEnabled(pluginId: string, enabled: boolean): Promise<void>
   reconfigure(pluginId: string, config: Readonly<Record<string, unknown>>): Promise<void>
-  runCommand(name: string, argument: string, scope: { sessionId?: SessionId }): Promise<boolean>
+  /** `owner`, a plugin's instance id, runs that plugin's command and no other's of the same name. */
+  runCommand(name: string, argument: string, scope: { sessionId?: SessionId }, owner?: string): Promise<boolean>
   resolveOne(
     id: ContributionId,
     ref: string | undefined,
@@ -439,11 +447,20 @@ export interface ExtensionHost extends CapabilityRegistry {
   setServerEngine?(engine: import('@harnessdesk/cordis-host').ServerEngine): void
   /** The desk's record of plugin jobs and artifacts, to every plugin. */
   setPluginWork?(work: import('@harnessdesk/cordis-host').PluginWork | null): void
+  /** What a plugin's `ctx.notify` becomes, to every plugin. */
+  setPluginNotes?(notes: import('@harnessdesk/cordis-host').PluginNotes | null): void
   /** Runs a job where its plugin runs. */
   runJob?(request: import('@harnessdesk/cordis-host').JobRunRequest, signal: AbortSignal): Promise<unknown>
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
   /** Starts or stops the plugins that name proposed APIs, after Allow proposed APIs changed. */
   reconsiderProposedApis?(): Promise<void>
+  /**
+   * The reload door: loads the plugin installed by path from `folder` again,
+   * from that folder, if its manifest is the one agreed to. Never installs,
+   * turns on, or changes what a plugin may do. Absent in a kernel with no
+   * installed plugins.
+   */
+  reloadPlugin?(folder: string, fingerprint: string): Promise<import('@harnessdesk/protocol').PluginReloadResult>
   /** Reads a manifest for the consent dialog; imports nothing. */
   inspectPlugin(specifier: string): Promise<{
     id: string
@@ -705,12 +722,17 @@ export interface HostOptions {
    * HARNESSDESK_CLOUD_URL or the production app.
    */
   readonly accountCloudUrl?: string
+  /** A service the desk stays on instead, while it holds a finished sign-in there and none at `accountCloudUrl`
+   * (`accountStayCloudUrl`: production, for a build run from source). */
+  readonly accountStayCloudUrl?: string
   /** Desktop system ComputerName; headless hosts use the hostname. */
   readonly deskName?: string
   /** Optional: HarnessDesk runs fine with no extension kernel at all. */
   readonly extensions?: ExtensionHost
   /** Allow proposed APIs; bootstrap builds one that also decides for the kernel. Absent, a released build's. */
   readonly proposedApi?: ProposedApiSwitch
+  /** Reload from the command line (`plugin/reload`); bootstrap builds it with the build's packaging. Absent, a released build's. */
+  readonly pluginReload?: PluginReloadSwitch
   readonly state?: StateStore
   /** Bootstrap starts the shared tool socket only after this host owns the home. */
   readonly startToolGateway?: () => void
@@ -1082,6 +1104,7 @@ export class Host {
 
   readonly #extensions: ExtensionHost | null
   readonly #proposedApi: ProposedApiSwitch
+  readonly #pluginReload: PluginReloadSwitch
   readonly #worktrees: Worktrees
   readonly #laneStore: LaneStore
   readonly #lanes: LaneAllocator
@@ -1116,6 +1139,7 @@ export class Host {
   /** The person's say over plugin steps: each project's table, the record, and the gate that reads them (`consent/`). */
   #consentPolicy!: ConsentPolicy
   #consentGate!: ConsentGate
+  #consentRecord!: ConsentRecordLog
   /** Each conversation's live turn, as a signal its agent's tool calls carry (`consent/call-signal.ts`). */
   readonly #turnSignals: TurnSignals
   #leadAutomatic: { readonly project: LeadProject; readonly owner: LeadAutomaticGoals } | null = null
@@ -1367,6 +1391,13 @@ export class Host {
   readonly #jobs: PluginJobs
   /** Tells an agent that a job it started ended (`job-notices.ts`). */
   readonly #jobNotices: JobNotices
+  /** Plugins' cards for a paired phone (`phone-cards.ts`). */
+  readonly #phoneCards: PhoneCards
+  readonly #phoneNotes: PhoneNotes
+  /** What each open conversation was told a plugin change did not bring it (`plugin-tools-notice.ts`). */
+  readonly #pluginToolsTold = new PluginToolsTold()
+  /** The look at open conversations a burst of plugin changes is waiting on. */
+  #pluginToolsLook: ReturnType<typeof setTimeout> | null = null
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -1482,9 +1513,10 @@ export class Host {
       const directory = join(this.#state.directory, 'consent')
       const policy = new ConsentPolicyStore(directory)
       this.#consentPolicy = new ConsentPolicy(policy, () => this.#extensions?.plugins() ?? [])
+      this.#consentRecord = new ConsentRecordLog(directory)
       this.#consentGate = new ConsentGate({
         policy: this.#consentPolicy,
-        record: new ConsentRecordLog(directory),
+        record: this.#consentRecord,
         projectOf: async scope => scope.workspaceRoot ? consentProject(scope.workspaceRoot) : null,
         ask: (caller, question, waitMs, signal) => this.#askHeld(caller.runtime, caller.sessionId, question, waitMs, signal),
         logger: this.#logger,
@@ -1545,7 +1577,7 @@ export class Host {
       }),
     })
     this.#harnessDeskAccount = new HarnessDeskAccount({
-      state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, deskName: options.deskName,
+      state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, staySignedInAt: options.accountStayCloudUrl, deskName: options.deskName,
       openExternal: options.accountOpenExternal,
       changed: (status) => {
         this.#push({ method: 'account/changed', params: { status } })
@@ -2948,6 +2980,10 @@ export class Host {
       save: (patch) => this.#state.setPreferences(patch),
       reconsider: async () => { await this.#extensions?.reconsiderProposedApis?.() },
     })
+    this.#pluginReload = options.pluginReload ?? new PluginReloadSwitch({
+      preferences: () => this.#state.state.preferences,
+      save: (patch) => this.#state.setPreferences(patch),
+    })
     this.#extensions?.setPictureEngine?.(this.#pictures)
     this.#extensions?.setServerEngine?.(this.#servers.manage)
     this.#jobNotices = new JobNotices({
@@ -2999,6 +3035,22 @@ export class Host {
       ends: this.#jobNotices,
     })
     this.#extensions?.setPluginWork?.(this.#jobs.work)
+    this.#phoneCards = new PhoneCards({
+      plugins: () => this.#extensions?.plugins() ?? [],
+      runCommand: (name, argument, owner) => this.#extensions?.runCommand(name, argument, {}, owner) ?? Promise.resolve(false),
+      readArtifact: request => this.#jobs.readArtifact(request),
+      record: entry => this.#consentRecord.append(entry),
+      log: (message, fields) => this.#logger.info(message, fields),
+    })
+    // Plugins' notes to the phone: kept here, handed to the phone link while it runs, which tells and pushes them.
+    this.#phoneNotes = new PhoneNotes({
+      plugins: () => this.#phoneCards.phonePlugins(),
+      paired: () => this.#phoneLink?.state().devices.map(device => device.id) ?? null,
+      deliver: (note, mutedOn) => this.#phoneLink?.notes(note, mutedOn),
+      file: join(this.#state.directory, 'phone-cards', 'mutes.json'),
+      log: (message, fields) => this.#logger.info(message, fields),
+    })
+    this.#extensions?.setPluginNotes?.((owner, note) => this.#phoneNotes.send(owner, note))
     this.#extensions?.setShellWorkspaceResolver((scope) => this.#shellWorkspace(scope))
     this.#extensions?.setBrowserResolver?.((scope) => {
       if (!scope.runtime || !scope.sessionId) return undefined
@@ -4713,7 +4765,10 @@ export class Host {
     const phoneScreenGone = this.options.phoneScreen?.dispose().catch(() => {})
     const serversGone = this.#servers.dispose()
     this.#jobNotices.dispose()
+    if (this.#pluginToolsLook) clearTimeout(this.#pluginToolsLook)
+    this.#pluginToolsLook = null
     const jobsGone = this.#jobs.dispose()
+    this.#phoneNotes.close()
     this.options.computer?.engine.dispose()
     try { this.#consultAuthority?.close() } catch { this.#consultAuthorityFailed = true }
     const featuresClosed = this.#features.close()
@@ -8106,6 +8161,8 @@ export class Host {
       },
       phoneWorkspace: this.#phoneWorkspaceView(),
       phoneWork: this.#phoneWorkView(),
+      phoneCards: this.#phoneCards,
+      phoneNotes: this.#phoneNotes,
       leadWakesRead: async () => (await this.#leadWindow()).readWakes(),
       leadChatControl: {
         reset: () => this.#resetChatControl(),
@@ -8308,6 +8365,7 @@ export class Host {
       mcpConnectionTests: () => this.#mcpConnectionTests ??= new McpConnectionTests(this.options.libraryHome !== undefined ? { home: this.options.libraryHome } : {}),
       extensions: () => this.#requireExtensions(),
       proposedApi: this.#proposedApi,
+      pluginReload: this.#pluginReload,
       suggestContext: (id, query, scope) => this.#suggestContext(id, query, scope),
       push: (notification) => this.#push(notification),
       runtimes: {
@@ -9267,8 +9325,8 @@ export class Host {
       exportedAt: Date.now(),
       hostVersion: this.options.version ?? '0.1.0',
       agents: this.options.agents?.entries() ?? [],
-      // Allow proposed APIs is a choice about this machine, and never travels.
-      preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE)),
+      // Allow proposed APIs and Reload from the command line are choices about this machine, and never travel.
+      preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => !MACHINE_PREFERENCES.has(key))),
       transcripts: await this.#transcripts.exportAll(),
       ...(limits.length === 0 ? {} : { limits }),
       agentFolders: await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) =>
@@ -9402,7 +9460,7 @@ export class Host {
     let preferences = featurePreferences
     const patch = Object.fromEntries(Object.entries(
       typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {},
-    ).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE))
+    ).filter(([key]) => !MACHINE_PREFERENCES.has(key)))
     if (Object.keys(patch).length > 0) {
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()
@@ -9766,6 +9824,11 @@ export class Host {
 
   #onExtensionEvent(event: ExtensionEvent): void {
     this.#push({ method: 'extension', params: { event } })
+    // A plugin that stops or goes takes its notes with it.
+    this.#phoneNotes.settle()
+    if (event.type === 'plugin/added' || event.type === 'plugin/updated' || event.type === 'plugin/removed' || event.type === 'contributions/changed') {
+      this.#lookForUnofferedTools()
+    }
     // The plugin has just appeared, carrying whatever config the kernel has
     // — which after a restart is nothing. Hand it what was stored, so the
     // settings page shows the rules in force rather than an empty form
@@ -9779,6 +9842,45 @@ export class Host {
         void this.#extensions?.reconfigure(id, stored).catch(() => undefined)
       }
     }
+  }
+
+  /**
+   * After a plugin change, once its burst of registry events settles: one note
+   * in each open conversation whose agent took its tools as it opened and now
+   * misses one it was not told about (`plugin-tools-notice.ts`). The note is
+   * the person's; no turn starts. A conversation whose agent hears of the
+   * change itself has a runtime that does not answer, and is left alone.
+   */
+  #lookForUnofferedTools(): void {
+    if (this.#pluginToolsLook || this.#disposed) return
+    this.#pluginToolsLook = setTimeout(() => {
+      this.#pluginToolsLook = null
+      if (this.#disposed) return
+      const open = this.registry.all().flatMap((record) => {
+        const live = record.live
+        if (!live?.unofferedTools) return []
+        let unoffered: readonly string[]
+        try { unoffered = live.unofferedTools() } catch { return [] }
+        return [{ key: String(sessionKey(record.runtime, record.session.id)), unoffered, record }]
+      })
+      const tell = new Set(this.#pluginToolsTold.look(open))
+      for (const { key, record } of open) {
+        if (!tell.has(key)) continue
+        // Said already, with nothing but notes since: the line still standing covers this plugin too.
+        const items = record.session.turns.at(-1)?.items ?? []
+        let standing = false
+        for (let at = items.length - 1; at >= 0 && items[at]!.type === 'notice'; at--) {
+          if ((items[at] as { kind?: string }).kind === PLUGIN_TOOLS_NOTICE_KIND) standing = true
+        }
+        if (standing) continue
+        // Each note is its own line: a later plugin's is never folded into an earlier one's count.
+        this.#onEvent(record.runtime, {
+          type: 'notice', class: 'conversation', kind: PLUGIN_TOOLS_NOTICE_KIND, sessionId: record.session.id,
+          contentKey: `${PLUGIN_TOOLS_NOTICE_KIND}:${randomBytes(6).toString('hex')}`, level: 'info', message: PLUGIN_TOOLS_NOTICE,
+        })
+      }
+    }, PLUGIN_TOOLS_SETTLE_MS)
+    this.#pluginToolsLook.unref?.()
   }
 
   async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']) {
@@ -17697,10 +17799,12 @@ export class Host {
       markPhone: (runtime, id) => this.#sessionIndex.markPhone(runtime, id),
       startTeam: async (root, goal) => (await this.call('goal/start', { root, sentence: `Phone · ${goal}`, checkout: 'isolated' })).goal.id,
       workspace: this.#phoneWorkspaceView(),
+      transcripts: this.#transcripts,
       noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,
       leadWork: () => readLead(async () => this.#leadWork ? await this.#leadWork.board() : null),
       leadInbox: () => readLead(async () => this.#leadWork ? await this.#leadInboxRead() : null),
       leadTeams: async () => (await this.#goals.list()).map(view => ({ goal: view.goal.id as string, room: view.board?.id ?? null })),
+      pluginJobs: () => this.#phoneCards.jobRows(this.#jobs.list()),
       leadAutonomy: () => readLead(async () => this.#leadAutonomy ? await this.#leadAutonomy.view() : null),
       leadMemory: () => readLead(async () => {
         if (!this.#leadWork) return null

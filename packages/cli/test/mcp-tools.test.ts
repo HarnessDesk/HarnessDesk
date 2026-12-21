@@ -24,6 +24,7 @@ const TOOL_TABLE: readonly (readonly [name: string, tier: string, properties: re
   ['card_answer', 'answer', ['team', 'card', 'outcome', 'contextFile'], ['team', 'card', 'outcome']],
   ['card_abandon', 'run', ['team', 'card', 'reason'], ['team', 'card', 'reason']],
   ['waiting', 'read', [], []],
+  ['plugin_inspect', 'read', ['id'], []],
 ]
 
 const tools = toolsOf(COMMANDS)

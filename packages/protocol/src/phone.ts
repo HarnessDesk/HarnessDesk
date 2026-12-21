@@ -157,6 +157,38 @@ export interface PhoneSessionsList {
   readonly next: string | null
 }
 
+/** What a phone asks the desk to find in the words of the conversations it lists (`phone/sessions/search`). */
+export interface PhoneSessionSearchParams {
+  readonly v: 1
+  /** What the person typed, trimmed: 2 to 120 characters. */
+  readonly query: string
+  /** The most hits to return; 20 when left out, never more than 50. */
+  readonly limit?: number
+  /** Search the archived conversations instead of the open ones, as the phone's Archived filter lists them. */
+  readonly archived?: boolean
+}
+
+/** One conversation whose words matched: at most one hit for each. */
+export interface PhoneSessionSearchHit {
+  /** The id the phone lists it under: `<agent>:<session>` for a session, the Team's own id for a Team. */
+  readonly id: string
+  readonly kind: 'session' | 'team'
+  /** The matching line, redacted like a thread's text, whitespace folded, cut to about 140 characters around the match. */
+  readonly line: string
+  /** Where the match sits in `line`, for highlighting. Left out when redaction took it out of the line. */
+  readonly start?: number
+  readonly end?: number
+  /** Who said it. */
+  readonly role?: 'person' | 'agent'
+}
+
+export interface PhoneSessionSearchResult {
+  readonly v: 1
+  readonly hits: readonly PhoneSessionSearchHit[]
+  /** False when the desk stopped at `limit`, or ran out of time, before it had looked everywhere. */
+  readonly complete: boolean
+}
+
 export type PhoneTeamStage = 'plan' | 'build' | 'review' | 'land'
 export type PhoneTeamStatus = 'working' | 'needs-you' | 'ready' | 'done' | 'stopped'
 
@@ -666,6 +698,9 @@ export interface PhoneWorkCapabilities {
    * desk that does neither, which refuses a reply while they are held.
    */
   readonly queue?: boolean
+  /** The desk finds words inside the conversations the phone lists (`phone/sessions/search`). Absent on an older desk:
+   * the phone searches titles only. */
+  readonly searchContent?: boolean
 }
 
 export interface PhoneModelChoice {
@@ -787,6 +822,11 @@ export interface PhoneWorkSnapshot {
    * Lead runs here.
    */
   readonly workWaiting?: readonly import('./lead-work-waiting.js').LeadWorkWaiting[]
+  /**
+   * Plugin jobs for the desk's one Live Activity: up to two rows and a count of the rest, from running plugins allowed
+   * to show cards on the phone. Left out when none runs or waits.
+   */
+  readonly pluginJobs?: import('./phone-cards.js').PhoneJobRows
 }
 
 /**

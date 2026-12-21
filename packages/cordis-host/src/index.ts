@@ -53,6 +53,7 @@ export {
   type PluginPackage,
 } from './manifest.js'
 export { PLUGIN_API_VERSION, pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
+export { harnessServices } from './context-members.js'
 export {
   defineProposal,
   proposal,
@@ -68,6 +69,9 @@ export {
   install,
   inspect,
   escapingLink,
+  FolderMovedError,
+  folderFingerprint,
+  installedFrom,
   listInstalled,
   loadInstalled,
   npmPackResult,
@@ -76,8 +80,10 @@ export {
   readInstalledManifest,
   redactCredentials,
   sanitise,
+  stageReload,
   uninstall,
   type InspectedPackage,
+  type StagedReload,
   type InstalledManifest,
   type InstalledPlugin,
 } from './installer.js'
@@ -91,6 +97,8 @@ export type {
   ToolSpec,
   UiSpec,
 } from './services.js'
+export { cleanNote, type NotifyApi, type PluginNote, type PluginNoteResult, type PluginNotes } from './notify.js'
+export { PANEL_BLOCKS, type PanelBlock, type PanelBlocks, type PanelButton, type PanelChart, type PanelListItem, type PanelMedia, type PanelProgress, type PanelTable, type PanelTableColumn } from './blocks.js'
 export {
   setCapabilityBroker,
   type CapabilityBroker,

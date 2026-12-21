@@ -66,6 +66,7 @@ import { IosService } from './ios.js'
 import type { IosCapability } from './ios-types.js'
 import { AndroidService } from './android.js'
 import { attachJobWiring, JobWiring, sameJobProject, type JobRunRequest, type PluginWork } from './jobs.js'
+import { attachNotes, type PluginNotes } from './notify.js'
 import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
 import { describePermissions, manifestActionsProblem } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
@@ -191,6 +192,8 @@ interface Loaded {
   readonly actions: readonly PluginAction[]
   /** Why the kernel did not start it, listed as its failure; set at each start. */
   refused?: string | null
+  /** What its `apply` threw at its last start, which its failure names; cleared at each start. */
+  loadFailure?: string | null
   /** What the proposed APIs it was given asked to run when it stops. */
   proposalDisposers?: (() => void | Promise<void>)[]
 }
@@ -202,7 +205,7 @@ export const mergePermissions = (
   shell: requested?.shell ?? false,
   network: { hosts: requested?.network?.hosts ?? [] },
   agents: { invoke: requested?.agents?.invoke ?? false },
-  ui: { contribute: requested?.ui?.contribute ?? false },
+  ui: { contribute: requested?.ui?.contribute ?? false, ...(requested?.ui?.phone === true ? { phone: true } : {}) },
   browser: requested?.browser ?? false,
   computer: requested?.computer ?? false,
   ios: requested?.ios ?? false,
@@ -344,6 +347,8 @@ export class ExtensionKernel implements CapabilityRegistry {
     // Plugin jobs and artifacts: the host's record behind `setPluginWork`,
     // which the `jobs` and `artifacts` proposals reach through this runtime.
     attachJobWiring(runtime, this.#jobs)
+    // Notes on the person's phone: the host's sender behind `setPluginNotes`, which the `notify` proposal reaches.
+    attachNotes(runtime, this.#notes)
     this.#jobs.openProject = async () => {
       const { workspaceRoot } = (await this.#shellScope({})).scope
       return workspaceRoot === undefined ? undefined : { workspaceRoot }
@@ -430,6 +435,7 @@ export class ExtensionKernel implements CapabilityRegistry {
   }
 
   async #start(entry: Loaded): Promise<void> {
+    entry.loadFailure = null
     // A plugin that names proposed APIs this host may not run is refused
     // before anything of it runs, and listed as failed with the reason.
     entry.refused = this.#proposalRefusal(entry.definition.manifest, entry.definition.plugin)
@@ -467,6 +473,9 @@ export class ExtensionKernel implements CapabilityRegistry {
       entry.fiber = fiber
       await Promise.resolve(fiber)
     } catch (error) {
+      // Kept for its failure: the fiber does not always hold the error, and
+      // "failed to load" alone sends the person hunting for the reason.
+      entry.loadFailure = error instanceof Error ? error.message : String(error)
       this.#logger.error?.('plugin failed to load', {
         plugin: entry.identity.id,
         error: String(error),
@@ -645,6 +654,11 @@ export class ExtensionKernel implements CapabilityRegistry {
 
   /** The host's record of jobs and artifacts. Until it is set, `ctx.jobs` and `ctx.artifacts` refuse. */
   setPluginWork(work: PluginWork | null): void { this.#jobs.work = work }
+
+  readonly #notes: { notes: PluginNotes | null } = { notes: null }
+
+  /** What a plugin's `ctx.notify` becomes. Until it is set, `ctx.notify` refuses. */
+  setPluginNotes(notes: PluginNotes | null): void { this.#notes.notes = notes }
 
   /** True when a plugin loaded here defines the kind: the host asks before it runs a job here. */
   definesJob(plugin: string, kind: string): boolean {
@@ -885,8 +899,9 @@ export class ExtensionKernel implements CapabilityRegistry {
     return this.#store.get(id) === entry ? rows : null
   }
 
-  async runCommand(name: string, argument: string, scope: ScopeQuery): Promise<boolean> {
-    const found = this.#store.list('command', scope).find((entry) => entry.name === name)
+  /** Runs the command called `name`; with `owner`, a plugin's instance id, only that plugin's. */
+  async runCommand(name: string, argument: string, scope: ScopeQuery, owner?: string): Promise<boolean> {
+    const found = this.#store.list('command', scope).find((entry) => entry.name === name && (owner === undefined || String(entry.owner) === owner))
     if (!found) return false
     const handler = this.#store.get(found.id)?.command
     if (!handler) return false
@@ -1072,7 +1087,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       case FIBER.ACTIVE:
         return { type: 'active' }
       case FIBER.FAILED:
-        return { type: 'failed', message: String(fiber.error ?? 'plugin failed to load') }
+        return { type: 'failed', message: String(fiber.error ?? (entry.loadFailure ? `It failed to load: ${entry.loadFailure}` : 'plugin failed to load')) }
       case FIBER.UNLOADING:
         return { type: 'unloading' }
       default:
