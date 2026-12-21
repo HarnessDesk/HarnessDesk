@@ -23,6 +23,7 @@ import {
   type PluginInstance,
   type PluginInstanceId,
   type PluginPermissions,
+  type PluginSecretDeclaration,
   type PluginSource,
   type PluginState,
   type ScopeQuery,
@@ -117,8 +118,13 @@ export interface PluginManifest {
    */
   readonly engines?: { readonly harnessdesk: string }
   readonly source?: PluginSource
-  /** Anything not declared is denied. */
-  readonly permissions?: Partial<PluginPermissions>
+  /**
+   * Anything not declared is denied. `secrets` takes the first shape too, a
+   * bare name, as the manifest file does: it is read as a `bearer` token.
+   */
+  readonly permissions?: Partial<Omit<PluginPermissions, 'secrets'>> & {
+    readonly secrets?: readonly (string | PluginSecretDeclaration)[]
+  }
   readonly configSchema?: JsonSchema
   /** The screen it declares, under the `app` grant (`app.ts`). */
   readonly app?: PluginAppManifest
@@ -190,7 +196,7 @@ interface Loaded {
 }
 
 export const mergePermissions = (
-  requested: Partial<PluginPermissions> | undefined,
+  requested: PluginManifest['permissions'],
 ): PluginPermissions => ({
   workspace: { ...NO_PERMISSIONS.workspace, ...requested?.workspace },
   shell: requested?.shell ?? false,
@@ -204,7 +210,8 @@ export const mergePermissions = (
   editor: requested?.editor ?? false,
   team: requested?.team ?? false,
   forge: requested?.forge ?? false,
-  secrets: requested?.secrets ?? [],
+  // A built-in written for the first shape lists names: each is a bearer token.
+  secrets: (requested?.secrets ?? []).map((one) => typeof one === 'string' ? { name: one, label: one, kind: 'bearer' as const } : one),
   app: requested?.app ?? false,
 })
 
@@ -436,7 +443,12 @@ export class ExtensionKernel implements CapabilityRegistry {
     // Ownership is planted on the plugin's own context before it is loaded, so
     // the first thing `apply()` registers is already attributed correctly.
     // Every child context the plugin creates inherits it.
-    const { entry: registered, meta } = this.#runtime.register(entry.instanceId, entry.permissions, entry.definition.manifest.toolsDescription)
+    const { entry: registered, meta } = this.#runtime.register(
+      entry.instanceId,
+      entry.permissions,
+      entry.definition.manifest.toolsDescription,
+      entry.definition.manifest.proposedApi,
+    )
     // The proposed APIs it named are planted beside the owner, the same way.
     let granted: Record<string, unknown>
     try {
@@ -742,12 +754,12 @@ export class ExtensionKernel implements CapabilityRegistry {
       if (!result.ok) return { ok: false, error: redact(result.error) }
       return { ok: true, content: result.content.map(part => part.type === 'text' ? { ...part, text: redact!(part.text) } : part) }
     } catch (error) {
-      if (redact) return { ok: false, error: redact(error instanceof Error ? error.message : String(error)) }
+      if (redact) return { ok: false, error: redact(failureText(error)) }
       if (error instanceof PermissionDenied) {
         return { ok: false, error: error.message }
       }
-      this.#logger.warn?.('plugin tool threw', { id: String(id), error: String(error) })
-      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      this.#logger.warn?.('plugin tool threw', { id: String(id), error: failureText(error) })
+      return { ok: false, error: failureText(error) }
     }
   }
 
@@ -887,7 +899,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       // A command that exists and fails is not "unhandled" — it failed, and
       // the person who typed it deserves the reason, named.
       throw new Error(
-        `/${name} failed: ${error instanceof Error ? error.message : String(error)}`,
+        `/${name} failed: ${failureText(error)}`,
       )
     }
     return true
@@ -1096,6 +1108,17 @@ const normaliseProvide = (plugin: any): string[] => {
   if (!provide) return []
   return Array.isArray(provide) ? provide.map(String) : [String(provide)]
 }
+
+/**
+ * What went wrong, as one line. Cordis runs every listener of an event and
+ * throws their failures together as one `AggregateError`, whose own message
+ * names only the event; each listener's reason follows it here, so the agent
+ * and the log still read why.
+ */
+const failureText = (error: unknown): string =>
+  error instanceof AggregateError && error.errors.length > 0
+    ? `${error.message}: ${error.errors.map(failureText).join('; ')}`
+    : error instanceof Error ? error.message : String(error)
 
 /**
  * Bound a callback the host does not own.

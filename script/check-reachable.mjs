@@ -90,6 +90,8 @@ const UNREACHED = {
     'likewise — a paired phone changes host pins here; the desktop uses session/pin',
   'workspace/session/delete':
     'likewise — a paired phone requests the desktop deletion path here; the desktop uses session/delete',
+  'workspace/session/queue':
+    'likewise — the native phone continues or discards a held queue here; its Swift caller is outside the directories searched, and the window uses turn/queue/flush, turn/queue/cancel and turn/queue/clear',
   'workspace/stop':
     'likewise — the native phone stops a turn here; the window uses turn/interrupt directly',
   'workspace/thread/photos':

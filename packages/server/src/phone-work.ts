@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { brandKeyField, declinedWithReason, NO_MODELS_AVAILABLE, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
-import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneSessionPermission, PhoneStartDefaults } from '@harnessdesk/protocol'
+import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneSessionPermission, PhoneStartDefaults, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneApprovalState, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
   type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionSummary,
 } from '@harnessdesk/protocol'
-import { assessApproval, buildThread, questionCard, phoneApprovalId, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
+import { assessApproval, buildThread, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, scrub, scrubText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
@@ -86,7 +86,7 @@ export interface PhoneWorkPorts {
   /** Scoped callers validate the same raw transcript's cwd before display-path normalization. */
   readonly read: (runtime: RuntimeId, id: SessionId, admitCwd?: DispatchAdmission<string>) => Promise<Session>
   /** What this host holds of a conversation right now. */
-  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly pending: readonly Approval[]; readonly cwd: string | null; readonly queued?: number }
+  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly pending: readonly Approval[]; readonly cwd: string | null; readonly queued?: number; readonly queue?: SessionQueue }
   readonly respond: (params: HostParams<'approval/respond'>) => Promise<void | HostResult<'approval/respond'>>
   readonly defaultRuntime: () => RuntimeId | null
   /** Runtimes that can start a session now or on demand, in the desk's stable order. */
@@ -108,7 +108,13 @@ export interface PhoneWorkPorts {
    * allocation, queue mutation, send or interrupt. Never take these from wire data. */
   readonly create: (params: HostParams<'session/create'>, effectStarted?: () => void) => Promise<HostResult<'session/create'>>
   readonly send: (params: HostParams<'turn/send'>, admitCwd?: DispatchAdmission<string>, effectStarted?: () => void) => Promise<void>
-  readonly queue: (params: HostParams<'turn/queue'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>) => Promise<HostResult<'turn/queue'>>
+  /**
+   * `releases`: the person's own reply, which releases replies held after a stopped or failed turn and waits behind
+   * them. Without it a held queue refuses the message, unless the message is a refusal's reason (`afterDeny`).
+   */
+  readonly queue: (params: HostParams<'turn/queue'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>, releases?: boolean) => Promise<HostResult<'turn/queue'>>
+  /** Continues a held queue, or discards one waiting reply (`reply`) or all of them. Host-only receipt as `queue`. */
+  readonly queueControl?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly action: 'continue' | 'discard'; readonly reply?: string }, effectStarted?: () => void) => Promise<void>
   readonly interrupt: (params: HostParams<'turn/interrupt'>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>) => Promise<void>
   /** A session's option list as the desk already holds it, never by opening the session; null when it holds none. */
   readonly options?: (runtime: RuntimeId, id: SessionId) => readonly ConfigOption[] | null
@@ -133,7 +139,7 @@ export interface PhoneWorkPorts {
 /** The controls the desk honours for a phone so far. The rest are left false, and the phone leaves them out. */
 const CAPABILITIES: PhoneWorkCapabilities = {
   startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false,
-  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true,
+  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true,
 }
 
 const AGENTS = 8
@@ -741,11 +747,14 @@ export class PhoneWork {
     // The model the session runs on, as its own list names it: a fact for the conversation's header. A phone cannot
     // change it, so it is read whatever the phone may set, and left out when the desk holds no list for the session.
     const model = phoneSessionModel(this.#ports.options?.(runtime, session) ?? read.options ?? null)
+    // What waits to be sent, as the desk's strip lists it. A Team seat takes its messages from its Team, not the phone.
+    const queue = live.queue && !seat ? phoneQueue(live.queue, now) : null
     const thread = buildThread({
       ...(onMessage ? { onMessage } : {}),
       ...(control ? { leadControl: control } : {}),
       ...(permissions.length ? { permissions } : {}),
       ...(model ? { model } : {}),
+      ...(queue ? { queue } : {}),
       id: key, session: read, running: live.running, pending: live.pending,
       project: summary?.repo ? folderName(summary.repo.root) : this.#openedProject(read.cwd), title: summary?.title, opening: summary?.preview, decided,
     }, this.#context(runtime))
@@ -877,8 +886,22 @@ export class PhoneWork {
     const problem = this.#ports.agentProblem?.(runtime)
     if (problem && !input) return refuse(problem)
     if (params.images?.length && !this.#ports.imageInput?.(runtime)) return refuse('This agent does not accept photos.')
-    const result = await guarded(() => this.#ports.queue({ runtime, sessionId: session, input: input ?? this.#content(params) }, admit, effectStarted, admitCwd))
+    // The phone's own reply is the person's, and releases what is held; the Lead's (`input`) leaves that to them.
+    const result = await guarded(() => this.#ports.queue({ runtime, sessionId: session, input: input ?? this.#content(params) }, admit, effectStarted, admitCwd, input === undefined))
     return result.sent ? {} : { queued: true }
+  }
+
+  /**
+   * What the person does with a session's waiting replies from a phone: continue a held queue, take one reply back, or
+   * discard them all, the desk strip's own three answers. Not for a Team seat or an archived conversation.
+   */
+  async sessionQueue(params: HostParams<'workspace/session/queue'>): Promise<HostResult<'workspace/session/queue'>> {
+    const { runtime, session } = this.#target(params.id)
+    const control = this.#ports.queueControl
+    if (!control) return refuse('Continue or discard waiting replies on the desk.')
+    if (params.action === 'continue' && params.reply !== undefined) return refuse('Continue releases every waiting reply.')
+    await guarded(() => control({ runtime, sessionId: session, action: params.action, ...(params.reply !== undefined ? { reply: params.reply } : {}) }))
+    return {}
   }
 
   /**
@@ -1044,7 +1067,8 @@ export class PhoneWork {
     if (reason === undefined) return {}
     // No agent takes words with a deny, so they follow as the person's next message, the way the desk's card sends
     // them. The refusal stands either way; a reason the desk could not send goes back to the phone to keep.
-    try { await this.#ports.queue({ runtime, sessionId: session, input: [{ type: 'text', text: declinedWithReason(reason) }] }) }
+    // It goes next, past the hold a turn the refusal itself ended would put on the queue (`afterDeny`).
+    try { await this.#ports.queue({ runtime, sessionId: session, input: [{ type: 'text', text: declinedWithReason(reason) }], afterDeny: true }) }
     catch { return { unsentReason: true } }
     return {}
   }

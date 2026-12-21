@@ -3,13 +3,13 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
-import { approvalId, HOST_APPROVALS_OPTION_ID, itemId, runtimeId, sessionId, turnId, usageCrossingKey, type Session, type SessionSummary } from '@harnessdesk/protocol'
+import { approvalId, HOST_APPROVALS_OPTION_ID, itemId, runtimeId, sessionId, turnId, usageCrossingKey, type Session, type SessionQueue, type SessionSummary } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
 import { SessionIndex } from '../src/session-index.js'
 import { StateStore } from '../src/state.js'
 import { createChatFolder, rememberChatFolder } from '../src/chats.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
-import { silent } from './fixtures/harness.js'
+import { silent, until } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
 /** A real host over a fake agent and an index seeded the way a desk's own is, asked the phone's way. */
@@ -21,7 +21,8 @@ const desk = async (t: TestContext, bulk = false, interrupt = true, startTimes?:
   const index = new SessionIndex(join(root, 'sessions.sqlite'))
   index.upsert(row('priced', { title: `Fix the sign-in for dev@example.com in ${root}/acme-api/src/auth.ts`, updatedAt: 30 }), { archived: false })
   index.upsert(row('free', { title: 'Tidy the settings page', updatedAt: 20 }), { archived: false })
-  index.completed(runtime.info.id, sessionId('free'), 100, 'turn-free')
+  // Its last turn ended after the runtime's own time, but before the priced one was last touched: unread, and second.
+  index.completed(runtime.info.id, sessionId('free'), 25, 'turn-free')
   index.upsert(row('shelved', { title: 'Old idea', updatedAt: 10 }), { archived: true })
   index.upsert(row('seat', { title: 'A Team seat', updatedAt: 40 }), { archived: false, teamId: 'team-1' })
   index.upsert(row('removed', {}), { archived: false })
@@ -283,7 +284,7 @@ test('the host answers the phone’s snapshot of the work in the phone’s own u
   assert.equal(snapshot.items[0]!.title, 'Fix the sign-in for … in …')
   assert.equal(snapshot.items[0]!.project, undefined, 'a folder that is no repository names no project, in the list or in the conversation')
   assert.equal(snapshot.deskName, 'Desk')
-  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true })
+  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true, queue: true })
   assert.deepEqual(snapshot.models.map(model => model.id), runtime.models.map(model => model.id))
   // The desk starts its default agent in the background; once it answers it is listed with its own models.
   const ready = await host.call('workspace/read', {})
@@ -458,7 +459,18 @@ for (const method of ['workspace/session/send', 'workspace/thread/read']) test(`
 })
 
 
-test('phone replies refuse a paused queue after interruption or failure without appending another message', async t => {
+/** The words of the messages still waiting, leaving out one being handed to the agent. */
+const waitingTexts = (record: { readonly queue: SessionQueue }): string[] =>
+  record.queue.messages.flatMap(message => message.state === 'queued' ? [message.input[0]?.type === 'text' ? message.input[0].text : ''] : [])
+
+/** Records what the fake agent is sent; the wait ends once `text` went and the desk has finished handing it over. */
+const sentTo = (runtime: FakeRuntime, messages: string[]) => {
+  runtime.onSend = (_live, text) => { messages.push(text) }
+  return (record: { readonly queue: SessionQueue }, text: string) =>
+    until(() => messages.includes(text) && !record.queue.messages.some(message => message.state === 'sending'), 5_000, `"${text}" to be sent`)
+}
+
+test('a phone reply releases replies held after a stop or a failure, and goes behind them in the order typed', async t => {
   for (const end of ['stop', 'failure']) {
     const { host, runtime } = await desk(t)
     const created = await host.call('workspace/session/start', { text: 'First' })
@@ -468,10 +480,108 @@ test('phone replies refuse a paused queue after interruption or failure without 
     else runtime.sessions.get(id)!.fail('Synthetic runtime failure')
     const record = host.registry.get(runtime.info.id, id)!
     assert.equal(record.queue.status, 'paused')
-    const count = record.queue.messages.length
-    await assert.rejects(host.call('workspace/session/send', { id: created.id, text: 'Keep this new draft' }), /paused.*desk/i)
-    assert.equal(record.queue.messages.length, count)
+
+    const messages: string[] = []
+    const sent = sentTo(runtime, messages)
+    assert.deepEqual(await host.call('workspace/session/send', { id: created.id, text: 'Keep this new draft' }), { queued: true }, end)
+    await sent(record, 'Queued reply')
+    assert.equal(record.queue.status, 'waiting', end)
+    assert.deepEqual(waitingTexts(record), ['Keep this new draft'], end)
+    runtime.sessions.get(id)!.finish()
+    await sent(record, 'Keep this new draft')
+    assert.deepEqual(messages, ['Queued reply', 'Keep this new draft'], end)
   }
+})
+
+test('a phone sees the waiting replies with their words, and continues or discards them the desk’s way', async t => {
+  const { host, runtime } = await desk(t)
+  assert.equal((await host.call('workspace/read', {})).capabilities.queue, true)
+  const created = await host.call('workspace/session/start', { text: 'First' })
+  const id = sessionId(created.id.split(':').slice(1).join(':'))
+  for (const text of ['Then run the tests', 'Mail dev@example.com the result', 'Then tidy up']) {
+    assert.deepEqual(await host.call('workspace/session/send', { id: created.id, text }), { queued: true })
+  }
+  const waiting = await host.call('workspace/thread/read', { id: created.id })
+  assert.equal(waiting.queue?.held, undefined)
+  assert.equal(waiting.queue?.replies.length, 3)
+  assert.equal(waiting.queue?.replies[0]?.text, 'Then run the tests')
+  assert.doesNotMatch(JSON.stringify(waiting.queue), /dev@example\.com/, 'scrubbed like the transcript')
+
+  assert.deepEqual(await host.call('workspace/stop', { id: created.id }), { queued: true })
+  const held = await host.call('workspace/thread/read', { id: created.id })
+  assert.match(held.queue?.held ?? '', /stopped/i)
+  assert.equal((await host.call('workspace/read', {})).items.find(item => item.id === created.id)?.stageReason, 'queue-paused')
+
+  // One reply taken back: the rest stay held, in order. One already gone is no error.
+  const [first, second, third] = held.queue!.replies
+  assert.deepEqual(await host.call('workspace/session/queue', { id: created.id, action: 'discard', reply: second!.id }), {})
+  assert.deepEqual(await host.call('workspace/session/queue', { id: created.id, action: 'discard', reply: second!.id }), {})
+  assert.deepEqual((await host.call('workspace/thread/read', { id: created.id })).queue?.replies.map(reply => reply.id), [first!.id, third!.id])
+  await assert.rejects(host.call('workspace/session/queue', { id: created.id, action: 'continue', reply: first!.id }), /every waiting reply/)
+
+  // Continue: the head goes now, the rest one per turn after it.
+  const messages: string[] = []
+  const sent = sentTo(runtime, messages)
+  assert.deepEqual(await host.call('workspace/session/queue', { id: created.id, action: 'continue' }), {})
+  await sent(host.registry.get(runtime.info.id, id)!, 'Then run the tests')
+  const released = await host.call('workspace/thread/read', { id: created.id })
+  assert.equal(released.queue?.held, undefined)
+  assert.deepEqual(released.queue?.replies.map(reply => reply.text), ['Then tidy up'])
+  assert.notEqual((await host.call('workspace/read', {})).items.find(item => item.id === created.id)?.stageReason, 'queue-paused')
+
+  // Discard without a reply throws every waiting one away, and the thread stops listing a queue.
+  assert.deepEqual(await host.call('workspace/session/queue', { id: created.id, action: 'discard' }), {})
+  assert.equal((await host.call('workspace/thread/read', { id: created.id })).queue, undefined)
+  assert.equal(host.registry.get(runtime.info.id, id)!.queue.messages.length, 0)
+  assert.deepEqual(messages, ['Then run the tests'])
+
+  // A Team seat's queue and an archived conversation are the desk's.
+  for (const target of ['seat', 'shelved']) {
+    await assert.rejects(host.call('workspace/session/queue', { id: `${runtime.info.id}:${target}`, action: 'discard' }), /not a session this desk can show|archived/)
+  }
+})
+
+test('a refusal’s reason from the phone goes next, past the hold the refusal’s own end of the turn puts on the queue', async t => {
+  for (const ends of ['with the answer', 'after the reason'] as const) {
+    const { host, runtime } = await desk(t)
+    const created = await host.call('workspace/session/start', { text: 'First' })
+    const id = sessionId(created.id.split(':').slice(1).join(':'))
+    const live = runtime.sessions.get(id)!
+    assert.deepEqual(await host.call('workspace/session/send', { id: created.id, text: 'Queued reply' }), { queued: true })
+    const asked = live.askApproval(approvalId('ap-deny'))
+    // The agent takes the refusal as the end of its turn, before or after the reason reaches the desk.
+    if (ends === 'with the answer') {
+      const respond = live.respondToApproval.bind(live)
+      live.respondToApproval = async (approval, decision) => { await respond(approval, decision); await live.interrupt() }
+    }
+    const messages: string[] = []
+    const sent = sentTo(runtime, messages)
+    assert.deepEqual(await host.call('workspace/approval/decide', { id: 'ap-deny', session: created.id, allow: false, reason: 'use the staging database' }), {}, ends)
+    assert.deepEqual(await asked, { type: 'option', optionId: 'opt-1' })
+    if (ends === 'after the reason') await live.interrupt()
+    const record = host.registry.get(runtime.info.id, id)!
+    await sent(record, 'I declined that: use the staging database')
+    assert.equal(record.queue.status, 'waiting', ends)
+    assert.deepEqual(waitingTexts(record), ['Queued reply'], ends)
+    live.finish()
+    await sent(record, 'Queued reply')
+    assert.deepEqual(messages, ['I declined that: use the staging database', 'Queued reply'], ends)
+  }
+})
+
+test('a phone’s Stop after a refusal’s reason holds it at the head of the queue', async t => {
+  const { host, runtime } = await desk(t)
+  const created = await host.call('workspace/session/start', { text: 'First' })
+  const id = sessionId(created.id.split(':').slice(1).join(':'))
+  const live = runtime.sessions.get(id)!
+  void live.askApproval(approvalId('ap-deny'))
+  assert.deepEqual(await host.call('workspace/approval/decide', { id: 'ap-deny', session: created.id, allow: false, reason: 'not now' }), {})
+  const record = host.registry.get(runtime.info.id, id)!
+  assert.equal(record.queue.messages.length, 1, 'the agent carried on, so the reason waits for the turn')
+  assert.deepEqual(await host.call('workspace/stop', { id: created.id }), { queued: true })
+  assert.equal(record.queue.status, 'paused')
+  assert.equal(record.queue.messages[0]?.input[0]?.type === 'text' ? record.queue.messages[0].input[0].text : '', 'I declined that: not now')
+  assert.equal(runtime.sessions.get(id)!.busy, false)
 })
 
 for (const operation of ['snapshot', 'start'] as const) test(`phone ${operation} starts a cold runtime before reading its model catalogue`, async t => {
