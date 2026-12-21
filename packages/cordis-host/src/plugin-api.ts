@@ -8,13 +8,14 @@
  * reason in words — rather than letting it load and fail on a missing service.
  *
  * The version moves with what `ctx` offers, not with the app:
- * - a new service, method or manifest field is a minor step (1.0 → 1.1);
+ * - a new service, method or manifest field is a minor step (1.0 → 1.1),
+ *   and so is a manifest field that comes to accept more than it did;
  * - removing or changing one is a major step (1 → 2).
  *
  * A manifest with no `engines.harnessdesk` was written before the version
  * existed and is accepted as it always was.
  */
-export const PLUGIN_API_VERSION = '1.3.0'
+export const PLUGIN_API_VERSION = '1.4.0'
 
 interface Version {
   readonly major: number

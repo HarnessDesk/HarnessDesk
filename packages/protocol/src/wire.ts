@@ -1141,6 +1141,13 @@ export interface HostMethods {
   'workspace/session/pin': { params: { readonly id: string; readonly pinned: boolean }; result: null }
   'workspace/session/delete': { params: { readonly id: string }; result: HostMethods['session/delete']['result'] }
   'workspace/stop': { params: { readonly id: string }; result: { readonly queued?: boolean } }
+  /**
+   * The replies waiting in a session's queue, the ones its thread lists in `queue`: `continue` releases a held queue
+   * (the head goes once nothing runs), `discard` with `reply` takes that one back, and without it throws all of them
+   * away. Run tier, as a reply is; `capabilities.queue` says a desk takes it. Answers `{}`; the queue as it now stands
+   * arrives with the next thread read.
+   */
+  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard'; readonly reply?: string }; result: Record<string, never> }
   /** One session's conversation for the phone: its words scrubbed, no command output, no lines of a change. */
   'workspace/thread/photos': { params: { readonly id: string; readonly row: string }; result: { readonly images: readonly string[] } }
   'workspace/thread/read': { params: { readonly id: string }; result: PhoneWorkThread }
@@ -2163,6 +2170,11 @@ export interface HostMethods {
    *
    * `sendAt` (epoch ms, at most a week out) holds it until then even on an
    * idle conversation; from then it goes when the conversation can take it.
+   *
+   * `afterDeny` marks the reason for a refusal the person just gave
+   * (`declinedWithReason`): it goes ahead of anything waiting, and past the
+   * hold a turn that the refusal itself ended would put on the queue. A stop
+   * the person presses afterwards still holds it. Not with `sendAt`.
    */
   'turn/queue': {
     params: {
@@ -2170,6 +2182,7 @@ export interface HostMethods {
       readonly sessionId: SessionId
       readonly input: readonly UserContent[]
       readonly sendAt?: number
+      readonly afterDeny?: true
     }
     result: { readonly queuedId: string | null; readonly sent: boolean }
   }
@@ -3562,6 +3575,23 @@ export interface HostMethods {
   'plugin/reload/read': { params: Record<string, never>; result: PluginReloadState }
   /** Reload from the command line, on or off. */
   'plugin/reload/allow': { params: { readonly allowed: boolean }; result: PluginReloadState }
+
+  // -- a plugin's secrets (window only). Values go in once and never come back.
+  /** What each secret a plugin declares is: set or not, whose, and its role. Never a value. */
+  'plugin/secrets/list': {
+    params: { readonly pluginId: string }
+    result: import('./plugin-secrets.js').PluginSecretsView
+  }
+  /** Stores or replaces one declared secret's value, encrypted on the host. Answers the list, without the value. */
+  'plugin/secrets/set': {
+    params: import('./plugin-secrets.js').PluginSecretWrite
+    result: import('./plugin-secrets.js').PluginSecretsView
+  }
+  /** Forgets one secret's stored value. Absent is success. */
+  'plugin/secrets/remove': {
+    params: { readonly pluginId: string; readonly name: string }
+    result: import('./plugin-secrets.js').PluginSecretsView
+  }
 
   'capability/list': {
     params: { readonly kind: ContributionKind } & ScopeQuery
