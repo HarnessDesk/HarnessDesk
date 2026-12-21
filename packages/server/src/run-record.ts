@@ -4,6 +4,7 @@ import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import {
   RUN_RECORD_LIMITS,
   parseRunRecordQuery,
+  runRecordMatches,
   runRecordPage,
   type AgentItem,
   type ConsentRecordEntry,
@@ -36,8 +37,8 @@ import { readGit } from './git-read.js'
 
 /** Past this a project's log is moved aside to `record.jsonl.1`, replacing the one before. */
 const ROTATE_BYTES = 8 * 1024 * 1024
-/** The most git record rows one read looks through. */
-const PUBLICATION_ROWS = 5_000
+/** How many git record rows one step of a read asks for, walking back from the newest. */
+const PUBLICATION_ROWS = 2_000
 /** Operations the git record keeps that sent something off the machine. */
 const PUBLISHED: ReadonlySet<GitRecordEntry['outcome']> = new Set(['ok', 'observed-merged', 'unknown'])
 
@@ -46,8 +47,11 @@ export interface RunRecordOptions {
   readonly directory: string
   /** Every answer the consent record still holds, oldest first. */
   readonly consent: () => Promise<readonly ConsentRecordEntry[]>
-  /** The git record's rows for the repository a project publishes to, newest first; none when it has no pin. */
-  readonly published: (project: string, limit: number) => Promise<readonly GitRecordEntry[]>
+  /**
+   * Up to `limit` of the git record's rows for the repository a project publishes to, newest first, starting below
+   * the row `before` names when it is given; none when the project has no pin.
+   */
+  readonly published: (project: string, page: { readonly limit: number; readonly before?: string }) => Promise<readonly GitRecordEntry[]>
   /** The project key of a folder; the consent record's by default, so the two agree. */
   readonly projectOf?: (folder: string) => Promise<string | null>
   readonly onError?: (message: string, error: unknown) => void
@@ -248,12 +252,37 @@ export class RunRecord {
           (error: unknown) => { this.#options.onError?.('the consent record could not be read for a run record', error); return [] })
         : Promise.resolve([]),
       wanted('publication') && query.turnId === undefined
-        ? this.#options.published(project, PUBLICATION_ROWS).then((rows) => rows.flatMap((row) => fromGit(row) ?? []),
+        ? this.#publications(project, query).catch(
           (error: unknown) => { this.#options.onError?.('the git record could not be read for a run record', error); return [] })
         : Promise.resolve([]),
     ])
     // Oldest first into the page, so entries made in one millisecond keep the order they were made in.
     return runRecordPage(project, [...[...published].reverse(), ...consent, ...own], query)
+  }
+
+  /**
+   * The publications a page can draw on, newest first: walking back through
+   * the git record a step at a time, past rows that are not publications or
+   * that the query leaves out, until it has the page's worth, every one that
+   * shares the last one's time, and one older, so the page knows there is
+   * more. The git record is written as things happen, so its rows run newest
+   * first by time as well as by place.
+   */
+  async #publications(project: string, query: RunRecordQuery): Promise<RunRecordPublication[]> {
+    const limit = query.limit ?? RUN_RECORD_LIMITS.defaultRead
+    const out: RunRecordPublication[] = []
+    let before: string | undefined
+    for (;;) {
+      const rows = await this.#options.published(project, { limit: PUBLICATION_ROWS, ...(before !== undefined ? { before } : {}) })
+      for (const row of rows) {
+        const entry = fromGit(row)
+        if (entry === null || !runRecordMatches(entry, query)) continue
+        out.push(entry)
+        if (out.length > limit && entry.at !== out[out.length - 2]!.at) return out
+      }
+      if (rows.length < PUBLICATION_ROWS) return out
+      before = rows[rows.length - 1]!.id
+    }
   }
 
   /** A plugin job ended. Its project is the checkout it ran in; a job with none is not a project's. */

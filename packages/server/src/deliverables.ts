@@ -127,6 +127,7 @@ class Refusal extends Error {}
 
 /** A delivered path as it is written down: the agent's own words, made printable. */
 const shown = (path: string): string => path.replace(CONTROL, '').slice(0, 200)
+const notAFile = (path: string): string => `${shown(path)} is not a file. Pack a folder into one file first.`
 
 /**
  * Opens one named file for reading, or refuses: inside `root` on both sides
@@ -137,12 +138,15 @@ const openDelivered = async (root: string, base: string, path: string): Promise<
   if (!pathWithin(root, target)) throw new Refusal(`${shown(path)} is outside the project.`)
   const real = await realpath(target).catch(() => { throw new Refusal(`No file at ${shown(path)}.`) })
   if (!pathWithin(root, real)) throw new Refusal(`${shown(path)} is outside the project.`)
-  const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch((error: NodeJS.ErrnoException) => {
+  // A pipe, socket or device is refused before it is opened, and the open never waits on one that appears in its place.
+  const before = await stat(real).catch(() => { throw new Refusal(`No file at ${shown(path)}.`) })
+  if (!before.isFile()) throw new Refusal(notAFile(path))
+  const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch((error: NodeJS.ErrnoException) => {
     throw new Refusal(error.code === 'ELOOP' || error.code === 'EMLINK' ? `${shown(path)} changed while it was being delivered.` : `No file at ${shown(path)}.`)
   })
   try {
     const info = await handle.stat({ bigint: true })
-    if (!info.isFile()) throw new Refusal(`${shown(path)} is not a file. Pack a folder into one file first.`)
+    if (!info.isFile()) throw new Refusal(notAFile(path))
     const again = await realpath(target).catch(() => null)
     const named = again !== null && pathWithin(root, again) ? await stat(again, { bigint: true }).catch(() => null) : null
     if (!named || named.dev !== info.dev || named.ino !== info.ino) throw new Refusal(`${shown(path)} changed while it was being delivered.`)

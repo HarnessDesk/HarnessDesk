@@ -3036,9 +3036,9 @@ export class Host {
       directory: join(this.#state.directory, 'run-record'),
       consent: () => this.#consentRecord.all(),
       // What left the machine is the git record's, for the repository the project is pinned to publish to.
-      published: async (project, limit) => {
+      published: async (project, page) => {
         const repository = await this.#gitGateway.pins.pinned(project)
-        return repository ? this.#gitGateway.record({ repository, limit }) : []
+        return repository ? this.#gitGateway.record({ repository, ...page }) : []
       },
       onError: (message, error) => this.#logger.warn(message, { error: describeError(error) }),
     })
@@ -11054,14 +11054,26 @@ export class Host {
     if (!record?.running.has(scope.turnId)) return undefined
     const admitted = await this.#shellWorkspace(scope)
     const root = typeof admitted === 'string' ? admitted : admitted?.root
-    return root ? { root, cwd: record.shellCheckout?.cwd ?? record.session.cwd } : undefined
+    return root ? { root, cwd: this.#turnFolder(record) } : undefined
+  }
+
+  /**
+   * The folder a conversation's agent names its paths from: the
+   * conversation's own, which may be a subfolder of its checkout, unless its
+   * tool calls were moved to a checkout that does not hold it.
+   */
+  #turnFolder(record: SessionRecord): string {
+    const own = record.session.cwd
+    const checkout = record.shellCheckout?.cwd
+    if (!checkout) return own
+    return isAbsolute(own) && pathWithin(canonicalPath(checkout), canonicalPath(own)) ? own : checkout
   }
 
   /** A turn this host saw run has ended: the files its agent reported changing go into the project's run record. */
   #recordTurnFiles(record: SessionRecord, turnId: string): void {
     const turn = record.session.turns.find((one) => String(one.id) === turnId)
     if (!turn) return
-    const cwd = record.shellCheckout?.cwd ?? record.session.cwd
+    const cwd = this.#turnFolder(record)
     void this.#runRecord.turn({ runtime: String(record.runtime), sessionId: String(record.session.id), turnId }, { cwd }, turn.items)
       .catch((error: unknown) => this.#logger.warn('a turn\'s changed files could not be added to the run record', { error: describeError(error) }))
   }

@@ -119,6 +119,11 @@ test('one turn: the files it delivered and the files it changed are in the run r
   assert.match(text(missing), /No file at missing\.md/)
   const folder = await registry.invokeTool(DELIVER_FILES, { files: ['src'] }, scope)
   assert.match(text(folder), /is not a file/)
+  if (process.platform !== 'win32') {
+    // A named pipe is refused at once, rather than waiting for a writer that never comes.
+    execFileSync('mkfifo', [join(cwd, 'pipe')])
+    assert.match(text(await registry.invokeTool(DELIVER_FILES, { files: ['pipe'] }, scope)), /pipe is not a file/)
+  }
   // A sparse file reads as large without taking the space, and the size is refused before anything is copied.
   writeFileSync(join(cwd, 'huge.bin'), '')
   truncateSync(join(cwd, 'huge.bin'), DELIVERY_MAX_BYTES + 1)
@@ -184,6 +189,38 @@ test('one turn: the files it delivered and the files it changed are in the run r
   await assert.rejects(host.call('runRecord/read', { root: cwd, project: '/elsewhere' } as never))
 })
 
+test('a conversation in a subfolder delivers and records its paths from that subfolder', async (t) => {
+  const { cwd, runtime, host, registry, read } = await desk(t)
+  writeFileSync(join(cwd, 'notes.md'), 'the project\'s notes\n')
+  writeFileSync(join(cwd, 'src', 'notes.md'), 'the subfolder\'s notes\n')
+  const created = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: join(cwd, 'src') } })
+  const owner = { runtime: runtime.info.id, sessionId: created.id as SessionId }
+  await host.call('turn/send', { ...owner, input: [{ type: 'text', text: 'Write the notes.' }] })
+  const record = host.registry.get(owner.runtime, owner.sessionId)!
+  await until(() => record.running.size === 1, 5_000, 'the turn to run')
+  const turnId = [...record.running][0]! as TurnId
+  const scope = { ...owner, workspaceRoot: cwd, turnId }
+
+  const delivered = await registry.invokeTool(DELIVER_FILES, { files: ['notes.md'] }, scope)
+  assert.match(text(delivered), /^Delivered one file: src\/notes\.md /, 'the subfolder\'s file, not the project\'s')
+  runtime.emit({
+    type: 'item/completed', sessionId: owner.sessionId, turnId,
+    item: { id: itemId('fc-sub'), type: 'fileChange', status: 'completed', changes: [{ path: 'app.ts', kind: { type: 'update' }, diff: '' }] },
+  })
+  runtime.sessions.get(owner.sessionId)!.finish('Done.')
+  await until(() => record.running.size === 0, 5_000, 'the turn to end')
+  await host.runRecord.settled()
+  let view = await read({ turnId })
+  for (let i = 0; i < 100 && !view.entries.some((entry) => entry.kind === 'turn'); i++) {
+    await new Promise((done) => setTimeout(done, 20))
+    await host.runRecord.settled()
+    view = await read({ turnId })
+  }
+  const turn = view.entries.find((entry) => entry.kind === 'turn') as RunRecordTurn | undefined
+  assert.deepEqual(turn?.changed, [{ path: 'src/app.ts', change: 'update' }])
+  assert.deepEqual((view.entries.find((entry) => entry.kind === 'delivered') as RunRecordDelivered).files.map((file) => file.path), ['src/notes.md'])
+})
+
 test('a plugin job ends in the run record with the commit it ran at and what it made', async (t) => {
   const { cwd, head, kernel, owner, read, host } = await desk(t)
   await kernel.load({
@@ -222,6 +259,12 @@ test('a plugin job ends in the run record with the commit it ran at and what it 
   assert.deepEqual(job.conversation, { runtime: String(owner.runtime), sessionId: String(owner.sessionId) })
 })
 
+/** One step of the git record's answer: newest first, below the row `before` names. */
+const gitPage = (rows: readonly GitRecordEntry[], page: { readonly limit: number; readonly before?: string }): GitRecordEntry[] => {
+  const start = page.before === undefined ? 0 : rows.findIndex((row) => row.id === page.before) + 1
+  return start === 0 && page.before !== undefined ? [] : rows.slice(start, start + page.limit)
+}
+
 test('the view joins the consent record and the git record, for this project only, and pages without losing a tie', async () => {
   const directory = tempDir('hd-run-record-unit-')
   const answer = (at: number, project: string | null, answer: ConsentRecordEntry['answer'] = 'yes'): ConsentRecordEntry => ({
@@ -237,9 +280,9 @@ test('the view joins the consent record and the git record, for this project onl
     projectOf: async (folder) => folder,
     consent: async () => [answer(10, '/work/notes'), answer(11, '/work/other'), answer(30, '/work/notes', 'no')],
     // Newest first, as the git record answers.
-    published: async (project) => project === '/work/notes' ? [
+    published: async (project, page) => project === '/work/notes' ? gitPage([
       row(50, 'push', 'intent'), row(40, 'observed', 'ok', 'outside'), row(30, 'pr.create', 'ok'), row(20, 'push', 'refused'), row(15, 'push', 'ok', 'person'),
-    ] : [],
+    ], page) : [],
   })
   await record.delivered({ runtime: 'fake', sessionId: 's1', turnId: 't1' }, '/work/notes', null, [{ path: 'a\u0007.txt', artifact: 'artifact:art_00000000000000000000', size: 1, sha256: '0'.repeat(64) }])
   await record.delivered({ runtime: 'fake', sessionId: 's2', turnId: 't2' }, '/work/other', null, [])
@@ -262,4 +305,31 @@ test('the view joins the consent record and the git record, for this project onl
   assert.deepEqual(second.entries.map((entry) => entry.at), [15])
   assert.equal((await record.read('/work/notes', { sessionId: 's2' })).entries.length, 0, 'a filter narrows')
   assert.equal((await record.read('/work/other', {})).entries.filter((entry) => entry.kind === 'delivered').length, 1)
+})
+
+test('reading on through a long git record reaches its oldest publication, past rows that are not publications', async () => {
+  const rows: GitRecordEntry[] = []
+  // 4,500 rows, newest first: every third one an intent the record leaves out.
+  for (let at = 4_500; at >= 1; at--) {
+    rows.push({ id: `r${at}`, prev: null, op: 'push', repository: 'acme/notes', branch: 'main', at, outcome: at % 3 === 0 ? 'intent' : 'ok', approval: null, requester: { kind: 'person', id: 'x' } })
+  }
+  const steps: number[] = []
+  const record = new RunRecord({
+    directory: tempDir('hd-run-record-long-'),
+    projectOf: async (folder) => folder,
+    consent: async () => [],
+    published: async (_project, page) => { steps.push(page.limit); return gitPage(rows, page) },
+  })
+  const seen: number[] = []
+  let before: number | undefined
+  for (let pages = 0; pages < 20; pages++) {
+    const page = await record.read('/work/notes', { kinds: ['publication'], limit: 500, ...(before !== undefined ? { before } : {}) })
+    seen.push(...page.entries.map((entry) => entry.at))
+    if (!page.more) break
+    before = page.entries[page.entries.length - 1]!.at
+  }
+  assert.equal(seen.length, 3_000, 'every publication, once')
+  assert.equal(new Set(seen).size, 3_000)
+  assert.equal(seen[seen.length - 1], 1, 'down to the oldest')
+  assert.ok(steps.every((limit) => limit < rows.length), 'the git record is read a step at a time')
 })
