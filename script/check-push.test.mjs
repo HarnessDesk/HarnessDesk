@@ -197,7 +197,8 @@ test('merge-base selection includes committed, staged, unstaged, untracked and b
 
 test('the notes say what the answer is about: the files, not the commit, and the merge base, not the merge', async () => {
   const { createPlan } = await api()
-  const quiet = createPlan(root, { paths: ['docs/guide.md'], chromium: true })
+  // A path no browser spec names, so no spec is selected to run locally whatever the timing tables say.
+  const quiet = createPlan(root, { paths: ['docs/release.md'], chromium: true })
   assert.deepEqual(quiet.notes, ['Checked against the merge base. CI checks your branch merged into the base as it is then.'])
   const dirty = createPlan(root, { paths: ['docs/guide.md'], chromium: true, behind: 3, dirty: ['docs/guide.md', 'a.md', 'b.md', 'c.md'], base: 'origin/main' })
   assert.match(dirty.notes[0], /4 paths are not committed \(docs\/guide\.md, a\.md, b\.md, …\): these checks read your files, which are not what a push sends/)

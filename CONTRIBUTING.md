@@ -196,12 +196,19 @@ the bounded cap. To inspect the uncapped impact selection with a downloaded
 `node script/ui-impact.mjs select --map ui-impact-map.json --fresh <paths>`.
 The recording runner is `script/ui-impact/test.ts`.
 
-Refresh `e2e/ui-system/durations.json` from full main-run logs, and
-`durations.pr.json` from local `UI_SYSTEM_MATRIX=pr` logs without coverage, using
-`node script/ci-browser-shards.mjs --refresh run.log …`. The existing PR table
-remains in use by bounded development and local selection and may take
-several runs to refresh across the suite. A missing PR time uses the full time scaled by the median PR/full
-ratio of shared specs; without overlap, it uses the full time.
+Refresh `e2e/ui-system/durations.json` from completed full-matrix recording
+runs and `durations.pr.json` from completed PR-matrix runs without coverage.
+`node script/ci-browser-shards.mjs --refresh run.log …` accepts both prefixed
+run logs and raw shard job logs. Merge partial refreshes into the existing
+table. Bounded development and local selection also use the PR table. The
+planner uses the full time scaled by the median PR/full ratio when a PR
+measurement is missing. With no overlap it uses the full time as recorded.
+
+The full table's split hover bounds entries use slower built-page timings as
+estimates until a full recording measures them. The split preview coverage
+entries use non-recording dev-server timings. The planner caps the PR matrix
+at twelve shards and the full recording matrix at seventeen. The browser
+plan tests check the 25-minute planned wall-time budget for both.
 
 Non-recording browser shards share one build of `preview.html`, `design.html`,
 `narrow-overlay.html` and the embedded Seat page,

@@ -26,10 +26,10 @@ test('runner admission shares the input-selection job instead of queuing another
   }
 })
 
-test('browser CI sizes its shards to the work, up to sixteen, with time for setup and reports (#1140)', () => {
+test('browser CI uses the planner’s shard count and leaves time for setup and reports (#1140)', () => {
   const browser = job('ui-system-browser')
   assert.match(browser, /^    name: UI system browser integration shard \$\{\{ matrix.shard \}\}\/\$\{\{ needs.changes.outputs.shard_count \}\}$/m)
-  // The matrix is the plan's own list (one to sixteen, never empty), so the deal and the matrix cannot disagree.
+  // The matrix is the plan's own nonempty list, so the deal and the matrix cannot disagree.
   assert.match(browser, /^        shard: \$\{\{ fromJSON\(needs.changes.outputs.shards\) \}\}$/m)
   assert.match(browser, /^    timeout-minutes: 40$/m)
   // Dealt by measured time, not by Playwright's count of tests (script/ci-browser-shards.mjs):
