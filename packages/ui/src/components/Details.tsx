@@ -14,7 +14,7 @@ import { useActiveSession, usePane, useSessionKey, useSnapshot, useStore } from 
 import { useMount } from '../panels/mount'
 import { changesRoot } from '../state/layout'
 import { downloadMarkdown, exportFilename, sessionToMarkdown } from '../lib/export-session'
-import { distinctFiles, inView } from '../lib/git-view'
+import { distinctFiles, GIT_NOT_INSTALLED_TITLE, inView } from '../lib/git-view'
 import { Activity } from './Activity'
 import { ConflictView } from './ConflictView'
 import { Agents, hasSessionAgents } from './Agents'
@@ -675,7 +675,8 @@ const Changes = ({
     target.focus({ preventScroll: true })
   }
 
-  useEffect(() => { onEmptyChange(empty) }, [empty, onEmptyChange])
+  const hideControls = empty || (read.gitNotInstalled && turnFiles.length === 0)
+  useEffect(() => { onEmptyChange(hideControls) }, [hideControls, onEmptyChange])
 
   const footCount = distinctFiles(staged ? files : [...files, ...stagedFiles])
   useEffect(() => {
@@ -722,7 +723,7 @@ const Changes = ({
   const unstage = (paths: readonly string[]) => shape((at) => store.transport.request('git/unstage', { root: at, paths }))
   const discard = (paths: readonly string[]) => shape((at) => store.transport.request('git/discard', { root: at, paths }))
 
-  const workingTree = (
+  const workingTree = read.gitNotInstalled ? <PanelEmpty>{GIT_NOT_INSTALLED_TITLE}</PanelEmpty> : (
     <>
       {!staged && branchFailed(branch) && (
         <>
