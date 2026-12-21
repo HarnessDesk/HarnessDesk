@@ -1,5 +1,5 @@
 /**
- * The HarnessDesk plugin API, version 1.5.0: what `ctx` offers (`HarnessContext`),
+ * The HarnessDesk plugin API, version 1.6.0: what `ctx` offers (`HarnessContext`),
  * the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json`
  * (`PluginManifestFile`).
  *
@@ -12,7 +12,7 @@
 declare const brand: unique symbol
 
 /** The plugin API version these declarations describe; `engines.harnessdesk` in a manifest names a range of it. */
-export type PluginApiVersion = '1.5.0'
+export type PluginApiVersion = '1.6.0'
 
 export type AndroidAction = { center: PixelPoint; durationMs: number; endDistance: number; frameId?: string; kind: "pinch"; startDistance: number } | { durationMs: number; frameId?: string; from: PixelPoint; kind: "swipe"; to: PixelPoint } | { durationMs: number; frameId?: string; kind: "longPress"; x: number; y: number } | { frameId?: string; kind: "drag"; path: readonly TimedPoint[] } | { kind: "rotateDevice"; orientation: IosOrientation }
 
@@ -998,7 +998,7 @@ export interface PluginSecretDeclaration {
   readonly read?: true
 }
 
-export type PluginSource = { readonly integrity?: string; readonly kind: "npm"; readonly specifier: string; readonly version?: string } | { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string }
+export type PluginSource = { readonly commit: string; readonly directory?: string; readonly kind: "git"; readonly ref: string; readonly url: string } | { readonly integrity?: string; readonly kind: "npm"; readonly specifier: string; readonly version?: string } | { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string }
 
 export interface PointerOptions {
   readonly button?: "left" | "middle" | "right"
@@ -1249,6 +1249,9 @@ export interface ConfigApi {
 }
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export type ConsentAnsweredBy = "deadline" | "host" | "person" | "policy"
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface ConsentApi {
   request: (input: ConsentRequest) => Promise<ConsentResponse>
   use: (token: string, spend: ConsentSpendRequest) => Promise<boolean>
@@ -1301,6 +1304,7 @@ export interface ProposedApis {
   readonly flows: FlowsApi
   readonly jobs: JobsApi
   readonly notify: NotifyApi
+  readonly runRecord: RunRecordApi
   readonly secrets: SecretsApi
 }
 
@@ -1406,6 +1410,122 @@ export type PluginSecretOwner = "lead" | "person"
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export type PluginSecretValue = { readonly issuerId: string; readonly keyId: string; readonly kind: "asc-jwt"; readonly privateKey: string } | { readonly kind: "basic"; readonly password: string; readonly username: string } | { readonly kind: "bearer"; readonly token: string } | { readonly kind: "google-service-account"; readonly serviceAccount: string }
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface RunRecordApi {
+  read: (query?: RunRecordQuery) => Promise<RunRecordView>
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export type RunRecordChange = "add" | "delete" | "move" | "update"
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface RunRecordConsent {
+  readonly action: null | string
+  readonly answer: "no" | "observe" | "spent" | "withdrawn" | "yes"
+  readonly at: number
+  readonly by: ConsentAnsweredBy
+  readonly conversation?: {
+    readonly runtime: string
+    readonly sessionId: string
+  }
+  readonly kind: "consent"
+  readonly mode: "act" | "ask" | "observe" | "off"
+  readonly plugin: string
+  readonly reason?: string
+  readonly sentence: string
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface RunRecordDelivered {
+  readonly at: number
+  readonly commit: null | string
+  readonly files: readonly RunRecordFile[]
+  readonly kind: "delivered"
+  readonly turn: RunRecordTurnRef
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export type RunRecordEntry = RunRecordConsent | RunRecordDelivered | RunRecordJob | RunRecordPublication | RunRecordTurn
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface RunRecordFile {
+  readonly artifact: string
+  readonly path: string
+  readonly sha256: string
+  readonly size: number
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface RunRecordJob {
+  readonly artifacts: readonly string[]
+  readonly at: number
+  readonly commit: null | string
+  readonly conversation?: {
+    readonly runtime: string
+    readonly sessionId: string
+  }
+  readonly error?: string
+  readonly job: string
+  readonly jobKind: string
+  readonly kind: "job"
+  readonly plugin: string
+  readonly startedAt?: number
+  readonly startedBy: PluginJobStarter
+  readonly state: PluginJobState
+  readonly title: string
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface RunRecordPublication {
+  readonly approval: null | { readonly at?: number; readonly by: "ceiling" | "person" | "standing" | "steered" }
+  readonly at: number
+  readonly branch?: string
+  readonly by: "lead-goal" | "person" | "session"
+  readonly conversation?: {
+    readonly runtime: string
+    readonly sessionId: string
+  }
+  readonly kind: "publication"
+  readonly number?: number
+  readonly op: string
+  readonly outcome: "observed-merged" | "ok" | "unknown"
+  readonly repository: string
+  readonly sha?: string
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface RunRecordQuery {
+  readonly before?: number
+  readonly kinds?: readonly ("consent" | "delivered" | "job" | "publication" | "turn")[]
+  readonly limit?: number
+  readonly sessionId?: string
+  readonly turnId?: string
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface RunRecordTurn {
+  readonly at: number
+  readonly changed: readonly { readonly change: RunRecordChange; readonly from?: string; readonly path: string }[]
+  readonly kind: "turn"
+  readonly more?: number
+  readonly outside?: number
+  readonly turn: RunRecordTurnRef
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface RunRecordTurnRef {
+  readonly runtime: string
+  readonly sessionId: string
+  readonly turnId: string
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface RunRecordView {
+  readonly entries: readonly RunRecordEntry[]
+  readonly more: boolean
+  readonly project: string
+}
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface SecretsApi {

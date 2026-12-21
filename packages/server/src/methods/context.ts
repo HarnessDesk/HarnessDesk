@@ -72,6 +72,7 @@ import type { CredentialBroker } from '../credentials.js'
 import type { EditorPlane } from '../editor-plane.js'
 import type { EvidencePlane } from '../evidence/plane.js'
 import type { ProvenancePlane } from '../provenance/plane.js'
+import type { RunRecord } from '../run-record.js'
 import type { ExtensionHost, HostOptions, ModelRouteRecord, OpenedSeat } from '../host.js'
 import type { CorpusSpec, Ledger, RemoteEventsSource } from '../ledger/index.js'
 import type { LibrarySources } from '../library-sources.js'
@@ -414,6 +415,8 @@ export interface HostContext {
     publish(input: { readonly goal: GoalId; readonly run: string; readonly action: FindingPublishAction }): Promise<FindingPublicationsView>
   }
   readonly provenance: Pick<ProvenancePlane, 'read' | 'status' | 'setCapture' | 'retry' | 'seat'>
+  /** A project's run record: jobs, answers, publications and each turn's files, read-only. */
+  readonly runRecord: Pick<RunRecord, 'read'>
   readonly editor: EditorPlane
   readonly gateways: GatewaySupervisor
   readonly catalogs: CatalogRefresher

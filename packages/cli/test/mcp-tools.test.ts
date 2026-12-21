@@ -101,7 +101,7 @@ test('a value given by position cannot be read as a flag', () => {
 test('every command has a tool or a written reason not to, so a new command needs a decision', () => {
   const named = new Set(tools.map(tool => tool.command))
   assert.deepEqual(COMMANDS.filter(command => !named.has(command.name)).map(command => command.name), Object.keys(MCP_EXCLUDED))
-  assert.deepEqual(Object.keys(MCP_EXCLUDED), ['watch', 'run start', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
+  assert.deepEqual(Object.keys(MCP_EXCLUDED), ['watch', 'run start', 'record', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
   assert.deepEqual(MCP_EXCLUDED['watch'], 'streams forever; use run_wait or status')
   assert.deepEqual(MCP_EXCLUDED['run start'], 'starts an ordinary conversation with local permission choices')
   assert.equal(tools.length, COMMANDS.length - Object.keys(MCP_EXCLUDED).length)

@@ -11,6 +11,7 @@ import { runtimeId, type ContributionId, type SessionId, type ToolResult } from 
 import {
   builtinPlugins,
   callSignature,
+  checkpointPlugin,
   filesPlugin,
   htmlToText,
   recoveryHint,
@@ -253,6 +254,34 @@ test('a new turn forgets the previous turn′s repeats', async (t) => {
 
   await kernel.runHooks({ event: 'preTurn', scope: {} })
   assert.equal((await call()).decision, 'allow', 'asking again is the user, not a loop')
+})
+
+test('guardrails allow a tool call whose arguments cannot be normalized', async (t) => {
+  const warnings: string[] = []
+  const kernel = new ExtensionKernel({ logger: { warn: (message) => warnings.push(message) } })
+  t.after(() => kernel.dispose())
+  await kernel.load(guardrailsPlugin)
+  await settle()
+
+  const args: unknown = JSON.parse('['.repeat(20_000) + '0' + ']'.repeat(20_000))
+  assert.deepEqual(await kernel.runHooks({ event: 'preToolUse', toolName: 'read_file', arguments: args, scope: {} }), { decision: 'allow' })
+  assert.deepEqual(warnings, [], 'the guardrail handled the arguments itself')
+})
+
+test('an unavailable automatic checkpoint allows the tool call', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  kernel.setWorkspace({ root: process.cwd(), branch: null })
+  await kernel.load({ ...checkpointPlugin, manifest: { ...checkpointPlugin.manifest, permissions: {} } })
+  await settle()
+
+  const warnings: string[] = []
+  t.after(kernel.subscribe((event) => {
+    if (event.type === 'extension/log' && event.level === 'warn') warnings.push(event.message)
+  }))
+  assert.deepEqual(await kernel.runHooks({ event: 'preToolUse', toolName: 'write_file', scope: {} }), { decision: 'allow' })
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0] ?? '', /automatic checkpoint.*Permission denied: shell/i)
 })
 
 // ----------------------------------------------------------------------- web

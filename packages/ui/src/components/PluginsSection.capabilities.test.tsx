@@ -134,6 +134,8 @@ const makeStore = (
       return (here?.answers ?? []).filter((one) => one.kind === kind)
     },
     loadProjectPlugins: async () => {},
+    checkPluginUpdates: async () => {},
+    readPluginIndex: async () => {},
   } as unknown as AppStore
 }
 

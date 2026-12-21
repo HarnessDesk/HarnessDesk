@@ -68,6 +68,14 @@ export interface PluginJobsOptions {
   readonly concurrency?: number
   /** Told of every job's end, of an agent seeing one, and of the ends the last desk never told (`job-notices.ts`). */
   readonly ends?: JobEnds
+  /**
+   * Told of every job's end in a project, with the commit checked out where it ran when it started (null when that
+   * could not be read): the run record's line for it (`run-record.ts`). A job the last desk left running is told at
+   * start, when it is found interrupted.
+   */
+  readonly record?: (job: PluginJob, commit: string | null) => void
+  /** How the commit a job starts at is read, given its checkout: Git's `HEAD` there when left out. */
+  readonly commitOf?: (root: string) => Promise<string | null>
 }
 
 /** Who hears that jobs ended. */
@@ -97,6 +105,10 @@ export class PluginJobs {
   #announceAt = 0
   #cleanup: NodeJS.Timeout | null = null
   #disposed = false
+  /** The commit each running job's checkout was at when it started, read as it starts. */
+  readonly #commits = new Map<string, Promise<string | null>>()
+  /** Run record lines still waiting on that commit; `dispose` waits for them, so a job the quit ends is told. */
+  readonly #recording = new Set<Promise<void>>()
 
   constructor(private readonly context: () => HostContext, private readonly options: PluginJobsOptions) {
     this.board = new JobBoard({
@@ -107,7 +119,10 @@ export class PluginJobs {
       // A log line changes no record, so the desk's list stays as it is; the conversation's card shows the log's end.
       onLog: (job) => this.#changed(job, false),
       onForget: (jobs) => { for (const job of jobs) { this.#tails.delete(job.id); this.#changed(job) } },
-      onSettled: (job, stoppedBy) => { if (!this.#disposed) options.ends?.settled(job, stoppedBy) },
+      onSettled: (job, stoppedBy) => {
+        this.#recordEnd(job)
+        if (!this.#disposed) options.ends?.settled(job, stoppedBy)
+      },
       onError: (message, error) => this.context().logger.warn(message, { error: String(error) }),
     })
     this.store = new ArtifactStore({
@@ -128,6 +143,7 @@ export class PluginJobs {
       onAgentSaw: (job, reader) => options.ends?.saw(job, reader),
     })
     this.board.setRunner(async (run) => {
+      if (options.record && run.scope.workspaceRoot) this.#commits.set(run.job.id, this.#commitAt(run.scope.workspaceRoot))
       const extensions = this.options.extensions()
       if (!extensions?.runJob) throw new Error('Plugins are not running on this desk.')
       const flow = this.#flowScopes.get(run.scope)
@@ -147,8 +163,11 @@ export class PluginJobs {
   /** Restore interrupted jobs and their pins before the first cleanup pass. */
   async start(): Promise<void> {
     await ensureDirectory(join(this.options.directory, 'jobs'))
+    const loading = Date.now()
     await this.board.load()
     await this.store.load()
+    // What the last desk left running ended by the restart, here, and no end was told for it then.
+    for (const job of this.board.list()) if (job.state === 'interrupted' && (job.endedAt ?? 0) >= loading) this.#recordEnd(job)
     this.options.ends?.restored(this.board.untold())
     this.#loaded = true
   }
@@ -404,6 +423,32 @@ export class PluginJobs {
     return plugin
   }
 
+  async #commitAt(root: string): Promise<string | null> {
+    if (this.options.commitOf) return this.options.commitOf(root).catch(() => null)
+    try {
+      const { stdout } = await readGit(root, ['rev-parse', '--verify', 'HEAD'], { timeout: 5_000 })
+      return /^[0-9a-f]{7,64}$/.test(stdout.trim()) ? stdout.trim() : null
+    } catch {
+      return null
+    }
+  }
+
+  /** A job's line in its project's run record: the commit read as it started, or the one its artifacts were made at. */
+  #recordEnd(job: PluginJob): void {
+    const record = this.options.record
+    const started = this.#commits.get(job.id)
+    this.#commits.delete(job.id)
+    if (!record || !job.project) return
+    const told: Promise<void> = (started ?? Promise.resolve(null))
+      .then((commit) => {
+        const made = job.artifacts.map((reference) => this.store.get(artifactIdOf(reference) ?? '')?.commit).find((one) => one !== undefined)
+        record(job, commit ?? made ?? null)
+      })
+      .catch((error: unknown) => this.context().logger.warn('a job was not written to the run record', { error: String(error) }))
+      .finally(() => this.#recording.delete(told))
+    this.#recording.add(told)
+  }
+
   /** One job, its log's end and the facts of what it made, for the person. */
   async read(jobId: string): Promise<PluginJobStatus> {
     const job = this.board.get(jobId)
@@ -432,5 +477,7 @@ export class PluginJobs {
     if (this.#cleanup) clearInterval(this.#cleanup)
     this.board.setRunner(null)
     await this.board.dispose()
+    // The jobs the quit just ended, and any still waiting on the commit they started at, are told before the desk goes.
+    await Promise.all([...this.#recording])
   }
 }

@@ -1,4 +1,5 @@
 import type { RuntimeId, SessionId, TurnId } from './ids.js'
+import type { PluginInstallRecord } from './plugin-updates.js'
 
 /**
  * The extension vocabulary.
@@ -547,6 +548,12 @@ export type PluginSource =
    * them, so a different copy of the package is asked about again.
    */
   | { readonly kind: 'npm'; readonly specifier: string; readonly version?: string; readonly integrity?: string }
+  /**
+   * From a git repository, fetched by the host at a tag or a commit (`plugin-updates.ts`). `url` is the repository,
+   * `ref` the tag or commit the person named, `commit` the full commit installed, and `directory` where the plugin is
+   * inside the repository, when it is not at its root.
+   */
+  | { readonly kind: 'git'; readonly url: string; readonly ref: string; readonly commit: string; readonly directory?: string }
   /** A DeepSeek Harness plugin running under the compatibility layer. */
 
 export interface PluginIdentity {
@@ -654,6 +661,8 @@ export interface PluginInstance {
    * say why it did not start; the desk serves the page only under the grant.
    */
   readonly app?: PluginAppInfo
+  /** What its install recorded, for a plugin installed from a folder, npm or git (`plugin-updates.ts`). */
+  readonly installed?: PluginInstallRecord
   /**
    * The last time the host stopped its process for passing a limit — its
    * memory, or no longer answering — and the sentence that says so. Kept

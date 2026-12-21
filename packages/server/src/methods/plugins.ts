@@ -1,6 +1,8 @@
 import {
   contributionId,
   GLOBAL_SCOPE,
+  PLUGIN_INDEX_PREFERENCE,
+  pluginIndexUrlProblem,
   pluginInstanceId,
   type ContributionId,
   type ContextSuggestion,
@@ -10,6 +12,12 @@ import {
 
 import { describePlugin, pluginApiOffer } from '../plugin-describe.js'
 import type { HostContext, MethodsUnder } from './context.js'
+
+/** The plugin index's address, as `plugin/index/set` saved it; null when none is set, the default. */
+const savedIndex = (ctx: HostContext): string | null => {
+  const saved = ctx.state.state.preferences[PLUGIN_INDEX_PREFERENCE]
+  return typeof saved === 'string' && saved !== '' ? saved : null
+}
 
 /**
  * The one capability the host contributes itself. The terminal is the host's
@@ -51,34 +59,53 @@ export const pluginMethods = {
     // takes it, so Settings says why rather than a later commit quietly not.
     const problem = ctx.settings.pluginConfigProblem(params.pluginId, params.config)
     if (problem) throw new Error(problem)
-    await ctx.extensions().reconfigure(params.pluginId, params.config)
-    // Written to preferences for every plugin, not only team's: the kernel's
-    // copy dies with the process, so a setting that is only there is a
-    // setting the settings page shows you having saved and the next launch
-    // does not have. The host puts these back in `start()` (#258).
+    const extensions = ctx.extensions()
+    // Queue the preference write in request order. Applying settings can
+    // wait for a restart shared with a newer save and finish after it.
     const stored = ctx.state.state.preferences['pluginSettings']
     const settings =
       stored && typeof stored === 'object' && !Array.isArray(stored)
         ? { ...(stored as Record<string, unknown>) }
         : {}
     settings[params.pluginId] = params.config
-    await ctx.state.setPreferences({ pluginSettings: settings })
     // The board and the channel are the host's, not the child's — the
     // plugin is the surface that describes them. So team's settings are
     // applied here too, where the engine that enforces them lives. The
     // older key is kept up to date so a downgrade still finds the rules.
-    if (params.pluginId === 'team') {
-      await ctx.state.setPreferences({ teamSettings: params.config })
-      ctx.settings.applyTeam()
+    const team = params.pluginId === 'team'
+    await ctx.state.setPreferences({ pluginSettings: settings, ...(team ? { teamSettings: params.config } : {}) })
+    try {
+      await extensions.reconfigure(params.pluginId, params.config)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new Error(`The settings were saved. The plugin could not apply them. ${reason}${/[.!?]$/.test(reason) ? '' : '.'} Change the settings, or turn the plugin off.`, { cause: error })
     }
+    if (team) ctx.settings.applyTeam()
     return null
   },
 
-  'plugin/inspect': (ctx, params) =>
-    ctx.extensions().inspectPlugin(params.specifier, params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
+  'plugin/inspect': async (ctx, params) => {
+    const { secrets, ...inspected } = await ctx.extensions().inspectPlugin(params.specifier, {
+      index: savedIndex(ctx),
+      ...(params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
+      ...(params.gitCommit !== undefined ? { gitCommit: params.gitCommit } : {}),
+    })
+    if (inspected.alreadyInstalled || !secrets?.length) return inspected
+    // A secret kept when an earlier copy of this id was uninstalled is signed
+    // with again where this package declares it by the same name and kind, so
+    // the review names those first, by the labels the package gives them.
+    const kept = await ctx.credentials.keptPluginSecrets(inspected.id)
+    const used = secrets.filter(one => kept.some(stored => stored.name === one.name && stored.kind === one.kind)).map(one => one.label)
+    return used.length ? { ...inspected, keptSecrets: used } : inspected
+  },
 
   'plugin/install': async (ctx, params) => ({
-    pluginId: await ctx.extensions().installPlugin(params.specifier, params.manifestDigest, params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
+    pluginId: await ctx.extensions().installPlugin(params.specifier, params.manifestDigest, {
+      index: savedIndex(ctx),
+      ...(params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
+      ...(params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {}),
+      ...(params.gitCommit !== undefined ? { gitCommit: params.gitCommit } : {}),
+    }),
   }),
 
   // The project is the one open on the desk: the window names no folder, so it cannot point the host at another.
@@ -92,8 +119,9 @@ export const pluginMethods = {
 
   'plugin/uninstall': async (ctx, params) => {
     await ctx.extensions().uninstallPlugin(params.pluginId)
-    // A plugin's secrets go with it: nothing is left that could use them.
-    await ctx.credentials.removePluginSecret(params.pluginId)
+    // A plugin's secrets go with it, unless the person chose to keep them for
+    // a later install of the same id, whose review then names them.
+    if (params.keepSecrets !== true) await ctx.credentials.removePluginSecret(params.pluginId)
     return null
   },
 
@@ -124,6 +152,31 @@ export const pluginMethods = {
   'plugin/proposedApi/read': (ctx) => ctx.proposedApi.read(),
 
   'plugin/proposedApi/set': (ctx, params) => ctx.proposedApi.set(params.allowed),
+
+  'plugin/updates/check': async (ctx, params) => {
+    const extensions = ctx.extensions()
+    if (!extensions.checkPluginUpdates) return { checkedAt: Date.now(), updates: [] }
+    return extensions.checkPluginUpdates({ ...(params.pluginId !== undefined ? { pluginId: params.pluginId } : {}), index: savedIndex(ctx) })
+  },
+
+  'plugin/rollback': async (ctx, params) => {
+    const extensions = ctx.extensions()
+    if (!extensions.rollbackPlugin) throw new Error('Plugins here keep no earlier copy to go back to.')
+    await extensions.rollbackPlugin(params.pluginId)
+    return null
+  },
+
+  'plugin/index/read': async (ctx, params) =>
+    await ctx.extensions().readPluginIndex?.(savedIndex(ctx), params.refresh === true) ?? { url: savedIndex(ctx), entries: [] },
+
+  // Saved, then read at once, so the field that set it says straight away whether the address answers.
+  'plugin/index/set': async (ctx, params) => {
+    const url = params.url === null || params.url.trim() === '' ? null : params.url.trim()
+    const problem = url === null ? null : pluginIndexUrlProblem(url)
+    if (problem) throw new Error(problem)
+    await ctx.state.setPreferences({ [PLUGIN_INDEX_PREFERENCE]: url })
+    return await ctx.extensions().readPluginIndex?.(url, true) ?? { url, entries: [] }
+  },
 
   // The command line's reload door. Asked first, before anything about the
   // folder is read: with the switch off it says nothing about what is installed.

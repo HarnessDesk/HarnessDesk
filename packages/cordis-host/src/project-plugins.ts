@@ -31,7 +31,7 @@ import { parseVersion, satisfiesRange, versionRangeProblem } from './version-ran
  * Each plugin is named by id, with the versions the project accepts
  * (`version`, any when absent), where to install it from (`from`: an npm
  * package, or a folder inside the project such as `./tools/release`), the
- * digest of the manifest it was pinned to (`digest`), and its settings for
+ * digest of the build it was pinned to (`digest`), and its settings for
  * this project (`settings`), held to the plugin's `configSchema`.
  *
  * The file is the project's, so it is read as untrusted: a field it does not
@@ -66,6 +66,8 @@ export interface InstalledPluginFacts {
   readonly version?: string
   /** The digest of the installed manifest file's bytes, 64 lowercase hex digits. */
   readonly digest?: string
+  /** The digest of the whole package, when its install recorded one. */
+  readonly packageDigest?: string
   readonly configSchema?: JsonSchema
   /** Part of HarnessDesk: nothing to install, range or pin. */
   readonly builtin?: boolean
@@ -88,6 +90,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /** `sha256:<hex>`, the way the project writes a pin, for a digest the host computed. */
 export const projectDigest = (hex: string): string => `sha256:${hex}`
+
+/** Existing project files may pin the manifest; new pins use the whole package when available. */
+const matchesPin = (pin: string, packageDigest: string | undefined, manifestDigest: string | undefined): boolean =>
+  pin === packageDigest || (manifestDigest !== undefined && pin === projectDigest(manifestDigest))
 
 const isInside = (root: string, path: string): boolean => {
   const step = relative(root, path)
@@ -250,7 +256,7 @@ export const standProjectPlugin = async (
         reason: `${installed.version === undefined ? 'the installed copy has no version' : `${installed.version} is installed`}; this project accepts ${entry.version}` }
     }
   }
-  if (entry.digest !== undefined && (installed.digest === undefined || projectDigest(installed.digest) !== entry.digest)) {
+  if (entry.digest !== undefined && !matchesPin(entry.digest, installed.packageDigest, installed.digest)) {
     return { ...written, ...offer, state: 'mismatch',
       reason: `the installed copy is not the build this project pins (${shortDigest(entry.digest)}); install the pinned build` }
   }
@@ -334,7 +340,7 @@ export const projectConfig = async (
 export const projectInstallRefusal = async (
   root: string,
   id: string,
-  inspected: { readonly id: string; readonly version?: string; readonly manifestDigest: string },
+  inspected: { readonly id: string; readonly version?: string; readonly manifestDigest: string; readonly packageDigest?: string },
 ): Promise<string | null> => {
   if (inspected.id !== id) return `This package is ${inspected.id}, not ${id}, the plugin this project's row is for. Nothing was installed.`
   const read = await readProjectPlugins(root)
@@ -346,7 +352,7 @@ export const projectInstallRefusal = async (
   if (entry.version !== undefined && entry.version !== '*' && (inspected.version === undefined || !satisfiesRange(inspected.version, entry.version))) {
     return `This package is ${inspected.id} ${inspected.version ?? 'with no version'}, and this project accepts ${entry.version}. Nothing was installed.`
   }
-  if (entry.digest !== undefined && projectDigest(inspected.manifestDigest) !== entry.digest) {
+  if (entry.digest !== undefined && !matchesPin(entry.digest, inspected.packageDigest, inspected.manifestDigest)) {
     return `This package is not the build of ${inspected.id} this project pins (${shortDigest(entry.digest)}). Nothing was installed.`
   }
   return null
@@ -370,13 +376,15 @@ const pinning = new Map<string, Promise<void>>()
 /** What `pinProjectPlugin` writes for an installed copy. */
 export interface ProjectPin {
   readonly version?: string
+  /** The manifest digest, used by installations that recorded no package digest. */
   readonly digest: string
+  readonly packageDigest?: string
   readonly source: PluginSource
 }
 
 /**
  * Pins the installed copy of `id` in the project at `root`: its version as a
- * caret range (none when it is not a version), its manifest digest, and
+ * caret range (none when it is not a version), its build digest, and
  * where it came from — the npm package, or the folder when it is inside the
  * project (written from the project, so the file means the same on any
  * machine). The rest of the file, the entry's
@@ -422,7 +430,7 @@ const writePin = async (root: string, path: string, id: string, pin: ProjectPin)
   const entry: Record<string, unknown> = {
     ...(pin.version !== undefined && parseVersion(pin.version) !== null ? { version: `^${pin.version}` } : {}),
     ...(from !== undefined ? { from } : {}),
-    digest: projectDigest(pin.digest),
+    digest: pin.packageDigest ?? projectDigest(pin.digest),
     ...(previous['settings'] !== undefined ? { settings: previous['settings'] } : {}),
   }
   plugins[id] = entry

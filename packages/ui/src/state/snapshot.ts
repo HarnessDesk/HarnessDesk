@@ -12,6 +12,8 @@ import type {
   ProjectPlugins,
   PluginReloadState,
   ProposedApiState,
+  PluginIndexState,
+  PluginUpdatesResult,
   AgentEntry,
   AgentError,
   BackgroundTask,
@@ -760,6 +762,10 @@ export interface AppSnapshot {
   readonly proposedApi: ProposedApiState | null
   /** The open project's `.harnessdesk/plugins.json`, as it stands on this desk; null with no project, or where the host reads none. */
   readonly projectPlugins: ProjectPlugins | null
+  /** The last update check (Customize › Plugins); null until one has run. */
+  readonly pluginUpdates: PluginUpdatesResult | null
+  /** The plugin index as last read; null until read, or where the host has none. */
+  readonly pluginIndex: PluginIndexState | null
   /** Reload from the command line (Customize › Plugins); null until the host has answered, or where it has no such switch. */
   readonly pluginReload: PluginReloadState | null
   /**
@@ -1221,6 +1227,8 @@ const EMPTY: AppSnapshot = {
   hiddenApps: [],
   proposedApi: null,
   projectPlugins: null,
+  pluginUpdates: null,
+  pluginIndex: null,
   pluginReload: null,
   pluginReview: null,
   contributions: [],

@@ -72,6 +72,8 @@ const mount = (plugins: PluginInstance[]) => {
     getSnapshot: () => snapshot,
     listCapabilities: async () => [],
     loadProjectPlugins: async () => {},
+    checkPluginUpdates: async () => {},
+    readPluginIndex: async () => {},
   } as unknown as AppStore
   act(() => {
     root.render(

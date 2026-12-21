@@ -1,4 +1,4 @@
-import { DESK_TOOL_CEILINGS, reaches, type CeilingLevel, type PluginInstance, type ToolContribution } from '@harnessdesk/protocol'
+import { DESK_HOST_TOOL_OWNER, DESK_TOOL_CEILINGS, reaches, type CeilingLevel, type PluginInstance, type ToolContribution } from '@harnessdesk/protocol'
 
 /** Server-facing name for the shared policy table used by the Claude bridge too. */
 export const DESK_TOOLS = DESK_TOOL_CEILINGS
@@ -34,8 +34,12 @@ export const TOOL_WORDS: Readonly<Record<string, { readonly doing: string; reado
  * The ceiling a tool needs. Unknown shipped tools fail closed at merge;
  * installed tools are placed from the powers their manifest was granted.
  */
-export const toolCeiling = (tool: Pick<ToolContribution, 'name'>, plugin: PluginInstance | undefined): CeilingLevel => {
-  if (!plugin) return 'merge'
+export const toolCeiling = (tool: Pick<ToolContribution, 'name'> & Partial<Pick<ToolContribution, 'owner'>>, plugin: PluginInstance | undefined): CeilingLevel => {
+  if (!plugin) {
+    // The host's own tools are placed by the same table; any other tool without a plugin fails closed.
+    const placed = tool.owner === DESK_HOST_TOOL_OWNER ? DESK_TOOLS['harnessdesk'] : undefined
+    return (placed && Object.hasOwn(placed, tool.name) ? placed[tool.name] : undefined) ?? 'merge'
+  }
   if (plugin.identity.source.kind === 'builtin') {
     const placed = DESK_TOOLS[plugin.identity.id]
     return (placed && Object.hasOwn(placed, tool.name) ? placed[tool.name] : undefined) ?? 'merge'

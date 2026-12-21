@@ -47,7 +47,7 @@ const failed = { ...first, instanceId: 'fixture-failed' as typeof first.instance
   state: { type: 'failed' as const, message: 'Synthetic manifest could not be loaded.' } }
 // This project: a .harnessdesk/plugins.json naming one plugin in each state the section draws.
 const projectFrame = query.get('frame-project-plugins') === '1'
-const releaseNotes = { ...failed, instanceId: 'release-notes' as typeof first.instanceId, state: { type: 'active' as const },
+const projectReleaseNotes = { ...failed, instanceId: 'release-notes' as typeof first.instanceId, state: { type: 'active' as const },
   identity: { ...failed.identity, id: 'release-notes', name: 'Release notes', version: '2.4.0', source: { kind: 'local' as const, path: '/work/acme-app/tools/release-notes' } } }
 const projectPlugins: ProjectPlugins | null = projectFrame ? {
   root: snapshot.workspace?.path ?? '/work/acme-app',
@@ -87,6 +87,41 @@ let secrets: PluginSecretStatus[] = [
   { name: 'ci', label: 'CI login', kind: 'basic', set: false },
 ]
 const secretsView = () => ({ pluginId: release.identity.id, items: secrets, protection: 'Keychain', available: true })
+// Updates: a git install with the copy its last update replaced kept, an npm one with a newer version out, and an index.
+const updates = query.get('frame-plugin-updates') === '1'
+const RELEASE_COMMIT = '3f2a9c41d07e5b8a6c1f0e9d2b4a7c6e5f8d1a20'
+const releaseNotes = { ...first, instanceId: 'fixture-release-notes' as typeof first.instanceId, contributions: [],
+  identity: { ...first.identity, id: 'release-notes', name: 'Release notes', version: '1.1.0', description: 'Drafts release notes from merged changes.',
+    source: { kind: 'git' as const, url: 'https://example.com/acme/plugins.git', ref: 'v1.1.0', commit: RELEASE_COMMIT, directory: 'release-notes' } },
+  installed: { digest: `sha256:${'7c'.repeat(32)}`, previous: { version: '1.0.0', commit: '9b1e0d7c3a5f2e4d6c8b0a1f3e5d7c9b2a4f6e81' } } }
+const wordCount = { ...first, instanceId: 'fixture-word-count' as typeof first.instanceId, contributions: [],
+  identity: { ...first.identity, id: 'word-count', name: 'Word count', version: '0.3.1', description: 'Counts the words in a changed file.',
+    source: { kind: 'npm' as const, specifier: '@acme/word-count@0.3.1', version: '0.3.1' } },
+  installed: { digest: `sha256:${'4e'.repeat(32)}` } }
+const CHECKED_AT = Date.UTC(2026, 11, 20, 17, 42)
+const updateCheck = { checkedAt: CHECKED_AT, updates: [
+  { pluginId: 'word-count', installed: { version: '0.3.1' }, available: { version: '0.4.0', specifier: '@acme/word-count@0.4.0' } },
+  { pluginId: 'release-notes', installed: { version: '1.1.0', commit: RELEASE_COMMIT } },
+] }
+const pluginIndex = { url: 'https://example.com/plugins.json', readAt: CHECKED_AT, entries: [
+  { id: 'changelog-lint', name: 'Changelog lint', description: 'Checks that each change names what it fixed.', version: '2.0.1', source: { kind: 'npm' as const, specifier: '@acme/changelog-lint@2.0.1' }, digest: `sha256:${'1a'.repeat(32)}` },
+  { id: 'word-count', name: 'Word count', version: '0.4.0', source: { kind: 'npm' as const, specifier: '@acme/word-count@0.4.0' }, digest: `sha256:${'2b'.repeat(32)}` },
+  { id: 'screen-reader-check', name: 'Screen reader check', version: '3.0.0', source: { kind: 'git' as const, url: 'https://example.com/acme/plugins.git', commit: 'c'.repeat(40), directory: 'a11y' }, digest: `sha256:${'3c'.repeat(32)}`, engines: { harnessdesk: '^9.0' }, unavailable: 'It needs a newer HarnessDesk (plugin API ^9.0); this one provides 1.6.0. Update HarnessDesk, or install an older version of the plugin.' },
+] }
+const wordCountUpdate = {
+  id: 'word-count', name: 'Word count', version: '0.4.0', permissions: ['Read files in the open project', 'Reach api.example.com'],
+  alreadyInstalled: true, manifestDigest: '5'.repeat(64), source: { kind: 'npm' as const, specifier: '@acme/word-count@0.4.0', version: '0.4.0' },
+  update: {
+    from: { version: '0.3.1' },
+    changes: [
+      { area: 'permission' as const, change: 'added' as const, line: 'Reach api.example.com' },
+      { area: 'action' as const, change: 'changed' as const, line: 'Post the count to the pull request', was: 'Post the count as a comment', note: 'It can no longer be undone' },
+      { area: 'proposal' as const, change: 'removed' as const, line: 'Uses the proposed API jobs' },
+      { area: 'requirement' as const, change: 'added' as const, line: 'Needs pandoc on this computer' },
+    ],
+    apiStep: { from: 1, to: 2, guide: 'https://github.com/HarnessDesk/HarnessDesk/blob/main/docs/plugin-api/upgrades/2.0.0.md' },
+  },
+}
 // Allow proposed APIs: a released build with it off, unless the frame asks for a build run from source
 // or shows the plugin with secrets, which runs only with it on.
 const source = query.get('frame-proposed-api') === 'source'
@@ -94,7 +129,7 @@ let proposedSaved = secretsPage
 // Reload from the command line: the same two builds, beside it in Developer.
 let reloadSaved = false
 Object.assign(snapshot, {
-  plugins: [configured, ...snapshot.plugins.slice(1), failed, ...(stoppedFrame ? [stopped] : []), ...(secretsPage ? [release] : []), ...(projectFrame ? [releaseNotes] : [])], contributions: configured.contributions,
+  plugins: [configured, ...snapshot.plugins.slice(1), ...(projectFrame ? [projectReleaseNotes] : updates ? [releaseNotes] : []), ...(updates ? [wordCount] : []), failed, ...(stoppedFrame ? [stopped] : []), ...(secretsPage ? [release] : [])], contributions: configured.contributions,
   proposedApi: { packaged: !source, saved: proposedSaved, allowed: source || proposedSaved },
   projectPlugins,
   pluginReload: { packaged: !source, saved: false, allowed: source },
@@ -109,12 +144,19 @@ store.transport.request = (async (method, params) => {
     if (query.get('frame-plugin-pending') === '1') return new Promise(() => {})
     return snapshot.contributions.filter(contribution => contribution.kind === (params as { kind: string }).kind)
   }
-  if (method === 'plugin/inspect') return (params as { projectPlugin?: string }).projectPlugin
-    ? { id: 'release-notes', name: 'Release notes', version: '2.4.0', permissions: ['Read workspace files'], alreadyInstalled: true, manifestDigest: '0'.repeat(64),
+  if (method === 'plugin/inspect') {
+    if ((params as { projectPlugin?: string }).projectPlugin) {
+      return { id: 'release-notes', name: 'Release notes', version: '2.4.0', permissions: ['Read workspace files'], alreadyInstalled: true, manifestDigest: '0'.repeat(64),
         refused: 'This package is release-notes 2.4.0, and this project accepts ^3.1.0. Nothing was installed.' }
-    : review
+    }
+    if (updates && (params as { specifier: string }).specifier === '@acme/word-count@0.4.0') return wordCountUpdate
+    return review
       ? { id: 'sample', name: 'Sample plugin', description: 'Synthetic permissions example.', source: { kind: 'local', path: '/work/plugins/sample' }, permissions: ['Read workspace files', 'Run shell commands'], alreadyInstalled: true, manifestDigest: '1'.repeat(64) }
       : { id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files'], alreadyInstalled: false, manifestDigest: '0'.repeat(64) }
+  }
+  if (method === 'plugin/updates/check') return updates ? updateCheck : { checkedAt: CHECKED_AT, updates: [] }
+  if (method === 'plugin/index/read' || method === 'plugin/index/set') return updates ? pluginIndex : { url: null, entries: [] }
+  if (method === 'plugin/rollback') return null
   if (method === 'plugin/project/read' || method === 'plugin/project/pin') return projectPlugins
   if (method === 'plugin/list') return snapshot.plugins
   if (method === 'plugin/secrets/list') return secretsView()
@@ -141,9 +183,11 @@ store.transport.request = (async (method, params) => {
   return request(method, params as never)
 }) as typeof store.transport.request
 const route = framePageRoute(query, framePageIds(snapshot))
-if (route) store.openDestination(query.get('frame-plugin-page') === 'failed'
+const page = query.get('frame-plugin-page')
+if (route) store.openDestination(page === 'failed'
   ? { kind: 'plugins', section: 'installed', id: failed.instanceId }
   : stoppedFrame ? { kind: 'plugins', section: 'installed', id: stopped.instanceId }
-  : secretsPage ? { kind: 'plugins', section: 'installed', id: release.instanceId } : route)
+  : secretsPage ? { kind: 'plugins', section: 'installed', id: release.instanceId }
+  : updates && page === 'detail' ? { kind: 'plugins', section: 'installed', id: releaseNotes.instanceId } : route)
 return store
 }

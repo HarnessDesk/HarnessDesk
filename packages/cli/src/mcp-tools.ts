@@ -61,6 +61,7 @@ export class ToolInputError extends Error {}
 export const MCP_EXCLUDED: Readonly<Record<string, string>> = {
   watch: 'streams forever; use run_wait or status',
   'run start': 'starts an ordinary conversation with local permission choices',
+  record: 'reads through a method only the command line is offered; plugins read the record through the `runRecord` proposal',
   'plugin new': 'writes a folder on the person\'s machine; plugin work is done at the command line',
   'plugin check': 'reads a folder on the person\'s machine; plugin work is done at the command line',
   'plugin pack': 'writes a tarball on the person\'s machine; plugin work is done at the command line',

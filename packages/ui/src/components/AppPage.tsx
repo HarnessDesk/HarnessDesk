@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PluginInstance } from '@harnessdesk/protocol'
 
 import {
-  AppCover, AppGuest, AppMark, AppStage, Banner, Button, Chip, CodeBlock, ConfirmDialog, Dialog,
+  AppCover, AppGuest, AppMark, AppStage, Banner, Button, Chip, CodeBlock, Dialog,
   EmptyState, MenuItem, MenuSeparator, Spinner,
 } from '../design'
 import { appPageAddress, hasAppPages, onAppPageEvent, prepareAppPage, setAppDesk, type AppPageEvent } from '../lib/desktop'
@@ -15,6 +15,7 @@ import {
 import { useSnapshot, useStore } from '../state/context'
 import { sidebarPlacement } from '../state/workbench'
 import { InstallPlugin } from './InstallPlugin'
+import { UninstallPlugin } from './UninstallPlugin'
 import { PluginIcon, RefreshIcon, RetryIcon, SettingsIcon, SidebarIcon, TranscriptIcon, TrashIcon } from './Icons'
 import { WindowControls } from './WindowControls'
 
@@ -187,11 +188,9 @@ const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; read
     {cover && <AppCover>{cover}</AppCover>}
     {log && <AppLog plugin={plugin} onClose={() => setLog(false)} />}
     {review && <InstallPlugin source={review} onClose={() => setReview(null)} />}
-    {uninstall && <ConfirmDialog title={`Uninstall ${name}?`} confirmLabel="Uninstall" tone="destructive"
+    {uninstall && <UninstallPlugin pluginId={id} name={name}
       onCancel={() => setUninstall(false)}
-      onConfirm={() => { setUninstall(false); void store.uninstallPlugin(id).then(() => store.openDestination({ kind: 'plugins', section: 'installed', id: null })) }}>
-      Its process stops and its copy is removed from HarnessDesk. Files it wrote elsewhere are left as they are.
-    </ConfirmDialog>}
+      onConfirmed={done => { setUninstall(false); void done.then(() => store.openDestination({ kind: 'plugins', section: 'installed', id: null })) }} />}
   </AppStage>
 }
 

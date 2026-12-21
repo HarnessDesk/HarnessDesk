@@ -261,8 +261,20 @@ test('an Install a project started is held to the plugin, range and build the pr
   assert.deepEqual(file.plugins['notes'], {
     version: '^1.4.0',
     from: './tools/notes',
-    digest: `sha256:${fits.manifestDigest}`,
+    digest: fits.packageDigest,
     settings: { scheme: 'Notes' },
   }, 'its range, build and source, with the settings that were there')
+  assert.match(fits.packageDigest ?? '', /^sha256:[0-9a-f]{64}$/)
+  await writeFile(join(source, 'index.js'), SETTINGS + '\n// A new build with the same manifest.\n')
+  const changed = await host.inspectPlugin(source, { projectPlugin: 'notes' })
+  assert.equal(changed.manifestDigest, fits.manifestDigest)
+  assert.notEqual(changed.packageDigest, fits.packageDigest)
+  assert.match(changed.refused ?? '', /not the build of notes this project pins/)
+  await assert.rejects(host.installPlugin(source, changed.manifestDigest, { projectPlugin: 'notes' }), { message: changed.refused })
+  await host.installPlugin(source, changed.manifestDigest)
+  assert.equal((await host.projectPlugins())?.plugins[0]?.state, 'mismatch')
+  await host.setEnabled('notes', false)
+  await host.rollbackPlugin('notes')
+  assert.equal((await host.projectPlugins())?.plugins[0]?.state, 'ready')
   await assert.rejects(host.pinToProject('nobody'), /nobody is not installed/)
 })
