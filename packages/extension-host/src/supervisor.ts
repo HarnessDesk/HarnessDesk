@@ -492,6 +492,17 @@ export class PluginHostProcess {
   }
 
   /**
+   * The folder whose `.harnessdesk/plugins.json` a call is held to: the one
+   * it runs in, as `ctx.fs` serves it. A call admitted to the open
+   * workspace's checkout is in the workspace as it was opened (a subfolder,
+   * a linked worktree); another checkout is itself; a call that names none
+   * (a command, a hook, a call outside a lease) is in the open workspace.
+   */
+  projectRootFor(lease: CapabilityLease | undefined): string | undefined {
+    return this.#capabilities ? this.#capabilities.readsUnder(lease) : lease?.root ?? this.#openRoot ?? undefined
+  }
+
+  /**
    * Runs a job in this process. The job's lease names its checkout, and its
    * deadline is held for the whole run: a job is minutes of work by design,
    * and the wedge check is still there for every other request. The signal
@@ -2017,17 +2028,16 @@ export class PluginHostProcess {
    */
   /**
    * `ctx.config.get`, for the plugin this process runs: its settings for the
-   * checkout the leased call was admitted to, or else the open project (a
-   * command's or a hook's lease names no checkout, and a call outside any
-   * lease is in the open project). The host reads the project's file and
-   * holds the plugin to it; a refusal is an error carrying the reason.
+   * folder the leased call runs in (`projectRootFor`). The host reads the
+   * project's file and holds the plugin to it; a refusal is an error
+   * carrying the reason.
    */
   async #serveConfig(raw: unknown): Promise<Readonly<Record<string, unknown>>> {
     this.#capabilities?.assertProposal('config')
     if (!this.#options.plugin || !this.#options.projectConfig) throw new Error('Refused: this process answers no plugin\'s settings.')
     const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
     const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
-    return this.#options.projectConfig(leased?.lease?.root ?? this.#openRoot ?? undefined)
+    return this.#options.projectConfig(this.projectRootFor(leased?.lease))
   }
 
   async #serveConsent(method: 'consent/request' | 'consent/use', raw: unknown): Promise<unknown> {
@@ -3278,7 +3288,7 @@ export class SupervisedExtensionHost {
     let consent: UpstreamConsent | undefined
     if (tool && toolIsGated(tool)) {
       // A plugin the call's project refuses is refused before the person is asked about its step.
-      const refusedEarly = await this.#projectRefusalFor(proc, (await this.#shellScope(scope)).workspaceRoot)
+      const refusedEarly = await this.#projectRefusalFor(proc, await this.#shellScope(scope))
       if (refusedEarly) return { ok: false, error: refusedEarly }
       const member = [...this.#members.values()].find((candidate) => candidate.proc === proc)
       const signal = toolCallSignal(), waiting = toolCallWaiting()
@@ -3304,7 +3314,7 @@ export class SupervisedExtensionHost {
     scope = await this.#shellScope(scope)
     // The project the call runs in may name this plugin and refuse it: out of
     // its range, not its pinned build, or with settings it cannot use.
-    const refused = await this.#projectRefusalFor(proc, scope.workspaceRoot)
+    const refused = await this.#projectRefusalFor(proc, scope)
     if (refused) return { ok: false, error: refused }
     try {
       const profile = this.#browserResolver(scope)
@@ -3687,10 +3697,12 @@ export class SupervisedExtensionHost {
     }
   }
 
-  /** Why the call's project refuses the installed plugin a process runs, or null. */
-  async #projectRefusalFor(proc: PluginHostProcess, root: string | undefined): Promise<string | null> {
+  /** Why the project an admitted call runs in refuses the installed plugin a process runs, or null. */
+  async #projectRefusalFor(proc: PluginHostProcess, scope: ScopeQuery): Promise<string | null> {
     const member = [...this.#members.values()].find((candidate) => candidate.proc === proc)
-    return member ? projectRefusal(root, member.id, member.facts) : null
+    if (!member) return null
+    const lease = scope.workspaceRoot === undefined ? undefined : { root: scope.workspaceRoot, enterCheckout: scope.enterCheckout === true }
+    return projectRefusal(proc.projectRootFor(lease), member.id, member.facts)
   }
 
   /**

@@ -163,6 +163,24 @@ test('a command, whose call names no checkout, reads the open project’s settin
   assert.deepEqual(JSON.parse(read.text), { scheme: 'App', track: 'stable' }, 'the project’s settings, not the defaults')
 })
 
+test('a call admitted to the checkout of a subfolder the person opened is held to the subfolder’s file', async (t) => {
+  const { host, project, call } = await setup(t, { project: { plugins: { shipper: { settings: { scheme: 'Checkout' } } } } })
+  const opened = join(project, 'app')
+  await mkdir(join(opened, '.harnessdesk'), { recursive: true })
+  await writeProject(opened, { plugins: { shipper: { settings: { scheme: 'App', track: 'stable' } } } })
+  // The person opened app/; a conversation there is admitted to the checkout above it, and runs in app/.
+  host.setWorkspace({ root: opened, branch: null, admitted: [project] })
+  const served = await call()
+  assert.equal(served.ok, true, served.text)
+  assert.deepEqual(JSON.parse(served.text), { scheme: 'App', track: 'stable' }, 'the opened folder’s settings, not the checkout’s')
+  assert.equal((await host.projectPlugins())?.root, opened)
+
+  await writeProject(opened, { plugins: { shipper: { version: '^2.0.0', settings: { scheme: 'App' } } } })
+  const refused = await call()
+  assert.equal(refused.ok, false)
+  assert.equal(refused.text, 'Refused in this project (shipper): 1.2.0 is installed; this project accepts ^2.0.0. See .harnessdesk/plugins.json.')
+})
+
 test('a plugin that does not name the config proposal gets no settings, even when it asks the host itself', async (t) => {
   const { call } = await setup(t, {
     manifest: manifestOf({ proposedApi: [] }),

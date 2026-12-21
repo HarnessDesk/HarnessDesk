@@ -148,9 +148,12 @@ export const readProjectPlugins = async (root: string): Promise<ProjectPluginsRe
   let facts
   try {
     facts = await stat(path)
-  } catch {
+  } catch (error) {
     cache.delete(path)
-    return { root, exists: false, entries: new Map() }
+    const code = (error as NodeJS.ErrnoException).code
+    // Only a file that is not there names no plugins; one the desk cannot reach is a problem, never an empty file.
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { root, exists: false, entries: new Map() }
+    return unreadable(root, `cannot be read (${code ?? 'unknown error'})`)
   }
   const key = `${facts.mtimeMs}:${facts.size}:${facts.ino}`
   const cached = cache.get(path)

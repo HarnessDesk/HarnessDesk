@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -167,6 +167,22 @@ test('an entry the host cannot read is refused by itself; a file that does not r
   assert.deepEqual([broken.problem, broken.plugins], ['.harnessdesk/plugins.json is not valid JSON', []])
   assert.equal(await projectRefusal(root, 'release', installed()), null, 'tools are not refused for a file that does not read')
   await assert.rejects(projectConfig(root, 'release', installed()), /This project's \.harnessdesk\/plugins\.json is not valid JSON, so its settings cannot be read\./)
+})
+
+test('a plugins.json the desk cannot reach is a problem, not a project that names nothing', { skip: process.getuid?.() === 0 ? 'root reads any folder' : false }, async (t) => {
+  const root = await project(t, { plugins: { release: { settings: { scheme: 'App' } } } })
+  const folder = join(root, '.harnessdesk')
+  await chmod(folder, 0o000)
+  try {
+    forgetProjectPluginReads()
+    const stood = await standProjectPlugins(root, () => installed())
+    assert.deepEqual([stood.exists, stood.problem], [true, '.harnessdesk/plugins.json cannot be read (EACCES)'])
+    await assert.rejects(projectConfig(root, 'release', installed()), /This project's \.harnessdesk\/plugins\.json cannot be read \(EACCES\), so its settings cannot be read\./,
+      'never the defaults in place of settings it could not read')
+  } finally {
+    // Before the folder is removed, which needs to read it.
+    await chmod(folder, 0o755)
+  }
 })
 
 test('a plugins.json linked from outside the project is not read', async (t) => {

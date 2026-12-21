@@ -1737,15 +1737,19 @@ projects. Only its tools are held: its hooks, context and commands run as
 before, because a hook may be a guardrail, and refusing it would weaken what
 it guards. A built-in is part of HarnessDesk, so its entry takes only
 `settings`, and a project never refuses it. A file that does not read (not
-JSON, an unknown field, a link out of the project, larger than 256 KiB)
-refuses nothing and gives no plugin its settings: Customize says what is
-wrong with it, and `ctx.config` refuses with the same words.
+JSON, an unknown field, a link out of the project, larger than 256 KiB, or
+in a folder the desk may not read) refuses nothing and gives no plugin its
+settings: Customize says what is wrong with it, and `ctx.config` refuses
+with the same words.
 
 #### `ctx.config`
 
 A plugin that names `config` in its manifest's `proposedApi` reads its settings
-for the project a call runs in, which is the checkout the call was admitted
-to, or else the open project:
+for the folder a call runs in, the same folder `ctx.fs` reads: the project as
+it was opened (a subfolder or a linked worktree, for a call admitted to its
+checkout), another checkout as it is, and the open project for a command, a
+hook or a call outside one. Its tool calls are held to that folder's file
+too:
 
 ```js
 export const plugin = {
