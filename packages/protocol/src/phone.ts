@@ -184,10 +184,11 @@ export type PhoneRange = 'today' | '7d' | '30d'
 /**
  * Why a notification cannot reach this phone while its app is closed. `no-account`: the computer is not signed in to
  * a HarnessDesk account, and a notification travels only through one. `not-reachable`: it is signed in, with
- * Reachable from your phone off. `not-linked`: this phone is not signed in to the same account (it said it is signed
- * out, or said nothing either way). `signed-in-not-linked`: the phone said it is signed in to a HarnessDesk account,
- * but the account this computer uses does not link it to this computer, which only a pairing code made while the
- * computer is signed in does (a phone paired on the same network, or signed in to another account). `no-push-key`: the
+ * Reachable from your phone off. `not-linked`: this phone said it is signed out of HarnessDesk (or the computer does
+ * not hold it at all). `signed-in-not-linked`: the account this computer uses does not link this phone to it, which
+ * only a pairing code made while the computer is signed in does (a phone paired on the same network, one signed in to
+ * another account, or one whose link went with an earlier record of this computer); the phone said it is signed in,
+ * or has said nothing either way, since a phone that cannot reach the computer reports nothing. `no-push-key`: the
  * phone holds no key from this computer to open notifications with. `not-allowed`: the phone said notifications are
  * not allowed for the app (denied, or never asked). `not-registered`: the phone said they are allowed, but it has not
  * handed the account service where to deliver them for this link. The last two are only ever what the phone itself

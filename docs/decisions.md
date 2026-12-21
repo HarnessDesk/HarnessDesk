@@ -5444,9 +5444,11 @@ only while signed in (2026-11-01). These separate lifetimes keep each
 operation within the connection the person chose.
 
 What a phone still paired here can do after the desk signs in again
-(2026-12-11). Signing back in names the desk to the account with a new key, so
-the account's links to the old desk are gone and the phone's saved route to it
-ends. The phone-link registry is untouched, so a phone whose key it still holds
+(2026-12-11). Signing back in after a sign-out that reached the account names
+the desk to the account with a new key, so the account's links to the old desk
+are gone and the phone's saved route to it ends. (A record still on the
+account, such as one left by a desk that lost its key, is reused with its
+links instead: "One computer is one record on the account", 2026-12-20.) The phone-link registry is untouched, so a phone whose key it still holds
 (allowed once, not removed) signs in again with that key, near or through the
 relay, as soon as it has a route: from a new pairing code's invite, which links
 it to the new desk without spending the code. It is not asked about again,
@@ -9830,3 +9832,67 @@ reason that only a pointer can find is not one a person is given.
 
 Rule: rows refused for one shared reason are a `MenuGroup` with that `refusal`;
 a reason only one row has stays on that row.
+## One computer is one record on the account — 2026-12-20
+
+A desk's account record was named by its key: the record id is a hash of the
+desk's public key, and the key lives only in the sealed account file. A desk
+that lost the key behind that file (a keystore reset, a new keyring) signed in
+again with a new key and so as a new record, and the account listed the same
+computer twice under one name. A phone linked to it stayed tied to the first
+record, whose relay room no desk joins any more, and kept trying it; the desk,
+on the new record, had no link for the phone and called it not signed in. Only
+Remove on the desk and a new pairing ended it (#2743).
+
+The desk now keeps the id of its record beside the sealed file, in
+`account-<origin hash>.desk.json` (mode 0600), outside the keystore and
+outside backups, with a random secret it made for that record; the service
+keeps only the secret's hash with the record, given at sign-in or, for a
+record approved before this, by the next session of the key that holds it. A
+desk whose sealed file can no longer be opened still has both. Signing in
+again names the record (`StartDeskLinkRequest.replaces`) and shows the secret.
+A desk id travels in every pairing code, so the id alone proves nothing; the
+secret is what shows this is the same computer. When the account that approves
+the sign-in is the one that owns that record, the record is still on the
+account, and the secret matches, the approval reuses it: the record takes the new key and the desk's name, the
+service ends whatever the old key still had open (desk and phone sockets, as a
+revocation does), and the record's phone links stay. The desk follows: the
+approved id may be its key's own or the one it named, nothing else, and a
+session for a reused record names it (`DeskSessionRequest.deskId`), signed with
+the key the record now holds. A phone that linked to the record keeps working:
+its next connection is to the same room, where the desk now is. The sealed
+file keeps the reused id, and the plain file is rewritten from every account
+read, kept across sign-out (an offline sign-out leaves the record on the
+account) and removed with the account.
+
+The service decides, and only for its own: `replaces` is ignored when the
+record belongs to another account, was removed, does not exist, or has no
+matching secret, and the sign-in adds a record as before. One account's sign-in never changes another
+account's record. A record removed from the account (a sign-out that reached
+the service, or Remove elsewhere) is not reused either; its links were revoked
+then, and they stay revoked, as the 2026-10-25 entry says of signing back in.
+
+A desk that lost the id as well, which is every desk that lost its key before
+this, cannot prove which record it was. For that, the approval page lists the
+account's other computers with the same name, each with the day it was added,
+and approving may remove the ones ticked in the same step
+(`ApproveDeskLinkRequest.remove`): the person, who knows the old copy, decides
+in the place they are already deciding. A phone linked only to a removed copy
+is told to pair again, on both sides. The desk lists a phone it holds that the
+account does not link to it as one to pair again (`signed-in-not-linked`), and
+says so whether or not the phone has said it is signed in, since a phone that
+cannot reach the desk reports nothing; only a phone that said it is signed out
+is called not signed in.
+
+Rejected: keying the record on a stable machine id. Every platform offers
+one, none is the same across a reinstall or a cloned disk, and the account
+would then trust a value any program on the computer can read and claim.
+Rejected: keeping the old key outside the keystore so it survives. The key is
+what makes the desk the desk; it belongs where the operating system guards it.
+The record secret outside it is worth far less: it only lets a sign-in that
+the account's owner approves take the record's place.
+Rejected: reusing a same-name record without the person's say. A name is not
+proof, and two computers may share one.
+
+Rule: a desk record is reused only on the proof of the computer that holds its
+secret and the approval of the account that owns it; anything else adds a record, and
+a stale copy is removed by the person, not inferred.

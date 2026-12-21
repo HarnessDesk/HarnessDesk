@@ -939,10 +939,10 @@ never become the desktop's desk token.
 | Request | What it carries | When |
 | --- | --- | --- |
 | `POST /v1/desk/challenge` | Empty JSON object | Before starting a sign-in or obtaining a replacement desk session |
-| `POST /v1/desk-link/start` | Desk public key, desk name, challenge and signature proving the desk key | After choosing Sign in, once the challenge arrives |
-| Browser opens `GET /link#code=…` | Verification URL with the short code in its fragment; the fragment is not part of the HTTP request | After creating the pending request, or choosing Open page again; the person approves the named desk in the browser |
+| `POST /v1/desk-link/start` | Desk public key, desk name, challenge and signature proving the desk key; the record secret this computer keeps (`recordSecret`, of which the service stores only a hash); and `replaces`, the id of this computer's earlier record on the account, when the desk knows one that its new key does not name | After choosing Sign in, once the challenge arrives. An approval by the account that owns that record, when the secret matches the one the record was given, reuses it with the new key, keeping its phone links; otherwise the service ignores it |
+| Browser opens `GET /link#code=…` | Verification URL with the short code in its fragment; the fragment is not part of the HTTP request | After creating the pending request, or choosing Open page again; the person approves the named desk in the browser. The page says when approving reuses this computer's earlier record, and lists the account's other computers with the same name, with the day each was added, for the person to remove in the same approval |
 | `POST /v1/desk-link/poll` | The pending request's poll secret | While approval is pending, at the service's interval clamped to 1–30 seconds; also during best-effort unfinished-sign-in cleanup on Cancel or startup |
-| `POST /v1/desk/session` | Desk public key, challenge and signature proving the desk key | After approval or whenever the saved desk session has at most 60 seconds left; it follows a new challenge. A refusal signs this desk out here, as a refused account read does |
+| `POST /v1/desk/session` | Desk public key, challenge and signature proving the desk key; the record secret, so a record approved before the desk kept one is given its hash; for a record an approval reused, that record's id (`deskId`), which the signature covers | After approval or whenever the saved desk session has at most 60 seconds left; it follows a new challenge. A refusal signs this desk out here, as a refused account read does |
 | `GET /v1/desk/account` | Desk bearer token; no body | After approval, on restoring an existing sign-in, and within a second of turning Mobile on, or of turning Reachable from your phone on while Mobile runs. Never on a timer: while Mobile runs, the desk reads it again only when something says its list of linked phones may have moved — the relay lets a connected phone go because the account ended its link or names a phone whose link the account ended, connected or not (one read for a phone however many ways the relay says it, and none for a phone the list no longer names), the relay refuses this desk, the relay comes back after a drop such as the computer sleeping, or first connects more than a minute after it was turned on (reads for a return are at least ten minutes apart: a return sooner is read once when the ten minutes end, unless another read came first, and a wait for it ends with sign-out, or with Reachable or Mobile turned off), the service refuses a push because the phone is not linked to this desk or no longer accepts this desk's session, or a paired phone the last read did not name asks whether alerts reach it or signs in through the relay (at most once in five seconds for one phone; `phone/alerts/read` above). Reasons that arrive before a read starts share it. Reads for what the relay or the service said (a phone revoked, this desk refused, a push refused) are at least a minute apart however often it is said: one asked for sooner is read once when the minute ends, unless another read came first. A failed read is tried again while Mobile is on, or until a restored sign-in first reaches the service: after 30 seconds, then twice as long each time up to 15 minutes, starting over once a read succeeds; turning Mobile off lets a retry already waiting be the last |
 | Picture `GET` to the returned HTTPS picture URL | Raster accept header; no cookies, credentials or referrer | When account metadata names a picture not already cached; the host validates the public address and bounded image before supplying local image data |
 | `POST /v1/account/profile` | Desk bearer token and exactly `{nickname: string \| null}`; no account target or provider fields | When Display name Save is confirmed; blank editor values reset with null. Updated id/nickname/provider metadata is cached only in this origin’s encrypted account file |
@@ -1034,21 +1034,28 @@ key, session and cached account details are encrypted using the desktop's
 existing OS keystore cipher. Ordinary preferences retain the desk name and
 phone-access choice. The app cannot sign in when encrypted storage is
 unavailable. Each service origin uses a separate sealed file, excluded from app backups. An unreadable identity is kept and reported; a new sign-in
-cannot silently overwrite it. Interrupted approvals are cleaned up on
+cannot silently overwrite it. Beside it, `account-<origin hash>.desk.json`
+(mode 0600, not encrypted, excluded from app backups) holds only the id of this
+computer's record on the account and a random secret made for it, so a desk
+that can no longer open its sealed file can still ask the account to reuse that
+record when it signs in again; the secret alone signs nothing in, and the file
+holds no key, token or account detail. Interrupted approvals are cleaned up on
 Cancel or startup using the desk key, best effort.
 
 **Retention:** the cloud keeps the account's desk registration and phone-link
 revocation records; signing out revokes this desk and its links rather than
 deleting the cloud account. Settings › Mobile can unlink a phone; Settings › Account can sign out
 of HarnessDesk. Sign-out clears the local key, token and cached account
-identity and drops any account read waiting to retry. If the cloud cannot be reached or fails,
+identity and drops any account read waiting to retry; it keeps the record id
+file. If the cloud cannot be reached or fails,
 sign-out still clears the local identity, and the desk stays listed on the
-account until it is removed from another device.
+account until it is removed from another device, or this computer signs in to
+the same account again and the approval reuses that record.
 An already-revoked cloud identity does not prevent local sign-out. A local
 preference prevents a legacy copy from restoring a signed-out identity.
 Settings › Account also offers **Delete account…**. Its confirmation removes
 the cloud account and unlinks every desk and phone. The host clears its local
-identity after the cloud confirms deletion or rejects its credentials as no
+identity, and the record id file, after the cloud confirms deletion or rejects its credentials as no
 longer authorized. Other failures keep the identity; an offline attempt must be
 retried when connected. The service retains anonymous desk and link generation counters
 and a hash of the deleted account id to reject old credentials; neither
