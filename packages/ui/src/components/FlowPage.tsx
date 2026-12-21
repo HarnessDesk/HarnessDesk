@@ -69,9 +69,9 @@ export const FlowPage = ({ root, id, origin = 'project', name, onBack, start }: 
           <Chip tone="neutral">Plugin</Chip>
           <Button variant="outline" size="sm" onClick={onBack}>Back to Flows</Button>
           <Button variant="outline" size="sm" disabled={!read.document.pluginSource} onClick={() => setUpdating(true)}>Customize…</Button>
-          <Button variant="outline" size="sm" disabled={!read.document.pluginSource} onClick={() => setTeamDraft({ identity, source: read.document.source, root })}>Start a Team</Button>
+          <Button variant="outline" size="sm" disabled={!read.document.pluginSource || !!read.document.runProblem} onClick={() => setTeamDraft({ identity, source: read.document.source, root })}>Start a Team</Button>
         </>} />
-        <Note>This plugin source is read-only. Customize saves a separate copy.</Note>
+        <Note>{read.document.runProblem ?? 'This plugin source is read-only. Customize saves a separate copy.'}</Note>
         <Field label="Source">{control => <Textarea {...control} variant="code" rows={24} readOnly value={escapeControls(read.document.source, { keepLayout: true })} />}</Field>
         {active && updating && read.document.pluginSource && <ShapeSave input={{
           target: { kind: 'flow', root, origin: 'project', id }, expected: null,

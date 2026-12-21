@@ -1363,3 +1363,14 @@ test('consent preview refuses a headline for a different build and fills it from
   assert.ok(target.token, JSON.stringify(target.problems))
   assert.equal(target.hostSteps?.[1]?.description, 'Publish “9.9”')
 })
+
+test('consent preview defers build equality when either side comes from an earlier job', async () => {
+  const { previews } = setup()
+  const ref = '{ $ref: steps.make.result.build }'
+  for (const field of ['details', 'input']) {
+    const text = source.replace(`${field}: { build: ${ref} }`, `${field}: { build: "9.9" }`)
+    const preview = await previews.preview('/repo', text)
+    assert.ok(preview.token, JSON.stringify(preview.problems))
+    assert.deepEqual(preview.hostSteps?.[1]?.unresolved, ['steps.make.result.build'])
+  }
+})

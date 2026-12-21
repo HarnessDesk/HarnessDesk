@@ -1,10 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 
 import {
   artifactIdOf,
+  contributionId,
   GLOBAL_SCOPE,
   isFinishedJobState,
   isJobKindName,
@@ -12,6 +14,7 @@ import {
   type ArtifactFacts,
   type ArtifactKind,
   type ArtifactRetention,
+  type ContributionId,
   type JsonSchema,
   type PluginJob,
   type PluginJobProgress,
@@ -167,6 +170,8 @@ export interface PluginWork {
 export interface JobRunRequest {
   readonly plugin: string
   readonly kind: string
+  /** The registration the host admitted, when a caller has already selected one. */
+  readonly registrationId?: ContributionId
   readonly jobId: string
   readonly input: unknown
   readonly scope: ScopeQuery
@@ -423,6 +428,7 @@ export interface JobKindSpec {
 }
 
 interface DefinedKind {
+  readonly id: ContributionId
   readonly owner: RegisteredPlugin
   readonly spec: JobKindSpec
 }
@@ -497,7 +503,8 @@ export class JobWiring {
    * to there.
    */
   async run(request: JobRunRequest, signal: AbortSignal, enter: <T>(root: string | undefined, body: (reads: string | undefined) => T) => Promise<T>): Promise<unknown> {
-    const defined = this.kinds.get(JobWiring.key(request.plugin, request.kind))
+    const key = JobWiring.key(request.plugin, request.kind)
+    const defined = this.kinds.get(key)
     if (!defined) throw new Error(`The plugin no longer defines the job kind ${request.kind}.`)
     const ref = refOf(defined.owner)
     const work = this.host()
@@ -519,7 +526,12 @@ export class JobWiring {
     const input = (typeof request.input === 'object' && request.input !== null ? request.input : {}) as Record<string, unknown>
     if (signal.aborted) throw new Error('Stopped before it started.')
     const running = { startedBy: request.startedBy, id: request.jobId, plugin: request.plugin, scope: request.scope }
-    return enter(project ?? undefined, (reads) => currentJob.run(running, () => inJobSignal(signal, () => defined.spec.run(input, handleFor(reads)))))
+    return enter(project ?? undefined, (reads) => {
+      if (this.kinds.get(key) !== defined || (request.registrationId !== undefined && request.registrationId !== defined.id)) {
+        throw new Error(`The job "${request.kind}" registration changed before it could run.`)
+      }
+      return currentJob.run(running, () => inJobSignal(signal, () => defined.spec.run(input, handleFor(reads))))
+    })
   }
 }
 
@@ -739,9 +751,13 @@ export class JobsService implements JobsApi {
     const inputSchema: JsonSchema = spec.inputSchema ?? { type: 'object', properties: {} }
     const ref = refOf(owner)
     const wiring = this.wiring
-    this.wiring.kinds.set(key, { owner, spec })
+    // A replacement (including in a restarted process) gets a fresh id even for an identical spec.
+    const id = contributionId(`job:${randomUUID()}`)
+    const defined = { id, owner, spec }
+    wiring.kinds.set(key, defined)
     const contribution = this.runtime.store.add({
       kind: 'job',
+      id,
       owner: owner.instanceId,
       scope: GLOBAL_SCOPE,
       name: kind,
@@ -786,7 +802,7 @@ export class JobsService implements JobsApi {
     const releaseTools = this.wiring.retainStatusTools(this.runtime, owner)
     const withdraw = (): void => {
       if (!this.#defined.delete(withdraw)) return
-      if (wiring.kinds.get(key)?.spec === spec) wiring.kinds.delete(key)
+      if (wiring.kinds.get(key) === defined) wiring.kinds.delete(key)
       contribution.dispose()
       start.dispose()
       releaseTools()

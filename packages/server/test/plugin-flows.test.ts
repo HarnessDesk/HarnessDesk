@@ -7,6 +7,7 @@ import { contributionId, GLOBAL_SCOPE, NO_PERMISSIONS, parseClientMessage, plugi
 
 import { AuthoringPlane } from '../src/authoring/plane.js'
 import { FlowCatalog } from '../src/flow-catalog.js'
+import { FlowStepValidation } from '../src/flow-preview.js'
 import { FlowUpdates, TreeQueue } from '../src/flow-update.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { PluginFlows } from '../src/plugin-flows.js'
@@ -213,14 +214,29 @@ test('a crash, contribution loss and replacement fence only the previous live ge
   assert.deepEqual(lost, ['release', 'release', 'release'])
 })
 
-test('a plugin Flow cannot run a command while an explicitly saved project copy can', async () => {
-  const { root, plugins, catalogue } = await setup()
+test('a plugin Flow refused for a check can be saved through authoring as a project copy', async () => {
+  const { root, home, builtinRoot, plugins, catalogue } = await setup()
   const text = source.replace('kind: agent, uses: writer', 'kind: check, run: "pnpm verify", exits: { "0": done }, otherwise: fail')
   plugins.refresh([plugin()], [flow('release', text)], [])
   const [entry] = await catalogue.list(root)
   assert.match(entry?.problem ?? '', /plugin flow cannot run commands.*customize a project copy/i)
+  assert.equal(entry?.copyable, true)
   await assert.rejects(catalogue.resolve(root, 'archive'), /cannot run commands/)
-  await mkdir(join(root, '.harnessdesk/flows'), { recursive: true })
-  await writeFile(join(root, '.harnessdesk/flows/archive.yml'), text)
+  const plane = new AuthoringPlane({ home, journal: join(home, 'journal'), builtinAgents: home, builtinFlows: builtinRoot,
+    catalogue, confine: async () => {}, agents: async () => [], queue: new TreeQueue() })
+  const doc = await plane.read({ kind: 'flow', origin: 'plugin', root, id: 'archive' })
+  assert.equal(doc.source, text)
+  assert.equal(doc.writable, false)
+  assert.equal(doc.runProblem, entry?.problem)
+  assert.ok(doc.pluginSource)
+  const flowSteps = new FlowStepValidation(plugins, async () => root, catalogue)
+  await assert.rejects(flowSteps.preview(root, text, [], {}, doc.pluginSource), /cannot run commands/)
+  const input = { target: { kind: 'flow', origin: 'project', root, id: 'archive' } as const,
+    source: doc.source, expected: null, pluginSource: doc.pluginSource }
+  const preview = await plane.preview(input)
+  assert.ok(preview.token, JSON.stringify(preview.issues))
+  assert.equal((await plane.apply(preview.token)).state, 'applied')
+  assert.equal(await readFile(join(root, '.harnessdesk/flows/archive.yml'), 'utf8'), text)
+  assert.equal(plugins.rows()[0]?.source, text)
   assert.equal((await catalogue.resolve(root, 'archive')).source, text)
 })

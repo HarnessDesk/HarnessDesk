@@ -3597,23 +3597,24 @@ export class FlowExecutions {
    */
   resumeTriggered(id: string): Promise<void> {
     return this.#queue.within(id, async () => {
-      let run = this.#get(id)
+      const run = this.#get(id)
       if (this.#continued(run)) return
       if (!run.intake) throw new TriggerRefusal('This run was not started by a trigger.')
       // The Seats whose turn a pause or the cap ended: handed their cards again below, once each.
       const waiting = run.intake.rearm ?? []
-      if (run.intake.dispatchHeld || (run.intake.heldFor ?? null) !== null || waiting.length > 0) {
-        run = await this.#put({ ...run, intake: { ...run.intake, dispatchHeld: false, heldFor: null, rearm: [] } })
-      }
-      if (run.state !== 'running') return
+      const released = { ...run.intake, dispatchHeld: false, heldFor: null, rearm: [] }
       // A queued job cancelled by this hold has already spent its reservation.
-      // Close its card on release, without ever submitting the same operation again.
+      // Keep the hold visible to intake until the stopped transition is durable.
       const last = run.steps?.at(-1)
-      if (last?.phase === 'terminal' && last.kind === 'job' && last.output.outcome === 'cancelled' &&
+      if (run.state === 'running' && last?.phase === 'terminal' && last.kind === 'job' && last.output.outcome === 'cancelled' &&
           run.rounds.at(-1)?.cards.includes(last.card)) {
-        await this.#completeHost(last.output)
+        await this.#completeHost(last.output, released)
         return
       }
+      if (run.intake.dispatchHeld || (run.intake.heldFor ?? null) !== null || waiting.length > 0) {
+        await this.#put({ ...run, intake: released })
+      }
+      if (run.state !== 'running') return
       await this.#advance(id)
       for (const key of waiting) {
         const operation = this.#get(id).operations.find((one) => one.key === key)
@@ -4397,15 +4398,15 @@ export class FlowExecutions {
     await this.#completeHost(output)
   }
 
-  async #completeHost(output: FlowStepOutput): Promise<void> {
+  async #completeHost(output: FlowStepOutput, released?: StoredFlowExecution['intake']): Promise<void> {
     const { run: id, card, outcome } = output
     const run = this.#get(id)
     if (this.#disposed || this.#stopRequests.has(id) || run.state !== 'running') return
     // Live settlement and restart both retain the terminal record until release.
-    if (output.kind === 'job' && outcome === 'cancelled' && run.intake?.dispatchHeld) return
+    if (output.kind === 'job' && outcome === 'cancelled' && run.intake?.dispatchHeld && !released) return
     const hardStop = !canRouteFlowStep(output.kind, outcome)
     if (hardStop) {
-      await this.#finish(id, 'stopped', output.reason ?? `The ${output.kind} step was ${outcome}.`, { kind: output.kind, card, outcome })
+      await this.#finish(id, 'stopped', output.reason ?? `The ${output.kind} step was ${outcome}.`, { kind: output.kind, card, outcome }, released)
     }
     const context = stepHandoff(this.#team.stateFor(run.goal).intents, card,
       run.steps?.flatMap(step => step.phase === 'terminal' ? [step.output] : []) ?? [])
@@ -5365,10 +5366,12 @@ export class FlowExecutions {
     await this.#open(id, found.decision.rule.then, { key: `after:${last.n}:${found.decision.rule.id}`, evidence: found.decision.evidence }, found.completed)
   }
 
-  async #finish(id: string, state: 'settled' | 'stopped', reason: string, end: FlowExecutionEnd = { kind: 'stopped', by: 'desk' }): Promise<void> {
+  async #finish(id: string, state: 'settled' | 'stopped', reason: string, end: FlowExecutionEnd = { kind: 'stopped', by: 'desk' },
+    released?: StoredFlowExecution['intake']): Promise<void> {
     const run = this.#get(id)
     if (run.state === 'settled' || run.state === 'stopped') return
     await this.#put({ ...run, state, reason, end,
+      ...(released ? { intake: released } : {}),
       ...(state === 'stopped' ? { rounds: run.rounds.map(round => round.state === 'closed' ? round : { ...round, state: 'closed' as const }) } : {}),
     })
     await this.#finishCleanup(run, state, id)

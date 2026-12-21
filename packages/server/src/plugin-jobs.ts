@@ -7,7 +7,7 @@ import {
 import {
   artifactIdOf, isFinishedJobState, NO_PERMISSIONS, sessionKey,
   type ArtifactFacts, type FlowArtifactFact, type BackgroundTask, type BackgroundTaskState, type CapabilityContribution, type PluginInstance,
-  type PluginJob, type PluginJobState, type PluginJobStatus, type RuntimeId, type ScopeQuery, type SessionId,
+  type ContributionId, type PluginJob, type PluginJobState, type PluginJobStatus, type RuntimeId, type ScopeQuery, type SessionId,
 } from '@harnessdesk/protocol'
 
 import { HostJobExpired, type FlowJobRequest, type FlowJobReservation } from './flow-host-steps.js'
@@ -83,7 +83,7 @@ export interface JobEnds {
  * none, and nothing here reads a file on a plugin's behalf.
  */
 export class PluginJobs {
-  readonly #flowScopes = new WeakMap<ScopeQuery, () => Promise<string>>()
+  readonly #flowScopes = new WeakMap<ScopeQuery, { readonly registrationId: ContributionId; admit(): Promise<string> }>()
   #loaded = false
   #cleanupReady = false
   readonly board: JobBoard
@@ -120,7 +120,7 @@ export class PluginJobs {
     this.work = new PluginWorkHost({
       board: this.board,
       store: this.store,
-      describeKind: (plugin, kind) => this.#describe(plugin, kind),
+      describeKind: (plugin, kind) => this.#jobKind(plugin, kind) ?? null,
       commitOf: async (root) => {
         const { stdout } = await readGit(root, ['rev-parse', '--verify', 'HEAD'], { timeout: 5_000 })
         return stdout.trim() || undefined
@@ -130,14 +130,15 @@ export class PluginJobs {
     this.board.setRunner(async (run) => {
       const extensions = this.options.extensions()
       if (!extensions?.runJob) throw new Error('Plugins are not running on this desk.')
+      const flow = this.#flowScopes.get(run.scope)
       if (run.job.flow) {
-        const admit = this.#flowScopes.get(run.scope)
-        if (!admit) throw new Error('The Flow job has no live admission.')
-        await admit()
+        if (!flow) throw new Error('The Flow job has no live admission.')
+        await flow.admit()
         run.signal.throwIfAborted()
       }
       return extensions.runJob({
         plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input,
+        ...(flow ? { registrationId: flow.registrationId } : {}),
         scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy,
       }, run.signal)
     })
@@ -166,15 +167,15 @@ export class PluginJobs {
 
   /** The exact object created below is the authority. A copied workspace hint has none. */
   flowWorkspace(scope: ScopeQuery): Promise<string> | undefined {
-    return this.#flowScopes.get(scope)?.()
+    return this.#flowScopes.get(scope)?.admit()
   }
 
   async reserveFlow(request: FlowJobRequest): Promise<FlowJobReservation> {
     const { role, identity, project, pins, input, signal, deadline } = request
     if (!this.#loaded || this.#disposed) throw new Error('The job record is unavailable.')
     const { plugin, kind } = role.job
-    const description = this.#describe(plugin, kind)
-    if (!description) throw new Error('This Flow job is unavailable.')
+    const registration = this.#jobKind(plugin, kind)
+    if (!registration) throw new Error('This Flow job is unavailable.')
     const scope: ScopeQuery = { workspaceRoot: project }
     const live = (): void => {
       signal.throwIfAborted()
@@ -183,11 +184,11 @@ export class PluginJobs {
     }
     live()
     const held = await this.board.reserveFlow({
-      plugin, kind, title: description.title, scope, input, startedBy: 'flow', flow: identity,
+      plugin, kind, title: registration.title, scope, input, startedBy: 'flow', flow: identity,
     })
     const jobId = held.job.id
     const cancel = (): void => { this.board.stop(jobId, 'The Flow stopped this job.', 'desk') }
-    this.#flowScopes.set(scope, async () => {
+    const admit = async (): Promise<string> => {
       try {
         live()
         await this.context().flowSteps.validate(project, pins, role, input)
@@ -201,7 +202,8 @@ export class PluginJobs {
         this.board.stop(jobId, error instanceof Error ? error.message : String(error), 'desk')
         throw error
       }
-    })
+    }
+    this.#flowScopes.set(scope, { registrationId: registration.id, admit })
     signal.addEventListener('abort', cancel, { once: true })
     if (signal.aborted) cancel()
     const terminal = this.board.durableTerminal(jobId).finally(() => {
@@ -213,11 +215,10 @@ export class PluginJobs {
     return { jobId, terminal, cancel, launch: () => { live(); held.launch() } }
   }
 
-  #describe(plugin: string, kind: string): { readonly title: string } | null {
-    const entry = this.options.extensions()?.list('job')
+  #jobKind(plugin: string, kind: string): Extract<CapabilityContribution, { kind: 'job' }> | undefined {
+    return this.options.extensions()?.list('job')
       .find((one): one is Extract<CapabilityContribution, { kind: 'job' }> =>
         one.kind === 'job' && one.name === kind && pluginIdOf(String(one.owner)) === plugin)
-    return entry ? { title: entry.title } : null
   }
 
   // ---------------------------------------------------------- announcing

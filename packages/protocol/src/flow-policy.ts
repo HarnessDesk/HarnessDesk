@@ -479,6 +479,8 @@ export interface FlowEntry {
   readonly summary?: string | null
   readonly format: 'legacy' | 'agents' | null
   readonly problem: string | null
+  /** A refused plugin template that can still be copied to the project. */
+  readonly copyable?: true
   /** The policy already parsed by the catalogue, for miniature graphs; absent on older hosts. */
   readonly policy?: FlowPolicy | null
   readonly inputs?: FlowPolicy['inputs']

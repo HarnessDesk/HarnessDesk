@@ -9,11 +9,11 @@ import { after, test } from 'node:test'
 
 import { Hosts } from './hosts.js'
 
-test('an extension peer predating guarded jobs cannot negotiate a Flow session', () => {
-  const input = JSON.stringify({ id: 1, method: 'host/hello', params: { protocolVersion: 28 } }) + '\n'
+test('an extension peer predating job registration binding cannot negotiate a Flow session', () => {
+  const input = JSON.stringify({ id: 1, method: 'host/hello', params: { protocolVersion: 31 } }) + '\n'
   const out = execFileSync(process.execPath, [fileURLToPath(new URL('../src/child.js', import.meta.url))], { input, encoding: 'utf8' })
   const hello = out.trim().split('\n').map(line => JSON.parse(line)).find(message => message.id === 1)
-  assert.match(hello?.error?.message ?? '', /extension protocol.*not 28/)
+  assert.match(hello?.error?.message ?? '', /extension protocol 32, not 31/)
 })
 
 const hosts = new Hosts()

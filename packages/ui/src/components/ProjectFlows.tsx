@@ -171,15 +171,15 @@ const FlowRow = ({
   // edited through Customize into the project, never in place.
   const editable = !broken && !legacy && entry.origin === 'project' && entry.format === 'agents'
 
-  const action = broken
-    ? <Chip state="broken" label="Will not run" />
-    : entry.origin === 'plugin'
-      ? <Button size="sm" variant="outline" onClick={() => store.openDestination({ kind: 'flows', root, id: entry.id, origin: 'plugin', name: entry.name })}>Customize…</Button>
-    : legacy && entry.origin === 'project'
-      ? <Button size="sm" variant="outline" onClick={() => onOpen('update')}>Update…</Button>
-      : entry.origin === 'project'
-        ? <Button size="sm" variant="outline" onClick={() => store.openFile(`${root}/${entry.path}`)}>Open file</Button>
-        : <Button size="sm" variant="outline" onClick={() => onOpen('customize')}>Customize…</Button>
+  const action = entry.origin === 'plugin' && (!broken || entry.copyable)
+    ? <Button size="sm" variant="outline" onClick={() => store.openDestination({ kind: 'flows', root, id: entry.id, origin: 'plugin', name: entry.name })}>Customize…</Button>
+    : broken
+      ? null
+      : legacy && entry.origin === 'project'
+        ? <Button size="sm" variant="outline" onClick={() => onOpen('update')}>Update…</Button>
+        : entry.origin === 'project'
+          ? <Button size="sm" variant="outline" onClick={() => store.openFile(`${root}/${entry.path}`)}>Open file</Button>
+          : <Button size="sm" variant="outline" onClick={() => onOpen('customize')}>Customize…</Button>
 
   return (
     <ListRow
@@ -189,6 +189,7 @@ const FlowRow = ({
       trail={(
         <span className="inline-flex items-center gap-(--hd-space-2)">
           {editable && <Button size="sm" variant="outline" onClick={onEdit}>Edit shape…</Button>}
+          {broken && <Chip state="broken" label="Will not run" />}
           {action}
         </span>
       )}

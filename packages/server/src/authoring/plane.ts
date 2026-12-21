@@ -334,12 +334,13 @@ export class AuthoringPlane {
       await verifyAgentProject(target.root, expectedFolder, topLevel)
       const catalogue = this.#options.catalogue
       if (!catalogue) throw new Error('Plugin Flows are unavailable.')
-      const { entry, source } = await catalogue.locate(await catalogue.project(target.root), target.id, 'plugin')
+      const { entry, source } = await catalogue.locate(await catalogue.project(target.root), target.id, 'plugin', 'copy')
       await verifyWorkspaceSelection(expectedFolder)
       const provider = entry.provider
       if (!provider) throw new Error('This plugin Flow is unavailable.')
       return { target, source, digest: digestOf(source), exists: true, writable: false, displayPath: entry.path,
         pluginSource: { root: target.root, id: target.id, plugin: provider.id, contributionId: provider.contributionId, revision: provider.revision },
+        ...(entry.problem ? { runProblem: entry.problem } : {}),
         issues: this.#documentIssues(target, 'builtin', source, true) }
     }
     const place = await this.#place(target, expectedFolder)
@@ -565,7 +566,7 @@ export class AuthoringPlane {
         const catalogue = this.#options.catalogue
         if (!catalogue || target.kind !== 'flow' || target.root !== pin.root || input.expected !== null) return changed
         try {
-          const current = await catalogue.locate(await catalogue.project(pin.root), pin.id, 'plugin')
+          const current = await catalogue.locate(await catalogue.project(pin.root), pin.id, 'plugin', 'copy')
           const provider = current.entry.provider
           if (provider?.id !== pin.plugin || provider.contributionId !== pin.contributionId ||
             provider.revision !== pin.revision || current.source !== input.source) return changed

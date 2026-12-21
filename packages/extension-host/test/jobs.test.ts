@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Interface } from 'node:readline'
 import { after, test } from 'node:test'
 
 import { ArtifactStore, JOB_PROJECT_MOVED, JobBoard, PluginWorkHost } from '@harnessdesk/cordis-host'
@@ -406,6 +407,45 @@ test('an installed plugin’s job that waited while the open project changed fai
   assert.equal(ended.state, 'failed')
   assert.equal(ended.error, JOB_PROJECT_MOVED)
   assert.equal((await board.readLog(job.id)).text.includes('waiting'), false, 'its code never ran')
+})
+
+test('an installed job refuses a replacement registration made during workspace admission', async (t) => {
+  const { host, board, project } = await setup(t, undefined, { source: `export const plugin = {
+    name: 'clips', inject: ['tools'],
+    apply(ctx) {
+      const withdraw = ctx.jobs.define('note', { title: 'Note', run: () => 'original' })
+      ctx.tools.register({
+        name: 'replace_note', description: 'Replace the note handler.', inputSchema: { type: 'object' },
+        execute() {
+          withdraw()
+          ctx.jobs.define('note', { title: 'Note', run: (_input, job) => { job.log('replacement ran') } })
+          return 'replaced'
+        },
+      })
+    },
+  }` })
+  const original = host.list('job').find(entry => entry.name === 'note')!
+  const replace = host.list('tool').find(entry => entry.name === 'replace_note')!
+  const emit = Interface.prototype.emit
+  t.mock.method(Interface.prototype, 'emit', function (this: Interface, event: string, ...args: unknown[]) {
+    // The replacement has happened in the child, but its snapshot hasn't reached the parent.
+    if (event === 'line' && typeof args[0] === 'string' && args[0].includes('"kind":"snapshot"')) return false
+    return Reflect.apply(emit, this, [event, ...args])
+  })
+  const scope = { runtime: runtimeId('fixture'), sessionId: sessionId('s1'), workspaceRoot: project }
+  host.setShellWorkspaceResolver(async query => {
+    if (query.sessionId === scope.sessionId) {
+      const answer = await host.invokeTool(replace.id, {}, { workspaceRoot: project })
+      assert.equal(answer.ok, true)
+      assert.equal(host.list('job').find(entry => entry.name === 'note')?.id, original.id)
+    }
+    return { root: project, enterCheckout: false }
+  })
+  const job = board.start({ plugin: 'clips', kind: 'note', title: 'Note', startedBy: 'person', scope })
+  const ended = await board.settled(job.id)
+  assert.equal(ended.state, 'failed')
+  assert.match(ended.error ?? '', /job.*registration changed/i)
+  assert.equal((await board.readLog(job.id)).text.includes('replacement ran'), false)
 })
 
 test('an installed plugin’s agent waits on its job past the call’s deadline, reads from its own place, and stops it as itself', async (t) => {

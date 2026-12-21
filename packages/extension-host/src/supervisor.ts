@@ -120,6 +120,7 @@ import {
   type PluginHostStats,
 } from '@harnessdesk/extension-protocol'
 import {
+  contributionId,
   isForgeReference,
   pluginInstanceId,
   scopeApplies,
@@ -583,7 +584,8 @@ export class PluginHostProcess {
     // A queued job needs the completed start, including the new snapshot.
     if (this.#starting) await this.#starting
     if (this.#disposed || signal.aborted) throw new Error('Stopped before it started.')
-    if (!this.alive || this.#restartMessage || !this.#contributions.some(entry => entry.kind === 'job' && entry.name === request.kind)) {
+    const current = this.#contributions.find(entry => entry.kind === 'job' && entry.name === request.kind)
+    if (!this.alive || this.#restartMessage || !current) {
       throw new Error(`The plugin no longer defines the job "${request.kind}".`)
     }
     const lifetime: ForgeLease = { controller: new AbortController(), resume: AsyncLocalStorage.snapshot(), hold: () => () => {},
@@ -602,12 +604,14 @@ export class PluginHostProcess {
         job: signal,
       })
     }
-    const { plugin: _plugin, ...rest } = request
+    const { plugin: _plugin, registrationId, ...rest } = request
     // An agent's job is that agent's work for as long as it runs, long after
     // the call that started it has returned.
     const agent = request.startedBy === 'agent'
     if (agent) this.#agentCalls += 1
-    const pending = this.#dispatch('job/run', { ...rest, ...(capabilityLease ? { capabilityLease } : {}) }, lifetime)
+    const pending = this.#dispatch('job/run', {
+      ...rest, registrationId: contributionId(this.strip(registrationId ?? current.id)), ...(capabilityLease ? { capabilityLease } : {}),
+    }, lifetime)
     const release = lifetime.hold()
     const child = this.#child
     let settled = false
@@ -3623,12 +3627,15 @@ export class SupervisedExtensionHost {
   async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
     const member = this.#members.get(request.plugin)
     if (!member) return this.#kernel.runJob(request, signal)
-    if (!member.enabled || !member.proc) throw new Error('The plugin is not running.')
+    const proc = member.proc
+    if (!member.enabled || !proc) throw new Error('The plugin is not running.')
+    const registrationId = request.registrationId ?? proc.contributions.find(entry => entry.kind === 'job' && entry.name === request.kind)?.id
+    if (registrationId && !proc.owns(registrationId)) throw new Error(`The plugin no longer defines the job "${request.kind}".`)
     // Admitted here, as a tool call's scope is: the job's checkout is the one the host resolves, never a hint,
     // and it must still be the one the job was started in.
     const scope = await this.#shellScope(request.scope)
     sameJobProject(request.scope, scope)
-    return member.proc.runJob({ ...request, scope }, signal)
+    return proc.runJob({ ...request, scope, ...(registrationId ? { registrationId } : {}) }, signal)
   }
 
   /** Resolve in the parent: installed plugins never get a shell-root setter. */

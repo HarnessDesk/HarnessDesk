@@ -703,6 +703,7 @@ const handlers: Handlers = {
   },
   'job/run': async (params) => {
     const plugin = onlyBound()
+    if (typeof params.registrationId !== 'string' || !params.registrationId) throw new Error('A job run needs its registration.')
     if (runningJobs.has(params.jobId)) throw new Error(`This process already runs ${params.jobId}.`)
     const controller = new AbortController()
     runningJobs.set(params.jobId, controller)
@@ -710,6 +711,7 @@ const handlers: Handlers = {
       const value = await withCapabilityLease(params.capabilityLease, () => kernel.runJob({
         plugin: plugin.id,
         kind: params.kind,
+        registrationId: params.registrationId,
         jobId: params.jobId,
         input: params.input,
         scope: params.scope,

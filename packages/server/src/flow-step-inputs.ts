@@ -9,7 +9,7 @@ export function flowConsentValues(sentence: string, details: FlowJson, input: Fl
   const values: Record<string, FlowJson> = Object.fromEntries(Object.entries(details))
   const args = input as Record<string, FlowJson>
   for (const [key, value] of Object.entries(values)) {
-    if (Object.hasOwn(args, key) && !isDeepStrictEqual(args[key], value)) {
+    if (Object.hasOwn(args, key) && !deferred?.has(value) && !deferred?.has(args[key]!) && !isDeepStrictEqual(args[key], value)) {
       throw new Error(`Consent detail “${key}” conflicts with the job input.`)
     }
   }

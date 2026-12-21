@@ -424,7 +424,7 @@ test('two trigger firings resolve job results only from their own chain on resta
   assert.equal(seen.length, 4)
 })
 
-for (const pause of ['dequeue', 'workspace admission', 'restart'] as const)
+for (const pause of ['dequeue', 'workspace admission', 'restart', 'failed stopped write on resume'] as const)
 test(`a queued trigger job ends with the pause reason and cannot be replayed on resume (${pause})`, async t => {
   const gate = deferred<void>()
   const checking = deferred<void>(), release = deferred<void>()
@@ -490,8 +490,16 @@ test(`a queued trigger job ends with the pause reason and cannot be replayed on 
     assert.equal(rig.executions.stored(run.id)?.steps?.filter(event => event.phase === 'terminal').length, 1)
   }
   rig.triggerGate = null
+  if (pause === 'failed stopped write on resume') {
+    rig.files.failOnce = next => next.state === 'stopped'
+    await assert.rejects(rig.flows.resumeTriggered(run.id), /journal write failed/)
+    assert.equal(rig.executions.stored(run.id)?.state, 'running')
+    assert.equal(held()?.heldFor, reason, 'intake can still find the run to retry it')
+  }
   await rig.flows.resumeTriggered(run.id)
   assert.equal(rig.executions.stored(run.id)?.state, 'stopped')
+  assert.equal(held()?.heldFor, null)
+  assert.equal(rig.team.stateFor(run.goal).intents[0]?.state, 'done')
   assert.deepEqual(rig.executions.stored(run.id)?.rounds.map(round => round.state), ['closed'])
   assert.equal(starts, 0)
 })

@@ -159,6 +159,7 @@ export class FlowCatalog {
       let frontDoor: FlowEntry['frontDoor'] = null
       let policy: FlowEntry['policy'] = null
       let inputs: FlowEntry['inputs'] = [], roles: FlowEntry['roles'] = []
+      let copyable = false
       if (!problem && (winner!.tree || winner!.source !== undefined)) {
         try {
           source = winner!.source ?? await readFlow(winner!.tree!, winner!.rel)
@@ -167,9 +168,6 @@ export class FlowCatalog {
           format = parsed.document?.format ?? null
           inputs = parsed.document?.flow.inputs ?? []
           roles = parsed.document?.flow.roles.map(({ id, kind }) => ({ id, kind })) ?? []
-          if (winner!.provider && roles.some(role => role.kind === 'check')) {
-            problem = 'A plugin Flow cannot run commands. Customize a project copy to add a check.'
-          }
           name = parsed.document?.flow.name ?? name
           description = parsed.document?.flow.description ?? null
           summary = parsed.document?.format === 'agents' ? parsed.document.flow.summary ?? null : null
@@ -190,6 +188,10 @@ export class FlowCatalog {
             const front = readShapeLayout(parsed.document.flow).layout.frontDoor
             if (front) frontDoor = { order: front.order ?? null, contexts: front.contexts ?? null }
           }
+          if (!problem && winner!.provider && roles.some(role => role.kind === 'check')) {
+            problem = 'A plugin Flow cannot run commands. Customize a project copy to add a check.'
+            copyable = true
+          }
         } catch (error) {
           problem = messageOf(error)
           source = null
@@ -197,6 +199,7 @@ export class FlowCatalog {
       }
       result.push({
         entry: { id: winner!.id, origin: winner!.origin, path: winner!.path, name, description, summary, format, problem, frontDoor, policy, inputs, roles,
+          ...(copyable ? { copyable: true as const } : {}),
           ...(winner!.provider ? { provider: winner!.provider } : {}),
           shadows: shadows.map(({ origin, path, provider }) => ({ origin, path, ...(provider ? { provider } : {}) })) },
         source,
@@ -210,10 +213,12 @@ export class FlowCatalog {
   }
 
   /** Internal trusted resolution for updates; renderer input selects only an id and optional known layer. */
-  async locate(project: ConfinedTree, id: string, origin?: FlowOrigin): Promise<{ readonly entry: FlowEntry; readonly source: string }> {
+  async locate(project: ConfinedTree, id: string, origin?: FlowOrigin, purpose: 'run' | 'copy' = 'run'): Promise<{ readonly entry: FlowEntry; readonly source: string }> {
     const found = (await this.#entries(project)).find((one) => one.entry.id === id && (origin === undefined || one.entry.origin === origin))
     if (!found) throw new Error(`There is no flow called "${id}".`)
-    if (found.entry.problem || found.source === null) throw new Error(found.entry.problem ?? `There is no flow called "${id}".`)
+    if (found.source === null || (found.entry.problem && !(purpose === 'copy' && found.entry.copyable))) {
+      throw new Error(found.entry.problem ?? `There is no flow called "${id}".`)
+    }
     return { entry: found.entry, source: found.source }
   }
 

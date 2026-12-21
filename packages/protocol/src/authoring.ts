@@ -45,6 +45,8 @@ export interface AuthoringIssue {
  */
 export interface AuthoringDocument {
   readonly pluginSource?: PluginFlowSource
+  /** A plugin template available to copy whose original cannot run. */
+  readonly runProblem?: string
   readonly target: AuthoringTarget
   readonly source: string
   readonly digest: string

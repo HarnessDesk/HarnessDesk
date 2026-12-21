@@ -55,6 +55,21 @@ it('lists the real catalogue plus Just a Team, opens an origin-bound Flow and cr
   expect(create).toHaveBeenCalledWith('/work/demo')
 })
 
+it('opens a copyable plugin Flow from the gallery while keeping Start Team disabled', async () => {
+  const flow = { ...entry('release', 'plugin'), problem: 'A plugin Flow cannot run commands.', copyable: true } as const
+  const { open } = await mount(store => {
+    vi.spyOn(store, 'flowCatalog').mockResolvedValue([flow])
+  })
+  const card = container.querySelector<HTMLButtonElement>('button[aria-label="Open Release notes"]')!
+  expect(card.disabled).toBe(false)
+  await act(async () => card.click())
+  const detail = container.querySelector('section[aria-label="Release notes"]')!
+  const buttons = [...detail.querySelectorAll('button')]
+  expect(buttons.find(button => button.textContent === 'Start Team')?.disabled).toBe(true)
+  await act(async () => buttons.find(button => button.textContent === 'View source')!.click())
+  expect(open).toHaveBeenCalledWith('/work/demo', 'release', 'plugin', 'Release notes')
+})
+
 it('filters cards by origin and search without previewing or starting a Team', async () => {
   const { store } = await mount()
   const preview = vi.spyOn(store, 'previewFrontDoor')

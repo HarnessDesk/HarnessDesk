@@ -90,7 +90,7 @@ export const FlowsWindow = ({ onOpen, onNew, onChooseFolder }: {
           origin={entry.origin === 'plugin' ? 'Plugin' : entry.origin === 'builtin' ? 'Built in' : entry.origin === 'user' ? 'Yours' : projectName(root)} policy={entry.policy}
           summary={entry.problem ?? (entry.origin === 'plugin' ? [entry.provider?.name, projectName(root), entry.summary ?? entry.description].filter(Boolean).join(' · ') : null) ?? entry.summary ?? entry.description ?? 'The seed round runs, then the Team finishes.'}
           runs={countKnown(entry.origin === 'project' ? root : undefined) ? runsForPolicy(entry.policy, [...snapshot.flowExecutions.values()].filter(run => entry.origin !== 'project' || snapshot.goals.get(run.goal)?.goal.root === root)) : null}
-          disabled={!!entry.problem} selected={selected?.root === root && selected.entry.id === entry.id && selected.entry.origin === entry.origin} onClick={() => setSelected({ root, id: entry.id, origin: entry.origin })} />)}
+          disabled={!!entry.problem && !entry.copyable} selected={selected?.root === root && selected.entry.id === entry.id && selected.entry.origin === entry.origin} onClick={() => setSelected({ root, id: entry.id, origin: entry.origin })} />)}
       </FlowCardGrid>
       {!loading && visible.length === 0 && !plain && <EmptyState variant="inline" title="No matching Flows" />}
     </Page>

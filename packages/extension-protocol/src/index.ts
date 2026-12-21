@@ -4,6 +4,7 @@ import type { ForgeAssociatedPullRequest, ForgePush, ForgeCreate, ForgeUpdate, F
 import type { ArtifactFacts, ArtifactKind, ArtifactRetention, PluginJob, PluginJobProgress, PluginJobStarter, PluginJobStatus } from '@harnessdesk/protocol'
 import type {
   CapabilityContribution,
+  ContributionId,
   ContextSuggestion,
   DecideFindingInput,
   PluginPermissions,
@@ -149,7 +150,8 @@ import type {
 //    checks the flows proposal, ownership, ids and source bounds on receipt.
 // 31 carries each job kind's flowAction. A peer that drops it would turn a
 //    guarded Flow job into a job that runs without a decision.
-export const EXTENSION_PROTOCOL_VERSION = 31
+// 32 binds job/run to the specific registration admitted by the parent.
+export const EXTENSION_PROTOCOL_VERSION = 32
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -360,6 +362,7 @@ export interface PluginHostMethods {
     params: {
       readonly capabilityLease?: string
       readonly kind: string
+      readonly registrationId: ContributionId
       readonly jobId: string
       readonly input: unknown
       readonly scope: ScopeQuery
