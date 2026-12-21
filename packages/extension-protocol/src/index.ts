@@ -128,7 +128,13 @@ import type {
 //    declared secret, and the child never holds the value. Both belong to
 //    the `secrets` proposed API, and the parent serves them only to a
 //    process whose plugin it gave that proposal.
-export const EXTENSION_PROTOCOL_VERSION = 24
+// 25 lets an agent's job tools wait and keep their place: `jobs/start` takes
+//    `waitMs`, and `jobs/status` takes `lease`, `agent`, `waitMs` and
+//    `wholeLog` and may answer `logSinceLastRead`; `jobs/stop` takes `lease`
+//    and `agent`. `agent` says the call is an agent's tool; the parent believes
+//    it only for a lease an agent's call holds, and takes the reading
+//    conversation from that lease, never from the child.
+export const EXTENSION_PROTOCOL_VERSION = 25
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -431,10 +437,18 @@ export interface ChildToHostMethods {
    * put name the lease of the call they belong to, if any: the parent takes
    * the conversation, the checkout and the starter from it.
    */
-  'jobs/start': { params: { readonly lease?: string; readonly kind: string; readonly input?: unknown }; result: PluginJob }
-  'jobs/status': { params: { readonly jobId: string }; result: PluginJobStatus }
+  'jobs/start': { params: { readonly lease?: string; readonly kind: string; readonly input?: unknown; readonly waitMs?: number }; result: PluginJob }
+  /**
+   * `agent` marks an agent's read, made by its `job_status`: the parent reads
+   * the log from that conversation's place in it, the conversation being the
+   * one the lease's call came from.
+   */
+  'jobs/status': {
+    params: { readonly lease?: string; readonly jobId: string; readonly agent?: boolean; readonly waitMs?: number; readonly wholeLog?: boolean }
+    result: PluginJobStatus & { readonly logSinceLastRead?: boolean }
+  }
   'jobs/list': { params: Record<string, never>; result: readonly PluginJob[] }
-  'jobs/stop': { params: { readonly jobId: string }; result: boolean }
+  'jobs/stop': { params: { readonly lease?: string; readonly jobId: string; readonly agent?: boolean }; result: boolean }
   'jobs/progress': { params: { readonly jobId: string; readonly progress: PluginJobProgress }; result: null }
   'jobs/log': { params: { readonly jobId: string; readonly line: string }; result: null }
   'artifacts/put': { params: { readonly lease?: string; readonly spec: ArtifactPutWire }; result: ArtifactFacts }

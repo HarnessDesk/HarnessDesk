@@ -52,6 +52,8 @@ import {
   QUESTION_WAIT_PREFERENCE,
   questionWaitOf,
   type QuestionWait,
+  JOB_WAKE_PREFERENCE,
+  jobWakeOf,
   ARCHIVE_WORKTREE_PREFERENCE,
   DEFAULT_ARCHIVE_WORKTREE,
   archiveWorktreeOf,
@@ -694,6 +696,19 @@ export class AppStore {
 
   async setQuestionWait(value: QuestionWait): Promise<boolean> {
     return this.#writePreference({ [QUESTION_WAIT_PREFERENCE]: value }, 'How long a question waits when nobody is here')
+  }
+
+  /** Whether a background job's end may open a turn in the idle conversation that started it (Settings › Permissions). */
+  async loadJobWake(): Promise<boolean> {
+    try {
+      return jobWakeOf(await this.transport.request('app/state/get', {}))
+    } catch {
+      return true
+    }
+  }
+
+  async setJobWake(value: boolean): Promise<boolean> {
+    return this.#writePreference({ [JOB_WAKE_PREFERENCE]: value }, 'Whether a job’s end wakes the agent')
   }
 
   /** What archiving does with a conversation's worktree and its branch (Settings › Archive). */

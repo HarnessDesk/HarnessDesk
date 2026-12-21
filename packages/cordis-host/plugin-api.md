@@ -911,6 +911,7 @@ readonly JobKindSpec.description?: string
 readonly JobKindSpec.inputSchema?: Readonly<Record<string, unknown>>
 JobKindSpec.run: (input: Record<string, unknown>, job: JobHandle) => unknown
 readonly JobKindSpec.title: string
+readonly JobKindSpec.waitMs?: number
 JobsApi: interface
 JobsApi.define: (kind: string, spec: JobKindSpec) => () => void
 JobsApi.list: () => Promise<readonly PluginJob[]>
