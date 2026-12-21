@@ -9,6 +9,7 @@ import type {
   AccountStatus,
   CapabilityContribution,
   PluginInstance,
+  ProjectPlugins,
   PluginReloadState,
   ProposedApiState,
   AgentEntry,
@@ -755,6 +756,8 @@ export interface AppSnapshot {
   readonly hiddenApps: readonly string[]
   /** Allow proposed APIs (Customize › Plugins); null until the host has answered, or where it has no plugins. */
   readonly proposedApi: ProposedApiState | null
+  /** The open project's `.harnessdesk/plugins.json`, as it stands on this desk; null with no project, or where the host reads none. */
+  readonly projectPlugins: ProjectPlugins | null
   /** Reload from the command line (Customize › Plugins); null until the host has answered, or where it has no such switch. */
   readonly pluginReload: PluginReloadState | null
   /**
@@ -1213,6 +1216,7 @@ const EMPTY: AppSnapshot = {
   plugins: [],
   hiddenApps: [],
   proposedApi: null,
+  projectPlugins: null,
   pluginReload: null,
   pluginReview: null,
   contributions: [],

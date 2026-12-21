@@ -154,6 +154,26 @@ test('only a running, turned-on plugin that holds ui.phone shows cards, from pan
   }
 })
 
+test('a conversation-scoped phone panel is absent from the list and its card and media are gone', async () => {
+  const f = fake([arena({ extra: { scope: { kind: 'session', sessionId: 'chat-a' } } })])
+  const card = { plugin: 'acme-arena', card: 'arena-today' }
+  const list = await f.cards.list({})
+  const read = await codeOf(f.cards.read(card))
+  const media = await codeOf(f.cards.media({ ...card, artifact: 'artifact:abc123', length: 1 }))
+  assert.deepEqual({ plugins: list.plugins, read, media }, { plugins: [], read: 'cardGone', media: 'cardGone' })
+})
+
+test('a conversation-scoped panel cannot take the card name of a global panel', async () => {
+  const f = fake([plugin('acme-arena', owner => [
+    panel(owner, 'Conversation standings', { blocks: [] }, { card: 'standings', order: -1, scope: { kind: 'session', sessionId: 'chat-a' } }),
+    panel(owner, 'Arena standings', { blocks: [] }, { card: 'standings' }),
+  ])])
+  const list = await f.cards.list({})
+  const card = await f.cards.read({ plugin: 'acme-arena', card: 'standings' })
+  assert.deepEqual(list.plugins.map(one => one.cards.map(({ card, label }) => [card, label])), [[['standings', 'Arena standings']]])
+  assert.equal(card.label, 'Arena standings')
+})
+
 test('a card is read again on the desk: a desk-only block, an unknown block, odd data or a foreign button leaves it out', async () => {
   const getter = { blocks: [] as unknown[] }
   Object.defineProperty(getter, 'title', { enumerable: true, get() { throw new Error('boom') } })

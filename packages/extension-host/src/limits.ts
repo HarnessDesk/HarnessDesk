@@ -54,6 +54,9 @@ export const DEFAULT_PLUGIN_LIMITS: PluginLimits = {
 /** Reads processes' resident memory from the operating system, in bytes, by pid; a pid it could not read is absent. */
 export type ResidentReader = (pids: readonly number[]) => Promise<ReadonlyMap<number, number>>
 
+type SettleReading = (bytes: number | undefined) => void
+type ResidentReading = (pid: number, signal?: AbortSignal) => Promise<number | undefined>
+
 /** Linux: each process's own status file, `VmRSS` in KiB. */
 const procStatus: ResidentReader = async (pids) => {
   const read = await Promise.all(pids.map(async (pid) => {
@@ -91,30 +94,47 @@ export const systemResidentReader = (platform: NodeJS.Platform = process.platfor
 /**
  * One reading for every process that asks within the same moment: the
  * processes share a beat (`onBeat`), so a desk with ten plugins starts one
- * `ps` a beat, not ten. The gathering wait keeps the process up for its
- * 10 ms: a reading someone is waiting for is always given an answer.
+ * `ps` a beat, not ten. The gathering timer stays referenced while there
+ * is a reading to deliver. A watch that stops before the batch starts
+ * withdraws its read and receives undefined.
  */
-export const coalescedResident = (reader: ResidentReader): ((pid: number) => Promise<number | undefined>) => {
-  let waiting: Map<number, ((bytes: number | undefined) => void)[]> | null = null
-  return (pid) => new Promise((resolve) => {
+export const coalescedResident = (reader: ResidentReader): ResidentReading => {
+  let waiting: { readonly reads: Map<SettleReading, number>; readonly timer: ReturnType<typeof setTimeout> } | null = null
+  return (pid, signal) => new Promise((resolve) => {
+    if (signal?.aborted) return resolve(undefined)
     if (!waiting) {
-      const batch = new Map<number, ((bytes: number | undefined) => void)[]>()
-      waiting = batch
-      setTimeout(() => {
+      const reads = new Map<SettleReading, number>()
+      const timer = setTimeout(() => {
         waiting = null
-        reader([...batch.keys()]).then(
-          (readings) => { for (const [one, done] of batch) for (const settle of done) settle(readings.get(one)) },
-          () => { for (const done of batch.values()) for (const settle of done) settle(undefined) },
+        reader([...new Set(reads.values())]).then(
+          (readings) => { for (const [settle, one] of reads) settle(readings.get(one)) },
+          () => { for (const settle of reads.keys()) settle(undefined) },
         )
       }, 10)
+      waiting = { reads, timer }
     }
-    waiting.set(pid, [...(waiting.get(pid) ?? []), resolve])
+    const batch = waiting
+    const settle = (bytes: number | undefined): void => {
+      signal?.removeEventListener('abort', cancel)
+      resolve(bytes)
+    }
+    const cancel = (): void => {
+      if (waiting !== batch) return
+      batch.reads.delete(settle)
+      if (batch.reads.size === 0) {
+        clearTimeout(batch.timer)
+        waiting = null
+      }
+      settle(undefined)
+    }
+    batch.reads.set(settle, pid)
+    signal?.addEventListener('abort', cancel, { once: true })
   })
 }
 
 /** The default reading, shared by every process in this host. */
-let shared: ((pid: number) => Promise<number | undefined>) | null | undefined
-export const sharedResident = (): ((pid: number) => Promise<number | undefined>) | null => {
+let shared: ResidentReading | null | undefined
+export const sharedResident = (): ResidentReading | null => {
   if (shared === undefined) {
     const reader = systemResidentReader()
     shared = reader ? coalescedResident(reader) : null

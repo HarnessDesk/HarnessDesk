@@ -139,7 +139,13 @@ import type {
 //    or `folded` into the hour's summary. The parent sends it for the
 //    process's own plugin only, and refuses it to a plugin whose manifest
 //    does not name the `notify` proposal or that was not granted `ui.phone`.
-export const EXTENSION_PROTOCOL_VERSION = 27
+// 29 adds `config/get` — `{ lease? }` — a plugin's settings for the project
+//    its call runs in (`ctx.config`), answered by the parent from the
+//    project's `.harnessdesk/plugins.json`: the parent knows the installed
+//    copy and the call's checkout, and the child is told neither. Refused for
+//    a plugin whose manifest does not name the `config` proposal.
+//    `InspectedPlugin` carries the manifest's `requires`.
+export const EXTENSION_PROTOCOL_VERSION = 29
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -152,6 +158,8 @@ export interface InspectedPlugin {
   readonly alreadyInstalled: boolean
   /** The sha256 of the manifest bytes shown; `plugin/install` is held to it. */
   readonly manifestDigest: string
+  /** What it needs of the computer, as its manifest says; the parent checks it. */
+  readonly requires?: import('@harnessdesk/protocol').PluginRequirements
 }
 
 /** Resource accounting the child reports about itself. */
@@ -621,6 +629,16 @@ export interface ChildToHostMethods {
       readonly details?: Readonly<Record<string, string | number | boolean>>
     }
     result: boolean
+  }
+  /**
+   * `ctx.config.get` — the plugin's settings for the project the call the
+   * lease names runs in (the open project, with no lease), held to its
+   * schema with defaults filled in. Answered by the parent; a project that
+   * refuses the plugin is an error carrying the reason.
+   */
+  'config/get': {
+    params: { readonly lease?: string }
+    result: Readonly<Record<string, unknown>>
   }
   'team/board': { params: { readonly scope: TeamCallScope }; result: string }
   'team/addIntent': {

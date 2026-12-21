@@ -14,6 +14,7 @@ import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize 
 import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel } from '../lib/carried-levels'
 import { readLastModels, startingModel, withLastModel } from '../lib/last-models'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
+import { isGitNotInstalled } from '../lib/git-view'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
 import { browserProfileSession, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
@@ -5928,7 +5929,18 @@ export class AppStore {
       if (this.#snapshot.draftPlace !== null) return this.#draftStart(text)
       workspace = this.#snapshot.workspace
       if (!checked || workspace.git === undefined) {
-        this.resultNotice('error', 'Could not check this folder’s Git state. Try again, or explicitly choose Local.')
+        const pane = this.#snapshot.layout.focused
+        const draft = draftIdOf(this.#snapshot, pane)
+        this.resultNotice('error', 'Could not check this folder’s Git state. Try again, or choose Local.', {
+          label: 'Use Local',
+          run: () => {
+            if (navigation === this.#navigationEpoch && runtime === this.#snapshot.activeRuntime &&
+              pane === this.#snapshot.layout.focused && draft === draftIdOf(this.#snapshot, pane) &&
+              this.#snapshot.workspace?.path === root && this.#snapshot.draftPlace === null) {
+              this.startDraftIn(null, { remember: false })
+            }
+          },
+        }, undefined, `draft-git:${draft}`)
         return null
       }
     }
@@ -11479,6 +11491,7 @@ export class AppStore {
   }
 
   readonly #workspaceGitReads = new Map<string, { next?: Promise<boolean> }>()
+  #noticedMissingGit = false
 
   /** Refresh a menu's checkout without opening it or reordering recent folders. */
   refreshWorkspaceGit(root: string): Promise<boolean> {
@@ -11490,7 +11503,12 @@ export class AppStore {
     this.#workspaceGitReads.set(target, read)
     const pending = (async (): Promise<boolean> => {
       try {
-        const status = await this.transport.request('git/status', { root: target, ...(folder ? { expectedFolder: folder } : {}) })
+        let missingGit = false
+        const status = await this.transport.request('git/status', { root: target, ...(folder ? { expectedFolder: folder } : {}) }).catch(error => {
+          if (!isGitNotInstalled(error)) throw error
+          missingGit = true
+          return null
+        })
         // Older callers follow the newer result, even if it already finished
         // and left the map. A superseded read is not a failed first send.
         if (read.next) return read.next
@@ -11507,6 +11525,10 @@ export class AppStore {
           workspaces: this.#snapshot.workspaces.map(update),
           workspaceGitFacts: facts,
         })
+        if (missingGit && current?.path === root && !this.#noticedMissingGit) {
+          this.#noticedMissingGit = true
+          this.resultNotice('info', 'Git is not installed, so conversations here run in the folder itself.')
+        }
         return true
       } catch { return read.next ?? false /* Keep established facts when the latest read fails. */ }
       finally {
@@ -12793,10 +12815,31 @@ export class AppStore {
     } catch {
       // An older host has no such switch; the row stays away.
     }
+    await this.loadProjectPlugins()
     try {
       this.#patch({ pluginReload: await this.transport.request('plugin/reload/read', {}) ?? null })
     } catch {
       // An older host has no such switch; the row stays away.
+    }
+  }
+
+  /** The open project's plugins, as the host stands them against what is installed. */
+  async loadProjectPlugins(): Promise<void> {
+    try {
+      this.#patch({ projectPlugins: await this.transport.request('plugin/project/read', {}) ?? null })
+    } catch {
+      // An older host reads no project file; the section stays away.
+      this.#patch({ projectPlugins: null })
+    }
+  }
+
+  /** Writes an installed plugin's version range, build and source into the open project's file. */
+  async pinPluginToProject(pluginId: string): Promise<void> {
+    try {
+      this.#patch({ projectPlugins: await this.transport.request('plugin/project/pin', { pluginId }) })
+      this.resultNotice('info', 'Pinned in .harnessdesk/plugins.json.')
+    } catch (error) {
+      this.resultNotice('error', describe(error))
     }
   }
 

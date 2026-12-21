@@ -9954,6 +9954,60 @@ minor step.
 Rule: a service that is part of a proposal but reached through a stable
 member checks the plugin's granted proposals at that member, and the parent
 checks again for a plugin's process.
+
+## A project names its plugins, and the host holds tool calls to it — 2026-12-20
+
+A plugin's settings lived on one computer, and a plugin that needed project
+settings kept a file of its own in the project, read with its own code and
+checked by nobody. A second computer had no way to know which plugins a
+project expected, at which version, or set up how. Now a project names them in
+`.harnessdesk/plugins.json`: a version range, where to install from, the build
+it pins and its settings, checked against the plugin's `configSchema`. The
+host reads the file, never the plugin, and serves the settings through
+`ctx.config`, a proposed API.
+
+Choices this rests on:
+
+- **Install stays a consent.** A project's file can point Install at a
+  package, but only the person starts it, in the same dialog as any install.
+  The host holds that install to what the project names (id, range, pinned
+  build) and refuses with the reason before anything is copied. `from` takes
+  an npm package name or a folder inside the project, nothing else, so the
+  file means the same on every computer and names only the registry or the
+  project itself.
+- **The pin is the manifest digest.** It is what the install dialog showed
+  and the consent record keeps, so "this build" means the build a person
+  agreed to. **Pin to this project** writes it from the copy the person
+  agreed to, never from a manifest that changed since.
+- **A refusal holds tool calls, not the plugin.** A plugin out of range, not
+  the pinned build, or with settings its schema refuses, keeps running for
+  other projects; its tool calls in the refusing project are answered with
+  the reason. Hooks, context and commands run as before: a hook may be a
+  guardrail, and a project's file is not where a guardrail is turned off.
+- **Built-ins are never refused by a project.** They ship with the app, so a
+  version, a source or a digest has no meaning for them, and an entry that
+  gives one is refused as a mistake. Their entry takes settings only.
+- **A file that does not read applies nothing.** Not JSON, an unknown field,
+  a link out of the project or a file over 256 KiB: Customize says what is
+  wrong, nothing is refused because of it, and `ctx.config` refuses rather
+  than guess at settings.
+
+The manifest's `requires: { os, programs }` is the other half: what a plugin
+needs of the computer. The host looks each program up on its own PATH at
+install and at every start. A plugin is never given a primitive that searches
+the PATH, and `requires` grants nothing. The check is exported as one
+function that takes a machine's facts, so a Flow can ask it before it places
+a step.
+
+- **Rejected:** checking requirements inside the plugin's process, whose PATH
+  and sandbox may differ from the host's and which would need a primitive to
+  search it; letting a project's file install on its own when a plugin is
+  missing; and a JSON Schema library for settings, where the subset the
+  settings form already draws is the subset worth checking.
+
+Rule: a project's file decides what a plugin may do in that project, never
+what is installed. Only the person installs.
+
 ## The Permissions menu lists names; a risky level wears one word — 2026-12-20
 
 Reverses "A permission level says under its name what it lets through"

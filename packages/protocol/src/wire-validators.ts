@@ -2217,8 +2217,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/list': isObject,
   'plugin/setEnabled': shape({ pluginId: isString, enabled: isBoolean }),
   'plugin/configure': shape({ pluginId: isString, config: isObject }),
-  'plugin/inspect': shape({ specifier: isString }),
-  'plugin/install': shape({ specifier: isString, manifestDigest: isString }),
+  'plugin/inspect': shape({ specifier: isString, projectPlugin: optional(atMost(64, isFilled)) }),
+  'plugin/install': shape({ specifier: isString, manifestDigest: isString, projectPlugin: optional(atMost(64, isFilled)) }),
+  'plugin/project/read': isObject,
+  'plugin/project/pin': shape({ pluginId: atMost(64, isFilled) }),
   'plugin/uninstall': shape({ pluginId: isString }),
   // Answered on the client surface too, so nothing beyond the id is taken.
   'plugin/api': goalShape({}),

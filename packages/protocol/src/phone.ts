@@ -892,7 +892,13 @@ export type PhoneApprovalState = 'pending' | 'allowed' | 'allowedForSession' | '
 
 export type PhoneWorkTurn =
   | { readonly type: 'you'; readonly id: string; readonly text: string; readonly attachments: readonly string[]; readonly lead?: { readonly name: string } }
-  | { readonly type: 'agent'; readonly id: string; readonly markdown: string }
+  | {
+      readonly type: 'agent'
+      readonly id: string
+      readonly markdown: string
+      /** A desk note. Older phones ignore the flag and still show the text. */
+      readonly notice?: true
+    }
   | {
       readonly type: 'work'
       readonly id: string

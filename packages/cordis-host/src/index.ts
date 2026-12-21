@@ -88,6 +88,34 @@ export {
   type InstalledPlugin,
 } from './installer.js'
 export { ConsentRecord, consentPath, manifestDigest, type ConsentCheck } from './plugin-consent.js'
+export { parseVersion, satisfiesRange, versionRangeProblem } from './version-range.js'
+export { checkConfig, type ConfigCheck } from './config-schema.js'
+export {
+  machineMeetsRequirements,
+  machineRequirementsProblem,
+  readRequirements,
+  requirementsRefusal,
+  thisMachine,
+  type MachineFacts,
+} from './requirements.js'
+export {
+  forgetProjectPluginReads,
+  pinProjectPlugin,
+  projectConfig,
+  projectDigest,
+  projectInstallRefusal,
+  projectRefusal,
+  readProjectPlugins,
+  refusalSentence,
+  resolveFrom,
+  standProjectPlugin,
+  standProjectPlugins,
+  type InstalledPluginFacts,
+  type ProjectPin,
+  type ProjectPluginEntry,
+  type ProjectPluginsRead,
+} from './project-plugins.js'
+export { setProjectConfigEngine, type ConfigApi, type ProjectConfigEngine } from './config.js'
 export type { HarnessContext, HarnessPluginModule } from './context.js'
 export { ALL_PERMISSIONS, type WorkspaceState } from './runtime.js'
 export type {
@@ -216,12 +244,13 @@ export type { IosAction, IosAppearance, IosCapability, IosFrame, IosKey, IosOrie
 export { AndroidService, type AndroidAction, type AndroidDevice } from './android.js'
 
 export { IosEngine, IosStaleFrameError } from './ios-engine.js'
+export { iosPlatformProblem } from './ios-environment.js'
 export { validateIosAction, iosActionWorkMs, iosInteractionTimeoutMs } from './ios-validation.js'
 export { iosCallTimeoutMs, iosReplyTimeoutMs } from './ios-deadlines.js'
 export { currentIosInvocation, withIosScope, withIosInvocation, withIosInputSignal } from './ios-invocation.js'
 export { ComputerService } from './computer.js'
 export { ComputerEngine, ComputerBusyError, computerNeverAllowed, validateComputerAction, type ComputerEngineDependencies, type ComputerApproval, type ComputerControl } from './computer-engine.js'
-export { ComputerHelper, macControlExecutable, type ComputerHelperTransport } from './computer-helper.js'
+export { ComputerHelper, computerPlatformProblem, macControlExecutable, type ComputerHelperTransport } from './computer-helper.js'
 export { ScreenHelperError, ScreenRecordReader, ScreenStream, ScreenStreams, SCREEN_RECORD_MAX, screenOpTimeoutMs, type ScreenStreamHandlers, type ScreenStreamsOptions } from './screen-streams.js'
 export { COMPUTER_APPROVAL_MS, computerCallTimeoutMs, computerReplyTimeoutMs } from './computer-deadlines.js'
 export { withComputerInvocation, currentComputerInvocation, type ComputerInvocation } from './computer-invocation.js'

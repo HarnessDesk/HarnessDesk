@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { LEAD_TOOLS, leadStepWords } from '@harnessdesk/protocol'
 import { contract, exported, fixture, project } from './fixtures/loop.js'
 import { LeadToolFencedError, LeadToolRefusedError } from '../src/tools.js'
 
@@ -90,7 +91,7 @@ test('start settlement uses the same stable host round identity as recovery', as
 
 
 test('chat_send exposes and forwards a reset retry selector', async () => {
-  const { LEAD_TOOLS, parseLeadToolCall } = await import('../src/tools.js')
+  const { parseLeadToolCall } = await import('../src/tools.js')
   assert.deepEqual(LEAD_TOOLS.chat_send.input_schema.properties.retryAt, { type: 'string', enum: ['reset'] })
   assert.deepEqual(parseLeadToolCall({ type: 'tool_use', id: 'retry', name: 'chat_send', input: { id: 'fixture:chat', text: 'Continue', retryAt: 'reset' } }),
     { method: 'lead/chat/send', params: { id: 'fixture:chat', text: 'Continue', retryAt: 'reset', effectId: undefined, cause: undefined } })
@@ -196,7 +197,7 @@ test("reminder_set carries what woke the turn, so the host knows whose reminder 
 
 // #2106: the Lead proposes changes to its own settings; no alias applies one.
 test('the settings tools only propose: no alias reaches a method that changes autonomy, rules or a decision', async () => {
-  const { LEAD_TOOLS, parseLeadToolCall } = await import('../src/tools.js')
+  const { parseLeadToolCall } = await import('../src/tools.js')
   const methods = Object.values(LEAD_TOOLS).map(entry => entry.method as string)
   for (const method of ['lead/autonomy/set', 'lead/rules/update', 'lead/settings/decide', 'lead/deadline/set']) assert.equal(methods.includes(method), false, method)
   assert.deepEqual(parseLeadToolCall({ type: 'tool_use', id: 't1', name: 'autonomy_propose', input: { kind: 'desk-change', mode: 'observe' } }),
@@ -214,9 +215,7 @@ test('#2174: the allowance tool says to quote the Dashboard\'s reset and age wor
   assert.match(usage.description, /resetPassed means the figures were read before that reset/)
 })
 
-test('every Lead tool has explicit step words for the shared activity bar', async () => {
-  const { LEAD_TOOLS } = await import('../src/tools.js')
-  const { leadStepWords } = await import('@harnessdesk/protocol')
+test('every Lead tool has explicit step words for the shared activity bar', () => {
   const missing = Object.entries(LEAD_TOOLS).flatMap(([name, tool]) => leadStepWords(tool.method) === null ? [`${name}: ${tool.method}`] : [])
   assert.deepEqual(missing, [])
 })

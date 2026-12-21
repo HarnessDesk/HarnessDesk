@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { editOf, type GitStatus, type Turn } from '@harnessdesk/protocol'
 
 import { useStore } from '../state/context'
+import { isGitNotInstalled } from './git-view'
 
 /**
  * Following the working tree for a screen that shows it (#2338).
@@ -83,6 +84,7 @@ export const keepIfSame = <T,>(before: T, next: T): T => JSON.stringify(before) 
 export interface WorkingTree {
   /** `undefined` until asked, `null` when it is not a repository or the first read failed. */
   readonly git: GitStatus | null | undefined
+  readonly gitNotInstalled: boolean
   /** A newer status read is needed before the cached file list can be acted on. */
   readonly statusPending: boolean
   readonly treeDiff: string
@@ -117,7 +119,7 @@ export const useWorkingTree = (
 ): WorkingTree => {
   const store = useStore()
   const { tick, back, sweep } = useTreeRefresh(enabled && root !== null && polling)
-  const [statusRead, setStatusRead] = useState<{ root: string; key: string; back: number; status: GitStatus | null } | null>(null)
+  const [statusRead, setStatusRead] = useState<{ root: string; key: string; back: number; status: GitStatus | null; gitNotInstalled?: boolean } | null>(null)
   const [diff, setDiff] = useState<{ root: string; staged: boolean; text: string | null; pending: boolean } | null>(null)
   const last = useRef<{ root: string; status: GitStatus | null; force: string } | null>(null)
   const statusKey = JSON.stringify([root, trigger])
@@ -135,10 +137,13 @@ export const useWorkingTree = (
       let status: GitStatus | null
       try {
         status = await store.transport.request('git/status', { root })
-      } catch {
+      } catch (error) {
         if (!cancelled) {
-          setStatusRead(before => keepIfSame(before, { root, key: statusKey, back, status: before?.key === statusKey ? before.status : null }))
-          setDiff(before => before?.pending ? { ...before, text: null, pending: false } : before)
+          const gitNotInstalled = isGitNotInstalled(error)
+          setStatusRead(before => keepIfSame(before, { root, key: statusKey, back, gitNotInstalled,
+            status: !gitNotInstalled && before?.key === statusKey ? before.status : null }))
+          if (gitNotInstalled) { last.current = null; setDiff(null) }
+          else setDiff(before => before?.pending ? { ...before, text: null, pending: false } : before)
         }
         return
       }
@@ -172,7 +177,8 @@ export const useWorkingTree = (
   const git = root === null ? null : statusRead?.root === root ? statusRead.status : undefined
   const diffState = currentDiff?.staged !== staged || currentDiff.pending ? 'reading'
     : currentDiff.text === null ? 'unavailable' : 'read'
-  return { git, treeDiff: currentDiff?.text ?? '', diffStaged: currentDiff?.staged ?? staged,
+  return { git, gitNotInstalled: statusRead?.root === root && statusRead.gitNotInstalled === true,
+    treeDiff: currentDiff?.text ?? '', diffStaged: currentDiff?.staged ?? staged,
     diffState, statusPending, sweep: `${back}:${sweep}` }
 }
 

@@ -5,6 +5,7 @@ import { namesAppProposal } from './app.js'
 import type { PluginAppManifest, PluginManifest } from './kernel.js'
 import { pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
 import { proposedApiProblem } from './proposals.js'
+import { readRequirements } from './requirements.js'
 
 /**
  * Reading a plugin manifest off disk.
@@ -242,6 +243,11 @@ export const parseManifest = (
     proposedApi = [...new Set(raw['proposedApi'] as string[])].sort()
   }
 
+  // What it needs of the computer. One that does not read refuses the
+  // manifest; whether this computer has it is asked at install and at start.
+  const requirements = readRequirements(raw['requires'])
+  if (requirements.problem) throw new ManifestError(context.path, requirements.problem)
+
   const permissions = readPermissions(raw['permissions'])
   const app = readApp(raw, permissions.app === true, context.path)
   const actions = readActions(raw['actions'])
@@ -262,6 +268,7 @@ export const parseManifest = (
     ...(app ? { app } : {}),
     ...(proposedApi?.length ? { proposedApi } : {}),
     ...(actions.actions ? { actions: actions.actions } : {}),
+    ...(requirements.requires ? { requires: requirements.requires } : {}),
   }
   if (actions.problem) actionsProblems.set(manifest, actions.problem)
 

@@ -1,19 +1,39 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { deskContextContent, wrapContext, leadMessageEnvelope, leadMessageKey, itemId, runtimeId, sessionId, turnId, approvalId, type AgentItem, type LeadChatControl, type PhoneWorkTurn, type Session, type Turn } from '@harnessdesk/protocol'
+import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE } from '../src/job-notices.js'
 import { assessApproval, buildThread, threadProjection } from '../src/phone-thread.js'
+import { scrubAnswer, type AnswerLstat } from '../src/phone-redact.js'
 
 const cwd = '/Users/jane/project'
 const id = 'agent:chat'
-const thread = (items: AgentItem[], control?: LeadChatControl) => buildThread({
+const absent: AnswerLstat = () => { throw Object.assign(new Error('Missing'), { code: 'ENOENT' }) }
+const thread = (items: AgentItem[], control?: LeadChatControl, showAnswerRoutes = true) => buildThread({
   id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
     turns: [{ id: turnId('turn'), status: 'completed', items }] } as Session,
   running: false, project: 'project', pending: [], decided: [], ...(control ? { leadControl: control } : {}),
+  ...(showAnswerRoutes ? { projectAnswer: text => scrubAnswer(text, [cwd, '/Users/jane'], absent) } : {}),
 }, { home: '/Users/jane', seat: 'Agent' })
 const run = (output: string): AgentItem => ({ id: itemId('run'), type: 'command', command: 'pnpm test', cwd, origin: 'agent', status: 'failed', actions: [], output, exitCode: 1 })
 const change = (path: string, diff: string): AgentItem => ({ id: itemId(path), type: 'fileChange', status: 'completed', changes: [{ path, kind: { type: 'update' }, diff }] })
 const work = (result: ReturnType<typeof thread>) => result.turns.find(t => t.type === 'work')!
 const changes = (result: ReturnType<typeof thread>) => result.turns.find(t => t.type === 'changes')!
+
+test('only the final agent answer in a phone thread can show an inline API route', () => {
+  const text = 'Path: `/v2/headers`'
+  const result = thread([
+    { id: itemId('you'), type: 'userMessage', content: [{ type: 'text', text }] },
+    { id: itemId('commentary'), type: 'assistantMessage', phase: 'commentary', text },
+    { id: itemId('answer'), type: 'assistantMessage', phase: 'final', text },
+  ])
+  assert.deepEqual(result.turns.map(turn => turn.type === 'agent' ? turn.markdown : turn.type === 'you' ? turn.text : turn.type),
+    ['Path: `…`', 'work', text])
+})
+
+test('a shared thread projection for Lead keeps legacy answer redaction', () => {
+  const result = thread([{ id: itemId('answer'), type: 'assistantMessage', text: '`/v2/headers`' }], undefined, false)
+  assert.equal(result.turns[0]?.type === 'agent' && result.turns[0].markdown, '`…`')
+})
 
 test('an empty title and preview fall back to the desktop first-ask rule without injected context', () => {
   const result = buildThread({
@@ -31,6 +51,61 @@ test('phone user words drop desk context without a verified Lead source', () => 
   const result = thread([{ id: itemId('you'), type: 'userMessage', content: [deskContextContent(wrapContext('Workspace', 'Message for host: private injection')), { type: 'text', text: 'Fix the bug.' }] }])
   assert.deepEqual(result.turns[0], { type: 'you', id: result.turns[0]!.id, text: 'Fix the bug.', attachments: [] })
   assert.ok(!JSON.stringify(result).includes('<context'))
+})
+
+const jobContext = (title: string) => deskContextContent(wrapContext(JOB_NOTICE_SOURCE, [
+  'HarnessDesk wrote this notice; the user did not. A background job you started has ended.',
+  '',
+  'job_4f2a9c: succeeded (plugin acme.jobs, kind wait)',
+  'Title:',
+  `| ${title}`,
+  'Log, last lines:',
+  '| Internal job output stays on the desk.',
+  '',
+  'For more, call job_status with a job id.',
+  '',
+  'Carry on with the work this was part of. If nothing is left to do, say so in a line.',
+].join('\n')))
+
+test('the phone shows what woke the agent before its work and reply', () => {
+  const result = buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd,
+      status: { type: 'idle' }, createdAt: 1, updatedAt: 3000, itemsLoaded: true,
+      turns: [
+        { id: turnId('first'), status: 'completed', items: [{ id: itemId('first'), type: 'assistantMessage', text: 'I started the job.' }] },
+        { id: turnId('woken'), status: 'completed', startedAt: 1000, completedAt: 3000, items: [
+          { id: itemId('job-context'), type: 'userMessage', content: [jobContext('Wait a while')] },
+          { id: itemId('reply'), type: 'assistantMessage', text: 'The job is done.' },
+        ] },
+      ] },
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' })
+  assert.deepEqual(result.turns.map(row => row.type), ['agent', 'agent', 'work', 'agent'])
+  assert.deepEqual(result.turns[1], { type: 'agent', id: result.turns[1]!.id, notice: true, markdown: 'Background job ended: Wait a while, succeeded' })
+  assert.equal(new Set(result.turns.map(row => row.id)).size, 4)
+})
+
+test('the phone shows the desk notice when nobody was woken', () => {
+  const note = 'Background job “Wait a while” succeeded. The agent was not woken: waking the agent for job ends is off in Settings › Permissions.'
+  const result = thread([
+    { id: itemId('other-notice'), type: 'notice', kind: 'conversation:compacted', text: 'Context was compacted.' },
+    { id: itemId('job-note'), type: 'notice', kind: JOB_NOTICE_KIND, text: note },
+  ])
+  assert.deepEqual(result.turns.map(({ id: _id, ...row }) => row), [{ type: 'agent', notice: true, markdown: note }])
+})
+
+test('phone job context and notes redact a path inside the job title', () => {
+  const title = 'Archive /home/jane/private/report.zip'
+  const result = thread([
+    { id: itemId('job-context'), type: 'userMessage', content: [jobContext(title)] },
+    { id: itemId('job-note'), type: 'notice', kind: JOB_NOTICE_KIND, text: `Background job “${title}” succeeded.` },
+    { id: itemId('job-short-path'), type: 'userMessage', content: [jobContext('/tmp/i')] },
+  ])
+  assert.deepEqual(result.turns.map(({ id: _id, ...row }) => row), [
+    { type: 'agent', notice: true, markdown: 'Background job ended: Archive …, succeeded' },
+    { type: 'agent', notice: true, markdown: 'Background job “Archive …” succeeded.' },
+    { type: 'agent', notice: true, markdown: 'Background job ended: …, succeeded' },
+  ])
 })
 
 test('verified Lead words drop unrelated injections and retain attribution', () => {

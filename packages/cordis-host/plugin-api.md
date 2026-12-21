@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.4.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.5.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -699,6 +699,7 @@ readonly PluginManifest.permissions.workspace?: {…}
 readonly PluginManifest.permissions.workspace.read: boolean
 readonly PluginManifest.permissions.workspace.write: boolean
 readonly PluginManifest.proposedApi?: readonly string[]
+readonly PluginManifest.requires?: PluginRequirements
 readonly PluginManifest.source?: PluginSource
 readonly PluginManifest.toolsDescription?: string
 readonly PluginManifest.version?: string
@@ -716,6 +717,9 @@ readonly PluginManifestFile.main?: string
 readonly PluginManifestFile.name?: string
 readonly PluginManifestFile.permissions?: PluginManifestPermissions
 readonly PluginManifestFile.proposedApi?: readonly string[]
+readonly PluginManifestFile.requires?: {…}
+readonly PluginManifestFile.requires.os?: readonly string[]
+readonly PluginManifestFile.requires.programs?: readonly string[]
 readonly PluginManifestFile.toolsDescription?: string
 readonly PluginManifestFile.version?: string
 PluginManifestPermissions: interface
@@ -745,6 +749,9 @@ readonly PluginManifestSecret.kind: "asc-jwt" | "basic" | "bearer" | "google-ser
 readonly PluginManifestSecret.label?: string
 readonly PluginManifestSecret.name: string
 readonly PluginManifestSecret.read?: boolean
+PluginRequirements: interface
+readonly PluginRequirements.os?: readonly ("linux" | "macos" | "windows")[]
+readonly PluginRequirements.programs?: readonly string[]
 PluginSecretDeclaration: interface
 readonly PluginSecretDeclaration.hosts?: readonly string[]
 readonly PluginSecretDeclaration.kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
@@ -925,6 +932,8 @@ ArtifactsApi: interface
 ArtifactsApi.list: (filter?: { readonly job?: string; readonly kind?: ArtifactKind }) => Promise<readonly ArtifactFacts[]>
 ArtifactsApi.open: (reference: string, range?: ArtifactRange) => Promise<Uint8Array<ArrayBufferLike>>
 ArtifactsApi.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
+ConfigApi: interface
+ConfigApi.get: () => Promise<Readonly<Record<string, unknown>>>
 ConsentApi: interface
 ConsentApi.request: (input: ConsentRequest) => Promise<ConsentResponse>
 ConsentApi.use: (token: string, spend: ConsentSpendRequest) => Promise<boolean>
@@ -943,6 +952,7 @@ readonly ConsentSpendRequest.details?: Readonly<Record<string, boolean | number 
 ConsentVerdict: type = "no" | "observe" | "yes"
 readonly HarnessContext.app: AppApi
 readonly HarnessContext.artifacts: ArtifactsApi
+readonly HarnessContext.config: ConfigApi
 readonly HarnessContext.consent: ConsentApi
 readonly HarnessContext.jobs: JobsApi
 readonly HarnessContext.notify: NotifyApi

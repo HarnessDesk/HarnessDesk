@@ -181,11 +181,13 @@ for (const theme of WALL_THEMES) {
     const [a, b, track] = [await send.boundingBox(), await stop.boundingBox(), await corner.boundingBox()]
     expect(a && b && track).toBeTruthy()
     expect(a!.x + a!.width, 'Stop starts after Send ends').toBeLessThanOrEqual(b!.x)
-    for (const box of [a!, b!]) {
-      expect(box.x, 'each coin lies inside the corner').toBeGreaterThanOrEqual(track!.x - 0.5)
-      expect(box.x + box.width).toBeLessThanOrEqual(track!.x + track!.width + 0.5)
-    }
-    // The corner clips what overflows it: each coin is drawn whole, not under the other.
+    // The corner fits what it draws: Send later may sit inboard of Send, but no empty room does.
+    const first = await corner.evaluate((node) => Math.min(...[...node.querySelectorAll<HTMLElement>('button')]
+      .filter((button) => button.offsetParent).map((button) => button.getBoundingClientRect().left)))
+    expect(first, 'the corner starts at its first control').toBeCloseTo(track!.x, 0)
+    expect(a!.x, 'Send lies inside the corner').toBeGreaterThanOrEqual(track!.x - 0.5)
+    expect(b!.x + b!.width, 'the corner ends at Stop').toBeCloseTo(track!.x + track!.width, 0)
+    // Each coin is drawn whole and can be reached at its center.
     const drawn = await corner.evaluate((node) => [...node.querySelectorAll<HTMLElement>('[data-slot="composer-send"]')].map((coin) => {
       const box = coin.getBoundingClientRect()
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)

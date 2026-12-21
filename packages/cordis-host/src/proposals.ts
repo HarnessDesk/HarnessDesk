@@ -1,4 +1,4 @@
-import type { PluginInstanceId, PluginPermissions } from '@harnessdesk/protocol'
+import type { JsonSchema, PluginInstanceId, PluginPermissions } from '@harnessdesk/protocol'
 
 import { createAppApi, type AppApi } from './app.js'
 import type { PermissionGate } from './permissions.js'
@@ -66,6 +66,8 @@ export interface ProposalScope {
    */
   readonly runtime: HostRuntime
   readonly registered: RegisteredPlugin
+  /** The manifest's `configSchema`, for a proposal that answers with the plugin's settings (`config.ts`). */
+  readonly configSchema?: JsonSchema
 }
 
 /** One proposal: the `ctx` member it adds, one line saying what it is, and how to make it for one plugin. */

@@ -1,5 +1,5 @@
 /**
- * The HarnessDesk plugin API, version 1.4.0: what `ctx` offers (`HarnessContext`),
+ * The HarnessDesk plugin API, version 1.5.0: what `ctx` offers (`HarnessContext`),
  * the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json`
  * (`PluginManifestFile`).
  *
@@ -12,7 +12,7 @@
 declare const brand: unique symbol
 
 /** The plugin API version these declarations describe; `engines.harnessdesk` in a manifest names a range of it. */
-export type PluginApiVersion = '1.4.0'
+export type PluginApiVersion = '1.5.0'
 
 export type AndroidAction = { center: PixelPoint; durationMs: number; endDistance: number; frameId?: string; kind: "pinch"; startDistance: number } | { durationMs: number; frameId?: string; from: PixelPoint; kind: "swipe"; to: PixelPoint } | { durationMs: number; frameId?: string; kind: "longPress"; x: number; y: number } | { frameId?: string; kind: "drag"; path: readonly TimedPoint[] } | { kind: "rotateDevice"; orientation: IosOrientation }
 
@@ -920,6 +920,7 @@ export interface PluginManifest {
     }
   }
   readonly proposedApi?: readonly string[]
+  readonly requires?: PluginRequirements
   readonly source?: PluginSource
   readonly toolsDescription?: string
   readonly version?: string
@@ -941,6 +942,10 @@ export interface PluginManifestFile {
   readonly name?: string
   readonly permissions?: PluginManifestPermissions
   readonly proposedApi?: readonly string[]
+  readonly requires?: {
+    readonly os?: readonly string[]
+    readonly programs?: readonly string[]
+  }
   readonly toolsDescription?: string
   readonly version?: string
 }
@@ -978,6 +983,11 @@ export interface PluginManifestSecret {
   readonly label?: string
   readonly name: string
   readonly read?: boolean
+}
+
+export interface PluginRequirements {
+  readonly os?: readonly ("linux" | "macos" | "windows")[]
+  readonly programs?: readonly string[]
 }
 
 export interface PluginSecretDeclaration {
@@ -1234,6 +1244,11 @@ export interface ArtifactsApi {
 }
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface ConfigApi {
+  get: () => Promise<Readonly<Record<string, unknown>>>
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface ConsentApi {
   request: (input: ConsentRequest) => Promise<ConsentResponse>
   use: (token: string, spend: ConsentSpendRequest) => Promise<boolean>
@@ -1267,6 +1282,7 @@ export type ConsentVerdict = "no" | "observe" | "yes"
 export interface ProposedApis {
   readonly app: AppApi
   readonly artifacts: ArtifactsApi
+  readonly config: ConfigApi
   readonly consent: ConsentApi
   readonly jobs: JobsApi
   readonly notify: NotifyApi
