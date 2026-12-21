@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A connected phone hears when the Lead is turned on or off.** Turning the Lead on in Settings › Lead sent nothing to connected phones, so a phone that had seen it off kept showing it off until it reconnected. The desk now sends the Lead to connected phones when it is turned on, and tells them when it is turned off, once each time.
 - **The phone keeps a desk app for five minutes in the background.** Going to another app on the phone (a password manager, Messages for a code) paused **Use apps**, and after a minute the desk ended the session; it now waits five minutes. The phone holds the computer all that time, as it does in front: the desk's indicator stays up, agents that ask for the computer are told it is busy, and Esc at the desk or **Stop** in Settings › Mobile still ends it at once.
 - **Claude signs in without a separate Claude CLI.** With none installed, sign-in, sign-out and the account check run the copy of Claude Code that ships with HarnessDesk, the same one the agent already ran, instead of failing because `claude` was not found. Settings shows that copy as the one in use, and installing the CLI stays optional.
 - **A paired phone is told whether the desk is a Mac, a PC or a Linux computer.** The desk now says which, as one word, inside the encrypted session when a phone pairs or signs in, so the phone can name the computer rather than say "computer" for every desk. Nothing else about the computer is sent.
