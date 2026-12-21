@@ -710,7 +710,7 @@ test('the sender says whether a push can reach a phone, by the facts it sends by
   // The account says nothing of the phone's push registration, so without the phone's own word this is not a yes.
   assert.equal(await sender.reach(linked.id), 'unconfirmed')
   assert.equal(await sender.reach(linked.id, { notifications: 'allowed', registered: true }), null)
-  assert.equal(await sender.reach(nearby.id), 'not-linked', 'paired on this network, not signed in to the account')
+  assert.equal(await sender.reach(nearby.id), 'signed-in-not-linked', 'paired on this network, so not linked by the account: a new code links it')
   assert.equal(await sender.reach(keyless.id), 'no-push-key')
   assert.equal(await sender.reach('nobody'), 'not-linked', 'a phone this desk does not hold')
   account.snapshot = signedIn([linked], false)
@@ -744,7 +744,7 @@ test('whether a phone can be alerted while closed rests on what the phone said o
   assert.equal(phoneReach(null, [linked], linked.id, ready), 'no-account')
   assert.equal(phoneReach({ status: 'signedOut', desk: { name: 'Test desk', reachable: true }, phones: [] }, [linked], linked.id, ready), 'no-account')
   assert.equal(phoneReach(signedIn([linked], false), [linked], linked.id, ready), 'not-reachable')
-  assert.equal(phoneReach(signedIn([]), [linked], linked.id, ready), 'not-linked')
+  assert.equal(phoneReach(signedIn([]), [linked], linked.id, ready), 'signed-in-not-linked')
 })
 
 test('each reason has its own sentence, and none but a confirmed yes promises a notification with the app closed', () => {
@@ -786,7 +786,7 @@ test('the phone link answers a phone by its own report, keeps the report for tha
     let changes = 0
     const off = running.control.onChange(() => { changes++ })
     assert.deepEqual(row(linked.id), phoneAlertsOf('unconfirmed'), 'nothing heard from the phone yet')
-    assert.deepEqual(row(nearby.id), phoneAlertsOf('not-linked'))
+    assert.deepEqual(row(nearby.id), phoneAlertsOf('signed-in-not-linked'))
     assert.deepEqual(await running.control.alerts(linked.id, { notifications: 'notAsked', registered: false }), phoneAlertsOf('not-allowed'))
     assert.deepEqual(row(linked.id), phoneAlertsOf('not-allowed'), 'the row says what the phone was told')
     assert.ok(changes >= 1, 'the window hears that the row moved')
@@ -822,7 +822,9 @@ test('a phone that says it is signed out is not linked whatever the account list
   assert.equal(phoneReach(status, [linked, nearby], linked.id, { notifications: 'allowed', registered: false, account: 'signedOut' }), 'not-linked')
   assert.equal(phoneReach(status, [linked, nearby], nearby.id, { ...ready, account: 'signedIn' }), 'signed-in-not-linked')
   assert.equal(phoneReach(status, [linked, nearby], nearby.id, { ...ready, account: 'signedOut' }), 'not-linked')
-  assert.equal(phoneReach(status, [linked, nearby], nearby.id, ready), 'not-linked', 'a phone that does not say keeps today\'s answer')
+  // A phone that has not said, which is every phone that cannot reach the desk, is still one the account does not link
+  // here: the row tells it to pair again rather than call it signed out (#2743).
+  assert.equal(phoneReach(status, [linked, nearby], nearby.id, ready), 'signed-in-not-linked', 'a phone that does not say is told to pair again')
   assert.match(phoneAlertsOf('signed-in-not-linked').said, /show a new code in Settings › Mobile on the computer/)
 })
 

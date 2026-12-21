@@ -335,6 +335,8 @@ test('the window’s stop and the phone’s stop are the person’s, recorded ri
     personStopping: (chat: string) => record(chat),
     // A stop ends the turn's browser questions and hand-off too.
     browserTurnStopped: (runtime: string, sessionId: string) => { browserEnded.push(`${runtime}:${sessionId}`) },
+    // No chat here has a queue for a stop to hold.
+    registry: { get: () => undefined },
     sessions: {
       live: async (params: { runtime: string; sessionId: string }) => ({ interrupt: async () => {
         order.push(`interrupt:${params.runtime}:${params.sessionId}`); if (interruptFails) throw new Error('the agent is gone') } }),

@@ -608,20 +608,35 @@ export class PluginHostProcess {
       if (!Number.isSafeInteger(value) || (value as number) < 0) throw new Error(`${key} is a whole number of bytes.`)
       return value as number
     }
+    // A wait is the host's work, not the plugin's: the call's deadline holds while it lasts.
+    const waitMs = typeof params['waitMs'] === 'number' && Number.isFinite(params['waitMs']) && params['waitMs'] > 0 ? params['waitMs'] : undefined
+    const waiting = async <T>(work: () => Promise<T>): Promise<T> => {
+      const release = waitMs !== undefined ? leased?.hold() : undefined
+      try { return await work() } finally { release?.() }
+    }
+    // The child says when a read or a stop is its agent's tool; only a lease an agent's call holds is believed, and
+    // the conversation is the lease's.
+    const agent = params['agent'] === true && leased?.started?.by === 'agent' ? leased.started.scope : undefined
     switch (method) {
       case 'jobs/start': {
         const kind = text('kind')
         const scope = leased?.started ? leased.started.scope : await this.#options.openProject?.()
-        return work.startJob(plugin, {
+        return waiting(() => work.startJob(plugin, {
           kind,
           ...(params['input'] !== undefined ? { input: params['input'] } : {}),
           ...(scope ? { scope } : {}),
           startedBy: leased?.started?.by ?? 'plugin',
-        })
+          ...(waitMs !== undefined ? { waitMs } : {}),
+        }))
       }
-      case 'jobs/status': return work.jobStatus(plugin, text('jobId'))
+      case 'jobs/status':
+        return waiting(() => work.jobStatus(plugin, text('jobId'), params['agent'] === true ? {
+          ...(agent ? { reader: agent } : {}),
+          ...(waitMs !== undefined ? { waitMs } : {}),
+          ...(params['wholeLog'] === true ? { wholeLog: true } : {}),
+        } : undefined))
       case 'jobs/list': return work.listJobs(plugin)
-      case 'jobs/stop': return work.stopJob(plugin, text('jobId'))
+      case 'jobs/stop': return work.stopJob(plugin, text('jobId'), agent)
       case 'jobs/progress': {
         const progress = (params['progress'] ?? {}) as { fraction?: unknown; message?: unknown }
         await work.jobProgress(plugin, text('jobId'), {

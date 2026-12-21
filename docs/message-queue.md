@@ -45,6 +45,7 @@ real keystrokes and mouse clicks.
 | The turn is **stopped** | The queue **holds**. Nothing sent, nothing lost ✓ |
 | The turn **fails** — a limit, a crash | The same hold, carrying the backend's own reason |
 | The agent goes down | Held, not dropped |
+| You **deny** a request **with a reason** | The reason goes next, ahead of what was already waiting and past any hold — even when the agent takes the refusal as the end of its turn. A Stop you press after it still holds, with the reason first ✓ |
 
 ### While it waits
 
@@ -61,6 +62,22 @@ real keystrokes and mouse clicks.
 
 A held queue puts its conversation in the sidebar's **Needs you** band, because
 that is exactly what it is.
+
+### From the phone
+
+A paired phone sees the same queue: each waiting reply's words (scrubbed and
+cut like the transcript) and, when it holds, the reason. It can do what the
+strip does with the whole queue, at the Run tier (`workspace/session/queue`).
+
+| On the phone | What happens |
+| --- | --- |
+| **Continue** on a held queue | The head goes out; the queue resumes, as **Send now** on the desk ✓ |
+| Take back one waiting reply | That one is gone; the rest keep their order and status. One already on its way to the agent is refused ✓ |
+| **Discard** | The whole queue is thrown away ✓ |
+| Send a reply while the queue holds | It goes behind the held replies and releases them, in the order typed ✓ |
+| A message from the Lead while it holds | Refused: releasing the person's held replies is the person's choice |
+
+A Team seat's queue belongs to its Team and is not shown or moved from a phone.
 
 ### Sending later
 
@@ -248,9 +265,10 @@ and editing never changes the composer or its draft.
   `QueueStatus`, `emptyQueue`.
 - `packages/protocol/src/events.ts` — `session/queue`, the whole list replacing
   the previous one.
-- `packages/protocol/src/wire.ts` — `turn/queue`, `turn/queue/cancel`,
-  `turn/queue/update`, `turn/queue/move`, `turn/queue/flush`,
-  `turn/queue/now`, `turn/queue/clear`, and `queues` on the `sync` notification.
+- `packages/protocol/src/wire.ts` — `turn/queue` (and its `afterDeny`),
+  `turn/queue/cancel`, `turn/queue/update`, `turn/queue/move`,
+  `turn/queue/flush`, `turn/queue/now`, `turn/queue/clear`, and `queues` on the
+  `sync` notification; `workspace/session/queue` for the phone.
 - `packages/server/src/send-later.ts` — `SendLaterAlarm`, the host's one timer
   for timed messages; `packages/protocol/src/session.ts` — `sendAt`,
   `SEND_LATER_MAX_MS`, `sendAtProblem`, `isDueQueued`.
@@ -263,8 +281,13 @@ and editing never changes the composer or its draft.
   `turn/queue/cancel`, `turn/queue/update`, `turn/queue/move`,
   `turn/queue/flush`, `turn/queue/now`, `turn/queue/clear`.
 - `packages/server/src/host.ts` — `#drain`, `#queueBusy`, `#sendNow`,
-  `#sendQueuedNow` (and the one stop it lets through without holding), holding
-  on uncompleted turns, and holding on runtime detach.
+  `#sendQueuedNow` (and the one stop it lets through without holding, which a
+  refusal's reason also takes through `queue.goesNext`, and a person's Stop
+  clears through `queue.stopHolds`), holding on uncompleted turns, and holding
+  on runtime detach.
+- `packages/server/src/phone-thread.ts` — `phoneQueue`, the queue as a phone
+  reads it; `packages/server/src/phone-work.ts` — `sessionQueue`, and the
+  phone reply that releases a held queue.
 - `packages/ui/src/lib/queue.ts` — `describeQueued`, `queuedLabel`.
 - `packages/ui/src/components/MessageQueue.tsx` — the strip (drag-and-drop,
   arrow buttons, editing into note chips, discard, Send now per row).
@@ -285,6 +308,12 @@ and editing never changes the composer or its draft.
   person means, on every runtime: steering where the agent can take it, a stop
   and a send where it cannot. A stop pressed on its own still holds the queue;
   only the stop this button makes is followed by the message it made room for.
+- **A refusal's reason never waits behind a hold.** It is the answer to the
+  agent's own request, so it goes next even when the refusal ended the turn;
+  only a Stop the person presses holds it. See `docs/decisions.md`.
+- **A held queue is releasable wherever the person is.** The phone shows the
+  hold and its reason and can continue or discard; a reply typed there
+  releases the queue behind what was waiting.
 - **A full queue is an error, not a drop.** A cap that silently swallowed the
   message would be the original bug wearing a different hat.
 - **An agent going down holds rather than clears.** A runtime that went down

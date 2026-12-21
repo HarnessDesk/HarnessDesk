@@ -1853,6 +1853,9 @@ class PreviewStore {
   }
   loadQuestionWait = async (): Promise<'5m'> => '5m'
   setQuestionWait = async (): Promise<boolean> => true
+  private jobWake = true
+  loadJobWake = async (): Promise<boolean> => this.jobWake
+  setJobWake = async (value: boolean): Promise<boolean> => { this.jobWake = value; return true }
   loadUnattendedCeilings = async (): Promise<'seat' | 'refuse'> => 'refuse'
   setUnattendedCeilings = async (): Promise<void> => {}
   /* A pasted sign-in code goes nowhere here, and — unlike the fallback below,
