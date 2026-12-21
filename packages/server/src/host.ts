@@ -10,7 +10,7 @@ import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { localSessionCloseOrigin } from '@harnessdesk/protocol'
+import { localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
@@ -444,8 +444,8 @@ export interface ExtensionHost extends CapabilityRegistry {
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
   /** Starts or stops the plugins that name proposed APIs, after Allow proposed APIs changed. */
   reconsiderProposedApis?(): Promise<void>
-  /** Reads a manifest for the consent dialog; imports nothing. */
-  inspectPlugin(specifier: string): Promise<{
+  /** Reads a manifest for the consent dialog; imports nothing. `index`: the plugin index's address, for `index:` specifiers. */
+  inspectPlugin(specifier: string, options?: { readonly index?: string | null }): Promise<{
     id: string
     name: string
     description?: string
@@ -454,9 +454,17 @@ export interface ExtensionHost extends CapabilityRegistry {
     permissions: readonly string[]
     alreadyInstalled: boolean
     manifestDigest: string
+    packageDigest?: string
+    update?: import('@harnessdesk/protocol').PluginUpdateReview
   }>
   /** Installs what `inspectPlugin` showed, held to the digest it reported. */
-  installPlugin(specifier: string, manifestDigest: string): Promise<string>
+  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null }): Promise<string>
+  /** Asks the sources of installed plugins for newer versions; absent where plugins are not installed from a source. */
+  checkPluginUpdates?(options: { readonly pluginId?: string; readonly index: string | null }): Promise<import('@harnessdesk/protocol').PluginUpdatesResult>
+  /** Puts back the copy a plugin's last update replaced. */
+  rollbackPlugin?(pluginId: string): Promise<void>
+  /** The plugin index at `url`, read again when `refresh` or not yet read in this run. */
+  readPluginIndex?(url: string | null, refresh?: boolean): Promise<import('@harnessdesk/protocol').PluginIndexState>
   uninstallPlugin(pluginId: string): Promise<void>
   /** An installed plugin's recent stderr and exits; absent where plugins run in no process of their own. */
   pluginLog?(pluginId: string): readonly string[]
@@ -9263,7 +9271,8 @@ export class Host {
       hostVersion: this.options.version ?? '0.1.0',
       agents: this.options.agents?.entries() ?? [],
       // Allow proposed APIs is a choice about this machine, and never travels.
-      preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE)),
+      // Nor does the plugin index: which address this machine reads plugins from is its own choice too.
+      preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE && key !== PLUGIN_INDEX_PREFERENCE)),
       transcripts: await this.#transcripts.exportAll(),
       ...(limits.length === 0 ? {} : { limits }),
       agentFolders: await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) =>
@@ -9397,7 +9406,7 @@ export class Host {
     let preferences = featurePreferences
     const patch = Object.fromEntries(Object.entries(
       typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {},
-    ).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE))
+    ).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE && key !== PLUGIN_INDEX_PREFERENCE))
     if (Object.keys(patch).length > 0) {
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()

@@ -10,6 +10,8 @@ import type {
   CapabilityContribution,
   PluginInstance,
   ProposedApiState,
+  PluginIndexState,
+  PluginUpdatesResult,
   AgentEntry,
   AgentError,
   BackgroundTask,
@@ -746,6 +748,10 @@ export interface AppSnapshot {
   readonly hiddenApps: readonly string[]
   /** Allow proposed APIs (Customize › Plugins); null until the host has answered, or where it has no plugins. */
   readonly proposedApi: ProposedApiState | null
+  /** The last update check (Customize › Plugins); null until one has run. */
+  readonly pluginUpdates: PluginUpdatesResult | null
+  /** The plugin index as last read; null until read, or where the host has none. */
+  readonly pluginIndex: PluginIndexState | null
   readonly contributions: readonly CapabilityContribution[]
 
   /**
@@ -1196,6 +1202,8 @@ const EMPTY: AppSnapshot = {
   plugins: [],
   hiddenApps: [],
   proposedApi: null,
+  pluginUpdates: null,
+  pluginIndex: null,
   contributions: [],
   detailsTab: null,
   navCanBack: false,

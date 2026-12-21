@@ -1,0 +1,161 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { NO_PERMISSIONS, type PluginIndexState, type PluginInstance, type PluginUpdatesResult, type RuntimeInfo } from '@harnessdesk/protocol'
+
+import { StoreProvider } from '../state/context'
+import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { PluginsTestPage } from '../test/plugins-test-page'
+
+/**
+ * Updates on Customize › Plugins: the check the list asks for when it opens
+ * and on request, Update and Roll back beside a row's switch, a git
+ * install's commit on its page, and the opt-in index with what it lists.
+ */
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+const runtime = { id: 'fixture', name: 'fixture', capabilities: { pluginTools: true }, presentation: { name: 'Fixture agent' } } as unknown as RuntimeInfo
+const COMMIT = '3f2a9c41d07e5b8a6c1f0e9d2b4a7c6e5f8d1a20'
+
+const installed = (id: string, name: string, version: string, source: PluginInstance['identity']['source'], extra: Partial<PluginInstance> = {}): PluginInstance =>
+  ({
+    instanceId: id, identity: { id, name, version, source }, state: { type: 'active' }, revision: 1,
+    permissions: NO_PERMISSIONS, injects: [], provides: [], contributions: [], enabled: true, ...extra,
+  }) as unknown as PluginInstance
+
+const releaseNotes = installed('release-notes', 'Release notes', '1.1.0',
+  { kind: 'git', url: 'https://example.com/acme/plugins.git', ref: 'v1.1.0', commit: COMMIT, directory: 'release-notes' },
+  { installed: { digest: `sha256:${'7c'.repeat(32)}`, previous: { version: '1.0.0' } } })
+const wordCount = installed('word-count', 'Word count', '0.3.1', { kind: 'npm', specifier: '@acme/word-count@0.3.1', version: '0.3.1' })
+
+const updates: PluginUpdatesResult = {
+  checkedAt: Date.UTC(2026, 11, 20, 17, 42),
+  updates: [
+    { pluginId: 'word-count', installed: { version: '0.3.1' }, available: { version: '0.4.0', specifier: '@acme/word-count@0.4.0' } },
+    { pluginId: 'release-notes', installed: { version: '1.1.0', commit: COMMIT } },
+  ],
+}
+
+const index: PluginIndexState = {
+  url: 'https://example.com/plugins.json',
+  entries: [
+    { id: 'changelog-lint', name: 'Changelog lint', version: '2.0.1', source: { kind: 'npm', specifier: '@acme/changelog-lint@2.0.1' }, digest: `sha256:${'1a'.repeat(32)}` },
+    { id: 'changelog-lint', name: 'Changelog lint', version: '1.9.0', source: { kind: 'npm', specifier: '@acme/changelog-lint@1.9.0' }, digest: `sha256:${'1b'.repeat(32)}` },
+    { id: 'word-count', name: 'Word count', version: '0.3.1', source: { kind: 'npm', specifier: '@acme/word-count@0.3.1' }, digest: `sha256:${'2b'.repeat(32)}` },
+    { id: 'far-future', name: 'Far future', version: '9.0.0', source: { kind: 'npm', specifier: 'far-future@9.0.0' }, digest: `sha256:${'3c'.repeat(32)}`, unavailable: 'It needs a newer HarnessDesk.' },
+  ],
+}
+
+const mount = (over: Partial<AppSnapshot> = {}) => {
+  const snapshot: AppSnapshot = {
+    ...emptySnapshot(), status: 'open', activeRuntime: runtime.id, runtimes: [runtime],
+    plugins: [releaseNotes, wordCount], contributions: [], pluginUpdates: updates, pluginIndex: index, ...over,
+  }
+  const request = vi.fn(async (method: string, params: { specifier?: string }) => method === 'plugin/inspect'
+    ? { id: params.specifier?.includes('changelog') ? 'changelog-lint' : 'word-count', name: params.specifier?.includes('changelog') ? 'Changelog lint' : 'Word count', permissions: [], alreadyInstalled: false, manifestDigest: '0'.repeat(64) }
+    : undefined)
+  const store = {
+    subscribe: () => () => {},
+    getSnapshot: () => snapshot,
+    listCapabilities: async () => [],
+    transport: { request },
+    checkPluginUpdates: vi.fn(async () => {}),
+    readPluginIndex: vi.fn(async () => {}),
+    rollbackPlugin: vi.fn(async () => {}),
+    setPluginIndex: vi.fn(async () => {}),
+  }
+  act(() => {
+    root.render(<StoreProvider store={store as unknown as AppStore}><PluginsTestPage /></StoreProvider>)
+  })
+  return { store, request }
+}
+
+const button = (text: string, within: ParentNode = container): HTMLButtonElement | undefined =>
+  [...within.querySelectorAll('button')].find((one) => one.textContent === text)
+const rowOf = (name: string) =>
+  [...container.querySelectorAll('[data-slot="row-folding"], [data-slot="row"]')].find((one) => one.querySelector('[data-slot="row-title"]')?.textContent?.startsWith(name))
+
+it('the list asks for updates and the index when it opens, and again only when asked', async () => {
+  const { store } = mount()
+  expect(store.checkPluginUpdates).toHaveBeenCalledTimes(1)
+  expect(store.checkPluginUpdates).toHaveBeenCalledWith()
+  expect(store.readPluginIndex).toHaveBeenCalledTimes(1)
+  const check = button('Check for updates')!
+  await act(async () => check.click())
+  expect(store.checkPluginUpdates).toHaveBeenCalledTimes(2)
+  expect(container.textContent).toContain('One update found at')
+})
+
+it('a row offers Update when the check found something newer, and Roll back when a copy was kept', async () => {
+  const { store, request } = mount()
+  const word = rowOf('Word count')!
+  expect(button('Update to v0.4.0', word)).toBeTruthy()
+  expect(button('Roll back to v1.0.0', word)).toBeUndefined()
+  const release = rowOf('Release notes')!
+  expect(button('Roll back to v1.0.0', release)).toBeTruthy()
+  expect([...release.querySelectorAll('button')].some((one) => one.textContent?.startsWith('Update to'))).toBe(false)
+
+  await act(async () => button('Roll back to v1.0.0', release)!.click())
+  expect(store.rollbackPlugin).toHaveBeenCalledWith('release-notes')
+
+  await act(async () => button('Update to v0.4.0', word)!.click())
+  expect(request).toHaveBeenCalledWith('plugin/inspect', { specifier: '@acme/word-count@0.4.0' })
+  expect(document.querySelector('[role="dialog"] [data-slot="dialog-head"]')!.textContent).toContain('Update Word count')
+})
+
+it('the index lists the newest version of each plugin, says why one is unavailable, and installs through the dialog', async () => {
+  const { request } = mount()
+  const section = container.querySelector('[data-plugin-section="index"]')!
+  expect(section).toBeTruthy()
+  const input = section.querySelector<HTMLInputElement>('input[aria-label="Plugin index address"]')!
+  expect(input.value).toBe('https://example.com/plugins.json')
+  const titles = [...section.querySelectorAll('[data-slot="row-title"]')].map((one) => one.textContent)
+  expect(titles).toEqual(['Index address', 'Changelog lintv2.0.1', 'Far futurev9.0.0', 'Word countv0.3.1'])
+  expect(section.textContent).toContain('It needs a newer HarnessDesk.')
+  expect(section.textContent).toContain('Unavailable')
+  expect(section.textContent).toContain('Installed')
+
+  await act(async () => button('Install', section)!.click())
+  expect(request).toHaveBeenCalledWith('plugin/inspect', { specifier: 'index:changelog-lint@2.0.1' })
+  expect(document.querySelector('[role="dialog"] [data-slot="dialog-head"]')!.textContent).toContain('Install from the index')
+})
+
+it('the index address is empty by default, and setting it hands the address to the host', async () => {
+  const { store } = mount({ pluginIndex: { url: null, entries: [] } })
+  const section = container.querySelector('[data-plugin-section="index"]')!
+  const input = section.querySelector<HTMLInputElement>('input[aria-label="Plugin index address"]')!
+  expect(input.value).toBe('')
+  expect(button('Save', section)!.disabled).toBe(true)
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'https://example.com/plugins.json')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => button('Save', section)!.click())
+  expect(store.setPluginIndex).toHaveBeenCalledWith('https://example.com/plugins.json')
+})
+
+it('a git install’s page names the commit it runs and the digest it was installed with', async () => {
+  mount()
+  const opener = [...container.querySelectorAll('button[class*="_rowButton_"]')].find((one) => one.textContent?.includes('Release notes'))!
+  await act(async () => (opener as HTMLButtonElement).click())
+  expect(container.textContent).toContain('git')
+  expect(container.textContent).toContain(COMMIT.slice(0, 12))
+  expect(container.textContent).toContain('v1.1.0')
+  expect(container.textContent).toContain('sha256:7c7c7c7c7c7c')
+})

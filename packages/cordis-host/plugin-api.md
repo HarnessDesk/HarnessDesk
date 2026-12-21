@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.4.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.5.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -705,7 +705,7 @@ readonly PluginSecretDeclaration.kind: "asc-jwt" | "basic" | "bearer" | "google-
 readonly PluginSecretDeclaration.label: string
 readonly PluginSecretDeclaration.name: string
 readonly PluginSecretDeclaration.read?: true
-PluginSource: type = { readonly integrity?: string; readonly kind: "npm"; readonly specifier: string; readonly version?: string } | { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string }
+PluginSource: type = { readonly commit: string; readonly directory?: string; readonly kind: "git"; readonly ref: string; readonly url: string } | { readonly integrity?: string; readonly kind: "npm"; readonly specifier: string; readonly version?: string } | { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string }
 PointerOptions: interface
 readonly PointerOptions.button?: "left" | "middle" | "right"
 readonly PointerOptions.count?: number

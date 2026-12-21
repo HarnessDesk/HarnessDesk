@@ -88,3 +88,72 @@ it('an update that adds a screen marks the line New and says what the screen can
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain('A page of its own in the sidebar, with no network and no view of the desk.')
   } finally { await act(async () => root.unmount()); box.remove() }
 })
+
+it('an update shows only what it changes in the grants, grouped, with the guide for a major plugin API step', async () => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box), close = vi.fn(), notice = vi.fn(), checkPluginUpdates = vi.fn()
+  const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+  const request = vi.fn(async (method: string) => method === 'plugin/inspect'
+    ? {
+        id: 'word-count', name: 'Word count', version: '0.4.0',
+        // The whole manifest still says it reads the project; the review does not say so again.
+        permissions: ['Read files in the open project', 'Reach api.example.com'],
+        alreadyInstalled: true, manifestDigest: 'e'.repeat(64),
+        update: {
+          from: { version: '0.3.1' },
+          changes: [
+            { area: 'permission', change: 'added', line: 'Reach api.example.com' },
+            { area: 'action', change: 'changed', line: 'Post the count to the pull request', was: 'Post the count as a comment', note: 'It can no longer be undone' },
+            { area: 'proposal', change: 'removed', line: 'Uses the proposed API jobs' },
+            { area: 'requirement', change: 'added', line: 'Needs pandoc on this computer' },
+          ],
+          apiStep: { from: 1, to: 2, guide: 'https://example.com/docs/plugin-api/upgrades/2.0.0.md' },
+        },
+      }
+    : undefined)
+  const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice, checkPluginUpdates } as unknown as AppStore
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="@acme/word-count@0.4.0" purpose="update" onClose={close} /></StoreProvider>))
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('[data-slot="dialog-head"]')!.textContent).toContain('Update Word count')
+    expect(dialog.textContent).toContain('v0.3.1 → v0.4.0')
+    expect(dialog.textContent).not.toContain('Read files in the open project')
+    const areas = [...dialog.querySelectorAll('[data-update-area]')].map(area => area.getAttribute('data-update-area'))
+    expect(areas).toEqual(['permission', 'action', 'proposal', 'requirement'])
+    const titles = [...dialog.querySelectorAll('[data-slot="row-title"]')].map(row => row.textContent)
+    expect(titles).toEqual(expect.arrayContaining([
+      'What it may do', 'Reach api.example.comNew',
+      'Steps that wait for you', 'Post the count to the pull requestChanged',
+      'Proposed APIs', 'Uses the proposed API jobsRemoved',
+      'What it needs', 'Needs pandoc on this computerNew',
+    ]))
+    expect(dialog.textContent).toContain('It can no longer be undone. Before: Post the count as a comment')
+    expect(dialog.textContent).toContain('Made for plugin API 2, a major step from 1.')
+    await act(async () => [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Read the upgrade guide')!.click())
+    expect(open).toHaveBeenCalledWith('https://example.com/docs/plugin-api/upgrades/2.0.0.md', '_blank', 'noopener,noreferrer')
+
+    const footer = dialog.querySelector('[data-slot="dialog-footer"]')!
+    expect([...footer.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Update and enable', 'Cancel'])
+    await act(async () => [...footer.querySelectorAll('button')].find(button => button.textContent === 'Update and enable')!.click())
+    expect(request).toHaveBeenLastCalledWith('plugin/install', { specifier: '@acme/word-count@0.4.0', manifestDigest: 'e'.repeat(64) })
+    expect(notice).toHaveBeenCalledWith('info', 'Word count updated to v0.4.0.')
+    expect(checkPluginUpdates).toHaveBeenCalledWith('word-count')
+    expect(close).toHaveBeenCalledOnce()
+  } finally { open.mockRestore(); await act(async () => root.unmount()); box.remove() }
+})
+
+it('an update that changes no grant says so, rather than showing the manifest again', async () => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  const request = vi.fn(async (method: string) => method === 'plugin/inspect'
+    ? { id: 'word-count', name: 'Word count', version: '0.3.2', permissions: ['Read files in the open project'], alreadyInstalled: true, manifestDigest: 'f'.repeat(64), update: { from: { version: '0.3.1' }, changes: [] } }
+    : undefined)
+  const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice: vi.fn() } as unknown as AppStore
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="@acme/word-count@0.3.2" purpose="update" onClose={vi.fn()} /></StoreProvider>))
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('This version asks for nothing new, and gives up nothing it had.')
+    expect(dialog.textContent).not.toContain('Read files in the open project')
+    expect(dialog.querySelector('[data-update-area]')).toBeNull()
+  } finally { await act(async () => root.unmount()); box.remove() }
+})

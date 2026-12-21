@@ -81,7 +81,20 @@ export {
   type InstalledManifest,
   type InstalledPlugin,
 } from './installer.js'
-export { ConsentRecord, consentPath, manifestDigest, type ConsentCheck } from './plugin-consent.js'
+export {
+  previousCopy,
+  readInstallRecord,
+  readInstalledForReview,
+  recordedIndex,
+  rollback,
+  type InstallOptions,
+  type SwapFs,
+} from './installer.js'
+export { GitSourceError, fetchGitSource, listRemoteTags, parseTags } from './git-source.js'
+export { packageDigest } from './package-digest.js'
+export { checkInstalled, checkUpdates, grantChanges, updateReview, type InstalledForCheck, type UpdateSources } from './plugin-updates.js'
+export { PluginIndexError, checkIndexUrl, fetchPluginIndex, parsePluginIndex } from './plugin-index.js'
+export { ConsentRecord, consentPath, manifestDigest, type ConsentCheck, type ConsentEntry } from './plugin-consent.js'
 export type { HarnessContext, HarnessPluginModule } from './context.js'
 export { ALL_PERMISSIONS, type WorkspaceState } from './runtime.js'
 export type {

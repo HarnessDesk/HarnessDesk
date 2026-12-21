@@ -94,17 +94,44 @@ const installStore = previewStore({ ...store.getSnapshot(), theme, plugins: [app
     : undefined,
 }
 
+/** An update a check found: only what it changes in the grants, and the guide for the major plugin API step it takes. */
+const updateStore = previewStore({ ...store.getSnapshot(), theme, plugins: [app('word-count', 'Word count', { app: undefined })] })
+;(updateStore as unknown as { transport: { request: (method: string) => Promise<unknown> } }).transport = {
+  request: async (method: string) => method === 'plugin/inspect'
+    ? {
+        id: 'word-count', name: 'Word count', version: '0.4.0', permissions: ['Read files in the open project', 'Reach api.example.com'],
+        alreadyInstalled: true, manifestDigest: 'e'.repeat(64), source: { kind: 'npm', specifier: '@acme/word-count@0.4.0', version: '0.4.0' },
+        update: {
+          from: { version: '0.3.1' },
+          changes: [
+            { area: 'permission', change: 'added', line: 'Reach api.example.com' },
+            { area: 'action', change: 'changed', line: 'Post the count to the pull request', was: 'Post the count as a comment', note: 'It can no longer be undone' },
+            { area: 'proposal', change: 'removed', line: 'Uses the proposed API jobs' },
+            { area: 'requirement', change: 'added', line: 'Needs pandoc on this computer' },
+          ],
+          apiStep: { from: 1, to: 2, guide: 'https://github.com/HarnessDesk/HarnessDesk/blob/main/docs/plugin-api/upgrades/2.0.0.md' },
+        },
+      }
+    : undefined,
+}
+
 /** The dialog alone has no App to put the theme on the page, so this frame puts it there itself. */
 const Themed = () => { useTheme(); return null }
 
 export const AppTierFrames = () => {
   const scene = params.get('scene')
   const [install, setInstall] = useState(true)
+  const [update, setUpdate] = useState(true)
   const show = (name: string) => !scene || scene === name
   return <div className="grid gap-4 bg-background p-4 text-foreground">
     {show('install') && <Frame id="app-install" title="Update that adds a screen — the new line, marked New">
       <div className="relative h-[700px]" style={{ transform: 'translateZ(0)' }}>
         <Mount with={installStore}><Themed />{install && <InstallPlugin source="@acme.dev/video-studio" onClose={() => setInstall(false)} />}</Mount>
+      </div>
+    </Frame>}
+    {show('update') && <Frame id="app-update" title="An update a check found — only what it changes in the grants">
+      <div className="relative h-[700px]" style={{ transform: 'translateZ(0)' }}>
+        <Mount with={updateStore}><Themed />{update && <InstallPlugin source="@acme/word-count@0.4.0" purpose="update" onClose={() => setUpdate(false)} />}</Mount>
       </div>
     </Frame>}
     {show('ready') && <Frame id="app-ready" title={params.has('plain') ? 'In a plain browser — no sandbox, so no page' : "Apps group and the desk's bar (the page itself draws only in the desktop app)"}><AppDesk plugins={SCENES.running} ready /></Frame>}

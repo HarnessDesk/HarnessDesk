@@ -27,9 +27,16 @@ export const consentPath = (pluginsDirectory: string): string =>
  */
 export type ConsentCheck = 'agreed' | 'recorded' | 'changed'
 
-interface Entry {
+export interface ConsentEntry {
   readonly manifest: string
+  /**
+   * The manifest agreed to for the copy the last install replaced, which is
+   * kept for rollback (`installer.ts`): a rollback puts that copy back only
+   * while its manifest is still this one.
+   */
+  readonly previous?: string
 }
+type Entry = ConsentEntry
 
 /**
  * The digest of a manifest file's bytes: what the install dialog shows the
@@ -58,9 +65,24 @@ export class ConsentRecord {
     return this.#serialised(async () => {
       const entries = await this.#read()
       const previous = entries[id]?.manifest
-      entries[id] = { manifest }
+      entries[id] = { manifest, ...(previous !== undefined ? { previous } : {}) }
       await this.#write(entries)
       return previous
+    })
+  }
+
+  /** Everything recorded for `id`, so a caller whose next step fails can put all of it back with `put`. */
+  async entry(id: string): Promise<ConsentEntry | undefined> {
+    return (await this.#read())[id]
+  }
+
+  /** Writes `entry` for `id` as it is, or forgets `id` when it is undefined. */
+  put(id: string, entry: ConsentEntry | undefined): Promise<void> {
+    if (entry === undefined) return this.forget(id)
+    return this.#serialised(async () => {
+      const entries = await this.#read()
+      entries[id] = { manifest: entry.manifest, ...(entry.previous !== undefined ? { previous: entry.previous } : {}) }
+      await this.#write(entries)
     })
   }
 
@@ -140,7 +162,9 @@ export class ConsentRecord {
       if (typeof manifest !== 'string' || !/^[0-9a-f]{64}$/.test(manifest)) {
         throw new Error(`${this.path} has an entry for "${id}" that is not a consent record.`)
       }
-      out[id] = { manifest }
+      // The kept copy's manifest: one that does not read only means no rollback is offered.
+      const previous = (value as { previous?: unknown }).previous
+      out[id] = { manifest, ...(typeof previous === 'string' && /^[0-9a-f]{64}$/.test(previous) ? { previous } : {}) }
     }
     return out
   }

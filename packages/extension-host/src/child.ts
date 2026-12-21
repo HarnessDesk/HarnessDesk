@@ -10,6 +10,9 @@ import {
   ExtensionKernel,
   install,
   uninstall,
+  rollback,
+  checkInstalled,
+  fetchPluginIndex,
   iosReplyTimeoutMs, computerReplyTimeoutMs, currentIosInvocation, withIosInvocation, type IosCapability,
   setBrowserEngine,
   setBrowserSettings,
@@ -587,12 +590,30 @@ const handlers: Handlers = {
   },
   'plugin/inspect': (params) => {
     onlyInstaller('inspect packages')
-    return kernel.inspectPlugin(params.specifier)
+    return kernel.inspectPlugin(params.specifier, params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {})
   },
   // Copies the package into place and nothing more: the plugin's own process imports it.
   'plugin/install': async (params) => {
     onlyInstaller('install packages')
-    return { id: (await install(params.specifier, params.manifestDigest)).id }
+    return {
+      id: (await install(params.specifier, params.manifestDigest, {
+        ...(params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {}),
+        ...(params.index !== undefined ? { index: params.index } : {}),
+      })).id,
+    }
+  },
+  'plugin/rollback': async (params) => {
+    onlyInstaller('roll packages back')
+    return rollback(params.pluginId, params.expect)
+  },
+  // The host's fetches for plugins happen here, as installs do: the update check and the index.
+  'plugin/updates': async (params) => {
+    onlyInstaller('check packages for updates')
+    return checkInstalled(params.plugins, params.index)
+  },
+  'plugin/index/fetch': async (params) => {
+    onlyInstaller('read the plugin index')
+    return { entries: await fetchPluginIndex(params.url) }
   },
   'plugin/uninstall': async (params) => {
     onlyInstaller('remove packages')

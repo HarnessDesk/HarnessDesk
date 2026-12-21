@@ -19,6 +19,9 @@ import type {
   HookVerdict,
   PluginInstance,
   PluginSource,
+  PluginIndexEntry,
+  PluginUpdate,
+  PluginUpdateReview,
   RaiseFindingInput,
   RepairFindingInput,
   ReviewCandidate,
@@ -134,7 +137,14 @@ import type {
 //    and `agent`. `agent` says the call is an agent's tool; the parent believes
 //    it only for a lease an agent's call holds, and takes the reading
 //    conversation from that lease, never from the child.
-export const EXTENSION_PROTOCOL_VERSION = 25
+// 30 adds install and update to the installer: `plugin/inspect` takes
+//    `packageDigest` and answers the package's own digest and, for a plugin
+//    already installed, what it changes; `plugin/install` takes
+//    `packageDigest` and `index`; and `plugin/rollback` — `{ pluginId,
+//    expect }`, the kept copy's agreed manifest digest —, `plugin/updates` —
+//    `{ plugins, index }` — and `plugin/index/fetch` — `{ url }` — are new.
+//    A git source is fetched there, as npm is.
+export const EXTENSION_PROTOCOL_VERSION = 30
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -147,6 +157,10 @@ export interface InspectedPlugin {
   readonly alreadyInstalled: boolean
   /** The sha256 of the manifest bytes shown; `plugin/install` is held to it. */
   readonly manifestDigest: string
+  /** The digest of the whole package read. */
+  readonly packageDigest?: string
+  /** For a plugin already installed: only what this package changes in its grants. */
+  readonly update?: PluginUpdateReview
 }
 
 /** Resource accounting the child reports about itself. */
@@ -255,11 +269,26 @@ export interface PluginHostMethods {
    * the answer, so the parent can say why the plugin is not running.
    */
   'plugins/loadInstalled': { params: Record<string, never>; result: null }
-  'plugin/inspect': { params: { readonly specifier: string }; result: InspectedPlugin }
+  /** `packageDigest`: the package must have this digest, or nothing is shown (an install from the index). */
+  'plugin/inspect': { params: { readonly specifier: string; readonly packageDigest?: string }; result: InspectedPlugin }
+  /**
+   * `packageDigest` holds the copy to that digest; `index` is the address of
+   * the index it came from, recorded so its update check reads that index.
+   * The copy it replaces is kept for `plugin/rollback`.
+   */
   'plugin/install': {
-    params: { readonly specifier: string; readonly manifestDigest: string }
+    params: { readonly specifier: string; readonly manifestDigest: string; readonly packageDigest?: string; readonly index?: string }
     result: { readonly id: string }
   }
+  /** Swaps the installed copy and the one its last update replaced; answers the manifest digest of the copy now installed. */
+  'plugin/rollback': { params: { readonly pluginId: string; readonly expect: string }; result: { readonly manifestDigest: string } }
+  /** Asks each plugin's source for something newer; `index` is the index's entries, when one is set. */
+  'plugin/updates': {
+    params: { readonly plugins: readonly string[]; readonly index: readonly PluginIndexEntry[] | null }
+    result: readonly PluginUpdate[]
+  }
+  /** Reads a plugin index from its address. */
+  'plugin/index/fetch': { params: { readonly url: string }; result: { readonly entries: readonly PluginIndexEntry[] } }
   'plugin/uninstall': { params: { readonly pluginId: string }; result: null }
   'plugin/setEnabled': {
     params: { readonly pluginId: string; readonly enabled: boolean }

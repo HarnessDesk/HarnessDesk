@@ -182,8 +182,8 @@ test('npm fetch failure error does not leak credentials in package specifiers', 
     (error: unknown) => {
       assert.ok(error instanceof Error)
       assert.ok(!error.message.includes(token), `message leaked credential: ${error.message}`)
-      assert.match(error.message, /\[redacted\]/)
-      assert.match(error.message, /Could not fetch git\+https:\/\/\[redacted\]@example\.invalid\/repo\.git from npm/)
+      // A git address is fetched by the host's own git, never npm, and only without credentials.
+      assert.match(error.message, /Leave the user name and password out/)
       return true
     },
   )
@@ -194,7 +194,7 @@ test('npm fetch failure error does not leak credentials in package specifiers', 
     (error: unknown) => {
       assert.ok(error instanceof Error)
       assert.ok(!error.message.includes('secretpassword123'), `message leaked password: ${error.message}`)
-      assert.match(error.message, /Could not fetch git\+https:\/\/\[redacted\]@example\.invalid\/repo\.git from npm/)
+      assert.match(error.message, /Leave the user name and password out/)
       return true
     },
   )

@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { describePermissions, permissionHint, type PluginInstance } from '@harnessdesk/protocol'
+import {
+  describePermissions,
+  permissionHint,
+  type PluginGrantChange,
+  type PluginInstance,
+  type PluginSource,
+  type PluginUpdateReview,
+} from '@harnessdesk/protocol'
 
 import {
   ActionError,
@@ -14,6 +21,7 @@ import {
   Note,
   Text,
 } from '../design'
+import { openExternal } from '../lib/desktop'
 import { useSnapshot, useStore } from '../state/context'
 import { AlertIcon, FolderIcon } from './Icons'
 
@@ -34,6 +42,11 @@ import { AlertIcon, FolderIcon } from './Icons'
  * the second: the new manifest is what the person agrees to, and the install
  * carries back the digest of the one shown, so a manifest that changes after
  * it was read is refused rather than accepted unseen.
+ *
+ * An update of an installed plugin — one an update check found, one from the
+ * index, or a folder read again — shows only what the new version changes in
+ * its grants: permissions, steps that wait for a person, proposed APIs and
+ * requirements. The rest of the manifest was agreed to once already.
  */
 
 interface Inspected {
@@ -44,12 +57,18 @@ interface Inspected {
   readonly permissions: readonly string[]
   readonly alreadyInstalled: boolean
   readonly manifestDigest: string
+  readonly source?: PluginSource
+  readonly update?: PluginUpdateReview
 }
 
-export const InstallPlugin = ({ onClose, source }: {
+/** What the dialog was opened for, which names it: a folder read again, an update a check found, or an index entry. */
+export type InstallPurpose = 'source' | 'update' | 'index'
+
+export const InstallPlugin = ({ onClose, source, purpose = 'source' }: {
   onClose: () => void
-  /** An installed plugin's source folder: reads it at once, to update from it. */
+  /** Read at once: an installed plugin's source folder, an update's package, or an index entry (`index:<id>@<version>`). */
   source?: string
+  purpose?: InstallPurpose
 }) => {
   const store = useStore()
   const plugins = useSnapshot().plugins
@@ -90,18 +109,24 @@ export const InstallPlugin = ({ onClose, source }: {
         manifestDigest: inspected.manifestDigest,
       })
       await store.loadPlugins()
-      store.notice('info', source ? `${inspected.name} updated from ${source}.` : `${inspected.name} installed.`)
+      store.notice('info', doneSentence(inspected, source, purpose))
+      if (inspected.update) void store.checkPluginUpdates(inspected.id)
       onClose()
     } catch (thrown) {
       setError(thrown instanceof Error ? thrown.message : String(thrown))
     } finally {
       setBusy(false)
     }
-  }, [inspected, onClose, source, specifier, store])
+  }, [inspected, onClose, purpose, source, specifier, store])
 
+  const review = inspected?.update
   return (
     <Dialog
-      title={source ? 'Update from source' : 'Install a plugin'}
+      title={inspected && (review || purpose === 'update') ? `Update ${inspected.name}`
+        : !source ? 'Install a plugin'
+        : purpose === 'update' ? 'Update a plugin'
+          : purpose === 'index' ? 'Install from the index'
+            : 'Update from source'}
       description={inspected ? undefined : 'Enter a plugin folder or package to review it before installing.'}
       size="md"
       onClose={onClose}
@@ -109,17 +134,22 @@ export const InstallPlugin = ({ onClose, source }: {
         inspected ? (
           <>
             <Button variant="default" disabled={busy} onClick={() => void confirm()}>
-              {busy ? 'Installing…' : 'Install and enable'}
+              {busy ? (review ? 'Updating…' : 'Installing…') : review ? 'Update and enable' : 'Install and enable'}
             </Button>
-            <Button variant="secondary"
-              disabled={busy}
-              onClick={() => {
-                setInspected(null)
-                setError(null)
-              }}
-            >
-              Back
-            </Button>
+            {/* An update or an index entry was chosen on the page, so there is no address to go back and change. */}
+            {purpose === 'update' || purpose === 'index' ? (
+              <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
+            ) : (
+              <Button variant="secondary"
+                disabled={busy}
+                onClick={() => {
+                  setInspected(null)
+                  setError(null)
+                }}
+              >
+                Back
+              </Button>
+            )}
           </>
         ) : <>
           <Button variant="default" disabled={busy || specifier.trim().length === 0} onClick={() => void look()}>
@@ -146,7 +176,13 @@ export const InstallPlugin = ({ onClose, source }: {
             A plugin folder needs a <CodeText as="code" size="inherit">harnessdesk.plugin.json</CodeText> at
             its root.
           </Note>
+          <Note ink="muted">
+            From git, name a tag or a full commit, and the plugin&rsquo;s folder after a colon when it is not at the
+            root: <CodeText as="code" size="inherit">git+https://example.com/acme/plugins.git#v1.2.0:word-count</CodeText>.
+          </Note>
         </>
+      ) : review ? (
+        <UpdateReview inspected={inspected} review={review} />
       ) : (
         <>
           <Text as="div" role="subject">{inspected.name}</Text>
@@ -182,6 +218,74 @@ export const InstallPlugin = ({ onClose, source }: {
       )}
     </Dialog>
   )
+}
+
+const AREAS: readonly { readonly area: PluginGrantChange['area']; readonly title: string }[] = [
+  { area: 'permission', title: 'What it may do' },
+  { area: 'action', title: 'Steps that wait for you' },
+  { area: 'proposal', title: 'Proposed APIs' },
+  { area: 'requirement', title: 'What it needs' },
+]
+
+const CHANGE_CHIP: Readonly<Record<PluginGrantChange['change'], { readonly label: string; readonly tone: 'info' | 'neutral' | 'warning' }>> = {
+  added: { label: 'New', tone: 'info' },
+  removed: { label: 'Removed', tone: 'neutral' },
+  changed: { label: 'Changed', tone: 'warning' },
+}
+
+/** A version or a commit, as the review's header line names it. */
+const named = (version: string | undefined, commit: string | undefined): string | null =>
+  version ? `v${version}` : commit ? commit.slice(0, 7) : null
+
+/**
+ * The update dialog's body: the version it moves from and to, and only what
+ * changes in what the plugin may do or needs, grouped as the manifest groups
+ * it. A change keeps the sentence it replaces as its second line, the one fact
+ * the row cannot carry without it.
+ */
+const UpdateReview = ({ inspected, review }: { inspected: Inspected; review: PluginUpdateReview }) => {
+  const from = named(review.from.version, review.from.commit)
+  const to = named(inspected.version, inspected.source?.kind === 'git' ? inspected.source.commit : undefined)
+  return (
+    <>
+      {(from || to) && <Text as="div" role="subject">{from && to ? `${from} → ${to}` : `Now ${to ?? from}`}</Text>}
+      {review.apiStep && (
+        <Note ink="muted" icon={<AlertIcon size={13} />}>
+          Made for plugin API {review.apiStep.to}, a major step from {review.apiStep.from}.{' '}
+          <Button variant="link" size="inline" onClick={() => void openExternal(review.apiStep!.guide)}>Read the upgrade guide</Button>
+        </Note>
+      )}
+      {review.changes.length === 0 ? (
+        <Note ink="muted">This version asks for nothing new, and gives up nothing it had.</Note>
+      ) : AREAS.map(({ area, title }) => {
+        const changes = review.changes.filter(change => change.area === area)
+        if (changes.length === 0) return null
+        return (
+          <Rows key={area} data-update-area={area}>
+            <Row title={title} />
+            {changes.map((change, index) => {
+              const chip = CHANGE_CHIP[change.change]
+              const desc = [change.note, change.was ? `Before: ${change.was}` : undefined, change.change === 'added' ? permissionHint(change.line) : undefined]
+                .filter(Boolean).join('. ')
+              return <Row key={`${index}:${change.line}`} title={change.line}
+                titleChip={<Chip tone={chip.tone} variant="quiet" size="sm" label={chip.label} />}
+                {...(desc ? { desc } : {})} />
+            })}
+          </Rows>
+        )
+      })}
+    </>
+  )
+}
+
+/** What the notice says once it is done. */
+const doneSentence = (inspected: Inspected, source: string | undefined, purpose: InstallPurpose): string => {
+  if (inspected.update) {
+    const to = named(inspected.version, inspected.source?.kind === 'git' ? inspected.source.commit : undefined)
+    if (source && purpose === 'source') return `${inspected.name} updated from ${source}.`
+    return to ? `${inspected.name} updated to ${to}.` : `${inspected.name} updated.`
+  }
+  return source && purpose === 'source' ? `${inspected.name} updated from ${source}.` : `${inspected.name} installed.`
 }
 
 /**

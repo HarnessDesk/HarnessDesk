@@ -51,6 +51,7 @@ import type {
   ScopeQuery,
 } from './capability.js'
 import type { EditorDocument, EditorEvent } from './editor.js'
+import type { PluginIndexState, PluginUpdateReview, PluginUpdatesResult } from './plugin-updates.js'
 import type { BoardEvidence, CeilingLevel, ProjectChecks, SeatId, SeatRecord, SessionPointer, Sha } from './evidence.js'
 import type { GoalMemoryIndex, MemoryFile, MemoryResolution, MemorySnapshot } from './memory.js'
 import type { FlowDryRun, FlowFile, FlowPermission, FlowRun, FlowSeat } from './flow.js'
@@ -3526,6 +3527,10 @@ export interface HostMethods {
       readonly alreadyInstalled: boolean
       /** The sha256 of the manifest shown; the install that follows passes it back. */
       readonly manifestDigest: string
+      /** The digest of the whole package read (`PluginInstallRecord.digest`). */
+      readonly packageDigest?: string
+      /** When a plugin with this id is installed: only what this package changes in its grants. */
+      readonly update?: PluginUpdateReview
     }
   }
   /**
@@ -3544,6 +3549,24 @@ export interface HostMethods {
   'plugin/proposedApi/read': { params: Record<string, never>; result: ProposedApiState }
   /** Allow proposed APIs: plugins that name them start or stop at once. */
   'plugin/proposedApi/set': { params: { readonly allowed: boolean }; result: ProposedApiState }
+  /**
+   * Asks the source of each plugin installed from npm, git or the index
+   * whether it has something newer, or of one plugin. Runs only when asked:
+   * the window asks when Customize › Plugins opens and on Check for updates.
+   * Installs nothing; an update goes through `plugin/inspect` and
+   * `plugin/install` like any install.
+   */
+  'plugin/updates/check': { params: { readonly pluginId?: string }; result: PluginUpdatesResult }
+  /**
+   * Puts back the copy the plugin's last update replaced, with the manifest
+   * the person agreed to for it, and keeps the newer copy in its place, so a
+   * second rollback undoes the first.
+   */
+  'plugin/rollback': { params: { readonly pluginId: string }; result: null }
+  /** The plugin index, read again from its address when `refresh` is true. */
+  'plugin/index/read': { params: { readonly refresh?: boolean }; result: PluginIndexState }
+  /** Sets the plugin index's address, `https://` or `file://`, or clears it with null; reads it at once. */
+  'plugin/index/set': { params: { readonly url: string | null }; result: PluginIndexState }
 
   // -- a plugin's secrets (window only). Values go in once and never come back.
   /** What each secret a plugin declares is: set or not, whose, and its role. Never a value. */

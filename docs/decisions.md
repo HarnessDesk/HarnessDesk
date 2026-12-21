@@ -9762,3 +9762,57 @@ minor step.
 Rule: a service that is part of a proposal but reached through a stable
 member checks the plugin's granted proposals at that member, and the parent
 checks again for a plugin's process.
+
+## A plugin updates from where it came, and the copy it replaced is kept — 2026-12-20
+
+An installed plugin stayed the version it was installed at until someone
+uninstalled it and installed it again, and that second install showed every
+grant as if the plugin were new. Nobody reads a whole manifest twice, so the
+lines that changed were the ones least likely to be read. A plugin from a git
+repository could not be installed at all, short of a folder someone cloned
+by hand.
+
+The host now fetches a git source itself, at a tag or a full commit and one
+folder, and records the commit it read. A branch is refused: a branch says
+which commit only at the moment it is read, so the dialog could show one
+version and the install copy another. The fetch is anonymous and writes out
+the folder's blobs without checking anything out, so no hook, filter or
+submodule in the repository runs. An address starting `git+` now goes only
+to the host's git, so a git source is read one way, whichever form it is
+written in.
+
+Updates are checked when Customize › Plugins opens and when the person asks,
+never on a timer. A timer is a request about every installed plugin made on
+nobody's behalf, and the place a person decides about an update is the page
+they opened. The dialog an update opens shows only what changes in the
+grants — permissions, steps that wait for a person, proposed APIs and
+requirements — because those are what the person agreed to the first time,
+and a change to them is what needs an answer. A version made for a newer
+major plugin API links to that step's upgrade guide.
+
+An update keeps the copy it replaced, and Roll back puts it back in one
+click. The kept copy carries the consent it was installed under; a rollback
+restores both together, so a rolled-back plugin is held to the grants agreed
+for that version and not the newer ones. One copy is kept, not a history: a
+second rollback undoes the first, and that covers what rollback is for.
+
+Every step that replaces a copy is a rename inside the plugins folder, after
+the new copy was made and checked in a staging folder there, and a step that
+fails undoes the renames before it. A test compares the bytes of the
+installed and kept copies before and after a failure at each step.
+
+The plugin index is a list someone else keeps, so it is off until the person
+sets one. An entry names the source and the package digest, and an install
+from it is refused unless what was fetched has that digest; the index is
+trusted for which package, never for what the package may do, so its installs
+go through the same dialog. The digest is defined over files and links by
+path, without times or modes, so an index author can compute it from any
+unpacked copy.
+
+- **Rejected:** a background check with a badge, for the reason above; a
+  full manifest in the update dialog with the changes highlighted, which is
+  the whole manifest again; keeping every earlier copy, which grows without
+  a person asking for it.
+
+Rule: an update shows what changes in the grants, and nothing an update or
+install does is left half done.

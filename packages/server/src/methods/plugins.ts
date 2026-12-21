@@ -1,6 +1,8 @@
 import {
   contributionId,
   GLOBAL_SCOPE,
+  PLUGIN_INDEX_PREFERENCE,
+  pluginIndexUrlProblem,
   pluginInstanceId,
   type ContributionId,
   type ContextSuggestion,
@@ -9,6 +11,12 @@ import {
 } from '@harnessdesk/protocol'
 
 import type { HostContext, MethodsUnder } from './context.js'
+
+/** The plugin index's address, as `plugin/index/set` saved it; null when none is set, the default. */
+const savedIndex = (ctx: HostContext): string | null => {
+  const saved = ctx.state.state.preferences[PLUGIN_INDEX_PREFERENCE]
+  return typeof saved === 'string' && saved !== '' ? saved : null
+}
 
 /**
  * The one capability the host contributes itself. The terminal is the host's
@@ -73,10 +81,10 @@ export const pluginMethods = {
     return null
   },
 
-  'plugin/inspect': (ctx, params) => ctx.extensions().inspectPlugin(params.specifier),
+  'plugin/inspect': (ctx, params) => ctx.extensions().inspectPlugin(params.specifier, { index: savedIndex(ctx) }),
 
   'plugin/install': async (ctx, params) => ({
-    pluginId: await ctx.extensions().installPlugin(params.specifier, params.manifestDigest),
+    pluginId: await ctx.extensions().installPlugin(params.specifier, params.manifestDigest, { index: savedIndex(ctx) }),
   }),
 
   'plugin/uninstall': async (ctx, params) => {
@@ -109,6 +117,31 @@ export const pluginMethods = {
   'plugin/proposedApi/read': (ctx) => ctx.proposedApi.read(),
 
   'plugin/proposedApi/set': (ctx, params) => ctx.proposedApi.set(params.allowed),
+
+  'plugin/updates/check': async (ctx, params) => {
+    const extensions = ctx.extensions()
+    if (!extensions.checkPluginUpdates) return { checkedAt: Date.now(), updates: [] }
+    return extensions.checkPluginUpdates({ ...(params.pluginId !== undefined ? { pluginId: params.pluginId } : {}), index: savedIndex(ctx) })
+  },
+
+  'plugin/rollback': async (ctx, params) => {
+    const extensions = ctx.extensions()
+    if (!extensions.rollbackPlugin) throw new Error('Plugins here keep no earlier copy to go back to.')
+    await extensions.rollbackPlugin(params.pluginId)
+    return null
+  },
+
+  'plugin/index/read': async (ctx, params) =>
+    await ctx.extensions().readPluginIndex?.(savedIndex(ctx), params.refresh === true) ?? { url: savedIndex(ctx), entries: [] },
+
+  // Saved, then read at once, so the field that set it says straight away whether the address answers.
+  'plugin/index/set': async (ctx, params) => {
+    const url = params.url === null || params.url.trim() === '' ? null : params.url.trim()
+    const problem = url === null ? null : pluginIndexUrlProblem(url)
+    if (problem) throw new Error(problem)
+    await ctx.state.setPreferences({ [PLUGIN_INDEX_PREFERENCE]: url })
+    return await ctx.extensions().readPluginIndex?.(url, true) ?? { url, entries: [] }
+  },
 
   'capability/list': (ctx, params) => {
     const { kind, ...scope } = params

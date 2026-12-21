@@ -1,4 +1,4 @@
-import type { PluginInstance } from '@harnessdesk/protocol'
+import { gitSpecifier, type PluginInstance, type PluginSource } from '@harnessdesk/protocol'
 
 /**
  * Plugins' own screens, as the desk draws them: which apps the sidebar lists,
@@ -140,7 +140,7 @@ export const APP_NOT_ANSWERING_MS = 15_000
  */
 export const appSourceLabel = (plugin: PluginInstance): string => {
   const source = plugin.identity.source
-  return source.kind === 'builtin' ? 'Built in' : source.kind === 'npm' ? 'From npm' : 'From a folder'
+  return source.kind === 'builtin' ? 'Built in' : source.kind === 'npm' ? 'From npm' : source.kind === 'git' ? 'From git' : 'From a folder'
 }
 
 /** The chip's hover: the package or folder it was installed from. */
@@ -148,8 +148,14 @@ export const appSourceTitle = (plugin: PluginInstance): string => {
   const source = plugin.identity.source
   return source.kind === 'builtin' ? 'Comes with HarnessDesk'
     : source.kind === 'npm' ? `Installed from the npm package ${source.specifier}`
-      : `Installed from ${source.path}`
+      : source.kind === 'git' ? gitSourceTitle(source)
+        : `Installed from ${source.path}`
 }
+
+/** A git install in words: the repository, the tag or commit named, the commit installed, and the folder. */
+export const gitSourceTitle = (source: Extract<PluginSource, { kind: 'git' }>): string =>
+  `Installed from ${source.url}${source.directory ? `, folder ${source.directory}` : ''}, at ${
+    source.ref === source.commit ? `commit ${source.commit.slice(0, 12)}` : `${source.ref} (commit ${source.commit.slice(0, 12)})`}`
 
 /** Why the desk closed a page, as the shell reports it (`app-bridge.mjs`, `PAGE_CLOSED`). */
 export type AppPageClosed = 'not-text' | 'too-large' | 'flood' | 'stale' | 'lost'
@@ -169,7 +175,10 @@ export const pageClosedSentence = (cause: AppPageClosed | undefined): string => 
 /** The folder or package to read again when the person reviews a changed plugin; null when it has none. */
 export const appReviewSource = (plugin: PluginInstance): string | null => {
   const source = plugin.identity.source
-  return source.kind === 'local' ? source.path : source.kind === 'npm' ? source.specifier : null
+  // A git install is read again at the commit installed: the version the person agreed to, wherever its tag has moved since.
+  return source.kind === 'local' ? source.path : source.kind === 'npm' ? source.specifier
+    : source.kind === 'git' ? gitSpecifier({ url: source.url, ref: source.commit, ...(source.directory ? { directory: source.directory } : {}) })
+      : null
 }
 
 /** Hidden apps as the preference stores them: plugin ids, each once. */

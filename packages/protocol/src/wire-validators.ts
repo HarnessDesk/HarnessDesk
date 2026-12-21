@@ -21,6 +21,7 @@ import { parseGrant, type CapabilityGrant } from './grant.js'
 import { INSIGHT_GOALS_LIMIT } from './insight.js'
 import { MCP_DAILY_STARTS_MAX } from './client-surface.js'
 import { PROPOSED_API_PREFERENCE } from './capability.js'
+import { PLUGIN_INDEX_PREFERENCE } from './plugin-updates.js'
 import type {
   ClientToHost,
   GitWorktreeCheckout,
@@ -1079,6 +1080,7 @@ const windowPreferences: Validator<Record<string, unknown>> = (value, path = '')
     }
     if (/^mcp/i.test(key)) throw new ValidationError(`${path}.${key}`, 'MCP client starts are set through their own control')
     if (key === PROPOSED_API_PREFERENCE) throw new ValidationError(`${path}.${key}`, 'Allow proposed APIs is set through its own control')
+    if (key === PLUGIN_INDEX_PREFERENCE) throw new ValidationError(`${path}.${key}`, 'The plugin index is set through its own control')
     if (key === QUESTION_WAIT_PREFERENCE && !(QUESTION_WAITS as readonly unknown[]).includes(patch[key])) {
       throw new ValidationError(`${path}.${key}`, `expected one of: ${QUESTION_WAITS.join(', ')}`)
     }
@@ -2138,6 +2140,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/secrets/remove': goalShape({ pluginId: atMost(64, isFilled), name: pluginSecretName }),
   'plugin/proposedApi/read': isObject,
   'plugin/proposedApi/set': shape({ allowed: isBoolean }),
+  'plugin/updates/check': shape({ pluginId: optional(isString) }),
+  'plugin/rollback': shape({ pluginId: isString }),
+  'plugin/index/read': shape({ refresh: optional(isBoolean) }),
+  'plugin/index/set': shape({ url: nullableString }),
   'capability/list': shape({
     kind: literalUnion('tool', 'hook', 'context', 'command', 'ui', 'agent', 'resource'),
     workspaceRoot: optional(isString),

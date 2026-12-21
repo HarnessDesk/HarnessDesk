@@ -1,5 +1,7 @@
 import { withIosScope } from './ios-invocation.js'
 import { randomUUID } from 'node:crypto'
+import { readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import { Context } from '@deepseek-ai/cordis'
 
@@ -26,6 +28,7 @@ import {
   type PluginSecretDeclaration,
   type PluginSource,
   type PluginState,
+  type PluginUpdateReview,
   type ScopeQuery,
   type WorkspaceAdmission,
   type ToolResult,
@@ -66,8 +69,9 @@ import { IosService } from './ios.js'
 import type { IosCapability } from './ios-types.js'
 import { AndroidService } from './android.js'
 import { attachJobWiring, JobWiring, sameJobProject, type JobRunRequest, type PluginWork } from './jobs.js'
-import { install, inspect, listInstalled, loadInstalled, uninstall } from './installer.js'
-import { describePermissions, manifestActionsProblem } from './manifest.js'
+import { install, inspect, listInstalled, loadInstalled, readInstalledForReview, uninstall } from './installer.js'
+import { updateReview } from './plugin-updates.js'
+import { MANIFEST_FILENAME, describePermissions, manifestActionsProblem } from './manifest.js'
 import { PermissionDenied } from './permissions.js'
 import { injectedProposalSentence, notNamedSentence, proposal, proposalsRefusedSentence, proposedApiProblem } from './proposals.js'
 import { ALL_PERMISSIONS, HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
@@ -916,7 +920,8 @@ export class ExtensionKernel implements CapabilityRegistry {
    * Nothing from the plugin is imported: the manifest is data, and the decision
    * to run its code comes after this, not before it.
    */
-  async inspectPlugin(specifier: string): Promise<{
+  /** `packageDigest`: the package must have it (an install from the index, which the host resolves before it gets here). */
+  async inspectPlugin(specifier: string, expect: { readonly packageDigest?: string; readonly index?: string | null } = {}): Promise<{
     id: string
     name: string
     description?: string
@@ -925,18 +930,30 @@ export class ExtensionKernel implements CapabilityRegistry {
     permissions: readonly string[]
     alreadyInstalled: boolean
     manifestDigest: string
+    packageDigest?: string
+    update?: PluginUpdateReview
   }> {
-    const pkg = await inspect(specifier)
-    const manifest = pkg.manifest
-    return {
-      id: manifest.id,
-      name: manifest.name,
-      ...(manifest.description ? { description: manifest.description } : {}),
-      ...(manifest.version ? { version: manifest.version } : {}),
-      source: manifest.source ?? { kind: 'local', path: pkg.directory },
-      permissions: describePermissions(mergePermissions(manifest.permissions)),
-      alreadyInstalled: this.#plugins.has(manifest.id),
-      manifestDigest: pkg.manifestDigest,
+    const pkg = await inspect(specifier, expect.packageDigest !== undefined ? { packageDigest: expect.packageDigest } : {})
+    try {
+      const manifest = pkg.manifest
+      // A plugin with this id already installed: the dialog shows only what this package changes in its grants.
+      const installed = await readInstalledForReview(manifest.id)
+      const bytes = installed ? await readFile(join(pkg.directory, MANIFEST_FILENAME)) : null
+      return {
+        id: manifest.id,
+        name: manifest.name,
+        ...(manifest.description ? { description: manifest.description } : {}),
+        ...(manifest.version ? { version: manifest.version } : {}),
+        source: manifest.source ?? { kind: 'local', path: pkg.directory },
+        permissions: describePermissions(mergePermissions(manifest.permissions)),
+        alreadyInstalled: this.#plugins.has(manifest.id),
+        manifestDigest: pkg.manifestDigest,
+        ...(pkg.packageDigest ? { packageDigest: pkg.packageDigest } : {}),
+        ...(installed && bytes ? { update: updateReview(installed, { manifest, bytes }) } : {}),
+      }
+    } finally {
+      // Read for the dialog and no longer needed: the install that follows fetches it again and is held to what was shown.
+      if (pkg.fetched) await rm(pkg.directory, { recursive: true, force: true })
     }
   }
 

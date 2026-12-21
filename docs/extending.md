@@ -1226,7 +1226,8 @@ drawn in its own chrome above the page, never the page's.
 a failed job or one running), the app's name and icon from the manifest, the top bar
 with Reload and **⋯** (Restart, Show its log, Plugin settings…, Uninstall…),
 a chip saying where the plugin was installed from (**Built in**, **From
-npm** or **From a folder**, with the package or folder on hover),
+npm**, **From git** or **From a folder**, with the package, repository and
+commit, or folder on hover),
 an offline notice above the page (the page also hears `{ online: false }`
 through `onDesk`), and the page's place when it cannot run: turned off,
 refused at start with the reason, stopped after crashing, or closed by the
@@ -1635,13 +1636,85 @@ the host signs with the secrets the plugin declares ([Secrets](#secrets)).
 
 ### Installation and development
 
-Install it from **Customize › Plugins → Add plugin**. Two install sources
+Install it from **Customize › Plugins → Add plugin**. Three install sources
 exist, each recording its provenance so Customize can badge it: a **local
-path** and an **npm** package name. The manifest is read and its requested
-grants are shown *before* any code is imported or run; npm packages are
-fetched with `npm pack`, so package install scripts never run. Installation
-copies the directory into `~/.harnessdesk/plugins/<id>` (or
-`$HARNESSDESK_PLUGINS`) and records where it came from.
+path**, an **npm** package name, and a **git** repository at a tag or a
+commit. The manifest is read and its requested grants are shown *before* any
+code is imported or run; npm packages are fetched with `npm pack`, so package
+install scripts never run. Installation copies the directory into
+`~/.harnessdesk/plugins/<id>` (or `$HARNESSDESK_PLUGINS`) and records where it
+came from.
+
+**From git.** Name the repository, the tag or full commit, and the plugin's
+folder in it when it is not at the root:
+
+```text
+git+https://example.com/acme/plugins.git#v1.2.0:word-count
+git+https://example.com/acme/plugins.git#3f2a9c41d07e5b8a6c1f0e9d2b4a7c6e5f8d1a20
+```
+
+The host fetches that one commit anonymously (`https://`, or `file://` for a
+repository on this computer) and writes out the folder's files; nothing in
+the repository runs, and a submodule is refused. A branch is refused too,
+because it moves: name a tag or a full commit. The commit read is recorded,
+and the plugin's page shows it.
+
+**Updates.** When Customize › Plugins opens, and when you choose **Check for
+updates**, the host asks each plugin installed from npm, git or an index
+whether it has something newer: npm's `latest`, a newer tag named like the
+one installed (`v1.2.0` → `v1.3.0`), or a tag that now names another commit.
+Nothing checks on a timer. The row then offers **Update to v1.3.0**, which
+opens the update dialog. That dialog shows only what the new version changes
+in what the plugin may do — its permissions, the steps that wait for a person,
+the proposed APIs it uses, and what it needs on the computer (`requires`) —
+marked New, Changed or Removed, and not the rest of the manifest again. A
+version made for a newer major plugin API links to that step's upgrade guide
+in `docs/plugin-api/upgrades/`. **Update from source** shows the same dialog.
+
+**Rollback.** An update keeps the copy it replaced, and the plugin's row
+offers **Roll back to v1.2.0** in one click. The copy kept is put back only
+while its manifest is still the one you agreed to for it, and the copy it
+replaces is kept in turn, so a second rollback undoes the first. Uninstalling
+removes both.
+
+**A failed install or update leaves nothing behind.** The new copy is made
+and checked in a staging folder, then moved into place by renames inside the
+plugins folder; a step that fails puts back what the steps before it moved,
+so the installed copy and the kept one are exactly as they were, byte for
+byte.
+
+**The plugin index.** Customize › Plugins can read an index of plugins you
+choose to trust — none is set by default. It is a JSON file over `https://`,
+or a `file://` path:
+
+```json
+{ "plugins": [
+  { "id": "word-count", "name": "Word count", "version": "1.2.0",
+    "engines": { "harnessdesk": "^1.4" },
+    "source": { "kind": "git", "url": "https://example.com/acme/plugins.git",
+                "commit": "3f2a9c41d07e5b8a6c1f0e9d2b4a7c6e5f8d1a20", "directory": "word-count" },
+    "digest": "sha256:…" },
+  { "id": "release-notes", "version": "0.3.1",
+    "source": { "kind": "npm", "specifier": "@acme/release-notes@0.3.1" },
+    "digest": "sha256:…" }
+] }
+```
+
+An entry with anything wrong refuses the whole index, with where and why. One
+made for a plugin API this desk does not provide stays listed, unavailable,
+with the reason. Installing from the index goes through the same dialog as
+any other install, and the package fetched must have the digest the index
+lists, or nothing is installed. A plugin installed from the index checks that
+index for its updates first.
+
+The **package digest** is `sha256:` and the SHA-256, in hex, of one line per
+file and link in the plugin's folder, sorted by path byte by byte: `F <path>`,
+a NUL, the file's SHA-256 in hex and a newline for a file; `L <path>`, a NUL,
+the link's target and a newline for a link. Paths are relative, with `/`
+between parts. The folder's own `.git` and the records an install writes
+beside the plugin (`.harnessdesk-source.json`, `.harnessdesk-install.json`)
+are left out, so the same package has the same digest wherever it is
+unpacked. The plugin's page shows the digest it was installed with.
 
 **The development loop:** edit your plugin where it lives, with
 `harnessdesk plugin dev` checking each save (it does not reach the desk: an

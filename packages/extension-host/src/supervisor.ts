@@ -28,6 +28,8 @@ import {
   proposalsRefusedSentence,
   readDeclaredScreen,
   readInstalledManifest,
+  readInstallRecord,
+  type ConsentEntry,
   withIosInputSignal, withIosScope, iosCallTimeoutMs,
   type IosCapability,
   canonicalScopeQuery,
@@ -135,6 +137,12 @@ import {
   type UiDecoration,
   readPluginActions,
   type PluginAction,
+  gitSpecifier,
+  parseIndexSpecifier,
+  type PluginIndexEntry,
+  type PluginIndexState,
+  type PluginInstallRecord,
+  type PluginUpdatesResult,
 } from '@harnessdesk/protocol'
 
 /**
@@ -2728,6 +2736,7 @@ export class SupervisedExtensionHost {
         source: pkg.manifest.source ?? { kind: 'local', path: member.directory },
       }
       member.configSchema = pkg.manifest.configSchema ?? null
+      member.installed = await readInstallRecord(member.id, this.#root).catch(() => undefined)
       // Read whether or not the screen was agreed to: a refused plugin's row
       // says why it did not start. The page itself is served only under the grant.
       // A screen its plugin could not answer, without `ctx.app`, is no screen:
@@ -2929,6 +2938,7 @@ export class SupervisedExtensionHost {
       ...(member.identity ? { identity: member.identity } : {}),
       actions: member.actions,
       ...(member.app ? { app: appInfo(member) } : {}),
+      ...(member.installed ? { installed: member.installed } : {}),
     }
   }
 
@@ -2954,6 +2964,7 @@ export class SupervisedExtensionHost {
       ...(member.config ? { config: member.config } : {}),
       ...(member.actions.length ? { actions: member.actions } : {}),
       ...(member.app ? { app: appInfo(member) } : {}),
+      ...(member.installed ? { installed: member.installed } : {}),
     }
   }
 
@@ -3502,8 +3513,8 @@ export class SupervisedExtensionHost {
    * proc runs no plugins, so whether one with this id is already installed,
    * and would be replaced, is the host's to answer from its own inventory.
    */
-  async inspectPlugin(specifier: string): Promise<InspectedPlugin> {
-    const inspected = await this.#installer.call('plugin/inspect', { specifier })
+  async inspectPlugin(specifier: string, options: { readonly index?: string | null } = {}): Promise<InspectedPlugin> {
+    const inspected = await this.#inspectResolved(await this.#resolveIndexed(specifier, options.index))
     return {
       ...inspected,
       alreadyInstalled: this.#members.has(inspected.id),
@@ -3520,12 +3531,13 @@ export class SupervisedExtensionHost {
    * has exactly that manifest, and that digest, not the copy's, is what the
    * consent record keeps.
    */
-  async installPlugin(specifier: string, manifestDigest: string): Promise<string> {
+  async installPlugin(specifier: string, manifestDigest: string, options: { readonly index?: string | null } = {}): Promise<string> {
     // An older version of the same plugin stops before its files are
     // replaced: a process left running through the install could rewrite the
     // new manifest before the host records it. The id comes from inspecting
     // the package, which runs none of its code.
-    const inspected = await this.#installer.call('plugin/inspect', { specifier })
+    const resolved = await this.#resolveIndexed(specifier, options.index)
+    const inspected = await this.#inspectResolved(resolved)
     if (inspected.manifestDigest !== manifestDigest) {
       throw new Error(
         `The manifest of ${inspected.id} changed after it was shown to you, so nothing was installed. ` +
@@ -3535,10 +3547,16 @@ export class SupervisedExtensionHost {
     if (this.#members.get(inspected.id)?.uninstalling) {
       throw new Error(`${inspected.name} is being uninstalled; install it again once that is done.`)
     }
-    return this.#serially(inspected.id, () => this.#install(inspected.id, inspected.name, specifier, manifestDigest))
+    return this.#serially(inspected.id, () => this.#install(inspected.id, inspected.name, resolved.specifier, manifestDigest, {
+      ...(resolved.packageDigest ? { packageDigest: resolved.packageDigest } : {}),
+      ...(resolved.index ? { index: resolved.index } : {}),
+    }))
   }
 
-  async #install(id: string, name: string, specifier: string, manifestDigest: string): Promise<string> {
+  async #install(
+    id: string, name: string, specifier: string, manifestDigest: string,
+    held: { readonly packageDigest?: string; readonly index?: string } = {},
+  ): Promise<string> {
     const existing = this.#members.get(id)
     if (existing?.uninstalling) throw new Error(`${name} is being uninstalled; install it again once that is done.`)
     if (existing) await this.#stop(existing)
@@ -3546,19 +3564,21 @@ export class SupervisedExtensionHost {
     // cannot be written then leaves the installed version's files as they
     // were, and a copy that fails puts the earlier entry back, so the version
     // that was running still matches what the person agreed to for it.
-    let previous: string | undefined
+    // The whole entry, so a failed install puts back the copy kept for rollback's digest as well.
+    let previous: ConsentEntry | undefined
     try {
-      previous = await this.#consent.record(id, manifestDigest)
+      previous = await this.#consent.entry(id)
+      await this.#consent.record(id, manifestDigest)
     } catch (error) {
       if (existing?.enabled) await this.#start(existing)
       throw error
     }
     try {
-      const installed = await this.#installer.call('plugin/install', { specifier, manifestDigest })
+      const installed = await this.#installer.call('plugin/install', { specifier, manifestDigest, ...held })
       if (installed.id !== id) throw new Error(`The package installed as ${JSON.stringify(installed.id)}, not ${JSON.stringify(id)}.`)
     } catch (error) {
       // The install did not happen, so the version that was running comes back.
-      await this.#consent.restore(id, previous).catch((restoreError: unknown) =>
+      await this.#consent.put(id, previous).catch((restoreError: unknown) =>
         this.#logger.error?.('the plugin consent record could not be put back', { plugin: id, error: String(restoreError) }),
       )
       if (existing?.enabled) await this.#start(existing)
@@ -3620,6 +3640,126 @@ export class SupervisedExtensionHost {
     await this.#consent.forget(pluginId).catch((error: unknown) =>
       this.#logger.error?.('the plugin consent record could not forget an uninstalled plugin', { plugin: pluginId, error: String(error) }),
     )
+  }
+
+  // ------------------------------------------------- updates, rollback and the index
+
+  /** The plugin index as last read in this run. */
+  #index: { url: string | null; entries: readonly PluginIndexEntry[]; problem?: string; readAt?: number } = { url: null, entries: [] }
+
+  /**
+   * The plugin index at `url`, read again when `refresh` is true or when it
+   * has not been read at that address in this run. Never on a timer: the
+   * window asks when Customize › Plugins opens and when the person refreshes.
+   * The installer process reads it, as it fetches packages.
+   */
+  async readPluginIndex(url: string | null, refresh = false): Promise<PluginIndexState> {
+    if (url === null) {
+      this.#index = { url: null, entries: [] }
+    } else if (refresh || this.#index.url !== url || this.#index.readAt === undefined) {
+      const readAt = Date.now()
+      try {
+        const { entries } = await this.#installer.call('plugin/index/fetch', { url })
+        this.#index = { url, entries, readAt }
+      } catch (error) {
+        this.#index = { url, entries: [], problem: error instanceof Error ? error.message : String(error), readAt }
+      }
+    }
+    const { problem, readAt } = this.#index
+    return { url: this.#index.url, entries: this.#index.entries, ...(problem ? { problem } : {}), ...(readAt !== undefined ? { readAt } : {}) }
+  }
+
+  /**
+   * A specifier as the installer reads it. `index:<id>@<version>` names an
+   * entry of the index at `index`: its npm package, or its git commit and
+   * folder, held to the digest the index lists for it.
+   */
+  async #resolveIndexed(specifier: string, index: string | null | undefined): Promise<{
+    readonly specifier: string
+    readonly packageDigest?: string
+    readonly index?: string
+    readonly id?: string
+  }> {
+    const named = parseIndexSpecifier(specifier)
+    if (!named) return { specifier }
+    if (!index) throw new Error('No plugin index is set, so there is nothing to install from it.')
+    const state = await this.readPluginIndex(index)
+    if (state.problem) throw new Error(state.problem)
+    const entry = state.entries.find((candidate) => candidate.id === named.id && candidate.version === named.version)
+    if (!entry) throw new Error(`The plugin index does not list ${named.id} ${named.version}.`)
+    if (entry.unavailable) throw new Error(entry.unavailable)
+    const source = entry.source
+    return {
+      specifier: source.kind === 'npm'
+        ? source.specifier
+        : gitSpecifier({ url: source.url, ref: source.commit, ...(source.directory ? { directory: source.directory } : {}) }),
+      packageDigest: entry.digest,
+      index,
+      id: entry.id,
+    }
+  }
+
+  /** Inspects in the installer proc; a package from the index must be the plugin the index names. */
+  async #inspectResolved(resolved: { readonly specifier: string; readonly packageDigest?: string; readonly id?: string }): Promise<InspectedPlugin> {
+    const inspected = await this.#installer.call('plugin/inspect', {
+      specifier: resolved.specifier,
+      ...(resolved.packageDigest ? { packageDigest: resolved.packageDigest } : {}),
+    })
+    if (resolved.id !== undefined && inspected.id !== resolved.id) {
+      throw new Error(`The index lists this package as ${resolved.id}, but its manifest names ${inspected.id}, so nothing was installed.`)
+    }
+    return inspected
+  }
+
+  /**
+   * Asks the source of each plugin installed from npm, git or the index for
+   * something newer, or of one plugin. Installs nothing.
+   */
+  async checkPluginUpdates(options: { readonly pluginId?: string; readonly index: string | null }): Promise<PluginUpdatesResult> {
+    const members = [...this.#members.values()].filter((member) =>
+      !member.uninstalling &&
+      (options.pluginId === undefined || member.id === options.pluginId) &&
+      (member.identity?.source.kind === 'npm' || member.identity?.source.kind === 'git' || member.installed?.fromIndex === true))
+    const fromIndex = options.index !== null && members.some((member) => member.installed?.fromIndex)
+    const index = fromIndex ? await this.readPluginIndex(options.index) : null
+    const updates = members.length === 0 ? [] : await this.#installer.call('plugin/updates', {
+      plugins: members.map((member) => member.id),
+      index: index && !index.problem ? index.entries : null,
+    })
+    return { checkedAt: Date.now(), updates }
+  }
+
+  /**
+   * Puts back the copy a plugin's last update replaced. The consent record
+   * is swapped first, as an install writes it before copying: the copy that
+   * comes back is held to the manifest agreed to for it, and the copy it
+   * replaces is kept, so a second rollback undoes the first.
+   */
+  async rollbackPlugin(pluginId: string): Promise<void> {
+    const member = this.#members.get(pluginId)
+    if (!member) throw new Error('Built-in plugins are part of HarnessDesk and have no earlier copy.')
+    if (member.uninstalling) throw new Error(`${member.identity?.name ?? pluginId} is being uninstalled.`)
+    return this.#serially(pluginId, () => this.#rollback(member))
+  }
+
+  async #rollback(member: Member): Promise<void> {
+    const name = member.identity?.name ?? member.id
+    const before = await this.#consent.entry(member.id)
+    if (!before?.previous) throw new Error(`There is no earlier copy of ${name} to go back to.`)
+    await this.#stop(member)
+    try {
+      await this.#consent.put(member.id, { manifest: before.previous, previous: before.manifest })
+      await this.#installer.call('plugin/rollback', { pluginId: member.id, expect: before.previous })
+    } catch (error) {
+      await this.#consent.put(member.id, before).catch((restoreError: unknown) =>
+        this.#logger.error?.('the plugin consent record could not be put back', { plugin: member.id, error: String(restoreError) }),
+      )
+      await this.#start(member)
+      throw error
+    }
+    member.problem = null
+    await this.#start(member)
+    this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
   }
 
   async dispose(): Promise<void> {
@@ -3744,6 +3884,8 @@ interface Member {
   proposedApi?: readonly string[]
   /** Whether proposed APIs were allowed when it last started. */
   proposalsAllowed?: boolean
+  /** What its install recorded: the package's digest and the copy kept for rollback. Read at every start. */
+  installed?: PluginInstallRecord | undefined
 }
 
 /** Keeps the last lines of a plugin's log, each cut to a readable length. */
