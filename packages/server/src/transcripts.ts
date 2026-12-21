@@ -1386,12 +1386,15 @@ export class TranscriptStore {
 
   /**
    * The same search for a paired phone: messages only (never tool output), at most one hit for each conversation
-   * `accept` admits. `pick` sees a matching line whole and unredacted, with who said it, and returns the hit or null;
-   * a null passes on to the message's next matching line, then the conversation's next matching message. It stops after `limit` hits or at `deadline`, and
-   * says whether it had looked everywhere.
+   * `accept` admits. Lines are taken from `view(message)`, the whole message as the caller shows it, so a rule that
+   * needs the whole message (a quoted value over several lines) has applied before a line is chosen. `pick` sees a
+   * matching line whole, with who said it, and returns the hit or null; a null passes on to the message's next matching
+   * line, then the conversation's next matching message. It stops after `limit` hits or at `deadline`, and says whether
+   * it had looked everywhere.
    */
   searchMessages<T>(query: string, options: { readonly limit: number; readonly deadline: number; readonly now: () => number;
     readonly accept: (runtime: string, id: string) => boolean;
+    readonly view: (message: string) => string;
     readonly pick: (found: { runtime: string; id: string; role: 'person' | 'agent'; line: string }) => T | null }): { hits: T[]; complete: boolean } {
     const needle = query.trim().toLowerCase()
     const limit = Math.max(0, Math.floor(options.limit))
@@ -1406,7 +1409,7 @@ export class TranscriptStore {
       if (!options.accept(runtime, id)) { settled.add(key); continue }
       // A line the caller turns down (its match did not survive redaction) passes on to the next matching line.
       let hit: T | null = null
-      for (const found of matchingLines(String(row.text), needle, true)) {
+      for (const found of matchingLines(options.view(String(row.text)), needle, true)) {
         hit = options.pick({ runtime, id, role: row.kind === 'userMessage' ? 'person' : 'agent', line: found.line })
         if (hit !== null) break
       }

@@ -804,6 +804,8 @@ export class PhoneWork {
         const row = named.get(key)
         return row !== null && row !== undefined && !shown.has(row.id)
       },
+      // The message as its thread shows it: a value hidden there as a whole stays hidden when one of its lines matches.
+      view: message => scrubText(message, Infinity),
       pick: found => {
         const row = named.get(`${found.runtime}:${found.id}`)
         const clipped = row && !shown.has(row.id) ? searchLine(scrub(found.line, Infinity), needle) : null

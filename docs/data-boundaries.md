@@ -320,7 +320,9 @@ the session's own list names it.
 A phone with Read can also search the words of the conversations it lists. The
 desk searches its own stored transcripts (messages, never tool output) and
 sends back, for each matching conversation, its id and one matching line,
-scrubbed as thread text is and at most about 140 characters. A line counts only
+taken from the whole message scrubbed as its thread shows it, so a value the
+thread hides across several lines stays hidden, and at most about 140
+characters. A line counts only
 where the words searched for are readable after the scrub, never where they
 meet the mark the scrub leaves in place of what it removed. The desk does not keep the
 query.
