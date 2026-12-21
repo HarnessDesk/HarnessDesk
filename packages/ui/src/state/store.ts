@@ -12794,6 +12794,11 @@ export class AppStore {
       // An older host has no such switch; the row stays away.
     }
     await this.loadProjectPlugins()
+    try {
+      this.#patch({ pluginReload: await this.transport.request('plugin/reload/read', {}) ?? null })
+    } catch {
+      // An older host has no such switch; the row stays away.
+    }
   }
 
   /** The open project's plugins, as the host stands them against what is installed. */
@@ -12814,6 +12819,26 @@ export class AppStore {
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
+  }
+
+  /** Reload from the command line: whether `harnessdesk plugin dev` may reload plugins on this desk. */
+  async setPluginReload(allowed: boolean): Promise<void> {
+    try {
+      this.#patch({ pluginReload: await this.transport.request('plugin/reload/allow', { allowed }) })
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  /** Manifests the person closed the review of, by plugin: the same one is not put to them again. */
+  readonly #reviewsClosed = new Map<string, string>()
+
+  /** Closes the install dialog a changed manifest opened, whether it was installed or not. */
+  closePluginReview(): void {
+    const review = this.#snapshot.pluginReview
+    if (!review) return
+    this.#reviewsClosed.set(review.pluginId, review.manifestDigest)
+    this.#patch({ pluginReview: null })
   }
 
   /** Allow proposed APIs: the host starts or stops the plugins that name them before it answers. */
@@ -12996,6 +13021,13 @@ export class AppStore {
       case 'extension/log':
         if (event.level === 'error') this.infoNotice('error', event.message)
         return
+      case 'plugin/review': {
+        if (this.#reviewsClosed.get(event.pluginId) === event.manifestDigest) return
+        const open = this.#snapshot.pluginReview
+        if (open?.pluginId === event.pluginId && open.manifestDigest === event.manifestDigest) return
+        this.#patch({ pluginReview: { pluginId: event.pluginId, name: event.name, source: event.source, manifestDigest: event.manifestDigest } })
+        return
+      }
     }
   }
 

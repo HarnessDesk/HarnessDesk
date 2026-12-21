@@ -45,6 +45,9 @@
  *
  * `pnpm plugin-api` is the first form. It refuses to record a changed surface
  * under a version that is already recorded, and says which step to take.
+ *
+ * Both forms also write or hold `@harnessdesk/plugin-types`, the report turned
+ * back into declarations for plugin authors (`script/plugin-types.mjs`).
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -52,6 +55,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from '@typescript/typescript6'
+
+import { typesProblems, writeTypes } from './plugin-types.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -1252,6 +1257,7 @@ const main = () => {
       expectedReport,
       guide: readGuideFile(repo),
     })
+    problems.push(...typesProblems(repo, expectedReport))
     if (problems.length) {
       for (const problem of problems) console.error(`plugin API: ${problem}\n`)
       process.exit(1)
@@ -1271,6 +1277,9 @@ const main = () => {
   if (result.recorded) writeHistory(historyPath, result.history)
   writeFileSync(reportPath, expectedReport)
   console.log(`plugin API: wrote ${REPORT} for ${version}${result.recorded ? `, and recorded ${version} in ${HISTORY}` : ''}.`)
+  const types = writeTypes(repo, expectedReport)
+  for (const problem of types.problems) console.error(`plugin API: ${problem}`)
+  if (types.problems.length) process.exitCode = 1
   const compatibleLines = lastStepReport(result.history)
   if (compatibleLines) console.log(`plugin API: ${compatibleLines}`)
   for (const path of writeGuides(repo, result.history)) console.log(`plugin API: wrote a skeleton of ${path}.`)

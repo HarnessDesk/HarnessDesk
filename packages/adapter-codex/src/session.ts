@@ -199,7 +199,6 @@ export class CodexSession implements AgentSession {
   #pendingSilentOrder = false
   #pendingNoticeKind: 'agentBrief' | undefined
   /** Tool count Codex was told about at thread/start, for staleness detection. */
-  readonly #projectedTools: number
   /**
    * Whether this thread is still a candidate for the name below. False once
    * it has been named, or from the start for a thread that arrived with a
@@ -244,7 +243,6 @@ export class CodexSession implements AgentSession {
     this.#nameable = Boolean(deps.created) && (deps.thread.name ?? null) === null
     this.#name = deps.thread.name ?? null
     this.#touchedAt = Date.now()
-    this.#projectedTools = deps.projection.size
   }
 
   /**
@@ -460,21 +458,19 @@ export class CodexSession implements AgentSession {
   }
 
   /**
-   * Whether the plugin set has changed since this thread was created.
+   * The plugin tools the desk has now that this thread was never offered.
    *
    * Codex accepts `dynamicTools` only on `thread/start`, so a plugin loaded
-   * mid-session is genuinely unavailable to this thread. Saying so is better
-   * than silently offering tools the model cannot call.
+   * while the thread is open is genuinely unavailable to it; the host says so
+   * in the conversation rather than leave the person to find out from the
+   * agent. A tool taken away is not counted: its call fails with a reason.
    */
-  toolsAreStale(): boolean {
+  unofferedTools(): readonly string[] {
     const registry = this.deps.capabilities
-    if (!registry) return false
-    const current = registry.list('tool', {
-      sessionId: this.id,
-      runtime: this.runtime,
-      workspaceRoot: this.#state.cwd,
-    }).length
-    return current !== this.#projectedTools
+    if (!registry) return []
+    // Asked the way the thread's tools were projected as it started: by its
+    // folder and runtime, and not by a conversation that did not exist yet.
+    return this.deps.projection.unoffered(registry, { runtime: this.runtime, workspaceRoot: this.#state.cwd })
   }
 
   /** Called by the runtime when a `fileChange` item is seen for this thread. */

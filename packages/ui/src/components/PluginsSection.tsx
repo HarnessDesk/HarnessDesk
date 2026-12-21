@@ -260,25 +260,43 @@ const PluginToggle = ({ plugin }: { plugin: PluginInstance }) => {
  */
 const ProposedApiSection = () => {
   const store = useStore()
-  const state = useSnapshot().proposedApi
-  if (!state) return null
+  const { proposedApi: state, pluginReload: reload } = useSnapshot()
+  if (!state && !reload) return null
   return (
     <Section title="Developer" level="heading" data-plugin-section="developer">
       <Rows>
-        <Row
-          title="Allow proposed APIs"
-          desc={state.packaged
-            ? 'Plugins that ask for them may use APIs that can change or be removed in any update.'
-            : 'Always on in a build run from source.'}
-          control={
-            <Switch
-              aria-label="Allow proposed APIs"
-              checked={state.allowed}
-              disabled={!state.packaged}
-              onCheckedChange={(next) => void store.setProposedApi(next)}
-            />
-          }
-        />
+        {state && (
+          <Row
+            title="Allow proposed APIs"
+            desc={state.packaged
+              ? 'Plugins that ask for them may use APIs that can change or be removed in any update.'
+              : 'Always on in a build run from source.'}
+            control={
+              <Switch
+                aria-label="Allow proposed APIs"
+                checked={state.allowed}
+                disabled={!state.packaged}
+                onCheckedChange={(next) => void store.setProposedApi(next)}
+              />
+            }
+          />
+        )}
+        {reload && (
+          <Row
+            title="Reload from the command line"
+            desc={reload.packaged
+              ? <>Each save of a plugin you installed from a folder loads when <CodeText as="code">harnessdesk plugin dev</CodeText> asks. A changed manifest still asks you first.</>
+              : 'Always on in a build run from source.'}
+            control={
+              <Switch
+                aria-label="Reload from the command line"
+                checked={reload.allowed}
+                disabled={!reload.packaged}
+                onCheckedChange={(next) => void store.setPluginReload(next)}
+              />
+            }
+          />
+        )}
       </Rows>
     </Section>
   )

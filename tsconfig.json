@@ -20,6 +20,8 @@
     { "path": "packages/cordis-host" },
     { "path": "packages/extension-protocol" },
     { "path": "packages/extension-host" },
+    { "path": "packages/plugin-types" },
+    { "path": "packages/plugin-testkit" },
     { "path": "packages/responses-gateway" },
     { "path": "packages/transport-acp" },
     { "path": "packages/adapter-acp" },

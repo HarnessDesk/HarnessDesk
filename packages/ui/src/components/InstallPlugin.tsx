@@ -53,12 +53,14 @@ interface Inspected {
   readonly refused?: string
 }
 
-export const InstallPlugin = ({ onClose, source, projectPlugin }: {
+export const InstallPlugin = ({ onClose, source, projectPlugin, reason }: {
   onClose: () => void
   /** An installed plugin's source folder, or where a project says to install from: reads it at once. */
   source?: string
   /** Started from this plugin's row of the open project: held to that plugin, and the range and build the project names for it. */
   projectPlugin?: string
+  /** Why the dialog opened by itself, when the person did not open it: said above what it shows. */
+  reason?: string
 }) => {
   const project = projectPlugin !== undefined
   const store = useStore()
@@ -141,6 +143,7 @@ export const InstallPlugin = ({ onClose, source, projectPlugin }: {
         </>
       }
     >
+      {reason && <Note ink="muted">{reason}</Note>}
       {!inspected ? (
         <>
           <Field label="Plugin folder or package">{control =>

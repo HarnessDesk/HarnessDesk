@@ -53,6 +53,7 @@ export {
   type PluginPackage,
 } from './manifest.js'
 export { PLUGIN_API_VERSION, pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
+export { harnessServices } from './context-members.js'
 export {
   defineProposal,
   proposal,
@@ -68,6 +69,9 @@ export {
   install,
   inspect,
   escapingLink,
+  FolderMovedError,
+  folderFingerprint,
+  installedFrom,
   listInstalled,
   loadInstalled,
   npmPackResult,
@@ -76,8 +80,10 @@ export {
   readInstalledManifest,
   redactCredentials,
   sanitise,
+  stageReload,
   uninstall,
   type InspectedPackage,
+  type StagedReload,
   type InstalledManifest,
   type InstalledPlugin,
 } from './installer.js'

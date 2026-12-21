@@ -305,6 +305,7 @@ import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity } from './state.js'
 import { ProposedApiSwitch } from './proposed-api.js'
+import { PluginReloadSwitch } from './plugin-reload.js'
 import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
 import { EditorPlane } from './editor-plane.js'
 import { EvidencePlane } from './evidence/plane.js'
@@ -324,6 +325,7 @@ import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { DevelopmentServers } from './servers.js'
 import { PluginJobs } from './plugin-jobs.js'
 import { JobNotices, JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, type NoticeStanding } from './job-notices.js'
+import { PluginToolsTold, PLUGIN_TOOLS_NOTICE, PLUGIN_TOOLS_NOTICE_KIND, PLUGIN_TOOLS_SETTLE_MS } from './plugin-tools-notice.js'
 import { Terminals } from './terminals.js'
 import { SeatHeldCards } from './seat-held-cards.js'
 import { SessionArchive } from './archive.js'
@@ -400,6 +402,9 @@ import { managedResumeAttempt } from './managed-resume-attempt.js'
 import { OpenUnavailableError, type OpenAuthority } from './open-coordinator.js'
 import { ownedResumePreparation } from './session-resume.js'
 
+/** Preferences that are a choice about this machine: a backup neither carries nor restores them. */
+const MACHINE_PREFERENCES: ReadonlySet<string> = new Set([ProposedApiSwitch.PREFERENCE, PluginReloadSwitch.PREFERENCE])
+
 /** The values an effort control has carried; a legacy pick on a vanished control with one is not a model. */
 const LEGACY_EFFORT_WORDS: ReadonlySet<string> = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
 
@@ -449,6 +454,13 @@ export interface ExtensionHost extends CapabilityRegistry {
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
   /** Starts or stops the plugins that name proposed APIs, after Allow proposed APIs changed. */
   reconsiderProposedApis?(): Promise<void>
+  /**
+   * The reload door: loads the plugin installed by path from `folder` again,
+   * from that folder, if its manifest is the one agreed to. Never installs,
+   * turns on, or changes what a plugin may do. Absent in a kernel with no
+   * installed plugins.
+   */
+  reloadPlugin?(folder: string, fingerprint: string): Promise<import('@harnessdesk/protocol').PluginReloadResult>
   /**
    * Reads a manifest for the consent dialog; imports nothing. `projectPlugin`:
    * held to what the open project's `.harnessdesk/plugins.json` names for
@@ -728,6 +740,8 @@ export interface HostOptions {
   readonly extensions?: ExtensionHost
   /** Allow proposed APIs; bootstrap builds one that also decides for the kernel. Absent, a released build's. */
   readonly proposedApi?: ProposedApiSwitch
+  /** Reload from the command line (`plugin/reload`); bootstrap builds it with the build's packaging. Absent, a released build's. */
+  readonly pluginReload?: PluginReloadSwitch
   readonly state?: StateStore
   /** Bootstrap starts the shared tool socket only after this host owns the home. */
   readonly startToolGateway?: () => void
@@ -1099,6 +1113,7 @@ export class Host {
 
   readonly #extensions: ExtensionHost | null
   readonly #proposedApi: ProposedApiSwitch
+  readonly #pluginReload: PluginReloadSwitch
   readonly #worktrees: Worktrees
   readonly #laneStore: LaneStore
   readonly #lanes: LaneAllocator
@@ -1388,6 +1403,10 @@ export class Host {
   /** Plugins' cards for a paired phone (`phone-cards.ts`). */
   readonly #phoneCards: PhoneCards
   readonly #phoneNotes: PhoneNotes
+  /** What each open conversation was told a plugin change did not bring it (`plugin-tools-notice.ts`). */
+  readonly #pluginToolsTold = new PluginToolsTold()
+  /** The look at open conversations a burst of plugin changes is waiting on. */
+  #pluginToolsLook: ReturnType<typeof setTimeout> | null = null
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -2969,6 +2988,10 @@ export class Host {
       preferences: () => this.#state.state.preferences,
       save: (patch) => this.#state.setPreferences(patch),
       reconsider: async () => { await this.#extensions?.reconsiderProposedApis?.() },
+    })
+    this.#pluginReload = options.pluginReload ?? new PluginReloadSwitch({
+      preferences: () => this.#state.state.preferences,
+      save: (patch) => this.#state.setPreferences(patch),
     })
     this.#extensions?.setPictureEngine?.(this.#pictures)
     this.#extensions?.setServerEngine?.(this.#servers.manage)
@@ -4751,6 +4774,8 @@ export class Host {
     const phoneScreenGone = this.options.phoneScreen?.dispose().catch(() => {})
     const serversGone = this.#servers.dispose()
     this.#jobNotices.dispose()
+    if (this.#pluginToolsLook) clearTimeout(this.#pluginToolsLook)
+    this.#pluginToolsLook = null
     const jobsGone = this.#jobs.dispose()
     this.#phoneNotes.close()
     this.options.computer?.engine.dispose()
@@ -8349,6 +8374,7 @@ export class Host {
       mcpConnectionTests: () => this.#mcpConnectionTests ??= new McpConnectionTests(this.options.libraryHome !== undefined ? { home: this.options.libraryHome } : {}),
       extensions: () => this.#requireExtensions(),
       proposedApi: this.#proposedApi,
+      pluginReload: this.#pluginReload,
       suggestContext: (id, query, scope) => this.#suggestContext(id, query, scope),
       push: (notification) => this.#push(notification),
       runtimes: {
@@ -9308,8 +9334,8 @@ export class Host {
       exportedAt: Date.now(),
       hostVersion: this.options.version ?? '0.1.0',
       agents: this.options.agents?.entries() ?? [],
-      // Allow proposed APIs is a choice about this machine, and never travels.
-      preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE)),
+      // Allow proposed APIs and Reload from the command line are choices about this machine, and never travel.
+      preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => !MACHINE_PREFERENCES.has(key))),
       transcripts: await this.#transcripts.exportAll(),
       ...(limits.length === 0 ? {} : { limits }),
       agentFolders: await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) =>
@@ -9443,7 +9469,7 @@ export class Host {
     let preferences = featurePreferences
     const patch = Object.fromEntries(Object.entries(
       typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {},
-    ).filter(([key]) => key !== ProposedApiSwitch.PREFERENCE))
+    ).filter(([key]) => !MACHINE_PREFERENCES.has(key)))
     if (Object.keys(patch).length > 0) {
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()
@@ -9809,6 +9835,9 @@ export class Host {
     this.#push({ method: 'extension', params: { event } })
     // A plugin that stops or goes takes its notes with it.
     this.#phoneNotes.settle()
+    if (event.type === 'plugin/added' || event.type === 'plugin/updated' || event.type === 'plugin/removed' || event.type === 'contributions/changed') {
+      this.#lookForUnofferedTools()
+    }
     // The plugin has just appeared, carrying whatever config the kernel has
     // — which after a restart is nothing. Hand it what was stored, so the
     // settings page shows the rules in force rather than an empty form
@@ -9822,6 +9851,45 @@ export class Host {
         void this.#extensions?.reconfigure(id, stored).catch(() => undefined)
       }
     }
+  }
+
+  /**
+   * After a plugin change, once its burst of registry events settles: one note
+   * in each open conversation whose agent took its tools as it opened and now
+   * misses one it was not told about (`plugin-tools-notice.ts`). The note is
+   * the person's; no turn starts. A conversation whose agent hears of the
+   * change itself has a runtime that does not answer, and is left alone.
+   */
+  #lookForUnofferedTools(): void {
+    if (this.#pluginToolsLook || this.#disposed) return
+    this.#pluginToolsLook = setTimeout(() => {
+      this.#pluginToolsLook = null
+      if (this.#disposed) return
+      const open = this.registry.all().flatMap((record) => {
+        const live = record.live
+        if (!live?.unofferedTools) return []
+        let unoffered: readonly string[]
+        try { unoffered = live.unofferedTools() } catch { return [] }
+        return [{ key: String(sessionKey(record.runtime, record.session.id)), unoffered, record }]
+      })
+      const tell = new Set(this.#pluginToolsTold.look(open))
+      for (const { key, record } of open) {
+        if (!tell.has(key)) continue
+        // Said already, with nothing but notes since: the line still standing covers this plugin too.
+        const items = record.session.turns.at(-1)?.items ?? []
+        let standing = false
+        for (let at = items.length - 1; at >= 0 && items[at]!.type === 'notice'; at--) {
+          if ((items[at] as { kind?: string }).kind === PLUGIN_TOOLS_NOTICE_KIND) standing = true
+        }
+        if (standing) continue
+        // Each note is its own line: a later plugin's is never folded into an earlier one's count.
+        this.#onEvent(record.runtime, {
+          type: 'notice', class: 'conversation', kind: PLUGIN_TOOLS_NOTICE_KIND, sessionId: record.session.id,
+          contentKey: `${PLUGIN_TOOLS_NOTICE_KIND}:${randomBytes(6).toString('hex')}`, level: 'info', message: PLUGIN_TOOLS_NOTICE,
+        })
+      }
+    }, PLUGIN_TOOLS_SETTLE_MS)
+    this.#pluginToolsLook.unref?.()
   }
 
   async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']) {

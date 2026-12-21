@@ -99,6 +99,16 @@ export class ConsentRecord {
     return entry !== undefined && entry.manifest === digest(manifest)
   }
 
+  /**
+   * Whether `digest` is the digest of the manifest agreed to for `id`, without
+   * recording anything. For a manifest read elsewhere, such as the folder a
+   * plugin was installed from, before it is copied in.
+   */
+  async agreedTo(id: string, digest: string): Promise<boolean> {
+    const entry = (await this.#read())[id]
+    return entry !== undefined && entry.manifest === digest
+  }
+
   /** Forgets `id`, when it is uninstalled. */
   forget(id: string): Promise<void> {
     return this.#serialised(async () => {

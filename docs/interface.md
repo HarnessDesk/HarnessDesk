@@ -2571,6 +2571,14 @@ on the account has selected tool servers. Each notice says how many conversation
 hold it and asks you to close them, then try again. Each Seat keeps the tool
 servers it opened with.
 
+A plugin installed while a conversation is open reaches it at its next turn
+when its agent lists its tools again. An agent that took its tools as the
+conversation opened cannot be handed new ones, so that conversation gets one
+line at its end instead: "Plugin tools added since this conversation started
+arrive in your next conversation." The line starts no turn, is said once per
+plugin, and Settings › Notifications lists it as *Plugins added during a
+conversation*.
+
 **Workspaces** lists every folder opened, each a way into its project's page —
 *Project settings* in the sidebar's project menu opens the same page — which
 lists the project's own Agents and the folder they are read from, with *Open*

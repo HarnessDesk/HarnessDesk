@@ -45,9 +45,13 @@ import type {
   ContextImage,
   ContextSuggestion,
   ContributionKind,
+  PluginApiOffer,
+  PluginDescription,
   ExtensionEvent,
   PluginInstance,
   ProposedApiState,
+  PluginReloadResult,
+  PluginReloadState,
   PluginSource,
   ScopeQuery,
 } from './capability.js'
@@ -3602,11 +3606,31 @@ export interface HostMethods {
   'plugin/project/pin': { params: { readonly pluginId: string }; result: ProjectPlugins }
   'plugin/uninstall': { params: { readonly pluginId: string }; result: null }
   /** What an installed plugin's process wrote to stderr lately, and how it ended: its app page's Show its log. */
+  /** What this desk offers plugins: the plugin API version, the services of `ctx`, and the proposals with whether each runs here. */
+  'plugin/api': { params: Record<string, never>; result: PluginApiOffer }
+  /** One installed or built-in plugin by id, names and schemas only; null when the desk has none by that id. */
+  'plugin/describe': { params: { readonly pluginId: string }; result: PluginDescription | null }
   'plugin/log': { params: { readonly pluginId: string }; result: { readonly lines: readonly string[] } }
   /** Whether plugins that name proposed APIs may run, and the switch that decides it in a released build. */
   'plugin/proposedApi/read': { params: Record<string, never>; result: ProposedApiState }
   /** Allow proposed APIs: plugins that name them start or stop at once. */
   'plugin/proposedApi/set': { params: { readonly allowed: boolean }; result: ProposedApiState }
+  /**
+   * The reload door, for `harnessdesk plugin dev`: loads the plugin installed
+   * by path from `folder` again, from that folder, after a save that checked
+   * clean. It never installs, never turns a plugin on and never changes what
+   * one may do: a changed manifest loads nothing and asks the person in the
+   * window. `fingerprint` is `folderFingerprint` of the folder as it was
+   * checked; a folder that has changed since is not copied.
+   */
+  'plugin/reload': {
+    params: { readonly folder: string; readonly fingerprint: string }
+    result: PluginReloadResult
+  }
+  /** Whether the command line may reload plugins here, and the switch that decides it in a released build. */
+  'plugin/reload/read': { params: Record<string, never>; result: PluginReloadState }
+  /** Reload from the command line, on or off. */
+  'plugin/reload/allow': { params: { readonly allowed: boolean }; result: PluginReloadState }
 
   // -- a plugin's secrets (window only). Values go in once and never come back.
   /** What each secret a plugin declares is: set or not, whose, and its role. Never a value. */

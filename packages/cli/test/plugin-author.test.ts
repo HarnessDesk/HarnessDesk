@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { inspect, install } from '@harnessdesk/cordis-host'
+import { folderFingerprint, inspect, install } from '@harnessdesk/cordis-host'
 import { runCommand, parseArgs, type CommandIo } from '../src/cli.js'
 import { checkPlugin, devPlugin, packPlugin, scaffoldPlugin } from '../src/plugin-author.js'
 
@@ -172,7 +172,7 @@ test('dev checks at the start and again after each save, then stops when told', 
   const { directory } = await scaffoldPlugin('watched', work)
   const controller = new AbortController()
   const lines: string[] = []
-  const updates: string[] = []
+  const updates: { folder: string; fingerprint: string }[] = []
   let notify: () => void = () => undefined
   const seen = (count: number, state: string) => new Promise<void>(resolveSeen => {
     const look = () => { if (lines.filter(line => line.startsWith(`${state}:`)).length >= count) resolveSeen() }
@@ -182,7 +182,7 @@ test('dev checks at the start and again after each save, then stops when told', 
   const finished = devPlugin(directory, {
     signal: controller.signal,
     settleMs: 20,
-    link: { update: async folder => { updates.push(folder); return 'the desk took it' } },
+    link: { reload: async (folder, fingerprint) => { updates.push({ folder, fingerprint }); return { state: 'reloaded', line: 'Watched: reloaded.' } } },
     report: (line, state) => { lines.push(`${state}: ${line}`); notify() },
   })
   await seen(1, 'clean')
@@ -196,11 +196,123 @@ test('dev checks at the start and again after each save, then stops when told', 
   // A save can be seen as more than one event, so the count of passes is not fixed; the rule is.
   assert.equal(updates.length, lines.filter(line => line.startsWith('clean:')).length, 'the link is used after each clean check, and only then')
   assert.ok(updates.length >= 2)
-  assert.ok(lines.some(line => line.startsWith('updated: the desk took it')))
+  assert.ok(lines.some(line => line.startsWith('reloaded: Watched: reloaded.')))
+  // What the desk is asked to load is the folder as it was checked: the fingerprint of the last pass is the folder's now.
+  assert.equal(updates.at(-1)!.folder, directory)
+  assert.equal(updates.at(-1)!.fingerprint, await folderFingerprint(directory))
 })
 
-test('dev says in its help that it does not reach a desk', async () => {
+test('dev hands nothing to the desk when the folder changes while it is checked, and checks again', async (t) => {
+  const work = await scratch(t)
+  const { directory } = await scaffoldPlugin('raced', work)
+  const controller = new AbortController()
+  const asked: string[] = []
+  let writes = 0
+  const lines: string[] = []
+  let notify: () => void = () => undefined
+  const seen = (pattern: RegExp) => new Promise<void>(done => {
+    const look = () => { if (lines.some(line => pattern.test(line))) done() }
+    notify = look
+    look()
+  })
+  const finished = devPlugin(directory, {
+    signal: controller.signal,
+    settleMs: 20,
+    link: {
+      reload: async (_folder, fingerprint) => {
+        asked.push(fingerprint)
+        // The first two copies find the folder moved on, as a desk would after a second save.
+        if (asked.length <= 2) {
+          writes += 1
+          await writeFile(join(directory, 'notes.txt'), `save ${writes}\n`)
+          return { state: 'moved', line: 'The folder changed after it was checked, so nothing was loaded. It is checked again.' }
+        }
+        return { state: 'reloaded', line: 'Raced: reloaded.' }
+      },
+    },
+    report: (line, state) => { lines.push(`${state}: ${line}`); notify() },
+  })
+  await seen(/^reloaded: Raced: reloaded\.$/)
+  controller.abort()
+  await finished
+  assert.ok(asked.length >= 3)
+  assert.equal(asked.at(-1), await folderFingerprint(directory), 'what is loaded is the folder after the last save')
+  assert.ok(!lines.some(line => line.startsWith('failed:')), 'a moved copy is retried, not reported')
+})
+
+test('dev stops retrying a folder that keeps moving, and says so once', async (t) => {
+  const work = await scratch(t)
+  const { directory } = await scaffoldPlugin('restless', work)
+  const controller = new AbortController()
+  const lines: string[] = []
+  let notify: () => void = () => undefined
+  const seen = (pattern: RegExp) => new Promise<void>(done => {
+    const look = () => { if (lines.some(line => pattern.test(line))) done() }
+    notify = look
+    look()
+  })
+  let asked = 0
+  const finished = devPlugin(directory, {
+    signal: controller.signal,
+    settleMs: 20,
+    link: { reload: async () => { asked += 1; return { state: 'moved', line: 'The folder changed after it was checked, so nothing was loaded.' } } },
+    report: (line, state) => { lines.push(`${state}: ${line}`); notify() },
+  })
+  await seen(/^failed: .*waits for your next save/)
+  controller.abort()
+  await finished
+  assert.equal(asked, 4, 'the first ask and three retries')
+})
+
+test('dev prints what the desk did, and says once that no desk is running', async (t) => {
+  const work = await scratch(t)
+  const { directory } = await scaffoldPlugin('answered', work)
+  const controller = new AbortController()
+  const lines: string[] = []
+  let notify: () => void = () => undefined
+  const seen = (count: number) => new Promise<void>(done => {
+    const look = () => { if (lines.filter(line => !line.startsWith('clean:')).length >= count) done() }
+    notify = look
+    look()
+  })
+  const answers = [
+    { state: 'no-desk', line: 'No desk is running, so it is only checked.' },
+    { state: 'no-desk', line: 'No desk is running, so it is only checked.' },
+    { state: 'not-installed', line: 'No plugin on this desk was installed from this folder.' },
+    { state: 'waiting', line: 'Answered: its manifest changed, so nothing was loaded.' },
+    { state: 'refused', line: 'Answered is off, so nothing was loaded.' },
+    { state: 'failed', line: 'Answered: the new code did not start.' },
+  ] as const
+  let next = 0
+  const finished = devPlugin(directory, {
+    signal: controller.signal,
+    settleMs: 20,
+    link: { reload: async () => answers[Math.min(next++, answers.length - 1)]! },
+    report: (line, state) => { lines.push(`${state}: ${line}`); notify() },
+  })
+  await seen(1)
+  for (let save = 1; save < answers.length; save++) {
+    const before = next
+    await writeFile(join(directory, 'notes.txt'), `save ${save}\n`)
+    while (next === before) await new Promise(done => setTimeout(done, 10))
+  }
+  await seen(5)
+  controller.abort()
+  await finished
+  const said = lines.filter(line => !line.startsWith('clean:'))
+  assert.deepEqual(said.slice(0, 5), [
+    'note: No desk is running, so it is only checked.',
+    'not-installed: No plugin on this desk was installed from this folder.',
+    'waiting: Answered: its manifest changed, so nothing was loaded.',
+    'refused: Answered is off, so nothing was loaded.',
+    'failed: Answered: the new code did not start.',
+  ])
+})
+
+test('dev says in its help that it reloads only what was installed from the folder, and never installs', async () => {
   const shown = io()
   assert.equal(await runCommand(['plugin', 'dev', '--help'], shown.io), 0)
-  assert.match(shown.out(), /does not install into or reload a desk/)
+  assert.match(shown.out(), /installed by path from this same folder/)
+  assert.match(shown.out(), /never installs a plugin and never turns one on/)
+  assert.match(shown.out(), /Reload from the command line/)
 })
