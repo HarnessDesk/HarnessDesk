@@ -10170,6 +10170,31 @@ just after it would restart without end again.
 
 **The rule:** the restart ladder clears only with time — a run that lasted,
 or a screen's window — never on anything the plugin itself sends.
+## A desk run from source keeps the service it is signed in to — 2026-12-20
+
+A desktop or host run from a checkout signs in to the staging account service,
+so development and test desks never create production accounts or wake
+production's database. A desk that was already signed in to production before
+that default arrived would otherwise have lost its sign-in and every phone it
+had linked, and been asked to set `HARNESSDESK_CLOUD_URL` to get them back.
+
+So a launcher running from source names production as the service the desk
+may stay on (`accountStayCloudUrl`), and the account decides when it loads.
+It can open both sealed files, so it asks of each whether a sign-in there
+finished: a file holding a desk session. A sealed key is not enough. The
+account saves its key before the first request of a sign-in, and a sign-in
+that was cancelled, declined or expired leaves that key behind. The desk stays
+on production while production holds a finished sign-in and staging does not.
+A desk that finished on both goes to staging, the default. Being signed out of
+production, from the desk or from anywhere else, returns it to staging at once,
+so the next sign-in is a staging one. The record file a desk keeps for each
+service goes with the sealed one: on production it keeps production's record,
+and back on staging it reads staging's.
+`HARNESSDESK_CLOUD_URL` still wins, and a released build is never asked.
+
+Rule: a desk keeps its account and phone links across a change of default
+service; the default applies to the next sign-in, not to one already made.
+
 ## Sign in always offers its link — 2026-12-20
 
 Signing a desk in opens the account's link page in the system browser and

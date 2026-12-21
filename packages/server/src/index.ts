@@ -19,7 +19,7 @@ export { LocalFiles, asText, browseDirectories, confine, describeWorkspace, fuzz
 export * as git from './git.js'
 export * as worktree from './worktree.js'
 export { createDefaultHost, loadBuiltinPlugins } from './bootstrap.js'
-export { PRODUCTION_CLOUD_URL, STAGING_CLOUD_URL, accountCloudUrl } from './cloud-origin.js'
+export { PRODUCTION_CLOUD_URL, STAGING_CLOUD_URL, accountCloudUrl, accountStayCloudUrl } from './cloud-origin.js'
 export { recordCrash } from './crash.js'
 export { TEMPLATE_BRIDGES, packagedPath } from './agent-registry.js'
 export { loginShellPath } from './installs/shell-path.js'

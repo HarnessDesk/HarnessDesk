@@ -228,6 +228,7 @@ export interface BootstrapOptions {
   readonly credentialCipher?: HostOptions['credentialCipher']
   readonly accountOpenExternal?: HostOptions['accountOpenExternal']
   readonly accountCloudUrl?: HostOptions['accountCloudUrl']
+  readonly accountStayCloudUrl?: HostOptions['accountStayCloudUrl']
   readonly deskName?: HostOptions['deskName']
   readonly stateDir?: string
   readonly codexBinaryPath?: string | null
@@ -858,6 +859,7 @@ export const createDefaultHost = (
       : { credentialCipher: unavailableCipher }),
     ...(options.accountOpenExternal ? { accountOpenExternal: options.accountOpenExternal } : {}),
     ...(options.accountCloudUrl ? { accountCloudUrl: options.accountCloudUrl } : {}),
+    ...(options.accountStayCloudUrl ? { accountStayCloudUrl: options.accountStayCloudUrl } : {}),
     ...(options.deskName ? { deskName: options.deskName } : {}),
     ...(options.pickDirectory ? { pickDirectory: options.pickDirectory } : {}),
     ...(options.revealPath ? { revealPath: options.revealPath } : {}),

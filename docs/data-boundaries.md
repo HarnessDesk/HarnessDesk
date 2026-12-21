@@ -924,7 +924,7 @@ and its sizes in bytes, never the words.
 ## HarnessDesk account — only after you choose Sign in
 
 The host sends its public key and desk name to the configured HarnessDesk
-service (`app.harnessdesk.app` for a released app or an installed host; a desktop or host run from source uses `app-staging.harnessdesk.app`; `HARNESSDESK_CLOUD_URL` overrides either). The browser shows that name and a
+service (`app.harnessdesk.app` for a released app or an installed host; a desktop or host run from source uses `app-staging.harnessdesk.app`, unless its desk finished signing in to production and not to staging; `HARNESSDESK_CLOUD_URL` overrides either). The browser shows that name and a
 short code matching the desktop. Linking requires an explicit approval on
 that page. The host polls the result, proves its key to obtain a desk session,
 and reads account name, email, picture URL and linked-phone metadata. The

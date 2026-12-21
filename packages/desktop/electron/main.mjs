@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { accountCloudUrl, createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
+import { accountCloudUrl, accountStayCloudUrl, createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
 import electronUpdater from 'electron-updater'
 
 import { createInlineBrowserEngine } from './browser-engine.mjs'
@@ -840,8 +840,10 @@ const start = async () => {
     // Cloud sign-in always leaves the embedded pane for the system browser,
     // and fails when no browser opened, so the card can offer its link instead.
     accountOpenExternal: createBrowserOpener({ platform: process.platform, openExternal: url => shell.openExternal(url) }),
-    // A build run out of a checkout signs in to staging, a released app to production; HARNESSDESK_CLOUD_URL wins.
+    // A build run out of a checkout signs in to staging, and keeps a production sign-in it already has; a released app,
+    // to production. HARNESSDESK_CLOUD_URL wins.
     accountCloudUrl: accountCloudUrl({ source: !app.isPackaged, env: process.env }),
+    accountStayCloudUrl: accountStayCloudUrl({ source: !app.isPackaged, env: process.env }),
     deskName: systemDeskName(),
     // At-rest protection for stored credentials comes from the OS: the
     // macOS Keychain, or the keystore Windows or Linux provides. Only the

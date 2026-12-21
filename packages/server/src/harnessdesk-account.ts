@@ -1,6 +1,5 @@
 import { loadAccountPicture, isAccountPictureDataUrl } from './account-picture.js'
 import { mkdir, readFile, rename, writeFile, unlink, stat } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,7 +12,7 @@ import {
 } from '@harnessdesk/crypto'
 import { RelayUnavailableError } from '@harnessdesk/phone-link'
 import { accountUserActor, type HarnessDeskAccountStatus } from '@harnessdesk/protocol'
-import { accountCloudUrl } from './cloud-origin.js'
+import { accountCloudUrl, accountRecordFile, accountSecretsFile } from './cloud-origin.js'
 import type { CredentialCipher } from './credentials.js'
 import type { StateStore } from './state.js'
 
@@ -72,6 +71,12 @@ interface Options {
   cipher?: CredentialCipher
   /** The service's origin, as the launcher chose it (`accountCloudUrl`); absent, `HARNESSDESK_CLOUD_URL` or production. */
   cloudUrl?: string
+  /**
+   * A service this desk stays on instead of `cloudUrl` while its sealed sign-in there holds a finished session and the
+   * one for `cloudUrl` does not (`accountStayCloudUrl`). An identity saved by a sign-in that never finished does not
+   * count. Signing out there returns the desk to `cloudUrl`.
+   */
+  staySignedInAt?: string
   openExternal?: (url: string) => Promise<void>
   changed: (status: HarnessDeskAccountStatus) => void
   fetch?: typeof fetch
@@ -114,11 +119,14 @@ export type PhonePushStatus = 'sent' | 'unregistered' | 'throttled' | 'rejected'
 /** Host-only account lifecycle. Nothing here depends on a runtime or gives a secret to a renderer. */
 export class HarnessDeskAccount {
   readonly #options: Options
-  readonly #base: URL
+  /** The service in use: `cloudUrl`, or `staySignedInAt` while the desk is signed in there. */
+  #base: URL
+  readonly #configured: URL
+  readonly #stay: URL | undefined
   readonly #fetch: typeof fetch
-  readonly #file: string
+  #file: string
   /** This computer's record on the account, kept beside the sealed file and outside the keystore (`#readRecord`). */
-  readonly #recordFile: string
+  #recordFile: string
   /** What `#recordFile` holds, once read; every change goes through `#updateRecord`, one at a time. */
   #record: DeskRecordFile | undefined
   #recordWrites: Promise<unknown> = Promise.resolve()
@@ -153,9 +161,10 @@ export class HarnessDeskAccount {
     if ((this.#base.protocol !== 'https:' && !(loopback && this.#base.protocol === 'http:')) || this.#base.username || this.#base.password || this.#base.pathname !== '/' || this.#base.search || this.#base.hash) {
       throw new Error('HARNESSDESK_CLOUD_URL must be an HTTPS origin (HTTP loopback is allowed for local development).')
     }
-    const origin = createHash('sha256').update(this.#base.origin).digest('hex')
-    this.#file = join(options.state.directory, `account-${origin}.sealed`)
-    this.#recordFile = join(options.state.directory, `account-${origin}.desk.json`)
+    this.#configured = this.#base
+    this.#stay = options.staySignedInAt === undefined ? undefined : new URL(options.staySignedInAt)
+    this.#file = accountSecretsFile(options.state.directory, this.#base.origin)
+    this.#recordFile = accountRecordFile(options.state.directory, this.#base.origin)
     this.#fetch = options.fetch ?? fetch
     this.#snapshot = this.#signedOut()
   }
@@ -209,6 +218,10 @@ export class HarnessDeskAccount {
           catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { this.#blockStorage(); break } }
         }
         return
+      }
+      if (this.#stay && this.#stay.origin !== this.#base.origin) {
+        const kept = accountSecretsFile(this.#options.state.directory, this.#stay.origin)
+        if (!await this.#holdsSession(this.#file, this.#base.origin) && await this.#holdsSession(kept, this.#stay.origin)) this.#useService(this.#stay)
       }
       let bytes: Buffer
       let legacy = false
@@ -274,6 +287,13 @@ export class HarnessDeskAccount {
       }
     })()
   }
+  /** Whether `file` is a readable sign-in to `origin` that finished: it holds a desk session, not only a saved key. */
+  async #holdsSession(file: string, origin: string): Promise<boolean> {
+    try {
+      const data = JSON.parse(this.#encrypted().decrypt(await readFile(file))) as Partial<Secrets>
+      return data?.version === 1 && data.origin === origin && typeof data.session?.token === 'string'
+    } catch { return false }
+  }
   async #removeLegacyDuplicate() {
     if (!this.#secrets) return
     const file = join(this.#options.state.directory, 'account.sealed')
@@ -306,8 +326,10 @@ export class HarnessDeskAccount {
   }
   /** Changes the record file one change at a time, best effort: a desk that cannot write it signs in as it did before. */
   #updateRecord(change: (record: DeskRecordFile) => DeskRecordFile | undefined): Promise<DeskRecordFile> {
-    const file = this.#recordFile
+    const file = this.#recordFile, origin = this.#base.origin
     const run = this.#recordWrites.catch(() => {}).then(async () => {
+      // A change queued for a service this desk has since left is not made in the file of the one it is on now.
+      if (file !== this.#recordFile) return {}
       const current = await this.#readRecord()
       const next = change(current)
       if (next === undefined) {
@@ -317,7 +339,7 @@ export class HarnessDeskAccount {
       if (next.deskId === current.deskId && next.secret === current.secret) return current
       try {
         await mkdir(this.#options.state.directory, { recursive: true })
-        await writeFile(`${file}.tmp`, JSON.stringify({ version: 1, origin: this.#base.origin, ...next }), { mode: 0o600 })
+        await writeFile(`${file}.tmp`, JSON.stringify({ version: 1, origin, ...next }), { mode: 0o600 })
         await rename(`${file}.tmp`, file)
         return this.#record = next
       } catch { return current }
@@ -554,6 +576,14 @@ export class HarnessDeskAccount {
   async #refusedHere(generation: number) {
     if (this.#secrets) { delete this.#secrets.session; delete this.#secrets.cached; delete this.#secrets.picture; this.#pictureSource = undefined; await this.#persist() }
     if (!this.#current(generation)) return
+    if (this.#base.origin !== this.#configured.origin) {
+      // The session it stayed on that service for has ended, so whatever was still working for it stops too.
+      ++this.#generation; this.#stopTimer(); this.#stopRead(); this.#pending = undefined
+      this.#identity = undefined; this.#secrets = undefined; this.#pictureSource = undefined
+      this.#returnHome()
+      // Read its own file now, without the network, so the reload a later call would make cannot replace this notice.
+      await this.#load(false)
+    }
     this.#emit(this.#signedOut('This desk was signed out. Sign in again.'))
   }
   /**
@@ -856,8 +886,28 @@ export class HarnessDeskAccount {
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('HarnessDesk could not clear its encrypted account storage.') }
     }
     this.#identity = undefined; this.#secrets = undefined; this.#pictureSource = undefined
+    this.#returnHome()
     this.#emit(this.#signedOut(this.#blocked()))
     return this.#snapshot
+  }
+  /**
+   * Signed out of the service it stayed on, here or from elsewhere: the next sign-in is on its own service, read afresh
+   * from its own file. The file it stayed on keeps its key, and holds no finished sign-in any more.
+   */
+  #returnHome() {
+    if (this.#base.origin === this.#configured.origin) return
+    this.#useService(this.#configured)
+    this.#loaded = undefined
+  }
+  /**
+   * Signs in to `base` from now on. Its sealed file and its record file go with it: a desk on production keeps
+   * production's record, never staging's, and the record read for one service is not kept for another.
+   */
+  #useService(base: URL) {
+    this.#base = base
+    this.#file = accountSecretsFile(this.#options.state.directory, base.origin)
+    this.#recordFile = accountRecordFile(this.#options.state.directory, base.origin)
+    this.#record = undefined
   }
   /** Remove this desk's identity after deletion or a cloud rejection of its revoked credentials. */
   deleteAccount() { return this.#serialize(async () => {

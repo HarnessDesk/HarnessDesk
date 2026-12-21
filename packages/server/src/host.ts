@@ -705,6 +705,9 @@ export interface HostOptions {
    * HARNESSDESK_CLOUD_URL or the production app.
    */
   readonly accountCloudUrl?: string
+  /** A service the desk stays on instead, while it holds a finished sign-in there and none at `accountCloudUrl`
+   * (`accountStayCloudUrl`: production, for a build run from source). */
+  readonly accountStayCloudUrl?: string
   /** Desktop system ComputerName; headless hosts use the hostname. */
   readonly deskName?: string
   /** Optional: HarnessDesk runs fine with no extension kernel at all. */
@@ -1545,7 +1548,7 @@ export class Host {
       }),
     })
     this.#harnessDeskAccount = new HarnessDeskAccount({
-      state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, deskName: options.deskName,
+      state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, staySignedInAt: options.accountStayCloudUrl, deskName: options.deskName,
       openExternal: options.accountOpenExternal,
       changed: (status) => {
         this.#push({ method: 'account/changed', params: { status } })
