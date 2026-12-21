@@ -1,4 +1,5 @@
 import { signInSite } from './browser-access.js'
+import { PLUGIN_SECRET_NAME, readPluginSecretValue, type PluginSecretValue } from './plugin-secrets.js'
 import { validPhonePhotos } from './phone.js'
 import { sendAtProblem } from './session.js'
 import { LEAD_STAGES } from './lead-stage.js'
@@ -1090,6 +1091,19 @@ const windowPreferences: Validator<Record<string, unknown>> = (value, path = '')
   return patch
 }
 
+/** A declared secret's name; the host checks it against the plugin's manifest. */
+const pluginSecretName: Validator<string> = (value, path = '') => {
+  const name = isString(value, path)
+  if (!PLUGIN_SECRET_NAME.test(name)) throw new ValidationError(path, 'expected a secret name')
+  return name
+}
+/** A secret's value, by kind. The refusal names the field, never what was in it. */
+const pluginSecretValue: Validator<PluginSecretValue> = (value, path = '') => {
+  const read = readPluginSecretValue(value)
+  if ('problem' in read) throw new ValidationError(path, read.problem)
+  return read.value
+}
+
 const signInAddress: Validator<string> = (value, path = '') => {
   const address = atMost(4096, isFilled)(value, path)
   if (!signInSite(address, true)) throw new ValidationError(path, 'expected an HTTPS or local site')
@@ -2115,6 +2129,15 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/project/pin': shape({ pluginId: atMost(64, isFilled) }),
   'plugin/uninstall': shape({ pluginId: isString }),
   'plugin/log': shape({ pluginId: atMost(64, isFilled) }),
+  'plugin/secrets/list': goalShape({ pluginId: atMost(64, isFilled) }),
+  'plugin/secrets/set': goalShape({
+    pluginId: atMost(64, isFilled),
+    name: pluginSecretName,
+    value: pluginSecretValue,
+    owner: literalUnion('person', 'lead'),
+    role: atMost(120),
+  }),
+  'plugin/secrets/remove': goalShape({ pluginId: atMost(64, isFilled), name: pluginSecretName }),
   'plugin/proposedApi/read': isObject,
   'plugin/proposedApi/set': shape({ allowed: isBoolean }),
   'capability/list': shape({

@@ -1,4 +1,4 @@
-import { contributionId, GLOBAL_SCOPE, type CapabilityContribution, type PluginInstance, type ProjectPlugins } from '@harnessdesk/protocol'
+import { contributionId, GLOBAL_SCOPE, type CapabilityContribution, type PluginInstance, type PluginSecretStatus, type PluginSecretWrite, type ProjectPlugins } from '@harnessdesk/protocol'
 import { frameDestinationStore } from './frame-destination-store'
 import { previewStore } from './harness'
 import { framePageIds, framePageRoute } from './frame-page-route'
@@ -61,12 +61,33 @@ const projectPlugins: ProjectPlugins | null = projectFrame ? {
     { id: 'plugin-2', state: 'refused', reason: 'settings.track must be one of "beta", "stable"', installedVersion: '1.0.0' },
   ],
 } : null
-// Allow proposed APIs: a released build with it off, unless the frame asks for a build run from source.
+// A plugin that declares secrets, one of each kind, shown only on its own page.
+// Secrets are the `secrets` proposed API, so its manifest names it, and a
+// released build runs it only with Allow proposed APIs on: this page has it on.
+const secretsPage = query.get('frame-plugin-page') === 'secrets'
+const release = { ...first, instanceId: 'store-release#installed' as typeof first.instanceId,
+  identity: { ...first.identity, id: 'store-release', name: 'Store release', description: 'Uploads builds and their store listings.', source: { kind: 'local' as const, path: '/work/plugins/store-release' } },
+  contributions: [], configSchema: undefined, config: undefined,
+  permissions: { ...first.permissions, network: { hosts: ['api.appstoreconnect.apple.com', 'androidpublisher.googleapis.com', 'api.acme.dev'] }, secrets: [
+    { name: 'asc', label: 'App Store Connect', kind: 'asc-jwt' as const, hosts: ['api.appstoreconnect.apple.com'] },
+    { name: 'play', label: 'Google Play', kind: 'google-service-account' as const, hosts: ['androidpublisher.googleapis.com'] },
+    { name: 'deploy', label: 'Deploy token', kind: 'bearer' as const },
+    { name: 'ci', label: 'CI login', kind: 'basic' as const, read: true as const },
+  ] } }
+let secrets: PluginSecretStatus[] = [
+  { name: 'asc', label: 'App Store Connect', kind: 'asc-jwt', set: true, owner: 'lead', role: 'App Manager', hosts: ['api.appstoreconnect.apple.com'] },
+  { name: 'play', label: 'Google Play', kind: 'google-service-account', set: false, hosts: ['androidpublisher.googleapis.com'] },
+  { name: 'deploy', label: 'Deploy token', kind: 'bearer', set: true, owner: 'person', role: 'Developer' },
+  { name: 'ci', label: 'CI login', kind: 'basic', set: false },
+]
+const secretsView = () => ({ pluginId: release.identity.id, items: secrets, protection: 'Keychain', available: true })
+// Allow proposed APIs: a released build with it off, unless the frame asks for a build run from source
+// or shows the plugin with secrets, which runs only with it on.
 const source = query.get('frame-proposed-api') === 'source'
-let proposedSaved = false
+let proposedSaved = secretsPage
 Object.assign(snapshot, {
-  plugins: [configured, ...snapshot.plugins.slice(1), failed, ...(projectFrame ? [releaseNotes] : [])], contributions: configured.contributions,
-  proposedApi: { packaged: !source, saved: false, allowed: source },
+  plugins: [configured, ...snapshot.plugins.slice(1), failed, ...(secretsPage ? [release] : []), ...(projectFrame ? [releaseNotes] : [])], contributions: configured.contributions,
+  proposedApi: { packaged: !source, saved: proposedSaved, allowed: source || proposedSaved },
   projectPlugins,
 })
 const store = frameDestinationStore(fixture)
@@ -82,6 +103,18 @@ store.transport.request = (async (method, params) => {
     : { id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files'], alreadyInstalled: false, manifestDigest: '0'.repeat(64) }
   if (method === 'plugin/project/read' || method === 'plugin/project/pin') return projectPlugins
   if (method === 'plugin/list') return snapshot.plugins
+  if (method === 'plugin/secrets/list') return secretsView()
+  if (method === 'plugin/secrets/set') {
+    const { name, owner, role } = params as PluginSecretWrite
+    secrets = secrets.map(one => one.name === name ? { ...one, set: true, owner, ...(role ? { role } : {}) } : one)
+    return secretsView()
+  }
+  if (method === 'plugin/secrets/remove') {
+    const { name } = params as { name: string }
+    secrets = secrets.map(one => one.name === name
+      ? { name: one.name, label: one.label, kind: one.kind, set: false, ...(one.hosts ? { hosts: one.hosts } : {}) } : one)
+    return secretsView()
+  }
   if (method === 'plugin/install' || method === 'plugin/configure' || method === 'plugin/setEnabled' || method === 'plugin/uninstall') return undefined
   if (method === 'plugin/proposedApi/read' || method === 'plugin/proposedApi/set') {
     if (method === 'plugin/proposedApi/set') proposedSaved = (params as { allowed: boolean }).allowed
@@ -91,6 +124,7 @@ store.transport.request = (async (method, params) => {
 }) as typeof store.transport.request
 const route = framePageRoute(query, framePageIds(snapshot))
 if (route) store.openDestination(query.get('frame-plugin-page') === 'failed'
-  ? { kind: 'plugins', section: 'installed', id: failed.instanceId } : route)
+  ? { kind: 'plugins', section: 'installed', id: failed.instanceId }
+  : secretsPage ? { kind: 'plugins', section: 'installed', id: release.instanceId } : route)
 return store
 }

@@ -42,6 +42,12 @@ export interface RegisteredPlugin {
   readonly gate: PermissionGate
   /** The manifest's `toolsDescription`: what this plugin's tools are for, said to the agent. */
   readonly toolsDescription?: string
+  /**
+   * The proposed APIs the host gave this start of the plugin (`proposals.ts`).
+   * A service that is part of a proposal but reached through a stable member,
+   * as a signed request is through `ctx.http.fetch`, checks here.
+   */
+  readonly proposedApi: ReadonlySet<string>
 }
 
 export class HostRuntime {
@@ -87,12 +93,14 @@ export class HostRuntime {
     instanceId: PluginInstanceId,
     permissions: PluginPermissions,
     toolsDescription?: string,
+    proposedApi: readonly string[] = [],
   ): { entry: RegisteredPlugin; meta: Record<symbol, unknown> } {
     const entry: RegisteredPlugin = {
       instanceId,
       permissions,
       gate: new PermissionGate(permissions, () => this.workspace.root, () => this.inOtherCheckout),
       ...(toolsDescription ? { toolsDescription } : {}),
+      proposedApi: new Set(proposedApi),
     }
     this.#byInstance.set(instanceId, entry)
     return { entry, meta: { [OWNER]: instanceId } }

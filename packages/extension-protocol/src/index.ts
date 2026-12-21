@@ -122,6 +122,12 @@ import type {
 //    `ctx.consent`. The parent decides and keeps the tokens; the child only
 //    carries them. Both are refused for a plugin whose manifest does not name
 //    the `consent` proposal.
+// 24 adds the `secrets` capability call — `{ method: 'describe' | 'read',
+//    name }` — and `auth: { secret, scopes? }` on an
+//    `http` call's init: the parent signs that request with the plugin's
+//    declared secret, and the child never holds the value. Both belong to
+//    the `secrets` proposed API, and the parent serves them only to a
+//    process whose plugin it gave that proposal.
 // 25 lets an agent's job tools wait and keep their place: `jobs/start` takes
 //    `waitMs`, and `jobs/status` takes `lease`, `agent`, `waitMs` and
 //    `wholeLog` and may answer `logSinceLastRead`; `jobs/stop` takes `lease`
@@ -408,12 +414,16 @@ export type CapabilityCall =
   | { readonly kind: 'http'; readonly url: string; readonly init?: CapabilityHttpInit }
   | { readonly kind: 'shell'; readonly command: string; readonly args?: readonly string[]; readonly options?: { readonly cwd?: string; readonly timeoutMs?: number } }
   | { readonly kind: 'android'; readonly method: string; readonly args: readonly unknown[] }
+  /** `ctx.secrets`: whether a declared secret is set, or (with the raw-read grant) its value. */
+  | { readonly kind: 'secrets'; readonly method: 'describe' | 'read'; readonly name: string }
 
 export interface CapabilityHttpInit {
   readonly method?: string
   readonly headers?: Readonly<Record<string, string>>
   readonly body?: string
   readonly timeoutMs?: number
+  /** Sign with a declared secret; the parent builds the header and makes the request. */
+  readonly auth?: { readonly secret: string; readonly scopes?: readonly string[] }
 }
 
 /** An artifact put over the pipe: bytes travel as base64. */
