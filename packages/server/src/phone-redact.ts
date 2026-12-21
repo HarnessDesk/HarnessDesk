@@ -1,6 +1,8 @@
+import { lstatSync } from 'node:fs'
 import { homedir } from 'node:os'
 import type { LeadSettingsChange } from '@harnessdesk/protocol'
 import { LEAD_SETTINGS_PROPOSAL_LIMITS } from '@harnessdesk/protocol'
+import { parser } from '@lezer/markdown'
 import { basename, isAbsolute, relative, resolve, win32 } from 'node:path'
 
 /**
@@ -33,7 +35,9 @@ const ASSIGNMENT_VALUE = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:bearer|basi
 
 const SECRET_NAME = /(?:^|[_-])(?:password|passwd|pass|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|bearer|credentials?)(?:[_-]|$)/i
 
-const withoutSecretValues = (text: string): string => {
+type Edit = (from: number, to: number, size: number) => void
+
+const withoutSecretValues = (text: string, edit?: Edit): string => {
   let at = 0, result = ''
   // Scan keys alone so an ordinary assignment cannot consume a later, nested secret.
   for (const match of text.matchAll(ASSIGNMENT_KEY)) {
@@ -45,7 +49,9 @@ const withoutSecretValues = (text: string): string => {
     const value = ASSIGNMENT_VALUE.exec(text.slice(match.index + prefix.length))?.[0]
     if (!value) continue
     result += text.slice(at, match.index) + prefix + '…'
-    at = match.index + prefix.length + value.length
+    const from = match.index + prefix.length
+    at = from + value.length
+    edit?.(from, at, 1)
   }
   return result + text.slice(at)
 }
@@ -63,13 +69,73 @@ const withoutLinkRests = (text: string): string => text.replace(URL_WITH_REST, l
   try { return `${new URL(link).origin}/…` } catch { return '…' }
 })
 
+interface RouteSpan { readonly from: number; readonly to: number; readonly content: string; readonly path: string; readonly root: string }
+const INLINE_ROUTE = /^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?(\/([A-Za-z0-9._~{}:-]+)(?:\/[A-Za-z0-9._~{}:-]+)*\/?)$/
+
+const routeSpans = (text: string): RouteSpan[] => {
+  const spans: RouteSpan[] = []
+  if (!text.includes('`')) return spans
+  parser.parse(text).iterate({
+    enter(node) {
+      if (node.name !== 'InlineCode') return
+      const [open, close] = node.node.getChildren('CodeMark')
+      if (!open || !close || open.to - open.from !== 1 || close.to - close.from !== 1) return false
+      const content = text.slice(open.to, close.from)
+      const match = INLINE_ROUTE.exec(content)
+      if (match && match[0] === content && withoutIdentities(content) === content) {
+        spans.push({ from: open.from, to: close.to, content, path: match[1]!, root: match[2]! })
+      }
+      return false
+    },
+  })
+  return spans
+}
+
+/** Carry Markdown offsets through a text edit, dropping spans the edit touches. */
+const trackRoutes = <Span extends RouteSpan>(spans: Span[], transform: (edit: Edit) => string): { text: string; spans: Span[] } => {
+  let index = 0, shift = 0
+  const unchanged: Span[] = []
+  const keepUntil = (end: number): void => {
+    for (let span = spans[index]; span && span.to <= end; span = spans[++index]) {
+      unchanged.push({ ...span, from: span.from + shift, to: span.to + shift })
+    }
+  }
+  const text = transform((from, to, size) => {
+    keepUntil(from)
+    while (spans[index] && spans[index]!.from < to) index++
+    shift += size - (to - from)
+  })
+  keepUntil(Infinity)
+  return { text, spans: unchanged }
+}
+
+type KeepRoute = (span: RouteSpan) => boolean
+interface RouteProjection {
+  readonly keep: KeepRoute
+  readonly restored: Map<number, RouteSpan>
+}
+
 /** Preserve source syntax while redacting actual paths, credentialed URLs and named secret values. */
-const redact = (text: string, cwd?: string): string => {
-  const safe = withoutSecretValues(text.replace(CREDENTIALLED_URL, '$1…@'))
+const redact = (text: string, cwd?: string, projection?: RouteProjection): string => {
+  const routes = projection ? routeSpans(text) : []
+  const credentialled = routes.length ? trackRoutes(routes, edit => text.replace(CREDENTIALLED_URL, (match: string, scheme: string, at: number) => {
+    const replacement = `${scheme}…@`
+    edit(at, at + match.length, replacement.length)
+    return replacement
+  })) : { text: text.replace(CREDENTIALLED_URL, '$1…@'), spans: routes }
+  const cleaned = credentialled.spans.length
+    ? trackRoutes(credentialled.spans, edit => withoutSecretValues(credentialled.text, edit))
+    : { text: withoutSecretValues(credentialled.text), spans: credentialled.spans }
+  const safe = cleaned.text
+  const kept = projection ? cleaned.spans.filter(projection.keep) : []
+  let spanIndex = 0
   let at = 0, result = ''
   for (const match of safe.matchAll(TEXT_TOKEN)) {
     result += withoutIdentities(safe.slice(at, match.index))
     const token = match[0]
+    const end = match.index + token.length
+    while (kept[spanIndex] && kept[spanIndex]!.to <= match.index) spanIndex++
+    const span = kept[spanIndex]
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(token)) {
       // Process the authority separately: the redacted userinfo marker is not an email address.
       const [, scheme = '', host = '', rest = ''] = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(token) ?? []
@@ -77,12 +143,18 @@ const redact = (text: string, cwd?: string): string => {
       result += cwd ? link : withoutLinkRests(link)
     } else if (REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]\s*$/.test(safe.slice(0, match.index)) || safe[match.index + token.length] === '.')) {
       result += withoutIdentities(token)
+    } else if (projection && span && span.from < match.index && end < span.to && !seenRoots.has(span.root.toLowerCase())) {
+      if (!projection.restored.has(span.from)) {
+        const shift = result.length - match.index
+        projection.restored.set(span.from, { ...span, from: span.from + shift, to: span.to + shift })
+      }
+      result += withoutIdentities(token)
     } else {
       const punctuation = /[.,;:!?]+$/.exec(token)?.[0] ?? ''
       const bare = punctuation ? token.slice(0, -punctuation.length) : token
       result += `${cwd ? projectPath(bare, cwd) : '…'}${punctuation}`
     }
-    at = match.index + token.length
+    at = end
   }
   return result + withoutIdentities(safe.slice(at))
 }
@@ -115,8 +187,84 @@ export const phoneAppliesAtDesk = (change: LeadSettingsChange): boolean =>
  * The same rules for a message with lines in it: what a person or an agent said, kept as they laid it out. Trailing
  * space and runs of blank lines are the only things tidied.
  */
-export const scrubText = (text: string, limit = TEXT_LIMIT): string =>
-  shorten(redact(text).replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim(), limit)
+export const scrubText = (text: string, limit = TEXT_LIMIT): string => shorten(tidyText(redact(text)), limit)
+
+const TRAILING_SPACE = /[ \t]+$/gm
+const BLANK_LINES = /\n{3,}/g
+const tidyText = (text: string): string => text.replace(TRAILING_SPACE, '').replace(BLANK_LINES, '\n\n').trim()
+
+type RestoredSpan = RouteSpan & { readonly source: number }
+const tidyRoutes = (text: string, spans: RestoredSpan[]): { text: string; spans: RestoredSpan[] } => {
+  const unpadded = trackRoutes(spans, edit => text.replace(TRAILING_SPACE, (match: string, at: number) => {
+    edit(at, at + match.length, 0)
+    return ''
+  }))
+  const collapsed = trackRoutes(unpadded.spans, edit => unpadded.text.replace(BLANK_LINES, (match: string, at: number) => {
+    edit(at, at + match.length, 2)
+    return '\n\n'
+  }))
+  const shift = collapsed.text.length - collapsed.text.trimStart().length
+  return { text: collapsed.text.trim(), spans: collapsed.spans.map(span => ({ ...span, from: span.from - shift, to: span.to - shift })) }
+}
+
+const WELL_KNOWN_ROOTS = new Set('users home tmp private var opt etc usr bin sbin dev root srv mnt media run proc snap nix volumes system library applications cores'.split(' '))
+// A root can be an unmounted volume on a later read of the same answer.
+const seenRoots = new Set<string>()
+const ROUTE_PROBE_LIMIT = 64
+export type AnswerLstat = (path: string) => unknown
+const folderPrefix = (path: string): string => `${path.replaceAll('\\', '/').replace(/\/$/, '').toLowerCase()}/`
+
+/** The phone's answer Markdown. Only whole inline routes can opt out of path redaction. */
+export const scrubAnswer = (text: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync): { markdown: string; truncated: boolean } => {
+  const probes = new Map<string, 'present' | 'absent' | 'unknown'>()
+  const probe = (path: string) => {
+    const cached = probes.get(path)
+    if (cached) return cached
+    // Root and full-path probes share the answer's filesystem budget.
+    if (probes.size >= ROUTE_PROBE_LIMIT) return 'unknown'
+    let outcome: 'present' | 'absent' | 'unknown' = 'present'
+    try { lstat(path) } catch (error) {
+      outcome = (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'absent' : 'unknown'
+    }
+    probes.set(path, outcome)
+    return outcome
+  }
+
+  const folders = localFolders.filter((path): path is string => !!path).map(path => folderPrefix(resolve(path)))
+  const keep: KeepRoute = ({ path, root }) => {
+    const lower = root.toLowerCase()
+    if (WELL_KNOWN_ROOTS.has(lower) || seenRoots.has(lower)) return false
+    const raw = folderPrefix(path)
+    const normalized = folderPrefix(resolve(path))
+    if (folders.some(folder => raw.startsWith(folder) || normalized.startsWith(folder))) return false
+    const spelling = probe(`/${root}`)
+    const folded = root === lower || spelling === 'present' ? spelling : probe(`/${lower}`)
+    if (spelling === 'present' || folded === 'present') seenRoots.add(lower)
+    return spelling === 'absent' && folded === 'absent' && probe(path) === 'absent'
+  }
+  const project = (skip?: ReadonlySet<number>) => {
+    const restored = new Map<number, RouteSpan>()
+    const redacted = redact(text, undefined, { keep: span => !skip?.has(span.from) && keep(span), restored })
+    const rejected = new Set(restored.keys())
+    if (!restored.size) return { text: tidyText(redacted), spans: [], rejected }
+    const output = tidyRoutes(redacted, [...restored].map(([source, span]) => ({ ...span, source })))
+    // Secrets can consume backticks, and trimming can change block boundaries. Check the actual output syntax.
+    const spans = new Map(routeSpans(output.text).map(span => [span.from, span]))
+    for (const span of output.spans) {
+      if (spans.get(span.from)?.content === span.content) rejected.delete(span.source)
+    }
+    return { ...output, rejected }
+  }
+  let projected = project()
+  if (projected.rejected.size) projected = project(projected.rejected)
+  if (projected.rejected.size) {
+    const whole = tidyText(redact(text))
+    return { markdown: shorten(whole, TEXT_LIMIT), truncated: whole.length > TEXT_LIMIT }
+  }
+  if (projected.text.length <= TEXT_LIMIT) return { markdown: projected.text, truncated: false }
+  const clipped = projected.spans.find(span => span.from < TEXT_LIMIT - 1 && span.to > TEXT_LIMIT - 1)
+  return { markdown: shorten(projected.text, clipped ? clipped.from + 1 : TEXT_LIMIT), truncated: true }
+}
 
 /** Transcript scrubbing with in-project absolute paths rewritten to project paths first. */
 export const scrubProjectText = (text: string, cwd: string, limit = 300): string =>

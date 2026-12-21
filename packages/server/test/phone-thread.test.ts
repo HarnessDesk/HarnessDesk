@@ -2,18 +2,37 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { deskContextContent, wrapContext, leadMessageEnvelope, leadMessageKey, itemId, runtimeId, sessionId, turnId, approvalId, type AgentItem, type LeadChatControl, type PhoneWorkTurn, type Session, type Turn } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, threadProjection } from '../src/phone-thread.js'
+import { scrubAnswer, type AnswerLstat } from '../src/phone-redact.js'
 
 const cwd = '/Users/jane/project'
 const id = 'agent:chat'
-const thread = (items: AgentItem[], control?: LeadChatControl) => buildThread({
+const absent: AnswerLstat = () => { throw Object.assign(new Error('Missing'), { code: 'ENOENT' }) }
+const thread = (items: AgentItem[], control?: LeadChatControl, showAnswerRoutes = true) => buildThread({
   id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
     turns: [{ id: turnId('turn'), status: 'completed', items }] } as Session,
   running: false, project: 'project', pending: [], decided: [], ...(control ? { leadControl: control } : {}),
+  ...(showAnswerRoutes ? { projectAnswer: text => scrubAnswer(text, [cwd, '/Users/jane'], absent) } : {}),
 }, { home: '/Users/jane', seat: 'Agent' })
 const run = (output: string): AgentItem => ({ id: itemId('run'), type: 'command', command: 'pnpm test', cwd, origin: 'agent', status: 'failed', actions: [], output, exitCode: 1 })
 const change = (path: string, diff: string): AgentItem => ({ id: itemId(path), type: 'fileChange', status: 'completed', changes: [{ path, kind: { type: 'update' }, diff }] })
 const work = (result: ReturnType<typeof thread>) => result.turns.find(t => t.type === 'work')!
 const changes = (result: ReturnType<typeof thread>) => result.turns.find(t => t.type === 'changes')!
+
+test('only the final agent answer in a phone thread can show an inline API route', () => {
+  const text = 'Path: `/v2/headers`'
+  const result = thread([
+    { id: itemId('you'), type: 'userMessage', content: [{ type: 'text', text }] },
+    { id: itemId('commentary'), type: 'assistantMessage', phase: 'commentary', text },
+    { id: itemId('answer'), type: 'assistantMessage', phase: 'final', text },
+  ])
+  assert.deepEqual(result.turns.map(turn => turn.type === 'agent' ? turn.markdown : turn.type === 'you' ? turn.text : turn.type),
+    ['Path: `…`', 'work', text])
+})
+
+test('a shared thread projection for Lead keeps legacy answer redaction', () => {
+  const result = thread([{ id: itemId('answer'), type: 'assistantMessage', text: '`/v2/headers`' }], undefined, false)
+  assert.equal(result.turns[0]?.type === 'agent' && result.turns[0].markdown, '`…`')
+})
 
 test('an empty title and preview fall back to the desktop first-ask rule without injected context', () => {
   const result = buildThread({

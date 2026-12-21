@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
@@ -63,6 +65,29 @@ test('phone and desktop share unread while previews leave it alone', async t => 
   const desktop = await host.call('session/index', {})
   const row = desktop.data.find(item => item.id === 'free')!
   assert.ok((row.lastOpenedAt ?? 0) >= (row.lastCompletedAt ?? 0))
+})
+
+test('the phone thread method shows a checked inline route alongside a redacted local path', async t => {
+  const { host, root, runtime } = await desk(t)
+  const route = '/route-fixture/headers'
+  runtime.minted.set('free', join(root, 'acme-api'))
+  runtime.stored.set('free', [{ id: turnId('route'), status: 'completed', items: [
+    { id: itemId('answer'), type: 'assistantMessage', text: `Path: \`${route}\`. Saved: \`/tmp/g\`.`, phase: 'final' },
+  ] }])
+  const lstat = fs.lstatSync
+  const probe = t.mock.method(fs, 'lstatSync', (...args: Parameters<typeof fs.lstatSync>) => {
+    if (args[0] === '/route-fixture' || args[0] === route) throw Object.assign(new Error('Missing'), { code: 'ENOENT' })
+    return lstat(...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    const thread = await host.call('workspace/thread/read', { id: `${runtime.info.id}:free` })
+    const answer = thread.turns.find(turn => turn.type === 'agent')
+    assert.equal(answer?.markdown, `Path: \`${route}\`. Saved: \`…\`.`)
+  } finally {
+    probe.mock.restore()
+    syncBuiltinESMExports()
+  }
 })
 
 test('the phone hears when a session began only from an agent that records starts', async t => {

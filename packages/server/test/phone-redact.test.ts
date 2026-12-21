@@ -1,9 +1,113 @@
 import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { test } from 'node:test'
-import { folderName, commandForApproval, commandTitle, scrub, scrubProjectText, scrubText } from '../src/phone-redact.js'
+import { folderName, commandForApproval, commandTitle, scrub, scrubAnswer, scrubProjectText, scrubText, type AnswerLstat } from '../src/phone-redact.js'
 
 const cwd = '/Users/jane/proj'
+
+const absent = (): never => { throw Object.assign(new Error('Missing'), { code: 'ENOENT' }) }
+const answer = (text: string, lstat: AnswerLstat = absent) => scrubAnswer(text, ['/checkout/demo', '/repos/demo', '/deskhome/jane'], lstat).markdown
+
+for (const route of ['/v2/headers', 'GET /api/users', '/v1/orders/42', 'POST /v1/orders/{id}/refund', '/v2/headers/']) {
+  test(`an absent inline route is shown as written: ${route}`, () => {
+    const markdown = `Path: \`${route}\`.`
+    assert.equal(answer(markdown), markdown)
+  })
+}
+
+for (const [name, source, baseline] of [
+  ['temporary root', '`/tmp/g`', '`…`'],
+  ['user root', '`/Users/jane/notes`', '`…`'],
+  ['project path', '`/checkout/demo/new/file`', '`…`'],
+  ['main checkout path', '`/repos/demo/new/file`', '`…`'],
+  ['home path', '`/deskhome/jane/new/file`', '`…`'],
+  ['non-ASCII segment', '`/ſtudio/jane/client-list`', '`…`'],
+  ['query', '`/oauth/callback?state=x&code=y`', '`…`'],
+  ['authorization query', '`GET /callback?authorization=Bearer placeholder`', '`GET /callback?authorization=…'],
+  ['command', '`cat /container/acme/.ssh/id_rsa`', '`cat …`'],
+  ['assignment', '`/v2/headers=value`', '`…`'],
+  ['bare prose path', 'Path: /v2/headers', 'Path: …'],
+  ['bare method and path', 'GET /v2/headers', 'GET …'],
+  ['link destination', '[Open](/tmp/g)', '[Open](/tmp/g)'],
+  ['path followed by prose', 'Saved /tmp/g.conf (backup)', 'Saved /tmp/g.conf (backup)'],
+  ['link containing a query', '[GET /oauth/callback?code=x](https://example.com/)', '[GET …](https://example.com/…)'],
+  ['fenced code', '```text\n`/v2/headers`\n```', '```text\n`…`\n```'],
+  ['indented code', 'Code:\n\n    `/v2/headers`\n\nAfter.', 'Code:\n\n    `…`\n\nAfter.'],
+  ['nested fenced code', '> ~~~\n> `/v2/headers`\n> ~~~', '> ~~~\n> `…`\n> ~~~'],
+  ['escaped opener', '\\`/v2/headers`', '\\`…`'],
+  ['two-backtick span', '``/v2/headers``', '``…``'],
+  ['legacy key shape', '`/v2/sk-abcdefghijklmnop`', '`…`'],
+  ['a preceding secret removes the candidate’s Markdown context', '`GET /callback?authorization=Bearer placeholder` `/v2/headers`', '`GET /callback?authorization=… `…`'],
+  ['email redaction removes the closing delimiter', 'Path: `/v2/headers`@example.com', 'Path: `……'],
+  ['leading whitespace cleanup opens a fence', '    ```\n`/v2/headers`', '```\n`…`'],
+] as const) {
+  test(`an answer keeps development redaction for ${name}`, () => {
+    assert.equal(answer(source), baseline)
+  })
+}
+
+test('answer redaction keeps secrets in other text scrubbed and preserves the whole route span', () => {
+  assert.equal(answer('password=placeholder\n\nPath: `POST /v1/orders/{id}/refund`. /private/file'),
+    'password=…\n\nPath: `POST /v1/orders/{id}/refund`. …')
+})
+
+test('an answer redacts a path whose full name exists', () => {
+  assert.equal(answer('`/route-probe/present`', path => path === '/route-probe/present' ? {} : absent()), '`…`')
+})
+
+test('an answer redacts a path under an existing root', () => {
+  assert.equal(answer('`/root-probe/missing`', path => path === '/root-probe' ? {} : absent()), '`…`')
+})
+
+test('the written casing of an existing root is checked too', () => {
+  assert.equal(answer('`/Case-Probe/missing`', path => path === '/Case-Probe' ? {} : absent()), '`…`')
+  assert.equal(answer('`/case-probe/missing`'), '`…`')
+})
+
+test('a root observed on disk stays protected after it disappears', () => {
+  const source = '`/Unmount-Probe/missing`'
+  assert.equal(answer(source, path => path === '/unmount-probe' ? {} : absent()), '`…`')
+  assert.equal(answer(source), '`…`')
+})
+
+test('any filesystem error except ENOENT keeps a route redacted', () => {
+  for (const blocked of ['/error-probe', '/error-probe/path']) {
+    assert.equal(answer('`/error-probe/path`', path => {
+      if (path === blocked) throw Object.assign(new Error('Denied'), { code: 'EACCES' })
+      return absent()
+    }), '`…`')
+  }
+})
+
+test('1,000 inline spans get a bounded number of filesystem checks', { timeout: 1000 }, () => {
+  let checks = 0
+  const spans = Array.from({ length: 1000 }, (_, i) => `\`/budget-probe/${i}\``)
+  const shown = answer(spans.join(' '), () => { checks++; return absent() })
+  assert.ok(checks > 0 && checks <= 64, `${checks} checks`)
+  assert.ok(shown.startsWith(spans[0]!))
+  assert.ok(!shown.includes(spans[64]!))
+})
+
+test('repeated probes are cached for one answer', () => {
+  const checks: string[] = []
+  const source = '`/cache-probe/one` `GET /cache-probe/one` `/cache-probe/two`'
+  assert.equal(answer(source, path => { checks.push(path); return absent() }), source)
+  assert.deepEqual(checks.sort(), ['/cache-probe', '/cache-probe/one', '/cache-probe/two'])
+})
+
+test('the filesystem budget includes distinct root probes', () => {
+  const checks: string[] = []
+  const spans = Array.from({ length: 64 }, (_, i) => `\`/distinct-probe-${i}/path\``)
+  const shown = answer(spans.join(' '), path => { checks.push(path); return absent() })
+  assert.equal(checks.length, 64)
+  assert.ok(shown.includes(spans[31]!))
+  assert.ok(!shown.includes(spans[32]!))
+})
+
+test('answer shortening does not cut through a newly shown route span', () => {
+  const prefix = 'line '.repeat(798)
+  assert.equal(answer(`${prefix}\`/v2/headers\` then more`), `${prefix.trimEnd()}…`)
+})
 
 test('credentialed URLs redact userinfo for every scheme before shortening', () => {
   for (const scheme of ['postgres', 'redis', 'ftp', 'https']) {
