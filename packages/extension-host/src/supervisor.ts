@@ -3,7 +3,8 @@ import { asAppJson, assertAppEventFits, isAppName, namesAppProposal, screenWitho
 import { readAppInfo, servedAppRoot, type MemberApp } from './app-page.js'
 import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
-import { cleanNote, type PluginNotes } from '@harnessdesk/cordis-host'
+import { cleanNote, PermissionDenied, readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, type PluginNotes } from '@harnessdesk/cordis-host'
+import { parseRunRecordQuery } from '@harnessdesk/protocol'
 import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import { randomUUID } from 'node:crypto'
@@ -1566,6 +1567,11 @@ export class PluginHostProcess {
         return
       }
 
+      if (request.method === 'runRecord/read') {
+        reply({ response: request.request, result: await this.#serveRunRecord(request.params) })
+        return
+      }
+
       if (request.method === 'agents/ask') {
         const plane = this.#options.agentsEngine
         if (!plane) {
@@ -2108,6 +2114,23 @@ export class PluginHostProcess {
    * `ctx.consent` is a proposed API, so a plugin whose manifest does not name
    * it is refused before anything is asked or spent.
    */
+  /**
+   * `ctx.runRecord` for this process's plugin: only with the `runRecord`
+   * proposal and `workspace.read`, both read from what the person agreed to,
+   * and only for the project the lease's call runs in, or the open one.
+   */
+  async #serveRunRecord(raw: unknown): Promise<unknown> {
+    const plugin = this.#options.plugin
+    if (!plugin || !this.#capabilities) throw new Error('The run record needs a running host.')
+    this.#capabilities.assertProposal(RUN_RECORD_PROPOSAL)
+    if (!plugin.permissions.workspace.read) throw new PermissionDenied('workspace.read', 'this plugin cannot read the workspace')
+    const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
+    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
+    const root = (leased?.lease ? leased.lease.root : this.#openRoot) ?? null
+    if (!root) throw new Error(RUN_RECORD_NO_PROJECT)
+    return readRunRecord(parseRunRecordQuery(params['query'], 'query'), root)
+  }
+
   async #serveConsent(method: 'consent/request' | 'consent/use', raw: unknown): Promise<unknown> {
     const plugin = this.#options.plugin
     this.#capabilities?.assertProposal('consent')

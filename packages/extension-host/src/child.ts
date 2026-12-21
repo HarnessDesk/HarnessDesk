@@ -26,6 +26,7 @@ import {
   setForgeEngine,
   setCapabilityBroker,
   setConsentEngine,
+  setRunRecordEngine,
   withUpstreamConsent,
   capabilityWorkMs,
   runBrowserInvocation,
@@ -442,6 +443,18 @@ setConsentEngine({
   use: (token, spend) => {
     const lease = capabilityLease.getStore()
     return askHost('consent/use', { ...(lease === undefined ? {} : { lease }), token, ...spend })
+  },
+})
+
+/**
+ * `ctx.runRecord` for the plugin in this process. The record lives with the
+ * host; the parent checks the proposal and the grant again and reads the
+ * project the lease's call runs in, so the folder this side saw is not sent.
+ */
+setRunRecordEngine({
+  read: (query) => {
+    const lease = capabilityLease.getStore()
+    return askHost('runRecord/read', { ...(lease === undefined ? {} : { lease }), query })
   },
 })
 

@@ -3,6 +3,7 @@ import type { ComputerState, ComputerSettings, ComputerPermission } from './comp
 import type { IosFrame, SimulatorState } from './ios.js'
 import type { DeskFeatureState } from './features.js'
 import type { ArtifactFacts, PluginJob, PluginJobStatus } from './plugin-jobs.js'
+import type { RunRecordQuery, RunRecordView } from './run-record.js'
 import type { LeadStage } from './lead-stage.js'
 import type { CarryOnDecision, CarryOnIncidentView, CarryOnKey } from './carry-on.js'
 import type { ForgeGitEntry, ForgeRequester } from './forge.js'
@@ -2338,6 +2339,18 @@ export interface HostMethods {
   'artifacts/read': {
     params: { readonly owner: string; readonly reference: string; readonly offset?: number; readonly length?: number }
     result: { readonly facts: ArtifactFacts; readonly offset: number; readonly data: string }
+  }
+
+  /**
+   * A project's run record (`run-record.ts`), newest first: the jobs that
+   * ended there, the answers to plugin steps, what was published from it, and
+   * each turn's delivered and changed files. Read-only: nothing on the wire
+   * rewrites or removes an entry. `root` is an open project or one of its
+   * checkouts; every checkout of one repository reads the same record.
+   */
+  'runRecord/read': {
+    params: { readonly root: string } & RunRecordQuery
+    result: RunRecordView
   }
 
   'approval/respond': {

@@ -262,4 +262,22 @@ export class ConsentRecordLog {
     }
     return out.slice(-limit)
   }
+
+  /** Every entry the record still holds, the one rotated aside included, oldest first: the run record's read. */
+  async all(): Promise<readonly ConsentRecordEntry[]> {
+    await this.#writes
+    const out: ConsentRecordEntry[] = []
+    for (const file of [`${this.#file}.1`, this.#file]) {
+      const text = await readFile(file, 'utf8').catch(() => '')
+      for (const line of text.split('\n')) {
+        if (!line.trim()) continue
+        try {
+          out.push(JSON.parse(line) as ConsentRecordEntry)
+        } catch {
+          // As in `recent`.
+        }
+      }
+    }
+    return out
+  }
 }

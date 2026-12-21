@@ -22,6 +22,7 @@ import { credentialMethods } from './credentials.js'
 import { evidenceMethods } from './evidence.js'
 import { findingMethods } from './findings.js'
 import { provenanceMethods } from './provenance.js'
+import { runRecordMethods } from './run-record.js'
 import { flowMethods } from './flows.js'
 import { goalMethods } from './goals.js'
 import { gitMethods } from './git.js'
@@ -109,6 +110,7 @@ export const hostMethods: HostMethodTable = {
   ...findingMethods,
   ...intakeMethods,
   ...provenanceMethods,
+  ...runRecordMethods,
   ...gitMethods,
   ...pluginMethods,
   ...jobMethods,
@@ -160,6 +162,7 @@ export const methodDomains: readonly Readonly<Partial<HostMethodTable>>[] = [
   findingMethods,
   intakeMethods,
   provenanceMethods,
+  runRecordMethods,
   gitMethods,
   pluginMethods,
   jobMethods,

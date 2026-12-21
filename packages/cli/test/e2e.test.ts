@@ -143,6 +143,29 @@ test('built CLI reads the real host and canonical relative/symlink project filte
   assert.match(finishedText.output().stdout, new RegExp(`${r.run.id}\\s+settled`))
 })
 
+test('record reads a project\'s run record as lines or as JSON, one turn of it, and refuses an unopened project', { timeout: REAL_HOST_TEST_MS }, async t => {
+  const r = await rig(t)
+  const project = await r.h.host.runRecord.projectOf(r.repo.dir)
+  assert.ok(project)
+  const turn = { runtime: 'fake', sessionId: 'session-1', turnId: 'turn-1' }
+  await r.h.host.runRecord.delivered(turn, project, null, [{ path: 'notes/report.md', artifact: `artifact:art_${'0'.repeat(20)}`, size: 3, sha256: '0'.repeat(64) }])
+  await r.h.host.runRecord.delivered({ ...turn, turnId: 'turn-2' }, project, null, [{ path: 'notes/other.md', artifact: `artifact:art_${'1'.repeat(20)}`, size: 3, sha256: '1'.repeat(64) }])
+  const one = launch(t, r.directory, r.home, ['record', '--json', '--turn', 'turn-1'], r.repo.dir)
+  assert.equal(await one.exit, 0, one.output().stderr)
+  assert.equal(one.lines().length, 1)
+  assert.equal(one.lines()[0].project, project)
+  assert.deepEqual(one.lines()[0].entries.map((entry: { kind: string; turn: { turnId: string } }) => [entry.kind, entry.turn.turnId]), [['delivered', 'turn-1']])
+  assert.equal(one.lines()[0].more, false)
+  const lines = launch(t, r.directory, r.home, ['record', '--all', '--project', r.repo.dir])
+  assert.equal(await lines.exit, 0, lines.output().stderr)
+  assert.match(lines.output().stdout, /delivered  turn turn-2  notes\/other\.md\n.*delivered  turn turn-1  notes\/report\.md/)
+  const other = await makeRepo('hd-cli-record-unopened-')
+  t.after(() => rm(other.dir, { recursive: true, force: true }))
+  const refused = launch(t, r.directory, r.home, ['record', '--project', other.dir])
+  assert.equal(await refused.exit, 4, refused.output().stderr)
+  assert.match(refused.output().stderr, /^refused: .*harnessdesk open /)
+})
+
 test('real Flow running → settled is streamed without polling, SIGINT writes end last and exits 130', { timeout: REAL_HOST_TEST_MS }, async t => {
   const r = await rig(t)
   const child = launch(t, r.directory, r.home, ['watch', '--json', '--run', r.run.id, '--trace-wire'])

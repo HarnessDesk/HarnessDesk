@@ -89,6 +89,7 @@ Every command ends with one of these. A command's own section lists the codes th
 | [`card answer`](#harnessdesk-card-answer) | Answers a card a flow addressed to a person, with one of its role's outcomes. | answer |
 | [`card abandon`](#harnessdesk-card-abandon) | Abandons a card. | run |
 | [`waiting`](#harnessdesk-waiting) | Everything waiting for a person: person cards, questions from seats, tool approvals and evidence that needs attention. | read |
+| [`record`](#harnessdesk-record) | Reads a project's run record, newest first. | read |
 | [`plugin inspect`](#harnessdesk-plugin-inspect) | Shows what the desk offers plugins, or one plugin. | read |
 | [`plugin new`](#harnessdesk-plugin-new) | Starts a plugin in a new folder named for its id. | none |
 | [`plugin check`](#harnessdesk-plugin-check) | Says what to change in a plugin folder before it installs. | none |
@@ -674,6 +675,32 @@ A single object, `{ "waiting": [...] }`, each item with `id`, `team`, `kind` (`c
 - `130`: Interrupted with Ctrl-C (with `--watch`).
 - `143`: Terminated (with `--watch`).
 
+### `harnessdesk record`
+
+```
+harnessdesk record [--project PATH] [--turn TURN] [--all]
+```
+
+Reads a project's run record, newest first. It holds the plugin jobs that ended there, with the commit each ran at and what it made; every answer to a step a plugin waited on, and who gave it; what the desk published from the project, and where; and for each turn, the files its agent delivered and the files it changed. Every checkout of one repository shares one record. Without `--all`, the newest 50 entries.
+
+Needs the **read** tier.
+
+**Flags**
+
+- `--project PATH`: The project, or any checkout of it, that is open on the desk. Symbolic links are followed. The repository of the current folder when left out.
+- `--turn TURN`: Only what one turn delivered and changed: its turn id.
+- `--all`: Every entry the record holds, not only the newest 50.
+
+**With `--json`**
+
+A single object, `{ "project": "…", "entries": [...], "more": false }`, from `runRecord/read`. Each entry has `kind` (`job`, `consent`, `publication`, `delivered` or `turn`) and `at` (epoch milliseconds); `more` is true when older entries were left out.
+
+**Exit codes**
+
+- `0`: Done.
+- `2`: Not inside a Git repository, and no `--project`.
+- `4`: The project is not open. Use `harnessdesk open PATH`.
+
 ### `harnessdesk plugin inspect`
 
 ```
@@ -863,6 +890,7 @@ Each command listed below is one tool. Its schema describes the available argume
 - **Errors.** A command that fails comes back as a tool error whose text starts `exit N:`, with the exit code from the table above and the desk's code: `exit 3: noDesk: …`, `exit 4: mcpStartsOff: …`. A wait that ends because a person is needed is not an error: its result carries `exit` and `ended`.
 - **No `watch` tool:** it streams forever; use run_wait or status.
 - **No `run start` tool:** it starts an ordinary conversation with local permission choices.
+- **No `record` tool:** it reads through a method only the command line is offered; plugins read the record through the `runRecord` proposal.
 - **No `plugin new` tool:** it writes a folder on the person's machine; plugin work is done at the command line.
 - **No `plugin check` tool:** it reads a folder on the person's machine; plugin work is done at the command line.
 - **No `plugin pack` tool:** it writes a tarball on the person's machine; plugin work is done at the command line.

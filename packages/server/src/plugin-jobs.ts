@@ -66,6 +66,12 @@ export interface PluginJobsOptions {
   readonly concurrency?: number
   /** Told of every job's end, of an agent seeing one, and of the ends the last desk never told (`job-notices.ts`). */
   readonly ends?: JobEnds
+  /**
+   * Told of every job's end in a project, with the commit checked out where it ran when it started (null when that
+   * could not be read): the run record's line for it (`run-record.ts`). A job the last desk left running is told at
+   * start, when it is found interrupted.
+   */
+  readonly record?: (job: PluginJob, commit: string | null) => void
 }
 
 /** Who hears that jobs ended. */
@@ -92,6 +98,8 @@ export class PluginJobs {
   #announceAt = 0
   #cleanup: NodeJS.Timeout | null = null
   #disposed = false
+  /** The commit each running job's checkout was at when it started, read as it starts. */
+  readonly #commits = new Map<string, Promise<string | null>>()
 
   constructor(private readonly context: () => HostContext, private readonly options: PluginJobsOptions) {
     this.board = new JobBoard({
@@ -101,7 +109,10 @@ export class PluginJobs {
       // A log line changes no record, so the desk's list stays as it is; the conversation's card shows the log's end.
       onLog: (job) => this.#changed(job, false),
       onForget: (jobs) => { for (const job of jobs) { this.#tails.delete(job.id); this.#changed(job) } },
-      onSettled: (job, stoppedBy) => { if (!this.#disposed) options.ends?.settled(job, stoppedBy) },
+      onSettled: (job, stoppedBy) => {
+        this.#recordEnd(job)
+        if (!this.#disposed) options.ends?.settled(job, stoppedBy)
+      },
       onError: (message, error) => this.context().logger.warn(message, { error: String(error) }),
     })
     this.store = new ArtifactStore({
@@ -120,6 +131,7 @@ export class PluginJobs {
       onAgentSaw: (job, reader) => options.ends?.saw(job, reader),
     })
     this.board.setRunner(async (run) => {
+      if (options.record && run.scope.workspaceRoot) this.#commits.set(run.job.id, this.#commitAt(run.scope.workspaceRoot))
       const extensions = this.options.extensions()
       if (!extensions?.runJob) throw new Error('Plugins are not running on this desk.')
       return extensions.runJob({
@@ -131,8 +143,11 @@ export class PluginJobs {
 
   /** Reads the record — a job the last desk left running is interrupted, and says so — and starts the cleanup pass. */
   async start(): Promise<void> {
+    const loading = Date.now()
     await this.board.load()
     await this.store.load()
+    // What the last desk left running ended by the restart, here, and no end was told for it then.
+    for (const job of this.board.list()) if (job.state === 'interrupted' && (job.endedAt ?? 0) >= loading) this.#recordEnd(job)
     this.options.ends?.restored(this.board.untold())
     const sweep = (): void => {
       void this.store.cleanup().catch((error: unknown) => this.context().logger.warn('the artifact cleanup did not finish', { error: String(error) }))
@@ -309,6 +324,27 @@ export class PluginJobs {
       .some((one) => one.enabled && pluginIdOf(String(one.instanceId)) === plugin) === true
     if (!running) throw new Error(`No plugin ${plugin} is turned on.`)
     return plugin
+  }
+
+  async #commitAt(root: string): Promise<string | null> {
+    try {
+      const { stdout } = await readGit(root, ['rev-parse', '--verify', 'HEAD'], { timeout: 5_000 })
+      return /^[0-9a-f]{7,64}$/.test(stdout.trim()) ? stdout.trim() : null
+    } catch {
+      return null
+    }
+  }
+
+  /** A job's line in its project's run record: the commit read as it started, or the one its artifacts were made at. */
+  #recordEnd(job: PluginJob): void {
+    const record = this.options.record
+    const started = this.#commits.get(job.id)
+    this.#commits.delete(job.id)
+    if (!record || !job.project) return
+    void (started ?? Promise.resolve(null)).then((commit) => {
+      const made = job.artifacts.map((reference) => this.store.get(artifactIdOf(reference) ?? '')?.commit).find((one) => one !== undefined)
+      record(job, commit ?? made ?? null)
+    })
   }
 
   /** One job, its log's end and the facts of what it made, for the person. */

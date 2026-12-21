@@ -2,6 +2,7 @@ import type { ComputerCapability } from '@harnessdesk/protocol'
 import type { IosCapability, IosInvocationAuthority } from '@harnessdesk/protocol'
 import type { ForgeAssociatedPullRequest, ForgePush, ForgeCreate, ForgeUpdate, ForgeMerge, ForgeReview, ForgeComment, ForgeRecordQuery, ForgeAttribute, ForgeRequester, ForgeGitEntry, ForgeWriteResult, ForgeThreadsQuery, ForgeReviewThreads, ForgeThreadSettle, ForgeThreadSettled } from '@harnessdesk/protocol'
 import type { ArtifactFacts, ArtifactKind, ArtifactRetention, PluginJob, PluginJobProgress, PluginJobStarter, PluginJobStatus } from '@harnessdesk/protocol'
+import type { RunRecordQuery, RunRecordView } from '@harnessdesk/protocol'
 import type {
   CapabilityContribution,
   ContextSuggestion,
@@ -139,7 +140,12 @@ import type {
 //    or `folded` into the hour's summary. The parent sends it for the
 //    process's own plugin only, and refuses it to a plugin whose manifest
 //    does not name the `notify` proposal or that was not granted `ui.phone`.
-export const EXTENSION_PROTOCOL_VERSION = 27
+// 28 adds `runRecord/read` — `{ lease?, query? }` — for `ctx.runRecord`: one
+//    page of the project's run record. The parent refuses it for a plugin
+//    whose manifest does not name the `runRecord` proposal or that was not
+//    granted `workspace.read`, and reads the project the lease's call runs
+//    in, or the open one, never a folder the child names.
+export const EXTENSION_PROTOCOL_VERSION = 28
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -622,6 +628,7 @@ export interface ChildToHostMethods {
     }
     result: boolean
   }
+  'runRecord/read': { params: { readonly lease?: string; readonly query?: RunRecordQuery }; result: RunRecordView }
   'team/board': { params: { readonly scope: TeamCallScope }; result: string }
   'team/addIntent': {
     params: {
