@@ -563,7 +563,8 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     }
     unsentReasons.delete(request)
     const content = [{ type: 'text' as const, text: declinedWithReason(text) }]
-    const delivered = await store.queue(content, key)
+    // It goes next, even past the hold a turn the refusal itself ended puts on the queue.
+    const delivered = await store.queueDeclineReason(content, key)
     // A message that went nowhere is not lost: it waits to be restored.
     if (!delivered) store.addRecoverableDraft(key, {
       text: content[0]!.text,
