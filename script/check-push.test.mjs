@@ -569,6 +569,17 @@ test('template script tests require the Node build even for script-only changes'
   assert.equal(independent.steps.find(step => step.name === 'Script tests').needs, undefined)
 })
 
+test('the browser plan test builds first, because listing the suite imports compiled packages', async () => {
+  const { createPlan } = await api()
+  for (const path of ['script/ci-browser-plan.test.mjs', 'script/ci-browser-shards.mjs', 'e2e/ui-system/durations.pr.json']) {
+    const plan = createPlan(root, { paths: [path], fast: true })
+    const scripts = plan.steps.find(step => step.name === 'Script tests')
+    assert.ok(scripts.args.includes('script/ci-browser-plan.test.mjs'), path)
+    assert.equal(plan.steps.find(step => step.name === 'Node build').status, 'run', path)
+    assert.deepEqual(scripts.needs, ['Node build'], path)
+  }
+})
+
 test('selected screenshot rig tests build their server imports on a cold checkout', async () => {
   const { createPlan } = await api()
   for (const path of ['script/shots-front-door.test.mjs', 'script/shots-isolation.test.mjs', 'script/shots/shoot.mjs']) {
