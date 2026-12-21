@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from 'node:path'
 
-import type { PluginPermissions } from '@harnessdesk/protocol'
+import type { PluginPermissions, PluginSecretDeclaration } from '@harnessdesk/protocol'
 
 /**
  * The plugin side of the permission engine.
@@ -340,10 +340,40 @@ export class PermissionGate {
     }
   }
 
-  assertSecret(name: string): void {
-    if (!this.permissions.secrets.includes(name)) {
-      throw new PermissionDenied('secrets', `${name} was not granted to this plugin`)
+  /** The declaration of a secret this plugin may use, or the refusal. */
+  assertSecret(name: string): PluginSecretDeclaration {
+    const declared = this.permissions.secrets.find((secret) => secret.name === name)
+    if (!declared) {
+      throw new PermissionDenied('secrets', `${String(name).slice(0, 64)} was not granted to this plugin`)
     }
+    return declared
+  }
+
+  /**
+   * Whether a request to `url` may carry the secret: the plugin's network
+   * grant must reach the host, and a secret pinned to hosts goes to those
+   * alone. Checked before the value is read.
+   */
+  assertSecretHost(name: string, url: string): PluginSecretDeclaration {
+    const declared = this.assertSecret(name)
+    this.assertNetwork(url)
+    if (declared.hosts) {
+      const parsed = new URL(url)
+      const port = parsed.port || DEFAULT_PORTS[parsed.protocol] || ''
+      if (!hostAllowed(declared.hosts, port ? `${parsed.hostname}:${port}` : parsed.hostname)) {
+        throw new PermissionDenied('secrets', `${declared.name} may be sent only to ${declared.hosts.join(', ')}, not ${parsed.host}`)
+      }
+    }
+    return declared
+  }
+
+  /** Reading a secret's value itself is its own grant. */
+  assertSecretRead(name: string): PluginSecretDeclaration {
+    const declared = this.assertSecret(name)
+    if (!declared.read) {
+      throw new PermissionDenied('secrets.read', `this plugin may have requests signed with ${declared.name}, not read it`)
+    }
+    return declared
   }
 
   #assertInsideWorkspace(path: string): void {

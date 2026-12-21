@@ -236,6 +236,20 @@ it('keeps the selection when the model setting is disabled', async () => {
   expect(store.setOption).not.toHaveBeenCalled()
 })
 
+it('says a refused model setting once, above its choices, not under each of them', async () => {
+  await mount([{ ...options[0], disabled: 'Locked for this turn.' } as ConfigOption])
+  await open()
+  const notes = [...document.querySelectorAll<HTMLElement>('[data-menu-note]')].filter(note => note.textContent === 'Locked for this turn.')
+  expect(notes).toHaveLength(1)
+  const choices = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+  expect(choices.length).toBeGreaterThan(1)
+  for (const choice of choices) {
+    expect(choice.getAttribute('aria-disabled')).toBe('true')
+    expect(choice.querySelector('[data-menu-hint]')).toBeNull()
+    expect(choice.getAttribute('aria-describedby')).toBe(notes[0]!.id)
+  }
+})
+
 it('keeps named effort choices compact while preserving their explanation and selection', async () => {
   const store = await mount([options[0]!, {
     id: 'effort', label: 'Reasoning effort', description: 'How hard the model thinks before answering.', category: 'thought_level', type: 'select', currentValue: 'low',

@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.3.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.4.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -524,7 +524,11 @@ readonly HookSpec.priority?: number
 readonly HookSpec.scope?: CapabilityScope
 readonly HookSpec.timeoutMs?: number
 HookVerdictLike: type = void | { decision: "allow" } | { decision: "ask"; reason: string } | { decision: "deny"; reason: string }
+HttpAuth: interface
+readonly HttpAuth.scopes?: readonly string[]
+readonly HttpAuth.secret: string
 HttpRequestInit: interface
+readonly HttpRequestInit.auth?: HttpAuth
 readonly HttpRequestInit.body?: string
 readonly HttpRequestInit.headers?: Readonly<Record<string, string>>
 readonly HttpRequestInit.method?: string
@@ -641,7 +645,7 @@ readonly PluginManifest.permissions.forge?: boolean | { readonly publish?: boole
 readonly PluginManifest.permissions.ios?: boolean
 readonly PluginManifest.permissions.network?: {…}
 readonly PluginManifest.permissions.network.hosts: readonly string[]
-readonly PluginManifest.permissions.secrets?: readonly string[]
+readonly PluginManifest.permissions.secrets?: readonly (PluginSecretDeclaration | string)[]
 readonly PluginManifest.permissions.shell?: boolean
 readonly PluginManifest.permissions.team?: boolean
 readonly PluginManifest.permissions.ui?: {…}
@@ -681,7 +685,7 @@ readonly PluginManifestPermissions.forge?: boolean | { readonly publish?: boolea
 readonly PluginManifestPermissions.ios?: boolean
 readonly PluginManifestPermissions.network?: {…}
 readonly PluginManifestPermissions.network.hosts?: readonly string[]
-readonly PluginManifestPermissions.secrets?: readonly string[]
+readonly PluginManifestPermissions.secrets?: readonly (PluginManifestSecret | string)[]
 readonly PluginManifestPermissions.shell?: boolean
 readonly PluginManifestPermissions.team?: boolean
 readonly PluginManifestPermissions.ui?: {…}
@@ -689,6 +693,18 @@ readonly PluginManifestPermissions.ui.contribute?: boolean
 readonly PluginManifestPermissions.workspace?: {…}
 readonly PluginManifestPermissions.workspace.read?: boolean
 readonly PluginManifestPermissions.workspace.write?: boolean
+PluginManifestSecret: interface
+readonly PluginManifestSecret.hosts?: readonly string[]
+readonly PluginManifestSecret.kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
+readonly PluginManifestSecret.label?: string
+readonly PluginManifestSecret.name: string
+readonly PluginManifestSecret.read?: boolean
+PluginSecretDeclaration: interface
+readonly PluginSecretDeclaration.hosts?: readonly string[]
+readonly PluginSecretDeclaration.kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
+readonly PluginSecretDeclaration.label: string
+readonly PluginSecretDeclaration.name: string
+readonly PluginSecretDeclaration.read?: true
 PluginSource: type = { readonly integrity?: string; readonly kind: "npm"; readonly specifier: string; readonly version?: string } | { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string }
 PointerOptions: interface
 readonly PointerOptions.button?: "left" | "middle" | "right"
@@ -880,6 +896,7 @@ readonly HarnessContext.app: AppApi
 readonly HarnessContext.artifacts: ArtifactsApi
 readonly HarnessContext.consent: ConsentApi
 readonly HarnessContext.jobs: JobsApi
+readonly HarnessContext.secrets: SecretsApi
 JobHandle: interface
 readonly JobHandle.artifacts: {…}
 JobHandle.artifacts.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
@@ -894,6 +911,7 @@ readonly JobKindSpec.description?: string
 readonly JobKindSpec.inputSchema?: Readonly<Record<string, unknown>>
 JobKindSpec.run: (input: Record<string, unknown>, job: JobHandle) => unknown
 readonly JobKindSpec.title: string
+readonly JobKindSpec.waitMs?: number
 JobsApi: interface
 JobsApi.define: (kind: string, spec: JobKindSpec) => () => void
 JobsApi.list: () => Promise<readonly PluginJob[]>
@@ -928,4 +946,14 @@ readonly PluginJobStatus.artifacts: readonly ArtifactFacts[]
 readonly PluginJobStatus.job: PluginJob
 readonly PluginJobStatus.log: string
 readonly PluginJobStatus.logTruncated: boolean
+PluginSecretDescription: interface
+readonly PluginSecretDescription.owner?: PluginSecretOwner
+readonly PluginSecretDescription.ownerName?: string
+readonly PluginSecretDescription.role?: string
+readonly PluginSecretDescription.set: boolean
+PluginSecretOwner: type = "lead" | "person"
+PluginSecretValue: type = { readonly issuerId: string; readonly keyId: string; readonly kind: "asc-jwt"; readonly privateKey: string } | { readonly kind: "basic"; readonly password: string; readonly username: string } | { readonly kind: "bearer"; readonly token: string } | { readonly kind: "google-service-account"; readonly serviceAccount: string }
+SecretsApi: interface
+SecretsApi.describe: (name: string) => Promise<PluginSecretDescription>
+SecretsApi.read: (name: string) => Promise<PluginSecretValue>
 ```

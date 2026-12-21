@@ -5,10 +5,11 @@ import {
   type ContributionId,
   type ContextSuggestion,
   type HostResult,
+  type PluginSecretDeclaration,
 } from '@harnessdesk/protocol'
 
 import { describePlugin, pluginApiOffer } from '../plugin-describe.js'
-import type { MethodsUnder } from './context.js'
+import type { HostContext, MethodsUnder } from './context.js'
 
 /**
  * The one capability the host contributes itself. The terminal is the host's
@@ -25,6 +26,13 @@ export const TERMINAL_CHIP = {
   form: 'resource',
   chip: { description: 'The tail of the most recent terminal — the error is right there.', icon: 'terminal' },
 } as const satisfies HostResult<'capability/list'>[number]
+
+/** The secrets a loaded plugin declares, from the host's own record of its manifest. */
+const declaredSecrets = (ctx: HostContext, pluginId: string): readonly PluginSecretDeclaration[] => {
+  const plugin = ctx.extensions().plugins().find((one) => one.identity.id === pluginId)
+  if (!plugin) throw new Error('That plugin is not installed.')
+  return plugin.permissions.secrets
+}
 
 /**
  * The extension plane over the wire: plugin lifecycle, what the kernel holds,
@@ -74,6 +82,8 @@ export const pluginMethods = {
 
   'plugin/uninstall': async (ctx, params) => {
     await ctx.extensions().uninstallPlugin(params.pluginId)
+    // A plugin's secrets go with it: nothing is left that could use them.
+    await ctx.credentials.removePluginSecret(params.pluginId)
     return null
   },
 
@@ -83,6 +93,24 @@ export const pluginMethods = {
 
   'plugin/log': (ctx, params) => ({ lines: ctx.extensions().pluginLog?.(params.pluginId) ?? [] }),
 
+  // A plugin's secrets. The declarations are the host's record of the
+  // plugin's manifest, never the renderer's; a value goes in once and the
+  // answer is always the list, which carries none.
+  'plugin/secrets/list': (ctx, params) => ctx.credentials.pluginSecrets(params.pluginId, declaredSecrets(ctx, params.pluginId)),
+
+  'plugin/secrets/set': async (ctx, params) => {
+    const declared = declaredSecrets(ctx, params.pluginId)
+    const secret = declared.find((one) => one.name === params.name)
+    if (!secret) throw new Error('This plugin does not declare that secret.')
+    await ctx.credentials.putPluginSecret(params.pluginId, secret, params.value, params.owner, params.role)
+    return ctx.credentials.pluginSecrets(params.pluginId, declared)
+  },
+
+  'plugin/secrets/remove': async (ctx, params) => {
+    const declared = declaredSecrets(ctx, params.pluginId)
+    await ctx.credentials.removePluginSecret(params.pluginId, params.name)
+    return ctx.credentials.pluginSecrets(params.pluginId, declared)
+  },
   'plugin/proposedApi/read': (ctx) => ctx.proposedApi.read(),
 
   'plugin/proposedApi/set': (ctx, params) => ctx.proposedApi.set(params.allowed),
