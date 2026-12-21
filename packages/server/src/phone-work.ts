@@ -1194,9 +1194,17 @@ export class WorkspaceFeed {
   }
 }
 
-/** The redacted line cut to about `SEARCH_LINE` characters around the match, or null where redaction took the match out. */
+/** The mark the scrub leaves where it took something out. */
+const REDACTED = '…'
+
+/**
+ * The redacted line cut to about `SEARCH_LINE` characters around the match, or null where it has none a person can read.
+ * A match that touches the scrub's mark is not counted: the words the mark stands in for were never shown.
+ */
 const searchLine = (line: string, needle: string): { line: string; start: number; end: number } | null => {
-  const at = line.toLowerCase().indexOf(needle)
+  const lower = line.toLowerCase()
+  let at = lower.indexOf(needle)
+  while (at !== -1 && lower.slice(at, at + needle.length).includes(REDACTED)) at = lower.indexOf(needle, at + 1)
   if (at === -1) return null
   if (line.length <= SEARCH_LINE) return { line, start: at, end: at + needle.length }
   const before = Math.max(0, Math.floor((SEARCH_LINE - needle.length) / 3))

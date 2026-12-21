@@ -15,6 +15,7 @@ import { tempDir } from './scratch.js'
 const RT = runtimeId('agent-a')
 const CWD = '/home/dev/acme-api'
 const SECRET = 'sk-ABCDEFGHIJKLMNOPQRST' // hd-secrets-ok: a lookalike the scrub must hide
+const RED_SECRET = 'sk-redwoodABCDEFGHIJKLMN' // hd-secrets-ok: a lookalike with a word inside it
 
 const said = (id: string, text: string): AgentItem => ({ id: itemId(id), type: 'userMessage', content: [{ type: 'text', text }] } as AgentItem)
 const answered = (id: string, text: string): AgentItem => ({ id: itemId(id), type: 'assistantMessage', text } as AgentItem)
@@ -39,12 +40,14 @@ const desk = async (t: TestContext, over: Partial<PhoneWorkPorts> = {}) => {
       answered('a1', 'abcdefghijklmnop is the label we chose for the sign-in banner')]),
     conversation('shelved', [said('u1', 'An archived note about the sign-in page')]),
     conversation('lines', [said('u1', 'Write to ops-lead@example.com\nThen ask the ops-lead to review')]),
+    conversation('hidden', [said('u1', `Use ${RED_SECRET} for the build`), said('u2', 'The token=…moonbeam stays put')]),
+    conversation('beside', [said('u1', `The red build used ${SECRET} today`)]),
     conversation('seat', [answered('a1', 'The Team seat moved the sign-in check')]),
     conversation('lead', [said('u1', 'The Lead\'s own words about the sign-in')]),
     conversation('long', [answered('a1', `${'early words '.repeat(20)}the rare needle sits here${' and later words'.repeat(20)}`)]),
   ]) store.record(one)
   await store.flush()
-  const own = new Set(['mine', 'shelved', 'long', 'lines'])
+  const own = new Set(['mine', 'shelved', 'long', 'lines', 'hidden', 'beside'])
   const archived = new Set(['shelved'])
   const ports: PhoneWorkPorts = {
     workspace: {
@@ -94,6 +97,16 @@ test('a match counts only where its words survive redaction, and tool output is 
   // Within one message too: the address hides the first match, and the next line says the words openly.
   const lines = await work.sessionsSearch({ v: 1, query: 'ops-lead' })
   assert.deepEqual(lines.hits.map(hit => [hit.id, hit.line]), [[`${RT}:lines`, 'Then ask the ops-lead to review']])
+})
+
+test('a match counts only in words a person can read, never in what redaction put in their place', async t => {
+  const work = await desk(t)
+  // "red" is inside a key in one conversation and a readable word beside a key in the other.
+  const red = await work.sessionsSearch({ v: 1, query: 'red' })
+  assert.deepEqual(red.hits.map(hit => [hit.id, hit.line, hit.line.slice(hit.start, hit.end)]), [[`${RT}:beside`, 'The red build used … today', 'red']])
+  // The hidden value happens to begin with the mark redaction leaves, so the query matches only that mark.
+  assert.deepEqual((await work.sessionsSearch({ v: 1, query: 'token=…' })).hits, [], 'the mark redaction leaves is not something the conversation said')
+  assert.deepEqual((await work.sessionsSearch({ v: 1, query: 'token=' })).hits.map(hit => hit.line), ['The token=… stays put'], 'the readable words around it still count')
 })
 
 test('a long line is cut around its match, and a full page or the clock says the search stopped short', async t => {

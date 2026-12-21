@@ -293,7 +293,8 @@ A phone with Read can also search the words of the conversations it lists. The
 desk searches its own stored transcripts (messages, never tool output) and
 sends back, for each matching conversation, its id and one matching line,
 scrubbed as thread text is and at most about 140 characters. A line counts only
-where the words searched for survive the scrub. The desk does not keep the
+where the words searched for are readable after the scrub, never where they
+meet the mark the scrub leaves in place of what it removed. The desk does not keep the
 query.
 While a conversation is working, a phone with Read is also told which
 conversation moved (its id, at most once a second for each, never a word of
