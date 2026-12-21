@@ -208,14 +208,14 @@ describe('tree', () => {
     expect(runCommand).not.toHaveBeenCalled()
   })
 
-  it('runs a leaf as a named command, with its argument', () => {
+  it('runs a leaf as its panel\'s plugin\'s named command, with its argument', () => {
     mount([{ type: 'tree', nodes: [{ ...nodes[0]!, expanded: true }] }])
     const leaf = [...container.querySelectorAll('button')].find((button) =>
       button.textContent?.includes('index.ts'),
     )
     expect(leaf).toBeDefined()
     click(leaf!)
-    expect(runCommand).toHaveBeenCalledWith('open', 'src/index.ts')
+    expect(runCommand).toHaveBeenCalledWith('open', 'src/index.ts', 'test')
   })
 
   it('renders a node with no action as a label rather than a control', () => {
@@ -593,9 +593,18 @@ describe('a button whose command is a declared action', () => {
     expect(asked()).toBe(true)
   })
 
-  it('runs a tree row\'s command that declares no step at once, as before', () => {
+  it('runs a tree row\'s command that declares no step at once, as its own plugin\'s', () => {
     mount([{ type: 'tree', nodes: [{ label: 'Refresh', action: { label: 'Refresh', command: 'refresh', argument: 'all' } }] }], undefined, { owner: 'acme', snapshot: declared() })
     click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Refresh'))!)
-    expect(runCommand).toHaveBeenCalledWith('refresh', 'all')
+    expect(runCommand).toHaveBeenCalledWith('refresh', 'all', 'acme')
+  })
+
+  it('runs a tree row as its own plugin\'s command, never another plugin\'s step of the same name', () => {
+    // `other` has no step for stop-all; `acme`, registered first, does. The row must not run acme's step unasked.
+    mount([{ type: 'tree', nodes: [{ label: 'Stop', action: { label: 'Stop', command: 'stop-all' } }] }], undefined, { owner: 'other', snapshot: declared() })
+    click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Stop'))!)
+    expect(asked()).toBe(false)
+    expect(runCommand).toHaveBeenCalledWith('stop-all', '', 'other')
+    expect(runCommand).not.toHaveBeenCalledWith('stop-all', '')
   })
 })
