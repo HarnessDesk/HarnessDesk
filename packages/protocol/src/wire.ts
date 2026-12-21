@@ -973,7 +973,8 @@ export interface HarnessDeskAccountStatus {
   readonly status: 'signedOut' | 'pending' | 'signedIn'
   readonly account?: { readonly id?: string; readonly nickname?: string | null; readonly name: string | null; readonly email: string | null; readonly pictureUrl: string | null; readonly pictureDataUrl?: string }
   readonly desk: { readonly name: string; readonly reachable: boolean }
-  readonly pending?: { readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number }
+  /** `openFailed`: the desk could not open the page in a browser, so the page has to be opened another way (its link, on another device). */
+  readonly pending?: { readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number; readonly openFailed?: boolean }
   readonly phones: readonly HarnessDeskPhone[]
   readonly error?: string
 }
