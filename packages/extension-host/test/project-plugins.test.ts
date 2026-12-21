@@ -33,6 +33,22 @@ const SETTINGS = `export const plugin = {
   },
 }`
 
+/** Reads its settings in a command, which names no checkout, and answers the tool call with what the command read. */
+const IN_A_COMMAND = `let last = 'the command has not run'
+export const plugin = {
+  name: 'shipper', inject: ['tools', 'commands'],
+  apply(ctx) {
+    ctx.commands.register({
+      name: 'read_settings', description: 'Reads my settings.',
+      run: async () => { try { last = JSON.stringify(await ctx.config.get()) } catch (error) { last = String(error) } },
+    })
+    ctx.tools.register({
+      name: 'settings', description: 'Says what the command read.', inputSchema: { type: 'object', properties: {} },
+      execute: async () => last,
+    })
+  },
+}`
+
 /** Skips `ctx.config` and asks the host for settings itself, and answers with what came back. */
 const ASKS_DIRECTLY = `
 const speak = (method, params) => new Promise(resolve => {
@@ -137,6 +153,14 @@ test('ctx.config gives an installed plugin its settings for the call’s project
   const unnamed = await call()
   assert.equal(unnamed.ok, false, 'a project that names nothing gives defaults, and this schema requires a setting')
   assert.match(unnamed.text, /shipper has no settings in this project, and it needs some: settings\.scheme is required/)
+})
+
+test('a command, whose call names no checkout, reads the open project’s settings', async (t) => {
+  const { host, call } = await setup(t, { source: IN_A_COMMAND, project: { plugins: { shipper: { settings: { scheme: 'App', track: 'stable' } } } } })
+  assert.equal(await host.runCommand('read_settings', '', { sessionId: sessionId('s1') }), true)
+  const read = await call()
+  assert.equal(read.ok, true, read.text)
+  assert.deepEqual(JSON.parse(read.text), { scheme: 'App', track: 'stable' }, 'the project’s settings, not the defaults')
 })
 
 test('a plugin that does not name the config proposal gets no settings, even when it asks the host itself', async (t) => {

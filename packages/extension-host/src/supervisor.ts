@@ -2017,16 +2017,17 @@ export class PluginHostProcess {
    */
   /**
    * `ctx.config.get`, for the plugin this process runs: its settings for the
-   * project the leased call runs in, or the open project outside a call. The
-   * host reads the project's file and holds the plugin to it; a refusal is
-   * an error carrying the reason.
+   * checkout the leased call was admitted to, or else the open project (a
+   * command's or a hook's lease names no checkout, and a call outside any
+   * lease is in the open project). The host reads the project's file and
+   * holds the plugin to it; a refusal is an error carrying the reason.
    */
   async #serveConfig(raw: unknown): Promise<Readonly<Record<string, unknown>>> {
     this.#capabilities?.assertProposal('config')
     if (!this.#options.plugin || !this.#options.projectConfig) throw new Error('Refused: this process answers no plugin\'s settings.')
     const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
     const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
-    return this.#options.projectConfig(leased?.lease ? leased.lease.root : this.#openRoot ?? undefined)
+    return this.#options.projectConfig(leased?.lease?.root ?? this.#openRoot ?? undefined)
   }
 
   async #serveConsent(method: 'consent/request' | 'consent/use', raw: unknown): Promise<unknown> {
