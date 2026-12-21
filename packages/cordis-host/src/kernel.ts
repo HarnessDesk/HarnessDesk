@@ -754,12 +754,12 @@ export class ExtensionKernel implements CapabilityRegistry {
       if (!result.ok) return { ok: false, error: redact(result.error) }
       return { ok: true, content: result.content.map(part => part.type === 'text' ? { ...part, text: redact!(part.text) } : part) }
     } catch (error) {
-      if (redact) return { ok: false, error: redact(error instanceof Error ? error.message : String(error)) }
+      if (redact) return { ok: false, error: redact(failureText(error)) }
       if (error instanceof PermissionDenied) {
         return { ok: false, error: error.message }
       }
-      this.#logger.warn?.('plugin tool threw', { id: String(id), error: String(error) })
-      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      this.#logger.warn?.('plugin tool threw', { id: String(id), error: failureText(error) })
+      return { ok: false, error: failureText(error) }
     }
   }
 
@@ -898,7 +898,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       // A command that exists and fails is not "unhandled" — it failed, and
       // the person who typed it deserves the reason, named.
       throw new Error(
-        `/${name} failed: ${error instanceof Error ? error.message : String(error)}`,
+        `/${name} failed: ${failureText(error)}`,
       )
     }
     return true
@@ -1107,6 +1107,17 @@ const normaliseProvide = (plugin: any): string[] => {
   if (!provide) return []
   return Array.isArray(provide) ? provide.map(String) : [String(provide)]
 }
+
+/**
+ * What went wrong, as one line. Cordis runs every listener of an event and
+ * throws their failures together as one `AggregateError`, whose own message
+ * names only the event; each listener's reason follows it here, so the agent
+ * and the log still read why.
+ */
+const failureText = (error: unknown): string =>
+  error instanceof AggregateError && error.errors.length > 0
+    ? `${error.message}: ${error.errors.map(failureText).join('; ')}`
+    : error instanceof Error ? error.message : String(error)
 
 /**
  * Bound a callback the host does not own.
