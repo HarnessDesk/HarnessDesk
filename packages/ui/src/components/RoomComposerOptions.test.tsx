@@ -103,6 +103,27 @@ it('shows unavailable members with their reason without rendering mutable contro
   expect(target.querySelector('[data-composer-track]')).toBeNull()
 })
 
+it('says a refusal every member shares once, in words for all of them', () => {
+  const away = members.map((member) => ({ ...member, peer: { ...member.peer, here: false } }))
+  mount(rig().store, away)
+  click(container.querySelector('[data-composer-track="model"] button')!)
+  const notes = [...document.querySelectorAll<HTMLElement>('[data-menu-note]')]
+  expect(notes.map((note) => note.textContent)).toEqual(['Restart these members to change settings.'])
+  for (const target of document.querySelectorAll<HTMLElement>('[data-option-target]')) {
+    const row = target.querySelector('button')!
+    expect(row.getAttribute('aria-disabled')).toBe('true')
+    expect(row.querySelector('[data-menu-hint]')).toBeNull()
+    expect(row.getAttribute('aria-describedby')).toBe(notes[0]!.id)
+  }
+  // Refused for different reasons, each member keeps its own on its row.
+  act(() => root.unmount()); root = createRoot(container)
+  mount(rig().store, [away[0]!, { ...members[1]!, unavailable: 'Agent is unavailable' }])
+  click(container.querySelector('[data-composer-track="model"] button')!)
+  expect(document.querySelectorAll('[data-menu-note]')).toHaveLength(0)
+  expect([...document.querySelectorAll('[data-menu-hint]')].map((hint) => hint.textContent))
+    .toEqual(['Restart this member to change settings.', 'Agent is unavailable'])
+})
+
 it('existing controls pass a nonactive pane session to the option mutation', () => {
   const { store } = rig()
   act(() => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'target', view: { kind: 'conversation', session: keys[1]! }, sessionKey: keys[1]! }}><ModelControl /></PaneProvider></StoreProvider>))

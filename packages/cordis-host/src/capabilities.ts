@@ -7,6 +7,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type { HostRuntime, RegisteredPlugin } from './runtime.js'
 import { PermissionGate } from './permissions.js'
 import { currentJobSignal, currentShellWorkspace } from './shell-workspace.js'
+import { assertSecretsProposal, signedFetch, type HttpAuth, type SecretsMethod } from './secrets.js'
 
 /**
  * Capability-scoped access to the outside world.
@@ -41,6 +42,7 @@ export type CapabilityRequest =
   | { readonly kind: 'http'; readonly url: string; readonly init?: HttpRequestInit }
   | { readonly kind: 'shell'; readonly command: string; readonly args?: readonly string[]; readonly options?: ShellOptions }
   | { readonly kind: 'android'; readonly method: string; readonly args: readonly unknown[] }
+  | { readonly kind: 'secrets'; readonly method: SecretsMethod; readonly name: string }
 
 export interface CapabilityBroker {
   call(request: CapabilityRequest): Promise<unknown>
@@ -123,6 +125,14 @@ export interface HttpRequestInit {
   readonly headers?: Readonly<Record<string, string>>
   readonly body?: string
   readonly timeoutMs?: number
+  /**
+   * Sign this request with one of the plugin's declared secrets. The host
+   * builds the `Authorization` header and makes the request; the plugin never
+   * sees the value or the header. Part of the `secrets` proposed API: refused
+   * unless the plugin names `"secrets"` in its manifest's `proposedApi`. See
+   * `secrets.ts`.
+   */
+  readonly auth?: HttpAuth
 }
 
 export interface HttpResponse {
@@ -151,6 +161,7 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308])
  * not go on after the plugin that made it has gone.
  */
 export const httpFetch = async (owner: RegisteredPlugin, url: string, init: HttpRequestInit = {}, stopped?: AbortSignal): Promise<HttpResponse> => {
+  if (init.auth !== undefined) return signedFetch(owner, url, init, stopped)
   owner.gate.assertNetwork(url)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 30_000)
@@ -218,8 +229,13 @@ export class HttpService extends Service {
   }
 
   async fetch(url: string, init: HttpRequestInit = {}): Promise<HttpResponse> {
+    const owner = this.runtime.owner(this.ctx)
+    // A signed request is part of the `secrets` proposal: refused here, for a
+    // plugin that did not name it, before anything leaves this process. The
+    // parent asks again for a call that arrives from a plugin's process.
+    if (init.auth !== undefined) assertSecretsProposal(owner)
     if (broker) return await broker.call({ kind: 'http', url, init }) as HttpResponse
-    return httpFetch(this.runtime.owner(this.ctx), url, init)
+    return httpFetch(owner, url, init)
   }
 
   async json<T = unknown>(url: string, init?: HttpRequestInit): Promise<T> {

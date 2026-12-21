@@ -1,4 +1,5 @@
 import { signInSite } from './browser-access.js'
+import { PLUGIN_SECRET_NAME, readPluginSecretValue, type PluginSecretValue } from './plugin-secrets.js'
 import { validPhonePhotos } from './phone.js'
 import { sendAtProblem } from './session.js'
 import { LEAD_STAGES } from './lead-stage.js'
@@ -12,6 +13,7 @@ import { lanePreferences } from './goal.js'
 import { TRIGGER_DAILY_USD_MAX, TRIGGER_ID } from './intake.js'
 import type { TriggerBudget, TriggerCommentFrom, TriggerDefinition, TriggerField, TriggerOn, TriggerSource } from './intake.js'
 import { QUESTION_WAIT_PREFERENCE, QUESTION_WAITS } from './question-wait.js'
+import { JOB_WAKE_PREFERENCE } from './job-notices.js'
 import { ARCHIVE_WORKTREE_MODES, ARCHIVE_WORKTREE_PREFERENCE } from './archive-worktree.js'
 import { CARRY_ON_CHOICES, CARRY_ON_DECISIONS, CARRY_ON_PREFERENCE, type CarryOnDecision } from './carry-on.js'
 import { CEILING_LEVELS } from './ceiling.js'
@@ -72,6 +74,12 @@ const queueSendAt: Validator<number> = (value, path = '') => {
   const problem = sendAtProblem(at, Date.now())
   if (problem) throw new ValidationError(path, problem)
   return at
+}
+
+/** A flag that is either set or absent: `true`, never `false`. */
+const onlyTrue: Validator<true> = (value, path = '') => {
+  if (value !== true) throw new ValidationError(path, `expected true, got ${JSON.stringify(value)}`)
+  return true
 }
 
 /** Exact native application identities; these are never shell text or launch paths. */
@@ -1103,8 +1111,22 @@ const windowPreferences: Validator<Record<string, unknown>> = (value, path = '')
       throw new ValidationError(`${path}.${key}`, `expected one of: ${ARCHIVE_WORKTREE_MODES.join(', ')}`)
     }
     if (key === CARRY_ON_PREFERENCE) carryOnPolicyValidator(patch[key], `${path}.${key}`)
+    if (key === JOB_WAKE_PREFERENCE) isBoolean(patch[key], `${path}.${key}`)
   }
   return patch
+}
+
+/** A declared secret's name; the host checks it against the plugin's manifest. */
+const pluginSecretName: Validator<string> = (value, path = '') => {
+  const name = isString(value, path)
+  if (!PLUGIN_SECRET_NAME.test(name)) throw new ValidationError(path, 'expected a secret name')
+  return name
+}
+/** A secret's value, by kind. The refusal names the field, never what was in it. */
+const pluginSecretValue: Validator<PluginSecretValue> = (value, path = '') => {
+  const read = readPluginSecretValue(value)
+  if ('problem' in read) throw new ValidationError(path, read.problem)
+  return read.value
 }
 
 const signInAddress: Validator<string> = (value, path = '') => {
@@ -1396,6 +1418,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/pin': phoneShape({ id: phoneText(300), pinned: isBoolean }),
   'workspace/session/delete': phoneShape({ id: phoneText(300) }),
   'workspace/stop': phoneShape({ id: phoneText(300) }),
+  'workspace/session/queue': (value, path = '') => {
+    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard'), reply: optional(phoneText(120)) })(value, path)
+    // Continue releases the whole queue; only a discard can be about one reply.
+    if (params.action === 'continue' && params.reply !== undefined) throw new ValidationError(`${path}.reply`, 'continue takes no reply')
+    return params
+  },
   'workspace/thread/photos': phoneShape({ id: phoneText(300), row: phoneText(100) }),
   'workspace/thread/read': shape({ id: isString }),
   'workspace/session/opened': phoneShape({ id: phoneText(300) }),
@@ -1697,7 +1725,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'turn/send': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator) }),
   'turn/steer': shape({ runtime: isString, sessionId: isString, input: arrayOf(userContentValidator), relayed: optional(isBoolean) }),
   'turn/interrupt': shape({ runtime: isString, sessionId: isString }),
-  'turn/queue': shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent, sendAt: optional(queueSendAt) }),
+  'turn/queue': (value, path = '') => {
+    const params = shape({ runtime: isString, sessionId: isString, input: nonEmptyUserContent, sendAt: optional(queueSendAt), afterDeny: optional(onlyTrue) })(value, path)
+    // A refusal's reason goes next; a time for later would contradict it.
+    if (params.afterDeny && params.sendAt !== undefined) throw new ValidationError(`${path}.sendAt`, 'a reason for a refusal is sent next, never at a time')
+    return params
+  },
   'turn/queue/cancel': shape({ runtime: isString, sessionId: isString, id: isString }),
   'turn/queue/update': shape({ runtime: isString, sessionId: isString, id: isString, input: nonEmptyUserContent }),
   'turn/queue/move': shape({ runtime: isString, sessionId: isString, id: isString, to: isNumber }),
@@ -2131,6 +2164,15 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'plugin/install': shape({ specifier: isString, manifestDigest: isString }),
   'plugin/uninstall': shape({ pluginId: isString }),
   'plugin/log': shape({ pluginId: atMost(64, isFilled) }),
+  'plugin/secrets/list': goalShape({ pluginId: atMost(64, isFilled) }),
+  'plugin/secrets/set': goalShape({
+    pluginId: atMost(64, isFilled),
+    name: pluginSecretName,
+    value: pluginSecretValue,
+    owner: literalUnion('person', 'lead'),
+    role: atMost(120),
+  }),
+  'plugin/secrets/remove': goalShape({ pluginId: atMost(64, isFilled), name: pluginSecretName }),
   'plugin/proposedApi/read': isObject,
   'plugin/proposedApi/set': shape({ allowed: isBoolean }),
   'capability/list': shape({

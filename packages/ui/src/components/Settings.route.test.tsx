@@ -116,6 +116,9 @@ const makeStore = (runtimes: readonly RuntimeInfo[], profile: Profile = {}): App
     loadCarryOnPolicy: vi.fn(async () => ({ onLimit: 'ask', otherAgents: true })),
     readCarryOnRules: async () => true,
     setQuestionWait: vi.fn(async () => true),
+    // Whether a job's end wakes the agent: a machine setting on the same page.
+    loadJobWake: vi.fn(async () => true),
+    setJobWake: vi.fn(async () => true),
     // The Library page's own Agent filter roster read.
     loadAgents: vi.fn(async () => {}),
     loadHooks: vi.fn(async () => []),
@@ -361,6 +364,8 @@ it('ordinary Permissions navigation preserves its controls without writing ceili
   expect(store.savePolicyRules).not.toHaveBeenCalled()
   expect(store.saveUnheldCeilings).not.toHaveBeenCalled()
   expect(store.setQuestionWait).not.toHaveBeenCalled()
+  expect(store.setJobWake).not.toHaveBeenCalled()
+  expect(document.body.querySelector('[aria-label="Wake the agent that started it"]')).not.toBeNull()
 })
 
 it('keeps the routed profile page up while preference search changes', async () => {
