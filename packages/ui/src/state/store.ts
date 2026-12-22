@@ -2512,7 +2512,6 @@ export class AppStore {
           this.seatCarryOn.reset()
         } else {
           this.#patch({ status })
-          if (previous !== 'open') void this.refreshPendingConsent()
           if (previous === 'reconnecting') {
             this.#invalidateFlowCatalog()
             void this.#negotiateClock()
@@ -2530,6 +2529,8 @@ export class AppStore {
           if (previous !== 'open') void this.loadCaptureHealth().catch(() => {})
           // Chat and seat questions alike: a seat already waiting on a person, or one a dropped link took away, comes back.
           if (previous !== 'open') void this.loadCarryOn()
+          // A Flow's approval answered or withdrawn while the link was down.
+          if (previous !== 'open') void this.refreshPendingConsent()
           if (previous === 'reconnecting' && this.#harnessDeskAccountRequested) void this.loadHarnessDeskAccount()
           // A job that ended while the link was down sent its `jobs/changed` to no one, and a restarted desk has
           // marked what it left running as interrupted: a Jobs list already read is read again.
