@@ -22,6 +22,7 @@ move is real work and is not news to a person weighing an upgrade.
 - A conversation that was sent notes on its changes no longer warns, after a restart, that its activity could not be saved.
 - A machine you open for the first time says Connecting, not Reconnecting.
 - **A phone can answer when an agent wants to start a server.** Its Allow once was refused, so the agent waited until somebody reached the desk. The question now has an Allow once for that start, and the phone shows the command.
+- **A file's Changes view in the Editor highlights the changed words inside a line, as Review does.** A one-character change in a long line showed only as a whole line removed and a whole line added. Highlight changed words, in a diff's view options, turns it off in both.
 - **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.
 - **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
 - A refused plugin tool now names the plugin and the power it has, instead of saying a merge was refused.

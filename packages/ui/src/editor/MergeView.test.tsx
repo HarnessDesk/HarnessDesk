@@ -6,6 +6,8 @@ import { openSearchPanel } from '@codemirror/search'
 import { diagnosticCount } from '@codemirror/lint'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as editor from './index'
+import { StoreProvider } from '../state/context'
+import { DEFAULT_DIFF_PREFS } from './diff-prefs'
 import { MergeView } from './MergeView'
 
 vi.hoisted(() => Object.defineProperty(window.navigator, 'platform', { configurable: true, value: 'MacIntel' }))
@@ -87,4 +89,52 @@ it('reports the selected current-document offsets and clears an empty selection'
   expect(onSelection).toHaveBeenLastCalledWith(null, false)
   await act(async () => view.dispatch({ selection: { anchor: 6 } }))
   expect(onSelection).toHaveBeenLastCalledWith(null, true)
+})
+
+const texts = (selector: string) => [...container.querySelectorAll(selector)].map(node => node.textContent)
+
+it('marks the changed words of a replaced line, and not a line that is only new', async () => {
+  await mount({ original: 'const total = price * 2\nkeep\n', value: 'const total = price * 3\nextra line\nkeep\nnew line\n' })
+  expect(texts('.cm-wordsLine')).toEqual(['const total = price * 3'])
+  expect(texts('.cm-wordsLine .cm-changedText')).toEqual(['3'])
+  expect(texts('.cm-deletedText')).toEqual(['2'])
+})
+
+it('marks the line a replaced one became, wherever it lands in the block', async () => {
+  await mount({ original: 'if (ok)\n  return token.length > 8;\n}\n', value: 'if (ok)\n  return retry(token);\n}\n\nfunction retry() {\n  return token.length > 12;\n}\n' })
+  expect(texts('.cm-wordsLine')).toEqual(['  return token.length > 12;'])
+  expect(texts('.cm-wordsLine .cm-changedText')).toEqual(['12'])
+})
+
+it('leaves a line rewritten from nothing in common, and a removed one with no successor, on their plain ground', async () => {
+  await mount({ original: 'before\nkeep\ngone\n', value: 'after\nkeep\n' })
+  expect(texts('.cm-wordsLine')).toEqual([])
+  expect(texts('.cm-wordsBlock')).toEqual([])
+})
+
+it('marks words taken out of a line on the removed side', async () => {
+  await mount({ original: 'one two three\nkeep\n', value: 'one three\nkeep\n' })
+  expect(texts('.cm-wordsBlock')).toEqual(['one three'])
+  expect(texts('.cm-deletedText').join('').trim()).toBe('two')
+})
+
+it('keeps the marks right as the person edits', async () => {
+  const view = await mount({ original: 'one two\nkeep\n', value: 'one two\nkeep\n' })
+  expect(texts('.cm-wordsLine')).toEqual([])
+  await act(async () => view.dispatch({ changes: { from: 4, to: 7, insert: 'six' } }))
+  expect(texts('.cm-wordsLine .cm-changedText')).toEqual(['six'])
+  await act(async () => view.dispatch({ changes: { from: 4, to: 7, insert: 'two' } }))
+  expect(texts('.cm-wordsLine')).toEqual([])
+})
+
+it('follows the Highlight changed words preference without recreating the editor', async () => {
+  let snapshot = { diffPrefs: { ...DEFAULT_DIFF_PREFS, highlightWords: false } }
+  const listeners = new Set<() => void>()
+  const store = { getSnapshot: () => snapshot, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } } }
+  await act(async () => root.render(<StoreProvider store={store as never}><MergeView original={'one two\n'} value={'one six\n'} dark={false} look={appearance} /></StoreProvider>))
+  const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-content')!)
+  expect(texts('.cm-wordsLine')).toEqual([])
+  await act(async () => { snapshot = { diffPrefs: DEFAULT_DIFF_PREFS }; listeners.forEach(listener => listener()) })
+  expect(texts('.cm-wordsLine')).toEqual(['one six'])
+  expect(EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-content')!)).toBe(view)
 })

@@ -36,6 +36,7 @@ import {
 } from './languages'
 import { countTextChanges, type ChangeCounts } from './counts'
 import { mergeTheme } from './merge-theme'
+import { mergeWords } from './merge-words'
 import type { EditorLineTarget } from './state'
 import { rebaseFileChange } from './rebase'
 import { noteGutter } from './note-gutter'
@@ -148,6 +149,7 @@ export interface CodeViewProps {
 interface EditorSurfaceProps extends CodeViewProps {
   readonly original?: string
   readonly onCountsChange?: (counts: ChangeCounts) => void
+  readonly highlightWords?: boolean
 }
 
 /** Internal shared engine; the public CodeView and MergeView choose its mode. */
@@ -173,6 +175,7 @@ export const EditorSurface = ({
   className,
   original,
   onCountsChange,
+  highlightWords = false,
 }: EditorSurfaceProps) => {
   const host = useRef<HTMLDivElement | null>(null)
   const view = useRef<EditorView | null>(null)
@@ -190,6 +193,7 @@ export const EditorSurface = ({
     tab: new Compartment(),
     save: new Compartment(),
     note: new Compartment(),
+    words: new Compartment(),
   }).current
 
   // Held in refs so the keymap and update listener — installed once, at
@@ -261,6 +265,7 @@ export const EditorSurface = ({
         ...(original === undefined ? [] : [
           unifiedMergeView({ original, mergeControls: false, gutter: true }),
           mergeTheme,
+          compartments.words.of(highlightWords ? mergeWords : []),
         ]),
         compartments.gutter.of(gutterExtension),
         compartments.note.of(noteExtension),
@@ -412,6 +417,11 @@ export const EditorSurface = ({
       ]),
     })
   }, [compartments, readOnly])
+
+  useEffect(() => {
+    if (original === undefined) return
+    view.current?.dispatch({ effects: compartments.words.reconfigure(highlightWords ? mergeWords : []) })
+  }, [compartments, highlightWords])
 
   useEffect(() => {
     view.current?.dispatch({ effects: compartments.gutter.reconfigure(gutterExtension) })
