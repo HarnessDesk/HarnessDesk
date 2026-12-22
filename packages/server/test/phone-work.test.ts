@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import {
   NO_MODELS_AVAILABLE, NoModelsAvailableError, wireCodeOf,
-  deskContextContent, turnWorkCounts, HOST_APPROVALS_FOLDERS_PREFERENCE, HOST_APPROVALS_OPTION_ID, hostApprovalsOption, leadMessageEnvelope, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, type LeadInbox, type LeadWorkBoard, type LeadWorkCard, leadMessageKey, approvalId, itemId, runtimeId, sessionId, turnId, type Approval, type ApprovalOption, type PhoneWorkSnapshot, type Session, type SessionSummary, type Turn,
+  WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST, wrapContext, deskContextContent, turnWorkCounts, HOST_APPROVALS_FOLDERS_PREFERENCE, HOST_APPROVALS_OPTION_ID, hostApprovalsOption, leadMessageEnvelope, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, type LeadInbox, type LeadWorkBoard, type LeadWorkCard, leadMessageKey, approvalId, itemId, runtimeId, sessionId, turnId, type Approval, type ApprovalOption, type PhoneWorkSnapshot, type Session, type SessionSummary, type Turn,
 } from '@harnessdesk/protocol'
 import { PhoneWork, deskPhoneProjectRoots, phoneProjectRoots, phonePermissionControls, phoneSessionValues, phoneStartDefaults, WorkspaceFeed, type PhoneWorkPorts } from '../src/phone-work.js'
 import { boundLeadChatRead } from '../src/lead/chat-read.js'
@@ -791,17 +791,33 @@ test('a session’s change names every file and sends no line of one that holds 
     added('deploy/server.pem', 'correct-horse'),
     added('docker/prod.env', 'DB_PW=correct-horse'),
     { path: 'notes.txt', diff: '@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+key sk-abcdefghijklmnop correct-horse\n' },
+    { path: 'heading.txt', diff: '@@ -1 +1 @@ key sk-abcdefghijklmnop correct-horse\n-a\n+b\n' },
     { path: 'settings.txt', diff: 'similarity index 90%\nrename from .env\nrename to settings.txt\n--- a/.env\n+++ b/settings.txt\n@@ -1 +1 @@\n-DB_PW=correct-horse\n+DB_PW=battery\n' },
     { path: 'plain.txt', diff: 'similarity index 90%\nrename from ".env-\\303\\251"\nrename to plain.txt\n@@ -1,2 +1,2 @@\n DB_PW=correct-horse\n-a\n+b\n' },
     added('packages/server/test/phone-workspace-host.test.ts', 'one'),
     added('packages/server/test/phone-workspace-thread.test.ts', 'two', 'three'),
   ])
   assert.deepEqual(changes.files.map(file => [file.path, file.added, file.hunks.length]), [
-    ['.env.local', 1, 0], ['deploy/server.pem', 1, 0], ['docker/prod.env', 1, 0], ['notes.txt', 2, 1], ['settings.txt', 1, 0], ['plain.txt', 1, 0],
+    ['.env.local', 1, 0], ['deploy/server.pem', 1, 0], ['docker/prod.env', 1, 0], ['notes.txt', 2, 1], ['heading.txt', 1, 0], ['settings.txt', 1, 0], ['plain.txt', 1, 0],
     ['packages/server/test/phone-workspace-host.test.ts', 1, 1], ['packages/server/test/phone-workspace-thread.test.ts', 2, 1],
   ])
   assert.doesNotMatch(JSON.stringify(changes), /correct-horse|battery/)
   assert.equal(changes.truncated, true)
+})
+
+test('a phone reads a walkthrough’s words, not the data Review draws', async () => {
+  const context = wrapContext(WALKTHROUGH_CONTEXT, 'Explain the captured change.')
+  const read = async (answer: string, asked = `${context}\n\n${WALKTHROUGH_REQUEST}`) => {
+    const r = rig()
+    r.setSession({ ...session([]), turns: [{ id: turnId('t'), status: 'completed', items: [
+      { id: itemId('u'), type: 'userMessage', content: [{ type: 'text', text: asked, deskContext: { prefixLength: asked.startsWith(context) ? context.length : 0 } }] },
+      { id: itemId('a'), type: 'assistantMessage', text: answer, phase: 'final' }] }] } as unknown as Session)
+    return (await r.work.threadRead({ id: key })).turns.flatMap(row => row.type === 'agent' ? [row.markdown] : [])
+  }
+  const data = '```walkthrough\n[{"title":"Start here"}]\n```'
+  assert.deepEqual(await read(`It adds a button.\n\n${data}`), ['It adds a button.'])
+  assert.deepEqual(await read(data), ['The walkthrough is in Review on the computer.'])
+  assert.deepEqual(await read(data, 'Show me the format.'), [data], 'the same block anywhere else is the person’s to read')
 })
 
 test('a session’s change is read from the folder the desk ties the conversation to, not one its transcript names', async () => {

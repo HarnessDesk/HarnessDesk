@@ -1,4 +1,4 @@
-import { movedFrom, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
+import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
@@ -1078,9 +1078,11 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     }
     if (item.type === 'assistantMessage' && item.phase !== 'commentary') {
       close()
-      const answer = projectAnswer?.(item.text)
-      const markdown = answer?.markdown ?? scrubText(item.text)
-      if (answer?.truncated ?? markdown !== scrubText(item.text, Infinity)) noteTruncated()
+      // The walkthrough's data is Review's to draw; the conversation says the words before it, on the desk and here.
+      const text = turn.items.some(isWalkthroughPrompt) ? walkthroughChatText(item.text) || 'The walkthrough is in Review on the computer.' : item.text
+      const answer = projectAnswer?.(text)
+      const markdown = answer?.markdown ?? scrubText(text)
+      if (answer?.truncated ?? markdown !== scrubText(text, Infinity)) noteTruncated()
       if (markdown !== '') turns.push({ type: 'agent', id: rowId('agent', position), markdown })
       continue
     }
@@ -1158,10 +1160,10 @@ const CREDENTIAL_PATH = /(^|\/)([^/]*\.env|\.env[^/]*|\.ssh|\.aws|\.kube|\.docke
 const holdsCredentials = (path: string): boolean => CREDENTIAL_PATH.test(path) || namesSecret(path)
 /** Longer than this, a hunk is left out rather than searched for a secret. */
 const SCREENED_HUNK = 256 * 1024
-/** A patch without the hunks that may hold a secret, judged on the lines as written: scrubbed ones hide only what they know. */
+/** A patch without the hunks that may hold a secret, judged on its heading and lines as written: scrubbed ones hide only what they know. */
 const withoutSecretHunks = (diff: string, hasSecret: (text: string) => boolean): string =>
   diff.split(/^(?=@@ )/m).filter(part => !part.startsWith('@@ ') ||
-    (part.length <= SCREENED_HUNK && !hasSecret(part.split('\n').slice(1).map(line => line.slice(1)).join('\n')))).join('')
+    (part.length <= SCREENED_HUNK && !hasSecret(part.split('\n').map((line, at) => at === 0 ? line.replace(/^@@.*?@@ ?/, '') : line.slice(1)).join('\n')))).join('')
 
 /**
  * A session's change read from its checkout, drawn and bounded as a turn's own change is. Every file is listed, but

@@ -8,6 +8,7 @@ move is real work and is not news to a person weighing an upgrade.
 ## Unreleased
 
 - **A phone can open everything a session changed.** The desk reads the change from the session's folder, so one an agent made with a script is there too. A request only the desk can allow now says so on the phone, with Deny still there.
+- A walkthrough reads as its words on a phone, without the data Review draws.
 - Stopping an agent takes its question about starting a server away with it.
 - An agent that reads a status again after doing something else is no longer stopped as if it were stuck.
 - Lines quoted in a message you sent are drawn as code instead of showing the marks around them.
