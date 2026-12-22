@@ -125,6 +125,15 @@ export const permissionEditPaths = (update: AcpToolCallUpdate, previous: ToolIte
   return [...new Set([...diffs.map(block => resolve(cwd, block.path)), ...paths, ...earlier.map(change => change.path)])]
 }
 
+/** The change to each file a permission names (`permissionEditPaths`), with an empty `diff` where the agent sent no lines. */
+export const permissionChanges = (update: AcpToolCallUpdate, previous: ToolItemState | undefined, cwd: string, paths: readonly string[]): readonly FileChange[] => {
+  const pending = previous?.call.status === 'inProgress' && previous.call.id === update.toolCallId ? previous : undefined
+  const known = new Map((pending?.item.type === 'fileChange' ? pending.item.changes : []).map(change => [change.path, change]))
+  for (const change of changesOf(update, cwd) ?? []) known.set(change.path, change)
+  const kind = !update.kind || update.kind === 'other' ? pending?.kind : update.kind
+  return paths.map(path => known.get(path) ?? { path, kind: { type: kind === 'delete' ? 'delete' : 'update' }, diff: '' })
+}
+
 /** Words that say a request reaches past the sandbox, wherever the agent puts them. */
 const ESCALATION = /sandbox|escalat|permission|full[\s_-]*access/i
 

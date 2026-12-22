@@ -961,7 +961,7 @@ export type PhoneWorkTurn =
       readonly denyLabel?: string
       /**
        * A write's files, before it is allowed: path, whole counts, and the first lines of each (at most 3 files and 8
-       * lines a file). Absent for anything but a file change.
+       * lines a file). Absent for anything but a file change, and where a line may hold a secret.
        */
       readonly files?: readonly PhoneWorkFileChange[]
       /**

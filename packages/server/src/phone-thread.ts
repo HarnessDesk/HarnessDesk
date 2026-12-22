@@ -619,6 +619,15 @@ const changeIsLowRisk = (change: FileChange, cwd: string | null | undefined): bo
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
 
+/** The files a write names, at most six. */
+const changedFileLines = (changes: readonly FileChange[], cwd: string | null | undefined): string => {
+  const lines = changes.slice(0, 6).map(change => {
+    const verb = change.kind.type === 'add' ? 'add' : change.kind.type === 'delete' ? 'delete' : 'edit'
+    return `${verb} ${projectPath(change.path, cwd)}`
+  })
+  return [...lines, ...(changes.length > lines.length ? [`and ${changes.length - lines.length} more`] : [])].join('\n')
+}
+
 /** A command as a card shows it, or why it does not show all of it. */
 const shownCommand = (view: ReturnType<typeof commandForApproval>): string =>
   view.whole ? view.text : view.text === '' ? 'Hidden: it may hold a secret. Review it on the desk.' : `${view.text}\n(cut short: review it on the desk)`
@@ -654,15 +663,21 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     command = `${commandTitle(approval.command)} (what is typed is hidden)`
     highRisk = true
   } else if (approval.type === 'fileChange') {
-    const lines = approval.changes.slice(0, 6).map(change => {
-      const verb = change.kind.type === 'add' ? 'add' : change.kind.type === 'delete' ? 'delete' : 'edit'
-      return `${verb} ${projectPath(change.path, cwd)}`
-    })
     title = `Change ${plural(approval.changes.length, 'file')}`
-    command = [...lines, ...(approval.changes.length > lines.length ? [`and ${approval.changes.length - lines.length} more`] : [])].join('\n')
+    command = changedFileLines(approval.changes, cwd)
     // What would be written, before it is: each file's path, its counts and the first lines of its change.
     files = approvalPreview(approval.changes, cwd)
     highRisk = !!approval.grantRoot || approval.changes.length === 0 || !approval.changes.every(change => changeIsLowRisk(change, cwd))
+  } else if (approval.changes?.length && !approval.asks) {
+    // An edit asked as a permission is the same question: which files, and what is written in them.
+    title = `Change ${plural(approval.changes.length, 'file')}`
+    const hidden = approval.changes.some(change => holdsCredentials(change.path) || withoutSecretHunks(change.diff, hasSecret) !== change.diff ||
+      (change.kind.type !== 'update' && hasSecret(change.diff)))
+    readable = !hidden
+    command = [changedFileLines(approval.changes, cwd),
+      ...(hidden ? ['Hidden: it may hold a secret. Review it on the desk.'] : approval.changes.every(change => change.diff !== '') ? [] : ['The agent did not send every change to show here.'])].join('\n')
+    if (!hidden) files = approvalPreview(approval.changes, cwd)
+    highRisk = true
   } else {
     // A permission request that is one shell line (`asks: 'command'`) is titled as the desk's dialog asks it,
     // "Run this command?"; only a request that widens what the agent may do is a change of what it may do.

@@ -1408,6 +1408,9 @@ for (const source of ['earlier tool call', 'request only']) {
       { label: 'File 1', value: '/tmp/w/src/data.js' },
       { label: 'File 2', value: '/tmp/w/test/data.js' },
     ])
+    // The lines too, where the agent sent them: a phone has no other way to see what it allows.
+    assert.deepEqual(approval.changes?.map(change => change.path), ['/tmp/w/src/data.js', '/tmp/w/test/data.js'])
+    assert.match(approval.changes![0]!.diff, /-const n = 1\n\+const n = 2/)
     assert.deepEqual(approval.options.map(({ id, intent }) => [id, intent]), [
       ['edit/allow-once', 'approve'], ['edit/decline', 'deny'],
     ])

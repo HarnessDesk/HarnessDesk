@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { itemId, sessionId, type AgentEvent } from '@harnessdesk/protocol'
 import { AcpRuntime } from '../src/index.js'
-import { permissionEditPaths, projectToolItem } from '../src/tool-items.js'
+import { permissionChanges, permissionEditPaths, projectToolItem } from '../src/tool-items.js'
 
 const FAKE = fileURLToPath(new URL('./fixtures/tool-items-acp.mjs', import.meta.url))
 const cwd = '/tmp/acp-edit-1670/workspace'
@@ -27,6 +27,8 @@ test('permission targets follow file-change evidence across tool kinds and file 
   assert.deepEqual(permissionEditPaths({ toolCallId: 'item', kind: 'execute', content: [diff('new.js')] }, undefined, cwd), [join(cwd, 'new.js')])
   assert.deepEqual(permissionEditPaths({ toolCallId: 'item', kind: 'move', locations: [{ path: 'old.js' }, { path: 'new.js' }] }, undefined, cwd), [join(cwd, 'old.js'), join(cwd, 'new.js')])
   assert.deepEqual(permissionEditPaths({ toolCallId: 'item', kind: 'read', locations: [{ path: 'read.js' }] }, done, cwd), [])
+  assert.deepEqual(permissionChanges({ toolCallId: 'item', kind: 'delete' }, undefined, cwd, [join(cwd, 'old.js')]),
+    [{ path: join(cwd, 'old.js'), kind: { type: 'delete' }, diff: '' }], 'a file the agent sent no lines for is still named')
 })
 
 test('input patches keep header-shaped hunk content but omit subsequent file headers', () => {
