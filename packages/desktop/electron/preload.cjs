@@ -179,6 +179,7 @@ contextBridge.exposeInMainWorld('harnessdesk', {
   appPages: {
     prepare: (pluginId) => ipcRenderer.invoke('harnessdesk:app-prepare', pluginId).then(sealed => sealed === true, () => false),
     setDesk: (state) => ipcRenderer.send('harnessdesk:app-desk', state),
+    state: (guestId) => ipcRenderer.invoke('harnessdesk:app-state', guestId).then(known => known ?? null, () => null),
     onEvent: (handler) => {
       if (typeof handler !== 'function') return () => {}
       const receive = (_event, message) => handler(message)

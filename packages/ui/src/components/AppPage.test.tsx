@@ -142,6 +142,37 @@ describe('the app page', () => {
     expect(guest()?.hasAttribute('inert')).toBe(false)
   })
 
+  it('shows a page whose ready passed before the window knew its guest', async () => {
+    shell()
+    const state = vi.fn(async (guestId: number) => ({ pluginId: 'video-studio', state: 'ready' as const, guestId }))
+    ;(window as { harnessdesk?: { appPages: { state?: typeof state } } }).harnessdesk!.appPages.state = state
+    vi.useFakeTimers()
+    await mountPage(storeWith([studio()]))
+    const view = guest() as HTMLElement & { getWebContentsId?: () => number }
+    // Said before the window knows this guest: dropped, as a replaced page's note must be.
+    act(() => pageEvents!({ pluginId: 'video-studio', state: 'ready', guestId: 41 }))
+    view.getWebContentsId = () => 41
+    await act(async () => { view.dispatchEvent(new Event('did-attach')) })
+    expect(state).toHaveBeenCalledWith(41)
+    act(() => { vi.advanceTimersByTime(20_000) })
+    expect(text()).not.toContain('not answering')
+    expect(text()).not.toContain('Starting')
+    vi.useRealTimers()
+  })
+
+  it('does not take an answer older than what it has heard since asking', async () => {
+    shell()
+    let answer: (value: AppPageEvent) => void = () => {}
+    ;(window as { harnessdesk?: { appPages: { state?: (id: number) => Promise<AppPageEvent> } } }).harnessdesk!.appPages.state = () => new Promise(resolve => { answer = resolve })
+    await mountPage(storeWith([studio()]))
+    const view = guest() as HTMLElement & { getWebContentsId?: () => number }
+    view.getWebContentsId = () => 41
+    act(() => { view.dispatchEvent(new Event('did-attach')) })
+    act(() => pageEvents!({ pluginId: 'video-studio', state: 'page-gone', guestId: 41 }))
+    await act(async () => answer({ pluginId: 'video-studio', state: 'ready', guestId: 41 }))
+    expect(text()).toContain('page stopped')
+  })
+
   it('offers Reload when only the page failed', async () => {
     shell()
     await mountPage(storeWith([studio()]))
