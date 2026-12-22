@@ -2393,21 +2393,29 @@ export class AcpRuntime implements AgentRuntime {
     if (this.#health.state !== 'ready' && this.#restored?.models) return this.#restored.models
     // One just waited for in vain is not waited for again: a seat check asks every agent, twice a form. One that
     // refuses at once costs nothing to ask, and is asked every time.
-    const refused = this.#catalogRefusedAt !== null && Date.now() - this.#catalogRefusedAt < NO_MODELS_FRESH_MS
-    if (!this.#catalogKnown && !refused && this.#health.state === 'ready') {
-      const asked = Date.now()
-      try {
-        await this.#useProbe(undefined, async () => {})
-      } catch (error) {
-        if (Date.now() - asked >= SLOW_REFUSAL_MS) this.#catalogRefusedAt = Date.now()
-        this.#config.logger?.debug?.('the agent would not open a probe session', {
-          agent: this.#config.id,
-          error: describeAcp(error),
-        })
+    if (!this.#catalogKnown && this.#health.state === 'ready') {
+      if (this.#catalogRefusedAt === null) await this.#probeCatalog()
+      else if (Date.now() - this.#catalogRefusedAt >= NO_MODELS_FRESH_MS) {
+        // Asked again behind the answer: `catalog/changed` says when it has one.
+        this.#catalogRefusedAt = Date.now()
+        void this.#probeCatalog()
       }
     }
     this.#catalogRead = true
     return this.#catalogKnown ? this.#catalog : null
+  }
+
+  async #probeCatalog(): Promise<void> {
+    const asked = Date.now()
+    try {
+      await this.#useProbe(undefined, async () => {})
+    } catch (error) {
+      if (Date.now() - asked >= SLOW_REFUSAL_MS) this.#catalogRefusedAt = Date.now()
+      this.#config.logger?.debug?.('the agent would not open a probe session', {
+        agent: this.#config.id,
+        error: describeAcp(error),
+      })
+    }
   }
 
   /**

@@ -2182,7 +2182,7 @@ test('a catalogue the agent never managed to declare is unknown, though the pick
   }
 })
 
-test('an agent waited for in vain is not waited for again at once, and is after a sign-in or a restart', async () => {
+test('an agent waited for in vain is not waited for again, and is asked afresh after a sign-in or a restart', async t => {
   let probes = 0
   const logger = { debug: (message: string) => { if (message.includes('would not open a probe')) probes += 1 }, info() {}, warn() {}, error() {} }
   const runtime: AgentRuntime = new AcpRuntime({
@@ -2200,6 +2200,13 @@ test('an agent waited for in vain is not waited for again at once, and is after 
     await runtime.start()
     assert.equal(await runtime.knownModels?.(), null)
     assert.equal(probes, 3, 'a new process is asked again')
+    const now = Date.now
+    t.mock.method(Date, 'now', () => now() + 61_000)
+    const from = performance.now()
+    assert.equal(await runtime.knownModels?.(), null)
+    assert.ok(performance.now() - from < 900, 'a minute later it is asked behind the answer')
+    for (let i = 0; i < 100 && probes < 4; i++) await new Promise(resolve => setTimeout(resolve, 50))
+    assert.equal(probes, 4)
   } finally {
     await runtime.dispose()
   }

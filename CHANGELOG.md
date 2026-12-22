@@ -15,7 +15,7 @@ move is real work and is not news to a person weighing an upgrade.
 - In a long diff, what you can do with the lines you picked stays in view.
 - A conversation says it is merging while its work is merged, instead of saying the work is not merged yet.
 - Merging an attempt names the attempt and a short commit.
-- New Team no longer waits for an agent that just failed to list its models, each time it checks who can take a seat.
+- New Team waits for an agent that cannot list its models once, not twice each time it opens.
 - Each attempt in a comparison is named by the model it ran on, also when its seat was left on the agent's own model.
 - A machine you open for the first time says Connecting, not Reconnecting.
 - **A phone can answer when an agent wants to start a server.** Its Allow once was refused, so the agent waited until somebody reached the desk. The question now has an Allow once for that start, and the phone shows the command.
