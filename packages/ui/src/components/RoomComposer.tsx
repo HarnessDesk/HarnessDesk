@@ -616,7 +616,9 @@ export const RoomComposer = ({
 
   return (
     <>
-    <ComposerTail variant="plain">
+    {/* Over tiles the line crosses whatever a browser shows, so it brings its
+        own ground; over the transcript it reads as one more line of it. */}
+    <ComposerTail variant={tileLabels ? 'floating' : 'plain'}>
     {typeof statusLine === 'function' ? statusLine(notice?.queue === true) : statusLine}
     {tileLabels && defaults.some(one => one.busy) && !suspended && <Text role="meta">Waits for their turns</Text>}
     {outcomes.length > 0 && <TurnWorkLive settled data-slot="room-composer-outcomes" role="status">
@@ -802,8 +804,9 @@ export const RoomComposer = ({
           )}
         </Popover>
 
-        {defaultAudience && <RoomComposerOptions members={recipients} />}
+        {defaultAudience && <RoomComposerOptions members={recipients} place="start" />}
         <ComposerGap />
+        {defaultAudience && <RoomComposerOptions members={recipients} place="end" />}
 
         {defaultAudience && queued.length > 0 && <Button
           type="button" variant="ghost" size="icon-sm"

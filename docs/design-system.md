@@ -2501,6 +2501,9 @@ besides send — as one tinted strip rather than loose sentences on the
 page's own ground. It styles its direct children, so any line can ride in
 it, and two or more join: no gap, only the outer corners round.
 
+`plain` draws no strip, for lines that read on from a transcript. `floating`
+puts them on one card as wide as their words, for a composer over tiles.
+
 ### `NoticeStrip`
 
 `packages/ui/src/design/patterns/Notices.tsx`

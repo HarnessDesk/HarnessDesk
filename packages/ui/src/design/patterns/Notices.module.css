@@ -188,7 +188,7 @@
   display: contents;
 }
 
-.tail[data-slot='composer-tail']:not([data-variant='plain']) > * {
+.tail[data-slot='composer-tail'][data-variant='default'] > * {
   min-height: var(--hd-control-h);
   padding: var(--hd-inset-row);
   border-radius: var(--hd-radius);
@@ -211,6 +211,24 @@
 
 .tail > :last-child {
   margin-bottom: var(--hd-space-1-5);
+}
+
+/* Over content that shows through the dock, the lines share one card no wider
+   than their words, so they read over any page and cover little of it. */
+.tail[data-tail='floating'] {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: var(--hd-space-1-5);
+  pointer-events: auto;
+}
+
+.tail[data-tail='floating']:empty {
+  display: none;
+}
+
+.tail[data-tail='floating'] > :last-child {
+  margin-bottom: 0;
 }
 
 /* Over a composer the strip is one more bar in the stack, not a rule across

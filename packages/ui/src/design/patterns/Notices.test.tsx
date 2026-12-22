@@ -473,7 +473,17 @@ it('routes a completed Library write through success with its single action and 
 it('offers a plain composer tail without applying the tinted child strip policy', () => {
  act(() => root.render(<ComposerTail variant="plain"><span>2 agents working · Sends after their turns</span></ComposerTail>))
  expect(host.querySelector('[data-slot="composer-tail"]')?.getAttribute('data-variant')).toBe('plain')
- expect(noticeCss).toContain(".tail[data-slot='composer-tail']:not([data-variant='plain']) > *")
+ expect(noticeCss).toContain(".tail[data-slot='composer-tail'][data-variant='default'] > *")
+})
+
+it('puts a floating composer tail on one card, and draws none for no lines', () => {
+  act(() => root.render(<ComposerTail variant="floating"><span>Alpha: delivered</span></ComposerTail>))
+  const tail = () => host.querySelector('[data-slot="composer-tail"]')!
+  expect(tail().getAttribute('data-tail')).toBe('floating')
+  expect(tail().textContent).toBe('Alpha: delivered')
+  act(() => root.render(<ComposerTail variant="floating">{null}{false}</ComposerTail>))
+  expect(tail().childNodes).toHaveLength(0)
+  expect(noticeCss).toMatch(/\.tail\[data-tail='floating'\]:empty \{\s*display: none;/)
 })
 
 it('offers a primary and a secondary composer action in the canonical action group', async () => {

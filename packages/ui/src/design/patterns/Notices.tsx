@@ -7,6 +7,7 @@ import { InboxMenu } from './InboxMenu'
 import { inlineNoticeTitle } from '../primitives/Notice'
 import { NoticeHost, type BannerTone } from '../primitives/Banner'
 import { cn } from '@/lib/utils'
+import { Card } from '../ui/card'
 import { DecisionActionGroup, DecisionCard } from './DecisionCard'
 import { Button } from '../ui/button'
 import { Checkbox } from '../ui/checkbox'
@@ -556,12 +557,15 @@ export const ComposerNoticeStack = ({ children }: { children: ReactNode }) => (
  * besides send — as one tinted strip rather than loose sentences on the
  * page's own ground. It styles its direct children, so any line can ride in
  * it, and two or more join: no gap, only the outer corners round.
+ *
+ * `plain` draws no strip, for lines that read on from a transcript. `floating`
+ * puts them on one card as wide as their words, for a composer over tiles.
  */
-export const ComposerTail = ({ children, variant = 'default' }: { children: ReactNode; variant?: 'default' | 'plain' }) => (
-  <div className={styles.tail} data-slot="composer-tail" data-variant={variant}>
+export const ComposerTail = ({ children, variant = 'default' }: { children: ReactNode; variant?: 'default' | 'plain' | 'floating' }) => variant === 'floating'
+  ? <Card variant="raised" spacing="compact" className={styles.tail} data-slot="composer-tail" data-tail={variant}>{children}</Card>
+  : <div className={styles.tail} data-slot="composer-tail" data-variant={variant}>
     {children}
   </div>
-)
 
 /**
  * A slim bar above a pane, one message at a time. It is one line while the

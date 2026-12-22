@@ -40,7 +40,7 @@ const rig = (second = options(), patch: Partial<AppSnapshot> = {}) => {
   return { store, snapshot }
 }
 const click = (target: Element) => act(() => target.dispatchEvent(new MouseEvent('click', { bubbles: true })))
-const mount = (store: AppStore, recipients = members) => act(() => root.render(<StoreProvider store={store}><ComposerTools><RoomComposerOptions members={recipients} /></ComposerTools></StoreProvider>))
+const mount = (store: AppStore, recipients = members) => act(() => root.render(<StoreProvider store={store}><ComposerTools><RoomComposerOptions members={recipients} place="start" /><RoomComposerOptions members={recipients} place="end" /></ComposerTools></StoreProvider>))
 
 it('keeps four fixed setting slots and shows equal current values', () => {
   mount(rig().store)
@@ -185,4 +185,24 @@ it('summarizes a permission row by its primary setting while retaining every dec
   click(target.querySelector('button')!)
   expect(document.body.textContent).toContain('Agent decides')
   expect(document.body.textContent).toContain('You')
+})
+
+it('puts what an agent may do at the start and what it runs on at the end', () => {
+  const { store } = rig()
+  const tracks = () => [...container.querySelectorAll<HTMLElement>('[data-composer-track]')].map((slot) => slot.dataset.composerTrack)
+  for (const [place, slots] of [['start', ['permissions', 'mode']], ['end', ['more', 'model']]] as const) {
+    act(() => root.render(<StoreProvider store={store}><ComposerTools><RoomComposerOptions members={members} place={place} /></ComposerTools></StoreProvider>))
+    expect(tracks()).toEqual(slots)
+  }
+})
+
+it('says a reason several members share once, under the members that can be changed', () => {
+  const third = { ...members[1]!, key: sessionKey('agent-b', 'three'), peer: { ...members[1]!.peer, nickname: 'Gamma', here: false } as RoomMember['peer'] }
+  const second = { ...members[1]!, peer: { ...members[1]!.peer, here: false } as RoomMember['peer'] }
+  mount(rig().store, [second, third, members[0]!])
+  click(container.querySelector('[data-composer-track="model"] button')!)
+  const text = document.querySelector('[role="menu"]')!.textContent!
+  expect(text.match(/to change settings/g)).toHaveLength(1)
+  expect(text).toContain('Restart these members to change settings.')
+  expect([...document.querySelectorAll<HTMLElement>('[data-option-target]')].map((row) => row.dataset.optionTarget)).toEqual([members[0]!.key, second.key, third.key])
 })

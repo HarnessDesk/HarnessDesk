@@ -722,3 +722,29 @@ for (const theme of ['light', 'dark'] as const) {
     await assertBrowser(1)
   })
 }
+
+test('a long model name in the shared composer shortens before Send leaves the box', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/preview.html?side-by-side&isolate')
+  const frame = page.locator('[data-frame-id="side-by-side-two"]')
+  const box = frame.locator('[data-shared-composer] [data-slot="composer"]')
+  await box.scrollIntoViewIfNeeded()
+  const name = box.locator('[data-composer-track="model"] [data-composer-yields]')
+  await name.evaluate(node => { node.textContent = 'A model whose display name is much longer than the usual ones, with its effort' })
+  for (const width of [736, 480]) {
+    await box.evaluate((node, px) => { (node as HTMLElement).style.width = `${px}px` }, width)
+    const edges = await box.evaluate(node => {
+      const right = (one: Element) => one.getBoundingClientRect().right
+      const label = node.querySelector<HTMLElement>('[data-composer-track="model"] [data-composer-yields]')!
+      return {
+        box: right(node), send: right(node.querySelector('[data-slot="composer-send"]')!),
+        model: right(node.querySelector('[data-composer-track="model"]')!), sendLeft: node.querySelector('[data-slot="composer-send"]')!.getBoundingClientRect().left,
+        shortened: label.scrollWidth > label.clientWidth, shown: label.clientWidth,
+      }
+    })
+    expect(edges.send, `Send stays in a ${width}px box`).toBeLessThanOrEqual(edges.box)
+    expect(edges.model).toBeLessThanOrEqual(edges.sendLeft)
+    expect(edges.shortened).toBe(true)
+    expect(edges.shown).toBeGreaterThan(0)
+  }
+})
