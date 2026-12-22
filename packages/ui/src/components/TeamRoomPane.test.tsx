@@ -3077,6 +3077,16 @@ it('says spend is unknown, with an unfilled ring, when the host cannot read it',
   expect(card.textContent).toContain('The run stops while its spend cannot be read.')
 })
 
+it('says its plan pays, not that it is about to stop, when that is why no spend is reported', async () => {
+  const { store } = triggerRig([], { spentMicros: null, planBilled: true })
+  await render(store)
+  await act(async () => row('Chat').click())
+  await act(async () => {})
+  const footer = container.querySelector<HTMLElement>('[data-slot="room-budget"]')!
+  expect(footer.textContent).toBe('Billed by plan · Round 1 of 1')
+  expect(footer.querySelector('[data-slot="progress-ring"]')!.hasAttribute('data-unknown')).toBe(true)
+})
+
 /**
  * The removed `subject heading` used to show `goal.cwd` directly; folded into one
  * header row, that fact had nowhere left until a review of #905 asked for it

@@ -10588,3 +10588,38 @@ terminal facts. A `FlowStepRecorder` can rebuild from those persisted events,
 deduplicating by Run, operation and phase. This keeps one record of what
 happened when a process dies between an external effect and its result.
 Uncertain work needs inspection before a fresh attempt.
+
+## A plan-billed Seat is bounded by its plan, not by a dollar figure it never has — 2026-12-22
+
+A scheduled run on a Seat billed by a plan stopped at its first step with
+"Spend is unknown", while the desk could see how much of that plan was left.
+The gate asked every Seat for dollars, and a plan's work often has none. A Seat
+whose plan has room is now let past a missing figure. The allowance, rounds,
+hours and no-progress limit bound it instead, and all four were checked before.
+
+The exception is narrow, because the rule it relaxes is the one that keeps
+unattended work from spending without a limit:
+
+- **What makes an account a plan is what its source declares**
+  (`UsageReport.billing`: `windows` or `allowance`), read in
+  `usage/plan-standing.ts`. A balance, a metered key and an account nobody has
+  read are not plans. Neither is one whose source declares no shape.
+- **The plan has to be read now.** One of its own windows must be known, in
+  date and not used up. A window for one model does not stand in for the
+  account's own. Room for paid extra use is money, not plan, so a used-up plan
+  with extra use turned on stops as before.
+- **It is decided per Seat.** Another Seat's missing figure still stops the Goal.
+- **A reported cost still counts.** Some plan-billed agents report a list price.
+  It is not a bill, but it is a figure the person set a limit on.
+
+The daily cap follows the same reading. A reservation used to be held for good
+when the final spend was unknown, so a few scheduled runs on a plan would have
+filled the cap and skipped every later slot. A Goal its plan covered gives its
+reservation back when it is wrapped. One that stopped on unknown spend, or
+that was seen working on past a used-up plan, does not: the plan refilling later
+says nothing about what it cost then.
+
+- **Rejected:** a plan limit in the trigger file ("stop below 20%"). It is a
+  new setting for every project, and the plan running out already stops the run.
+- **Rejected:** a switch on the trigger to run with unknown spend. It would
+  also let a Seat billed by the token run with nothing counting its cost.

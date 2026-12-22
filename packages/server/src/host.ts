@@ -283,6 +283,7 @@ import {
   type RemoteEventsSource,
 } from './ledger/index.js'
 import type { UsageMeter } from './usage/meter.js'
+import { planStandingOf } from './usage/plan-standing.js'
 import { UsageService } from './usage/service.js'
 import { PlanStore } from './usage/plan-store.js'
 import { suggestionFor } from './usage/plan-prices.js'
@@ -3272,7 +3273,8 @@ export class Host {
       goalWrapped: (goal) => this.#goalStore.standing(goal)?.state === 'wrapped',
       interrupt: (goal) => this.#interruptGoal(goal),
       lane: (goal) => this.#allowanceOf(goal),
-      refreshLanes: (goals) => this.#refreshAllowances(goals),
+      plan: (runtime) => planStandingOf(this.#usageService.cached(runtimeId(runtime)), Date.now()),
+      refreshLanes: (goals, runtimes) => this.#refreshAllowances(goals, runtimes),
       republish: (goal) => this.#publications.settleForWrap(goal),
       usage: options.intake?.usage ?? ((project, from, to) => this.#usageOf(project, from, to)),
       waits: (goal) => this.#triggerWaits(goal),
@@ -7602,15 +7604,21 @@ export class Host {
     return unknown ? 'unknown' : 'available'
   }
 
-  /** Reads the allowance of every runtime these Goals spend from again, where the last reading went stale. */
-  async #refreshAllowances(goals: readonly string[]): Promise<void> {
-    const runtimes = new Set(goals.flatMap((goal) => this.#spendingRuntimes(goal)))
+  /**
+   * Reads the allowance of every runtime these Goals spend from again, where the last reading went stale. An agent
+   * that does not answer in ten seconds keeps the reading it had, so one that hangs never holds up the meters of every Goal.
+   */
+  async #refreshAllowances(goals: readonly string[], also: readonly string[] = []): Promise<void> {
+    const runtimes = new Set([...goals.flatMap((goal) => this.#spendingRuntimes(goal)), ...also.map((id) => runtimeId(id))])
     const now = Date.now()
-    for (const runtime of runtimes) {
+    await Promise.all([...runtimes].map(async (runtime) => {
       const report = this.#usageService.cached(runtime)
-      if (report && now - report.fetchedAt < report.staleAfterMs / 2) continue
-      await this.#usageService.refresh(runtime).catch(() => undefined)
-    }
+      if (report && now - report.fetchedAt < report.staleAfterMs / 2) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, 10_000); timer.unref() })
+      await Promise.race([this.#usageService.refresh(runtime).catch(() => undefined), late])
+      clearTimeout(timer)
+    }))
   }
 
   /** Every usage sample the ledger holds for a project in a window, and whether it could read all of it. */

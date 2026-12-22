@@ -495,6 +495,74 @@ test('a pause or a lowered cap holds work without a recorded stop, and lifting i
   }
 })
 
+/** A Goal whose one Seat worked a turn nobody has a cost for, on a runtime whose plan stands as `plan` says. */
+const unpriced = async (plan: () => 'covered' | 'unread' | 'past' | 'none', lane: () => 'available' | 'spent' | 'unknown' = () => 'available') => {
+  const clock = new Clock(DAY)
+  const d = await desk(tempDir('hd-intake-plan-'), { now: clock.now, plan, lane })
+  const goal = (await d.admission.offer(d.arm, prFact(1, sha('a'), 'opened'))).goal!
+  await d.settle()
+  await d.budgets.turn(goal, Object.keys(d.store.read().budgets[goal]!.meters)[0]!, { started: DAY + 1, ended: DAY + 2 })
+  return { d, goal, clock, run: () => d.flows.executionsFor(goal)[0]! }
+}
+
+test('a plan that has room lets a missing figure past; its allowance, the hours and the rounds still stop the Goal', async () => {
+  let plan: 'covered' | 'unread' | 'past' | 'none' = 'covered'
+  let lane: 'available' | 'spent' | 'unknown' = 'available'
+  const { d, goal, clock, run } = await unpriced(() => plan, () => lane)
+  const reason = (): string | null => { const verdict = d.budgets.check(run()); return verdict.ok ? null : verdict.reason }
+  assert.equal(reason(), null)
+  await d.watch.tick()
+  assert.equal(run().state, 'running', 'the sweep leaves it going')
+  assert.deepEqual([d.budgets.state(goal)?.spentMicros, d.budgets.state(goal)?.planBilled], [null, true])
+  assert.deepEqual(d.budgets.unreported([goal]), [Object.values(d.store.read().budgets[goal]!.meters)[0]!.runtime])
+
+  for (const [standing, why] of [['none', /cost has not been read yet\.$/], ['unread', /what is left of the plan could not be read\.$/], ['past', /billed on top of the plan\.$/]] as const) {
+    plan = standing
+    assert.match(reason() ?? '', /^Spend is unknown/, standing)
+    assert.match(reason() ?? '', why, standing)
+    assert.equal(d.budgets.state(goal)?.planBilled, undefined, standing)
+  }
+  plan = 'covered'
+  lane = 'spent'
+  assert.equal(reason(), 'Out of budget: this plan has no allowance left.')
+  lane = 'unknown'
+  assert.equal(reason(), 'Spend is unknown. Check usage before continuing this Goal. What is left of the allowance could not be read.')
+  lane = 'available'
+  const rounds = run()
+  assert.match((d.budgets.check({ ...rounds, findings: { ...rounds.findings!, closedRounds: [1, 2, 3] } }) as { reason: string }).reason, /round limit/)
+  assert.match((d.budgets.check({ ...rounds, findings: { ...rounds.findings!, idleRounds: 2 } }) as { reason: string }).reason, /no new evidence/)
+  clock.at += 5 * HOUR
+  assert.match(reason() ?? '', /^Timed out/)
+})
+
+test('a covered Goal gives its reservation back at the end; one that stopped on unknown spend keeps it', async () => {
+  const kept = await unpriced(() => 'none')
+  assert.equal(await kept.d.budgets.settle(kept.goal), false, 'unknown keeps it')
+
+  const covered = await unpriced(() => 'covered')
+  assert.equal(await covered.d.budgets.settle(covered.goal), true)
+  assert.equal(committedToday(covered.d.store.read(), utcDay(DAY)), 0, 'the next scheduled run has the whole cap again')
+
+  let plan: 'covered' | 'past' = 'past'
+  const stopped = await unpriced(() => plan)
+  await stopped.d.watch.tick()
+  assert.equal(stopped.d.budgets.state(stopped.goal)?.stop?.reason, 'needs a person')
+  plan = 'covered'
+  assert.equal(await stopped.d.budgets.settle(stopped.goal), false, 'its plan refilling later says nothing of what it cost then')
+
+  // Read while its Seat worked past the plan, with no stop recorded: the same, and a plan used up after its turn is not that.
+  for (const [while_, settles] of [['its turn', false], ['later work', true]] as const) {
+    let standing: 'covered' | 'past' = 'covered'
+    const one = await unpriced(() => standing)
+    const seat = Object.keys(one.d.store.read().budgets[one.goal]!.meters)[0]!
+    if (while_ === 'its turn') await one.d.budgets.turn(one.goal, seat, { started: DAY + 3 })
+    standing = 'past'
+    await one.d.budgets.read(one.goal, [], [], { at: DAY + 4, complete: false })
+    standing = 'covered'
+    assert.equal(await one.d.budgets.settle(one.goal), settles, `a plan used up by ${while_}`)
+  }
+})
+
 test('the fail-closed decision names the first bound, and unknown spend is a stop', () => {
   const ok = {
     now: 1, deadline: 10, closedRounds: 0, roundLimit: 3, idleRounds: 0, idleLimit: 2,

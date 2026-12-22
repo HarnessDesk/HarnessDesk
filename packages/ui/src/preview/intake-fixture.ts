@@ -245,7 +245,7 @@ export const triggerArmPreview = (over: Partial<TriggerArmPreview> = {}): Trigge
   ...over,
 })
 
-export const TRIGGER_ARM_SCENES = ['ready', 'refused', 'commands', 'fork', 'changed', 'unheld', 'request'] as const
+export const TRIGGER_ARM_SCENES = ['ready', 'refused', 'commands', 'fork', 'changed', 'unheld', 'request', 'plan-billed'] as const
 export type TriggerArmScene = (typeof TRIGGER_ARM_SCENES)[number]
 
 export const sceneArmPreview = (scene: TriggerArmScene): TriggerArmPreview => {
@@ -272,6 +272,9 @@ export const sceneArmPreview = (scene: TriggerArmScene): TriggerArmPreview => {
   if (scene === 'request') {
     return triggerArmPreview({ id: 'ask-desk', definition: requestDefinition(), flow: null,
       lead: { summary: 'Drafts a plan for your approval; nothing starts until you approve it.', approvalRequired: true } })
+  }
+  if (scene === 'plan-billed') {
+    return triggerArmPreview({ id: 'nightly-sweep', definition: scheduleDefinition(), repository: null, planBilled: { names: ['Alpha'], every: true } })
   }
   return triggerArmPreview()
 }
@@ -360,7 +363,7 @@ export const triggerGoalStatus = (over: Partial<TriggerGoalStatus> = {}): Trigge
 })
 
 export const GOAL_INTAKE_SCENES = [
-  'pull-request', 'issue', 'schedule', 'held-message', 'held-action', 'question', 'person-step', 'stopped', 'unknown-budget',
+  'pull-request', 'issue', 'schedule', 'held-message', 'held-action', 'question', 'person-step', 'stopped', 'unknown-budget', 'plan-billed',
   // A member's own approval pending: the room's composer slot holds it (`main.tsx` raises it on the store).
   'approval',
 ] as const
@@ -380,5 +383,6 @@ export const sceneGoalStatus = (scene: GoalIntakeScene): TriggerGoalStatus => {
     })
   }
   if (scene === 'unknown-budget') return triggerGoalStatus({ budget: triggerBudgetState({ spentMicros: null, provenance: 'unknown' }) })
+  if (scene === 'plan-billed') return triggerGoalStatus({ budget: triggerBudgetState({ spentMicros: null, provenance: 'unknown', planBilled: true }) })
   return triggerGoalStatus()
 }

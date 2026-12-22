@@ -4,9 +4,10 @@ import { SUMMONS_WORD, type AgentEntry, type TriggerArmPreview, type TriggerDefi
 
 import { Banner, Button, ConfirmDialog, KeyValue, KeyValueRow, Note, NoteList, Row, Rows } from '../design'
 import {
-  isRequestTrigger, triggerAgainLabel, triggerBudgetWords, triggerCommentWords, triggerGroupingWords, triggerProblemPlace, triggerRowWords,
+  isRequestTrigger, triggerAgainLabel, triggerBudgetWords, triggerCommentWords, triggerGroupingWords, triggerPlanWords, triggerProblemPlace, triggerRowWords,
 } from '../lib/intake'
 import { shortPath } from '../lib/paths'
+import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
 import { FlowPreviewReport } from './FlowStart'
 import { useLeadLabel } from './use-lead-name'
@@ -181,7 +182,8 @@ export const TriggerArm = ({ root, id, onClose, onArmed }: TriggerArmProps) => {
             </KeyValueRow>
           </KeyValue>
           <Rows>
-            <Row title="Budget" desc={triggerBudgetWords(preview.definition.budget)} />
+            <Row title="Budget" desc={triggerBudgetWords(preview.definition.budget, preview.planBilled?.every)} />
+            {preview.planBilled && <Row title="Plan allowance" desc={sanitizeText(triggerPlanWords(preview.definition.budget, preview.planBilled.names))} />}
             <Row
               title="Daily cap"
               desc="Arming reserves this Goal’s whole budget against today’s cap the moment it opens; set it under Triggers on this Mac in Flows › Manage triggers."
@@ -192,6 +194,7 @@ export const TriggerArm = ({ root, id, onClose, onArmed }: TriggerArmProps) => {
           )}
           <Note tone="warn">
             Stops when reported spend reaches the limit. Work already running can cost more before it stops.
+            {!preview.planBilled?.every && ' If a cost cannot be read, the run stops and waits for you.'}
           </Note>
         </>
       )}

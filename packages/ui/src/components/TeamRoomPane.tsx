@@ -1973,8 +1973,11 @@ export const BudgetFooter = ({ state, now }: { readonly state: TriggerBudgetStat
   const tone: Tone = words.percentLeft === null ? 'neutral' : words.percentLeft <= 0 ? 'danger' : words.percentLeft < 20 ? 'warning' : 'brand'
   /* A spend the host cannot read is not nothing spent: the host stops the run
      on it (`budgetRefusal`), so the meter says so — an unfilled, dashed ring
-     and "Spend unknown" — rather than a full ring and the whole budget left. */
-  const reading = words.leftUsd === null ? 'Spend unknown' : `${formatMeterUsd(words.leftUsd)} left`
+     and "Spend unknown" — rather than a full ring and the whole budget left.
+     When a plan pays for the seats with no figure, the run goes on: the meter
+     says who pays, and that the dollar limit is not what will stop it. */
+  const byPlan = words.leftUsd === null && state.planBilled === true
+  const reading = byPlan ? 'Billed by plan' : words.leftUsd === null ? 'Spend unknown' : `${formatMeterUsd(words.leftUsd)} left`
   return (
     <div data-slot="room-budget" className="mt-2 flex items-center justify-end gap-(--hd-space-2)">
       <InfoCard
@@ -1983,11 +1986,11 @@ export const BudgetFooter = ({ state, now }: { readonly state: TriggerBudgetStat
         side="top"
         align="end"
         rows={[
-          { id: 'spend', label: 'Spend', value: `${words.spentUsd === null ? 'Unknown' : formatMeterUsd(words.spentUsd)} of ${formatMeterUsd(words.totalUsd)}` },
+          { id: 'spend', label: 'Spend', value: byPlan ? 'Not reported' : `${words.spentUsd === null ? 'Unknown' : formatMeterUsd(words.spentUsd)} of ${formatMeterUsd(words.totalUsd)}` },
           ...(words.roundNow === null ? [] : [{ id: 'round', label: 'Round', value: `${words.roundNow} of ${words.roundsTotal}` }]),
           { id: 'time', label: 'Time', value: `${words.minutesUsed} of ${words.minutesTotal} min` },
         ]}
-        notes={[words.spentUsd === null ? 'The run stops while its spend cannot be read.' : state.budget.withoutProgress === 1 ? 'Stops after a round with no progress.' : `Stops after ${state.budget.withoutProgress} rounds with no progress.`]}
+        notes={[byPlan ? 'A plan pays for this run, so the dollar limit counts only a cost that is reported. The plan’s allowance, the rounds and the time still stop it.' : words.spentUsd === null ? 'The run stops while its spend cannot be read.' : state.budget.withoutProgress === 1 ? 'Stops after a round with no progress.' : `Stops after ${state.budget.withoutProgress} rounds with no progress.`]}
       />
     </div>
   )

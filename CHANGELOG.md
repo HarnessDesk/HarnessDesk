@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Scheduled runs work on a seat billed by a plan.** They stopped at the first step with “Spend is unknown”, because a plan's work often has no cost in dollars. The run now goes on while the plan has allowance left, and still stops at its rounds, its hours or no progress. If the desk cannot read the plan, it stops as before and says so. Arming a trigger names the seats billed by a plan instead of promising a dollar limit.
 - **You can stop a Team run that is waiting for you.** Stop run… was off with “This Run is not running” while the run said Needs you, so Wrap… was the only way out.
 - **Stop one seat of a Team without stopping the rest.** A seat's menu has **Stop this seat…**, which ends its turn, closes the seat and keeps its conversation. If the seat held a card, the run waits for you and says why.
 - **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.

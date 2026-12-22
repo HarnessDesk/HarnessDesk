@@ -61,6 +61,8 @@ export interface SessionMeter {
   readonly turnEndedAt: number | null
   /** Why this Seat's spend cannot be vouched for; null while it can. */
   readonly unknown: string | null
+  /** A turn of this Seat was read with its plan used up, so some of its work was paid on top of the plan. Never cleared. */
+  readonly pastPlan?: true
 }
 
 export const openMeter = (input: {
@@ -188,6 +190,14 @@ export const meterTurn = (meter: SessionMeter, turn: { readonly started?: number
   ...(turn.ended !== undefined ? { turnEndedAt: Math.max(meter.turnEndedAt ?? 0, turn.ended) } : {}),
 })
 
+/** What one Seat's readings add up to so far: all it spent only when nothing about the meter is unknown. */
+const counted = (meter: SessionMeter): number =>
+  meter.scope === 'call' ? meter.callMicros : (meter.lastMicros ?? 0) - (meter.baselineMicros ?? 0)
+
+/** Whether the Seat is inside a turn, as far as the desk saw. */
+export const meterInTurn = (meter: SessionMeter): boolean =>
+  meter.turnStartedAt !== null && (meter.turnEndedAt === null || meter.turnStartedAt > meter.turnEndedAt)
+
 /** What one Seat has spent now, or null with why. */
 export function meterTotal(meter: SessionMeter, now: number): { readonly micros: number | null; readonly why: string | null } {
   if (meter.unknown !== null) return { micros: null, why: meter.unknown }
@@ -199,10 +209,8 @@ export function meterTotal(meter: SessionMeter, now: number): { readonly micros:
   if (meter.turnEndedAt !== null && meter.observedAt < meter.turnEndedAt) {
     return { micros: null, why: 'This Seat’s last turn has not been metered yet.' }
   }
-  const inTurn = meter.turnStartedAt !== null && (meter.turnEndedAt === null || meter.turnStartedAt > meter.turnEndedAt)
-  if (inTurn && now - meter.observedAt > SPEND_FRESH_MS) return { micros: null, why: 'This Seat’s cost was last read more than a minute ago.' }
-  const total = meter.scope === 'call' ? meter.callMicros : (meter.lastMicros ?? 0) - (meter.baselineMicros ?? 0)
-  return { micros: total, why: null }
+  if (meterInTurn(meter) && now - meter.observedAt > SPEND_FRESH_MS) return { micros: null, why: 'This Seat’s cost was last read more than a minute ago.' }
+  return { micros: counted(meter), why: null }
 }
 
 /** One Seat's spend as the protocol says it. */
@@ -232,4 +240,25 @@ export function goalSpend(meters: readonly SessionMeter[], now: number): {
   // Nothing read yet is a known zero with no basis to name: never labelled as metered.
   const provenance = kinds.size === 0 ? 'unknown' : kinds.size === 1 ? [...kinds][0] as 'vendorMetered' | 'listPrice' : 'mixed'
   return { spentMicros: spent, provenance, why: null }
+}
+
+/**
+ * What the dollar limit holds a Goal to now: its spend, where a Seat whose
+ * figure is missing but whose own plan pays for it (`covered`) counts for what
+ * it did report. That work is bounded by the plan's allowance, so a missing
+ * figure there is no reason to stop; for any other Seat it still is, and the
+ * answer is null with that Seat's reason and runtime.
+ */
+export function boundSpend(meters: readonly SessionMeter[], now: number, covered: (meter: SessionMeter) => boolean): {
+  readonly spentMicros: number | null
+  readonly why: string | null
+  readonly runtime: string | null
+} {
+  let spent = 0
+  for (const meter of meters) {
+    const total = meterTotal(meter, now)
+    if (total.micros === null && !covered(meter)) return { spentMicros: null, why: total.why, runtime: meter.runtime }
+    spent += total.micros ?? Math.max(0, counted(meter))
+  }
+  return { spentMicros: spent, why: null, runtime: null }
 }
