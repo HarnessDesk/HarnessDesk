@@ -1,6 +1,6 @@
 .diff {
   border-radius: var(--hd-code-radius); /* desk: var(--hd-radius-sm) → the shared code plate */
-  overflow: clip; /* not hidden: that would make the plate the scroller the picked bar sticks to */
+  overflow: clip; /* desk: hidden → clip, hidden made the plate the scroller the picked bar sticks to */
   background: var(--hd-code-fill); /* desk: var(--hd-card) → the shared code plate */
   box-shadow: var(--hd-code-edge); /* desk: a local inset edge → the shared code plate */
   color: var(--hd-secondary-foreground);
