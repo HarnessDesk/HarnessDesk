@@ -11,7 +11,7 @@ import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE } from '@harnessdesk/protocol'
+import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
@@ -10440,7 +10440,7 @@ export class Host {
   ): Promise<{ readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly reason: string }> {
     return withToolCallSignal(this.toolCallSignal(scope), async () => {
       const extensions = this.#extensions
-      if (!extensions) return { ok: true as const, result: await invoke(structuredClone(args), scope) }
+      if (!extensions) return { ok: true as const, result: await invoke(copyToolArguments(args), scope) }
       return new GatedRegistry(extensions, () => null, this.hookApproval).invokeAttachedTool(name, server, args, scope, current, invoke)
     })
   }
