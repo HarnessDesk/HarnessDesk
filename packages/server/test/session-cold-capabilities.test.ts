@@ -65,6 +65,7 @@ const laneContext = (supported: boolean) => {
     sessionIndex: { refreshMissingFolder: async () => {}, reopen: () => {}, record: () => {} },
     sessionWorktrees: { test: () => undefined, prepare: async () => ({}) },
     sessions: {
+      opening: () => {},
       coordinatedResume: async (agent: AgentRuntime, session: typeof id, optionsOf: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>, complete: (live: AgentSession, authority: { current(): boolean }) => Promise<Session>) => {
         await ensureStarted()
         const options = await optionsOf(() => {})
