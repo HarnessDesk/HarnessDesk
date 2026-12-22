@@ -9,7 +9,32 @@ move is real work and is not news to a person weighing an upgrade.
 
 - **The side panel is a tidy column again.** Every row is one line, counts and times end on the same edge, and a long server name no longer breaks into pieces. A running server is listed once. Its log, and a background task's, open when you press the row, and finished tasks share one line. Team and Lead panels use the same rows.
 - **How full the context is shows as a blue bar, beside the model and in the side panel.** It turns red from 90%. The ring it replaces looked like something loading. Hover over the bar for the exact figures.
+- **A phone can open everything a session changed.** The desk reads the change from the session's folder, so one an agent made with a script is there too. A request only the desk can allow now says so on the phone, with Deny still there.
+- A phone shows which files an agent asks to change, and the first lines of the change, before Allow, for every agent that says so.
+- A walkthrough reads as its words on a phone, without the data Review draws.
+- Stopping an agent takes its question about starting a server away with it.
+- An agent that reads a status again after doing something else is no longer stopped as if it were stuck.
+- Lines quoted in a message you sent are drawn as code instead of showing the marks around them.
+- A walkthrough keeps each step's words beside the steps while its lines are on screen, and no longer lists blank lines as left out.
+- In a long diff, what you can do with the lines you picked stays in view.
+- A conversation says it is merging while its work is merged, instead of saying the work is not merged yet.
+- Merging an attempt names the attempt and a short commit.
+- New Team waits for an agent that cannot list its models once, not twice each time it opens.
+- Each attempt in a comparison is named by the model it ran on, also when its seat was left on the agent's own model.
+- A conversation that was sent notes on its changes no longer warns, after a restart, that its activity could not be saved.
+- A machine you open for the first time says Connecting, not Reconnecting.
+- **A phone can answer when an agent wants to start a server.** Its Allow once was refused, so the agent waited until somebody reached the desk. The question now has an Allow once for that start, and the phone shows the command.
+- Settings › Mobile says that the phone app is still in testing.
+- **Choose which updates to get.** Settings › General follows finished releases, or betas as well for new features earlier. It asks before you join, and you can leave at any time: you keep the version you have until a newer finished release comes out.
+- **An update never goes back to an older version.** An older build cannot open the conversations of a newer one, so a release that is withdrawn is replaced by a newer one.
 - **A file's Changes view in the Editor highlights the changed words inside a line, as Review does.** A one-character change in a long line showed only as a whole line removed and a whole line added. Highlight changed words, in a diff's view options, turns it off in both.
+- **Archiving a conversation removes its separate copy of the project when HarnessDesk’s data folder is reached through a link.** The copy was left on disk.
+- **Claude Code starts on an Intel Mac that has no copy of its own.** The Intel app carried the Apple silicon build of the bundled Claude Code, so it could not run it.
+- **Scheduled runs work on a seat billed by a plan.** They stopped at the first step with “Spend is unknown”, because a plan's work often has no cost in dollars. The run now goes on while the plan has allowance left, and still stops at its rounds, its hours or no progress. If the desk cannot read the plan, it stops as before and says so. Arming a trigger names the seats billed by a plan instead of promising a dollar limit.
+- **You can stop a Team run that is waiting for you.** Stop run… was off with “This Run is not running” while the run said Needs you, so Wrap… was the only way out.
+- **Stop one seat of a Team without stopping the rest.** A seat's menu has **Stop this seat…**, which ends its turn, closes the seat and keeps its conversation. If the seat held a card, the run waits for you and says why.
+- **Looking through your conversations no longer starts an agent for each one.** Clicking down a sidebar of 25 conversations could start 25 agents and use 19 GB until they were let go ten minutes later, and it made switching slow. A conversation now shows at once, and its agent starts when you stay on it, press something in the message box or type. An agent started for a conversation you only read is let go after a minute, and at most three are kept. A conversation that is working, asking or running something in the background is attached at once, as before.
+- **Work an agent goes back to by itself shows in the conversation.** When a command it left in the background ended, an agent such as Claude Code went on working out of sight, and its replies and final summary never arrived. Each time is now a turn of its own that opens with what ended. The conversation reads as working, Stop and approvals work, a message you send reaches it, and you are told when it finishes. It is still there once after a restart.
 - **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.
 - **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
 - A refused plugin tool now names the plugin and the power it has, instead of saying a merge was refused.

@@ -227,6 +227,23 @@ it('hands uncommitted work to the agent and merges when its turn ends', async ()
   expect(text()).toContain('Merged into main.')
 })
 
+it('says it is merging while it merges, not that the commit is still to be merged', async () => {
+  const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['src/parser.ts'] } })
+  await act(async () => button('Commit and merge to main')!.click())
+  await settle({}, true)
+  let finish!: () => void
+  const merge = (store.mergeWorktreeBack as ReturnType<typeof vi.fn>).getMockImplementation() as (...args: unknown[]) => Promise<unknown>
+  ;(store.mergeWorktreeBack as ReturnType<typeof vi.fn>).mockImplementationOnce(async (...args: unknown[]) => {
+    await new Promise<void>((resolve) => { finish = resolve })
+    return merge(...args)
+  })
+  await settle({ ahead: 1, uncommitted: [] }, false)
+  expect(text()).toContain('Merging into main…')
+  expect(text()).not.toContain('is not in main yet')
+  await act(async () => finish())
+  expect(text()).toContain('Merged into main.')
+})
+
 it('does not offer the commit again while the read after the agent’s commit is on its way (M21)', async () => {
   const { store, settle } = await rig({ state: { ...STATE, ahead: 0, uncommitted: ['a.ts', 'b.ts', 'c.ts', 'd.ts'] } })
   await act(async () => button('Commit and merge to main')!.click())

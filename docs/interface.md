@@ -133,8 +133,8 @@ conversation. If the agent is working, the request waits in that conversation's
 queue and can be cancelled from Review. The conversation shows the request and
 the agent's short reply.
 
-The stops follow the agent's reading order. Select one to read its explanation
-and highlight its lines in the diff. Select a location when a stop has several.
+The stops follow the agent's reading order. Select one to read its explanation,
+which stays beside the stops, and highlight its lines in the diff. Select a location when a stop has several.
 **Previous** and **Next**, or **J** and **K**, step through the stops. Line notes
 work in the highlighted diff. Review reports how many locations it could not
 match and lists the files and changed lines it did not cover under **Not in the
@@ -3682,7 +3682,9 @@ host reports that the card is missing, its explanation replaces the question
 and its abandonment action. The question belongs to that Run and card, closes
 when the card finishes, and offers **Stop the run instead** while the Run is running.
 
-**Stop run…** appears in Work's action row and the Team's title actions when eligible.
+**Stop run…** appears in Work's action row and the Team's title actions. It works
+while the Run is going on and while it waits for you (**Needs you**), because a
+waiting Run still holds its Seats. A Run that has ended refuses it.
 The question says first that the Run stops now and no further step starts,
 then lists its open Seats: an Agent that can be interrupted stops now; one
 that cannot stops when its current turn ends. Interruption is best effort;
@@ -3700,6 +3702,14 @@ Run in the Team pane, with **Retry stop…**, even after you close the question
 or leave and reopen the pane. The retry keeps your note and clears the failure
 only when cleanup succeeds; a Run that already ended offers **Close**, rather
 than **Keep running**.
+
+**Stop this seat…** in a Seat's actions menu stops one Seat and leaves the
+others' turns alone. After its question the host withdraws what the Seat asked, ends its
+turn and closes it; an Agent that cannot be interrupted finishes its turn first.
+The conversation is kept, and the Seat reads **Stopped**. If the Seat held an
+unfinished card, no other Seat can take that card, so the Run waits for you and
+its reason names the Seat and the card. The question says so beforehand.
+**Remove from Team** is separate, and refuses a Seat that is inside a turn.
 
 The Run is laid over that frozen Flow as it moves: completed steps have a filled
 check and their recorded time; the route already taken is bold in the accent;
@@ -4012,7 +4022,7 @@ Queued phone replies are acknowledged as waiting. If Stop or a failed turn pause
 
 Details › Servers and an empty Browser pane offer the conversation agent’s running server tasks. Each shows its command; printed loopback URLs open in that conversation’s Browser pane and can be copied. Stop is offered only when the runtime says the task is stoppable. Servers are never discovered by scanning the machine or other processes in the folder.
 
-If the sandbox prevents listening on a port, the first start shows the command and asks to run servers outside the sandbox. **Allow for this conversation** applies to future server starts until you archive or delete the conversation. **Refuse** leaves the server stopped and lets you decide again next time.
+If the sandbox prevents listening on a port, the first start shows the command and asks to run servers outside the sandbox. **Allow once** starts that one, and the next asks again. **Allow for this conversation** applies to future server starts until you archive or delete the conversation. **Refuse** leaves the server stopped and lets you decide again next time.
 
 ### Saved project run command
 

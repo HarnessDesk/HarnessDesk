@@ -1408,6 +1408,9 @@ for (const source of ['earlier tool call', 'request only']) {
       { label: 'File 1', value: '/tmp/w/src/data.js' },
       { label: 'File 2', value: '/tmp/w/test/data.js' },
     ])
+    // The lines too, where the agent sent them: a phone has no other way to see what it allows.
+    assert.deepEqual(approval.changes?.map(change => change.path), ['/tmp/w/src/data.js', '/tmp/w/test/data.js'])
+    assert.match(approval.changes![0]!.diff, /-const n = 1\n\+const n = 2/)
     assert.deepEqual(approval.options.map(({ id, intent }) => [id, intent]), [
       ['edit/allow-once', 'approve'], ['edit/decline', 'deny'],
     ])
@@ -2177,6 +2180,36 @@ test('a catalogue the agent never managed to declare is unknown, though the pick
     assert.deepEqual(await runtime.listModels(), [], 'the picker is answered as it always was')
     const asked: AgentRuntime = runtime
     assert.equal(await asked.knownModels?.(), null, 'and a seating is told nothing is known')
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('an agent waited for in vain is not waited for again, and is asked afresh after a sign-in or a restart', async t => {
+  let probes = 0
+  const logger = { debug: (message: string) => { if (message.includes('would not open a probe')) probes += 1 }, info() {}, warn() {}, error() {} }
+  const runtime: AgentRuntime = new AcpRuntime({
+    id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath, args: [FAKE], env: { FAKE_ACP_SERVER_ERROR: '1', FAKE_ACP_SLOW_OPEN_MS: '1100' }, logger,
+  })
+  await runtime.start()
+  try {
+    assert.equal(await runtime.knownModels?.(), null)
+    assert.equal(await runtime.knownModels?.(), null)
+    assert.deepEqual(await runtime.listModels(), [])
+    assert.equal(probes, 1, 'one failed opening answers the asks right after it')
+    ;(runtime as AcpRuntime).emit({ type: 'account/changed', runtime: runtime.info.id })
+    assert.equal(await runtime.knownModels?.(), null)
+    assert.equal(probes, 2, 'another account is asked for itself')
+    await runtime.start()
+    assert.equal(await runtime.knownModels?.(), null)
+    assert.equal(probes, 3, 'a new process is asked again')
+    const now = Date.now
+    t.mock.method(Date, 'now', () => now() + 61_000)
+    const from = performance.now()
+    assert.equal(await runtime.knownModels?.(), null)
+    assert.ok(performance.now() - from < 900, 'a minute later it is asked behind the answer')
+    for (let i = 0; i < 100 && probes < 4; i++) await new Promise(resolve => setTimeout(resolve, 50))
+    assert.equal(probes, 4)
   } finally {
     await runtime.dispose()
   }

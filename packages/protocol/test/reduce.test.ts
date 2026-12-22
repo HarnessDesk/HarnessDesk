@@ -599,6 +599,15 @@ test('the same conversation update is counted within each turn, beside its own w
 })
 
 
+test('a replay that peeled the context from words ending in a line break is still the message sent', () => {
+  const words = 'Please address this note.\n\nNote: Mix these.\n'
+  const context = wrapContext('Git', 'On main.')
+  const recorded: AgentItem = { id: itemId('u1'), type: 'userMessage', content: [
+    { type: 'text', text: context, deskContext: { prefixLength: context.length } }, { type: 'text', text: words, deskContext: { prefixLength: 0 } }] }
+  const replay: AgentItem = { id: itemId('u1'), type: 'userMessage', content: [{ type: 'text', text: words }], context: [{ label: 'Git', text: 'On main.' }] }
+  assert.deepEqual(preserveDeskContext([replay], [recorded]), [recorded])
+})
+
 test('replay reserves a record for its later exact id instead of an older equal prompt', () => {
   const recorded: AgentItem = { id: itemId('u5'), type: 'userMessage',
     content: [{ type: 'text', text: 'continue', deskContext: { prefixLength: 0 } }] }

@@ -10,7 +10,7 @@ import type { CarryOnDecision, CarryOnIncidentView, CarryOnKey } from './carry-o
 import type { ForgeGitEntry, ForgeRequester } from './forge.js'
 import type {
   PhoneDashboard, PhoneLinkState, PhonePairing, PhoneRange, PhoneSessionsList, PhoneSessionState, PhoneTeamsList, PhoneTier,
-  PhoneWorkItem, PhoneWorkSnapshot, PhoneWorkThread,
+  PhoneWorkItem, PhoneWorkSnapshot, PhoneSessionChanges, PhoneWorkThread,
 } from './phone.js'
 import type { LeadChatControlList, LeadRepeatControl, LeadBudgetRaise, LeadSpendLimitSet, LeadWakeLog, LeadActionInput, LeadCardDecision, LeadWindowProjection, LeadNameReceipt, LeadSettingsUpdate, LeadThreadSend, LeadSendReceipt, LeadChanged, LeadSchedule, LeadMemory, LeadContextFacts, LeadContextUse } from './lead.js'
 import type { ConversationLoadouts } from './loadout.js'
@@ -1181,6 +1181,8 @@ export interface HostMethods {
    */
   'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard'; readonly reply?: string }; result: Record<string, never> }
   /** One session's conversation for the phone: its words scrubbed, no command output, no lines of a change. */
+  /** One session's change, read from its checkout rather than from what its agent reported. Read tier, as the thread is. */
+  'workspace/session/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
   'workspace/thread/photos': { params: { readonly id: string; readonly row: string }; result: { readonly images: readonly string[] } }
   'workspace/thread/read': { params: { readonly id: string }; result: PhoneWorkThread }
   /**
@@ -1321,6 +1323,8 @@ export interface HostMethods {
   'goal/seat': { params: GoalSeatRequest; result: SeatRecord }
   'goal/assign': { params: { goal: GoalId; card: number; session: SessionPointer }; result: SeatRecord }
   'goal/release': { params: { goal: GoalId; seat: SeatId }; result: null }
+  /** Ends the Seat's turn, then lets it go the way `goal/release` does. `goal/release` alone refuses a Seat inside a turn. */
+  'goal/seat/stop': { params: { goal: GoalId; seat: SeatId }; result: null }
   'goal/preview': { params: { goal: GoalId; choices: WrapChoices }; result: WrapPreview }
   'goal/wrap': { params: { goal: GoalId; stamp: string; choices: WrapChoices }; result: GoalReceipt }
   'goal/receipt': { params: { goal: GoalId }; result: GoalReceipt | null }
@@ -2008,11 +2012,18 @@ export interface HostMethods {
     params: { readonly mode?: 'test'; readonly commit?: string; readonly runtime: RuntimeId; readonly options: Omit<SessionOptions, 'cwd'> & { readonly cwd?: string }; readonly expectedFolder?: WorkspaceFolderBinding }
     result: Session
   }
+  /**
+   * `reading` says the conversation is opened to be read and nothing is asked
+   * of its agent yet: a handle opened only for that is let go soon (`Host`'s
+   * `readRestMs`), and the next thing that needs it opens it again. A resume
+   * without it is somebody about to work there.
+   */
   'session/resume': {
     params: {
       readonly runtime: RuntimeId
       readonly sessionId: SessionId
       readonly options?: Partial<SessionOptions>
+      readonly reading?: true
     }
     result: Session & Pick<SessionSummary, 'folderGone'>
   }

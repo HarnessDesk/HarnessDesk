@@ -140,8 +140,9 @@ export const preserveDeskContext = (items: readonly AgentItem[], stored: readonl
   const describe = (item: AgentItem, candidate: boolean): ContextMatchRecord => {
     if (item.type !== 'userMessage') return { id: item.id, hasDeskContext: false }
     const text = joinedText(item), folded = candidate ? null : splitContext(text)
+    // Folding trims the words, so a replay that kept a last line break is compared without it.
     return { id: item.id, rawKey: text,
-      foldedKey: candidate ? JSON.stringify([text, item.context ?? []]) : folded!.injections.length ? JSON.stringify([folded!.text, folded!.injections]) : null,
+      foldedKey: candidate ? JSON.stringify([text.trim(), item.context ?? []]) : folded!.injections.length ? JSON.stringify([folded!.text, folded!.injections]) : null,
       hasDeskContext: item.content.some(part => part.type === 'text' && part.deskContext !== undefined) }
   }
   const matches = matchContextRecords(items.map(item => describe(item, true)), stored.map(item => describe(item, false)))

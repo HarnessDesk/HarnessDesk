@@ -592,6 +592,7 @@ const goalValidators = {
     session: goalShape({ runtime: goalIdentifier, sessionId: goalIdentifier }),
   }),
   'goal/release': goalShape({ goal: goalId, seat: goalIdentifier }),
+  'goal/seat/stop': goalShape({ goal: goalId, seat: goalIdentifier }),
   'goal/preview': goalShape({ goal: goalId, choices: wrapChoices }),
   'goal/wrap': goalShape({ goal: goalId, stamp: goalHex([64]), choices: wrapChoices }),
   'goal/receipt': goalShape({ goal: goalId }),
@@ -1509,6 +1510,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     if (params.action === 'continue' && params.reply !== undefined) throw new ValidationError(`${path}.reply`, 'continue takes no reply')
     return params
   },
+  'workspace/session/changes': phoneShape({ id: phoneText(300) }),
   'workspace/thread/photos': phoneShape({ id: phoneText(300), row: phoneText(100) }),
   'workspace/thread/read': shape({ id: isString }),
   'workspace/session/opened': phoneShape({ id: phoneText(300) }),
@@ -1762,7 +1764,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   },
   'session/read': shape({ runtime: isString, sessionId: isString }),
   'session/create': shape({ mode: optional(literalUnion('test')), commit: optional(atMost(512, isFilled)), runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),
-  'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
+  'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)), reading: optional(onlyTrue) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
   'session/restoreWorktree': shape({ runtime: isString, sessionId: isString }),

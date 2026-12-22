@@ -63,6 +63,7 @@ test('opening in a folder without runtime board tools sends a session-linked not
     runtimes: { resolve: () => runtime, get: () => runtime, ensureStarted: async () => {} },
     laneEnvironment: { forCheckout: () => undefined, forSession: async () => undefined },
     sessions: {
+      opening: () => {},
       attach: async () => session,
       read: async (_runtime: unknown, id: string) => ({ ...session, id, cwd: id === 's2' ? join(root, 'resumed') : root }),
       noteReconciled: () => {},
@@ -1160,7 +1161,7 @@ for (const heldAt of ['availability', 'problem'] as const) test(`a revoked reope
     registry: { get: () => ({ session }) },
     sessionIndex: { refreshMissingFolder: async () => {} },
     loadouts: { observe: () => {} },
-    sessions: { coordinatedResume: async (_runtime: unknown, _id: unknown, _options: unknown, complete: (live: unknown, authority: unknown) => Promise<unknown>) => complete({ id: session.id }, { current: () => current }) },
+    sessions: { opening: () => {}, coordinatedResume: async (_runtime: unknown, _id: unknown, _options: unknown, complete: (live: unknown, authority: unknown) => Promise<unknown>) => complete({ id: session.id }, { current: () => current }) },
     push: (notification: unknown) => pushed.push(notification),
   })
   const params = { runtime: runtime.info.id, sessionId: session.id }

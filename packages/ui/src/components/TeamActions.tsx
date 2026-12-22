@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { FlowExecution } from '@harnessdesk/protocol'
 import { ActionError, Button, Dialog, Field, FormStack, Input, MenuGroup, MenuItem } from '../design'
-import { goalRunOf, namedGoalRun } from '../lib/goal-run'
+import { goalRunOf, namedGoalRun, runStoppable } from '../lib/goal-run'
 import { goalActions } from '../lib/goals'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
@@ -67,7 +67,7 @@ export const useTeamActions = (room: string, options: {
         {!record && related}
         {execution && <MenuItem icon={<RetryIcon />} label="Run again…" disabled={goal?.goal.state !== 'open' ? 'This Team is not open' : false} onSelect={() => { setAgain(execution); close() }} />}
         {!record && <MenuItem icon={<CommentIcon />} label="Wrap…" disabled={wrapDisabled} onSelect={() => { setWrapping(true); close() }} />}
-        {execution && <MenuItem icon={<StopIcon />} label="Stop run…" disabled={execution.state !== 'running' && execution.canStop !== true ? 'This Run is not running' : false} onSelect={() => { setStoppingRun(execution.id); close() }} />}
+        {execution && <MenuItem icon={<StopIcon />} label="Stop run…" disabled={runStoppable(execution) ? false : 'This Run is not running'} onSelect={() => { setStoppingRun(execution.id); close() }} />}
       </MenuGroup>
     </>,
     dialogs: <>

@@ -1,6 +1,6 @@
 .diff {
   border-radius: var(--hd-code-radius); /* desk: var(--hd-radius-sm) → the shared code plate */
-  overflow: hidden;
+  overflow: clip; /* desk: hidden → clip, hidden made the plate the scroller the picked bar sticks to */
   background: var(--hd-code-fill); /* desk: var(--hd-card) → the shared code plate */
   box-shadow: var(--hd-code-edge); /* desk: a local inset edge → the shared code plate */
   color: var(--hd-secondary-foreground);
@@ -155,6 +155,21 @@
 
 .nav > span {
   flex: 1;
+}
+
+/* What can be done with the picked lines stays in view while they are: a long
+   diff is picked far below its head. The slot holds it where the tip is. */
+.picked {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--hd-card);
+}
+
+.slot:has(> .picked) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
 }
 
 /* The note editor: the note takes the whole row and its three buttons the

@@ -274,6 +274,7 @@ const rig = (
     }),
     lastView: () => savedView,
     releaseGoal: vi.fn().mockResolvedValue(undefined),
+    stopSeat: vi.fn().mockResolvedValue(undefined),
     setTeamInbound: vi.fn().mockResolvedValue(undefined),
   } as unknown as AppStore & { lastView: () => { readonly chatLayout?: 'thread' | 'side-by-side'; readonly framePage?: import('../state/layout').TeamFramePage; readonly watching?: readonly SessionKey[]; readonly sideBySide?: StoredSideBySide; readonly chatMember?: SessionKey } }
   /** Something new is said in the room, from outside this surface. */
@@ -3076,6 +3077,16 @@ it('says spend is unknown, with an unfilled ring, when the host cannot read it',
   expect(card.textContent).toContain('The run stops while its spend cannot be read.')
 })
 
+it('says its plan pays, not that it is about to stop, when that is why no spend is reported', async () => {
+  const { store } = triggerRig([], { spentMicros: null, planBilled: true })
+  await render(store)
+  await act(async () => row('Chat').click())
+  await act(async () => {})
+  const footer = container.querySelector<HTMLElement>('[data-slot="room-budget"]')!
+  expect(footer.textContent).toBe('Billed by plan · Round 1 of 1')
+  expect(footer.querySelector('[data-slot="progress"]')!.hasAttribute('data-unknown')).toBe(true)
+})
+
 /**
  * The removed `subject heading` used to show `goal.cwd` directly; folded into one
  * header row, that fact had nowhere left until a review of #905 asked for it
@@ -3275,6 +3286,31 @@ it('releases a Goal member from its card, and leaves the conversation alone', as
   // The conversation itself is untouched: nothing here closes or deletes it.
   expect(store.openSession).not.toHaveBeenCalled()
   vi.useRealTimers()
+})
+
+const seatGoal = (): GoalView => ({ ...GOAL, members: [{ id: 'seat-1', closed: null, session: { runtime: 'codex', sessionId: 'c1' } }] } as unknown as GoalView)
+
+it('stops one Seat only after its question, and keeps it on the Team', async () => {
+  const { store } = rig(undefined, undefined, {}, seatGoal())
+  await render(store)
+  await seatAction('Codex', 'Stop this seat…')
+  expect(store.stopSeat).not.toHaveBeenCalled()
+  const question = document.body.querySelector('[role="alertdialog"]')!
+  expect(question.textContent).toContain('Its conversation is kept.')
+  await act(async () => [...question.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Stop seat')!.click())
+  expect(store.stopSeat).toHaveBeenCalledExactlyOnceWith(ROOM, 'seat-1')
+  expect(store.releaseGoal).not.toHaveBeenCalled()
+  expect(document.body.querySelector('[role="alertdialog"]')).toBeNull()
+})
+
+it('keeps the question open and says why when a Seat could not be stopped', async () => {
+  const { store } = rig(undefined, undefined, {}, seatGoal())
+  vi.mocked(store.stopSeat).mockRejectedValueOnce(new Error('Card storage unavailable.'))
+  await render(store)
+  await seatAction('Codex', 'Stop this seat…')
+  const question = document.body.querySelector('[role="alertdialog"]')!
+  await act(async () => [...question.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Stop seat')!.click())
+  expect(question.textContent).toContain('Card storage unavailable.')
 })
 
 it('sends the body back to the chat when the member opened on its own is released', async () => {
@@ -5476,6 +5512,23 @@ it('folds Run facts and Seats with summaries while preserving the add-seat doorw
   expect(seats.querySelector('button[aria-label="Seat an Agent in this Team"]')).not.toBeNull()
   act(() => toggle.click())
   expect(run.querySelector('[data-slot="tool-section-body"]')?.hasAttribute('hidden')).toBe(true)
+})
+
+it('stops a Run that waits for the person from its Run workspace', async () => {
+  const execution: FlowExecution = { version: 2, id: 'waiting-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'stalled',
+    reason: 'A Seat asked a question.', end: { kind: 'stalled' }, operations: [], legacyRun: null, rounds: [] }
+  const { store } = rig([], [], { members: [] }, GOAL, new Map([[execution.id, execution]]))
+  const stopping = vi.fn(async () => execution)
+  store.stopFlowExecution = stopping
+  await render(store)
+  act(() => row('Run').click()); await act(async () => {})
+  const action = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="page-options"] button')].find(one => one.textContent === 'Stop run…')!
+  expect(action.disabled).toBe(false)
+  act(() => action.click())
+  const dialog = document.body.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Stop this Run?')
+  await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Stop run')!.click())
+  expect(stopping).toHaveBeenCalledExactlyOnceWith('waiting-run', 'You stopped this Run. No further step starts.')
 })
 
 it('allows a stopped protected Run to finish cleanup from its Run workspace after confirmation', async () => {

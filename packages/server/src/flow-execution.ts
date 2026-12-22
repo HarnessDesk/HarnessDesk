@@ -926,6 +926,7 @@ const cardDispatch = (value: string | null | undefined): CardDispatch | null => 
 }
 
 /** What a run records when its Seat's question on `card` went unanswered: one sentence, written and recognised here. */
+const unheldAnswer = (card: number): string => `Card #${card} has no Seat left to finish it, so this run cannot go on. Your answer is kept. Run it again.`
 const questionStall = (card: number, reason: string): string => `Card #${card}: its Seat ${reason}. Its answer so far is kept.`
 
 const now = (): number => Date.now()
@@ -1550,6 +1551,8 @@ export class FlowExecutions {
       const seat = this.#port.seatOf(kept.seat)
       if (!card || done(card)) throw new Error(cardFinishedAnswer(kept.card))
       if (!seat || seat.closed) throw new Error(missingAnswerSeat(kept.card, Boolean(seat)))
+      const unheld = this.#unheldCard(now, kept.card)
+      if (unheld !== null) throw new Error(unheldAnswer(unheld))
       if (this.#port.busy?.(seat)) throw new Error(busyAnswerSeat(kept.card))
       const lookedUp = this.#cardOf(now.goal, card.id)
       const found = lookedUp?.run.id === now.id ? lookedUp : null
@@ -3005,7 +3008,7 @@ export class FlowExecutions {
       const record = this.#port.seatOf(id)
       const claim = record ? this.#claimOf(goal, record, cards) : null
       if (interrupt && record) {
-        try { await this.#port.settleApprovals?.(record, this.#get(runId).state === 'stopped' ? 'Run stopped' : 'Seat released') } catch (error) {
+        try { await this.#port.settleApprovals?.(record, this.#runs.get(runId)?.state === 'stopped' ? 'Run stopped' : 'Seat released') } catch (error) {
           this.#port.log('a flow Seat’s approvals could not be settled', { goal, seat: id, error: error instanceof Error ? error.message : String(error) })
           if (strict) throw error
         }
@@ -3016,6 +3019,17 @@ export class FlowExecutions {
       }
       await this.#attemptRelease(goal, runId, id, claim, strict)
     }
+  }
+
+  /** An unfinished card of a round still going, other than `but`, whose every Seat is closed: nobody can take it up again. */
+  #unheldCard(run: StoredFlowExecution, but: number): number | null {
+    const open = new Set(run.rounds.filter((round) => round.state !== 'closed' && round.n > (run.intake?.supersededThrough ?? 0)).flatMap((round) => round.cards))
+    for (const card of this.#team.stateFor(run.goal).intents) {
+      if (card.id === but || !open.has(card.id) || done(card)) continue
+      const seats = run.operations.flatMap((one) => one.kind === 'seat' && one.card === card.id && one.seat ? [one.seat] : [])
+      if (seats.length > 0 && seats.every((id) => this.#port.seatOf(id)?.closed)) return card.id
+    }
+    return null
   }
 
   /** Every card any round of this run has ever owned — the only cards a claim of its own Seats is ever allowed to name. */
@@ -3211,9 +3225,11 @@ export class FlowExecutions {
     if (keptAnswer) {
       const card = this.#team.stateFor(run.goal).intents.find((one) => one.id === keptAnswer!.card)
       const seat = this.#port.seatOf(keptAnswer.seat)
+      const unheld = this.#unheldCard(run, keptAnswer.card)
       const refusal = this.#continued(run) ? 'A newer Run continues this one. Answer work on that Run instead.'
         : !card || done(card) ? cardFinishedAnswer(keptAnswer.card)
-        : !seat || seat.closed ? missingAnswerSeat(keptAnswer.card, Boolean(seat)) : null
+        : !seat || seat.closed ? missingAnswerSeat(keptAnswer.card, Boolean(seat))
+        : unheld !== null ? unheldAnswer(unheld) : null
       keptAnswer = { ...keptAnswer, canContinue: refusal === null, refusal }
     }
     const note = [...this.#pendingReleases.entries()]
@@ -5492,6 +5508,46 @@ export class FlowExecutions {
         })
       }
     }
+  }
+
+  /**
+   * A person stops one Seat: what it asked is withdrawn, its turn is ended
+   * and it leaves by the release every Seat leaves by — a turn that cannot be
+   * interrupted finishes first, and its conversation is kept.
+   *
+   * A Seat that still holds a card of a running run cannot be let go quietly:
+   * that card is that Seat's alone (`#reArm`), so the run is stalled for the
+   * person first, durably. Recorded before the interrupt, it also means the
+   * turn this ends finds a run that hands its card back to nobody. Only that
+   * case waits for the run's own queue; a Seat whose round is over has nothing
+   * of the run's to settle, so it never waits behind a check the run is on.
+   */
+  async stopSeat(goal: string, id: string): Promise<void> {
+    const seat = this.#port.seatOf(id)
+    if (!seat || seat.board !== goal || seat.restored) throw new Error('That Seat is not kept on this Team.')
+    // Already closed: the release itself finishes whatever an earlier one left undone.
+    if (seat.closed) { await this.#port.release(goal, id); return }
+    const runs = [...this.#runs.values()].filter((run) => run.goal === goal && run.rounds.some((round) => round.seats.includes(id)))
+    const live = runs.find((run) => (run.state === 'running' || run.state === 'stalled') &&
+      run.rounds.some((round) => round.state !== 'closed' && round.seats.includes(id)))
+    // A Seat no run opened has no run to wait on, so its Team stands in for one: it owns no card of any round.
+    if (!live) { await this.#release(goal, [id], true, runs.at(-1)?.id ?? goal, true); return }
+    await this.#queue.within(live.id, async () => {
+      // The card it was handed, too: one it blocked itself carries no claim, and is still this Seat's alone.
+      const now = this.#get(live.id)
+      const past = new Set(now.rounds.filter((round) => round.n <= (now.intake?.supersededThrough ?? 0)).flatMap((round) => round.cards))
+      const handed = now.operations.flatMap((one) => one.kind === 'seat' && one.seat === id && one.card !== null ? [one.card] : [])
+      const held = new Set([...handed, this.#claimOf(goal, seat, this.#cardsOf(live.id))?.card])
+      const card = this.#team.stateFor(goal).intents.find((one) => held.has(one.id) && !past.has(one.id) && !done(one))
+      if (card) {
+        const reason = `You stopped ${seat.agent?.name ?? seat.seatLabel} while it held card #${card.id}, so this run waits for you. Stop the run, or run it again.`
+        const run = this.#get(live.id)
+        // A run already waiting for something else could go on once that is answered, with nobody left on this card.
+        if (run.state === 'stalled') await this.#put({ ...run, reason, end: { kind: 'stalled' } })
+        else await this.#stall(live.id, reason)
+      }
+      await this.#release(goal, [id], true, live.id, true)
+    })
   }
 
   /** Capture an exact trigger-owned run generation without changing it. */

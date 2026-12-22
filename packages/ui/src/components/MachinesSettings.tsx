@@ -14,11 +14,12 @@ const labels: Record<MachineState, string> = {
   'not-running': 'Host not running',
   'not-installed': 'Host not installed',
   'different-version': 'Different version',
+  connecting: 'Connecting…',
   reconnecting: 'Reconnecting…',
 }
 const StateChip = ({ state }: { state: MachineState }) => <Chip
-  tone={state === 'connected' || state === 'ready' ? 'success' : state === 'not-connected' || state === 'reconnecting' ? 'neutral' : 'warning'}
-  {...(state === 'reconnecting' ? { dotTone: 'neutral', dotPulse: true } : {})}
+  tone={state === 'connected' || state === 'ready' ? 'success' : state === 'not-connected' || state === 'connecting' || state === 'reconnecting' ? 'neutral' : 'warning'}
+  {...(state === 'connecting' || state === 'reconnecting' ? { dotTone: 'neutral', dotPulse: true } : {})}
 >{labels[state]}</Chip>
 
 const Command = ({ command, copyProblem }: { command: string; copyProblem: () => void }) => <InlineParts>

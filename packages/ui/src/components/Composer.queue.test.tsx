@@ -167,6 +167,7 @@ const mount = ({
     recoverableDrafts: mockRecoveries,
   }
   mountedStore = {
+    reachFor: () => {},
     subscribe: (listener: () => void) => { mountedListeners.add(listener); return () => mountedListeners.delete(listener) },
     refreshWorkspaceGit: vi.fn(async () => {}),
     getSnapshot: () => mountedSnapshot,

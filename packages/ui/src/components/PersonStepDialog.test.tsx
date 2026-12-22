@@ -14,7 +14,7 @@ afterEach(() => { act(() => root.unmount()); host.remove() })
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
 
 const REFS = { branch: 'main', headSha: 'f'.repeat(40), branches: [], remotes: [], tags: [], stashes: [] }
-const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false, holdCandidates?: Promise<void>, title?: string) => {
+const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false, holdCandidates?: Promise<void>, title?: string, unnamed = false) => {
   const input = shapeFixture('comparison')
   if (input.execution.document.format !== 'agents') throw new Error('wrong fixture')
   const execution = { ...input.execution, document: { ...input.execution.document, flow: { ...input.execution.document.flow,
@@ -29,7 +29,7 @@ const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: []
   const snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: cards }]]), flowExecutions: new Map([[execution.id, execution]]),
     // Each attempt's seat, released when it finished: the model is read from the seat the run recorded for its card.
     ...(seated ? {
-      goals: new Map([['room', { goal: { state: 'open' }, members: [], pastMembers: [{ id: 'seat-1', seat: { runtime: 'alpha', model: 'alpha-large' } }, { id: 'seat-2', seat: { runtime: 'alpha', model: 'alpha-small' } }] }]]),
+      goals: new Map([['room', { goal: { state: 'open' }, members: [], pastMembers: [{ id: 'seat-1', seat: unnamed ? { runtime: 'alpha' } : { runtime: 'alpha', model: 'alpha-large' }, seatLabel: 'Alpha · Alpha Large · High' }, { id: 'seat-2', seat: { runtime: 'alpha', model: 'alpha-small' } }] }]]),
       models: [{ id: 'alpha-large', displayName: 'Alpha Large' }, { id: 'alpha-small', displayName: 'Alpha Small' }],
     } : {}) }
   const request = vi.fn(async (method: string) => {
@@ -105,6 +105,12 @@ it('compares attempts that answered in words by their answers, and records the p
   expect(r.request.mock.calls.some(([method]) => method === 'git/merge')).toBe(false)
   expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'main')
   expect(r.onClose).toHaveBeenCalledOnce()
+})
+
+it('names an attempt by the model it ran on when its seat asked for none', async () => {
+  await rig(undefined, 'merged', false, REFS, true, true, undefined, undefined, true)
+  const rows = [...document.querySelectorAll('[role="radiogroup"][aria-label="Attempts"] [role="radio"]')]
+  expect(rows.map(one => one.textContent)).toEqual(expect.arrayContaining([expect.stringContaining('Attempt A · Alpha Large'), expect.stringContaining('Attempt B · Alpha Small')]))
 })
 
 it('names each attempt by the model it ran on, shows more of each answer and the chosen one whole', async () => {

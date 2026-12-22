@@ -111,3 +111,26 @@ test('a diff that takes notes says how to add one', async ({ page }) => {
   // preview does not keep, so the Vitest suite holds it (DiffView.quote.test).
   await expect(tip.getByRole('button', { name: 'Got it' })).toHaveAttribute('title', 'Don’t show this tip again')
 })
+
+test('what can be done with picked lines stays in view while the diff scrolls', async ({ page }) => {
+  await page.setViewportSize({ width: 412, height: 1000 })
+  await page.goto('/preview.html?compact-panels')
+  await page.evaluate(() => document.fonts.ready)
+  const pane = page.locator('[data-frame-id="panel-changes-quote"]')
+  await pane.getByRole('button', { name: /review\.ts/ }).first().click()
+  await pane.locator('table').first().getByRole('button', { name: /^Quote (removed )?line \d+$/ }).first().click()
+  const clear = pane.getByRole('button', { name: 'Clear' })
+  await expect(clear).toBeVisible()
+  // The nearest ancestor that scrolls, made short enough that the lines run past it.
+  const gone = await clear.evaluate((button) => {
+    let scroller = button.parentElement!
+    while (!/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement!
+    scroller.style.flex = 'none'
+    scroller.style.height = '200px'
+    const bar = button.parentElement!, table = scroller.querySelector('table')!
+    scroller.scrollTop += table.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 40
+    const view = scroller.getBoundingClientRect(), at = bar.getBoundingClientRect()
+    return { tableAbove: table.getBoundingClientRect().top < view.top, barIn: at.top >= view.top - 1 && at.bottom <= view.bottom }
+  })
+  expect(gone).toEqual({ tableAbove: true, barIn: true })
+})

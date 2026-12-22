@@ -277,7 +277,7 @@ it.each(['refused','success','refresh','hidden'] as const)('a real history read 
   await act(async()=>outcome==='refused'?pending.reject(new Error('Read refused')):pending.resolve(imported))
   if(outcome==='success'||outcome==='refresh'){
     expect(store.getSnapshot().notices.map(one=>one.message)).toEqual([])
-    expect(listing).toHaveBeenCalledWith('session/resume',{runtime:info.id,sessionId:sessionId('Imported')})
+    expect(listing).toHaveBeenCalledWith('session/resume',{runtime:info.id,sessionId:sessionId('Imported'),reading:true})
     expect(store.getSnapshot().workbench.navigation.current).toEqual({kind:'work',view:{kind:'conversation',session:sessionKey(info.id,'Imported')}})
     expect(onOpen).toHaveBeenCalledTimes(1)
   }else{

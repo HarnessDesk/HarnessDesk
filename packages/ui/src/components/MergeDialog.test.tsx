@@ -36,7 +36,7 @@ const REFS = {
   tags: [],
 } as unknown as GitRefsSummary
 
-const mount = async (active: string | null, refs: GitRefsSummary = REFS) => {
+const mount = async (active: string | null, refs: GitRefsSummary = REFS, fixed: { fixedRef?: string; fixedLabel?: string } = {}) => {
   const snapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -49,7 +49,7 @@ const mount = async (active: string | null, refs: GitRefsSummary = REFS) => {
     transport: { request: vi.fn() },
   } as unknown as AppStore
   await act(async () => {
-    root.render(<StoreProvider store={store}><MergeDialog root="/repo" refs={refs} onDone={() => {}} /></StoreProvider>)
+    root.render(<StoreProvider store={store}><MergeDialog root="/repo" refs={refs} {...fixed} onDone={() => {}} /></StoreProvider>)
   })
   return document.querySelector<HTMLSelectElement>('select[aria-label="What to merge"]')!
 }
@@ -59,6 +59,16 @@ it('lists a session branch by its conversation, with the branch as the hover', a
   const option = [...select.options].find((entry) => entry.value === 'harnessdesk/session-aaa')!
   expect(option.textContent).toBe('Fix the parser')
   expect(option.title).toBe('harnessdesk/session-aaa')
+})
+
+it('names a fixed commit by what it is to the person, never by forty characters', async () => {
+  const sha = 'b8ffb2483b81c2e96d7ecde01e7ac4923bd8b6fb'
+  expect((await mount(null, REFS, { fixedRef: sha })).selectedOptions[0]!.textContent).toBe('b8ffb24')
+  const select = await mount(null, REFS, { fixedRef: sha, fixedLabel: 'Attempt A · b8ffb24' })
+  expect(select.selectedOptions[0]!.textContent).toBe('Attempt A · b8ffb24')
+  expect(select.selectedOptions[0]!.title).toBe(`Commit ${sha}`)
+  expect(select.value).toBe(sha)
+  expect(document.body.textContent).toContain('Changes lists the files to settle')
 })
 
 it('preselects the focused conversation\'s branch', async () => {

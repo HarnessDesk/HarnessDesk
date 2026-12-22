@@ -283,6 +283,7 @@ import {
   type RemoteEventsSource,
 } from './ledger/index.js'
 import type { UsageMeter } from './usage/meter.js'
+import { planReadAtOf, planStandingOf } from './usage/plan-standing.js'
 import { UsageService } from './usage/service.js'
 import { PlanStore } from './usage/plan-store.js'
 import { suggestionFor } from './usage/plan-prices.js'
@@ -820,6 +821,8 @@ export interface HostOptions {
   readonly seatRestMs?: number
   /** How long a personal conversation stays quiet before its live handle is released. */
   readonly sessionRestMs?: number
+  /** The same for one opened only to be read, which nobody has asked anything of (`READ_REST_MS`). */
+  readonly readRestMs?: number
   /**
    * How long a direct send counts the conversation as busy while the agent
    * has not yet accepted it. See `SEND_ACCEPT_DEADLINE_MS`.
@@ -983,6 +986,14 @@ const REOPEN_REFUSALS_TO_LET_GO = 2
 const CONSULT_RETIRED_KEPT = 1024
 const IDLE_STOP_MS = 10 * 60_000
 const SEAT_REST_MS = IDLE_STOP_MS
+/**
+ * A conversation opened only to be read holds a whole agent for a person who
+ * may never ask it anything, so it is let go sooner, and at most this many
+ * are held at once: going through a sidebar never leaves an agent running
+ * for every conversation in it (#2472).
+ */
+const READ_REST_MS = 60_000
+const READ_HELD_MAX = 3
 const LIVE_RUNTIME_METHODS = new Set<PropertyKey>([
   'createSession', 'resumeSession', 'forkSession', 'readSession', 'sourceOf', 'searchSessions', 'archiveSession',
   'deleteSession', 'setOption', 'setSkillEnabled', 'login', 'cancelLogin', 'submitLoginCode',
@@ -1102,6 +1113,8 @@ export class Host {
   readonly #sessionActivity = new Map<string, number>()
   readonly #idleSince = new Map<string, number>()
   readonly #conversationQuietSince = new Map<string, { since: number; changedAt: number }>()
+  /** Conversations opened only to be read and not used since, the latest opened last. */
+  readonly #openedToRead = new Set<string>()
   /** Conversations whose pane closed while a turn ran: released once the work ends, never cut off (`#closePaneWhenQuiet`). */
   readonly #closeWhenQuiet = new Set<string>()
   readonly #seatQuietSince = new Map<string, { since: number; changedAt: number }>()
@@ -3272,7 +3285,9 @@ export class Host {
       goalWrapped: (goal) => this.#goalStore.standing(goal)?.state === 'wrapped',
       interrupt: (goal) => this.#interruptGoal(goal),
       lane: (goal) => this.#allowanceOf(goal),
-      refreshLanes: (goals) => this.#refreshAllowances(goals),
+      plan: (runtime) => planStandingOf(this.#usageService.cached(runtimeId(runtime)), Date.now()),
+      planReadAt: (runtime) => planReadAtOf(this.#usageService.cached(runtimeId(runtime))),
+      refreshLanes: (goals, runtimes) => this.#refreshAllowances(goals, runtimes),
       republish: (goal) => this.#publications.settleForWrap(goal),
       usage: options.intake?.usage ?? ((project, from, to) => this.#usageOf(project, from, to)),
       waits: (goal) => this.#triggerWaits(goal),
@@ -4490,7 +4505,7 @@ export class Host {
   #startIdleReaper(): void {
     const delay = this.options.idleStopMs ?? IDLE_STOP_MS
     if (delay <= 0 || this.#idleReaper !== null) return
-    const cadence = Math.max(10, Math.min(1_000, delay, this.options.seatRestMs ?? SEAT_REST_MS, this.options.sessionRestMs ?? SEAT_REST_MS))
+    const cadence = Math.max(10, Math.min(1_000, delay, this.options.seatRestMs ?? SEAT_REST_MS, this.options.sessionRestMs ?? SEAT_REST_MS, this.options.readRestMs ?? READ_REST_MS))
     this.#idleReaper = setInterval(() => {
       for (const runtime of this.#runtimes.values()) void this.#reapIdleRuntime(runtime, delay)
     }, cadence)
@@ -4636,6 +4651,7 @@ export class Host {
     // agent's process until the desk restarts (#2321).
     const seats = new Set<string>(this.#evidence.seats.all().filter(seat => seat.closed === null)
       .map(seat => sessionKey(seat.session.runtime, seat.session.sessionId)))
+    const surplus = this.#surplusReads(seats)
     for (const record of this.registry.all()) {
       if (record.runtime !== runtime.info.id) continue
       const key = recordKey(record)
@@ -4649,9 +4665,26 @@ export class Host {
         this.#conversationQuietSince.set(key, { since: Date.now(), changedAt })
         continue
       }
-      if (Date.now() - prior.since < delay || this.#restingSessions.has(key)) continue
+      const after = surplus.has(key) ? 0 : this.#openedToRead.has(key) ? Math.min(delay, this.options.readRestMs ?? READ_REST_MS) : delay
+      if (Date.now() - prior.since < after || this.#restingSessions.has(key)) continue
       await this.#releaseQuiet(record)
     }
+  }
+
+  /** Conversations held only to be read, past the few latest that are kept. */
+  #surplusReads(seats: ReadonlySet<string>): ReadonlySet<string> {
+    if (this.#openedToRead.size <= READ_HELD_MAX) return new Set()
+    const live = new Set(this.registry.all().filter((record) => record.live).map((record) => recordKey(record)))
+    const held = [...this.#openedToRead].filter((key) => live.has(key) && !seats.has(key))
+    return new Set(held.slice(0, Math.max(0, held.length - READ_HELD_MAX)))
+  }
+
+  /** A conversation already open is as it was: reading it asks nothing new of its agent. */
+  #noteOpening(runtime: RuntimeId, id: SessionId, reading: boolean): void {
+    const key = String(sessionKey(runtime, id))
+    if (reading && this.registry.get(runtime, id)?.live && !this.#openedToRead.has(key)) return
+    this.#openedToRead.delete(key)
+    if (reading) this.#openedToRead.add(key)
   }
 
   /**
@@ -4680,6 +4713,7 @@ export class Host {
             this.#handleLife(live).abort()
             record.live = null
             record.detached = false
+            this.#openedToRead.delete(key)
             await this.#releaseSessionBody(record)
           }
         }
@@ -7602,15 +7636,21 @@ export class Host {
     return unknown ? 'unknown' : 'available'
   }
 
-  /** Reads the allowance of every runtime these Goals spend from again, where the last reading went stale. */
-  async #refreshAllowances(goals: readonly string[]): Promise<void> {
-    const runtimes = new Set(goals.flatMap((goal) => this.#spendingRuntimes(goal)))
+  /**
+   * Reads the allowance of every runtime these Goals spend from again, where the last reading went stale. An agent
+   * that does not answer in ten seconds keeps the reading it had, so one that hangs never holds up the meters of every Goal.
+   */
+  async #refreshAllowances(goals: readonly string[], also: readonly string[] = []): Promise<void> {
+    const runtimes = new Set([...goals.flatMap((goal) => this.#spendingRuntimes(goal)), ...also.map((id) => runtimeId(id))])
     const now = Date.now()
-    for (const runtime of runtimes) {
+    await Promise.all([...runtimes].map(async (runtime) => {
       const report = this.#usageService.cached(runtime)
-      if (report && now - report.fetchedAt < report.staleAfterMs / 2) continue
-      await this.#usageService.refresh(runtime).catch(() => undefined)
-    }
+      if (report && now - report.fetchedAt < report.staleAfterMs / 2) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, 10_000); timer.unref() })
+      await Promise.race([this.#usageService.refresh(runtime).catch(() => undefined), late])
+      clearTimeout(timer)
+    }))
   }
 
   /** Every usage sample the ledger holds for a project in a window, and whether it could read all of it. */
@@ -8271,23 +8311,29 @@ export class Host {
       terminals: this.#terminals,
       servers: this.#servers,
       jobs: this.#jobs,
-      allowServersOutsideSandbox: async (runtime, id, command, signal) => {
+      allowServersOutsideSandbox: async (runtime, id, command, asked) => {
+        // Stop ends the tool call that asks, and its card goes with it. A turn that ends by itself does not: a helper can outlast it.
+        const stopped = this.#turnSignals.stopSignalFor(runtime, id)
+        const signal = AbortSignal.any([asked, ...(stopped.aborted ? [] : [stopped])])
         const record = this.registry.get(runtime, id)
-        if (!record?.live || this.#disposed || signal.aborted) return false
-        if (this.#sessionIndex.serversAllowed(runtime, id)) return true
+        // A Stop already pressed on the turn still running answers the start it caught.
+        if (!record?.live || this.#disposed || signal.aborted || (stopped.aborted && record.running.size > 0)) return false
+        if (this.#sessionIndex.serversAllowed(runtime, id)) return 'always'
         const answer = await this.#askHeld(runtime, id, {
           gateway: true,
           summary: 'Run this conversation’s servers outside its sandbox?',
-          reason: 'Server commands can change files, listen on a port and reach the network. This applies to all servers in this conversation.',
+          reason: 'Server commands can change files, listen on a port and reach the network. Allow once is for this start only.',
           facts: [{ label: 'Command', value: command }],
           options: [
-            { id: HELD_ALLOW, label: 'Allow for this conversation', intent: 'approveAlways', grant: 'session-tool' },
+            { id: HELD_ALLOW, label: 'Allow once', intent: 'approve' },
+            { id: 'standing', label: 'Allow for this conversation', intent: 'approveAlways', grant: 'session-tool' },
             { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' },
           ],
         }, this.options.heldWaitMs ?? 10 * 60_000, signal)
-        if (answer !== 'allowed' || signal.aborted || this.#disposed || !record.live || this.registry.get(runtime, id) !== record) return false
+        if ((answer !== 'allowed' && answer !== 'standing') || signal.aborted || this.#disposed || !record.live || this.registry.get(runtime, id) !== record) return false
+        if (answer === 'allowed') return 'once'
         this.#flushSessionIndex(runtime, id)
-        return this.#sessionIndex.allowServers(runtime, id)
+        return this.#sessionIndex.allowServers(runtime, id) && 'always'
       },
       worktrees: this.#worktrees,
       sessionWorktrees: this.#sessionWorktrees,
@@ -8623,6 +8669,7 @@ export class Host {
           const record = this.registry.get(params.runtime, makeSessionId(params.sessionId))
           if (record) await this.#releaseQuiet(record)
         },
+        opening: ({ runtime, sessionId, reading }) => this.#noteOpening(runtime, sessionId, reading),
         closePane: async (params) => {
           const record = this.registry.get(params.runtime, params.sessionId)
           if (record) {
@@ -13942,7 +13989,10 @@ export class Host {
         try { admitLive?.dispatchAccepted?.(String(turn), live) } catch { /* A receipt must never change send semantics. */ }
         return turn
       }
-      return await (held ? send(held) : this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, send))
+      const turn = await (held ? send(held) : this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, send))
+      // A message that joined a turn already going gets no `turn/started` of its own to take the mark off.
+      if (record.running.has(turn) || record.session.turns.some((one) => one.id === turn && one.status !== 'inProgress')) release()
+      return turn
     } catch (error) {
       release()
       if (sendStarted) await admitLive?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))
@@ -16206,6 +16256,7 @@ export class Host {
       // The opened row already owns its Team facts. Promotion publishes it immediately;
       // ordinary metadata follows the settle window without another dispatch lookup.
       this.#sessionIndex.promote(runtime, record.session.id)
+      this.#openedToRead.delete(recordKey(record))
       this.#rememberPicks(record)
       this.#sendingNow.delete(recordKey(record))
       const seat = this.#evidence.seats.all().find((candidate) => candidate.session.runtime === runtime && candidate.session.sessionId === record.session.id && !candidate.closed && !candidate.restored)
@@ -18290,6 +18341,10 @@ export class Host {
         await this.#interruptLive(params.runtime, live)
       },
       hasSecret: (text) => leadContainsSecret(text),
+      folder: (runtime, id) => {
+        const row = this.#sessionIndex.get(runtime, id)
+        return row ? { cwd: row.cwd, ...(row.folderBinding !== undefined ? { folderBinding: row.folderBinding } : {}) } : null
+      },
       now: () => Date.now(),
     })
   }
