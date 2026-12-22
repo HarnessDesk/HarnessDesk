@@ -550,7 +550,6 @@ it('an old-format Flow cannot start a Team from the shared dialog', async () => 
   render(store, vi.fn(), 'flow')
   act(() => button('Continue').click())
   await act(async () => {})
-  act(() => button('All Flows').click())
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Old"]')!.click())
   expect(button('Start Team').disabled).toBe(true)
   expect(document.body.textContent).toContain('Update this Flow from its Flows page')

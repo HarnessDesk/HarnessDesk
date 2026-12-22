@@ -104,7 +104,7 @@ export const createGates = ({ utilityProcess, linePath, idleMs = GATE_IDLE_MS, l
  * while the host is starting or stopped, and a page then gets nothing.
  */
 export const createAppPages = ({
-  app, session, ipcMain, MessageChannelMain, utilityProcess, kitDirectory, preload, extensions, logger,
+  app, session, ipcMain, MessageChannelMain, utilityProcess, kitDirectory, fonts, preload, extensions, logger,
   linePath = fileURLToPath(new URL('./app-line.mjs', import.meta.url)),
   closeWaitMs = CLOSE_WAIT_MS, gateIdleMs = GATE_IDLE_MS,
 }) => {
@@ -182,6 +182,7 @@ export const createAppPages = ({
       pluginId,
       page: id => extensions()?.appPage?.(id) ?? { ok: false, reason: 'HarnessDesk is starting.' },
       kitDirectory,
+      fonts,
       tokens: () => bridge.desk().tokens,
     })).then(
       () => { entry.sealed = true; return true },

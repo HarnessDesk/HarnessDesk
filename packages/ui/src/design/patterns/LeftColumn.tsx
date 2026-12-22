@@ -213,10 +213,11 @@ export const LeftColumnSeat = ({ above, menu, notifications, settingsOpen, onSet
   <Button variant="ghost" size="pattern" className={styles.topButton} aria-label="Settings" title="Settings (⌘,)"
     aria-pressed={settingsOpen} onClick={onSettings}><SettingsIcon size={16} /></Button>
 </div></Bar></>
-export const LeftColumn = ({ top, head, body, footer, active = true }: {
-  top: ReactNode; head: ReactNode; body: ReactNode; footer: ReactNode; active?: boolean
+export const LeftColumn = ({ top, head, body, panels, footer, active = true }: {
+  top: ReactNode; head: ReactNode; body: ReactNode; panels?: ReactNode; footer: ReactNode; active?: boolean
 }) => <div data-left-column hidden={!active} inert={!active} className={active ? styles.column : styles.hidden}>
   <div data-region="sidebar-header">{top}{head}</div>{body}
+  {panels && <div className={styles.panels} role="region" aria-label="Plugin panels">{panels}</div>}
   <div data-region="sidebar-footer" className={styles.footer}>{footer}</div>
 </div>
 

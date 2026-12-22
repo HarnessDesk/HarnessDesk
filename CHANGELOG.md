@@ -7,6 +7,12 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- Plugin panels fold and scroll in their own sidebar area, leaving Projects visible.
+- Sidebar conversations show the start of their titles unless nearby titles share the same opening.
+- Background jobs show their result and duration, with raw output behind Log.
+- New Team shows project and personal Flows before built-ins and tells you when a Flow needs updating.
+
+- **A plugin's own screen uses the desk's typeface.** It fell back to a serif face, because the desk's font setting never reached the page.
 - **Start a plugin Flow in New Team.** Preview the jobs and approval steps, follow progress in Tasks or Activity, and answer live requests from the board or Inbox. You can customize a personal copy. After an interruption, check the recorded result before starting again. The desk never repeats an upload automatically.
 
 - **A Team's message box lines up like a conversation's.** The model and More sit beside Send, with permissions and mode at the start. The line about what sending will do has its own ground, so it reads over the pages behind it. A menu that several Agents cannot use says why once.

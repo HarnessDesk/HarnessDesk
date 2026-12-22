@@ -1,6 +1,7 @@
 import { MountProvider } from '../panels/mount'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { sessionKey, type CapabilityContribution, type RuntimeId, type SessionId, type UiBlock } from '@harnessdesk/protocol'
@@ -8,7 +9,7 @@ import { sessionKey, type CapabilityContribution, type RuntimeId, type SessionId
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { installPanelComponent } from './PanelBlocks'
-import { resolveComponent } from './registry'
+import { resolveComponent, Slot } from './registry'
 
 /**
  * The block vocabulary, through the DOM.
@@ -21,11 +22,8 @@ import { resolveComponent } from './registry'
  * file, `editable` with nothing to save to — degrades instead of throwing
  * inside the render tree.
  *
- * The code block's editor is deliberately not exercised here: it is
- * `lazy()`, so it resolves a chunk asynchronously and what a synchronous
- * render sees is the Suspense fallback. That fallback carrying the text is
- * itself worth asserting — a panel whose editor chunk is still in flight
- * must still show the code.
+ * Synchronous renders of lazy code blocks see their Suspense fallback.
+ * Editing tests wait for the editor so they can exercise its draft.
  */
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -114,6 +112,28 @@ const click = (element: Element): void => {
 }
 
 const text = (): string => container.textContent ?? ''
+
+const slotPanel = (label: string, id: string, blocks: readonly UiBlock[], title?: string) => ({
+  kind: 'ui', slot: 'sidebar.panel', component: 'hd.panel', order: 0,
+  owner: 'demo.panels#1', pluginId: 'demo.panels', id, label, data: { title, blocks },
+}) as unknown as CapabilityContribution
+
+const mountSlot = (contributions: AppSnapshot['contributions']) => {
+  let snapshot: AppSnapshot = { ...emptySnapshot(), contributions }
+  const listeners = new Set<() => void>()
+  const patch = (change: Partial<AppSnapshot>) => {
+    snapshot = { ...snapshot, ...change }
+    for (const listener of listeners) listener()
+  }
+  const store = {
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    setListPrefs: (prefs: Partial<AppSnapshot['listPrefs']>) => patch({ listPrefs: { ...snapshot.listPrefs, ...prefs } }),
+    runCommand,
+  } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><Slot name="sidebar.panel" /></StoreProvider>))
+  return (items: AppSnapshot['contributions']) => act(() => patch({ contributions: items }))
+}
 
 describe('table', () => {
   const columns = [
@@ -333,6 +353,54 @@ describe('the panel as a whole', () => {
 
 describe('the section around a panel', () => {
   const blocks: readonly UiBlock[] = [{ type: 'markdown', text: 'the body' }]
+
+  it('folds a stack to named headers and remembers a panel opened before a contribution update', () => {
+    const builds = slotPanel('Builds', 'builds-1', blocks, 'Builds · Running')
+    const reports = slotPanel('Reports', 'reports-1', blocks)
+    const replace = mountSlot([builds])
+    const headers = () => [...container.querySelectorAll('button[aria-expanded]')]
+    expect(headers()[0]?.getAttribute('aria-expanded')).toBe('true')
+    replace([builds, reports])
+    expect(headers().map(button => [button.textContent, button.getAttribute('aria-expanded')])).toEqual([
+      ['Builds · Running', 'false'], ['Reports', 'false'],
+    ])
+    expect(text()).not.toContain('the body')
+    click(headers()[0]!)
+    replace([slotPanel('Builds', 'builds-2', blocks, 'Builds · Done'), reports])
+    expect(headers().map(button => [button.textContent, button.getAttribute('aria-expanded')])).toEqual([
+      ['Builds · Done', 'true'], ['Reports', 'false'],
+    ])
+    expect(text()).toContain('the body')
+    click(headers()[0]!)
+    replace([builds])
+    expect(headers()[0]?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it.each(['focused', 'unsaved'] as const)('keeps a %s editor open as another panel arrives and discards its draft on removal', async state => {
+    const code: UiBlock = { type: 'code', text: 'Saved text', editable: true, onSave: { label: 'Save', command: 'save' } }
+    const editor = slotPanel('Notes', 'notes-1', [code])
+    const reports = slotPanel('Reports', 'reports-1', blocks)
+    const replace = mountSlot([editor])
+    const header = () => container.querySelector<HTMLButtonElement>('button[aria-label="Notes"]')!
+    const field = () => container.querySelector<HTMLElement>('.cm-content')!
+    const view = () => EditorView.findFromDOM(field())!
+    const edit = () => act(() => view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: 'Unsaved text' } }))
+    await vi.waitFor(() => expect(field()).toBeTruthy())
+    act(() => field().focus())
+    if (state === 'unsaved') { edit(); act(() => field().blur()) }
+    replace([editor, reports])
+    expect(header().getAttribute('aria-expanded')).toBe('true')
+    if (state === 'focused') { expect(document.activeElement).toBe(field()); edit() }
+    act(() => header().focus())
+    click(header())
+    expect(header().getAttribute('aria-expanded')).toBe('false')
+    replace([slotPanel('Notes', 'notes-2', [code]), reports])
+    click(header())
+    await vi.waitFor(() => expect(view()?.state.doc.toString()).toBe('Unsaved text'))
+    replace([reports])
+    replace([editor, reports])
+    await vi.waitFor(() => expect(view()?.state.doc.toString()).toBe('Saved text'))
+  })
 
   it('folds from its title, keyed on the plugin and the label', () => {
     // Never the contribution id: a plugin reissues that on every update it

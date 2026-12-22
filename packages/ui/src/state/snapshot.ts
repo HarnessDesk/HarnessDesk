@@ -937,6 +937,7 @@ export interface AppSnapshot {
      * they will simply stop doing it.
      */
     readonly panelsCollapsed: readonly string[]
+    readonly panelsExpanded: readonly string[]
     /** Whether the "Other projects" fold is open. */
     readonly othersOpen: boolean
     /**
@@ -1253,7 +1254,7 @@ const EMPTY: AppSnapshot = {
   typography: 'default',
   textSize: DEFAULT_TEXT_SIZE,
   planEdits: {},
-  listPrefs: { density: 'compact', agent: null, sort: 'recency', pinned: [], pinnedSessions: [], collapsed: [], panelsCollapsed: [], othersOpen: false },
+  listPrefs: { density: 'compact', agent: null, sort: 'recency', pinned: [], pinnedSessions: [], collapsed: [], panelsCollapsed: [], panelsExpanded: [], othersOpen: false },
   editorPrefs: DEFAULT_EDITOR_PREFS,
   diffPrefs: DEFAULT_DIFF_PREFS,
   windowMode: 'conversation',

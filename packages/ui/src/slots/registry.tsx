@@ -22,6 +22,8 @@ import { useSessionKey, useSnapshot } from '../state/context'
 export interface SlotProps {
   /** Set when the occupant came from a plugin rather than a built-in feature. */
   readonly contribution?: CapabilityContribution
+  /** The default fold for an inline sidebar panel, before any saved choice. */
+  readonly sidebarPanelOpen?: boolean
 }
 
 export type SlotComponent = ComponentType<SlotProps>
@@ -114,6 +116,7 @@ export const Slot = ({
   const table = useSlotRegistry()
 
   const occupants = useMemo(() => {
+    const panelKeys = new Map<string, number>()
     const builtins = table
       .occupants(name)
       .filter((entry) => !entry.when || entry.when(snapshot))
@@ -138,11 +141,15 @@ export const Slot = ({
       )
       .map((entry) => {
         const component = table.resolve(entry.component)
-        return component
-          ? { key: String(entry.id), order: entry.order, component, contribution: entry }
-          : null
+        if (!component) return null
+        // Reissued inline panels keep their editor state within their owning scope.
+        const panelKey = name === 'sidebar.panel' && entry.component === 'hd.panel'
+          ? JSON.stringify([entry.owner, entry.label, entry.scope]) : null
+        if (panelKey) panelKeys.set(panelKey, (panelKeys.get(panelKey) ?? 0) + 1)
+        return { key: String(entry.id), panelKey, order: entry.order, component, contribution: entry }
       })
       .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+      .map(({ panelKey, ...entry }) => panelKey && panelKeys.get(panelKey) === 1 ? { ...entry, key: panelKey } : entry)
 
     return [...builtins, ...contributed].sort((a, b) => a.order - b.order)
   }, [key, name, snapshot, table])
@@ -152,7 +159,8 @@ export const Slot = ({
   return (
     <>
       {occupants.map(({ key, component: Component, contribution }) => (
-        <Component key={key} {...(contribution ? { contribution } : {})} />
+        <Component key={key} {...(contribution ? { contribution } : {})}
+          {...(name === 'sidebar.panel' ? { sidebarPanelOpen: occupants.length === 1 } : {})} />
       ))}
     </>
   )

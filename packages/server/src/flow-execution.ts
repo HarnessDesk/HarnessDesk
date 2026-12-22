@@ -4254,8 +4254,14 @@ export class FlowExecutions {
             kind: 'consent', phase: 'consent-consumed', consentId, targetOperation: identity.operation })
           live()
         }
-        timer = setTimeout(() => controller.abort(), deadline - this.#now())
-        timer.unref()
+        // A timer may ring a moment before the clock reads the deadline. Ending the job then would record it as cancelled.
+        const expire = () => {
+          const left = deadline - this.#now()
+          if (left <= 0) return controller.abort()
+          timer = setTimeout(expire, left)
+          timer.unref()
+        }
+        expire()
         controller.signal.addEventListener('abort', () => { clearTimeout(timer); held.cancel() }, { once: true })
         launching = true
         held.launch()

@@ -41,6 +41,39 @@ afterEach(() => {
   container.remove()
 })
 
+it('shows the beginning unless a displayed conversation in the same project shares it', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const runtime = runtimeId('demo')
+  const titles = [
+    'Make a 12 second launch clip for the notes app',
+    'MAKE A 12 SECOND LAUNCH clip for the calendar app',
+    'Write the migration notes for the store',
+    'Build the release for the demo',
+    'Check the latest export',
+    'Build the release for the store',
+    'Write the migration notes for the library',
+  ]
+  const history = titles.map((title, index) => ({
+    id: sessionId(`chat-${index}`), runtime, title, preview: null,
+    cwd: index === 6 ? '/other' : '/project', status: { type: 'idle' },
+    createdAt: 1, updatedAt: titles.length - index, archived: false,
+  }) as SessionSummary)
+  Object.assign(store.getSnapshot(), { history, workspace: { path: '/project', name: 'project' } })
+  await act(async () => root.render(<StoreProvider store={store}><SessionTree now={20} /></StoreProvider>))
+  const row = (index: number) => [...container.querySelectorAll<HTMLButtonElement>('button[title]')]
+    .find(button => button.title.startsWith(`${titles[index]} · `))
+  expect(row(0)?.querySelector('bdi')?.textContent).toBe(titles[0])
+  expect(row(1)?.querySelector('bdi')?.textContent).toBe(titles[1])
+  expect(row(2)?.querySelector('bdi')).toBeNull()
+  expect(row(3)?.querySelector('bdi')).toBeNull()
+  expect(row(6)?.querySelector('bdi')).toBeNull()
+  expect(row(5)).toBeUndefined()
+  act(() => [...container.querySelectorAll('button')].find(button => button.textContent === 'Show more')!.click())
+  expect(row(3)?.querySelector('bdi')?.textContent).toBe(titles[3])
+  expect(row(5)?.querySelector('bdi')?.textContent).toBe(titles[5])
+  expect(row(2)?.title).toContain(titles[2])
+})
+
 it('opens the selected sidebar conversation beside the current subject', async () => {
   const store = new AppStore('ws://localhost:0/')
   const runtime = runtimeId('demo'), id = sessionId('secondary')
@@ -772,6 +805,26 @@ it('draws a pinned conversation once in Pinned, preserving pin order and hiding 
   expect(rowTitles(view.container).filter((title) => title === 'session-first')).toHaveLength(1)
   expect(rowTitles(view.container).filter((title) => title === 'session-second')).toHaveLength(1)
   expect(view.container.querySelectorAll('[data-active="true"]')).toHaveLength(0)
+})
+
+it('compares visible pinned and unpinned titles in their own project', () => {
+  const first = summary({ id: 'notes', title: 'Prepare the launch notes for the web app' })
+  const second = summary({ id: 'desktop', title: 'Prepare the launch notes for the desktop app' })
+  const unrelated = summary({ id: 'mobile', title: 'Prepare the launch notes for the mobile app', cwd: '/other' })
+  const { store, update } = treeWith([], [first, second, unrelated])
+  const pin = (...rows: SessionSummary[]) => update({
+    listPrefs: { ...store.getSnapshot().listPrefs, pinnedSessions: rows.map(row => sessionKey(row.runtime, row.id)) },
+  })
+  const endings = () => [...container.querySelectorAll('[data-region="session-row"] bdi')].map(row => row.textContent)
+  expect(endings()).toEqual([first.title, second.title])
+  pin(first, unrelated)
+  const pinned = container.querySelector('[data-sidebar-band="pinned"]')!
+  expect(pinned.querySelector('bdi')?.textContent).toBe(first.title)
+  expect(endings()).toEqual([first.title, second.title])
+  pin(first, second, unrelated)
+  expect(endings()).toEqual([first.title, second.title])
+  update({ listPrefs: { ...store.getSnapshot().listPrefs, collapsed: ['/repo'], pinnedSessions: [sessionKey(first.runtime, first.id)] } })
+  expect(endings()).toEqual([])
 })
 
 it('reveals the active session in a collapsed project', () => {
