@@ -3463,7 +3463,8 @@ while a request waits, stays static with reduced motion, and clears when resolve
 Work opens by default. With a Run it opens with that Run's frozen Flow, followed by a concise pending
 request link and recent activity. Approvals and questions are answered in Chat
 or the requesting conversation through the same request store. Team Chat names
-the requester and offers Open conversation on the approval card. The composer
+the requester and offers Open conversation on the approval card. The choices
+stay in place when focusing the card reveals their keyboard shortcuts. The composer
 stays visible below the card and retains its draft and audience. The request is the last card in the scrolling Chat thread; its full actions
 scroll with that thread while the composer keeps its own space. Queue timing
 is one plain count line, without a tinted strip or duplicated working status. It has one vertical

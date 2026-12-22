@@ -10,6 +10,7 @@ move is real work and is not news to a person weighing an upgrade.
 - **A file's Changes view in the Editor highlights the changed words inside a line, as Review does.** A one-character change in a long line showed only as a whole line removed and a whole line added. Highlight changed words, in a diff's view options, turns it off in both.
 - **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.
 - **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
+- **Approval buttons stay under the pointer.** In Team Chat, the first click on Allow could miss when keyboard shortcuts appeared.
 - **Short conversations stay where you scroll.** Read the first line in a small window, then use Jump to latest to return to the end.
 - **Go to file highlights what Return will open.** Use the arrow keys to choose another match. You can also open a file from the empty Editor with the sidebar hidden. Long names in Explorer keep their endings.
 - **CSV and TSV files open as tables.** Scroll across wide tables to read whole identifiers, or choose Source to edit the text.
