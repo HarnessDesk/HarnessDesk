@@ -20,6 +20,7 @@ function rig(keep = true, storedPartitions = []) {
   const resizes = []
   const reads = []
   const metrics = []
+  const paints = []
   let visible = null
   const window = {
     isDestroyed: () => false,
@@ -32,6 +33,12 @@ function rig(keep = true, storedPartitions = []) {
             { sender: window.webContents },
             { profile: payload.profile, webContentsId: wc.id },
           )
+        }
+        if (channel === 'harnessdesk:browser-paint') {
+          const wc = contents.get(payload.webContentsId)
+          wc.laidOut = payload.on
+          paints.push([payload.webContentsId, payload.on])
+          if (payload.on) ipc.emit('harnessdesk:browser-painting', { sender: window.webContents }, { request: payload.request })
         }
         if (channel === 'harnessdesk:browser-focus') {
           visible = payload.profile
@@ -96,6 +103,8 @@ function rig(keep = true, storedPartitions = []) {
       debugger: debug,
       focus() {},
       async executeJavaScriptInIsolatedWorld(_world, [{ code }]) {
+        // A frame comes only to a page that draws: one not parked, or one laid out for its picture.
+        if (code.includes('requestAnimationFrame')) return !wc.blank && (!wc.parked || wc.laidOut) ? true : new Promise(() => {})
         assert.match(code, /innerWidth|visualViewport/)
         reads.push(wc.id)
         if (wc.actualSize && !resizes.some(request => request.webContentsId === wc.id)) return wc.actualSize
@@ -121,7 +130,7 @@ function rig(keep = true, storedPartitions = []) {
     screenshotTimeoutMs: 25,
     viewportTimeoutMs: 250,
   })
-  return { engine, ipc, window, makeGuest, fronts, contents, sessionForPartition, allowedProfiles, resizes, reads, metrics }
+  return { engine, ipc, window, makeGuest, fronts, contents, sessionForPartition, allowedProfiles, resizes, reads, metrics, paints }
 }
 
 const identity = (profile) => ({ invocation: `call-${profile}`, profile })
@@ -362,7 +371,7 @@ test('a screenshot the hidden page never answers is drawn by Electron instead', 
   assert.equal(shot.toString(), 'drawn')
   assert.deepEqual(asked, [[undefined, undefined]])
   wc.capturePage = async () => ({ isEmpty: () => true, toPNG: () => Buffer.alloc(0) })
-  await assert.rejects(engine.capture(wc.id), /did not answer Page.captureScreenshot/)
+  await assert.rejects(engine.capture(wc.id), /could not draw this page.*Bring the HarnessDesk window on screen/)
 })
 
 // UX round 12-15: Comment in a person's own tab dropped every click, because the overlay could only be put up in
@@ -402,7 +411,8 @@ test('in-place input stays behind the selected tab and release never queues behi
   const up = sender.send('Input.dispatchKeyEvent', { type: 'keyUp' })
   await new Promise(resolve => setImmediate(resolve))
   picture.resolve({ data: 'AAAA' })
-  assert.deepEqual(calls, ['keyDown', 'Page.captureScreenshot', 'keyUp'])
+  // Both went out while the picture was still unanswered: the release did not wait behind it.
+  assert.deepEqual([...calls].sort(), ['Page.captureScreenshot', 'keyDown', 'keyUp'])
   await Promise.all([pending, up])
   assert.deepEqual(fronts, [])
   const doc = sender.documentSignal()
@@ -448,4 +458,47 @@ test('same-document navigation ends an active gesture without losing the tab', a
   debug.emit('message', {}, 'Page.navigatedWithinDocument', { frameId: 'main' })
   assert.equal(document.aborted, true)
   assert.equal(sender.tabSignal.aborted, false)
+})
+
+// #2808: a conversation that is not on screen keeps its browser parked off the window, where it draws nothing. CDP's
+// screenshot waited for a frame that never came, and left its clip scale on the page: a small picture in the corner.
+const parkedGuest = async (t) => {
+  const held = setInterval(() => {}, 1_000)
+  t.after(() => clearInterval(held))
+  const made = rig()
+  await made.engine.ensure(identity('lane-a'))
+  const wc = made.contents.get(1)
+  wc.parked = true
+  const asked = []
+  wc.debugger.sendCommand = (method) => {
+    if (method !== 'Page.captureScreenshot') return Promise.resolve({})
+    asked.push(Boolean(wc.laidOut))
+    return wc.laidOut || !wc.parked ? Promise.resolve({ data: 'AAAA' }) : new Promise(() => {})
+  }
+  wc.capturePage = async () => { throw new Error('UnknownVizError') }
+  const sender = await made.engine.ensure(identity('lane-a'), { inPlace: true })
+  return { ...made, wc, sender, asked }
+}
+
+test('a screenshot of a parked page is taken while the pane has it laid out, and it is put back after', async (t) => {
+  const { sender, wc, asked, paints } = await parkedGuest(t)
+  assert.deepEqual(await sender.send('Page.captureScreenshot', { format: 'png' }), { data: 'AAAA' })
+  assert.deepEqual(asked, [true])
+  assert.deepEqual(paints, [[wc.id, true], [wc.id, false]])
+})
+
+test('a page that draws no frame is never left holding a CDP capture, and the next request works', async (t) => {
+  const { sender, wc, asked, paints } = await parkedGuest(t)
+  wc.blank = true
+  await assert.rejects(sender.send('Page.captureScreenshot'), /could not draw this page.*take the screenshot again/)
+  assert.deepEqual(asked, [])
+  assert.deepEqual(paints.at(-1), [wc.id, false])
+  wc.blank = false
+  assert.deepEqual(await sender.send('Page.captureScreenshot'), { data: 'AAAA' })
+})
+
+test('captures of one page are taken one at a time', async (t) => {
+  const { sender, wc, paints } = await parkedGuest(t)
+  await Promise.all([sender.send('Page.captureScreenshot'), sender.send('Page.captureScreenshot')])
+  assert.deepEqual(paints.map(([, on]) => on), [true, false, true, false])
 })

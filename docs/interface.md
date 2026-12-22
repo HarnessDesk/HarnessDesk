@@ -2985,12 +2985,17 @@ over the bottom of the grid. **To: Both** reaches the visible Seats; **A** or **
 chooses one. `@A` and `@B`, or member names, update that same audience. The quiet
 **Waits for their turns** hint appears while either Seat is working. Chat keeps
 the message once, and the room's words and audience wait across Chat and the
-grid. A lone, expanded or narrow single tile uses its own composer. Panels
-extend to the bottom behind the floating box; transcript padding and approval
-viewports clear the dock's measured height, including
-padding and borders as it resizes. Every tile, a browser included, reaches the
-bottom, with the opaque composer and comparison decision card floating over it;
-the spaces around and between them stay transparent and pass clicks through.
+grid. A lone, expanded or narrow single tile uses its own composer.
+Conversation tiles extend to the bottom behind the floating box; transcript
+padding and approval viewports clear the dock's measured height, including
+padding and borders as it resizes. A browser tile ends above the dock instead,
+since a live page cannot be scrolled out from under it: its whole viewport is
+seen and pressed, and with two rows the bottom one is made taller by the same
+amount, so both rows' pages come out alike. Lines and cards over the box take
+that space at once and give it back a few seconds after they have gone, so a
+page is not resized for every one. The opaque composer and comparison decision
+card float over the conversations; the spaces around and between them stay
+transparent and pass clicks through.
 Settings keep
 the ordinary four slots in a conversation's places: Permissions and Mode at the
 start, More and the model beside Send. Differing choices read **Mixed** and their
