@@ -168,6 +168,6 @@ describe('job buttons', () => {
     expect(startJob).toHaveBeenCalledWith(OWNER, 'archive', { scheme: 'App' })
     expect(runCommand).not.toHaveBeenCalled()
     act(() => { buttons.find((element) => element.textContent === 'Refresh')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-    expect(runCommand).toHaveBeenCalledWith('acme.refresh', '', OWNER)
+    expect(runCommand).toHaveBeenCalledWith('acme.refresh', '', OWNER, expect.any(Function))
   })
 })
