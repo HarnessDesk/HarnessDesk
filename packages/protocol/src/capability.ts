@@ -881,6 +881,9 @@ export interface CapabilityRegistry {
 
   invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult>
 
+  /** The caller's child turn has its own signal and uses the root's scope for host decisions. */
+  invokeDelegatedTool?(id: ContributionId, args: unknown, scope: ScopeQuery, child: AbortSignal): Promise<ToolResult>
+
   /** This registry runs the hook chain as part of dispatch. */
   readonly handlesToolHooks?: true
 

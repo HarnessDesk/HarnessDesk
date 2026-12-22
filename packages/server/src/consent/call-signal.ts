@@ -18,6 +18,7 @@ export const OUTSIDE_TURN_CALL_MS = 37 * 60_000
  */
 export class TurnSignals {
   readonly #turns = new Map<string, { readonly id: string; readonly controller: AbortController }>()
+  readonly #stops = new Map<string, AbortController>()
   readonly #outsideTurnMs: number
 
   constructor(outsideTurnMs: number = OUTSIDE_TURN_CALL_MS) {
@@ -30,6 +31,7 @@ export class TurnSignals {
     const previous = this.#turns.get(key)
     if (previous?.id === id) return
     previous?.controller.abort()
+    if (this.#stops.get(key)?.signal.aborted) this.#stops.delete(key)
     this.#turns.set(key, { id, controller: new AbortController() })
   }
 
@@ -44,11 +46,27 @@ export class TurnSignals {
     return turn?.controller.signal ?? AbortSignal.timeout(this.#outsideTurnMs)
   }
 
+  /** A helper can outlast the root's turn. Its root's Stop still ends its call. */
+  stopSignalFor(runtime: string, sessionId: string): AbortSignal {
+    return this.#stopController(runtime, sessionId).signal
+  }
+
+  #stopController(runtime: string, sessionId: string): AbortController {
+    const key = TurnSignals.#key(runtime, sessionId)
+    let controller = this.#stops.get(key)
+    if (!controller) {
+      controller = new AbortController()
+      this.#stops.set(key, controller)
+    }
+    return controller
+  }
+
   /** Keep the stopped signal in place until the runtime reports the end or starts another turn. */
   stop(runtime: string, sessionId: string): void {
     const key = TurnSignals.#key(runtime, sessionId)
     const turn = this.#turns.get(key)
     turn?.controller.abort()
+    this.#stopController(runtime, sessionId).abort()
   }
 
   /** Only the turn that completed may withdraw its calls. */
@@ -62,10 +80,17 @@ export class TurnSignals {
 
   /** Releases a conversation, or all of a runtime's conversations. */
   end(runtime: string, sessionId?: string): void {
+    const matches = (key: string) => sessionId === undefined ? key.startsWith(`${runtime}\u0000`) : key === TurnSignals.#key(runtime, sessionId)
     for (const [key, turn] of this.#turns) {
-      if (sessionId === undefined ? key.startsWith(`${runtime}\u0000`) : key === TurnSignals.#key(runtime, sessionId)) {
+      if (matches(key)) {
         this.#turns.delete(key)
         turn.controller.abort()
+      }
+    }
+    for (const [key, stop] of this.#stops) {
+      if (matches(key)) {
+        this.#stops.delete(key)
+        stop.abort()
       }
     }
   }

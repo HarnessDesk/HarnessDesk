@@ -381,8 +381,9 @@ export const createDefaultHost = (
     // The desk's own `deliver_files`, for every runtime whose sessions take the desk's tools; none until the host below exists.
     () => { try { return host.deliveries } catch { return null } }), () => host.ceilingGate, {
     consent: () => host.hookApproval.consent(),
+    workspace: scope => host.hookApproval.workspace(scope),
     refusal: (id, scope) => host.hookApproval.refusal(id, scope),
-    signalFor: scope => host.hookApproval.signalFor(scope),
+    signalFor: (scope, delegated) => host.hookApproval.signalFor(scope, delegated),
     live: scope => host.hookApproval.live(scope),
   })
 

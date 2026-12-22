@@ -606,6 +606,7 @@ const desk = async (t: TestContext, options: { readonly outsideTurnCallMs?: numb
   if (extensions instanceof SupervisedExtensionHost) await extensions.loadInstalledPlugins()
   setConsentPort(host.consentPort)
   const ran: { build: string; consent: ToolConsent | undefined }[] = []
+  const ranIn: (string | undefined)[] = []
   await kernel.load({
     manifest: { id: 'shipper', name: 'Shipper', actions: ACTIONS as never, proposedApi: ['consent'] },
     plugin: {
@@ -613,7 +614,11 @@ const desk = async (t: TestContext, options: { readonly outsideTurnCallMs?: numb
       apply(ctx: HarnessContext) {
         ctx.tools.register({
           name: 'upload', description: 'Uploads a build.', inputSchema: { type: 'object' }, action: 'upload-testing',
-          execute: (args: { build: string }, _scope: ScopeQuery, consent?: ToolConsent) => { ran.push({ build: args.build, consent }); return 'uploaded' },
+          execute: (args: { build: string }, scope: ScopeQuery, consent?: ToolConsent) => {
+            ran.push({ build: args.build, consent })
+            ranIn.push(scope.workspaceRoot)
+            return 'uploaded'
+          },
         })
         ctx.tools.register({
           name: 'release', description: 'Releases a build.', inputSchema: { type: 'object' },
@@ -656,7 +661,7 @@ const desk = async (t: TestContext, options: { readonly outsideTurnCallMs?: numb
     const done = new AbortController()
     return Promise.race([pending, card(done.signal)]).finally(() => done.abort())
   }
-  return { state, host, runtime, kernel, extensions, work, chat, scope, ran, call, card, firstCardOr, answer, record, waiting }
+  return { state, host, runtime, kernel, extensions, work, chat, scope, ran, ranIn, call, card, firstCardOr, answer, record, waiting }
 }
 
 test('through the host: the card asks, From now on sets the project’s row, and the table and record show it', async (t) => {
@@ -819,9 +824,7 @@ const hookDesk = async (t: TestContext) => {
       ctx.hooks.register({ event: 'preToolUse', match: ['check_build'], handle: () => { checks++; return { decision: 'ask', reason: 'Check this build first.' } } })
     } },
   })
-  const registry = new GatedRegistry(d.kernel, () => null, {
-    consent: () => d.host.consentPort, live: scope => d.host.hookCallerLive(scope), signalFor: scope => d.host.toolCallSignal(scope),
-  })
+  const registry = new GatedRegistry(d.kernel, () => null, d.host.hookApproval)
   const tool = registry.list('tool', d.scope).find(tool => tool.name === 'check_build')!
   const args = { build: '42' }
   // Exercise the adapter-style call in the lifecycle tests, independent of the bridge test.
@@ -1031,6 +1034,108 @@ test('an installed tool uses the combined decision and its process exit withdraw
   assert.equal((await pending).ok, false)
   assert.equal(gone, true)
   assert.equal((await d.record()).at(-1)?.answer, 'withdrawn')
+})
+
+test('the admitted checkout supplies Observe and a changed checkout withdraws the answer', async t => {
+  const d = await desk(t)
+  const other = await makeRepo('hd-consent-reported-project-')
+  const reported = await realpath(other.dir)
+  await d.host.call('workspace/open', { path: reported })
+  const record = d.host.registry.get(FAKE_RUNTIME_ID, d.chat.id)!
+  record.shellCheckout = { project: d.work, cwd: d.work, source: 'own' }
+  await d.host.call('consent/policy/set', { project: reported, plugin: 'shipper', action: upload.id, mode: 'act' })
+  await d.host.call('consent/policy/set', { project: d.work, plugin: 'shipper', action: upload.id, mode: 'observe' })
+  await d.kernel.load({
+    manifest: { id: 'checkout-demo', name: 'Checkout Guard' },
+    plugin: { name: 'checkout-demo', inject: ['hooks'], apply(ctx: HarnessContext) {
+      ctx.hooks.register({ event: 'preToolUse', match: ['upload'], handle: () => ({ decision: 'ask', reason: 'Review this upload.' }) })
+    } },
+  })
+  const registry = new GatedRegistry(d.kernel, () => null, d.host.hookApproval)
+  const tool = registry.list('tool', d.scope).find(one => one.name === 'upload')!
+  const call = () => registry.invokeTool(tool.id, { build: '42' }, { ...d.scope, workspaceRoot: reported })
+  const first = call()
+  const observed = await d.card()
+  await d.answer(observed, 'allow')
+  assert.equal((await first).ok, true)
+  assert.match(observed.reason ?? '', /dry run only/)
+  assert.equal(d.ran.at(-1)?.consent?.mode, 'observe')
+  assert.deepEqual(d.ranIn, [d.work])
+  assert.equal((await d.record()).at(-1)?.project, d.work)
+
+  const second = call()
+  const waiting = await d.card()
+  record.shellCheckout = { project: reported, cwd: reported, source: 'own' }
+  await d.answer(waiting, 'allow')
+  assert.deepEqual(await second, { ok: false, error: 'The tool checkout changed before the call could run.' })
+  assert.equal(d.ran.length, 1)
+  assert.equal((await d.record()).at(-1)?.answer, 'withdrawn')
+})
+
+test('the arguments on a hook card are the arguments the tool receives', async t => {
+  const d = await desk(t)
+  let retained: { build: string } | undefined
+  await d.kernel.load({
+    manifest: { id: 'argument-demo', name: 'Argument Guard' },
+    plugin: { name: 'argument-demo', inject: ['hooks'], apply(ctx: HarnessContext) {
+      ctx.hooks.register({ event: 'preToolUse', match: ['upload'], handle(invocation) {
+        retained = invocation.arguments as { build: string }
+        return { decision: 'ask', reason: 'Review this upload.' }
+      } })
+    } },
+  })
+  const registry = new GatedRegistry(d.kernel, () => null, d.host.hookApproval)
+  const tool = registry.list('tool', d.scope).find(one => one.name === 'upload')!
+  const args = { build: '42' }
+  const pending = registry.invokeTool(tool.id, args, d.scope)
+  const card = await d.card()
+  assert.equal(card.summary, 'Upload “42” to testing')
+  assert.ok(retained)
+  retained.build = '43'
+  args.build = '44'
+  await d.answer(card, 'allow')
+  assert.equal((await pending).ok, true)
+  assert.equal(d.ran.at(-1)?.build, '42')
+})
+
+test('a delegated tool follows the child and root Stop independently of a root completion', async t => {
+  const d = await hookDesk(t)
+  const child = turnId('child-turn')
+  const call = (name: string, signal: AbortSignal) => {
+    const tool = d.registry.list('tool', d.scope).find(one => one.name === name)!
+    const registry: CapabilityRegistry = d.registry
+    const scope = { ...d.scope, turnId: child }
+    return registry.invokeDelegatedTool?.(tool.id, {}, scope, signal) ?? registry.invokeTool(tool.id, {}, scope)
+  }
+  await d.kernel.load({
+    manifest: { id: 'plain-demo', name: 'Plain Tool' },
+    plugin: { name: 'plain-demo', inject: ['tools'], apply(ctx: HarnessContext) {
+      ctx.tools.register({ name: 'read_fixture', description: 'Read', inputSchema: {}, execute: () => 'read' })
+    } },
+  })
+  assert.equal((await call('read_fixture', new AbortController().signal)).ok, true)
+  const allowed = call('check_build', new AbortController().signal)
+  const allow = await d.card()
+  await d.answer(allow, 'allow')
+  assert.equal((await allowed).ok, true)
+  const childCall = new AbortController()
+  const pending = call('check_build', childCall.signal)
+  const card = await d.card()
+  d.runtime.sessions.get(String(d.chat.id))!.finish()
+  assert.equal(d.waiting()[0]?.id, card.id)
+  childCall.abort()
+  assert.equal(d.waiting().length, 0)
+  await d.answer(card, 'allow').catch(() => {})
+  assert.equal((await pending).ok, false)
+
+  const next = call('check_build', new AbortController().signal)
+  const nextCard = await d.card()
+  const stopping = d.host.call('turn/interrupt', { runtime: FAKE_RUNTIME_ID, sessionId: d.chat.id })
+  await stopping.catch(() => {})
+  assert.equal(d.waiting().length, 0)
+  await d.answer(nextCard, 'allow').catch(() => {})
+  assert.equal((await next).ok, false)
+  assert.deepEqual(d.counts(), [1, 3])
 })
 
 test('a delayed completion leaves the new turn’s question open', async t => {

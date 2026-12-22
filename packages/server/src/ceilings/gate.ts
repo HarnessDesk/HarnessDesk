@@ -19,9 +19,10 @@ import {
   type SeatCeiling,
   type ToolResult,
   type ToolContribution,
+  type WorkspaceAdmission,
 } from '@harnessdesk/protocol'
 
-import { toolCallSignal, toolCallWaiting, toolConsentQuestion, toolIsGated, upstreamFrom, withToolCallSignal, withUpstreamConsent } from '@harnessdesk/cordis-host'
+import { admitToolWorkspace, TOOL_CHECKOUT_CHANGED, toolCallSignal, toolCallWaiting, toolConsentQuestion, toolIsGated, toolWorkspaceFor, upstreamFrom, withToolCallSignal, withToolWorkspace, withUpstreamConsent } from '@harnessdesk/cordis-host'
 
 import type { ConsentGate } from '../consent/gate.js'
 import type { GrantResolution } from '../grants/resolve.js'
@@ -39,7 +40,7 @@ export interface CeilingGatePort {
   causeOf(runtime: string, sessionId: string, turnId?: string): TurnCause
   nameOf(runtime: string, sessionId: string): string
   say(runtime: string, sessionId: string, text: string): void
-  askPerson(runtime: string, sessionId: string, question: HeldQuestion): Promise<'allowed' | 'refused' | 'unanswered'>
+  askPerson(runtime: string, sessionId: string, question: HeldQuestion, signal?: AbortSignal): Promise<'allowed' | 'refused' | 'unanswered'>
   /** A denied or preflight-refused tool still belongs in its known project record. */
   refused?(call: GatedCall, reason: string): Promise<void>
   /** Why a conversation may not publish to a forge yet — a blind review round still open — or null. */
@@ -172,6 +173,11 @@ export const beyondFoldersWords = (ask: string, name: string) => ({
   unanswered: `Nobody answered, so nothing was done: ${name} may change files only in the folders it was given, and to ${ask} needs the person. End your turn, and say that this waits for the person.`,
 })
 
+interface AccessQuestion {
+  readonly caller: Conversation
+  readonly words: ReturnType<typeof beyondFoldersWords>
+}
+
 export class CeilingGate {
   readonly #admissions = new AsyncLocalStorage<GatedCall>()
   /** The folder each call was judged at, once something had to judge it at one: what a call made from inside it is compared with. */
@@ -198,6 +204,8 @@ export class CeilingGate {
    * What names no folder (a name that is no full path, a desk that fails to say) is none, and no list of folders holds a call outside them.
    */
   async #whereOf(call: GatedCall): Promise<string | null> {
+    const admitted = toolWorkspaceFor(call.scope)
+    if (admitted) return admitted.scope.workspaceRoot ?? null
     const { runtime, sessionId } = call.scope
     if (this.port.workspaceOf && runtime !== undefined && sessionId !== undefined) {
       try { return (await this.port.workspaceOf(String(runtime), String(sessionId))) ?? null } catch { return null }
@@ -206,7 +214,26 @@ export class CeilingGate {
     return named !== undefined && isAbsolute(named) ? canonicalPath(named) : null
   }
 
-  async admit(call: GatedCall): Promise<Admission> {
+  async answerAccess(call: GatedCall, { caller, words }: AccessQuestion): Promise<Admission> {
+    if (toolCallSignal()?.aborted) return this.#refused(call, words.unanswered)
+    this.port.say(caller.runtime, caller.sessionId, words.waiting)
+    const waiting = toolCallWaiting()
+    waiting?.(true)
+    let answer: 'allowed' | 'refused' | 'unanswered'
+    try {
+      answer = await this.port.askPerson(caller.runtime, caller.sessionId, words.question, toolCallSignal())
+    } finally {
+      waiting?.(false)
+    }
+    const closed = this.closedFor(call.scope)
+    if (closed) return this.#refused(call, closed)
+    if (toolCallSignal()?.aborted) answer = 'unanswered'
+    const note = words[answer]
+    this.port.say(caller.runtime, caller.sessionId, note)
+    return answer === 'allowed' ? { admitted: true } : this.#refused(call, note)
+  }
+
+  async admit(call: GatedCall, collect?: (question: AccessQuestion) => void): Promise<Admission> {
     const { runtime, sessionId } = call.scope
     if (runtime === undefined || sessionId === undefined) return { admitted: true }
     const closed = this.port.closedOf?.(String(runtime), String(sessionId)) ?? null
@@ -272,22 +299,17 @@ export class CeilingGate {
         return this.#refused(call, refusal)
       }
     }
-    if (grant && grant.write !== 'any' && edits && call.beyondFolders !== undefined) {
-      // The folder this tool runs in is inside the list, and that says nothing of what a browser, the computer, a device or the project's
-      // test command changes: no folder holds it. A list of folders cannot hold it, so the person is asked, once for each call, and what
-      // they said is not kept. The folder is judged first: a call outside the list is refused for that, and nobody is asked about it.
-      const words = beyondFoldersWords(call.beyondFolders, this.port.nameOf(root.runtime, root.sessionId))
+    const askFor = async (words: AccessQuestion['words']): Promise<Admission> => {
       if (call.quiet) return { admitted: false, refusal: words.waiting }
-      this.port.say(root.runtime, root.sessionId, words.waiting)
-      const answer = await this.port.askPerson(root.runtime, root.sessionId, words.question)
-      const closedAfterAnswer = this.closedFor(call.scope)
-      if (closedAfterAnswer) return this.#refused(call, closedAfterAnswer)
-      if (answer !== 'allowed') {
-        const refusal = answer === 'refused' ? words.refused : words.unanswered
-        this.port.say(root.runtime, root.sessionId, refusal)
-        return this.#refused(call, refusal)
-      }
-      this.port.say(root.runtime, root.sessionId, words.allowed)
+      const question = { caller: root, words }
+      if (!collect) return this.answerAccess(call, question)
+      collect(question)
+      return { admitted: true }
+    }
+    if (grant && grant.write !== 'any' && edits && call.beyondFolders !== undefined) {
+      // The folder is admitted. The person's decision covers effects beyond it.
+      const held = await askFor(beyondFoldersWords(call.beyondFolders, this.port.nameOf(root.runtime, root.sessionId)))
+      if (!held.admitted) return held
     }
     const own = root.runtime === String(runtime) && root.sessionId === String(sessionId)
     const turnId = own && call.scope.turnId !== undefined ? String(call.scope.turnId) : undefined
@@ -303,35 +325,15 @@ export class CeilingGate {
     const cause = edits ? this.port.causeOf(root.runtime, root.sessionId, turnId) : null
     if (cause?.kind === 'message' && cause.grant && cause.grant.write !== 'any' && !allowsAt(cause.grant, await whereOf())) {
       // A message cannot carry more than its sender has: what the sender could not change itself, the person is asked to allow for it.
-      const words = heldWriteWords(call.tool, call.needs, cause.from.name, this.port.nameOf(root.runtime, root.sessionId), (await whereOf()) ?? 'an unknown folder')
-      if (call.quiet) return { admitted: false, refusal: words.waiting }
-      this.port.say(root.runtime, root.sessionId, words.waiting)
-      const answer = await this.port.askPerson(root.runtime, root.sessionId, words.question)
-      const closedAfterAnswer = this.closedFor(call.scope)
-      if (closedAfterAnswer) return this.#refused(call, closedAfterAnswer)
-      if (answer !== 'allowed') {
-        const refusal = answer === 'refused' ? words.refused : words.unanswered
-        this.port.say(root.runtime, root.sessionId, refusal)
-        return this.#refused(call, refusal)
-      }
-      this.port.say(root.runtime, root.sessionId, words.allowed)
+      const held = await askFor(heldWriteWords(call.tool, call.needs, cause.from.name,
+        this.port.nameOf(root.runtime, root.sessionId), (await whereOf()) ?? 'an unknown folder'))
+      if (!held.admitted) return held
     }
     if (!reaches(call.needs, 'publish')) return { admitted: true }
     if (nested) return { admitted: true }
     if (cause?.kind !== 'message' || !cause.ceiling || reaches(cause.ceiling.level, call.needs)) return { admitted: true }
-    const words = heldWords(call.tool, call.needs, { name: cause.from.name, level: cause.ceiling.level }, this.port.nameOf(root.runtime, root.sessionId))
-    if (call.quiet) return { admitted: false, refusal: words.waiting }
-    this.port.say(root.runtime, root.sessionId, words.waiting)
-    const answer = await this.port.askPerson(root.runtime, root.sessionId, words.question)
-    const closedAfterAnswer = this.closedFor(call.scope)
-    if (closedAfterAnswer) return this.#refused(call, closedAfterAnswer)
-    if (answer === 'allowed') {
-      this.port.say(root.runtime, root.sessionId, words.allowed)
-      return { admitted: true }
-    }
-    const refusal = answer === 'refused' ? words.refused : words.unanswered
-    this.port.say(root.runtime, root.sessionId, refusal)
-    return this.#refused(call, refusal)
+    return askFor(heldWords(call.tool, call.needs, { name: cause.from.name, level: cause.ceiling.level },
+      this.port.nameOf(root.runtime, root.sessionId)))
   }
 }
 
@@ -341,9 +343,16 @@ const deskTool = { plugin: DESK_HOST_TOOL_OWNER, pluginName: 'HarnessDesk', acti
 
 interface ToolApproval {
   readonly consent: () => Pick<ConsentGate, 'decide'>
-  readonly signalFor: (scope: ScopeQuery) => AbortSignal | undefined
+  readonly signalFor: (scope: ScopeQuery, delegated?: true) => AbortSignal | undefined
   readonly live: (scope: ScopeQuery) => boolean
+  readonly workspace?: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>
   readonly refusal?: (id: ContributionId, scope: ScopeQuery) => Promise<string | null> | undefined
+}
+
+interface ToolAccess {
+  readonly gate: CeilingGate
+  readonly call: GatedCall
+  readonly questions: readonly AccessQuestion[]
 }
 
 type Reviewed<T> = { readonly ok: true; readonly result: T } | { readonly ok: false; readonly reason: string }
@@ -370,18 +379,43 @@ export class GatedRegistry implements CapabilityRegistry {
   }
 
   invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
-    return withToolCallSignal(this.approval?.signalFor(scope), async () => {
-      const tool = this.inner.list('tool', scope).find(entry => entry.id === id)
-      if (!tool) return { ok: false as const, error: 'That tool is no longer available.' }
-      return this.#dispatch(tool, args, scope)
+    return this.#invokeTool(id, args, scope)
+  }
+
+  invokeDelegatedTool(id: ContributionId, args: unknown, scope: ScopeQuery, child: AbortSignal): Promise<ToolResult> {
+    return withToolCallSignal(child, () => this.#invokeTool(id, args, scope, true))
+  }
+
+  #invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery, delegated?: true): Promise<ToolResult> {
+    return withToolCallSignal(this.approval?.signalFor(scope, delegated), async () => {
+      try {
+        const snapshot = structuredClone(args)
+        return await this.#inWorkspace(scope, admitted => {
+          const tool = this.inner.list('tool', admitted).find(entry => entry.id === id)
+          if (!tool) return Promise.resolve({ ok: false as const, error: 'That tool is no longer available.' })
+          return this.#dispatch(tool, snapshot, admitted, delegated)
+        })
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : String(error) }
+      }
     })
+  }
+
+  async #inWorkspace<T>(scope: ScopeQuery, run: (admitted: ScopeQuery) => Promise<T>): Promise<T> {
+    const resolve = this.approval?.workspace
+    if (!resolve) return run(scope)
+    const checkout = await admitToolWorkspace(scope, resolve)
+    return withToolWorkspace(checkout, () => run(checkout.scope))
   }
 
   /** The bridge identified an attached server and admitted it through the Seat's ceiling. */
   invokeAttachedTool(
-    name: string, server: string, args: unknown, scope: ScopeQuery, current: () => boolean, invoke: () => Promise<unknown>,
+    name: string, server: string, args: unknown, scope: ScopeQuery, current: () => boolean, invoke: (args: unknown, scope: ScopeQuery) => Promise<unknown>,
   ): Promise<Reviewed<unknown>> {
-    return this.#review({ name, title: `${server}/${name}`, inputSchema: {} }, args, scope, current, invoke)
+    const snapshot = structuredClone(args)
+    return this.#inWorkspace(scope, admitted => this.#review(
+      { name, title: `${server}/${name}`, inputSchema: {} }, snapshot, admitted, current, () => invoke(snapshot, admitted),
+    ))
   }
 
   async #review<T>(
@@ -391,8 +425,12 @@ export class GatedRegistry implements CapabilityRegistry {
     targetCurrent: () => boolean,
     run: () => Promise<T>,
     registration?: ToolContribution,
+    access?: ToolAccess,
+    delegated?: true,
   ): Promise<Reviewed<T>> {
     const refusal = () => ({ ok: false, reason: hookRefusal(tool.name) } as const)
+    const checkout = toolWorkspaceFor(scope)
+    const changed = { ok: false, reason: TOOL_CHECKOUT_CHANGED } as const
     const active = (owner: string) => this.inner.plugins().find(plugin => plugin.instanceId === owner && plugin.enabled && plugin.state.type === 'active')
     const hostOwned = !registration || registration.owner === DESK_HOST_TOOL_OWNER
     const target = !hostOwned && active(registration.owner)
@@ -400,7 +438,7 @@ export class GatedRegistry implements CapabilityRegistry {
     const owner = target ? { plugin: target.identity.id, pluginName: target.identity.name, actions: target.actions ?? [] } : deskTool
     const rejected = registration && await this.approval?.refusal?.(registration.id, scope)
     if (rejected) return { ok: false, reason: rejected }
-    const verdict = await this.inner.runHooks({ event: 'preToolUse', toolName: tool.name, arguments: args, scope })
+    const verdict = await this.inner.runHooks({ event: 'preToolUse', toolName: tool.name, arguments: structuredClone(args), scope })
     if (verdict.decision === 'deny') return { ok: false, reason: verdict.reason }
 
     const gated = toolIsGated(tool)
@@ -429,7 +467,17 @@ export class GatedRegistry implements CapabilityRegistry {
       return await withToolCallSignal(withdrawn.signal, async () => {
         const signal = toolCallSignal()!
         if (!current() || signal.aborted) return refusal()
-        if (!gated && !askers.length) return { ok: true, result: await run() }
+        const questions = access?.questions ?? []
+        if (!gated && !askers.length && questions.length < 2) {
+          const [only] = questions
+          if (access && only) {
+            const allowed = await access.gate.answerAccess(access.call, only)
+            if (!allowed.admitted) return { ok: false, reason: allowed.refusal }
+          }
+          if (checkout && !await checkout.recheck()) return changed
+          if (!current() || signal.aborted) return refusal()
+          return { ok: true, result: await run() }
+        }
         const approval = this.approval
         if (!approval) return askers.length ? refusal() : { ok: true, result: await run() }
         const leader = askers[0]?.plugin
@@ -456,14 +504,21 @@ export class GatedRegistry implements CapabilityRegistry {
             ...question.details,
           ],
         } : question
-        const digest = registration
-          ? JSON.stringify([registration.id, registration.revision, scope.turnId, reviewed.digest])
-          : reviewed.digest
-        const decided = await approval.consent().decide({ ...reviewed, digest, current }).catch(() => null)
+        const digest = JSON.stringify([
+          registration?.id, registration?.revision, scope.turnId, scope.workspaceRoot,
+          questions.map(({ words }) => words.question), delegated ? randomUUID() : reviewed.digest,
+        ])
+        const decided = await approval.consent().decide({
+          ...reviewed, digest, current,
+          ...(checkout ? { recheck: checkout.recheck } : {}),
+          ...(questions.length ? { accessReasons: questions.map(({ words }) => `${words.question.summary} ${words.question.reason}`) } : {}),
+        }).catch(() => null)
+        if (checkout?.changed) return changed
         const grant = decided && upstreamFrom(question, decided)
         if (!grant || !current() || signal.aborted) {
           return leader && decided?.mode !== 'off' ? refusal() : { ok: false, reason: decided?.reason ?? hookRefusal(tool.name) }
         }
+        if (!current() || signal.aborted) return refusal()
         return { ok: true, result: await withUpstreamConsent(gated ? grant : undefined, run) }
       })
     } finally {
@@ -471,15 +526,15 @@ export class GatedRegistry implements CapabilityRegistry {
     }
   }
 
-  async #dispatch(tool: ToolContribution, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
+  async #dispatch(tool: ToolContribution, args: unknown, scope: ScopeQuery, delegated?: true): Promise<ToolResult> {
     if (toolCallSignal()?.aborted) return { ok: false, error: hookRefusal(tool.name) }
     const gate = this.gate()
-    const run = async (): Promise<ToolResult> => {
+    const run = async (access?: ToolAccess): Promise<ToolResult> => {
       const reviewed = await this.#review(tool, args, scope,
         () => !gate?.closedFor(scope) && this.inner.list('tool', scope).some(entry => sameRegistration(tool, entry)),
-        () => this.inner.invokeTool(tool.id, args, scope), tool)
+        () => this.inner.invokeTool(tool.id, args, scope), tool, access, delegated)
       if (!reviewed.ok) return { ok: false, error: reviewed.reason }
-      void this.inner.runHooks({ event: 'postToolUse', toolName: tool.name, arguments: args, result: reviewed.result, scope }).catch(() => {})
+      void this.inner.runHooks({ event: 'postToolUse', toolName: tool.name, arguments: structuredClone(args), result: reviewed.result, scope }).catch(() => {})
       return reviewed.result
     }
     if (!gate) return run()
@@ -490,12 +545,13 @@ export class GatedRegistry implements CapabilityRegistry {
       testAction: plugin?.identity.source.kind === 'builtin' && testRunTool(plugin.identity.id, tool.name),
       ...(beyond !== undefined ? { beyondFolders: beyond } : {}),
     }
-    const admitted = await gate.admit(call)
+    const questions: AccessQuestion[] = []
+    const admitted = await gate.admit(call, this.approval ? question => questions.push(question) : undefined)
     if (!admitted.admitted) return { ok: false, error: admitted.refusal }
     return gate.during(call, async () => {
       const closed = gate.closedFor(scope)
       if (closed) return { ok: false, error: closed }
-      const result = await run()
+      const result = await run({ gate, call, questions })
       if (!result.ok) await gate.recordRefusal(call, result.error)
       return result
     })

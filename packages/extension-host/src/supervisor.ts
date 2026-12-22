@@ -46,7 +46,10 @@ import {
   type ConsentEntry,
   withIosInputSignal, withIosScope, iosCallTimeoutMs,
   type IosCapability,
+  admitToolWorkspace,
   canonicalScopeQuery,
+  TOOL_CHECKOUT_CHANGED,
+  toolWorkspaceFor,
   canonicalRoot,
   setEditorEngine,
   setForgeEngine,
@@ -2376,7 +2379,7 @@ export class PluginHostProcess {
   async call<M extends PluginHostMethodName>(
     method: M,
     params: PluginHostMethods[M]['params'],
-    options: { readonly appTrack?: AppCallTrack; readonly timeoutMs?: number; readonly registrationId?: ContributionId } = {},
+    options: { readonly appTrack?: AppCallTrack; readonly timeoutMs?: number; readonly registrationId?: ContributionId; readonly checkoutCurrent?: () => Promise<boolean> } = {},
   ): Promise<PluginHostMethods[M]['result']> {
     await this.ensure()
     const track = options.appTrack
@@ -2527,6 +2530,7 @@ export class PluginHostProcess {
     const agent = method === 'tool/invoke'
     if (agent) this.#agentCalls += 1
     try {
+      if (options.checkoutCurrent && !await options.checkoutCurrent()) throw new Error(TOOL_CHECKOUT_CHANGED)
       if (options.registrationId && (toolCallSignal()?.aborted || !this.alive || this.#restartMessage
         || !this.owns(options.registrationId) || !this.#contributions.some(entry => entry.id === options.registrationId))) {
         throw new Error('That plugin registration is no longer available.')
@@ -3750,22 +3754,23 @@ export class SupervisedExtensionHost {
 
   async toolRefusal(id: ContributionId, scope: ScopeQuery): Promise<string | null> {
     const proc = this.#processFor(id)
-    return proc ? this.#projectRefusalFor(proc, await this.#shellScope(scope)) : null
+    return proc ? this.#projectRefusalFor(proc, toolWorkspaceFor(scope)?.scope ?? await this.#shellScope(scope)) : null
   }
 
   async invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
     if (this.#ownsInProcess(id)) return this.#kernel.invokeTool(id, args, scope)
     const proc = this.#processFor(id)
     if (!proc) return { ok: false, error: `No tool is registered with id ${String(id)}` }
+    const checkout = toolWorkspaceFor(scope) ?? await admitToolWorkspace(scope, this.#shellWorkspaceResolver)
+    scope = checkout.scope
+    const refused = await this.#projectRefusalFor(proc, scope)
+    if (refused) return { ok: false, error: refused }
     // A step that waits for a person is decided here, by the host, before the
     // plugin's process hears of it; the process runs it only with this say.
     const tool = proc.contributions.find((entry): entry is Extract<CapabilityContribution, { kind: 'tool' }> =>
       entry.kind === 'tool' && String(entry.id) === String(id))
     let consent: UpstreamConsent | undefined = tool && toolIsGated(tool) ? takeUpstreamConsent() ?? undefined : undefined
     if (tool && toolIsGated(tool) && !consent) {
-      // A plugin the call's project refuses is refused before the person is asked about its step.
-      const refusedEarly = await this.#projectRefusalFor(proc, await this.#shellScope(scope))
-      if (refusedEarly) return { ok: false, error: refusedEarly }
       const member = [...this.#members.values()].find((candidate) => candidate.proc === proc)
       const signal = toolCallSignal(), waiting = toolCallWaiting()
       const question = toolConsentQuestion({
@@ -3780,18 +3785,13 @@ export class SupervisedExtensionHost {
         ...(waiting ? { waiting } : {}),
       })
       if ('refused' in question) return { ok: false, error: question.refused }
-      const answer = await decideConsent(question)
+      const answer = await decideConsent({ ...question, recheck: checkout.recheck })
       const decided = upstreamFrom(question, answer)
       if (!decided) return { ok: false, error: answer.reason ?? 'Refused.' }
       // A yes that came after its call was gone runs nothing: nobody is waiting for the step.
       if (signal?.aborted) return { ok: false, error: CONSENT_WITHDRAWN }
       consent = decided
     }
-    scope = await this.#shellScope(scope)
-    // The project the call runs in may name this plugin and refuse it: out of
-    // its range, not its pinned build, or with settings it cannot use.
-    const refused = await this.#projectRefusalFor(proc, scope)
-    if (refused) return { ok: false, error: refused }
     try {
       const profile = this.#browserResolver(scope)
       return await proc.call('tool/invoke', {
@@ -3800,7 +3800,7 @@ export class SupervisedExtensionHost {
         scope,
         ...(profile ? { browser: { invocation: 'pending-parent-lease', profile } } : {}),
         ...(consent ? { consent } : {}),
-      }, { registrationId: id })
+      }, { registrationId: id, checkoutCurrent: checkout.recheck })
     } catch (error) {
       // The failure is the answer: the turn goes on, told plainly why.
       return { ok: false, error: error instanceof Error ? error.message : String(error) }

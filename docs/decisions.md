@@ -9,11 +9,17 @@ the rule is the last line of its section.
 
 ## The host holds plugin questions — 2026-12-21
 
-The host combines a tool's action policy and its matching hooks in one
-decision. Off or a hook denial refuses the call before an approval appears.
+The host resolves the checkout before reading the tool's action policy. One
+decision covers that policy, the matching hooks and any approval required by
+the caller's access limits. Off or a hook denial refuses the call before an
+approval appears. The card describes a snapshot of the arguments, and the
+host checks the checkout again before acting on the answer.
+
 A question follows the caller, its exact turn and live conversation handle,
-the tool and the hooks that asked. The host records the person's answer
-before saving a standing preference or dispatching the call.
+the tool and the hooks that asked. A helper's card appears in the root
+conversation. The helper's own turn ending or a Stop in the root withdraws
+the card. The host records the person's answer before saving a standing
+preference or dispatching the call.
 
 A declared command step uses the same host policy and answer handling on
 the desk and phone. Its question holds the command, argument, conversation

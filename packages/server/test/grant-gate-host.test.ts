@@ -10,13 +10,14 @@ import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 
-import { ExtensionKernel, type HarnessPlugin } from '@harnessdesk/cordis-host'
+import { ExtensionKernel, withToolCallSignal, type HarnessContext, type HarnessPlugin } from '@harnessdesk/cordis-host'
 import { NO_LIMITS, itemId, sessionId, turnId, type CapabilityGrant, type NoticeItem, type PermissionApproval, type ScopeQuery, type Session, type ToolResult } from '@harnessdesk/protocol'
 
 import { CARRIED_SUFFIX, GatedRegistry, beyondFoldersWords, noFolderRefusal, notPlacedRefusal, refusalOf, writeScopeRefusal } from '../src/ceilings/gate.js'
 import { EvidenceStore } from '../src/evidence/store.js'
 import { Host, StateStore, type HostOptions } from '../src/index.js'
 import { openSessionDatabase } from '../src/session-database.js'
+import { invokeForBridge } from '../src/tool-gateway.js'
 import { managedWorktreePath } from '../src/worktree.js'
 import { FAKE_RUNTIME_ID, FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
@@ -138,7 +139,7 @@ const desk = async (t: TestContext, options: Partial<HostOptions> = {}, seed?: (
   /** What the desk said into a chat, in order. */
   const said = (session: Session): string[] => (host.registry.get(FAKE_RUNTIME_ID, session.id)?.session.turns ?? []).flatMap((turn) => turn.items)
     .filter((item): item is NoticeItem => item.type === 'notice').map((item) => item.text)
-  return { host, runtime, ran, roots, call, work, stateDir, chat, limit, report, start, index, waiting, answer, said }
+  return { host, kernel, runtime, ran, roots, call, work, stateDir, chat, limit, report, start, index, waiting, answer, said }
 }
 
 /** Waits for something the desk does on its own time, as long as a slow disk needs and no longer. */
@@ -602,3 +603,55 @@ for (const family of FAMILIES) {
     }
   })
 }
+
+test('folder access and an asking hook share one cancellable bridge approval', async t => {
+  const d = await desk(t)
+  const chat = await d.chat()
+  await d.start(chat)
+  await d.limit(chat, { ...NO_LIMITS, write: [d.work] })
+  await d.kernel.load({
+    manifest: { id: 'browser-review', name: 'Browser Review' },
+    plugin: { name: 'browser-review', inject: ['hooks'], apply(ctx: HarnessContext) {
+      ctx.hooks.register({ event: 'preToolUse', match: ['browser_click'], handle: () => ({ decision: 'ask', reason: 'Check the browser action.' }) })
+    } },
+  })
+  const registry = new GatedRegistry(d.kernel, () => d.host.ceilingGate, d.host.hookApproval)
+  const tool = registry.list('tool').find(entry => entry.name === 'browser_click')!
+  const callers = new Map([['bridge', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, workspaceRoot: d.work }]])
+  const call = (signal: AbortSignal) => withToolCallSignal(signal, () =>
+    invokeForBridge(registry, callers, { namespace: tool.namespace, name: tool.name, caller: 'bridge', args: {} }))
+  const offered = new Set<string>()
+  t.after(d.host.addBroadcaster(message => {
+    if (message.method !== 'event' || message.params.event.type !== 'approval/requested') return
+    const { approval } = message.params.event
+    if (approval.sessionId !== chat.id || approval.type !== 'permission') return
+    offered.add(String(approval.id))
+    if (offered.size > 1) queueMicrotask(() => { void d.answer(chat, approval, 'refuse').catch(() => {}) })
+  }))
+  const approved = call(new AbortController().signal)
+  const first = await until(() => d.waiting(chat)[0], 'combined question')
+  await d.answer(chat, first, 'allow')
+  assert.equal((await approved).ok, true)
+  assert.equal(offered.size, 1)
+  assert.match(first.reason ?? '', /folders/)
+  assert.ok(first.facts?.some(fact => fact.value === 'Check the browser action.'))
+
+  offered.clear()
+  const route = new AbortController()
+  const pending = call(route.signal)
+  const withdrawn = await until(() => d.waiting(chat)[0], 'question before bridge cancel')
+  route.abort()
+  const gone = d.waiting(chat).length === 0
+  await d.answer(chat, withdrawn, 'allow').catch(() => {})
+  assert.equal(gone, true)
+  assert.equal((await pending).ok, false)
+
+  offered.clear()
+  const ending = call(new AbortController().signal)
+  const byTurn = await until(() => d.waiting(chat)[0], 'question before turn completion')
+  d.runtime.sessions.get(String(chat.id))!.finish()
+  assert.equal(d.waiting(chat).length, 0)
+  await d.answer(chat, byTurn, 'allow').catch(() => {})
+  assert.equal((await ending).ok, false)
+  assert.deepEqual(d.ran, ['browser_click'])
+})

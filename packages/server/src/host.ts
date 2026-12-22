@@ -5,7 +5,7 @@ import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
-import { withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import { toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission } from './dispatch-admission.js'
@@ -10436,15 +10436,12 @@ export class Host {
 
   /** Where every server a Seat reaches runs: host-owned, under machine state — see `AttachmentGatewayHost`. */
   invokeAttachedTool(
-    name: string, server: string, args: unknown, scope: ScopeQuery, current: () => boolean, invoke: () => Promise<unknown>,
+    name: string, server: string, args: unknown, scope: ScopeQuery, current: () => boolean, invoke: (args: unknown, scope: ScopeQuery) => Promise<unknown>,
   ): Promise<{ readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly reason: string }> {
     return withToolCallSignal(this.toolCallSignal(scope), async () => {
       const extensions = this.#extensions
-      if (!extensions) return { ok: true as const, result: await invoke() }
-      const admitted = await this.#shellWorkspace(scope)
-      const workspaceRoot = typeof admitted === 'string' ? admitted : admitted?.root
-      const query = workspaceRoot ? { ...scope, workspaceRoot } : scope
-      return new GatedRegistry(extensions, () => null, this.hookApproval).invokeAttachedTool(name, server, args, query, current, invoke)
+      if (!extensions) return { ok: true as const, result: await invoke(structuredClone(args), scope) }
+      return new GatedRegistry(extensions, () => null, this.hookApproval).invokeAttachedTool(name, server, args, scope, current, invoke)
     })
   }
 
@@ -10647,7 +10644,7 @@ export class Host {
     causeOf: (runtime, sessionId, turnId) => this.#causeOf(runtime, sessionId, turnId),
     nameOf: (runtime, sessionId) => this.#conversationName(runtime, sessionId),
     say: (runtime, sessionId, text) => void this.#say(runtime, sessionId, text),
-    askPerson: (runtime, sessionId, question) => this.#askPerson(runtime, sessionId, question),
+    askPerson: (runtime, sessionId, question, signal) => this.#askPerson(runtime, sessionId, question, signal),
     embargoOf: (runtime, sessionId) => this.#findings?.embargoOf(runtime, sessionId) ?? null,
     grantOf: (runtime, sessionId) => this.#gateGrantOf(runtime, sessionId),
     whenPlaced: async (runtime, sessionId, timeoutMs) => {
@@ -10937,12 +10934,12 @@ export class Host {
     await this.#interruptLive(record.runtime, record.live).catch(() => {})
   }
 
-  async #askPerson(runtime: string, sessionId: string, question: HeldQuestion): Promise<'allowed' | 'refused' | 'unanswered'> {
+  async #askPerson(runtime: string, sessionId: string, question: HeldQuestion, signal?: AbortSignal): Promise<'allowed' | 'refused' | 'unanswered'> {
     // A turn record can outlive an eventless close. Only a live handle may
     // ask the person for a new tool approval.
     const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
     if (!record?.live) return 'unanswered'
-    const answer = await this.#askHeld(runtime, sessionId, question)
+    const answer = await this.#askHeld(runtime, sessionId, question, undefined, signal)
     return answer === 'standing' ? 'refused' : answer
   }
 
@@ -11191,7 +11188,9 @@ export class Host {
     if (!scope.runtime || !scope.sessionId || !scope.turnId) return undefined
     const record = this.registry.get(scope.runtime, scope.sessionId)
     if (!record?.running.has(scope.turnId)) return undefined
-    const admitted = await this.#shellWorkspace(scope)
+    const checkout = toolWorkspaceFor(scope)
+    if (checkout && !await checkout.recheck()) return undefined
+    const admitted = checkout ? checkout.scope.workspaceRoot : await this.#shellWorkspace(scope)
     const root = typeof admitted === 'string' ? admitted : admitted?.root
     return root ? { root, cwd: this.#turnFolder(record) } : undefined
   }
@@ -11240,9 +11239,10 @@ export class Host {
    */
   readonly hookApproval = {
     consent: () => this.#consentGate,
+    workspace: (scope: ScopeQuery) => this.#shellWorkspace(scope),
     refusal: (id: ContributionId, scope: ScopeQuery) => this.#extensions?.toolRefusal?.(id, scope),
     live: (scope: ScopeQuery) => this.hookCallerLive(scope),
-    signalFor: (scope: ScopeQuery) => this.toolCallSignal(scope),
+    signalFor: (scope: ScopeQuery, delegated?: true) => this.toolCallSignal(scope, delegated),
   }
 
   hookCallerLive(scope: ScopeQuery): boolean {
@@ -11251,13 +11251,14 @@ export class Host {
       && this.registry.get(runtime, sessionId)?.live != null && !this.#ceilingGate.closedFor(scope)
   }
 
-  toolCallSignal(scope: ScopeQuery): AbortSignal | undefined {
+  toolCallSignal(scope: ScopeQuery, delegated?: true): AbortSignal | undefined {
     if (this.#disposed) return AbortSignal.abort()
     if (!scope.sessionId) return undefined
     if (!scope.runtime) return AbortSignal.abort()
     const live = this.registry.get(scope.runtime, scope.sessionId)?.live
     if (!live) return AbortSignal.abort()
-    return AbortSignal.any([this.#handleLife(live).signal, this.#turnSignals.signalFor(scope)!])
+    const life = delegated ? this.#turnSignals.stopSignalFor(scope.runtime, scope.sessionId) : this.#turnSignals.signalFor(scope)!
+    return AbortSignal.any([this.#handleLife(live).signal, life])
   }
 
   /**

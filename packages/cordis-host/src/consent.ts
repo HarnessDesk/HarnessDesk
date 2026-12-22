@@ -49,6 +49,8 @@ export interface ConsentQuestion {
   readonly toolPlugin?: string
   /** A matching pre-tool hook requires an explicit answer for this call. */
   readonly hookAsk?: true
+  /** Access limits that also require approval of this call. */
+  readonly accessReasons?: readonly string[]
   /** The declared action, as read from the manifest the person agreed to. Null for a step the plugin did not declare. */
   readonly action: PluginAction | null
   /** The action id the plugin named when it is not one it declared. */
@@ -70,6 +72,8 @@ export interface ConsentQuestion {
   readonly signal?: AbortSignal
   /** Whether the registration that asked is still current. */
   readonly current?: () => boolean
+  /** Checks that the same checkout is still admitted. */
+  readonly recheck?: () => Promise<boolean>
   /** Told when the person's card for this call opens and closes, so a caller with a clock of its own stops it meanwhile. */
   readonly waiting?: (open: boolean) => void
 }

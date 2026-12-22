@@ -97,7 +97,7 @@ import {
   UiService,
 } from './services.js'
 import { ContributionStore } from './store.js'
-import { canonicalScopeQuery } from './workspace-scope.js'
+import { admitToolWorkspace, canonicalScopeQuery, TOOL_CHECKOUT_CHANGED, toolWorkspaceFor } from './workspace-scope.js'
 
 /**
  * The extension kernel.
@@ -755,8 +755,10 @@ export class ExtensionKernel implements CapabilityRegistry {
     scope: ScopeQuery,
     inherited?: BrowserIdentity | null,
   ): Promise<ToolResult> {
-    const admission = await this.#shellScope(scope)
-    scope = admission.scope
+    const reviewedCheckout = toolWorkspaceFor(scope)
+    const checkout = reviewedCheckout ?? await admitToolWorkspace(scope, this.#shellWorkspaceResolver)
+    const { enterCheckout, ...admitted } = checkout.scope
+    scope = Object.freeze(admitted)
     const workspaceRoot = scope.workspaceRoot
     const entry = this.#store.get(id)
     if (!entry?.executor) {
@@ -775,10 +777,11 @@ export class ExtensionKernel implements CapabilityRegistry {
     // host's port here. No yes, no call (`consent.ts`).
     let consent: { readonly token: string; readonly grant: ConsentGrant } | undefined
     if (entry.contribution.kind === 'tool' && toolIsGated(entry.contribution)) {
-      const decided = await this.#decideToolConsent(owner, entry.contribution, id, args, scope)
+      const decided = await this.#decideToolConsent(owner, entry.contribution, id, args, scope, checkout.recheck)
       if ('error' in decided) return { ok: false, error: decided.error }
       consent = decided
     }
+    if ((reviewedCheckout || consent) && !await checkout.recheck()) return { ok: false, error: TOOL_CHECKOUT_CHANGED }
     if (toolCallSignal()?.aborted || this.#store.get(id) !== entry) return { ok: false, error: CONSENT_WITHDRAWN }
     let redact: ((text: string) => string) | undefined
     this.#invocations.set(owner, (this.#invocations.get(owner) ?? 0) + 1)
@@ -800,7 +803,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       const consentOwner = () => this.#store.get(id) === entry ? this.#consentOwner(owner) : undefined
       const execute = () => this.#runtime.withContextWorkspace(workspaceRoot, () =>
         inShellWorkspace(workspaceRoot, () => asActor('agent', () => inForgeInvocation(owner, scope, () => withIosScope(scope, () =>
-          withConsentCall(owner, scope, consentOwner, () => withConsentToken(consent?.token, () => entry.executor!(args, scope))))))), admission.enterCheckout)
+          withConsentCall(owner, scope, consentOwner, () => withConsentToken(consent?.token, () => entry.executor!(args, scope))))))), enterCheckout === true)
       // Mask the final serialization, including nested steps, protocol JSON and
       // thrown errors, before either the logger or an adapter receives text.
       if (identity && owner.startsWith('browser#')) redact = browserAccess()?.redactor?.(identity)
@@ -856,7 +859,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     const timeout = new CallbackTimeout(`timed out after ${hook.timeoutMs}ms`)
     try {
       const started = performance.now()
-      const result = handler(invocation)
+      const result = handler({ ...invocation, arguments: structuredClone(invocation.arguments) })
       const remaining = hook.timeoutMs - (performance.now() - started)
       // After synchronous preparation spends the budget, an already settled
       // result gets the first microtask. A pending result gets no extra time.
@@ -1130,6 +1133,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     id: ContributionId,
     args: unknown,
     scope: ScopeQuery,
+    recheck: () => Promise<boolean>,
   ): Promise<{ readonly token: string; readonly grant: ConsentGrant } | { readonly error: string }> {
     const upstream = takeUpstreamConsent()
     let decided: Omit<ConsentGrant, 'owner' | 'target'>
@@ -1141,7 +1145,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       const signal = toolCallSignal(), waiting = toolCallWaiting()
       const question = toolConsentQuestion({ ...known, tool, args, scope, now: Date.now(), ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) })
       if ('refused' in question) return { error: question.refused }
-      const answer = await decideConsent(question)
+      const answer = await decideConsent({ ...question, recheck })
       if (answer.answer === 'no') return { error: answer.reason ?? 'Refused.' }
       // A yes that came after its call was gone runs nothing: nobody is waiting for the step.
       if (signal?.aborted) return { error: CONSENT_WITHDRAWN }

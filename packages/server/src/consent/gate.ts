@@ -105,7 +105,7 @@ export class ConsentGate implements ConsentPort {
     const project = await this.#options.projectOf(question.scope).catch(() => null)
     const action = question.action
     const policyMode = await this.#mode(question, project)
-    const mode = question.hookAsk && policyMode !== 'off' ? 'ask' : policyMode
+    const mode = (question.hookAsk || question.accessReasons?.length) && policyMode !== 'off' ? 'ask' : policyMode
     const entry = (answer: ConsentRecordEntry['answer'], by: ConsentAnsweredBy, extra: Partial<ConsentRecordEntry> = {}): ConsentRecordEntry => ({
       ...(requester.kind === 'flow' ? { flow: requester.flow } : {}),
       ...(requester.kind === 'flow' && by === 'person' && requester.device ? { device: requester.device } : {}),
@@ -138,9 +138,14 @@ export class ConsentGate implements ConsentPort {
         return this.#no(entry('no', 'policy', { reason: `Off in this project’s policy` }),
           `Refused: this project’s policy has “${this.#label(question)}” set to Off, so it was not done.`)
       case 'observe':
-        return this.#yes(entry('observe', 'policy'), { answer: 'observe', mode })
-      case 'act':
-        return this.#yes(entry('yes', 'policy'), { answer: 'yes', mode })
+      case 'act': {
+        const answer = mode === 'observe' ? 'observe' : 'yes'
+        const decision = await this.#yes(entry(answer, 'policy'), { answer, mode })
+        if (question.recheck && decision.answer !== 'no' && !await this.#stillAdmitted(question)) {
+          return this.#no(entry('withdrawn', 'host'), 'The call or its checkout changed before the answer could be used.')
+        }
+        return decision
+      }
       case 'ask':
         return this.#ask(question, project, entry, requester, policyMode)
     }
@@ -197,16 +202,19 @@ export class ConsentGate implements ConsentPort {
     }
     const action = question.action
     const standing = action !== null && action.fromNowOn && project !== null && policyMode === 'ask'
-    const standingHint = question.hookAsk
-      ? 'Sets this action to Act in this project. A hook can still ask about a later call.'
+    const standingHint = question.hookAsk || question.accessReasons?.length
+      ? 'Sets this action to Act in this project. Other approval requirements still apply.'
       : FROM_NOW_ON_HINT
     const allowed: ConsentAnswer = policyMode === 'observe' ? { answer: 'observe', mode: 'observe' } : { answer: 'yes', mode: 'ask' }
     const recordAllowed = async (extra?: Partial<ConsentRecordEntry>): Promise<ConsentAnswer> => {
+      if (question.recheck && !await this.#stillAdmitted(question)) {
+        return this.#no(entry('withdrawn', 'host'), 'The call or its checkout changed while the question waited.')
+      }
       const decision = await this.#yes(entry('yes', 'person', extra), allowed)
       if (requester.kind !== 'conversation' || decision.answer === 'no') return decision
       if (!this.#current(question)) return this.#no(entry('withdrawn', 'host'), WITHDRAWN(question.sentence))
       const mode = await this.#mode(question, project)
-      if (mode === 'off' || (mode === 'observe' && decision.answer !== 'observe') || !this.#current(question)) {
+      if (mode === 'off' || (mode === 'observe' && decision.answer !== 'observe') || !await this.#stillAdmitted(question)) {
         return this.#no(entry('withdrawn', 'host'), 'The call or its policy changed before the answer could be used.')
       }
       return decision
@@ -221,6 +229,7 @@ export class ConsentGate implements ConsentPort {
       summary: question.sentence,
       reason: [
         `${question.pluginName} waits for your say before this step.`,
+        ...(question.accessReasons ?? []),
         ...(policyMode === 'observe' ? ['The project setting allows a dry run only.'] : []),
         ...(action && project === null ? ['The host could not tell which project this conversation works in, so no project setting applies: it is asked.'] : []),
         undoable === true ? 'It can be undone.' : undoable === false ? 'It cannot be undone.' : 'The plugin does not say whether it can be undone.',
@@ -290,7 +299,7 @@ export class ConsentGate implements ConsentPort {
           const recheck = async (): Promise<void> => {
             const currentProject = await this.#options.projectOf(question.scope)
             const mode = await this.#options.policy.modeFor(project, question.plugin, action) ?? action.defaultMode
-            if (currentProject !== project || mode === 'off' || mode === 'observe' || !this.#current(question)) {
+            if (currentProject !== project || mode === 'off' || mode === 'observe' || !await this.#stillAdmitted(question)) {
               throw new Error('The call or its policy changed.')
             }
           }
@@ -313,7 +322,7 @@ export class ConsentGate implements ConsentPort {
           await this.#options.record.append(entry('yes', 'host', saved)).catch((error: unknown) => {
             this.#options.logger?.warn('the standing choice outcome could not be recorded', { error: String(error) })
           })
-          if (!this.#current(question)) return this.#no(entry('withdrawn', 'host'), WITHDRAWN(question.sentence))
+          if (!await this.#stillAdmitted(question)) return this.#no(entry('withdrawn', 'host'), WITHDRAWN(question.sentence))
           return decision
         }
         // Never offered here, so never taken as more than this once.
@@ -383,6 +392,10 @@ export class ConsentGate implements ConsentPort {
     if (project === null) return action.defaultMode === 'off' ? 'off' : 'ask'
     const mode = await this.#options.policy.modeFor(project, plugin, action) ?? action.defaultMode
     return consentModeAllowed(action, mode) ? mode : 'ask'
+  }
+
+  async #stillAdmitted(question: ConsentQuestion): Promise<boolean> {
+    return this.#current(question) && (!question.recheck || await question.recheck()) && this.#current(question)
   }
 
   #current(question: ConsentQuestion): boolean {

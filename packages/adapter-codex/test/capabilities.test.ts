@@ -451,6 +451,33 @@ test("a sub-agent's call to a plugin tool is its parent thread's: the scope name
   )
 })
 
+test("the managed tool call receives a child signal that ends with the child's turn", async t => {
+  const kernel = new ExtensionKernel()
+  await loadPlugin(kernel, 'demo', ctx => {
+    ctx.tools.register({ name: 'inspect_fixture', description: 'Inspect', inputSchema: {}, execute: () => 'ordinary call' })
+  })
+  let entered: { scope: Parameters<CapabilityRegistry['invokeTool']>[2]; signal: AbortSignal } | undefined
+  const managed = Object.assign(kernel, {
+    handlesToolHooks: true as const,
+    async invokeDelegatedTool(_id: unknown, _args: unknown, scope: Parameters<CapabilityRegistry['invokeTool']>[2], signal: AbortSignal) {
+      entered = { scope, signal }
+      if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+      return { ok: false as const, error: 'Child call ended.' }
+    },
+  })
+  const { runtime, events } = await start(managed, 'delegated-tools-completes')
+  t.after(async () => { await runtime.dispose(); await kernel.dispose() })
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'delegate it' }])
+  await waitFor(() => !!entered || notices(events).some(message => message.startsWith('TOOL_ANSWER')), 'the delegated call')
+  assert.ok(entered)
+  assert.equal(entered.scope.sessionId, session.id)
+  assert.equal(entered.signal.aborted, false)
+  await runtime.readSession(session.id)
+  await waitFor(() => notices(events).some(message => message.includes('Child call ended.')), 'the cancelled reply')
+  assert.equal(entered.signal.aborted, true)
+})
+
 for (const [mode, expected] of [
   ['delegated-tools-deep', 'scoped'],
   ['delegated-tools-evicted', 'refused'],

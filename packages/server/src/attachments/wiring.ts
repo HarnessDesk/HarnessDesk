@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 
-import { toolCallSignal, withToolCall } from '@harnessdesk/cordis-host'
+import { TOOL_CHECKOUT_CHANGED, toolCallSignal, toolWorkspaceFor, withToolCall } from '@harnessdesk/cordis-host'
 import type { McpServerSpec } from '@harnessdesk/agent-inventory'
 import { runtimeId, sessionId, turnId, type RuntimeId, type SeatId, type SessionId } from '@harnessdesk/protocol'
 
@@ -31,7 +31,7 @@ export interface AttachmentGatewayHost {
   readonly ceilingGate: { admit(call: GatedCall): Promise<Admission>; closedFor?(scope: GatedCall['scope']): string | null }
   readonly attachmentSignal: AbortSignal
   invokeAttachedTool(
-    name: string, server: string, args: unknown, scope: GatedCall['scope'], current: () => boolean, invoke: () => Promise<unknown>,
+    name: string, server: string, args: unknown, scope: GatedCall['scope'], current: () => boolean, invoke: (args: unknown, scope: GatedCall['scope']) => Promise<unknown>,
   ): Promise<{ readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly reason: string }>
   /**
    * The folder every server a Seat reaches runs in: host-owned and empty,
@@ -133,12 +133,14 @@ export const attachmentGateway = (
         const spec = specOf(one)
         const callSignal = AbortSignal.any([host.signal, ...(signal ? [signal] : []), ...(life ? [life] : [])])
         return withToolCall({ signal: callSignal, ...(waiting ? { waiting } : {}) }, () =>
-          hostOf().invokeAttachedTool(tool, server, args, scope, current, async () => {
+          hostOf().invokeAttachedTool(tool, server, args, scope, current, async (snapshot, admitted) => {
             await mkdir(host.cwd, { recursive: true, mode: 0o700 })
+            const checkout = toolWorkspaceFor(admitted)
+            if (checkout && !await checkout.recheck()) throw new Error(TOOL_CHECKOUT_CHANGED)
             if (!current()) throw new Error(EXPIRED_CALLER_REFUSAL)
             const signal = toolCallSignal() ?? callSignal
             signal.throwIfAborted()
-            return callStdioMcpServer(spec, tool, args, { signal, cwd: host.cwd })
+            return callStdioMcpServer(spec, tool, snapshot, { signal, cwd: host.cwd })
           }))
       }).catch(error => {
         if (error instanceof Error && error.message === EXPIRED_CALLER_REFUSAL) return { ok: false as const, reason: EXPIRED_CALLER_REFUSAL }
