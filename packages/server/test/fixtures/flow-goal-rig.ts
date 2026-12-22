@@ -650,7 +650,9 @@ export const goalRig = async (
     for (const built of engines) built.dispose()
     await rig.flows.flush().catch(() => {})
     await team.flush()
-    await rm(dir, { recursive: true, force: true })
+    // A provider lost at the very end is stopped without the test waiting for
+    // it, so its last record can land while the folder is being removed.
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
   })
   return rig
 }
