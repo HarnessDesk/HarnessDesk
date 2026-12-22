@@ -696,10 +696,9 @@ says it opens in the HarnessDesk app.
 **Hooks** are ordered across plugins the way they are within one. The host
 knows every hook's event, tool match and priority from the snapshots. It
 runs the matching hooks one at a time, in priority order, each in its own
-plugin's process. The first `deny` or `ask` decides.
-Built-in plugins' hooks run first, in their own priority order, and the
-installed plugins' hooks follow; a built-in `deny` or `ask` therefore
-decides before any installed plugin is asked.
+plugin's process. A denial ends the check. Otherwise the first ask is shown.
+Built-in plugins' hooks run first in priority order, then installed plugins'
+hooks run in priority order.
 
 A `preToolUse` ask waits on the host's plugin-step approval card. It shows
 the hook's reason and the tool's name and records the person's one-time

@@ -686,8 +686,8 @@ const handlers: Handlers = {
     return null
   },
   'command/run': async (params) => ({
-    handled: await withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
-      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runCommand(params.name, params.argument, params.scope, undefined, params.expected))))),
+    handled: typeof params.registrationId === 'string' && await withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
+      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runCommand(params.name, params.argument, params.scope, undefined, { id: params.registrationId }))))),
   }),
   'tool/invoke': (params) => withCapabilityLease(params.capabilityLease, () =>
     withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () =>

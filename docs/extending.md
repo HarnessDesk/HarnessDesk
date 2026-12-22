@@ -813,8 +813,8 @@ never needed to: their *outcomes* are what a chip carries.
 
 ### Hooks
 
-Hooks observe, refuse, or ask. They run in priority order and the first
-non-allow verdict wins. A `preToolUse` hook that returns `{ decision: 'ask', reason }`
+Hooks observe, refuse, or ask. They run in priority order. A denial ends the
+check. Otherwise the first ask is shown. A `preToolUse` hook that returns `{ decision: 'ask', reason }`
 puts the reason and tool name on the conversation's approval card. The person
 can allow that call once or refuse it. With no answer by the deadline, or if the
 turn or conversation ends first, the tool does not run. The answer is kept in

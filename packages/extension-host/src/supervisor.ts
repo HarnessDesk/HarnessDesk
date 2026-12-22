@@ -140,7 +140,7 @@ import {
   type ExtensionEvent,
   type ForgeReference,
   type HookInvocation,
-  type HookVerdict,
+  type HookCheck,
   type JsonSchema,
   type PluginAppInfo,
   type PluginIdentity,
@@ -418,6 +418,7 @@ export class PluginHostProcess {
   readonly #computerInvocations = new Map<string,{owner:string;invocation:ComputerInvocation;signal:AbortSignal;hold:()=>()=>void;abort:()=>void}>()
   readonly #iosInvocations = new Map<string, { scope: ScopeQuery; owner: string; signal: AbortSignal; hold: () => () => void; abort: () => void }>()
   #child: ChildProcess | null = null
+  #registrationGeneration = randomUUID()
   /**
    * The name the plugin's kernel gave it inside this process (`<id>#<n>`).
    * The host addresses the plugin by its own name everywhere; this one is
@@ -604,7 +605,7 @@ export class PluginHostProcess {
     if (this.#starting) await this.#starting
     if (this.#disposed || signal.aborted) throw new Error('Stopped before it started.')
     const current = this.#contributions.find(entry => entry.kind === 'job' && entry.name === request.kind)
-    if (!this.alive || this.#restartMessage || !current) {
+    if (!this.alive || this.#restartMessage || !current || (request.registrationId !== undefined && current.id !== request.registrationId)) {
       throw new Error(`The plugin no longer defines the job "${request.kind}".`)
     }
     const lifetime: ForgeLease = { controller: new AbortController(), resume: AsyncLocalStorage.snapshot(), hold: () => () => {},
@@ -838,7 +839,7 @@ export class PluginHostProcess {
 
   /** The prefix every contribution id from this process carries. */
   get #prefix(): string {
-    return this.#options.plugin ? `plugin:${this.#options.plugin.id}:` : CHILD_ID_PREFIX
+    return this.#options.plugin ? `plugin:${this.#options.plugin.id}:${this.#registrationGeneration}:` : CHILD_ID_PREFIX
   }
 
   #namespaced(id: string | ContributionId): ContributionId {
@@ -965,6 +966,7 @@ export class PluginHostProcess {
     }
     const child = spawn(command, [...args], { stdio: ['pipe', 'pipe', 'pipe'], env })
     this.#child = child
+    this.#registrationGeneration = randomUUID()
     this.#reportedInstanceId = null
     // A new process numbers its contributions afresh.
     this.#roots.clear()
@@ -1253,7 +1255,7 @@ export class PluginHostProcess {
       }
       // A child event may precede the snapshot or never arrive. Readers of
       // list() must see the accepted generation when a Flow or job changes.
-      const step = (entry: CapabilityContribution) => entry.kind === 'flow' || entry.kind === 'job'
+      const step = (entry: CapabilityContribution) => entry.kind === 'flow' || entry.kind === 'job' || entry.kind === 'hook'
       if (!isDeepStrictEqual(previous.filter(step), this.#contributions.filter(step)) && this.instanceId) {
         this.#options.onEvent?.({ type: 'contributions/changed', owner: this.instanceId,
           revision: this.#plugins[0]?.revision ?? 0, contributions: this.#contributions })
@@ -2367,7 +2369,7 @@ export class PluginHostProcess {
   async call<M extends PluginHostMethodName>(
     method: M,
     params: PluginHostMethods[M]['params'],
-    options: { readonly appTrack?: AppCallTrack; readonly timeoutMs?: number } = {},
+    options: { readonly appTrack?: AppCallTrack; readonly timeoutMs?: number; readonly registrationId?: ContributionId } = {},
   ): Promise<PluginHostMethods[M]['result']> {
     await this.ensure()
     const track = options.appTrack
@@ -2518,6 +2520,10 @@ export class PluginHostProcess {
     const agent = method === 'tool/invoke'
     if (agent) this.#agentCalls += 1
     try {
+      if (options.registrationId && (toolCallSignal()?.aborted || !this.alive || this.#restartMessage
+        || !this.owns(options.registrationId) || !this.#contributions.some(entry => entry.id === options.registrationId))) {
+        throw new Error('That plugin registration is no longer available.')
+      }
       return await this.#dispatch(method, params, lifetime, appCall ? { track: track ?? { lingering: false, settled: () => {} }, cancel: () => this.#cancelAppCall(appCall) } : undefined, options.timeoutMs)
     } finally {
       if (agent) this.#agentCalls -= 1
@@ -3782,7 +3788,7 @@ export class SupervisedExtensionHost {
         scope,
         ...(profile ? { browser: { invocation: 'pending-parent-lease', profile } } : {}),
         ...(consent ? { consent } : {}),
-      })
+      }, { registrationId: id })
     } catch (error) {
       // The failure is the answer: the turn goes on, told plainly why.
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -3792,11 +3798,12 @@ export class SupervisedExtensionHost {
   /**
    * Built-ins first, then every installed plugin's matching hooks, ordered by
    * priority across processes exactly as they are ordered within one, each run
-   * in its own plugin's proc. The first `deny` or `ask` decides.
+   * in its own plugin's proc. A deny takes precedence over any ask.
    */
-  async runHooks(invocation: HookInvocation): Promise<HookVerdict> {
+  async runHooks(invocation: HookInvocation): Promise<HookCheck> {
     const own = await this.#kernel.runHooks(invocation)
-    if (own.decision !== 'allow') return own
+    if (own.decision === 'deny') return own
+    let ask = own.decision === 'ask' ? own : undefined
     const query = invocation.scope ? canonicalScopeQuery(invocation.scope) : undefined
     const matching = [...this.#members.values()]
       .flatMap((member) => (member.enabled && member.proc ? member.proc.contributions : [])
@@ -3809,13 +3816,14 @@ export class SupervisedExtensionHost {
     matching.sort((a, b) => a.hook.priority - b.hook.priority)
     for (const { hook, member, proc } of matching) {
       try {
-        const { failure, ...verdict } = await proc.call('hooks/runOne', { id: proc.strip(hook.id), invocation })
+        const { failure, ...verdict } = await proc.call('hooks/runOne', { id: proc.strip(hook.id), invocation }, { registrationId: hook.id })
         if (typeof failure === 'string') {
           this.#logger.warn?.('plugin hook failed', {
             plugin: member.id, hook: hook.id, event: hook.event, error: boundHookFailure(failure),
           })
         }
-        if (verdict.decision !== 'allow') return verdict
+        if (verdict.decision === 'deny') return { decision: 'deny', reason: verdict.reason }
+        if (verdict.decision === 'ask') ask ??= { decision: 'ask', reason: verdict.reason, hook }
       } catch (error) {
         // Fail closed: a review that could not run must not read as approval.
         const message = 'plugin hook request failed'
@@ -3825,7 +3833,7 @@ export class SupervisedExtensionHost {
         return { decision: 'deny', reason: hookFailureReason(member.id, hook.event) }
       }
     }
-    return own
+    return ask ?? { decision: 'allow' }
   }
 
   /** Every installed plugin that provides context is asked at once; the answers keep install order. */
@@ -3962,14 +3970,20 @@ export class SupervisedExtensionHost {
     if (await this.#kernel.runCommand(name, argument, scope, owner, expected)) return true
     const proc = this.#commandMember(name, owner)?.proc
     if (!proc) return false
-    if (expected && !proc.contributions.some(entry => entry.kind === 'command' && entry.id === expected.id && entry.revision === expected.revision && entry.action === expected.action)) return false
+    const command = proc.contributions.find(entry => entry.kind === 'command' && entry.name === name
+      && scopeApplies(entry.scope, canonicalScopeQuery(scope)))
+    if (!command || (expected && command.id !== expected.id)) return false
     const profile = this.#browserResolver(scope)
-    const { handled } = await proc.call('command/run', {
-      name, argument, scope,
-      ...(expected ? { expected: { id: proc.strip(expected.id), revision: expected.revision, ...(expected.action === undefined ? {} : { action: expected.action }) } } : {}),
-      ...(profile ? { browser: { invocation: 'pending-parent-lease', profile } } : {}),
-    })
-    return handled
+    try {
+      const { handled } = await proc.call('command/run', {
+        name, argument, scope, registrationId: contributionId(proc.strip(command.id)),
+        ...(profile ? { browser: { invocation: 'pending-parent-lease', profile } } : {}),
+      }, { registrationId: command.id })
+      return handled
+    } catch (error) {
+      if (!proc.alive || !proc.owns(command.id) || toolCallSignal()?.aborted) return false
+      throw error
+    }
   }
 
   /**

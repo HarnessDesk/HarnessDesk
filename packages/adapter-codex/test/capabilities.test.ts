@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { ExtensionKernel, type PluginManifest } from '@harnessdesk/cordis-host'
-import type { AgentEvent } from '@harnessdesk/protocol'
+import type { AgentEvent, CapabilityRegistry } from '@harnessdesk/protocol'
 
 import { ToolProjection } from '../src/capabilities.js'
 import { CodexRuntime } from '../src/index.js'
@@ -56,7 +56,7 @@ const loadPlugin = async (
 }
 
 const start = async (
-  kernel: ExtensionKernel,
+  kernel: CapabilityRegistry,
   mode = 'dynamic-tools',
 ): Promise<{ runtime: CodexRuntime; events: AgentEvent[] }> => {
   const runtime = new CodexRuntime({
@@ -200,6 +200,34 @@ for (const [mode, errorField] of [
     assert.equal(executed, false, 'the tool body never ran')
   })
 }
+
+test('the adapter leaves pre-tool and post-tool checks to a managing registry', async t => {
+  const kernel = new ExtensionKernel()
+  let pre = 0, post = 0, calls = 0, explicitChecks = 0
+  await loadPlugin(kernel, 'demo', ctx => {
+    ctx.tools.register({ name: 'shout', description: '', inputSchema: {}, execute: () => { calls++; return 'checked' } })
+  })
+  const registry: CapabilityRegistry = {
+    handlesToolHooks: true,
+    list: kernel.list.bind(kernel),
+    plugins: kernel.plugins.bind(kernel),
+    resolveContext: kernel.resolveContext.bind(kernel),
+    subscribe: kernel.subscribe.bind(kernel),
+    runHooks: async () => { explicitChecks++; return { decision: 'allow' } },
+    invokeTool: async (id, args, scope) => {
+      pre++
+      const result = await kernel.invokeTool(id, args, scope)
+      post++
+      return result
+    },
+  }
+  const { runtime, events } = await start(registry)
+  t.after(async () => { await runtime.dispose(); await kernel.dispose() })
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'go' }])
+  await waitFor(() => notices(events).some(message => message.startsWith('TOOL_ANSWER')), 'the tool answer')
+  assert.deepEqual([pre, post, calls, explicitChecks], [1, 1, 1, 0])
+})
 
 test('an unresolved hook ask refuses the tool with a plain reply', async (t) => {
   const kernel = new ExtensionKernel()

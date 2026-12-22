@@ -379,6 +379,8 @@ export interface ConsentRecordEntry {
   readonly at: number
   readonly project: string | null
   readonly plugin: string
+  /** The plugin providing the tool when a hook asked for this decision. */
+  readonly toolPlugin?: string
   /** Null for a tool that asks before every call without naming an action. */
   readonly action: string | null
   readonly sentence: string

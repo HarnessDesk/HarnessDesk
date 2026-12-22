@@ -848,6 +848,10 @@ export type HookVerdict =
   /** Ask the user, even though policy would otherwise have allowed it. */
   | { readonly decision: 'ask'; readonly reason: string }
 
+/** A registry's verdict. Only the host registry supplies the asking registration. */
+export type HookCheck = Exclude<HookVerdict, { decision: 'ask' }> |
+  (Extract<HookVerdict, { decision: 'ask' }> & { readonly hook?: HookContribution })
+
 export interface HookInvocation {
   readonly event: HookEvent
   readonly toolName?: string
@@ -873,8 +877,11 @@ export interface CapabilityRegistry {
 
   invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult>
 
-  /** Runs matching hooks in priority order; the first non-allow verdict wins. */
-  runHooks(invocation: HookInvocation, toolId?: ContributionId): Promise<HookVerdict>
+  /** This registry runs the hook chain as part of dispatch. */
+  readonly handlesToolHooks?: true
+
+  /** A deny ends the check. Otherwise the first ask wins. */
+  runHooks(invocation: HookInvocation): Promise<HookCheck>
 
   /** Resolves context contributions into text to fold into a turn. */
   resolveContext(query: ScopeQuery): Promise<readonly { label: string; text: string }[]>

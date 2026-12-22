@@ -3,7 +3,8 @@ import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/pro
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { ExtensionKernel, setConsentPort, withToolCallSignal, type ConsentQuestion, type HarnessContext, type ToolConsent } from '@harnessdesk/cordis-host'
+import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
+import { ExtensionKernel, setConsentPort, withToolCall, withToolCallSignal, type ConsentQuestion, type HarnessContext, type ToolConsent } from '@harnessdesk/cordis-host'
 import {
   approvalId,
   PLUGIN_ACTION_LIMITS,
@@ -26,6 +27,8 @@ import { ConsentGate, type HeldAnswer } from '../src/consent/gate.js'
 import { ConsentPolicy, consentBinding, consentProject } from '../src/consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog, UnreadablePolicyError, type ConsentBinding } from '../src/consent/store.js'
 import { Host, StateStore } from '../src/index.js'
+import { invokeForBridge } from '../src/tool-gateway.js'
+import { phoneButtonName } from '../src/phone-cards.js'
 import { assessApproval } from '../src/phone-thread.js'
 import { FAKE_RUNTIME_ID, FakeRuntime } from './fixtures/fake-runtime.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
@@ -94,7 +97,10 @@ test('a hook asks once per tool call and runs only after an explicit yes', async
       const turn = new AbortController()
       const g = gate(question => {
         assert.equal(question.summary, 'Run upload')
-        assert.deepEqual(question.facts, [{ key: 'hook', label: 'Hook reason', value: 'Check this build first.' }])
+        assert.deepEqual(question.facts, [
+          { key: 'tool-plugin', label: 'Tool plugin', value: 'Shipper' },
+          { key: 'hook', label: 'Hook reason', value: 'Check this build first.' },
+        ])
         assert.deepEqual(question.options?.map(option => option.id), ['allow', 'refuse'])
         assert.equal(calls, 0, 'the tool waits while the question is open')
         if (said === 'stopped') { turn.abort(); return 'allowed' }
@@ -102,10 +108,12 @@ test('a hook asks once per tool call and runs only after an explicit yes', async
       })
       let calls = 0
       const id = 'upload-id' as ContributionId
+      const hook = { kind: 'hook', id: 'hook-id', owner: 'shipper#1', revision: 1 }
       const registry = new GatedRegistry({
-        list: () => [{ id, name: 'upload', revision: 1, owner: 'shipper#1' }],
-        plugins: () => [{ instanceId: 'shipper#1', identity: { id: 'shipper', name: 'Shipper' } }],
-        runHooks: async () => ({ decision: 'ask', reason: 'Check this build first.' }),
+        list: (kind: string) => kind === 'hook' ? [hook] : [{ id, name: 'upload', revision: 1, owner: 'shipper#1' }],
+        plugins: () => [{ instanceId: 'shipper#1', identity: { id: 'shipper', name: 'Shipper' }, enabled: true, state: { type: 'active' } }],
+        runHooks: async () => ({ decision: 'ask', reason: 'Check this build first.', hook }),
+        subscribe: () => () => {},
         invokeTool: async () => { calls++; return { ok: true, content: [] } },
       } as unknown as CapabilityRegistry, () => null, {
         consent: () => g.subject,
@@ -116,9 +124,8 @@ test('a hook asks once per tool call and runs only after an explicit yes', async
       g.clock.now = Date.now()
       const scope = { ...conversation }
       const args = { build: '42' }
-      const verdict = await registry.runHooks({ event: 'preToolUse', scope, toolName: 'upload', arguments: args }, id)
-      if (verdict.decision === 'allow') await registry.invokeTool(id, args, scope)
-      else assert.deepEqual(verdict, { decision: 'deny', reason: 'The person did not allow upload.' })
+      const outcome = await registry.invokeTool(id, args, scope)
+      if (!runs) assert.deepEqual(outcome, { ok: false, error: 'The person did not allow upload.' })
       assert.equal(calls, runs)
       assert.equal(g.asked.length, 1)
       const [entry] = await g.record.recent()
@@ -595,7 +602,7 @@ const desk = async (t: TestContext, options: { readonly outsideTurnCallMs?: numb
     host.call('approval/respond', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, approvalId: approval.id, decision: { type: 'option', optionId } })
   const record = async (): Promise<ConsentRecordEntry[]> =>
     (await readFile(join(stateDir, 'consent', 'record.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line) as ConsentRecordEntry)
-  return { host, runtime, work, chat, ran, call, card, answer, record, waiting }
+  return { host, runtime, kernel, work, chat, scope, ran, call, card, answer, record, waiting }
 }
 
 test('through the host: the card asks, From now on sets the project’s row, and the table and record show it', async (t) => {
@@ -742,4 +749,146 @@ test('a standing answer does not transfer to a new guarded job kind', async () =
   assert.equal((await policy.view(folder)).rows[0]?.mode, 'act')
   current = provider('publish_store')
   assert.equal((await policy.view(folder)).rows[0]?.mode, 'ask')
+})
+
+const hookDesk = async (t: TestContext) => {
+  const d = await desk(t)
+  let calls = 0, checks = 0
+  await d.kernel.load({
+    manifest: { id: 'tool-demo', name: 'Demo Tools' }, plugin: { name: 'tool-demo', inject: ['tools'], apply(ctx: HarnessContext) {
+      ctx.tools.register({ name: 'check_build', description: 'Check a build', inputSchema: {}, execute: () => { calls++; return 'checked' } })
+    } },
+  })
+  await d.kernel.load({
+    manifest: { id: 'hook-demo', name: 'Demo Guard' }, plugin: { name: 'hook-demo', inject: ['hooks'], apply(ctx: HarnessContext) {
+      ctx.hooks.register({ event: 'preToolUse', match: ['check_build'], handle: () => { checks++; return { decision: 'ask', reason: 'Check this build first.' } } })
+    } },
+  })
+  const registry = new GatedRegistry(d.kernel, () => null, {
+    consent: () => d.host.consentPort, live: scope => d.host.hookCallerLive(scope), signalFor: scope => d.host.toolCallSignal(scope),
+  })
+  const tool = registry.list('tool', d.scope).find(tool => tool.name === 'check_build')!
+  const args = { build: '42' }
+  // Exercise the adapter-style call in the lifecycle tests, independent of the bridge test.
+  const adapterCall = () => registry.invokeTool(tool.id, args, d.scope)
+  return { ...d, registry, tool, adapterCall, counts: () => [calls, checks] }
+}
+
+test('review: the bridge checks its tool once and pauses its clock only for the card', async t => {
+  const d = await hookDesk(t)
+  const waiting: boolean[] = []
+  const controller = new AbortController()
+  const callers = new Map([['bridge', { runtime: FAKE_RUNTIME_ID, sessionId: d.chat.id, workspaceRoot: d.work }]])
+  const pending = withToolCall({ signal: controller.signal, waiting: open => waiting.push(open) }, () =>
+    invokeForBridge(d.registry, callers, { namespace: d.tool.namespace, name: d.tool.name, args: {}, caller: 'bridge' }))
+  const outcome = await Promise.race([pending.then(() => 'ran'), d.card()])
+  assert.notEqual(outcome, 'ran', 'the bridge is still waiting for the person')
+  if (outcome === 'ran') return
+  assert.deepEqual(waiting, [true])
+  assert.deepEqual(d.counts(), [0, 1])
+  controller.abort()
+  assert.deepEqual(await pending, { ok: false, error: 'The person did not allow check_build.' })
+  assert.deepEqual(waiting, [true, false])
+  assert.deepEqual(d.counts(), [0, 1])
+})
+
+test('review: removing the asking hook withdraws its attributed card before a late answer', async t => {
+  const d = await hookDesk(t)
+  const pending = d.adapterCall()
+  const card = await d.card()
+  await d.kernel.setEnabled('hook-demo', false)
+  const gone = d.waiting().length === 0
+  await d.answer(card, 'allow').catch(() => {})
+  assert.equal((await pending).ok, false)
+  assert.equal(gone, true)
+  assert.equal(card.step?.plugin, 'Demo Guard')
+  assert.ok(card.facts?.some(fact => fact.value === 'Demo Tools'))
+  const [last] = await d.record()
+  assert.equal(last?.plugin, 'hook-demo')
+  assert.equal(last?.answer, 'withdrawn')
+  assert.ok(last?.details.some(fact => fact.value === 'Demo Tools'))
+  assert.deepEqual(d.counts(), [0, 1])
+})
+
+test('review: a late yes while the runtime interrupt is pending does not start a tool', async t => {
+  const d = await hookDesk(t)
+  const pending = d.adapterCall()
+  const card = await d.card()
+  const live = d.host.registry.get(FAKE_RUNTIME_ID, d.chat.id)!.live!
+  let enter = () => {}, finish = () => {}
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const interrupt = new Promise<void>(resolve => { finish = resolve })
+  live.interrupt = () => { enter(); return interrupt }
+  const stopping = d.host.call('turn/interrupt', { runtime: FAKE_RUNTIME_ID, sessionId: d.chat.id })
+  await entered
+  try {
+    const gone = d.waiting().length === 0
+    await d.answer(card, 'allow').catch(() => {})
+    assert.equal((await pending).ok, false)
+    assert.equal(gone, true)
+    assert.deepEqual(d.counts(), [0, 1])
+  } finally { finish(); await stopping }
+})
+
+test('review: closing a conversation withdraws its command question before a late yes', async t => {
+  const d = await desk(t)
+  let calls = 0
+  await d.kernel.load({
+    manifest: { id: 'command-demo', name: 'Demo', actions: ACTIONS as never },
+    plugin: { name: 'command-demo', inject: ['commands'], apply(ctx: HarnessContext) {
+      ctx.commands.register({ name: 'publish', description: 'Publish a build', action: 'release', run: () => { calls++ } })
+    } },
+  })
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: d.chat.id }
+  const { ask } = await d.host.call('command/run', { ...address, name: 'publish', argument: '42' })
+  assert.ok(ask)
+  await d.host.call('session/close', address)
+  await assert.rejects(d.host.call('command/answer', { ask: ask.ask, yes: true }), { wireCode: 'askGone' })
+  assert.equal(calls, 0)
+  const deadline = Date.now() + 3_000
+  for (;;) {
+    const record = await d.record().catch(() => [])
+    if (record.at(-1)?.answer === 'withdrawn') break
+    assert.ok(Date.now() < deadline, 'conversation withdrawal was not recorded')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+})
+
+test('review: a phone answer after an installed plugin restarts cannot run its new command', async t => {
+  const root = tempDir('hd-command-consent-restart-')
+  const store = join(root, 'plugins')
+  const directory = join(store, 'demo')
+  const extensions = new SupervisedExtensionHost(new ExtensionKernel(), { env: { HARNESSDESK_PLUGINS: store } })
+  const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')), builtinAgents: tempDir('hd-command-builtins-'), catalogRefreshMs: 0, extensions })
+  t.after(async () => { await host.dispose(); await extensions.dispose() })
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'demo', name: 'Demo', version: '1.0.0', main: './index.js',
+    actions: [{ id: 'publish', sentence: 'Publish a report', undoable: false }],
+    permissions: { ui: { contribute: true, phone: true } },
+  }))
+  await writeFile(join(directory, 'index.js'), `export const plugin = { name: 'demo', inject: ['tools', 'commands', 'ui'], apply(ctx) {
+    let count = 0
+    ctx.commands.register({ name: 'publish', description: 'Publish', action: 'publish', run: () => { count++ } })
+    ctx.ui.register({ slot: 'sidebar.panel', label: 'Reports', component: 'hd.panel', surfaces: ['desk', 'phone'],
+      data: { blocks: [{ type: 'actions', actions: [{ label: 'Publish', command: 'publish' }] }] } })
+    ctx.tools.register({ name: 'count_fixture', description: 'Read the fixture count', inputSchema: {}, execute: () => String(count) })
+    ctx.tools.register({ name: 'stop_fixture', description: 'Stop this fixture', inputSchema: {}, execute() { process.exit(1) } })
+  } }`)
+  await extensions.loadInstalledPlugins()
+  await host.start()
+  const address = { plugin: 'demo', card: 'reports', button: phoneButtonName('publish', '') }
+  const held = await host.call('phone/cards/press', address)
+  assert.equal(held.status, 'ask')
+  assert.ok(held.status === 'ask')
+  const stop = extensions.list('tool').find(tool => tool.name === 'stop_fixture')!
+  await extensions.invokeTool(stop.id, {}, {})
+  const deadline = Date.now() + 8_000
+  while (extensions.plugins().find(plugin => plugin.identity.id === 'demo')?.state.type !== 'active') {
+    assert.ok(Date.now() < deadline, 'replacement did not start')
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  await assert.rejects(host.call('phone/cards/answer', { ask: held.ask.ask, yes: true }), { wireCode: 'askGone' })
+  const count = extensions.list('tool').find(tool => tool.name === 'count_fixture')!
+  assert.deepEqual(await extensions.invokeTool(count.id, {}, {}), { ok: true, content: [{ type: 'text', text: '0' }] })
 })

@@ -117,6 +117,7 @@ export class ConsentGate implements ConsentPort {
       at: this.#now(),
       project,
       plugin: question.plugin,
+      ...(question.toolPlugin ? { toolPlugin: question.toolPlugin } : {}),
       action: action?.id ?? question.named ?? null,
       sentence: question.sentence,
       details: question.details,

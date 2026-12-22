@@ -1,5 +1,5 @@
 import { withComputerInvocation, type ComputerInvocation } from '@harnessdesk/cordis-host'
-import type { CapabilityContribution, CapabilityRegistry, ContributionId, ContributionKind, ExtensionEvent, HookInvocation, HookVerdict, PluginInstance, ScopeQuery, ToolResult } from '@harnessdesk/protocol'
+import type { CapabilityContribution, CapabilityRegistry, ContributionId, ContributionKind, ExtensionEvent, HookInvocation, HookCheck, PluginInstance, ScopeQuery, ToolResult } from '@harnessdesk/protocol'
 
 /** Authority is minted from the host's live session, never tool arguments or a bridge claim. */
 export class ComputerRegistry implements CapabilityRegistry {
@@ -11,7 +11,7 @@ export class ComputerRegistry implements CapabilityRegistry {
     return invocation ? withComputerInvocation(invocation, () => this.inner.invokeTool(id, args, scope)) : this.inner.invokeTool(id, args, scope)
   }
   /** A hook runs inside the agent's turn, so it holds the same authority as the tool call it reviews. */
-  runHooks(invocation: HookInvocation): Promise<HookVerdict> {
+  runHooks(invocation: HookInvocation): Promise<HookCheck> {
     const authority = this.caller(invocation.scope)
     return authority ? withComputerInvocation(authority, () => this.inner.runHooks(invocation)) : this.inner.runHooks(invocation)
   }

@@ -1427,6 +1427,7 @@ export class Host {
   readonly #jobNotices: JobNotices
   /** Plugins' cards for a paired phone (`phone-cards.ts`). */
   readonly #commands: CommandConsent
+  readonly #commandLives = new WeakMap<AgentSession, AbortController>()
   readonly #phoneCards: PhoneCards
   readonly #phoneNotes: PhoneNotes
   /** What each open conversation was told a plugin change did not bring it (`plugin-tools-notice.ts`). */
@@ -1964,7 +1965,7 @@ export class Host {
         const plugin = tools.plugins().find(entry => entry.identity.id === 'git' && entry.identity.source.kind === 'builtin')
         const tool = tools.list('tool', {}).find(entry => entry.name === name && entry.owner === plugin?.instanceId && entry.namespace === String(plugin.instanceId))
         if (!tool) return { ok: false, error: `No tool named ${name} is registered.` }
-        return tools.invokeTool(tool.id, args, { runtime: runtimeId(scope.runtime), sessionId: makeSessionId(scope.sessionId), workspaceRoot: scope.cwd, ...(scope.turn ? { turnId: scope.turn as TurnId } : {}) })
+        return new GatedRegistry(tools, () => null, this.hookApproval).invokeTool(tool.id, args, { runtime: runtimeId(scope.runtime), sessionId: makeSessionId(scope.sessionId), workspaceRoot: scope.cwd, ...(scope.turn ? { turnId: scope.turn as TurnId } : {}) })
       },
       say: (scope, text, banner) => {
         if (!banner) this.#say(scope.runtime, scope.sessionId, text, 'git:steering')
@@ -3121,6 +3122,12 @@ export class Host {
     })
     this.#extensions?.setPluginWork?.(this.#jobs.work)
     this.#commands = new CommandConsent({
+      signalFor: scope => {
+        if (!scope.sessionId) return undefined
+        if (!scope.runtime) return AbortSignal.abort()
+        const live = this.registry.get(scope.runtime, scope.sessionId)?.live
+        return live && !this.#disposed ? this.#commandLife(live).signal : AbortSignal.abort()
+      },
       targetFor: (name, scope, owner) => {
         const extensions = this.#extensions
         if (!extensions || this.#disposed) return undefined
@@ -7525,6 +7532,7 @@ export class Host {
 
   async #interruptLive(runtime: RuntimeId, live: AgentSession): Promise<void> {
     const stopped = this.#quietRuns.stopped(sessionKey(runtime, live.id))
+    this.#turnSignals.stop(runtime, live.id)
     await live.interrupt()
     stopped()
   }
@@ -11206,6 +11214,12 @@ export class Host {
    * call made while no turn runs has its own, capped at `outsideTurnCallMs`.
    * A question the call put to the person goes with it.
    */
+  readonly hookApproval = {
+    consent: () => this.consentPort,
+    live: (scope: ScopeQuery) => this.hookCallerLive(scope),
+    signalFor: (scope: ScopeQuery) => this.toolCallSignal(scope),
+  }
+
   hookCallerLive(scope: ScopeQuery): boolean {
     const { runtime, sessionId } = scope
     return !this.#disposed && runtime !== undefined && sessionId !== undefined
@@ -11283,8 +11297,22 @@ export class Host {
     }
   }
 
+  #commandLife(live: AgentSession): AbortController {
+    let life = this.#commandLives.get(live)
+    if (!life) {
+      life = new AbortController()
+      this.#commandLives.set(live, life)
+    }
+    return life
+  }
+
   #settleHeld(runtime: string, sessionId?: string): void {
     this.#turnSignals.end(runtime, sessionId)
+    for (const record of this.registry.all()) {
+      if (record.runtime === runtime && (sessionId === undefined || record.session.id === sessionId) && record.live) {
+        this.#commandLife(record.live).abort()
+      }
+    }
     for (const held of this.#heldAnswers.values()) {
       if (held.runtime === runtime && (sessionId === undefined || held.sessionId === sessionId)) {
         held.answer('unanswered', { outcome: 'abandoned', reason: 'The conversation closed before anyone answered.' })

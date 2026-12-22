@@ -22,6 +22,7 @@ import {
   type HookEvent,
   type HookInvocation,
   type HookVerdict,
+  type HookCheck,
   type JsonSchema,
   type PluginIdentity,
   type PluginInstance,
@@ -777,6 +778,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       if ('error' in decided) return { ok: false, error: decided.error }
       consent = decided
     }
+    if (toolCallSignal()?.aborted) return { ok: false, error: CONSENT_WITHDRAWN }
     let redact: ((text: string) => string) | undefined
     this.#invocations.set(owner, (this.#invocations.get(owner) ?? 0) + 1)
     try {
@@ -816,22 +818,24 @@ export class ExtensionKernel implements CapabilityRegistry {
   }
 
   /**
-   * Runs matching hooks in priority order and returns the first non-allow
-   * verdict. A hook that overruns its deadline is skipped rather than awaited,
+   * Runs matching hooks in priority order. A deny ends the check; otherwise
+   * the first ask wins. A hook that overruns its deadline is skipped rather than awaited,
    * because a hung hook would hang the turn.
    */
-  async runHooks(invocation: HookInvocation): Promise<HookVerdict> {
+  async runHooks(invocation: HookInvocation): Promise<HookCheck> {
     const matching = this.#store
       .list('hook', invocation.scope)
       .filter((hook) => hook.event === invocation.event)
       .filter((hook) => !hook.match || (invocation.toolName && hook.match.includes(invocation.toolName)))
       .sort((a, b) => a.priority - b.priority)
 
+    let ask: HookCheck | undefined
     for (const hook of matching) {
       const verdict = await this.#invokeHook(hook, invocation)
-      if (verdict.decision !== 'allow') return verdict
+      if (verdict.decision === 'deny') return verdict
+      if (verdict.decision === 'ask') ask ??= { ...verdict, hook }
     }
-    return { decision: 'allow' }
+    return ask ?? { decision: 'allow' }
   }
 
   /**
@@ -955,10 +959,10 @@ export class ExtensionKernel implements CapabilityRegistry {
     argument: string,
     scope: ScopeQuery,
     owner?: string,
-    expected?: { readonly id: string; readonly revision: number; readonly action?: string },
+    expected?: { readonly id: string },
   ): Promise<boolean> {
     const found = this.#store.list('command', scope).find((entry) => entry.name === name && (owner === undefined || String(entry.owner) === owner))
-    if (!found || (expected && (found.id !== expected.id || found.revision !== expected.revision || found.action !== expected.action))) return false
+    if (!found || (expected && found.id !== expected.id) || toolCallSignal()?.aborted) return false
     const handler = this.#store.get(found.id)?.command
     if (!handler) return false
     try {

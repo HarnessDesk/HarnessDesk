@@ -45,6 +45,8 @@ export interface ConsentQuestion {
   /** The plugin's id. */
   readonly plugin: string
   readonly pluginName: string
+  /** The plugin providing the tool when a hook asked for this decision. */
+  readonly toolPlugin?: string
   /** The declared action, as read from the manifest the person agreed to. Null for a step the plugin did not declare. */
   readonly action: PluginAction | null
   /** The action id the plugin named when it is not one it declared. */

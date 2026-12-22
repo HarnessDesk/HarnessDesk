@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { withToolCallSignal } from '@harnessdesk/cordis-host'
 import {
   actionLabel, consentModeAllowed, PHONE_CARD_ASK_MS,
   type CommandContribution, type ConsentMode, type ConsentRecordEntry, type HostParams, type HostResult,
@@ -22,9 +23,11 @@ export interface CommandPress {
   readonly gone?: () => string
   /** A phone displays the same question with the phone's text scrubbing. */
   readonly display?: (text: string) => string
+  readonly signal?: AbortSignal
 }
 
 interface Ports {
+  readonly signalFor?: (scope: ScopeQuery) => AbortSignal | undefined
   readonly targetFor: (name: string, scope: ScopeQuery, owner?: string) => CommandTarget | undefined
   readonly run: (command: CommandContribution, argument: string, scope: ScopeQuery) => Promise<boolean>
   readonly projectOf: (scope: ScopeQuery) => Promise<string | null>
@@ -39,6 +42,7 @@ interface Held {
   readonly action: string
   readonly project: string | null
   readonly signature: string
+  readonly release: () => void
 }
 
 type PressResult =
@@ -81,6 +85,9 @@ export class CommandConsent {
     const target = press.target()
     if (!target) return { status: 'missing' }
     if (target.command.action === undefined) return this.#run(press, target)
+    const signal = this.ports.signalFor?.(press.scope)
+    if (signal?.aborted) return { status: 'missing' }
+    if (signal) press = { ...press, signal }
     await this.#expire()
 
     const project = await this.ports.projectOf(press.scope)
@@ -97,7 +104,11 @@ export class CommandConsent {
       undoable: action?.undoable === true,
       expiresAt: this.#now() + PHONE_CARD_ASK_MS,
     }
-    const held: Held = { press, view, action: target.command.action, project, signature: identity }
+    const closed = (): void => { void this.#withdraw(held, 'the conversation closed').catch(() => {}) }
+    const held: Held = {
+      press, view, action: target.command.action, project, signature: identity,
+      release: () => signal?.removeEventListener('abort', closed),
+    }
 
     if (mode !== 'ask') {
       await this.#answered(held, mode === 'act' ? 'yes' : mode === 'observe' ? 'observe' : 'no', 'policy', undefined, mode)
@@ -121,6 +132,7 @@ export class CommandConsent {
       void this.#withdraw(oldest, 'more questions were waiting than the desk holds').catch(() => {})
     }
     this.#asks.set(view.ask, held)
+    signal?.addEventListener('abort', closed, { once: true })
     return { status: 'ask', ask: view }
   }
 
@@ -129,6 +141,7 @@ export class CommandConsent {
     const held = this.#asks.get(ask)
     if (!held || held.press.surface !== surface) throw askGone('That question is no longer waiting.')
     this.#asks.delete(ask)
+    held.release()
     if (!this.#matches(held.press, held.signature)) {
       const reason = held.press.gone?.() || 'the command or its step changed before the answer'
       await this.#answered(held, 'withdrawn', 'host', reason)
@@ -165,12 +178,13 @@ export class CommandConsent {
   }
 
   #matches(press: CommandPress, expected: string): CommandTarget | undefined {
-    const current = press.target()
+    const current = press.signal?.aborted ? undefined : press.target()
     return current && signature(current) === expected ? current : undefined
   }
 
   async #run(press: CommandPress, target: CommandTarget): Promise<{ readonly status: 'ran' | 'missing' }> {
-    return { status: await this.ports.run(target.command, press.argument, press.scope) ? 'ran' : 'missing' }
+    const handled = await withToolCallSignal(press.signal, () => this.ports.run(target.command, press.argument, press.scope))
+    return { status: handled ? 'ran' : 'missing' }
   }
 
   async #expire(): Promise<void> {
@@ -178,12 +192,15 @@ export class CommandConsent {
     for (const held of this.#asks.values()) {
       if (held.view.expiresAt > now) continue
       this.#asks.delete(held.view.ask)
+      held.release()
       await this.#answered(held, 'no', 'deadline').catch(() => {})
     }
   }
 
   async #withdraw(held: Held, reason: string): Promise<void> {
-    if (this.#asks.delete(held.view.ask)) await this.#answered(held, 'withdrawn', 'host', reason)
+    if (!this.#asks.delete(held.view.ask)) return
+    held.release()
+    await this.#answered(held, 'withdrawn', 'host', reason)
   }
 
   #answered(held: Held, answer: ConsentRecordEntry['answer'], by: ConsentRecordEntry['by'], reason?: string, mode: ConsentMode = 'ask'): Promise<void> {

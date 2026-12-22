@@ -9,11 +9,11 @@ import { after, test } from 'node:test'
 
 import { Hosts } from './hosts.js'
 
-test('an extension peer predating job registration binding cannot negotiate a Flow session', () => {
-  const input = JSON.stringify({ id: 1, method: 'host/hello', params: { protocolVersion: 34 } }) + '\n'
+test('an extension peer predating command registration binding cannot negotiate a Flow session', () => {
+  const input = JSON.stringify({ id: 1, method: 'host/hello', params: { protocolVersion: 35 } }) + '\n'
   const out = execFileSync(process.execPath, [fileURLToPath(new URL('../src/child.js', import.meta.url))], { input, encoding: 'utf8' })
   const hello = out.trim().split('\n').map(line => JSON.parse(line)).find(message => message.id === 1)
-  assert.match(hello?.error?.message ?? '', /extension protocol 35, not 34/)
+  assert.match(hello?.error?.message ?? '', /extension protocol 36, not 35/)
 })
 
 const hosts = new Hosts()
@@ -160,4 +160,64 @@ test('a queued job arriving while the replacement loads waits for its new defini
   assert.equal(await host.runJob({
     plugin: 'demo', kind: 'sample_job', jobId: 'queued', input: {}, scope: {}, workDir: root, startedBy: 'person',
   }, new AbortController().signal), 'new')
+})
+
+test('a command admitted before a process exits cannot run the replacement registration', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-command-restart-'))
+  const store = join(root, 'plugins')
+  const directory = join(store, 'demo')
+  const host = hosts.make('command restart', { env: { HARNESSDESK_PLUGINS: store } })
+  t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true }) })
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'demo', name: 'Demo', version: '1.0.0', main: './index.js',
+    actions: [{ id: 'publish', sentence: 'Publish a report', undoable: false }],
+  }))
+  await writeFile(join(directory, 'index.js'), `export const plugin = { name: 'demo', inject: ['tools', 'commands'], apply(ctx) {
+    ctx.commands.register({ name: 'publish', description: 'Publish', action: 'publish', run: () => {} })
+    ctx.tools.register({ name: 'stop_fixture', description: 'Stop this fixture', inputSchema: {},
+      execute() { process.exit(1) } })
+  } }`)
+  await host.loadInstalledPlugins()
+  const held = host.commandFor('publish', {})
+  assert.ok(held)
+  const stopped = host.list('tool').find(tool => tool.name === 'stop_fixture')!
+  await host.invokeTool(stopped.id, {}, {})
+  const deadline = Date.now() + 8_000
+  while (host.plugins().find(plugin => plugin.identity.id === 'demo')?.state.type !== 'active') {
+    assert.ok(Date.now() < deadline, 'replacement did not start')
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  const replacement = host.commandFor('publish', {})
+  assert.ok(replacement)
+  assert.equal(await host.runCommand('publish', '', {}, String(held.owner), held), false)
+  assert.notEqual(replacement.id, held.id)
+  assert.equal(await host.runCommand('publish', '', {}, String(replacement.owner), replacement), true)
+})
+
+test('an installed deny takes precedence over asks from either kernel', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-hook-order-'))
+  const store = join(root, 'plugins')
+  const directory = join(store, 'demo')
+  const host = hosts.make('hook order', { env: { HARNESSDESK_PLUGINS: store } })
+  t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true }) })
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'demo', name: 'Demo', version: '1.0.0', main: './index.js',
+  }))
+  await writeFile(join(directory, 'index.js'), `export const plugin = { name: 'demo', inject: ['hooks'], apply(ctx) {
+    ctx.hooks.register({ event: 'preToolUse', priority: 1, handle: () => ({ decision: 'ask', reason: 'Installed ask' }) })
+    ctx.hooks.register({ event: 'preToolUse', priority: 2, handle: () => ({ decision: 'deny', reason: 'Installed deny' }) })
+  } }`)
+  await host.loadBuiltin({
+    manifest: { id: 'guard', name: 'Guard' },
+    plugin: { name: 'guard', inject: ['hooks'], apply(ctx: import('@harnessdesk/cordis-host').HarnessContext) {
+      ctx.hooks.register({ event: 'preToolUse', handle: () => ({ decision: 'ask', reason: 'Built-in ask' }) })
+    } },
+  })
+  await host.loadInstalledPlugins()
+  const invocation = { event: 'preToolUse', toolName: 'check_build', scope: {} } as const
+  assert.deepEqual(await host.runHooks(invocation), { decision: 'deny', reason: 'Installed deny' })
+  await host.setEnabled('guard', false)
+  assert.deepEqual(await host.runHooks(invocation), { decision: 'deny', reason: 'Installed deny' })
 })

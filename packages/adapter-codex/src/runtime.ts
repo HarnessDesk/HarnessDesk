@@ -2555,26 +2555,19 @@ export class CodexRuntime implements AgentRuntime {
     }
 
     try {
-      const verdict = await registry.runHooks({
-        event: 'preToolUse',
-        toolName: params.tool,
-        arguments: params.arguments,
-        scope,
-      }, contribution)
-      if (verdict.decision !== 'allow') {
-        const error = verdict.decision === 'deny' ? verdict.reason : `The person did not allow ${params.tool}.`
-        respond({ ok: false, error })
-        return
+      // The desk registry checks hooks on dispatch. A standalone registry may still supply raw tools.
+      if (!registry.handlesToolHooks) {
+        const verdict = await registry.runHooks({ event: 'preToolUse', toolName: params.tool, arguments: params.arguments, scope })
+        if (verdict.decision !== 'allow') {
+          const error = verdict.decision === 'deny' ? verdict.reason : `The person did not allow ${params.tool}.`
+          respond({ ok: false, error })
+          return
+        }
       }
-
       const result = await registry.invokeTool(contribution, params.arguments, scope)
-      void registry.runHooks({
-        event: 'postToolUse',
-        toolName: params.tool,
-        arguments: params.arguments,
-        result,
-        scope,
-      })
+      if (!registry.handlesToolHooks) {
+        void registry.runHooks({ event: 'postToolUse', toolName: params.tool, arguments: params.arguments, result, scope }).catch(() => {})
+      }
       respond(result)
     } catch (error) {
       respond({ ok: false, error: error instanceof Error ? error.message : String(error) })
