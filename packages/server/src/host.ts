@@ -40,6 +40,7 @@ import { leadChatHandlesPort } from './lead/chat-handles.js'
 import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork } from './lead/work.js'
 import { LeadAutonomyStore } from './lead/autonomy.js'
 import { TurnSignals } from './consent/call-signal.js'
+import { CommandConsent } from './consent/commands.js'
 import { ConsentGate } from './consent/gate.js'
 import { PhoneCards } from './phone-cards.js'
 import { PhoneNotes } from './phone-notes.js'
@@ -198,6 +199,7 @@ import {
   type Approval,
   type ApprovalResolution,
   type ContributionId,
+  type CommandContribution,
   type ScopeQuery,
   type WorkspaceAdmission,
   type GoalSeatRequest,
@@ -434,7 +436,8 @@ export interface ExtensionHost extends CapabilityRegistry {
   setEnabled(pluginId: string, enabled: boolean): Promise<void>
   reconfigure(pluginId: string, config: Readonly<Record<string, unknown>>): Promise<void>
   /** `owner`, a plugin's instance id, runs that plugin's command and no other's of the same name. */
-  runCommand(name: string, argument: string, scope: { sessionId?: SessionId }, owner?: string): Promise<boolean>
+  runCommand(name: string, argument: string, scope: ScopeQuery, owner?: string, expected?: CommandContribution): Promise<boolean>
+  commandFor?(name: string, scope: ScopeQuery, owner?: string): CommandContribution | undefined
   resolveOne(
     id: ContributionId,
     ref: string | undefined,
@@ -1417,6 +1420,7 @@ export class Host {
   /** Tells an agent that a job it started ended (`job-notices.ts`). */
   readonly #jobNotices: JobNotices
   /** Plugins' cards for a paired phone (`phone-cards.ts`). */
+  readonly #commands: CommandConsent
   readonly #phoneCards: PhoneCards
   readonly #phoneNotes: PhoneNotes
   /** What each open conversation was told a plugin change did not bring it (`plugin-tools-notice.ts`). */
@@ -3087,11 +3091,31 @@ export class Host {
       },
     })
     this.#extensions?.setPluginWork?.(this.#jobs.work)
-    this.#phoneCards = new PhoneCards({
-      plugins: () => this.#extensions?.plugins() ?? [],
-      runCommand: (name, argument, owner) => this.#extensions?.runCommand(name, argument, {}, owner) ?? Promise.resolve(false),
-      readArtifact: request => this.#jobs.readArtifact(request),
+    this.#commands = new CommandConsent({
+      targetFor: (name, scope, owner) => {
+        const extensions = this.#extensions
+        if (!extensions || this.#disposed) return undefined
+        const command = extensions.commandFor
+          ? extensions.commandFor(name, scope, owner)
+          : extensions.list('command', scope).find(entry => entry.name === name && (owner === undefined || String(entry.owner) === owner))
+        const plugin = command && extensions.plugins().find(plugin => plugin.instanceId === command.owner)
+        if (!command || !plugin) return undefined
+        const action = plugin.actions?.find(action => action.id === command.action)
+        return { command, plugin: plugin.identity.id, name: plugin.identity.name, ...(action ? { action } : {}) }
+      },
+      run: (command, argument, scope) => this.#extensions?.runCommand(command.name, argument, scope, String(command.owner), command) ?? Promise.resolve(false),
+      projectOf: async scope => {
+        if (!scope.runtime || !scope.sessionId) return null
+        const admitted = await this.#shellWorkspace(scope)
+        return admitted ? consentProject(typeof admitted === 'string' ? admitted : admitted.root) : null
+      },
+      modeFor: (project, plugin, action) => this.#consentPolicy.modeFor(project, plugin, action),
       record: entry => this.#consentRecord.append(entry),
+    })
+    this.#phoneCards = new PhoneCards({
+      plugins: () => this.#disposed ? [] : this.#extensions?.plugins() ?? [],
+      commands: this.#commands,
+      readArtifact: request => this.#jobs.readArtifact(request),
       log: (message, fields) => this.#logger.info(message, fields),
     })
     // Plugins' notes to the phone: kept here, handed to the phone link while it runs, which tells and pushes them.
@@ -8231,6 +8255,7 @@ export class Host {
       },
       phoneWorkspace: this.#phoneWorkspaceView(),
       phoneWork: this.#phoneWorkView(),
+      commands: this.#commands,
       phoneCards: this.#phoneCards,
       phoneNotes: this.#phoneNotes,
       leadWakesRead: async () => (await this.#leadWindow()).readWakes(),
@@ -11139,6 +11164,12 @@ export class Host {
    * call made while no turn runs has its own, capped at `outsideTurnCallMs`.
    * A question the call put to the person goes with it.
    */
+  hookCallerLive(scope: ScopeQuery): boolean {
+    const { runtime, sessionId } = scope
+    return !this.#disposed && runtime !== undefined && sessionId !== undefined
+      && this.registry.get(runtime, sessionId)?.live != null && !this.#ceilingGate.closedFor(scope)
+  }
+
   toolCallSignal(scope: ScopeQuery): AbortSignal | undefined {
     return this.#disposed ? undefined : this.#turnSignals.signalFor(scope)
   }

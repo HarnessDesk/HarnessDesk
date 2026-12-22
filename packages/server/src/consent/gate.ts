@@ -211,6 +211,10 @@ export class ConsentGate implements ConsentPort {
     if (question.signal?.aborted && said !== 'refused') {
       return this.#no(entry('withdrawn', 'host', { reason: 'the call was gone before an answer it could act on' }), WITHDRAWN(question.sentence))
     }
+    if ((said === 'allowed' || said === 'standing') && this.#now() >= question.deadlineAt) {
+      return this.#no(entry('no', 'deadline', { reason: 'no answer by the deadline' }),
+        `No answer by ${when}, so it was not done: ${question.sentence}.`)
+    }
     switch (said) {
       case 'allowed':
         return this.#yes(entry('yes', 'person'), { answer: 'yes', mode: 'ask' })

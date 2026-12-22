@@ -206,13 +206,8 @@ export const pluginMethods = {
     return kind === 'context' ? [...listed, TERMINAL_CHIP] : listed
   },
 
-  'command/run': async (ctx, params) => {
-    const handled = await ctx.extensions().runCommand(params.name, params.argument, {
-      ...(params.runtime ? { runtime: params.runtime } : {}),
-      ...(params.sessionId ? { sessionId: params.sessionId } : {}),
-    }, params.owner)
-    return { handled }
-  },
+  'command/run': (ctx, params) => ctx.commands.run(params),
+  'command/answer': (ctx, params) => ctx.commands.answer(params),
 
   'context/resolve': async (ctx, params) => {
     if (params.id === TERMINAL_CHIP.id) {

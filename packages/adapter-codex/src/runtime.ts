@@ -2560,9 +2560,10 @@ export class CodexRuntime implements AgentRuntime {
         toolName: params.tool,
         arguments: params.arguments,
         scope,
-      })
-      if (verdict.decision === 'deny') {
-        respond({ ok: false, error: verdict.reason })
+      }, contribution)
+      if (verdict.decision !== 'allow') {
+        const error = verdict.decision === 'deny' ? verdict.reason : `The person did not allow ${params.tool}.`
+        respond({ ok: false, error })
         return
       }
 

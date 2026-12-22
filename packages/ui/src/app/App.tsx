@@ -34,6 +34,7 @@ import { Notices } from '../components/Notices'
 import { PluginReview } from '../components/PluginReview'
 import { conversationAttention, useConversationOrder } from '../components/SessionTree'
 import { PhoneAsk } from '../components/PhoneSettings'
+import { CommandQuestion } from '../components/CommandQuestion'
 import { CommandPalette } from '../components/CommandPalette'
 import { FolderPicker } from '../components/FolderPicker'
 import { chooseFolderWith } from '../lib/choose-folder'
@@ -97,6 +98,10 @@ export const App = () => {
   const { workspace, workbench, layout, settingsFor, settingsFocus, leadAvailable, seatFix,
     status, preferencesLoaded, runtimes, usage, accountsByRuntime, accountPrefs, health,
     activeRuntime, hideAccountAddresses, commitFor, newWorktreeFor, removeWorktreeFor, raceStart, seatRefusal } = snapshot
+  const { commandQuestion, activeSessionKey } = snapshot
+  useEffect(() => {
+    if (commandQuestion && commandQuestion.at !== activeSessionKey) store.dismissCommandQuestion(commandQuestion.ask.ask)
+  }, [store, commandQuestion, activeSessionKey])
   // Joined to a string, so the menu bar is re-sent when an agent first proves
   // itself, not on every streamed token that changes the session map.
   const provenKey = runtimes.filter(info => hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(accountsByRuntime[info.id], usage, info.id))).map(info => info.id).join('\n')
@@ -636,6 +641,11 @@ export const App = () => {
           notices are drawn where they are about — the composer, the strip
           above the panes, the sidebar's foot — never floated over a pane. */}
       <Notices />
+      {commandQuestion && commandQuestion.at === activeSessionKey && (
+        <CommandQuestion ask={commandQuestion.ask} label={commandQuestion.label} answer={yes => {
+          if (commandQuestion.at === store.getSnapshot().activeSessionKey) void store.answerCommand(commandQuestion.ask.ask, yes)
+        }} />
+      )}
       <PhoneAsk />
       <Toaster theme={theme} />
       {foldersOpen && <FolderPicker onChoose={path => store.openWorkspace(path, folderChoice.current?.options)} onClose={(chosen = false) => {

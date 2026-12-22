@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
-import { PHONE_CARD_ASK_MS, PHONE_CARD_MEDIA_PIECE_BYTES, type ConsentRecordEntry, type PhoneTier, type PluginInstance, type WireNotification } from '@harnessdesk/protocol'
+import { PHONE_CARD_ASK_MS, PHONE_CARD_MEDIA_PIECE_BYTES, type ConsentMode, type ConsentRecordEntry, type PhoneTier, type PluginInstance, type WireNotification } from '@harnessdesk/protocol'
+import { CommandConsent } from '../src/consent/commands.js'
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { PhoneCards, phoneButtonName } from '../src/phone-cards.js'
@@ -76,18 +77,37 @@ interface Fake {
   recordHold: Promise<void> | null
   artifacts: Map<string, { mimeType: string; bytes: Uint8Array; plugin: string }>
   cards: PhoneCards
+  commands: CommandConsent
+  mode: ConsentMode | undefined
 }
 
 const fake = (plugins: PluginInstance[] = [arena()]): Fake => {
   const f = { plugins, ran: [], records: [], now: 1_000_000, recordFails: false, artifacts: new Map() } as unknown as Fake
   f.artifacts.set('artifact:abc123', { mimeType: 'image/png', bytes: new Uint8Array(PHONE_CARD_MEDIA_PIECE_BYTES + 10).fill(7), plugin: 'acme-arena#1' })
-  f.cards = new PhoneCards({
-    plugins: () => f.plugins,
-    runCommand: async (name, argument, owner) => {
-      const has = f.plugins.some(one => String(one.instanceId) === owner && one.contributions.some(c => c.kind === 'command' && c.name === name))
-      if (has) f.ran.push({ name, argument, owner })
+  f.commands = new CommandConsent({
+    targetFor: (name, _scope, owner) => {
+      for (const plugin of f.plugins) {
+        const command = plugin.contributions.find(entry => entry.kind === 'command' && entry.name === name && (owner === undefined || entry.owner === owner))
+        if (command?.kind !== 'command') continue
+        const action = plugin.actions?.find(action => action.id === command.action)
+        return { command, plugin: plugin.identity.id, name: plugin.identity.name, ...(action ? { action } : {}) }
+      }
+      return undefined
+    },
+    run: async (command, argument) => {
+      const owner = String(command.owner)
+      const has = f.plugins.some(plugin => plugin.instanceId === owner && plugin.contributions.some(entry => entry.id === command.id))
+      if (has) f.ran.push({ name: command.name, argument, owner })
       return has
     },
+    projectOf: async scope => scope.sessionId ? '/work/acme' : null,
+    modeFor: async () => f.mode,
+    record: async entry => { if (f.recordHold) await f.recordHold; if (f.recordFails) throw new Error('disk full'); f.records.push(entry) },
+    now: () => f.now,
+  })
+  f.cards = new PhoneCards({
+    plugins: () => f.plugins,
+    commands: f.commands,
     readArtifact: async ({ owner, reference, offset, length }) => {
       const found = f.artifacts.get(reference)
       if (!found || found.plugin !== owner) throw new Error(`No artifact ${reference}.`)
@@ -98,7 +118,6 @@ const fake = (plugins: PluginInstance[] = [arena()]): Fake => {
         offset, data: Buffer.from(piece).toString('base64'),
       }
     },
-    record: async entry => { if (f.recordHold) await f.recordHold; if (f.recordFails) throw new Error('disk full'); f.records.push(entry) },
     now: () => f.now,
   })
   return f
@@ -239,6 +258,57 @@ test('a press runs the plugin\'s own command, never another plugin\'s of the sam
   assert.deepEqual(f.ran, [{ name: 'refresh', argument: '', owner: 'acme-arena#1' }])
   assert.equal(await codeOf(f.cards.press({ plugin: 'acme-arena', card: 'arena-today', button: phoneButtonName('refresh', 'x') })), 'buttonGone')
   assert.equal(await codeOf(f.cards.press({ plugin: 'other', card: 'arena-today', button: phoneButtonName('refresh', '') })), 'cardGone')
+})
+
+test('command/run holds a declared step for one answer to the original call', async () => {
+  const f = fake()
+  const ctx = { commands: f.commands } as unknown as HostContext
+  const params = { name: 'stop-all', argument: 'all', owner: 'acme-arena#1' }
+  const { ask } = await dispatch(ctx, 'command/run', params)
+  assert.deepEqual(f.ran, [], 'a request alone runs nothing')
+  assert.ok(ask)
+  assert.equal(await codeOf(f.cards.answer({ ask: ask.ask, yes: true })), 'askGone', 'the phone cannot answer a desk question')
+  const other = await dispatch(ctx, 'command/run', { ...params, argument: 'one' })
+  assert.ok(other.ask)
+  assert.notEqual(other.ask.ask, ask.ask)
+  assert.deepEqual(await dispatch(ctx, 'command/answer', { ask: other.ask.ask, yes: false }), { handled: true })
+  assert.deepEqual(f.ran, [])
+  assert.deepEqual(await dispatch(ctx, 'command/answer', { ask: ask.ask, yes: true }), { handled: true })
+  assert.equal(await codeOf(dispatch(ctx, 'command/answer', { ask: ask.ask, yes: true })), 'askGone')
+  assert.deepEqual(f.ran, [params])
+  assert.deepEqual(f.records.map(entry => [entry.answer, entry.by]), [['no', 'person'], ['yes', 'person']])
+})
+
+test('command/run applies project policy before asking', async () => {
+  for (const mode of ['off', 'observe', 'act'] as const) {
+    const f = fake([arena()])
+    f.plugins = f.plugins.map(plugin => ({ ...plugin, actions: [{ ...STOP, fromNowOn: true, undoable: true }] }))
+    f.mode = mode
+    const ctx = { commands: f.commands } as unknown as HostContext
+    const result = await dispatch(ctx, 'command/run', { name: 'stop-all', argument: 'all', sessionId: 'chat' as never })
+    assert.deepEqual(result, mode === 'act' ? { handled: true } : {
+      handled: true, refusal: `This step is set to ${mode === 'off' ? 'Off' : 'Observe'} in this project.`,
+    })
+    assert.equal(f.ran.length, mode === 'act' ? 1 : 0)
+    assert.deepEqual(f.records.map(entry => [entry.project, entry.mode, entry.by]), [['/work/acme', mode, 'policy']])
+  }
+})
+
+test('a policy approval is checked again after it is recorded', async () => {
+  const f = fake()
+  f.plugins = f.plugins.map(plugin => ({ ...plugin, actions: [{ ...STOP, fromNowOn: true }] }))
+  f.mode = 'act'
+  const ctx = { commands: f.commands } as unknown as HostContext
+  let release = () => {}
+  f.recordHold = new Promise<void>(resolve => { release = resolve })
+  const pending = dispatch(ctx, 'command/run', { name: 'stop-all', argument: 'all', sessionId: 'chat' as never })
+  await new Promise(resolve => setImmediate(resolve))
+  f.mode = 'off'
+  f.recordHold = null
+  release()
+  await pending
+  assert.deepEqual(f.ran, [])
+  assert.deepEqual(f.records.map(entry => entry.answer), ['yes', 'withdrawn'])
 })
 
 test('a button whose command is a declared step asks first; a yes runs it, a no does not, and each answer is recorded', async () => {

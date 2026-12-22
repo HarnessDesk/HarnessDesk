@@ -7,6 +7,20 @@ the rule is the last line of its section.
 
 ---
 
+## The host holds plugin questions — 2026-12-21
+
+A hook's Ask uses the conversation's plugin-step approval. Its answer
+belongs to one tool call and ends with that call's turn. The host records
+the answer and gives the caller a plain refusal when it cannot proceed.
+
+A declared command step uses the same host policy and answer handling on
+the desk and phone. Its question holds the command, argument, conversation
+and declaration. An answer consumes that question once, on the surface
+that opened it. The host records the decision before dispatch and checks
+that the original step is still current afterward.
+
+---
+
 ## Quiet is a reading of activity — 2026-12-15
 
 Some agents report each step and others can work between reports for a long

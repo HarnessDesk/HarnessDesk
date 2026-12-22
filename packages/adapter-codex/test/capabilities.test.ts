@@ -201,6 +201,29 @@ for (const [mode, errorField] of [
   })
 }
 
+test('an unresolved hook ask refuses the tool with a plain reply', async (t) => {
+  const kernel = new ExtensionKernel()
+  let calls = 0
+  await loadPlugin(kernel, 'demo', (ctx) => {
+    ctx.tools.register({
+      name: 'shout', description: '', inputSchema: {},
+      execute: () => { calls++; return 'ran' },
+    })
+    ctx.hooks.register({
+      event: 'preToolUse',
+      handle: () => ({ decision: 'ask', reason: 'Please check first' }),
+    })
+  })
+  const { runtime, events } = await start(kernel)
+  t.after(async () => { await runtime.dispose(); await kernel.dispose() })
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'go' }])
+  await waitFor(() => notices(events).some(message => message.startsWith('TOOL_ANSWER')), 'the refusal')
+  const answer = notices(events).find(message => message.startsWith('TOOL_ANSWER'))
+  assert.match(answer ?? '', /success=false.*The person did not allow .*shout\./)
+  assert.equal(calls, 0)
+})
+
 test('a tool from an unloaded plugin fails with a readable explanation', async (t) => {
   const kernel = new ExtensionKernel()
   await loadPlugin(kernel, 'demo', (ctx) => {

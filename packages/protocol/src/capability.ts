@@ -864,7 +864,7 @@ export interface CapabilityRegistry {
   invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult>
 
   /** Runs matching hooks in priority order; the first non-allow verdict wins. */
-  runHooks(invocation: HookInvocation): Promise<HookVerdict>
+  runHooks(invocation: HookInvocation, toolId?: ContributionId): Promise<HookVerdict>
 
   /** Resolves context contributions into text to fold into a turn. */
   resolveContext(query: ScopeQuery): Promise<readonly { label: string; text: string }[]>

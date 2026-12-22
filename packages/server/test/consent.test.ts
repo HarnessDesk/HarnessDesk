@@ -11,6 +11,8 @@ import {
   runtimeId,
   sessionId,
   type ConsentMode,
+  type CapabilityRegistry,
+  type ContributionId,
   type ConsentRecordEntry,
   type PermissionApproval,
   type PluginAction,
@@ -19,7 +21,7 @@ import {
   type Session,
 } from '@harnessdesk/protocol'
 
-import type { HeldQuestion } from '../src/ceilings/gate.js'
+import { GatedRegistry, type HeldQuestion } from '../src/ceilings/gate.js'
 import { ConsentGate, type HeldAnswer } from '../src/consent/gate.js'
 import { ConsentPolicy, consentBinding, consentProject } from '../src/consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog, UnreadablePolicyError, type ConsentBinding } from '../src/consent/store.js'
@@ -83,6 +85,47 @@ const gate = (said: HeldAnswer | ((question: HeldQuestion, waitMs: number) => He
   })
   return { subject, policy, record, clock, asked, directory }
 }
+
+test('a hook asks once per tool call and runs only after an explicit yes', async t => {
+  for (const [said, answer, runs] of [
+    ['unanswered', 'no', 0], ['refused', 'no', 0], ['allowed', 'yes', 1], ['stopped', 'withdrawn', 0],
+  ] as const) {
+    await t.test(said, async () => {
+      const turn = new AbortController()
+      const g = gate(question => {
+        assert.equal(question.summary, 'Run upload')
+        assert.deepEqual(question.facts, [{ key: 'hook', label: 'Hook reason', value: 'Check this build first.' }])
+        assert.deepEqual(question.options?.map(option => option.id), ['allow', 'refuse'])
+        assert.equal(calls, 0, 'the tool waits while the question is open')
+        if (said === 'stopped') { turn.abort(); return 'allowed' }
+        return said
+      })
+      let calls = 0
+      const id = 'upload-id' as ContributionId
+      const registry = new GatedRegistry({
+        list: () => [{ id, name: 'upload', revision: 1, owner: 'shipper#1' }],
+        plugins: () => [{ instanceId: 'shipper#1', identity: { id: 'shipper', name: 'Shipper' } }],
+        runHooks: async () => ({ decision: 'ask', reason: 'Check this build first.' }),
+        invokeTool: async () => { calls++; return { ok: true, content: [] } },
+      } as unknown as CapabilityRegistry, () => null, {
+        consent: () => g.subject,
+        live: () => true,
+        signalFor: () => turn.signal,
+      })
+      // Use the gate's simulated clock to settle a deadline immediately in this test.
+      g.clock.now = Date.now()
+      const scope = { ...conversation }
+      const args = { build: '42' }
+      const verdict = await registry.runHooks({ event: 'preToolUse', scope, toolName: 'upload', arguments: args }, id)
+      if (verdict.decision === 'allow') await registry.invokeTool(id, args, scope)
+      else assert.deepEqual(verdict, { decision: 'deny', reason: 'The person did not allow upload.' })
+      assert.equal(calls, runs)
+      assert.equal(g.asked.length, 1)
+      const [entry] = await g.record.recent()
+      assert.deepEqual([entry?.plugin, entry?.action, entry?.answer, entry?.fromNowOn], ['shipper', null, answer, undefined])
+    })
+  }
+})
 
 test('Off refuses, Observe is a dry run, Act goes ahead — all without asking, and all recorded', async () => {
   const g = gate()

@@ -939,9 +939,15 @@ export class ExtensionKernel implements CapabilityRegistry {
   }
 
   /** Runs the command called `name`; with `owner`, a plugin's instance id, only that plugin's. */
-  async runCommand(name: string, argument: string, scope: ScopeQuery, owner?: string): Promise<boolean> {
+  async runCommand(
+    name: string,
+    argument: string,
+    scope: ScopeQuery,
+    owner?: string,
+    expected?: { readonly id: string; readonly revision: number; readonly action?: string },
+  ): Promise<boolean> {
     const found = this.#store.list('command', scope).find((entry) => entry.name === name && (owner === undefined || String(entry.owner) === owner))
-    if (!found) return false
+    if (!found || (expected && (found.id !== expected.id || found.revision !== expected.revision || found.action !== expected.action))) return false
     const handler = this.#store.get(found.id)?.command
     if (!handler) return false
     try {

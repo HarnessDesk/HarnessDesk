@@ -381,7 +381,11 @@ export const createDefaultHost = (
     new CallSignalRegistry(extensions, scope => host.toolCallSignal(scope)),
     scope => host.computerInvocation(scope)),
     // The desk's own `deliver_files`, for every runtime whose sessions take the desk's tools; none until the host below exists.
-    () => { try { return host.deliveries } catch { return null } }), () => host.ceilingGate)
+    () => { try { return host.deliveries } catch { return null } }), () => host.ceilingGate, {
+    consent: () => host.consentPort,
+    signalFor: scope => host.toolCallSignal(scope),
+    live: scope => host.hookCallerLive(scope),
+  })
 
   // Whether a newer build of an agent is published: one registry read a day
   // per package, cached here, and off entirely with HARNESSDESK_NO_UPDATE_CHECK.

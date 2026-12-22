@@ -147,7 +147,7 @@ import {
   type IosInvocationAuthority,
   type ScopeQuery,
   type WorkspaceAdmission,
-  type SessionId,
+  type CommandContribution,
   type ToolResult,
   type UiDecoration,
   readPluginActions,
@@ -3865,20 +3865,34 @@ export class SupervisedExtensionHost {
     if (member.proc) await member.proc.reconfigure(config)
   }
 
+  #commandMember(name: string, owner?: string) {
+    return [...this.#members.values()].find(member => member.enabled && member.proc?.contributions.some(
+      entry => entry.kind === 'command' && entry.name === name && (owner === undefined || String(entry.owner) === owner),
+    ))
+  }
+
+  commandFor(name: string, scope: ScopeQuery, owner?: string): CommandContribution | undefined {
+    const own = this.#kernel.list('command', scope).find(entry => entry.name === name && (owner === undefined || String(entry.owner) === owner))
+    return own ?? this.#commandMember(name, owner)?.proc?.contributions.find(
+      (entry): entry is CommandContribution => entry.kind === 'command' && entry.name === name && scopeApplies(entry.scope, canonicalScopeQuery(scope)),
+    )
+  }
+
   async runCommand(
     name: string,
     argument: string,
-    scope: { sessionId?: SessionId },
-    plugin?: string,
+    scope: ScopeQuery,
+    owner?: string,
+    expected?: CommandContribution,
   ): Promise<boolean> {
-    if (await this.#kernel.runCommand(name, argument, scope, plugin)) return true
-    const owner = [...this.#members.values()].find((member) =>
-      member.enabled && member.proc?.contributions.some((entry) => entry.kind === 'command' && entry.name === name && (plugin === undefined || String(entry.owner) === plugin)))
-    if (!owner?.proc) return false
-    // The command exists over there; a failure is an answer, not an absence.
+    if (await this.#kernel.runCommand(name, argument, scope, owner, expected)) return true
+    const proc = this.#commandMember(name, owner)?.proc
+    if (!proc) return false
+    if (expected && !proc.contributions.some(entry => entry.kind === 'command' && entry.id === expected.id && entry.revision === expected.revision && entry.action === expected.action)) return false
     const profile = this.#browserResolver(scope)
-    const { handled } = await owner.proc.call('command/run', {
+    const { handled } = await proc.call('command/run', {
       name, argument, scope,
+      ...(expected ? { expected: { id: proc.strip(expected.id), revision: expected.revision, ...(expected.action === undefined ? {} : { action: expected.action }) } } : {}),
       ...(profile ? { browser: { invocation: 'pending-parent-lease', profile } } : {}),
     })
     return handled

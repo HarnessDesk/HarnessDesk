@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **The desk waits for your answer when a plugin hook asks.** Declared plugin commands also follow the project's consent settings from the composer, palette and panels.
 - **The phone's done-today and Dashboard finished counts no longer come out low.** An ongoing conversation could lower the count of finished work when its live update time differed from the activity time the desk had saved.
 - **The phone shows when a background job ends.** An agent's reply could appear without the job that prompted it. When no turn started, the desk's note about why was missing from the phone.
 - **A reopened conversation tells you when its previous model is no longer offered.** The desk used to switch models without showing the note. You can turn the note off in Settings › Notifications.

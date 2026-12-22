@@ -701,6 +701,16 @@ Built-in plugins' hooks run first, in their own priority order, and the
 installed plugins' hooks follow; a built-in `deny` or `ask` therefore
 decides before any installed plugin is asked.
 
+A `preToolUse` ask waits on the host's plugin-step approval card. It shows
+the hook's reason and the tool's name and records the person's one-time
+answer. A call with no explicit approval by its deadline, or whose turn or
+conversation ends while it waits, is refused.
+
+The desk and phone send declared command steps through the same host check.
+A question holds the resolved command and argument in memory. The host
+consumes its ID on the answering surface, records the answer and rechecks
+the command before dispatching it.
+
 **A hook that cannot run:**
 - A `preToolUse` hook that throws denies the tool call, an observer that
   throws is logged and skipped, and a handler still pending after its own

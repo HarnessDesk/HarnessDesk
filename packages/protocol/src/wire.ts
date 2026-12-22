@@ -3716,6 +3716,15 @@ export interface HostMethods {
       /** The plugin whose command it is, by instance id: a panel's button runs its own plugin's command and no other. */
       readonly owner?: string
     }
+    result: {
+      readonly handled: boolean
+      readonly ask?: import('./phone-cards.js').PhoneCardAsk
+      readonly refusal?: string
+    }
+  }
+  /** Answers the desk's question about the exact command call it is holding. */
+  'command/answer': {
+    params: { readonly ask: string; readonly yes: boolean }
     result: { readonly handled: boolean }
   }
   /** A context chip's text, produced by its plugin when the message is sent. */
