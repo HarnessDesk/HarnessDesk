@@ -17,7 +17,7 @@ export const OUTSIDE_TURN_CALL_MS = 37 * 60_000
  * `outsideTurnMs` whatever its caller does.
  */
 export class TurnSignals {
-  readonly #turns = new Map<string, AbortController>()
+  readonly #turns = new Map<string, { readonly id: string; readonly controller: AbortController }>()
   readonly #outsideTurnMs: number
 
   constructor(outsideTurnMs: number = OUTSIDE_TURN_CALL_MS) {
@@ -25,10 +25,12 @@ export class TurnSignals {
   }
 
   /** The conversation's turn started: its calls share its life from now on. One still open from before is over. */
-  begin(runtime: string, sessionId: string): void {
+  begin(runtime: string, sessionId: string, id: string): void {
     const key = TurnSignals.#key(runtime, sessionId)
-    this.#turns.get(key)?.abort()
-    this.#turns.set(key, new AbortController())
+    const previous = this.#turns.get(key)
+    if (previous?.id === id) return
+    previous?.controller.abort()
+    this.#turns.set(key, { id, controller: new AbortController() })
   }
 
   /**
@@ -37,24 +39,33 @@ export class TurnSignals {
    */
   signalFor(scope: ScopeQuery): AbortSignal | undefined {
     if (scope.runtime === undefined || scope.sessionId === undefined) return undefined
-    return this.#turns.get(TurnSignals.#key(String(scope.runtime), String(scope.sessionId)))?.signal
-      ?? AbortSignal.timeout(this.#outsideTurnMs)
+    const turn = this.#turns.get(TurnSignals.#key(String(scope.runtime), String(scope.sessionId)))
+    if (scope.turnId !== undefined && scope.turnId !== turn?.id) return AbortSignal.abort()
+    return turn?.controller.signal ?? AbortSignal.timeout(this.#outsideTurnMs)
   }
 
   /** Keep the stopped signal in place until the runtime reports the end or starts another turn. */
   stop(runtime: string, sessionId: string): void {
     const key = TurnSignals.#key(runtime, sessionId)
-    const controller = this.#turns.get(key) ?? new AbortController()
-    this.#turns.set(key, controller)
-    controller.abort()
+    const turn = this.#turns.get(key)
+    turn?.controller.abort()
   }
 
-  /** The conversation's turn is over — finished, failed or interrupted — or, without `sessionId`, the runtime is gone. */
+  /** Only the turn that completed may withdraw its calls. */
+  complete(runtime: string, sessionId: string, id: string): void {
+    const key = TurnSignals.#key(runtime, sessionId)
+    const turn = this.#turns.get(key)
+    if (turn?.id !== id) return
+    this.#turns.delete(key)
+    turn.controller.abort()
+  }
+
+  /** Releases a conversation, or all of a runtime's conversations. */
   end(runtime: string, sessionId?: string): void {
-    for (const [key, controller] of this.#turns) {
+    for (const [key, turn] of this.#turns) {
       if (sessionId === undefined ? key.startsWith(`${runtime}\u0000`) : key === TurnSignals.#key(runtime, sessionId)) {
         this.#turns.delete(key)
-        controller.abort()
+        turn.controller.abort()
       }
     }
   }

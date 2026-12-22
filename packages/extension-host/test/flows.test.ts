@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { Interface } from 'node:readline'
 import { after, test } from 'node:test'
 
+import { PluginHostProcess } from '../src/supervisor.js'
 import { Hosts } from './hosts.js'
 
 test('an extension peer predating command registration binding cannot negotiate a Flow session', () => {
@@ -14,6 +15,33 @@ test('an extension peer predating command registration binding cannot negotiate 
   const out = execFileSync(process.execPath, [fileURLToPath(new URL('../src/child.js', import.meta.url))], { input, encoding: 'utf8' })
   const hello = out.trim().split('\n').map(line => JSON.parse(line)).find(message => message.id === 1)
   assert.match(hello?.error?.message ?? '', /extension protocol 36, not 35/)
+})
+
+for (const mismatch of ['refusal', 'version'] as const) test(`the parent retires a child after a hello ${mismatch} and negotiates again`, async t => {
+  let starts = 0
+  let firstPid: number | undefined
+  const host = new PluginHostProcess({ beforeStart: async () => { starts++ } })
+  t.after(() => host.dispose())
+  const emit = Interface.prototype.emit
+  t.mock.method(Interface.prototype, 'emit', function (this: Interface, event: string, ...args: unknown[]) {
+    if (event === 'line' && typeof args[0] === 'string' && args[0].startsWith('{')) {
+      const frame = JSON.parse(args[0])
+      if (frame.result?.protocolVersion === 36 && firstPid === undefined) {
+        firstPid = frame.result.pid
+        args[0] = JSON.stringify(mismatch === 'version' ? { ...frame, result: { ...frame.result, protocolVersion: 35 } }
+          : { id: frame.id, error: { message: 'Unsupported extension protocol.' } })
+      }
+    }
+    return Reflect.apply(emit, this, [event, ...args])
+  })
+  const opening = host.ensure()
+  const earlyCall = host.call('host/stats', {})
+  await Promise.all([assert.rejects(opening, /protocol/i), assert.rejects(earlyCall, /protocol/i)])
+  assert.equal(host.alive, false)
+  const running = await host.call('host/stats', {})
+  assert.equal(host.alive, true)
+  assert.equal(starts, 2)
+  assert.notEqual(running.pid, firstPid)
 })
 
 const hosts = new Hosts()

@@ -22,6 +22,7 @@ import {
   type HookEvent,
   type HookInvocation,
   type HookVerdict,
+  type HookAsk,
   type HookCheck,
   type JsonSchema,
   type PluginIdentity,
@@ -778,7 +779,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       if ('error' in decided) return { ok: false, error: decided.error }
       consent = decided
     }
-    if (toolCallSignal()?.aborted) return { ok: false, error: CONSENT_WITHDRAWN }
+    if (toolCallSignal()?.aborted || this.#store.get(id) !== entry) return { ok: false, error: CONSENT_WITHDRAWN }
     let redact: ((text: string) => string) | undefined
     this.#invocations.set(owner, (this.#invocations.get(owner) ?? 0) + 1)
     try {
@@ -796,9 +797,10 @@ export class ExtensionKernel implements CapabilityRegistry {
       // below: `ctx.fs` paths and their boundary, `ctx.workspace` (whose branch is unknown for any checkout but the
       // open one) and `ctx.shell`. With several Teams open, a relative read resolved against the open folder read
       // another Team's files.
+      const consentOwner = () => this.#store.get(id) === entry ? this.#consentOwner(owner) : undefined
       const execute = () => this.#runtime.withContextWorkspace(workspaceRoot, () =>
         inShellWorkspace(workspaceRoot, () => asActor('agent', () => inForgeInvocation(owner, scope, () => withIosScope(scope, () =>
-          withConsentCall(owner, scope, () => this.#consentOwner(owner), () => withConsentToken(consent?.token, () => entry.executor!(args, scope))))))), admission.enterCheckout)
+          withConsentCall(owner, scope, consentOwner, () => withConsentToken(consent?.token, () => entry.executor!(args, scope))))))), admission.enterCheckout)
       // Mask the final serialization, including nested steps, protocol JSON and
       // thrown errors, before either the logger or an adapter receives text.
       if (identity && owner.startsWith('browser#')) redact = browserAccess()?.redactor?.(identity)
@@ -819,8 +821,7 @@ export class ExtensionKernel implements CapabilityRegistry {
 
   /**
    * Runs matching hooks in priority order. A deny ends the check; otherwise
-   * the first ask wins. A hook that overruns its deadline is skipped rather than awaited,
-   * because a hung hook would hang the turn.
+   * the asking registrations are returned together.
    */
   async runHooks(invocation: HookInvocation): Promise<HookCheck> {
     const matching = this.#store
@@ -829,13 +830,14 @@ export class ExtensionKernel implements CapabilityRegistry {
       .filter((hook) => !hook.match || (invocation.toolName && hook.match.includes(invocation.toolName)))
       .sort((a, b) => a.priority - b.priority)
 
-    let ask: HookCheck | undefined
+    const asks: HookAsk[] = []
     for (const hook of matching) {
       const verdict = await this.#invokeHook(hook, invocation)
       if (verdict.decision === 'deny') return verdict
-      if (verdict.decision === 'ask') ask ??= { ...verdict, hook }
+      if (verdict.decision === 'ask') asks.push({ hook, reason: verdict.reason })
     }
-    return ask ?? { decision: 'allow' }
+    const [first] = asks
+    return first ? { decision: 'ask', ...first, ...(asks.length > 1 ? { asks } : {}) } : { decision: 'allow' }
   }
 
   /**
@@ -1113,7 +1115,7 @@ export class ExtensionKernel implements CapabilityRegistry {
   /** The plugin an instance id names, as `ctx.consent` and the gate need it: its id, its name and its actions. */
   #consentOwner(owner: string): ConsentOwner | undefined {
     const entry = [...this.#plugins.values()].find((loaded) => String(loaded.instanceId) === owner)
-    return entry ? { plugin: entry.identity.id, pluginName: entry.identity.name, actions: entry.actions } : undefined
+    return entry?.enabled ? { plugin: entry.identity.id, pluginName: entry.identity.name, actions: entry.actions } : undefined
   }
 
   /**

@@ -696,14 +696,16 @@ says it opens in the HarnessDesk app.
 **Hooks** are ordered across plugins the way they are within one. The host
 knows every hook's event, tool match and priority from the snapshots. It
 runs the matching hooks one at a time, in priority order, each in its own
-plugin's process. A denial ends the check. Otherwise the first ask is shown.
+plugin's process. A denial ends the check.
 Built-in plugins' hooks run first in priority order, then installed plugins'
 hooks run in priority order.
 
-A `preToolUse` ask waits on the host's plugin-step approval card. It shows
-the hook's reason and the tool's name and records the person's one-time
-answer. A call with no explicit approval by its deadline, or whose turn or
-conversation ends while it waits, is refused.
+The host combines the tool's declared action and every hook Ask in one
+plugin-step approval. The card identifies the tool provider and the plugins
+that asked. Off or a denial refuses the call before the card appears. The
+call, turn, conversation and registrations must still be live when the
+answer is used. The host records the answer before applying a standing
+choice.
 
 The desk and phone send declared command steps through the same host check.
 A question holds the resolved command and argument in memory. The host

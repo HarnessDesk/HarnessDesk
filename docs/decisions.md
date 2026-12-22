@@ -9,9 +9,11 @@ the rule is the last line of its section.
 
 ## The host holds plugin questions — 2026-12-21
 
-A hook's Ask uses the conversation's plugin-step approval. Its answer
-belongs to one tool call and ends with that call's turn. The host records
-the answer and gives the caller a plain refusal when it cannot proceed.
+The host combines a tool's action policy and its matching hooks in one
+decision. Off or a hook denial refuses the call before an approval appears.
+A question follows the caller, its exact turn and live conversation handle,
+the tool and the hooks that asked. The host records the person's answer
+before saving a standing preference or dispatching the call.
 
 A declared command step uses the same host policy and answer handling on
 the desk and phone. Its question holds the command, argument, conversation

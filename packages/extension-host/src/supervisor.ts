@@ -96,6 +96,7 @@ import {
   consentLedger,
   decideConsent,
   toolConsentQuestion,
+  takeUpstreamConsent,
   toolIsGated,
   upstreamFrom,
   type UpstreamConsent,
@@ -140,6 +141,7 @@ import {
   type ExtensionEvent,
   type ForgeReference,
   type HookInvocation,
+  type HookAsk,
   type HookCheck,
   type JsonSchema,
   type PluginAppInfo,
@@ -418,6 +420,7 @@ export class PluginHostProcess {
   readonly #computerInvocations = new Map<string,{owner:string;invocation:ComputerInvocation;signal:AbortSignal;hold:()=>()=>void;abort:()=>void}>()
   readonly #iosInvocations = new Map<string, { scope: ScopeQuery; owner: string; signal: AbortSignal; hold: () => () => void; abort: () => void }>()
   #child: ChildProcess | null = null
+  #negotiated: ChildProcess | null = null
   #registrationGeneration = randomUUID()
   /**
    * The name the plugin's kernel gave it inside this process (`<id>#<n>`).
@@ -786,7 +789,7 @@ export class PluginHostProcess {
   }
 
   get alive(): boolean {
-    return this.#child?.pid !== undefined && this.#child.exitCode === null && this.#child.signalCode === null
+    return this.#child === this.#negotiated && this.#child?.pid !== undefined && this.#child.exitCode === null && this.#child.signalCode === null
   }
 
   /** Whether it crashed too often and is stopped until someone starts it again. */
@@ -871,6 +874,7 @@ export class PluginHostProcess {
   /** Brings the child up if it is not already. Concurrent callers share one start. */
   async ensure(): Promise<void> {
     if (this.#disposed) throw new Error('The plugin host has been disposed.')
+    if (this.#starting) return this.#starting
     if (this.alive) return
     const failure = this.failure
     if (failure) throw new Error(failure)
@@ -888,10 +892,12 @@ export class PluginHostProcess {
     else await this.#loadInstalled()
   }
 
-  async #loadInstalled(): Promise<void> {
+  async #loadInstalled(starting = false): Promise<void> {
     const config = this.#config
     this.#startingConfig = config
-    await this.call('plugins/loadInstalled', config === null ? {} : { config })
+    const params = config === null ? {} : { config }
+    if (starting) await this.#dispatch('plugins/loadInstalled', params)
+    else await this.call('plugins/loadInstalled', params)
   }
 
   async #start(): Promise<void> {
@@ -990,6 +996,7 @@ export class PluginHostProcess {
     child.on('exit', (code, signal) => {
       if (this.#child !== child) return
       this.#child = null
+      this.#negotiated = null
       this.#watchEnd()
       const limit = this.#limitOf(child)
       this.#lastLimit = limit?.reason ?? null
@@ -1106,52 +1113,50 @@ export class PluginHostProcess {
       throw error
     }
     this.#startedAt = Date.now()
-    const hello = await this.call('host/hello', {
-      protocolVersion: EXTENSION_PROTOCOL_VERSION,
-      ...(this.#options.requestTimeoutScale !== undefined ? { requestTimeoutScale: this.#options.requestTimeoutScale } : {}),
-      inlineBrowser: Boolean(this.#options.browserEngine) || this.#confined,
-      ...(this.#confined ? { confined: true } : {}),
-      // A restarted child starts on the defaults, so where pages open goes
-      // in the greeting rather than being sent once and forgotten.
-      ...(this.#browser ? { browser: this.#browser } : {}),
-      ...(this.#options.plugin
-        ? {
-            plugin: {
-              id: this.#options.plugin.id,
-              directory: this.#confined ? real(this.#options.plugin.directory) : this.#options.plugin.directory,
-              permissions: this.#options.plugin.permissions,
-              ...(this.#options.plugin.proposedApi?.length ? { proposedApi: true } : {}),
-            },
-          }
-        : {}),
-    })
-    this.#logger.info?.('plugin host ready', { pid: hello.pid, plugin: this.#options.plugin?.id })
-    this.#watchStart(child)
-    // A restarted child must reach the same state the crashed one had; a
-    // fresh, empty child answering hook or tool calls would silently allow
-    // what a loaded plugin might have denied. That includes its settings.
-    if (this.#wantInstalled) {
-      try {
-        await this.#loadInstalled()
-      } catch (error) {
-        // A child that could not take the plugin back is not that plugin: it
-        // would answer the hooks and tools the snapshot still names with an
-        // empty kernel. It is ended, without a restart, and the plugin is
-        // shown as failed until someone starts it again.
-        if (this.#child === child) {
-          this.#child = null
-          this.#watchEnd()
-          child.kill('SIGKILL')
-          const reason = error instanceof Error ? error : new Error(String(error))
-          for (const pending of this.#pending.values()) {
-            if (pending.timer) clearTimeout(pending.timer)
-            pending.reject(reason)
-          }
-          this.#pending.clear()
-        }
-        this.#refuse(error)
-        throw error
+    try {
+      const hello = await this.#dispatch('host/hello', {
+        protocolVersion: EXTENSION_PROTOCOL_VERSION,
+        ...(this.#options.requestTimeoutScale !== undefined ? { requestTimeoutScale: this.#options.requestTimeoutScale } : {}),
+        inlineBrowser: Boolean(this.#options.browserEngine) || this.#confined,
+        ...(this.#confined ? { confined: true } : {}),
+        // A restarted child starts on the defaults, so where pages open goes
+        // in the greeting rather than being sent once and forgotten.
+        ...(this.#browser ? { browser: this.#browser } : {}),
+        ...(this.#options.plugin
+          ? {
+              plugin: {
+                id: this.#options.plugin.id,
+                directory: this.#confined ? real(this.#options.plugin.directory) : this.#options.plugin.directory,
+                permissions: this.#options.plugin.permissions,
+                ...(this.#options.plugin.proposedApi?.length ? { proposedApi: true } : {}),
+              },
+            }
+          : {}),
+      })
+      if (hello?.protocolVersion !== EXTENSION_PROTOCOL_VERSION) {
+        throw new Error(`Expected extension protocol ${EXTENSION_PROTOCOL_VERSION}; the plugin host replied with ${hello?.protocolVersion ?? 'no version'}.`)
       }
+      if (this.#child !== child || this.#disposed) throw new Error('The plugin host stopped during negotiation.')
+      this.#negotiated = child
+      this.#logger.info?.('plugin host ready', { pid: hello.pid, plugin: this.#options.plugin?.id })
+      this.#watchStart(child)
+      // Restore the plugin before releasing callers waiting for this start.
+      if (this.#wantInstalled) await this.#loadInstalled(true)
+    } catch (error) {
+      if (this.#child === child) {
+        this.#child = null
+        this.#negotiated = null
+        this.#watchEnd()
+        child.kill('SIGKILL')
+        const reason = error instanceof Error ? error : new Error(String(error))
+        for (const pending of this.#pending.values()) {
+          if (pending.timer) clearTimeout(pending.timer)
+          pending.reject(reason)
+        }
+        this.#pending.clear()
+      }
+      this.#refuse(error)
+      throw error
     }
   }
 
@@ -1175,6 +1180,7 @@ export class PluginHostProcess {
       return
     }
     if (!isChildMessage(parsed)) return
+    if (this.#negotiated !== this.#child && ('request' in parsed || 'notification' in parsed)) return
     if ('request' in parsed) {
       void this.#answer(parsed)
       return
@@ -1255,7 +1261,7 @@ export class PluginHostProcess {
       }
       // A child event may precede the snapshot or never arrive. Readers of
       // list() must see the accepted generation when a Flow or job changes.
-      const step = (entry: CapabilityContribution) => entry.kind === 'flow' || entry.kind === 'job' || entry.kind === 'hook'
+      const step = (entry: CapabilityContribution) => entry.kind === 'flow' || entry.kind === 'job' || entry.kind === 'hook' || entry.kind === 'tool' || entry.kind === 'command'
       if (!isDeepStrictEqual(previous.filter(step), this.#contributions.filter(step)) && this.instanceId) {
         this.#options.onEvent?.({ type: 'contributions/changed', owner: this.instanceId,
           revision: this.#plugins[0]?.revision ?? 0, contributions: this.#contributions })
@@ -2275,10 +2281,11 @@ export class PluginHostProcess {
     const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
     const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
     const owner = plugin ? String(installedInstanceId(plugin.id)) : ''
+    const current = (): boolean => this.alive && typeof params['lease'] === 'string' && this.#capabilityLeases.get(params['lease']) === leased
     if (method === 'consent/use') {
       // Good only for what it was asked about, in the call that asked, while that call is live.
       if (!plugin || !leased?.call || leased.call.signal().aborted) return false
-      return spendConsentToken(params['token'], cleanConsentSpend(params), { instance: owner, scope: leased.call.scope, call: leased.call, ledger: consentLedger })
+      return spendConsentToken(params['token'], cleanConsentSpend(params), { instance: owner, scope: leased.call.scope, call: leased.call, ledger: consentLedger, signal: leased.call.signal(), current })
     }
     if (!plugin || !leased?.call) {
       return { answer: 'no', mode: 'ask', reason: 'Refused: `ctx.consent` asks only during one of this plugin’s own tool calls, for that call’s conversation.' }
@@ -2289,7 +2296,7 @@ export class PluginHostProcess {
         cleanConsentRequest(params),
         { plugin: plugin.id, pluginName: plugin.identity.name, actions: plugin.actions ?? [] },
         {
-          instance: owner, scope: leased.call.scope, call: leased.call, ledger: consentLedger, signal: leased.call.signal(),
+          instance: owner, scope: leased.call.scope, call: leased.call, ledger: consentLedger, signal: leased.call.signal(), current,
           ...(leased.call.waiting ? { waiting: leased.call.waiting } : {}),
         },
       )
@@ -2723,7 +2730,7 @@ export class PluginHostProcess {
     // call() has ensured the child and checked authority; do not yield between
     // minting an invocation's capabilities and sending them to that same child.
     const child = this.#child
-    if (!child?.stdin?.writable) throw new Error('The plugin host is not running.')
+    if (!child?.stdin?.writable || (method !== 'host/hello' && this.#negotiated !== child)) throw new Error('The plugin host is not running.')
     const id = ++this.#nextId
     const hookParams = method === 'hooks/runOne' ? params as PluginHostMethods['hooks/runOne']['params'] : undefined
     let hookTimeoutMs: number | undefined
@@ -3741,6 +3748,11 @@ export class SupervisedExtensionHost {
     this.#kernel.setBrowserResolver(resolve)
   }
 
+  async toolRefusal(id: ContributionId, scope: ScopeQuery): Promise<string | null> {
+    const proc = this.#processFor(id)
+    return proc ? this.#projectRefusalFor(proc, await this.#shellScope(scope)) : null
+  }
+
   async invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
     if (this.#ownsInProcess(id)) return this.#kernel.invokeTool(id, args, scope)
     const proc = this.#processFor(id)
@@ -3749,8 +3761,8 @@ export class SupervisedExtensionHost {
     // plugin's process hears of it; the process runs it only with this say.
     const tool = proc.contributions.find((entry): entry is Extract<CapabilityContribution, { kind: 'tool' }> =>
       entry.kind === 'tool' && String(entry.id) === String(id))
-    let consent: UpstreamConsent | undefined
-    if (tool && toolIsGated(tool)) {
+    let consent: UpstreamConsent | undefined = tool && toolIsGated(tool) ? takeUpstreamConsent() ?? undefined : undefined
+    if (tool && toolIsGated(tool) && !consent) {
       // A plugin the call's project refuses is refused before the person is asked about its step.
       const refusedEarly = await this.#projectRefusalFor(proc, await this.#shellScope(scope))
       if (refusedEarly) return { ok: false, error: refusedEarly }
@@ -3803,7 +3815,8 @@ export class SupervisedExtensionHost {
   async runHooks(invocation: HookInvocation): Promise<HookCheck> {
     const own = await this.#kernel.runHooks(invocation)
     if (own.decision === 'deny') return own
-    let ask = own.decision === 'ask' ? own : undefined
+    const asks: HookAsk[] = own.decision === 'ask'
+      ? [...(own.asks ?? (own.hook ? [{ hook: own.hook, reason: own.reason }] : []))] : []
     const query = invocation.scope ? canonicalScopeQuery(invocation.scope) : undefined
     const matching = [...this.#members.values()]
       .flatMap((member) => (member.enabled && member.proc ? member.proc.contributions : [])
@@ -3823,7 +3836,7 @@ export class SupervisedExtensionHost {
           })
         }
         if (verdict.decision === 'deny') return { decision: 'deny', reason: verdict.reason }
-        if (verdict.decision === 'ask') ask ??= { decision: 'ask', reason: verdict.reason, hook }
+        if (verdict.decision === 'ask') asks.push({ reason: verdict.reason, hook })
       } catch (error) {
         // Fail closed: a review that could not run must not read as approval.
         const message = 'plugin hook request failed'
@@ -3833,7 +3846,8 @@ export class SupervisedExtensionHost {
         return { decision: 'deny', reason: hookFailureReason(member.id, hook.event) }
       }
     }
-    return ask ?? { decision: 'allow' }
+    const [first] = asks
+    return first ? { decision: 'ask', ...first, ...(asks.length > 1 ? { asks } : {}) } : { decision: 'allow' }
   }
 
   /** Every installed plugin that provides context is asked at once; the answers keep install order. */

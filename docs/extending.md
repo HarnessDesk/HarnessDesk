@@ -813,12 +813,13 @@ never needed to: their *outcomes* are what a chip carries.
 
 ### Hooks
 
-Hooks observe, refuse, or ask. They run in priority order. A denial ends the
-check. Otherwise the first ask is shown. A `preToolUse` hook that returns `{ decision: 'ask', reason }`
-puts the reason and tool name on the conversation's approval card. The person
-can allow that call once or refuse it. With no answer by the deadline, or if the
-turn or conversation ends first, the tool does not run. The answer is kept in
-the consent record.
+Hooks observe, refuse, or ask. They run in priority order. The host checks the
+tool's declared action and the matching hooks before putting up a card. A
+denial or Off refuses the call. If a `preToolUse` hook returns
+`{ decision: 'ask', reason }`, the card includes the plugin and its reason
+alongside the tool and any declared action. The host records one answer for
+the call. Cancellation, the deadline, the end of the turn or conversation,
+or the loss of the tool or an asking hook withdraws the question.
 
 A `preToolUse` hook that throws denies the tool call, an observer that
 throws is logged and skipped, and a handler still pending after its own budget

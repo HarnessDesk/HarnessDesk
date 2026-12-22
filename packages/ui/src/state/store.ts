@@ -2031,6 +2031,12 @@ export class AppStore {
         }
         if (notification.method === 'chats/rootsChanged') this.#applyChatRoots(notification.params)
         if (notification.method === 'app/approvals/changed') this.#applyApprovals(notification.params)
+        if (notification.method === 'command/questionClosed') {
+          const { ask } = notification.params
+          const commandWithdrawals = new Set([...this.#snapshot.commandWithdrawals, ask].slice(-64))
+          const commandQuestion = this.#snapshot.commandQuestion
+          this.#patch({ commandWithdrawals, ...(commandQuestion?.ask.ask === ask ? { commandQuestion: null } : {}) })
+        }
         if (notification.method === 'account/changed') {
           this.#harnessDeskAccountRequested = true
           this.#harnessDeskAccountRevision += 1
@@ -13043,7 +13049,7 @@ export class AppStore {
         ...(owner ? { owner } : {}),
       })
       if (result.refusal) this.resultNotice('warning', result.refusal)
-      if (result.ask && key === this.#snapshot.activeSessionKey) {
+      if (result.ask && !this.#snapshot.commandWithdrawals.has(result.ask.ask) && key === this.#snapshot.activeSessionKey) {
         if (onAsk) onAsk(result.ask)
         else this.#patch({ commandQuestion: { ask: result.ask, label: `Run /${name}`, at: key } })
       }

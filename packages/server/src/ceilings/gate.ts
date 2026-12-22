@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import {
-  allowsWrite, testRunTool,
+  allowsWrite, DESK_HOST_TOOL_OWNER, testRunTool,
   narrower,
   reaches,
   type CapabilityContribution,
@@ -18,9 +18,10 @@ import {
   type ScopeQuery,
   type SeatCeiling,
   type ToolResult,
+  type ToolContribution,
 } from '@harnessdesk/protocol'
 
-import { toolCallSignal, toolCallWaiting, withToolCallSignal } from '@harnessdesk/cordis-host'
+import { toolCallSignal, toolCallWaiting, toolConsentQuestion, toolIsGated, upstreamFrom, withToolCallSignal, withUpstreamConsent } from '@harnessdesk/cordis-host'
 
 import type { ConsentGate } from '../consent/gate.js'
 import type { GrantResolution } from '../grants/resolve.js'
@@ -336,19 +337,28 @@ export class CeilingGate {
 
 const HOOK_ASK_MS = 5 * 60_000
 const hookRefusal = (name: string): string => `The person did not allow ${name}.`
+const deskTool = { plugin: DESK_HOST_TOOL_OWNER, pluginName: 'HarnessDesk', actions: [] } as const
 
-/** The capability registry with one ceiling gate in front of all tool calls. */
+interface ToolApproval {
+  readonly consent: () => Pick<ConsentGate, 'decide'>
+  readonly signalFor: (scope: ScopeQuery) => AbortSignal | undefined
+  readonly live: (scope: ScopeQuery) => boolean
+  readonly refusal?: (id: ContributionId, scope: ScopeQuery) => Promise<string | null> | undefined
+}
+
+type Reviewed<T> = { readonly ok: true; readonly result: T } | { readonly ok: false; readonly reason: string }
+
+const sameRegistration = (expected: CapabilityContribution, entry: CapabilityContribution): boolean =>
+  entry.id === expected.id && entry.owner === expected.owner && entry.revision === expected.revision
+
+/** The capability registry with the host's decision in front of tool dispatch. */
 export class GatedRegistry implements CapabilityRegistry {
   readonly handlesToolHooks = true as const
 
   constructor(
     private readonly inner: CapabilityRegistry,
     private readonly gate: () => CeilingGate | null,
-    private readonly hooks?: {
-      readonly consent: () => Pick<ConsentGate, 'decide'>
-      readonly signalFor: (scope: ScopeQuery) => AbortSignal | undefined
-      readonly live: (scope: ScopeQuery) => boolean
-    },
+    private readonly approval?: ToolApproval,
   ) {}
 
   list<K extends ContributionKind>(kind: K, query?: ScopeQuery): readonly Extract<CapabilityContribution, { kind: K }>[] {
@@ -360,79 +370,118 @@ export class GatedRegistry implements CapabilityRegistry {
   }
 
   invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
-    return withToolCallSignal(this.hooks?.signalFor(scope), () => this.#invokeTool(id, args, scope))
+    return withToolCallSignal(this.approval?.signalFor(scope), async () => {
+      const tool = this.inner.list('tool', scope).find(entry => entry.id === id)
+      if (!tool) return { ok: false as const, error: 'That tool is no longer available.' }
+      return this.#dispatch(tool, args, scope)
+    })
   }
 
-  async #invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
-    const tool = this.inner.list('tool', scope).find(entry => entry.id === id)
-    if (!tool) return { ok: false, error: 'That tool is no longer available.' }
-    const signal = toolCallSignal()
-    const invocation = { event: 'preToolUse', toolName: tool.name, arguments: args, scope } as const
-    const refusal = { ok: false, error: hookRefusal(tool.name) } as const
-    if (signal?.aborted) return refusal
-    const verdict = await this.inner.runHooks(invocation)
-    if (verdict.decision === 'deny') return { ok: false, error: verdict.reason }
-    if (signal?.aborted) return refusal
+  /** The bridge identified an attached server and admitted it through the Seat's ceiling. */
+  invokeAttachedTool(
+    name: string, server: string, args: unknown, scope: ScopeQuery, current: () => boolean, invoke: () => Promise<unknown>,
+  ): Promise<Reviewed<unknown>> {
+    return this.#review({ name, title: `${server}/${name}`, inputSchema: {} }, args, scope, current, invoke)
+  }
 
-    if (verdict.decision === 'ask') {
-      const hooks = this.hooks, asking = verdict.hook
-      const plugins = this.inner.plugins()
-      const asker = plugins.find(plugin => plugin.instanceId === asking?.owner)
-      const target = plugins.find(plugin => plugin.instanceId === tool.owner)
-      if (!hooks || !signal || !asking || !asker || !target || !hooks.live(scope)) return refusal
-      const matchesHook = (entry: CapabilityContribution): boolean =>
-        entry.kind === 'hook' && entry.id === asking.id && entry.owner === asking.owner && entry.revision === asking.revision
-      const current = (): boolean => this.inner.list('hook', scope).some(matchesHook)
-        && this.inner.plugins().some(plugin => plugin.instanceId === asking.owner && plugin.enabled && plugin.state.type === 'active')
-      const withdrawn = new AbortController()
-      const unsubscribe = this.inner.subscribe(event => {
-        const removed = (event.type === 'plugin/removed' && event.instanceId === asking.owner)
-          || (event.type === 'plugin/updated' && event.plugin.instanceId === asking.owner
-            && (!event.plugin.enabled || event.plugin.state.type !== 'active'))
-          || (event.type === 'contributions/changed' && event.owner === asking.owner && !event.contributions.some(matchesHook))
-        if (removed || !current()) withdrawn.abort()
-      })
-      try {
-        if (!current()) withdrawn.abort()
-        return await withToolCallSignal(withdrawn.signal, async () => {
-          const life = toolCallSignal()!
-          const waiting = toolCallWaiting()
-          const answer = await hooks.consent().decide({
-            plugin: asker.identity.id,
-            pluginName: asker.identity.name,
-            action: null,
-            sentence: `Run ${tool.name}`,
-            details: [
-              { key: 'tool-plugin', label: 'Tool plugin', value: target.identity.name },
-              { key: 'hook', label: 'Hook reason', value: verdict.reason },
-            ],
-            toolPlugin: target.identity.id,
-            deadlineAt: Date.now() + HOOK_ASK_MS,
-            scope,
-            digest: randomUUID(),
-            signal: life,
-            ...(waiting ? { waiting } : {}),
-          }).catch(() => null)
-          if (answer?.answer !== 'yes' || life.aborted || !hooks.live(scope) || !current()) return refusal
-          return this.#dispatch(tool, args, scope)
+  async #review<T>(
+    tool: Pick<ToolContribution, 'name' | 'title' | 'inputSchema' | 'requiresApproval' | 'action'>,
+    args: unknown,
+    scope: ScopeQuery,
+    targetCurrent: () => boolean,
+    run: () => Promise<T>,
+    registration?: ToolContribution,
+  ): Promise<Reviewed<T>> {
+    const refusal = () => ({ ok: false, reason: hookRefusal(tool.name) } as const)
+    const active = (owner: string) => this.inner.plugins().find(plugin => plugin.instanceId === owner && plugin.enabled && plugin.state.type === 'active')
+    const hostOwned = !registration || registration.owner === DESK_HOST_TOOL_OWNER
+    const target = !hostOwned && active(registration.owner)
+    if ((!hostOwned && !target) || !targetCurrent() || toolCallSignal()?.aborted) return refusal()
+    const owner = target ? { plugin: target.identity.id, pluginName: target.identity.name, actions: target.actions ?? [] } : deskTool
+    const rejected = registration && await this.approval?.refusal?.(registration.id, scope)
+    if (rejected) return { ok: false, reason: rejected }
+    const verdict = await this.inner.runHooks({ event: 'preToolUse', toolName: tool.name, arguments: args, scope })
+    if (verdict.decision === 'deny') return { ok: false, reason: verdict.reason }
+
+    const gated = toolIsGated(tool)
+    const asking = verdict.decision === 'ask' ? verdict.asks ?? (verdict.hook ? [{ hook: verdict.hook, reason: verdict.reason }] : []) : []
+    const askers = asking.flatMap(({ hook, reason }) => {
+      const plugin = active(hook.owner)
+      return plugin ? [{ hook, reason, plugin }] : []
+    })
+    if (verdict.decision === 'ask' && (askers.length === 0 || askers.length !== asking.length)) return refusal()
+    const watched = [...(registration && !hostOwned ? [registration] : []), ...askers.map(ask => ask.hook)]
+    const current = (): boolean => targetCurrent()
+      && (!scope.runtime || !scope.sessionId || !this.approval || this.approval.live(scope))
+      && watched.every(entry => active(entry.owner) &&
+        this.inner.list(entry.kind, scope).some(candidate => sameRegistration(entry, candidate)))
+    const withdrawn = new AbortController()
+    const unsubscribe = this.inner.subscribe(event => {
+      const retired = watched.some(entry =>
+        (event.type === 'plugin/removed' && event.instanceId === entry.owner)
+        || (event.type === 'plugin/updated' && event.plugin.instanceId === entry.owner &&
+          (!event.plugin.enabled || event.plugin.state.type !== 'active'))
+        || (event.type === 'contributions/changed' && event.owner === entry.owner &&
+          !event.contributions.some(candidate => sameRegistration(entry, candidate))))
+      if (retired || !current()) withdrawn.abort()
+    })
+    try {
+      return await withToolCallSignal(withdrawn.signal, async () => {
+        const signal = toolCallSignal()!
+        if (!current() || signal.aborted) return refusal()
+        if (!gated && !askers.length) return { ok: true, result: await run() }
+        const approval = this.approval
+        if (!approval) return askers.length ? refusal() : { ok: true, result: await run() }
+        const leader = askers[0]?.plugin
+        const attribution = leader && !gated
+          ? { plugin: leader.identity.id, pluginName: leader.identity.name, actions: [] }
+          : owner
+        const waiting = toolCallWaiting()
+        const question = toolConsentQuestion({
+          ...attribution, tool, args, scope, now: Date.now(), signal, ...(waiting ? { waiting } : {}),
         })
-      } finally {
-        unsubscribe()
-      }
+        if ('refused' in question) return { ok: false, reason: question.refused }
+        const reviewed = leader ? {
+          ...question,
+          hookAsk: true as const,
+          toolPlugin: owner.plugin,
+          deadlineAt: Date.now() + HOOK_ASK_MS,
+          digest: randomUUID(),
+          details: [
+            { key: 'tool-plugin', label: 'Tool provider', value: owner.pluginName },
+            ...askers.flatMap(({ plugin, reason }, index) => [
+              ...(gated || index > 0 ? [{ key: `hook-plugin-${index}`, label: 'Asking plugin', value: plugin.identity.name }] : []),
+              { key: `hook-${index}`, label: 'Hook reason', value: reason },
+            ]),
+            ...question.details,
+          ],
+        } : question
+        const digest = registration
+          ? JSON.stringify([registration.id, registration.revision, scope.turnId, reviewed.digest])
+          : reviewed.digest
+        const decided = await approval.consent().decide({ ...reviewed, digest, current }).catch(() => null)
+        const grant = decided && upstreamFrom(question, decided)
+        if (!grant || !current() || signal.aborted) {
+          return leader && decided?.mode !== 'off' ? refusal() : { ok: false, reason: decided?.reason ?? hookRefusal(tool.name) }
+        }
+        return { ok: true, result: await withUpstreamConsent(gated ? grant : undefined, run) }
+      })
+    } finally {
+      unsubscribe()
     }
-    return this.#dispatch(tool, args, scope)
   }
 
-  async #dispatch(tool: Extract<CapabilityContribution, { kind: 'tool' }>, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
-    const run = async (): Promise<ToolResult> => {
-      if (toolCallSignal()?.aborted || !this.inner.list('tool', scope).some(entry => entry.id === tool.id && entry.revision === tool.revision)) {
-        return { ok: false, error: hookRefusal(tool.name) }
-      }
-      const result = await this.inner.invokeTool(tool.id, args, scope)
-      void this.inner.runHooks({ event: 'postToolUse', toolName: tool.name, arguments: args, result, scope }).catch(() => {})
-      return result
-    }
+  async #dispatch(tool: ToolContribution, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
+    if (toolCallSignal()?.aborted) return { ok: false, error: hookRefusal(tool.name) }
     const gate = this.gate()
+    const run = async (): Promise<ToolResult> => {
+      const reviewed = await this.#review(tool, args, scope,
+        () => !gate?.closedFor(scope) && this.inner.list('tool', scope).some(entry => sameRegistration(tool, entry)),
+        () => this.inner.invokeTool(tool.id, args, scope), tool)
+      if (!reviewed.ok) return { ok: false, error: reviewed.reason }
+      void this.inner.runHooks({ event: 'postToolUse', toolName: tool.name, arguments: args, result: reviewed.result, scope }).catch(() => {})
+      return reviewed.result
+    }
     if (!gate) return run()
     const plugin = this.inner.plugins().find(one => one.instanceId === tool.owner)
     const beyond = beyondFolders(tool, plugin)

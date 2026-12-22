@@ -216,6 +216,7 @@ export {
   setConsentEngine,
   setConsentPort,
   spendConsentToken,
+  takeUpstreamConsent,
   toolCallSignal,
   toolCallWaiting,
   toolConsentQuestion,

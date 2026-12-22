@@ -308,6 +308,7 @@ export interface FirstSend {
 }
 
 export interface AppSnapshot {
+  readonly commandWithdrawals: ReadonlySet<string>
   readonly commandQuestion: {
     readonly ask: import('@harnessdesk/protocol').PhoneCardAsk
     readonly label: string
@@ -1175,6 +1176,7 @@ const EMPTY: AppSnapshot = {
   workbench: EMPTY_WORKBENCH,
   layout: EMPTY_WORKBENCH.main,
   commandQuestion: null,
+  commandWithdrawals: new Set(),
   activeSessionKey: null,
   adjacentSession: null,
   activeSessionId: null,

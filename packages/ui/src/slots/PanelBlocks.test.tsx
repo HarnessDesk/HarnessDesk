@@ -534,6 +534,16 @@ describe('a button whose command is a declared action', () => {
   const yesButton = (label: string): HTMLButtonElement | undefined =>
     [...document.body.querySelectorAll('button')].find((button) => button.textContent === label && !container.contains(button))
 
+  it('removes a question withdrawn by the host while the panel stays open', () => {
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click(container.querySelector('button')!)
+    expect(asked()).toBe(true)
+    changeSnapshot({ commandWithdrawals: new Set(['held-1']) })
+    expect(asked()).toBe(false)
+    expect(yesButton('Stop all trading')).toBeUndefined()
+    expect(answerCommand).not.toHaveBeenCalled()
+  })
+
   it('withdraws the question when the plugin points the command at another step while it is open', () => {
     mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
     click(container.querySelector('button')!)

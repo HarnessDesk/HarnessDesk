@@ -104,13 +104,8 @@ export class ConsentGate implements ConsentPort {
   async decide(question: ConsentQuestion, requester: Requester = { kind: 'conversation' }): Promise<ConsentAnswer> {
     const project = await this.#options.projectOf(question.scope).catch(() => null)
     const action = question.action
-    const chosen = action && project !== null ? await this.#options.policy.modeFor(project, question.plugin, action) : undefined
-    // No project, no table: nothing lasting applies, and a default the person never saw stands for nothing more than
-    // Ask. Off is kept — refusing is never looser than asking.
-    let mode: ConsentMode = !action ? 'ask' : project === null ? (action.defaultMode === 'off' ? 'off' : 'ask') : chosen ?? action.defaultMode
-    // A lasting yes only where the action allows one, and a dry run only for a step that can be undone, whatever the
-    // table says: anything else is asked.
-    if (action && !consentModeAllowed(action, mode)) mode = 'ask'
+    const policyMode = await this.#mode(question, project)
+    const mode = question.hookAsk && policyMode !== 'off' ? 'ask' : policyMode
     const entry = (answer: ConsentRecordEntry['answer'], by: ConsentAnsweredBy, extra: Partial<ConsentRecordEntry> = {}): ConsentRecordEntry => ({
       ...(requester.kind === 'flow' ? { flow: requester.flow } : {}),
       ...(requester.kind === 'flow' && by === 'person' && requester.device ? { device: requester.device } : {}),
@@ -135,6 +130,9 @@ export class ConsentGate implements ConsentPort {
       if (question.signal?.aborted) return this.#no(entry('withdrawn', 'host'), 'The Flow was stopped.')
       if (this.#now() >= question.deadlineAt) return this.#no(entry('no', 'deadline'), 'The Flow question expired.')
     }
+    if (requester.kind === 'conversation' && !this.#current(question)) {
+      return this.#no(entry('withdrawn', 'host'), WITHDRAWN(question.sentence))
+    }
     switch (mode) {
       case 'off':
         return this.#no(entry('no', 'policy', { reason: `Off in this project’s policy` }),
@@ -144,7 +142,7 @@ export class ConsentGate implements ConsentPort {
       case 'act':
         return this.#yes(entry('yes', 'policy'), { answer: 'yes', mode })
       case 'ask':
-        return this.#ask(question, project, entry, requester)
+        return this.#ask(question, project, entry, requester, policyMode)
     }
   }
 
@@ -181,6 +179,7 @@ export class ConsentGate implements ConsentPort {
     project: string | null,
     entry: (answer: ConsentRecordEntry['answer'], by: ConsentAnsweredBy, extra?: Partial<ConsentRecordEntry>) => ConsentRecordEntry,
     requester: Requester,
+    policyMode: ConsentMode,
   ): Promise<ConsentAnswer> {
     const now = this.#now()
     const when = this.#formatTime(question.deadlineAt)
@@ -197,10 +196,24 @@ export class ConsentGate implements ConsentPort {
       return this.#no(entry('withdrawn', 'host', { reason: 'the call was gone before it was asked' }), WITHDRAWN(question.sentence))
     }
     const action = question.action
-    const standing = action !== null && action.fromNowOn && project !== null
+    const standing = action !== null && action.fromNowOn && project !== null && policyMode === 'ask'
+    const standingHint = question.hookAsk
+      ? 'Sets this action to Act in this project. A hook can still ask about a later call.'
+      : FROM_NOW_ON_HINT
+    const allowed: ConsentAnswer = policyMode === 'observe' ? { answer: 'observe', mode: 'observe' } : { answer: 'yes', mode: 'ask' }
+    const recordAllowed = async (extra?: Partial<ConsentRecordEntry>): Promise<ConsentAnswer> => {
+      const decision = await this.#yes(entry('yes', 'person', extra), allowed)
+      if (requester.kind !== 'conversation' || decision.answer === 'no') return decision
+      if (!this.#current(question)) return this.#no(entry('withdrawn', 'host'), WITHDRAWN(question.sentence))
+      const mode = await this.#mode(question, project)
+      if (mode === 'off' || (mode === 'observe' && decision.answer !== 'observe') || !this.#current(question)) {
+        return this.#no(entry('withdrawn', 'host'), 'The call or its policy changed before the answer could be used.')
+      }
+      return decision
+    }
     const options: ApprovalOption[] = [
       { id: CONSENT_ALLOW, label: 'Allow once', intent: 'approve' },
-      ...(standing ? [{ id: CONSENT_STANDING, label: 'From now on', intent: 'approveAlways' as const, description: FROM_NOW_ON_HINT }] : []),
+      ...(standing ? [{ id: CONSENT_STANDING, label: 'From now on', intent: 'approveAlways' as const, description: standingHint }] : []),
       { id: CONSENT_REFUSE, label: 'Refuse', intent: 'deny' },
     ]
     const undoable = action ? action.undoable : null
@@ -208,6 +221,7 @@ export class ConsentGate implements ConsentPort {
       summary: question.sentence,
       reason: [
         `${question.pluginName} waits for your say before this step.`,
+        ...(policyMode === 'observe' ? ['The project setting allows a dry run only.'] : []),
         ...(action && project === null ? ['The host could not tell which project this conversation works in, so no project setting applies: it is asked.'] : []),
         undoable === true ? 'It can be undone.' : undoable === false ? 'It cannot be undone.' : 'The plugin does not say whether it can be undone.',
         `No answer by ${when} is a no.`,
@@ -233,7 +247,7 @@ export class ConsentGate implements ConsentPort {
         `Not done: the same step was asked again in this conversation, and the newer call waits for the answer. ${question.sentence}.`)
     }
     // The call that asked is gone: whatever the card said, nobody is waiting to act on it.
-    if (question.signal?.aborted && said !== 'refused') {
+    if (!this.#current(question) && said !== 'refused') {
       return this.#no(entry('withdrawn', 'host', { reason: 'the call was gone before an answer it could act on' }), WITHDRAWN(question.sentence))
     }
     if ((said === 'allowed' || said === 'standing') && this.#now() >= question.deadlineAt) {
@@ -251,7 +265,7 @@ export class ConsentGate implements ConsentPort {
     }
     switch (said) {
       case 'allowed':
-        return this.#yes(entry('yes', 'person'), { answer: 'yes', mode: 'ask' })
+        return recordAllowed()
       case 'standing': {
         if (standing && action && project) {
           if (requester.kind === 'flow') {
@@ -271,17 +285,39 @@ export class ConsentGate implements ConsentPort {
             }
             return decision
           }
-          try {
-            await this.#options.policy.standing(project, question.plugin, action)
-            return this.#yes(entry('yes', 'person', { fromNowOn: true }), { answer: 'yes', mode: 'ask' })
-          } catch (error) {
-            // The row could not be saved: the person's yes still stands for this once, and the record says so.
-            this.#options.logger?.warn('a lasting yes could not be saved, so it counts once', { error: error instanceof Error ? error.message : String(error) })
-            return this.#yes(entry('yes', 'person', { reason: 'from now on could not be saved; allowed once' }), { answer: 'yes', mode: 'ask' })
+          const decision = await recordAllowed({ reason: 'From now on requested.' })
+          if (decision.answer === 'no') return decision
+          const recheck = async (): Promise<void> => {
+            const currentProject = await this.#options.projectOf(question.scope)
+            const mode = await this.#options.policy.modeFor(project, question.plugin, action) ?? action.defaultMode
+            if (currentProject !== project || mode === 'off' || mode === 'observe' || !this.#current(question)) {
+              throw new Error('The call or its policy changed.')
+            }
           }
+          let saved: Partial<ConsentRecordEntry>
+          try {
+            await recheck()
+            await this.#options.policy.standing(project, question.plugin, action, recheck)
+            saved = { fromNowOn: true, reason: 'From now on saved.' }
+          } catch (error) {
+            if (!this.#current(question)) return this.#no(entry('withdrawn', 'host'), WITHDRAWN(question.sentence))
+            if (await recheck().then(() => false, () => true)) {
+              return this.#no(entry('withdrawn', 'host'), 'The project or its policy changed before the answer could be used.')
+            }
+            this.#options.logger?.warn('a lasting yes could not be confirmed', { error: String(error) })
+            saved = { reason: error instanceof StandingWriteUncertain
+              ? 'The standing preference could not be confirmed. Check Settings before another run.'
+              : 'From now on could not be saved; allowed once.' }
+          }
+          // This line describes the policy write. The person's answer is already on record.
+          await this.#options.record.append(entry('yes', 'host', saved)).catch((error: unknown) => {
+            this.#options.logger?.warn('the standing choice outcome could not be recorded', { error: String(error) })
+          })
+          if (!this.#current(question)) return this.#no(entry('withdrawn', 'host'), WITHDRAWN(question.sentence))
+          return decision
         }
         // Never offered here, so never taken as more than this once.
-        return this.#yes(entry('yes', 'person'), { answer: 'yes', mode: 'ask' })
+        return recordAllowed()
       }
       case 'refused':
         return this.#no(entry('no', 'person'), `Refused by the person: ${question.sentence}. It was not done.`)
@@ -339,6 +375,18 @@ export class ConsentGate implements ConsentPort {
         (error: unknown) => settle().reject(error),
       )
     })
+  }
+
+  async #mode(question: ConsentQuestion, project: string | null): Promise<ConsentMode> {
+    const { action, plugin } = question
+    if (!action) return 'ask'
+    if (project === null) return action.defaultMode === 'off' ? 'off' : 'ask'
+    const mode = await this.#options.policy.modeFor(project, plugin, action) ?? action.defaultMode
+    return consentModeAllowed(action, mode) ? mode : 'ask'
+  }
+
+  #current(question: ConsentQuestion): boolean {
+    return !question.signal?.aborted && question.current?.() !== false
   }
 
   #label(question: ConsentQuestion): string {

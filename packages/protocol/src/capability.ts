@@ -849,8 +849,12 @@ export type HookVerdict =
   | { readonly decision: 'ask'; readonly reason: string }
 
 /** A registry's verdict. Only the host registry supplies the asking registration. */
+export interface HookAsk {
+  readonly hook: HookContribution
+  readonly reason: string
+}
 export type HookCheck = Exclude<HookVerdict, { decision: 'ask' }> |
-  (Extract<HookVerdict, { decision: 'ask' }> & { readonly hook?: HookContribution })
+  (Extract<HookVerdict, { decision: 'ask' }> & { readonly hook?: HookContribution; readonly asks?: readonly HookAsk[] })
 
 export interface HookInvocation {
   readonly event: HookEvent
@@ -880,7 +884,7 @@ export interface CapabilityRegistry {
   /** This registry runs the hook chain as part of dispatch. */
   readonly handlesToolHooks?: true
 
-  /** A deny ends the check. Otherwise the first ask wins. */
+  /** A deny ends the check. Otherwise the asking registrations are returned together. */
   runHooks(invocation: HookInvocation): Promise<HookCheck>
 
   /** Resolves context contributions into text to fold into a turn. */

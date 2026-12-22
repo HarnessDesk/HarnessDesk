@@ -1,7 +1,8 @@
 import { mkdir } from 'node:fs/promises'
 
+import { toolCallSignal, withToolCall } from '@harnessdesk/cordis-host'
 import type { McpServerSpec } from '@harnessdesk/agent-inventory'
-import { runtimeId, sessionId, type RuntimeId, type SeatId, type SessionId } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, turnId, type RuntimeId, type SeatId, type SessionId } from '@harnessdesk/protocol'
 
 import type { Admission, GatedCall } from '../ceilings/gate.js'
 import type { ToolGatewayBackend } from '../tool-gateway.js'
@@ -25,10 +26,13 @@ import { callStdioMcpServer, listStdioMcpServerTools } from './transport.js'
  */
 
 export interface AttachmentGatewayHost {
-  readonly attachmentsPlane: { liveServersFor(seat: SeatId): readonly LiveServer[] | null }
+  readonly attachmentsPlane: { liveServersFor(seat: SeatId): readonly LiveServer[] | null; liveSignalFor?(seat: SeatId): AbortSignal | undefined }
   readonly registry: { attachmentSeatOf(runtime: RuntimeId, id: SessionId): SeatId | null }
   readonly ceilingGate: { admit(call: GatedCall): Promise<Admission>; closedFor?(scope: GatedCall['scope']): string | null }
   readonly attachmentSignal: AbortSignal
+  invokeAttachedTool(
+    name: string, server: string, args: unknown, scope: GatedCall['scope'], current: () => boolean, invoke: () => Promise<unknown>,
+  ): Promise<{ readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly reason: string }>
   /**
    * The folder every server a Seat reaches runs in: host-owned and empty,
    * under machine state. Not the Seat's checkout — a cloned repository's own
@@ -42,7 +46,7 @@ export const NO_LONGER_REACHABLE = 'This server is no longer reachable from this
 
 export const attachmentGateway = (
   hostOf: () => AttachmentGatewayHost,
-  callerOf: (token: string) => { readonly runtime: string; readonly sessionId: string } | undefined,
+  callerOf: (token: string) => { readonly runtime: string; readonly sessionId: string; readonly turnId?: string | undefined } | undefined,
 ): Required<Pick<ToolGatewayBackend, 'mcpList' | 'mcpCall'>> => {
   // A getter, because the wiring builds this before the host it serves exists.
   const host = {
@@ -63,16 +67,17 @@ export const attachmentGateway = (
     },
   }
   const gateway = new McpToolGateway({
-    serversFor: (seat) =>
-      host.plane.liveServersFor(seat)?.map((one) => ({
+    serversFor: (seat) => {
+      const signal = host.plane.liveSignalFor?.(seat)
+      return host.plane.liveServersFor(seat)?.map((one) => ({
         seat,
         identity: one.identity,
         endpoint: one.endpoint,
-        // Conservative by decision 13: every external server is `merge`
-        // until a trusted desk-owned manifest narrows it, which this phase
-        // does not yet have.
+        ...(signal ? { signal } : {}),
+        // Every external server is merge until a trusted desk-owned manifest narrows it.
         ceiling: 'merge' as const,
-      })) ?? null,
+      })) ?? null
+    },
     callerOf: (token) => {
       const known = callerOf(token)
       if (!known) return null
@@ -110,19 +115,36 @@ export const attachmentGateway = (
         return listStdioMcpServerTools(spec, options)
       })
     },
-    mcpCall: (caller, server, tool, args) => {
-      const initial = caller ? callerOf(caller) : undefined
-      return gateway.call(caller ?? '', server, tool, async (one) => {
-        const { spec, options } = await where(one)
-        const callerScope = caller ? callerOf(caller) : undefined
-        if (!initial || !callerScope || initial.runtime !== callerScope.runtime || initial.sessionId !== callerScope.sessionId || host.registry.attachmentSeatOf(runtimeId(callerScope.runtime), sessionId(callerScope.sessionId)) !== one.seat) throw new Error(EXPIRED_CALLER_REFUSAL)
-        const closed = host.gate.closedFor?.({ runtime: runtimeId(callerScope.runtime), sessionId: sessionId(callerScope.sessionId) })
-        if (closed) throw new Error(closed)
-        return callStdioMcpServer(spec, tool, args, options)
+    mcpCall: async (caller, server, tool, args, signal, waiting) => {
+      const known = caller ? callerOf(caller) : undefined
+      const initial = known && { runtime: known.runtime, sessionId: known.sessionId, turnId: known.turnId }
+      const gateResult = await gateway.call(caller ?? '', server, tool, async one => {
+        if (!initial) return { ok: false as const, reason: EXPIRED_CALLER_REFUSAL }
+        const scope = { runtime: runtimeId(initial.runtime), sessionId: sessionId(initial.sessionId),
+          ...(initial.turnId ? { turnId: turnId(initial.turnId) } : {}) }
+        const life = one.signal
+        const current = (): boolean => {
+          const known = caller ? callerOf(caller) : undefined
+          return known?.runtime === scope.runtime && known.sessionId === scope.sessionId
+            && host.registry.attachmentSeatOf(scope.runtime, scope.sessionId) === one.seat
+            && !host.gate.closedFor?.(scope) && !life?.aborted
+        }
+        if (!current()) return { ok: false as const, reason: EXPIRED_CALLER_REFUSAL }
+        const spec = specOf(one)
+        const callSignal = AbortSignal.any([host.signal, ...(signal ? [signal] : []), ...(life ? [life] : [])])
+        return withToolCall({ signal: callSignal, ...(waiting ? { waiting } : {}) }, () =>
+          hostOf().invokeAttachedTool(tool, server, args, scope, current, async () => {
+            await mkdir(host.cwd, { recursive: true, mode: 0o700 })
+            if (!current()) throw new Error(EXPIRED_CALLER_REFUSAL)
+            const signal = toolCallSignal() ?? callSignal
+            signal.throwIfAborted()
+            return callStdioMcpServer(spec, tool, args, { signal, cwd: host.cwd })
+          }))
       }).catch(error => {
         if (error instanceof Error && error.message === EXPIRED_CALLER_REFUSAL) return { ok: false as const, reason: EXPIRED_CALLER_REFUSAL }
         throw error
       })
+      return gateResult.ok ? gateResult.result : gateResult
     },
   }
 }

@@ -105,7 +105,7 @@ const useCommandPress = (offered: (command: string, argument: string) => boolean
   latest.current.owner = owner
   useEffect(() => () => { latest.current.request++ }, [])
   const current = (held: Asking, state = store.getSnapshot()): boolean =>
-    held.at === state.activeSessionKey && latest.current.owner === held.owner
+    !state.commandWithdrawals.has(held.ask.ask) && held.at === state.activeSessionKey && latest.current.owner === held.owner
     && latest.current.offered(held.command, held.argument)
     && held.version === commandVersion(state, owner, held.command)
 

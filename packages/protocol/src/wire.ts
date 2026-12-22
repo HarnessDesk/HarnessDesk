@@ -4003,6 +4003,7 @@ export type WireNotification =
       readonly params: { readonly id: string; readonly handle?: string; readonly project: string; readonly state: 'running' | 'waiting' | 'idle'; readonly stage?: LeadStage; readonly incident?: import('./lead.js').LeadChatIncidentObservation }
     }
   | { readonly method: 'account/changed'; readonly params: { readonly status: HarnessDeskAccountStatus } }
+  | { readonly method: 'command/questionClosed'; readonly params: { readonly ask: string } }
   | { readonly method: 'phone/changed'; readonly params: PhoneLinkState }
   /** The window's view of the phone screen: the switch, what is missing, and the phone using the computer now. */
   | { readonly method: 'screen/changed'; readonly params: import('./screen.js').ScreenState }
