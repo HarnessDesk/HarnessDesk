@@ -243,6 +243,13 @@ pnpm --dir packages/desktop run dist:notarized
 
 runs the preflight check, `electron-builder --mac --publish never
 -c.mac.notarize=true` for both `arm64` and `x64`, then staples each DMG.
+pnpm installs the agent SDK's native binary for the build machine only, so
+`beforePack` stages the target's under `packages/desktop/.agent-sdk` before
+each architecture is packed: it copies the installed package when it matches,
+and otherwise downloads it from the npm registry and checks it against the
+integrity in `pnpm-lock.yaml`. The packaged smoke in step 5 fails an app whose
+agent binary is not its own architecture's.
+
 Roughly 20–30 minutes end to end, two notarization round trips with Apple.
 No password prompt: the identity and credentials are already in the
 keychain, found by `preflight-notarize.mjs` before the build starts.
@@ -375,6 +382,32 @@ gh api repos/HarnessDesk/HarnessDesk/releases/latest --jq .tag_name
 The second command must print `v<version>`: that endpoint is what installed
 apps update from.
 
+### A beta
+
+A beta is versioned `X.Y.Z-beta.N` (`node script/release.mjs bump 0.8.0-beta.1`)
+and goes through every step above, with the same gates. Only the last command
+differs: publish it as a prerelease, and leave the latest release where it is.
+
+```
+gh release edit v<version> --draft=false --prerelease --latest=false
+gh api repos/HarnessDesk/HarnessDesk/releases/latest --jq .tag_name
+```
+
+The second command must still print the last finished release. A beta reaches
+only an install whose **Settings › General › Updates to get** is Beta, or that
+was installed from a beta (`packages/desktop/electron/update-lines.mjs`). It is
+offered the highest version published, beta or finished, so a repair to the
+finished line does not hide a beta. The site's download links stay on the
+finished release.
+
+A beta is cut from the commit of `development` whose full CI run passed, not
+from a merge into `main`; `--target` names that commit. Every merge into `main`
+is still a finished release. A repair to the finished line is made on a branch
+from its tag, merged into `main`, released, and then merged into `development`.
+
+To withdraw a beta, delete its `latest-mac.yml` from the release and publish the
+next one: installs skip a version with no update file.
+
 **Never paste the raw `dist:notarized` build log anywhere public.** It
 prints the signing identity's organization name in the `electron-builder`
 "signing" line, and that name should not appear in a PR, an issue, or a
@@ -390,11 +423,18 @@ anything else, is to take the release out of that path:
 gh release edit v<version> --prerelease --latest=false
 ```
 
-That stops auto-update from offering it at once, and every download link
-keeps working, so a page or a post that points at it does not break.
+That stops auto-update from offering it on the finished line at once, and every
+download link keeps working, so a page or a post that points at it does not
+break. An install on the beta line reads the list of releases instead, so take
+the update file away as well; the re-upload below puts it back:
+
+```
+gh release delete-asset v<version> latest-mac.yml --yes
+```
 
 It does nothing for anyone who already installed the broken build, and
-neither does anything that follows: auto-update cannot reach them. A build
+neither does anything that follows: auto-update never moves an install back to
+an older version, whose build would refuse the newer session database. A build
 like 0.7.1 quits at the missing-interface check in
 `packages/desktop/electron/main.mjs` before `attachAppUpdates` ever runs, and
 even an app that does run its updater would not be offered the same version

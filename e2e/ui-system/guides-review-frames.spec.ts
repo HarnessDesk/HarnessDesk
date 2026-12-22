@@ -1,14 +1,24 @@
 import path from 'node:path'
 
-import { expect, test, type FrameLocator } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 import { installFramePreviewFixture } from './frame-preview-fixture'
 import { WALL_TIME } from './frame-wall-destinations'
 
-// The iframe loads asynchronously; give its scene steps their own deadline once they start.
-const waitForScene = async (frame: FrameLocator) => {
-  await expect(frame.locator('html')).toHaveAttribute('data-scene-steps', /^(running|done|failed)$/, { timeout: 15_000 })
-  await expect(frame.locator('html')).toHaveAttribute('data-scene-steps', 'done', { timeout: 15_000 })
+/**
+ * The scene's steps start when the window's app mounts, and the board creates
+ * that window after its own page has loaded, so `goto` has not waited for it.
+ * The window loads the whole app again with the HTTP cache off (the fixture's
+ * route), which takes as long as the runner takes: wait for its load, under
+ * the test's own timeout, and only then time the steps.
+ */
+const waitForScene = async (page: Page, title: string) => {
+  const window = (await (await page.locator(`iframe[title="${title}"]`).elementHandle())!.contentFrame())!
+  await window.waitForURL(/\/preview\.html\?/, { waitUntil: 'load' })
+  const root = window.locator('html')
+  await expect(root).toHaveAttribute('data-scene-steps', /^(running|done|failed)$/, { timeout: 15_000 })
+  await expect(root).toHaveAttribute('data-scene-steps', 'done', { timeout: 15_000 })
+  return page.frameLocator(`iframe[title="${title}"]`)
 }
 
 // Opt in to the controlled delay; adding it to a cold CI server would compound its load.
@@ -16,10 +26,12 @@ if (process.env.GUIDES_DELAY_REGRESSION === '1' && process.env.UI_SYSTEM_SERVER 
   await page.setViewportSize({ width: 1600, height: 1000 })
   await page.clock.setFixedTime(WALL_TIME)
   await installFramePreviewFixture(page)
+  // Longer than the steps' own deadline, so a startup timed with it fails here.
+  test.setTimeout(90_000)
   let delayed = false
   await page.route('**/src/preview/main.tsx*', async route => {
     delayed = true
-    await new Promise(resolve => setTimeout(resolve, 10_500))
+    await new Promise(resolve => setTimeout(resolve, 16_000))
     await route.continue()
   })
   await page.addInitScript(() => {
@@ -28,8 +40,7 @@ if (process.env.GUIDES_DELAY_REGRESSION === '1' && process.env.UI_SYSTEM_SERVER 
     window.requestAnimationFrame = callback => raf(time => { setTimeout(() => callback(time), 500) })
   })
   await page.goto('/review.html?themes=light&guides=lines&scene=conversation-details-no-background')
-  const frame = page.frameLocator('iframe[title="Details, no background list (light)"]')
-  await waitForScene(frame)
+  const frame = await waitForScene(page, 'Details, no background list (light)')
   expect(delayed).toBe(true)
   await expect(frame.locator('[aria-label="Conversation facts"]')).toBeVisible()
 })
@@ -41,8 +52,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.clock.setFixedTime(WALL_TIME)
     await installFramePreviewFixture(page)
     await page.goto(`/review.html?themes=${theme}&guides=lines&scene=conversation-details-no-background`)
-    const frame = page.frameLocator(`iframe[title="Details, no background list (${theme})"]`)
-    await waitForScene(frame)
+    const frame = await waitForScene(page, `Details, no background list (${theme})`)
     const scene = page.locator(`[data-scene="conversation-details-no-background"][data-theme="${theme}"]`)
     const measured = async () => frame.locator('body').evaluate(() => {
       const report = (window as any).__hdGuides.current

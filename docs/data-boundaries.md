@@ -483,7 +483,10 @@ Lead requires Settings › Lead › Enable Lead (or the launch default
 and a runtime whose permission model blocks the network for its restricted
 child. The desktop app's bundled Node is downloaded from nodejs.org when the app
 is built or started from source, never by the installed app. Source startup
-uses the same pinned SHA-256 verification and continues if the fetch fails. Its host sends model requests containing
+uses the same pinned SHA-256 verification and continues if the fetch fails.
+Packing the macOS app for the architecture the build machine is not downloads
+that architecture's agent SDK package from the npm registry and checks it
+against `pnpm-lock.yaml`; the installed app downloads neither. Its host sends model requests containing
 the project root, system instructions, conversation, approved contract and tool
 results to the configured provider transport. When asked to manage project chats,
 these results can include their titles, state and redacted transcript projections.
@@ -834,7 +837,10 @@ last good copy, or nothing, in its place.
 - **App updates.** The packaged app asks its release feed — the project's
   GitHub releases — 30 seconds after launch, every four hours after that, and
   whenever you choose **Check for Updates…**. The request is for the feed
-  itself; an update it names is downloaded and installs when you quit.
+  itself; an update it names is downloaded and installs when you quit. With
+  **Beta** chosen in Settings › General, it reads the public list of releases
+  first and looks for the newest one's update file, from the same place. The
+  choice stays on this computer.
   `HARNESSDESK_NO_UPDATE_CHECK=1` in the app's environment turns this off
   entirely, and `HARNESSDESK_UPDATE_FEED` points it at another feed. A build
   from source never checks unless it is given a feed.

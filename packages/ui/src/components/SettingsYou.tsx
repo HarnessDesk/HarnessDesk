@@ -1,4 +1,5 @@
 import { HarnessDeskNameSection } from './HarnessDeskAccount'
+import { UpdatesSection } from './SettingsUpdates'
 import { PageExplanation, PageOptions, ShortcutKeys } from '../design'
 import { useInboxMessages } from './Notices'
 import { useId, useMemo, useState, type ReactNode } from 'react'
@@ -124,6 +125,7 @@ export const GeneralSection = ({ rows }: { rows: ReactNode }) => (
     <HarnessDeskNameSection />
 
     {desktop()?.platform === 'darwin' && <KeepAgentsRunningRow />}
+    <UpdatesSection />
 
     {rows}
 
