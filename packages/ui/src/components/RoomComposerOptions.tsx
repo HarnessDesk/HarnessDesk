@@ -63,11 +63,11 @@ export const RoomComposerOptions = ({ members, place }: { members: readonly Room
         const Icon = ICONS[slot]
         const Control = CONTROLS[slot]
         return (
-          <ComposerTrack key={slot} name={slot} contentSized={place === 'end'} fitted={place === 'end'}>
+          <ComposerTrack key={slot} name={slot} contentSized={place === 'end'} fitted={place === 'end'} shrinkable={slot === 'model'}>
             <Popover
               fullWidth={place === 'start'} title={LABELS[slot]} drop="up" align={place === 'end' ? 'right' : 'left'}
               tone={slot === 'permissions' ? riskTone(targets.flatMap((target) => target.slots.permissions)) : 'calm'}
-              label={<><Icon size={13} /><Text role="row" className="truncate">{summary(slot)}</Text></>}
+              label={<><Icon size={13} /><Text role="row" className="truncate" {...(slot === 'model' ? { 'data-composer-yields': '' } : {})}>{summary(slot)}</Text></>}
              icons="all">
               {close => {
                 const rows = targets.map((target) => ({ ...target, refusal: refusalOf(target, slot) }))
