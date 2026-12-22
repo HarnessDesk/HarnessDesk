@@ -7,7 +7,14 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- Plugin panels fold and scroll in their own sidebar area, leaving Projects visible.
+- **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
+- A refused plugin tool now names the plugin and the power it has, instead of saying a merge was refused.
+- New Team warns before the start when a plugin Flow's seats may not use the plugin's tools.
+- A plugin's own screen no longer stays on "not answering" when its page was already ready.
+- New Team lets you choose who sits on a plugin Flow for one Run, with the plugin's steps unchanged.
+- **A Team’s Split view no longer hides the bottom of a browser behind the message box.** Each browser tile ends above it, so controls in its bottom corners can be seen and clicked.
+- **A small browser screenshot no longer says “View only”.** It gives the factor for full screenshot coordinates, so an agent does not take it to mean clicking is refused.
+- **Screenshots work in a conversation you are not looking at.** They timed out, and could leave the page drawn small in the corner of its browser.
 - Sidebar conversations show the start of their titles unless nearby titles share the same opening.
 - Background jobs show their result and duration, with raw output behind Log.
 - New Team shows project and personal Flows before built-ins and tells you when a Flow needs updating.

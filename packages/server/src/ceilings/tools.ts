@@ -50,6 +50,27 @@ export const toolCeiling = (tool: Pick<ToolContribution, 'name'> & Partial<Pick<
   return 'read'
 }
 
+/** What a granted power lets a plugin do, by the level a Seat needs for it: the same powers `toolCeiling` places above. */
+const powersAt = (granted: PluginInstance['permissions'], needs: CeilingLevel): readonly string[] => needs === 'merge' ? [
+  ...(granted.shell ? ['run programs on this computer'] : []),
+  ...(granted.computer ? ['operate apps on this computer'] : []),
+  ...(granted.forge ? ['act on pull requests and issues'] : []),
+  ...(granted.network.hosts.length > 0 ? ['reach the network'] : []),
+  ...(granted.agents.invoke ? ['start other agents'] : []),
+] : granted.workspace.write || granted.editor ? ['change files in this project'] : []
+
+/**
+ * Why an installed plugin's tools are beyond a Seat or a conversation that
+ * may only `level`: the plugin's own name and the power it holds, never the
+ * level's name alone — "merge refused" says nothing about a tool that runs a
+ * program. Said by the tool gate, and before a start by a Flow's preview.
+ */
+export const installedPluginRefusal = (plugin: PluginInstance, level: CeilingLevel): string => {
+  const powers = powersAt(plugin.permissions, toolCeiling({ name: '' }, plugin))
+  const said = powers.length > 2 ? `${powers.slice(0, -1).join(', ')} and ${powers.at(-1)}` : powers.join(' and ')
+  return `${plugin.identity.name} can ${said}, so a seat that may only ${level} cannot use it.`
+}
+
 /**
  * The desk's own tools that change things no folder bounds, by the plugin that ships them, in the words a question to the person uses
  * for what they do. A list of folders judges the folder a tool runs in; for a browser, the computer, a device or the project's own test

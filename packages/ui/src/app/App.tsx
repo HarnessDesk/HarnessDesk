@@ -12,6 +12,7 @@ import { sessionKey, splitSessionKey, type RuntimeId, type SessionKey } from '@h
 import { useLeadName } from '../components/use-lead-name'
 import { useLeadPresence } from '../components/LeadAway'
 import { afterPaint } from '../lib/after-paint'
+import { guestPainter } from '../lib/guest-paint'
 import { desktop, isDesktop, onOpenGoal, onOpenSession, onPromptLink, onShortcut, setWindowTitle } from '../lib/desktop'
 import { useFrontBrowserHandoffs } from '../lib/browser-handoff-front'
 import { windowTitleOf } from '../lib/window-title'
@@ -511,6 +512,13 @@ export const App = () => {
       store.focusDrivenBrowserTab(profile)
       afterPaint(() => bridge.browserFocused?.(request))
     }) ?? (() => {})
+    const painter = guestPainter()
+    const offPaint = bridge?.onBrowserPaint?.(({ request, webContentsId, on }) => {
+      const moved = painter.hold(webContentsId, on)
+      if (!on) return
+      if (moved) afterPaint(() => bridge.browserPainting?.(request, true))
+      else bridge.browserPainting?.(request, false)
+    }) ?? (() => {})
     // A download a page started lands in the Downloads folder; the notice
     // says so, and offers the file. Listened for here rather than in the
     // pane, because a download outlives the tab that began it.
@@ -528,6 +536,8 @@ export const App = () => {
       offShow()
       offClose()
       offFocus()
+      offPaint()
+      painter.releaseAll()
       offDownload()
     }
   }, [store])

@@ -179,6 +179,7 @@ contextBridge.exposeInMainWorld('harnessdesk', {
   appPages: {
     prepare: (pluginId) => ipcRenderer.invoke('harnessdesk:app-prepare', pluginId).then(sealed => sealed === true, () => false),
     setDesk: (state) => ipcRenderer.send('harnessdesk:app-desk', state),
+    state: (guestId) => ipcRenderer.invoke('harnessdesk:app-state', guestId).then(known => known ?? null, () => null),
     onEvent: (handler) => {
       if (typeof handler !== 'function') return () => {}
       const receive = (_event, message) => handler(message)
@@ -198,6 +199,19 @@ contextBridge.exposeInMainWorld('harnessdesk', {
     return () => ipcRenderer.removeListener('harnessdesk:browser-viewport', listener)
   },
   browserViewportReady: (reply) => ipcRenderer.send('harnessdesk:browser-viewport-ready', reply),
+  // A screenshot of a tab parked out of sight needs it laid out where it can draw.
+  onBrowserPaint: (handler) => {
+    if (typeof handler !== 'function') return () => {}
+    const listener = (_event, request) =>
+      handler({ request: request?.request, webContentsId: request?.webContentsId, on: request?.on === true })
+    ipcRenderer.on('harnessdesk:browser-paint', listener)
+    return () => ipcRenderer.removeListener('harnessdesk:browser-paint', listener)
+  },
+  browserPainting: (request, moved) => {
+    if (Number.isInteger(request)) {
+      ipcRenderer.send('harnessdesk:browser-painting', { request, moved: moved === true })
+    }
+  },
   onBrowserShow: (handler) => {
     if (typeof handler !== 'function') return () => {}
     const listener = (_event, request) =>

@@ -10,6 +10,8 @@
 }
 .panels { flex: 0 1000 auto; min-height: min(calc(1 * var(--hd-sidebar-row-pitch)), 40%); max-height: 40%; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .panels:empty { display: none; }
+/* One the person opened shows some of itself: three rows under its heading, taken from the list above, which scrolls. */
+.panels:has([data-inline-open]) { min-height: min(calc(4 * var(--hd-sidebar-row-pitch)), 40%); }
 .body::-webkit-scrollbar { display: none; }
 .hidden { display: none; }
 .group { min-width: 0; padding: 0; }

@@ -4429,13 +4429,6 @@ export const SINGLE_AREA_PRIMITIVE_EXEMPTIONS = [
     reason: 'The chart kit draws measured data series on axes and supplies their labels and summaries; it is data geometry rather than a screen control.',
   },
   {
-    module: 'design/ui/spark.tsx',
-    kind: 'data-geometry',
-    exports: ['Bars', 'Sparkline'],
-    area: 'taskpanel',
-    reason: "A plugin panel's chart block draws the plugin's series as a line or as bars in the series tint; they are data geometry rather than a screen control.",
-  },
-  {
     module: 'design/ui/heat-grid.tsx',
     kind: 'data-geometry',
     exports: ['HeatGrid', 'HeatLegend'],

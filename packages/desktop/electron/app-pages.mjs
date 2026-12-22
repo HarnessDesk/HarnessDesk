@@ -17,6 +17,8 @@ import {
 const CLOSE_WAIT_MS = 1500
 /** How long a plugin's gate outlives its last page, so a reload does not start another. */
 const GATE_IDLE_MS = 30_000
+/** How many pages that are gone the desk can still say the end of. */
+const ENDED_KEPT = 32
 
 /**
  * Each plugin's gate (`app-line.mjs`): one process per plugin with a page
@@ -93,7 +95,9 @@ export const createGates = ({ utilityProcess, linePath, idleMs = GATE_IDLE_MS, l
  * A page's session is prepared before its web view is drawn: the desk's
  * window asks (`harnessdesk:app-prepare`), and a web view attaches only to a
  * session whose walls all stood. What the desk hears about a page (ready,
- * gone, closed and why) goes to the window that draws it, and no other.
+ * gone, closed and why) goes to the window that draws it, and no other. It is
+ * also kept: a page says ready once, so a window that was not listening yet,
+ * or did not yet know which guest it draws, asks and is answered.
  *
  * A page's walls on its own web contents (no windows, no navigation away,
  * WebRTC only through the proxy) are set when those contents are made,
@@ -113,6 +117,8 @@ export const createAppPages = ({
   const prepared = new Map()
   /** App guests by id: the plugin each belongs to, and the guest. */
   const guests = new Map()
+  /** How a page that is gone ended, for the window that drew it, should it ask late. */
+  const ended = new Map()
   /** Web contents whose walls are set. */
   const guarded = new WeakSet()
   const guard = (contents, pluginId) => {
@@ -148,8 +154,8 @@ export const createAppPages = ({
     refuse: ({ guestId, pluginId, cause }) => {
       const entry = guests.get(guestId)
       if (!entry) return
-      entry.refused = true
-      tell(entry.guest, { guestId, pluginId, state: 'closed', cause })
+      entry.end = { guestId, pluginId, state: 'closed', cause }
+      tell(entry.guest, entry.end)
       closeGuest(entry.guest)
     },
     makeChannel: () => new MessageChannelMain(),
@@ -229,22 +235,49 @@ export const createAppPages = ({
   const adopt = (guest) => {
     const pluginId = pluginOfSession.get(guest.session)
     if (pluginId === undefined) return false
-    guests.set(guest.id, { pluginId, guest })
+    guests.set(guest.id, { pluginId, guest, window: guest.hostWebContents })
     guard(guest, pluginId)
+    const id = guest.id
     guest.on('render-process-gone', () => {
-      bridge.close(guest.id)
+      bridge.close(id)
+      const entry = guests.get(id)
       // A page the desk closed has already been told as closed, with why.
-      if (!guests.get(guest.id)?.refused) tell(guest, { guestId: guest.id, pluginId, state: 'page-gone' })
+      if (!entry || entry.end?.state === 'closed') return
+      entry.end = { guestId: id, pluginId, state: 'page-gone' }
+      tell(guest, entry.end)
     })
     guest.on('did-start-navigation', (details) => {
-      if (details?.isMainFrame !== false && !details?.isSameDocument) bridge.close(guest.id)
+      if (details?.isMainFrame === false || details?.isSameDocument) return
+      bridge.close(id)
+      // Loading again after its renderer went: that end is no longer its state.
+      const entry = guests.get(id)
+      if (entry?.end?.state === 'page-gone') delete entry.end
     })
     guest.once('destroyed', () => {
-      bridge.close(guest.id)
-      guests.delete(guest.id)
+      bridge.close(id)
+      const entry = guests.get(id)
+      guests.delete(id)
+      if (!entry?.end) return
+      ended.set(id, { end: entry.end, window: entry.window })
+      if (ended.size > ENDED_KEPT) ended.delete(ended.keys().next().value)
     })
     return true
   }
+
+  /**
+   * A page's state now, for the window that draws it: how it ended, or ready
+   * while the line it said so on is still open. Null otherwise, so a page
+   * that was closed, crashed or loaded again is never answered as ready.
+   */
+  const stateOf = (guestId, window) => {
+    const entry = guests.get(guestId)
+    const known = entry ?? ended.get(guestId)
+    if (!known || (entry?.guest.hostWebContents ?? known.window) !== window) return null
+    if (known.end) return known.end
+    return bridge.isReady(guestId) && !entry.guest.isDestroyed() ? { guestId, pluginId: entry.pluginId, state: 'ready' } : null
+  }
+  ipcMain.handle('harnessdesk:app-state', (event, guestId) =>
+    guests.has(event.sender.id) || event.sender.getType() !== 'window' ? null : stateOf(guestId, event.sender))
 
   // The page's one request: its port. Only an app guest's own main frame, on
   // its own origin, for a plugin that may show a screen right now, gets one.

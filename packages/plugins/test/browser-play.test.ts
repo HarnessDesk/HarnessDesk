@@ -72,7 +72,7 @@ test('all interaction tools offer shot, none skips capture, small scales and exp
   assert.equal(quiet.images.length, 0)
   assert.ok(!events.some(e => e.method === 'Page.captureScreenshot'))
   const small = await invoke('pointer', { action: 'press', x: 10, y: 20, touch: true, holdMs: 10, shot: 'small' })
-  assert.match(small.text, /full.*pixel.*3/i)
+  assert.match(small.text, /multiply x and y by 3 for full screenshot/i)
   assert.equal(Buffer.from(small.images[0]!.url.split(',')[1]!, 'base64').readUInt32BE(16), 640)
   assert.equal(events.find(e => e.method === 'Page.captureScreenshot')?.params.clip.scale, 1 / 3)
   assert.deepEqual(events.filter(e => e.method === 'Input.dispatchTouchEvent').map(e => e.params.type), ['touchStart', 'touchEnd'])
@@ -169,7 +169,7 @@ test('a drag holds at its destination and labels each requested picture with its
   ])
   assert.ok(input[4]!.at - input[3]!.at >= 80)
   assert.equal(result.text.match(/Step 1 .*?\+\d+ ms/g)?.length, 3)
-  assert.match(result.text, /2.*Screenshot.*multiply.*3/)
+  assert.match(result.text, /2.*Screenshot[\s\S]*Multiply x and y by 3 /)
 })
 
 test('a small sequence applies to explicit screenshots and per-step pictures without a duplicate final capture', async t => {
@@ -179,6 +179,9 @@ test('a small sequence applies to explicit screenshots and per-step pictures wit
   ] })
   assert.equal(result.images.length, 3)
   assert.deepEqual(events.filter(e => e.method === 'Page.captureScreenshot').map(e => e.params.clip?.scale), [1 / 3, undefined, 1 / 3])
+  // #2807: the caption is about scale. An agent read "View only" as clicks being refused.
+  assert.match(result.text, /Scaled preview\. Multiply x and y by 3 for full screenshot coordinates\./)
+  assert.doesNotMatch(result.text, /view only/i)
 })
 
 test('a closed tab ends a press with one release even before the down reply', async t => {

@@ -28,6 +28,7 @@ export const authoringMethods = {
   'authoring/start/preview': (ctx: HostContext, params) => ctx.frontDoor.preview({
     context: params.context,
     ...(params.pluginSource ? { pluginSource: params.pluginSource } : {}),
+    ...(params.seats ? { seats: params.seats } : {}),
     source: params.source,
     vars: params.vars,
     ...(params.goal ? { goal: params.goal } : {}),

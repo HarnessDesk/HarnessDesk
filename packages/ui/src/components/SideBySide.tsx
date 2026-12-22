@@ -20,6 +20,7 @@ import { BrandMark } from './BrandIcons'
 import { CeilingChip } from './CeilingChip'
 import { Conversation } from './Conversation'
 import { SeatBrowser } from './SeatBrowser'
+import { useHeldHeight } from '../lib/held-height'
 import {
   AgentIcon,
   MoreIcon,
@@ -46,6 +47,9 @@ import {
   PaneColumn,
 } from '../design'
 import styles from './SideBySide.module.css'
+
+/** How long a line over the box stays paid for after it has gone. */
+const OVER_BOX_HELD_MS = 4_000
 
 /** What a tile's header reads about its member. The room supplies it. */
 export type TileEntry = {
@@ -130,16 +134,21 @@ export const SideBySide = ({
     measureComposer(element)
   }, [measureComposer])
   const [width, setWidth] = useState(0)
-  const [room, setRoom] = useState({ height: 0, dock: 0, browserTile: 0 })
+  const [room, setRoom] = useState({ height: 0, dock: 0, box: 0, browserTile: 0 })
   const [composing, setComposing] = useState(false)
   const focusedPane = useIsFocusedPane()
   /* A tile never claims the keyboard that what encloses the grid says is
      elsewhere; it can only narrow it to one tile. */
   const keyboardAbove = useContext(KeyboardHereContext) !== false
+  /* What a browser tile ends above. The message box's own height counts as it
+     changes; the lines and cards over it, which come and go with every turn,
+     take space at once and give it back late, so a live page is not resized
+     for each of them. */
+  const clearance = room.box + useHeldHeight(room.dock - room.box, OVER_BOX_HELD_MS)
   const fitting = displayFor(state, width)
   const fittingRows = Math.ceil(fitting.shown.length / fitting.columns)
   const shortBrowserGrid = fittingRows > 1 && fitting.shown.some(key => state.modes[key] === 'browser')
-    && room.height > 0 && (room.height - (composer ? room.dock : 0) - SEAM_WIDTH) / fittingRows < room.browserTile
+    && room.height > 0 && (room.height - (composer ? clearance : 0) - SEAM_WIDTH) / fittingRows < room.browserTile
   const shown = shortBrowserGrid ? displayFor(state, 0) : fitting
   const sharedComposer = composer !== undefined && shown.shown.length >= 2
   /* Tabs select a member when width or Browser height constrains the grid.
@@ -201,8 +210,14 @@ export const SideBySide = ({
         // The fallback's tabs disappear with it: count their space when
         // asking whether the two-row grid can return after chrome shrinks.
         const height = grid.getBoundingClientRect().height + (stripRef.current?.getBoundingClientRect().height ?? 0)
-        const next = { height, dock: dock.hidden ? was.dock : dock.offsetHeight, browserTile }
-        return next.height === was.height && next.dock === was.dock && next.browserTile === was.browserTile ? was : next
+        const shell = dock.querySelector<HTMLElement>('[data-slot="composer"]')
+        const next = {
+          height,
+          dock: dock.hidden ? was.dock : dock.offsetHeight,
+          box: dock.hidden ? was.box : Math.min(shell?.offsetHeight ?? 0, dock.offsetHeight),
+          browserTile,
+        }
+        return next.height === was.height && next.dock === was.dock && next.box === was.box && next.browserTile === was.browserTile ? was : next
       })
     }
     measure()
@@ -278,11 +293,15 @@ export const SideBySide = ({
   const track = (count: number) =>
     Array.from({ length: count }, () => 'minmax(0, 1fr)').join(' var(--hd-space-px) ')
   // The bottom track includes the dock's clearance, leaving equal usable
-  // tile heights instead of taking all that space from half-height tiles.
+  // tile heights instead of taking all that space from half-height tiles. A
+  // browser there ends above the dock, so its row is sized by what it clears.
+  const browserAtBottom = shown.shown.some((key, at) => Math.floor(at / columns) === rows - 1 && state.modes[key] === 'browser')
+  const clear = browserAtBottom ? 'var(--browser-clear-h, var(--composer-h, 0px))' : 'var(--composer-h, 0px)'
   const gridStyle = {
+    ...(sharedComposer && clearance > 0 ? { '--browser-clear-h': `${clearance}px` } : {}),
     gridTemplateColumns: track(columns),
     gridTemplateRows: sharedComposer && rows === 2
-      ? 'minmax(0, calc((100% - var(--composer-h, 0px) - var(--hd-space-px)) / 2)) var(--hd-space-px) minmax(0, calc((100% + var(--composer-h, 0px) - var(--hd-space-px)) / 2))'
+      ? `minmax(0, calc((100% - ${clear} - var(--hd-space-px)) / 2)) var(--hd-space-px) minmax(0, calc((100% + ${clear} - var(--hd-space-px)) / 2))`
       : track(rows),
   } as CSSProperties
   const place = (key: SessionKey): CSSProperties | undefined => {

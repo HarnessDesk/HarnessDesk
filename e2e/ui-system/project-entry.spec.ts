@@ -94,6 +94,28 @@ test('plugin panels scroll below a usable Projects list', async ({ page }) => {
   await expect(panels.getByRole('button', { name: 'Deployment', exact: true })).toBeInViewport()
 })
 
+test('a plugin with a screen keeps out of the sidebar, and shows beside the conversation that used it', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto(`${preview}?scene=plugin-places`)
+  const sidebar = page.locator('[data-left-column]')
+  await expect(sidebar.locator('[aria-label="Apps"]')).toContainText('Clip Maker')
+  await expect(sidebar.locator('[aria-label="Apps"]')).toContainText('42%')
+  const panels = sidebar.getByRole('region', { name: 'Plugin panels' })
+  await expect(panels.locator('button[aria-expanded]')).toHaveText(['Build Watch'])
+  await panels.getByRole('button', { name: 'Build Watch', exact: true }).click()
+  for (const title of ['Last build', 'Reports']) await expect(panels.getByText(title, { exact: true })).toBeVisible()
+  // Opening it shows what is in it, even in the smallest window it opens in.
+  await expect(panels.getByText('Passed', { exact: true })).toBeInViewport()
+  await expect(sidebar.getByText('Launch clip')).toHaveCount(0)
+  const details = page.getByRole('complementary', { name: 'Details' })
+  await expect(details.getByRole('button', { name: 'Open Clip Maker', exact: true })).toBeVisible()
+  await expect(details.getByText('Rendering', { exact: true })).toBeVisible()
+  await expect(details.getByText('Last build')).toHaveCount(0)
+  // Its text stands on the card's edge, with the card's own title.
+  const left = (text: string) => details.getByText(text, { exact: true }).evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); return Math.round(range.getBoundingClientRect().left) })
+  for (const text of ['Three title cards, four seconds each.', 'Length', 'Rendering']) expect(await left(text), text).toBe(await left('Clip Maker'))
+})
+
 test('the sidebar footer stays in the window beside plugin panels and a notice', async ({ page }) => {
   await page.goto(`${preview}?scene=plugin-panels`)
   const sidebar = page.locator('[data-left-column]')

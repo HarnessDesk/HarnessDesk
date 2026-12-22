@@ -744,11 +744,19 @@ first 20 characters, ignoring case.
 The full title is available on hover.
 
 Inline plugin panels share a scroll area below Projects. It uses at most
-40 percent of the sidebar and leaves room for the project list. A single panel
-starts open. With several panels, each starts folded to its heading unless
-the person has opened it before. The desk remembers each panel’s fold. An
-editor with focus or unsaved text stays open when another panel arrives.
-Folding it by hand keeps the draft until the panel is removed.
+40 percent of the sidebar and leaves room for the project list. Each plugin has
+one row there, folded to its heading until the person opens it. A plugin with
+several panels shows them in that one row, under the plugin's name. The desk
+remembers each fold. An editor with focus or unsaved text stays open when
+another panel arrives. Folding it by hand keeps the draft until the panel is
+removed.
+
+A plugin with a screen of its own has no panel in the sidebar. Its row under
+**Apps** shows **Needs you** while it waits for an answer, and how far along its
+running job is. Beside a conversation that used it, Details shows its panels in
+a section with its name and **Open**, which goes to its screen. A conversation
+that never used it does not mention it. [Where a plugin's things
+go](decisions.md#a-plugins-tool-lives-on-its-own-screen) has the reasoning.
 
 Trailing marks and actions share one inset rail. **Needs you** uses the orange
 dot; errors keep their failure mark. Activity, branch, worktree and pin facts
@@ -2977,12 +2985,17 @@ over the bottom of the grid. **To: Both** reaches the visible Seats; **A** or **
 chooses one. `@A` and `@B`, or member names, update that same audience. The quiet
 **Waits for their turns** hint appears while either Seat is working. Chat keeps
 the message once, and the room's words and audience wait across Chat and the
-grid. A lone, expanded or narrow single tile uses its own composer. Panels
-extend to the bottom behind the floating box; transcript padding and approval
-viewports clear the dock's measured height, including
-padding and borders as it resizes. Every tile, a browser included, reaches the
-bottom, with the opaque composer and comparison decision card floating over it;
-the spaces around and between them stay transparent and pass clicks through.
+grid. A lone, expanded or narrow single tile uses its own composer.
+Conversation tiles extend to the bottom behind the floating box; transcript
+padding and approval viewports clear the dock's measured height, including
+padding and borders as it resizes. A browser tile ends above the dock instead,
+since a live page cannot be scrolled out from under it: its whole viewport is
+seen and pressed, and with two rows the bottom one is made taller by the same
+amount, so both rows' pages come out alike. Lines and cards over the box take
+that space at once and give it back a few seconds after they have gone, so a
+page is not resized for every one. The opaque composer and comparison decision
+card float over the conversations; the spaces around and between them stay
+transparent and pass clicks through.
 Settings keep
 the ordinary four slots in a conversation's places: Permissions and Mode at the
 start, More and the model beside Send. Differing choices read **Mixed** and their
@@ -3126,7 +3139,12 @@ A plugin Flow names its provider. Choose it in **New Team** to preview the
 job titles, inputs, time limits and consent target. Preview shows whether
 the Run stops, asks first or proceeds under a standing answer, with the
 date when available. Only Agent roles need
-seat choices. A provider change invalidates the selection. Select the Flow
+seat choices. A plugin's steps are read-only, but who sits on them is chosen
+under **Who does what** like any other Flow: the agent, model and effort of
+each seat, for this Run. How many seats a step has stays as the plugin ships
+it. The preview also warns, without holding Start Team, when a seat may not
+use the plugin's tools, or an installed tool its orders name, and says which
+plugin and which power. A provider change invalidates the selection. Select the Flow
 again to review the new version. Open a template in **Flows** to inspect
 its source or customize a project or personal copy. The visual editor preserves host
 roles. Use the file editor on a copy for complex job inputs.

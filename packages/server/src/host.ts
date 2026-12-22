@@ -2669,6 +2669,13 @@ export class Host {
       : root
     this.#flowPreviews = new FlowPreviews({
       flowSteps: this.#flowSteps,
+      installedTools: (root) => {
+        const installed = new Map((this.#extensions?.plugins() ?? []).filter(one => one.identity.source.kind !== 'builtin').map(one => [one.instanceId, one]))
+        return (this.#extensions?.list('tool', { workspaceRoot: root }) ?? []).flatMap((tool) => {
+          const plugin = installed.get(tool.owner)
+          return plugin ? [{ name: tool.name, plugin }] : []
+        })
+      },
       hasGitHubRemote,
       readyRuntimes: () => [...this.#runtimes.values()].filter(runtime => runtime.health().state === 'ready').map(runtime => String(runtime.info.id)),
       catalog: root => this.#flows.catalog(root),

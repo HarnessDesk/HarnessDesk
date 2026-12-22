@@ -1125,7 +1125,7 @@ const authoringValidators = {
   'authoring/save/pending': goalShape({}),
   'authoring/save/resume': goalShape({ id: goalHex([32]) }),
   'authoring/save/discard': goalShape({ id: goalHex([32]) }),
-  'authoring/start/preview': goalShape({ pluginSource: optional(pluginFlowSource), context: startContext, source: atMost(256 * 1024), vars: startVars, goal: optional(startGoal), independent: optional(confirmedRoles) }),
+  'authoring/start/preview': goalShape({ pluginSource: optional(pluginFlowSource), seats: optional(flowSeatOverrides), context: startContext, source: atMost(256 * 1024), vars: startVars, goal: optional(startGoal), independent: optional(confirmedRoles) }),
   'authoring/shape/render': goalShape({ policy: flowPolicyValidator, over: optional(atMost(256 * 1024)) }),
   'authoring/triggers/draft': goalShape({ id: triggerSlug, on: triggerSourceValidator, opens: triggerOpensValidator }),
   'authoring/triggers/render': goalShape({ definitions: triggerDefinitionsValidator }),

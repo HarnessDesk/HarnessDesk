@@ -31,11 +31,12 @@ import {
   Text,
   TextMark,
 } from '../design'
-import { Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from 'react'
+import { createContext, Fragment, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from 'react'
 
-import { pluginIdOfOwner, type PhoneCardAsk, type SessionKey, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
+import { pluginIdOfOwner, type CapabilityContribution, type PhoneCardAsk, type SessionKey, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
 
 import { commandScope, contributionsHere } from '../lib/contributions'
+import { isPanelData } from '../lib/plugin-panels'
 import type { AppSnapshot } from '../state/store'
 import { useSnapshot, useStore } from '../state/context'
 import { useTheme } from '../state/theme'
@@ -68,10 +69,6 @@ import styles from './PanelBlocks.module.css'
  * should not be in the paint of a window that usually opens on a
  * conversation.
  */
-
-const isPanelData = (value: unknown): value is UiPanelData =>
-  typeof value === 'object' && value !== null && Array.isArray((value as UiPanelData).blocks)
-
 
 /** Tracks changes to a control while the host's question is open. The host decides whether to ask. */
 const commandVersion = (snapshot: AppSnapshot, owner: string | null, name: string): string => {
@@ -164,12 +161,19 @@ const ActionsBlock = ({ block }: { block: Extract<UiBlock, { type: 'actions' }> 
 // --------------------------------------------------------------------- code
 
 const FlatBlock = ({ children, ...props }: ComponentProps<typeof Card>) => {
-  const inTool = useMount()?.area === 'right'
+  const inTool = useInTool()
   return inTool ? <RowEdge>{children}</RowEdge> : <Card {...props}>{children}</Card>
 }
 
 /** In a rail card a block with no edge of its own stands on the card's row edge, as the card's rows do. */
-const RowEdge = ({ children }: { children: ReactNode }) => useMount()?.area === 'right' ? <SectionBody spacing="inline" className="min-w-0">{children}</SectionBody> : <>{children}</>
+/** Set where blocks stand in a card of Details, which is a tool surface without being a dock. */
+const ToolSurface = createContext(false)
+const useInTool = (): boolean => {
+  const card = useContext(ToolSurface)
+  return useMount()?.area === 'right' || card
+}
+
+const RowEdge = ({ children }: { children: ReactNode }) => useInTool() ? <SectionBody spacing="inline" className="min-w-0">{children}</SectionBody> : <>{children}</>
 
 /** A finite number, or null for anything a plugin sent that is not one. */
 const finite = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null)
@@ -383,7 +387,7 @@ const TreeNode = ({ node }: { node: UiTreeNode }) => {
 // -------------------------------------------------------------------- block
 
 export const Block = ({ block, draft }: { block: UiBlock; draft?: CodeDraft }) => {
-  const inTool = useMount()?.area === 'right'
+  const inTool = useInTool()
   switch (block.type) {
     case 'markdown':
       if (inTool) return <ToolProse><Markdown text={block.text} /></ToolProse>
@@ -535,7 +539,7 @@ export const PanelSection = ({
   hasUnsavedEdit?: boolean
   children: ReactNode
 }) => {
-  const inTool = useMount()?.area === 'right'
+  const inTool = useInTool()
   const store = useStore()
   const [bodyFocused, setBodyFocused] = useState(false)
   const { panelsCollapsed, panelsExpanded } = useSnapshot().listPrefs
@@ -555,7 +559,8 @@ export const PanelSection = ({
   if (inTool) return <ToolSection label={title ?? 'Plugin'}>{children}</ToolSection>
   return (
     <Section variant="panel" className={styles.section} aria-label={title}
-      data-inline-folded={sidebarPanelOpen !== undefined && !open ? '' : undefined}>
+      data-inline-folded={sidebarPanelOpen !== undefined && !open ? '' : undefined}
+      data-inline-open={sidebarPanelOpen !== undefined && open ? '' : undefined}>
       {title && (
         <Button
           type="button"
@@ -581,57 +586,118 @@ export const PanelSection = ({
   )
 }
 
-const Panel = ({ contribution, sidebarPanelOpen }: SlotProps) => {
-  const data = contribution?.kind === 'ui' && isPanelData(contribution.data) ? contribution.data : undefined
-  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map())
-  const blocks = useMemo(() => data?.blocks.map((block, index) => {
-    const editorKey = block.type === 'code' && block.editable === true && block.onSave
-      ? JSON.stringify([index, block.path, block.onSave.command]) : null
-    return { block, editorKey }
-  }) ?? [], [data])
+/**
+ * What was being typed in a conversation's plugin cards, for as long as the
+ * window is open: going to another conversation takes the card off the
+ * screen, and must neither lose the text nor show it there.
+ */
+const draftsByStore = new WeakMap<object, Map<string, ReadonlyMap<string, string>>>()
+const keptDrafts = (store: object): Map<string, ReadonlyMap<string, string>> => {
+  const known = draftsByStore.get(store)
+  if (known) return known
+  const drafts = new Map<string, ReadonlyMap<string, string>>()
+  draftsByStore.set(store, drafts)
+  return drafts
+}
+
+type UiPanel = Extract<CapabilityContribution, { kind: 'ui' }>
+
+/**
+ * One plugin's panels as the rows of one section, with the drafts of their
+ * editors. The drafts live here, above the fold, and are keyed by panel: a
+ * second panel arriving, or a panel reissued with new data, must not take
+ * what the person was typing in the first.
+ */
+const usePanelBlocks = (panels: readonly UiPanel[], kept?: string): { readonly body: ReactNode; readonly hasUnsavedEdit: boolean } => {
+  const store = useStore()
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => (kept === undefined ? undefined : keptDrafts(store).get(kept)) ?? new Map())
+  useEffect(() => {
+    if (kept === undefined) return
+    if (drafts.size > 0) keptDrafts(store).set(kept, drafts)
+    else keptDrafts(store).delete(kept)
+  }, [drafts, kept, store])
+  const shown = useMemo(() => {
+    const identity = (panel: UiPanel) => JSON.stringify([panel.owner, panel.label, panel.scope])
+    const seen = new Map<string, number>()
+    for (const panel of panels) seen.set(identity(panel), (seen.get(identity(panel)) ?? 0) + 1)
+    return panels.map(panel => {
+      const key = seen.get(identity(panel)) === 1 ? identity(panel) : String(panel.id)
+      const data = panel.data as UiPanelData
+      return { key, title: data.title || panel.label, blocks: data.blocks.map((block, index) => ({
+        block,
+        editorKey: block.type === 'code' && block.editable === true && block.onSave
+          ? JSON.stringify([key, index, block.path, block.onSave.command]) : null,
+      })) }
+    })
+  }, [panels])
 
   useEffect(() => {
     // A plugin can publish the saved text or replace a block in a new revision.
     setDrafts(current => {
       if (current.size === 0) return current
       const pending = new Map<string, string>()
-      for (const { block, editorKey } of blocks) {
+      for (const { block, editorKey } of shown.flatMap(panel => panel.blocks)) {
         if (editorKey === null || block.type !== 'code') continue
         const draft = current.get(editorKey)
         if (draft !== undefined && draft !== block.text) pending.set(editorKey, draft)
       }
       return pending.size === current.size ? current : pending
     })
-  }, [blocks])
+  }, [shown])
 
-  if (!data || contribution?.kind !== 'ui') return null
-  const { label, owner } = contribution
-  const legacyId = `${owner}:${label}`
-  const hasUnsavedEdit = blocks.some(({ block, editorKey }) =>
-    block.type === 'code' && editorKey !== null && drafts.has(editorKey) && drafts.get(editorKey) !== block.text)
+  const hasUnsavedEdit = shown.some(({ blocks }) => blocks.some(({ block, editorKey }) =>
+    block.type === 'code' && editorKey !== null && drafts.has(editorKey) && drafts.get(editorKey) !== block.text))
+  return { hasUnsavedEdit, body: shown.map(({ key, title, blocks }) => <Fragment key={key}>
+    {shown.length > 1 && <RowEdge><Text role="meta">{title}</Text></RowEdge>}
+    {blocks.map(({ block, editorKey }, index) => {
+      if (editorKey === null || block.type !== 'code') return <Block key={index} block={block} />
+      return <Block key={editorKey} block={block} draft={{
+        text: drafts.get(editorKey),
+        change: text => setDrafts(current => {
+          const next = new Map(current)
+          if (text === block.text) next.delete(editorKey)
+          else next.set(editorKey, text)
+          return next
+        }),
+      }} />
+    })}
+  </Fragment>) }
+}
+
+/** What a panel's own actions run as: the plugin that contributed it. */
+const PanelOwnerProvider = ({ owner, children }: { readonly owner: string; readonly children: ReactNode }) =>
+  <PanelOwner.Provider value={owner}>{children}</PanelOwner.Provider>
+
+/** A plugin's panels in a card of Details: on the card's row edge, acting as that plugin. */
+export const PanelCard = ({ owner, panels, conversation }: { readonly owner: string; readonly panels: readonly UiPanel[]; readonly conversation: SessionKey }) => {
+  const { body } = usePanelBlocks(panels, `${conversation}\n${owner}`)
+  return <ToolSurface.Provider value><PanelOwnerProvider owner={owner}>{body}</PanelOwnerProvider></ToolSurface.Provider>
+}
+
+const Panel = ({ contribution, contributions, sidebarPanelOpen }: SlotProps) => {
+  const plugins = useSnapshot().plugins
+  const panels = useMemo(() => (contributions ?? (contribution ? [contribution] : []))
+    .filter((entry): entry is UiPanel => entry.kind === 'ui' && isPanelData(entry.data)), [contribution, contributions])
+  const { body, hasUnsavedEdit } = usePanelBlocks(panels)
+  const [first] = panels
+  if (!first) return null
+  const owner = String(first.owner)
+  const plugin = pluginIdOfOwner(owner)
+  const several = panels.length > 1
+  const legacyId = `${owner}:${first.label}`
+  const title = several
+    ? plugins.find(entry => entry.instanceId === first.owner)?.identity.name ?? plugin
+    : (first.data as UiPanelData).title || (sidebarPanelOpen !== undefined ? first.label : undefined)
   return (
-    <PanelOwner.Provider value={String(owner)}>
+    <PanelOwnerProvider owner={owner}>
       <PanelSection
-        id={sidebarPanelOpen === undefined ? legacyId : `${pluginIdOfOwner(String(owner))}:${label}`}
-        legacyId={legacyId}
-        title={data.title || (sidebarPanelOpen !== undefined ? label : undefined)}
+        id={several ? plugin : sidebarPanelOpen === undefined ? legacyId : `${plugin}:${first.label}`}
+        legacyId={several ? plugin : legacyId}
+        title={title}
         sidebarPanelOpen={sidebarPanelOpen}
         hasUnsavedEdit={hasUnsavedEdit}
-      >
-        {blocks.map(({ block, editorKey }, index) => {
-          if (editorKey === null || block.type !== 'code') return <Block key={index} block={block} />
-          return <Block key={editorKey} block={block} draft={{
-            text: drafts.get(editorKey),
-            change: text => setDrafts(current => {
-              const next = new Map(current)
-              if (text === block.text) next.delete(editorKey)
-              else next.set(editorKey, text)
-              return next
-            }),
-          }} />
-        })}
-      </PanelSection>
-    </PanelOwner.Provider>
+      >{body}</PanelSection>
+    </PanelOwnerProvider>
   )
 }
 

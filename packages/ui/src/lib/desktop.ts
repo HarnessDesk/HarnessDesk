@@ -136,11 +136,20 @@ export interface DesktopBridge {
     prepare?(pluginId: string): Promise<boolean>
     setDesk(state: { readonly online?: boolean; readonly tokens?: Readonly<Record<string, string>> }): void
     onEvent(handler: (event: AppPageEvent) => void): () => void
+    /** What the desk last knew of one guest, for a window that may have missed it saying so. */
+    state?(guestId: number): Promise<AppPageEvent | null>
   }
   browserGone?(request: { profile: string | null; webContentsId: number | null }): void
   browserFocused?(request: number): void
   onBrowserViewport?(handler: (request: BrowserViewportRequest) => void): () => void
   browserViewportReady?(reply: BrowserViewportReply): void
+  /**
+   * The shell asking for one tab to be laid out where it can draw, around a
+   * screenshot (`on`), and to be put back after it. `browserPainting` answers
+   * once it has been painted there, and says whether the tab had to move.
+   */
+  onBrowserPaint?(handler: (request: { request: number; webContentsId: number; on: boolean }) => void): () => void
+  browserPainting?(request: number, moved: boolean): void
   onBrowserShow?(handler: (request: { profile: string | null; url: string }) => void): () => void
   onBrowserClose?(handler: (request: { profile: string | null }) => void): () => void
   /**
@@ -263,6 +272,9 @@ export const hasInlineBrowser = (): boolean => typeof desktop()?.browserReady ==
 export const hasAppPages = (): boolean => typeof desktop()?.appPages?.onEvent === 'function'
 export const onAppPageEvent = (handler: (event: AppPageEvent) => void): (() => void) =>
   desktop()?.appPages?.onEvent(handler) ?? (() => {})
+export const askAppPage = async (guestId: number): Promise<AppPageEvent | null> => {
+  try { return await desktop()?.appPages?.state?.(guestId) ?? null } catch { return null }
+}
 export const setAppDesk = (state: { readonly online?: boolean; readonly tokens?: Readonly<Record<string, string>> }): void => {
   desktop()?.appPages?.setDesk(state)
 }

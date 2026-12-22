@@ -2032,6 +2032,30 @@ Neither can put itself somewhere the host did not agree to.
 
 **The rule:** placement is negotiated at registration, never at draw time.
 
+## A plugin's tool lives on its own screen
+
+One plugin once put four panels in the sidebar: a chart, standings, what its
+seats were thinking and a stop button. They pushed the project list off the
+column, and the plugin already had a screen where all four belonged. Nothing
+had told its author otherwise, because every example in the guide drew in the
+sidebar.
+
+| Place | What goes there | What does not |
+|---|---|---|
+| Sidebar | The app's row: its name, its state, a few words | Panels, video, tables, forms, buttons |
+| The app's own screen | Everything the tool is for: board, controls, record | |
+| Beside a conversation | What the plugin made or is doing for that conversation | What belongs to the whole app |
+| The phone | A glance and a decision | The full tool |
+
+The desk holds this, not the guide. A plugin with a screen contributes the same
+panels as before, and the desk draws them beside a conversation that used one
+of its tools or started one of its jobs. Its phone cards are unchanged, since a
+phone card is one of those panels. A plugin without a screen keeps one row in
+the sidebar, folded, however many panels it registers.
+
+**The rule:** the sidebar says a plugin is there and whether it needs you. The
+plugin's work is on its screen, or beside the conversation it was done for.
+
 ## A narrow window lays things over the conversation
 
 *Scope: the desktop client's renderer, as a browser draws it.* The desktop

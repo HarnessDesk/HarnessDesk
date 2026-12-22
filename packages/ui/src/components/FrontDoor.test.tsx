@@ -2374,3 +2374,64 @@ it('preserves an unrelated project draft across plugin catalogue changes', async
   expect(document.body.textContent).not.toContain('Choose the Flow again')
   expect(store.getSnapshot().frontDoor?.preview?.source).toBe('my local draft')
 })
+
+it('chooses who sits on a plugin Flow for one Run: the pinned text travels unchanged with the seats, to the preview and to Start', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  vi.spyOn(store, 'modelsFor').mockResolvedValue([{ id: 'small', displayName: 'Small', hidden: false, reasoningLevels: [] }] as never)
+  vi.spyOn(store, 'startModelFor').mockResolvedValue(null)
+  const provider = { id: 'demo', name: 'Demo', contributionId: 'write', version: '1', revision: 4 }
+  const pluginSource = { root: '/repo', id: 'write', plugin: 'demo', contributionId: 'write', revision: 4 }
+  const policy: import('@harnessdesk/protocol').FlowPolicy = { version: 2, name: 'Write', inputs: [], rules: [], seed: { role: 'writer', title: 'Go' }, messaging: 'board-only', wait: 240,
+    roles: [{ id: 'writer', kind: 'agent', uses: ['writer'], seats: [], isolate: false, grant: 'edit', independentOf: [] }] }
+  const entry = ENTRY('write', 'Write', { origin: 'plugin', provider, policy })
+  const plan = (runtime: string) => ({ id: 'writer', from: 'prefer' as const, winner: 0, blocked: null, ceiling: { level: 'edit' as const, hold: 'held' as const },
+    candidates: [{ seat: { runtime }, label: runtime, runtimeName: runtime, state: 'taken' as const, reason: null, fix: null }] })
+  let tokens = 0
+  const request = requestSpy(store, {
+    'flow/catalog': () => [entry], 'agent/list': () => [],
+    'authoring/read': () => ({ pluginSource, source: 'exact source' }),
+    'authoring/start/preview': params => {
+      const { seats } = params as { seats?: Record<string, readonly import('@harnessdesk/protocol').FlowSeat[]> }
+      return previewOf({ ...emptyFlow(`token-${++tokens}`), compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] },
+        seats: [{ role: 'writer', index: 0, agent: 'writer', isolate: false, reviews: false, plan: plan(seats?.['writer']?.[0]?.runtime ?? 'alpha') }],
+        ...(seats ? { overrides: { writer: { file: [], run: seats['writer']! } } } : {}) }, { source: 'exact source' })
+    },
+    'flow/start-goal': () => EXECUTION,
+  })
+  const { onStarted } = render(store, undefined, { id: entry.id, origin: 'plugin' })
+  await settle()
+  const configure = document.querySelector<HTMLButtonElement>('[aria-label^="Configure "]')!
+  await act(async () => configure.click())
+  const model = document.querySelector<HTMLButtonElement>('[aria-label^="Model for "]')!
+  await act(async () => model.click())
+  const choice = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].find(one => one.textContent?.includes('Small'))!
+  await act(async () => choice.click())
+  await settle()
+  expect(document.body.textContent).not.toContain('Customize a copy')
+  const seats = { writer: [{ runtime: 'alpha', model: 'small' }] }
+  expect(request).toHaveBeenCalledWith('authoring/start/preview', expect.objectContaining({ source: 'exact source', pluginSource, seats }))
+  expect(request.mock.calls.filter(([method]) => method === 'authoring/shape/render')).toHaveLength(0)
+  await act(async () => button('Start Team').click())
+  expect(request).toHaveBeenLastCalledWith('flow/start-goal', expect.objectContaining({ source: 'exact source', token: `token-${tokens}`, seats }))
+  expect(onStarted).toHaveBeenCalled()
+})
+
+it('holds the check command still while the Team is starting', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const policy: import('@harnessdesk/protocol').FlowPolicy = { version: 2, name: 'Check', inputs: [], rules: [], seed: { role: 'verify', title: 'Go' }, messaging: 'board-only', wait: 240,
+    roles: [{ id: 'verify', kind: 'check', check: { run: 'pnpm verify', exits: { '0': 'pass' }, otherwise: 'fail', timeout: 60 } }] }
+  const source = 'version: 2\nname: Check\n'
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('check', 'Check', { policy })], 'agent/list': () => [],
+    'flow/source': () => source,
+    'authoring/start/preview': () => previewOf({ ...emptyFlow('token'), compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] } }, { source }),
+    'flow/start-goal': () => new Promise(() => {}),
+  })
+  render(store, undefined, { id: 'check' })
+  await settle()
+  const command = () => [...document.querySelectorAll<HTMLInputElement>('input')].find(one => one.value === 'pnpm verify')!
+  expect(command().disabled).toBe(false)
+  await act(async () => button('Start Team').click())
+  expect(button('Starting…').disabled).toBe(true)
+  expect(command().disabled).toBe(true)
+})

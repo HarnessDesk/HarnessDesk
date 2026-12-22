@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { NO_PERMISSIONS, type PluginInstance, type PluginState } from '@harnessdesk/protocol'
+import { NO_PERMISSIONS, type PluginInstance, type PluginJob, type PluginState } from '@harnessdesk/protocol'
 
 import {
-  APP_TOKENS, appPageState, appRowState, appSourceLabel, appSourceTitle, crashSentence, deskTokens, installedApps, pageClosedSentence, QUIET, stoppedSentence,
+  APP_TOKENS, appActivity, appPageState, appRowState, appSourceLabel, appSourceTitle, crashSentence, deskTokens, installedApps, pageClosedSentence, QUIET, stoppedSentence,
   readHiddenApps, runningTitle, sidebarApps,
 } from './app-pages'
 import { readDestination } from './destinations'
@@ -134,4 +134,13 @@ it('lends pages only the listed tokens, resolved', () => {
   const tokens = deskTokens({ getPropertyValue: name => values[name] ?? '' })
   expect(tokens).toEqual({ '--hd-foreground': '#111' })
   expect(APP_TOKENS.every(name => name.startsWith('--hd-'))).toBe(true)
+})
+
+it('reads an app\'s activity from the desk\'s job and ask records', () => {
+  const job = (plugin: string, state: string, createdAt: number, fraction: number | null = null) =>
+    ({ plugin, state, createdAt, title: `${plugin} ${createdAt}`, progress: { fraction } }) as unknown as PluginJob
+  expect(appActivity('video', null, null)).toEqual(QUIET)
+  expect(appActivity('video', [job('video', 'running', 1, 0.1), job('video', 'running', 2, 0.42), job('other', 'running', 3)], [{ plugin: 'other' }]))
+    .toEqual({ asks: 0, failed: null, running: { title: 'video 2', progress: 0.42, left: null } })
+  expect(appActivity('video', [job('video', 'failed', 1)], [{ plugin: 'video' }])).toEqual({ asks: 1, failed: null, running: null })
 })

@@ -171,6 +171,12 @@ export const AUTHORING_AGENT_LIMIT = 16
  */
 export interface FrontDoorPreviewInput {
   readonly pluginSource?: PluginFlowSource
+  /**
+   * Who sits, for this run only: seats by role, in the grammar of a role's
+   * `seats:`. The Flow's text is unchanged; the token binds these, and Start
+   * sends the same ones.
+   */
+  readonly seats?: Readonly<Record<string, readonly FlowSeat[]>>
   readonly context: StartContext
   readonly source: string
   readonly vars: Readonly<Record<string, string>>
