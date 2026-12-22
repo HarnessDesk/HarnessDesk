@@ -94,6 +94,26 @@ test('plugin panels scroll below a usable Projects list', async ({ page }) => {
   await expect(panels.getByRole('button', { name: 'Deployment', exact: true })).toBeInViewport()
 })
 
+test('the sidebar footer stays in the window beside plugin panels and a notice', async ({ page }) => {
+  await page.goto(`${preview}?scene=plugin-panels`)
+  const sidebar = page.locator('[data-left-column]')
+  const settings = sidebar.getByRole('button', { name: 'Settings', exact: true })
+  const panels = sidebar.getByRole('region', { name: 'Plugin panels' })
+  await expect(panels.getByRole('button').first()).toBeVisible()
+  await panels.getByRole('button').first().click()
+  for (const [height, notice] of [[840, 0], [840, 320], [640, 160]] as const) {
+    await page.setViewportSize({ width: 1280, height })
+    // A notice card sits over the account row and takes its height from the column.
+    await settings.evaluate((node, px) => {
+      const bar = node.closest('[data-slot="bar"]') as HTMLElement
+      bar.style.marginTop = `${px}px`
+    }, notice)
+    const bottom = await settings.evaluate(node => node.getBoundingClientRect().bottom)
+    expect(bottom, `Settings at ${height}px with ${notice}px of notice`).toBeLessThanOrEqual(height)
+    expect((await panels.boundingBox())!.height, 'a panel header stays in reach').toBeGreaterThanOrEqual(24)
+  }
+})
+
 test('New Team gives project and added Flows the first cards and names the legacy refusal', async ({ page }) => {
   await page.goto(`${preview}?scene=shapes&added-flows`)
   const dialog = page.getByRole('dialog', { name: 'New Team', exact: true })
