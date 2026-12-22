@@ -2415,3 +2415,23 @@ it('chooses who sits on a plugin Flow for one Run: the pinned text travels uncha
   expect(request).toHaveBeenLastCalledWith('flow/start-goal', expect.objectContaining({ source: 'exact source', token: `token-${tokens}`, seats }))
   expect(onStarted).toHaveBeenCalled()
 })
+
+it('holds the check command still while the Team is starting', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const policy: import('@harnessdesk/protocol').FlowPolicy = { version: 2, name: 'Check', inputs: [], rules: [], seed: { role: 'verify', title: 'Go' }, messaging: 'board-only', wait: 240,
+    roles: [{ id: 'verify', kind: 'check', check: { run: 'pnpm verify', exits: { '0': 'pass' }, otherwise: 'fail', timeout: 60 } }] }
+  const source = 'version: 2\nname: Check\n'
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('check', 'Check', { policy })], 'agent/list': () => [],
+    'flow/source': () => source,
+    'authoring/start/preview': () => previewOf({ ...emptyFlow('token'), compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] } }, { source }),
+    'flow/start-goal': () => new Promise(() => {}),
+  })
+  render(store, undefined, { id: 'check' })
+  await settle()
+  const command = () => [...document.querySelectorAll<HTMLInputElement>('input')].find(one => one.value === 'pnpm verify')!
+  expect(command().disabled).toBe(false)
+  await act(async () => button('Start Team').click())
+  expect(button('Starting…').disabled).toBe(true)
+  expect(command().disabled).toBe(true)
+})
