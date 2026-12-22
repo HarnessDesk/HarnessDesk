@@ -1382,7 +1382,7 @@ describe('explicit reveal of a cold restored resource owner', () => {
     expect(store.getSnapshot().layout.focused).toBe('owner-pane')
     finish(conversation(id, REPO.path))
     await vi.waitFor(() => expect(store.getSnapshot().loadingSessions.has(key)).toBe(false))
-    expect(calls('session/resume')).toEqual([{ runtime: AGENT, sessionId: id }])
+    expect(calls('session/resume')).toEqual([{ runtime: AGENT, sessionId: id, reading: true }])
     expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(true)
     expect(store.getSnapshot().activeSessionKey).toBe(key)
     expect(dockViews(store.getSnapshot().workbench.right)[0]).toEqual(file)

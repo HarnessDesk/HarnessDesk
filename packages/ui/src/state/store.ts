@@ -218,6 +218,7 @@ import {
   type TriggerSource,
   type WritableAuthoringTarget,
   isNoticeTurn,
+  isStoppable,
   NO_MODELS_AVAILABLE,
 } from '@harnessdesk/protocol'
 
@@ -383,6 +384,12 @@ type AccountReadOptions = { readonly background?: boolean }
 const ACCOUNT_RETRY_FIRST_MS = 2_000
 /** How long after the person opens or picks a terminal its attach may still take the keyboard. */
 const TERMINAL_KEYS_MS = 10_000
+/**
+ * How long a conversation a person is going through stays on screen before
+ * its agent is started for it: longer than a glance on the way to the next
+ * one, shorter than it takes to read a reply and decide to answer.
+ */
+export const READ_DWELL_MS = 1_500
 const ACCOUNT_RETRY_LAST_MS = 60_000
 const ACCOUNT_READ_TIMEOUT_MS = 10_000
 
@@ -5129,6 +5136,13 @@ export class AppStore {
        */
       readonly reveal?: boolean
       readonly preserveLayoutOnReadFailure?: boolean
+      /**
+       * A person going through conversations, who may be gone in a second. Its
+       * agent is not started until they have stayed (`READ_DWELL_MS`) or reach
+       * for the composer, unless there is work in it already. The transcript
+       * is drawn at once either way.
+       */
+      readonly browsing?: boolean
       /** Runs on the selected pane after the host has resolved its active segment. */
       readonly onTranscriptReady?: (key: SessionKey) => void
     },
@@ -5140,6 +5154,9 @@ export class AppStore {
       const next = splitSessionKey(active)
       return this.openSession(next.id, { ...options, runtime: next.runtime })
     }
+    // This opening is the one that starts its agent now.
+    this.#staying.get(key)?.('left')
+    this.#leftUnopened.delete(key)
     const previous = this.#conversationWorkspaceSource?.navigation === this.#navigationEpoch
       ? this.#conversationWorkspaceSource
       : { path: this.#snapshot.workspace?.path ?? null, workbench: this.#snapshot.workbench }
@@ -5224,9 +5241,20 @@ export class AppStore {
       // A removed agent has no live handle to resume. Keep the desk's read
       // in this pane until the person adds the agent back.
       if (this.#runtimeAbsent(runtime)) return true
+      // Putting its folder back is for working in it.
+      let reading = !this.#reachedFor.delete(key) && options.restoredCwd === undefined
+      if (options.browsing && reading && !this.#hasWork(session)) {
+        this.#setLoading(key, false)
+        const stayed = await this.#stay(key)
+        if (stayed === 'left') return stillHeld()
+        reading = stayed !== 'reached'
+        if (!stillHeld()) return false
+      }
       const { folderGone, ...live } = await this.transport.request('session/resume', { runtime, sessionId: id,
-        ...(options.restoredCwd ? { options: { cwd: options.restoredCwd } } : {}) })
+        ...(options.restoredCwd ? { options: { cwd: options.restoredCwd } } : {}), ...(reading ? { reading: true as const } : {}) })
       if (!stillHeld()) return false
+      if (reading) this.#openToRead.add(key)
+      else this.#openToRead.delete(key)
       // A native resume may still carry the segment's original name.
       // Keep the projected root name from the read or a newer index update.
       const projected = this.#snapshot.conversationLineages.has(key) ? this.#snapshot.sessions.get(key) : null
@@ -5372,9 +5400,80 @@ export class AppStore {
       }
     } finally {
       this.#setLoading(key, false)
+      this.#reachedFor.delete(key)
       releaseTranscript()
     }
     return readSucceeded
+  }
+
+  /** Conversations whose agent was started only because they are on screen. */
+  readonly #openToRead = new Set<SessionKey>()
+  /** Conversations the person reached for before they were open. */
+  readonly #reachedFor = new Set<SessionKey>()
+  /** Conversations on screen whose agent waits for the person to stay. */
+  readonly #staying = new Map<SessionKey, (how: 'stayed' | 'reached' | 'left') => void>()
+  /** Conversations left before that, whose agent is still to be started if they come back on screen. */
+  readonly #leftUnopened = new Set<SessionKey>()
+
+  /** Work the window has to be attached to at once: a turn, a question, a job, a waiting message. */
+  #hasWork(session: Session): boolean {
+    const key = sessionKey(session.runtime, session.id)
+    return isStoppable(session) || this.#snapshot.approvals.some((entry) => entry.key === key) || this.#snapshot.queues.has(key) ||
+      (this.#snapshot.tasks.get(key) ?? []).some((task) => task.state === 'running')
+  }
+
+  #stay(key: SessionKey): Promise<'stayed' | 'reached' | 'left'> {
+    return new Promise((resolve) => {
+      const done = (how: 'stayed' | 'reached' | 'left'): void => {
+        clearTimeout(timer)
+        if (this.#staying.get(key) === done) this.#staying.delete(key)
+        resolve(how)
+      }
+      const timer = setTimeout(() => {
+        if (sessionVisible(this.#snapshot, key)) { done('stayed'); return }
+        this.#leftUnopened.add(key)
+        done('left')
+      }, READ_DWELL_MS)
+      this.#staying.set(key, done)
+    })
+  }
+
+  /** Work began in a conversation nobody had stayed in, or one left before it opened is back on screen. */
+  #settleUnopened(): void {
+    for (const [key, done] of [...this.#staying]) {
+      const session = this.#snapshot.sessions.get(key)
+      if (session && this.#hasWork(session)) done('stayed')
+    }
+    for (const key of [...this.#leftUnopened]) {
+      if (!this.#snapshot.sessions.has(key)) { this.#leftUnopened.delete(key); continue }
+      if (!sessionVisible(this.#snapshot, key) || this.#snapshot.loadingSessions.has(key)) continue
+      this.#leftUnopened.delete(key)
+      const { runtime, id } = splitSessionKey(key)
+      queueMicrotask(() => void this.openSession(id, { runtime, reveal: false, preserveLayoutOnReadFailure: true, browsing: true }))
+    }
+  }
+
+  /**
+   * The person is about to work in a conversation: they pressed something in
+   * its composer or typed there. Its agent is started now if it is still
+   * waiting for them to stay, and is no longer let go as one that was only
+   * read. Asked of a conversation already in use, it does nothing.
+   */
+  reachFor(key: SessionKey): void {
+    const staying = this.#staying.get(key)
+    if (staying) { staying('reached'); return }
+    if (this.#snapshot.loadingSessions.has(key)) { this.#reachedFor.add(key); return }
+    const unopened = this.#leftUnopened.delete(key)
+    if (!this.#openToRead.delete(key) && !unopened) return
+    const { runtime, id } = splitSessionKey(key)
+    if (this.#runtimeAbsent(runtime)) return
+    const removal = this.#sessionRemovalRevisions.get(key) ?? 0
+    // A refusal is told by what the person does next, which needs it too.
+    void this.transport.request('session/resume', { runtime, sessionId: id }).then(({ folderGone: _gone, ...live }) => {
+      const held = this.#snapshot.sessions.get(key)
+      if (!held || (this.#sessionRemovalRevisions.get(key) ?? 0) !== removal) return
+      this.#setSession({ ...live, title: held.title, preview: held.preview })
+    }).catch(() => {})
   }
 
   /**
@@ -13605,6 +13704,7 @@ export class AppStore {
     // Remembered like any change of layout, unless it came through
     // `#setWorkbench`, which remembers what this settles on itself.
     if (outlived && patch.workbench === undefined) this.#keepWorkbench(next.workbench)
+    if (this.#staying.size > 0 || this.#leftUnopened.size > 0) this.#settleUnopened()
     this.#wake()
   }
 

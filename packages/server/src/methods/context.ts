@@ -538,6 +538,8 @@ export interface HostContext {
     cannotReopen(runtime: AgentRuntime, error: unknown): string
     /** Lets go of a conversation's handle once nothing is happening in it, keeping its picks for the reopen. */
     releaseQuiet(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
+    /** Notes, before it opens, whether a conversation is opened only to be read. */
+    opening(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly reading: boolean }): void
     /** Closes a pane's current handle and lets later opens wait for its release. */
     closePane(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
     /**

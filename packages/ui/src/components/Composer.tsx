@@ -633,11 +633,14 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     setActive(0)
   }, [trigger.kind, items.length])
 
+  // Pressing anything here, or typing, is going to need the agent.
+  const reach = useCallback(() => { if (key) store.reachFor(key) }, [store, key])
   const onChange = useCallback((value: string) => {
+    reach()
     recalled.current = null
     setText(value)
     setTrigger(detectTrigger(value))
-  }, [])
+  }, [reach])
 
   const runCommand = useCallback(
     (command: CommandDefinition) => {
@@ -1270,6 +1273,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       </>} shell={{
         ...(dragging ? { 'data-dropping': '' } : {}),
         ...dragHandlers,
+        onPointerDownCapture: reach,
       }} after={<>
       <ImageAttachmentPreview images={images} index={preview} onClose={() => setPreview(null)} />
       {activePrompt && (activePrompt.chip?.suggests

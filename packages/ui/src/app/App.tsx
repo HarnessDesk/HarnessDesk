@@ -239,7 +239,7 @@ export const App = () => {
     const step = stepWalk(walk.current, delta)
     walk.current = step.walk
     const { runtime, id } = splitSessionKey(step.key as SessionKey)
-    void store.openSession(id, { runtime })
+    void store.openSession(id, { runtime, browsing: true })
   }, [store])
 
   // Menu commands and in-page shortcuts run the same handlers, so there is one
@@ -256,7 +256,7 @@ export const App = () => {
       const openConversation = (key: string | null): void => {
         if (!key) return
         const { runtime, id } = splitSessionKey(key as SessionKey)
-        void store.openSession(id, { runtime })
+        void store.openSession(id, { runtime, browsing: true })
       }
       const jump = /^conversation-(\d)$/.exec(name ?? '')
       if (jump) {

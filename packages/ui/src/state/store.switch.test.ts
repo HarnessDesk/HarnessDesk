@@ -698,7 +698,7 @@ describe('switching the agent in an open conversation', () => {
     answers['session/conversation'] = lineage
     expect(await store.openSession(ID, { runtime: CODEX })).toBe(true)
     expect(store.getSnapshot().activeSessionKey).toBe(nextKey)
-    expect(calls.filter(call => call.method === 'session/resume')).toEqual([{ method: 'session/resume', params: { runtime: CLAUDE, sessionId: nextId } }])
+    expect(calls.filter(call => call.method === 'session/resume')).toEqual([{ method: 'session/resume', params: { runtime: CLAUDE, sessionId: nextId, reading: true } }])
   })
 
   it('holds sends and duplicate clicks while switching, and reuses the attempt after a lost reply', async () => {
@@ -747,7 +747,7 @@ describe('switching the agent in an open conversation', () => {
       : { ...conversation(), runtime: CLAUDE, id: nextId, conversation: lineage }
     await store.openSession(ID, { runtime: CODEX })
     expect(store.getSnapshot().activeSessionKey).toBe(nextKey)
-    expect(calls.filter(call => call.method === 'session/resume')).toEqual([{ method: 'session/resume', params: { runtime: CLAUDE, sessionId: nextId } }])
+    expect(calls.filter(call => call.method === 'session/resume')).toEqual([{ method: 'session/resume', params: { runtime: CLAUDE, sessionId: nextId, reading: true } }])
   })
 
   it('clears only the unconfirmed allocation the person chooses to abandon', async () => {

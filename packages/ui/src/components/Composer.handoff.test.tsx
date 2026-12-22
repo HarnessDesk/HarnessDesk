@@ -72,6 +72,7 @@ const mount = (paneId?: string, key: SessionKey | null = null) => {
   }
   const listeners = new Set<() => void>()
   const store = {
+    reachFor: () => {},
     subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) },
     refreshWorkspaceGit: vi.fn(async () => {}),
     getSnapshot: () => snapshot,

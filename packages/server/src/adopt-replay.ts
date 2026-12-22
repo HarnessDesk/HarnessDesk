@@ -79,6 +79,24 @@ export function adoptNativeReplay(read: Session, held: Pick<Session, 'turns'>): 
   const matches = matchPeople(turns, held)
   if (!matches) return null
   const readIds = new Set(turns.flatMap(turn => turn.items.map(item => String(item.id))))
+  // A line of the agent's own (what it went back to work for) is in both
+  // records, and a replay numbered otherwise gives it another id, or its id to
+  // another line. So one is matched by its words first: each the replay has
+  // stands for one the desk holds, and only what is left is the desk's own.
+  const lineOf = (item: AgentItem): string | null => item.type === 'notice' ? JSON.stringify([String(item.id), item.text]) : null
+  const lines = (list: readonly Turn[]) => new Set(list.flatMap(turn => turn.items.flatMap(item => lineOf(item) ?? [])))
+  const readLines = lines(turns), heldLines = lines(held.turns)
+  const elsewhere = new Map<string, number>()
+  for (const turn of turns) for (const item of turn.items) {
+    if (item.type === 'notice' && !heldLines.has(lineOf(item)!)) elsewhere.set(item.text, (elsewhere.get(item.text) ?? 0) + 1)
+  }
+  const inReplay = (item: AgentItem): boolean => {
+    if (item.type === 'notice' && !item.kind && !readLines.has(lineOf(item)!)) {
+      const left = elsewhere.get(item.text) ?? 0
+      if (left > 0) { elsewhere.set(item.text, left - 1); return true }
+    }
+    return readIds.has(String(item.id))
+  }
   const before = new Map<string, AgentItem[]>()
   const endOf = new Map<number, AgentItem[]>()
   const turnsAfter = new Map<number, Turn[]>()
@@ -91,7 +109,7 @@ export function adoptNativeReplay(read: Session, held: Pick<Session, 'turns'>): 
     const people = turn.items.filter(item => personKey(item) !== null)
     if (isNoticeTurn(turn)) {
       // A host-made turn of notices stays a turn of its own, after the ask it followed.
-      const rows = turn.items.filter(item => isHostRow(item) && !readIds.has(String(item.id)))
+      const rows = turn.items.filter(item => isHostRow(item) && !inReplay(item))
       if (rows.length) push(turnsAfter, last ? last.turn : -1, { ...turn, items: rows })
       continue
     }
@@ -100,7 +118,7 @@ export function adoptNativeReplay(read: Session, held: Pick<Session, 'turns'>): 
     for (const item of turn.items) {
       const place = matches.get(item)
       if (place) { last = place; seenPerson = true; continue }
-      if (!isHostRow(item) || readIds.has(String(item.id))) continue
+      if (!isHostRow(item) || inReplay(item)) continue
       // Before the turn's first ask: it stays before that ask.
       if (!seenPerson && first) push(before, `${first.turn}:${first.item}`, item)
       // After an ask: at the end of the replay turn that ask is in.

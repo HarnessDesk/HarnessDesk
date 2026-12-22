@@ -142,6 +142,9 @@ import {
   type AcpDelegation,
   type AcpDelegationChanged,
   type AcpDelegationUsage,
+  ACP_OWN_TURN_CAPABILITY,
+  ACP_OWN_TURN_NOTIFICATION,
+  type AcpOwnTurnChanged,
 } from '@harnessdesk/transport-acp'
 
 import { CliAccount, cliSignInMethods, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
@@ -326,9 +329,8 @@ export interface AcpAgentConfig {
   readonly delegationTools?: Readonly<Record<'spawn' | 'send' | 'wait' | 'cancel', readonly string[]>>
   /**
    * The agent's `session/cancel` ends the prompt but not the subagents the
-   * prompt started: they run on, and when they finish the agent speaks again
-   * with no prompt open, where nothing here can show it. Only closing the
-   * session ends them. A stop then also closes the session, once the prompt
+   * prompt started: they run on, and when they finish the agent goes back to
+   * work the person had stopped. Only closing the session ends them. A stop then also closes the session, once the prompt
    * has settled, and reopens it in place behind the same handle, so the
    * person sees one stopped turn and a conversation that carries on.
    * Measured on DeepSeek Harness 0.2.2-rc.2 (`docs/decisions.md`).
@@ -348,6 +350,12 @@ export interface AcpAgentConfig {
    * gives up on each. The defaults suit a real agent; tests shorten them.
    */
   readonly stopReopenTimings?: { readonly settleMs?: number; readonly reopenMs?: number }
+  /**
+   * How a turn the agent starts by itself is told from the last words of the
+   * turn before, and when it is over, for an agent that says neither
+   * (`ACP_OWN_TURN_CAPABILITY`). See `OWN_TURN_TAIL_MS` and the two beside it.
+   */
+  readonly ownTurnTimings?: { readonly tailMs?: number; readonly stoppedTailMs?: number; readonly quietMs?: number }
   /** How to install the agent, for the first-run screen. */
   readonly installCommand?: string
   /**
@@ -496,6 +504,29 @@ const PROTOCOL_VERSION = 1
 const TITLE_RETRY_MS = 3_000
 /** How long a stop waits for the cancelled prompt to settle before closing the session regardless. */
 const CANCEL_SETTLE_MS = 5_000
+/**
+ * What an agent sends in this long after a prompt's turn ended is that turn's
+ * tail, unless it goes on past it: a last chunk that crossed the reply on the
+ * wire is not the agent going back to work.
+ */
+const OWN_TURN_TAIL_MS = 2_000
+/** The same after a stop, which an agent may take longer to hear. */
+const OWN_TURN_STOPPED_TAIL_MS = 10_000
+/**
+ * How long an agent that never says when its own turn ends has to be quiet,
+ * with nothing running and nothing asked, before the turn is over.
+ */
+const OWN_TURN_QUIET_MS = 15_000
+/**
+ * How long a request with no turn open waits for the agent to say it started
+ * one. An agent can ask on a quicker road than the one its updates take, so
+ * the request for a step of its own turn can come before the turn does.
+ */
+const OWN_TURN_ASK_MS = 500
+/** How much of a tail is kept in case it turns out to be a turn. */
+const OWN_TURN_HELD_MAX = 500
+/** The updates that are an agent working, rather than saying something about the conversation. */
+const OWN_TURN_UPDATES = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call'])
 /** How long a stop's close and reopen may take before the conversation is given up as a dead agent's. */
 const REOPEN_DEADLINE_MS = 15_000
 /**
@@ -1798,6 +1829,7 @@ export class AcpRuntime implements AgentRuntime {
       if (declared?.[ACP_TASKS_CAPABILITY] === true) this.#adoptTasks()
       this.#readableHistory = typeof declared?.['readableHistory'] === 'boolean' ? declared['readableHistory'] : undefined
       this.#completeReplay = declared?.['completeReplay'] === true
+      this.#saysOwnTurns = declared?.[ACP_OWN_TURN_CAPABILITY] === true
       const deletion = declared?.[ACP_SESSION_DELETE_CAPABILITY]
       this.#canDelete = deletion === 'trash' || deletion === 'erase' ? deletion : false
       this.#briefs = declared?.[ACP_INSTRUCTIONS_CAPABILITY] === true
@@ -3517,6 +3549,13 @@ export class AcpRuntime implements AgentRuntime {
   #readableHistory: boolean | undefined
   /** Whether the agent declared that a full load replays its whole record (`RuntimeCapabilities.completeReplay`). */
   #completeReplay = false
+  /** Whether the agent says when a turn it started itself begins and ends (`ACP_OWN_TURN_CAPABILITY`). */
+  #saysOwnTurns = false
+  get saysOwnTurns(): boolean { return this.#saysOwnTurns }
+  get ownTurnTimings(): { readonly tailMs: number; readonly stoppedTailMs: number; readonly quietMs: number } {
+    const set = this.#config.ownTurnTimings
+    return { tailMs: set?.tailMs ?? OWN_TURN_TAIL_MS, stoppedTailMs: set?.stoppedTailMs ?? OWN_TURN_STOPPED_TAIL_MS, quietMs: set?.quietMs ?? OWN_TURN_QUIET_MS }
+  }
 
   /**
    * What a new session would offer, before one exists — the protocol's
@@ -5218,6 +5257,12 @@ export class AcpRuntime implements AgentRuntime {
         ?.acceptDelegations(changed.delegations, changed.delegated ?? null)
       return
     }
+    if (method === ACP_OWN_TURN_NOTIFICATION) {
+      const changed = params as AcpOwnTurnChanged
+      if (typeof changed?.sessionId !== 'string') return
+      this.#sessions.get(makeSessionId(changed.sessionId))?.ownTurnChanged(changed)
+      return
+    }
     if (method !== 'session/update') return
     const { sessionId, update } = params as { sessionId: string; update: AcpSessionUpdate }
     // Commands belong to the agent, not to one conversation, and the first
@@ -5259,6 +5304,11 @@ export class AcpRuntime implements AgentRuntime {
       const request = params as AcpPermissionRequest
       const session = this.#sessions.get(makeSessionId(request.sessionId))
       if (!session) throw new AcpError(`no session ${request.sessionId}`)
+      const opening = session.ownTurnOpening()
+      if (opening) {
+        await opening
+        if (this.#sessions.get(session.id) !== session) throw new AcpError(`no session ${request.sessionId}`)
+      }
       if (this.#sessionCeilings.get(session.id) === 'read' && !this.#readCeiling) {
         // A held peer already checked this call with its native pre-tool
         // guard. Its compact permission requests need not carry a kind.
@@ -5320,7 +5370,9 @@ export class AcpRuntime implements AgentRuntime {
         return { action: 'decline' }
       }
       const session = typeof request.sessionId === 'string' ? this.#sessions.get(makeSessionId(request.sessionId)) : undefined
-      return session ? session.requestElicitation(request) : { action: 'cancel' }
+      if (!session) return { action: 'cancel' }
+      await session.ownTurnOpening()
+      return this.#sessions.get(session.id) === session ? session.requestElicitation(request) : { action: 'cancel' }
     }
     // fs/* and terminal/* land here if an agent ignores the declined
     // capabilities. Refusing loudly is the boundary working, not an error in it.
@@ -6018,6 +6070,14 @@ const noticeOf = (update: Extract<AcpSessionUpdate, { sessionUpdate: 'user_messa
   return text.length > 0 ? text : null
 }
 
+/** Whether a replayed notice is what a turn the agent started itself opened with. */
+const opensOwnTurn = (update: Extract<AcpSessionUpdate, { sessionUpdate: 'user_message_chunk' }>): boolean =>
+  (update._meta?.['harnessdesk'] as { ownTurn?: unknown } | null | undefined)?.ownTurn === true
+
+/** The rows a turn the agent started itself opens with, under the ids a replay of the same turn gives them. */
+const ownTurnNotice = (id: TurnId, index: number, text: string): Extract<AgentItem, { type: 'notice' }> =>
+  ({ id: itemId(index === 0 ? `${id}-notice` : `${id}-n${index}`), type: 'notice', text })
+
 /**
  * The controls an answer names, laid over the ones held: each it names takes
  * the answer's value, and each it leaves out is kept where it was.
@@ -6147,6 +6207,10 @@ class AcpSession implements AgentSession {
   #turns: Turn[] = []
   #currentTurn: MutableTurn | null = null
   #turnCompletion: Promise<void> | null = null
+  /** When the last turn that ran here ended, and whether a stop ended it; null before one has. */
+  #ended: { readonly at: number; readonly stopped: boolean } | null = null
+  /** What arrived in the tail of the last turn, in case the agent goes on past it (`#ownTurnFor`). */
+  #held: { readonly at: number; readonly update: AcpSessionUpdate }[] = []
   /**
    * The delegations the agent's last list called running, or whose declared
    * spawn tools started them. Keep the source in this one collection: lists
@@ -6694,20 +6758,16 @@ class AcpSession implements AgentSession {
     if (opts?.signal?.aborted) throw opts.signal.reason
     this.#host.assertTransportCurrent()
     if (this.#openingProblem) throw new Error(this.#openingProblem)
+    // A turn the agent opened itself while this message was on its way: the
+    // message goes into it, as a steer would, rather than being refused for a
+    // turn nobody could see coming.
+    if (this.busy && this.#currentTurn?.own && !control) return this.#joinOwnTurn(this.#currentTurn, input, opts?.recordAs ?? 'user', promptMeta)
     if (this.busy) {
       throw new Error(
         `${this.#host.agentName} is still working on the last message; wait for the turn to end, or interrupt it.`,
       )
     }
-    let id = turnId(`${this.#turnPrefix}${++this.#counter}`)
-    if (this.#reservedTurnIds.has(id)) {
-      this.#turnPrefix = `turn-r${randomUUID()}-`
-      id = turnId(`${this.#turnPrefix}${this.#counter}`)
-    }
-    if (this.#partialAtNextTurn) {
-      this.#partialAtNextTurn = false
-      this.#partialHistory = true
-    }
+    const id = this.#mintTurnId()
     // A standing order is real input — the model reads it whole — but not a
     // person's words, so it is not recorded as the person's turn. Same fact
     // `NoticeItem` already carries for a `/model` echo: housekeeping, not speech.
@@ -6737,6 +6797,27 @@ class AcpSession implements AgentSession {
     })
     this.#host.emit({ type: 'session/status', sessionId: this.id, status: { type: 'active' } })
 
+    this.#drive(turn, input, control, promptMeta)
+    return id
+  }
+
+  /** The id of the next live turn: never one the desk already holds for another. */
+  #mintTurnId(): TurnId {
+    let id = turnId(`${this.#turnPrefix}${++this.#counter}`)
+    if (this.#reservedTurnIds.has(id)) {
+      this.#turnPrefix = `turn-r${randomUUID()}-`
+      id = turnId(`${this.#turnPrefix}${this.#counter}`)
+    }
+    if (this.#partialAtNextTurn) {
+      this.#partialAtNextTurn = false
+      this.#partialHistory = true
+    }
+    return id
+  }
+
+  /** Sends the prompt that `turn` is for: from here the prompt's own answer ends the turn. */
+  #drive(turn: MutableTurn, input: readonly UserContent[], control?: { method: string; params: Record<string, unknown> }, promptMeta?: Record<string, unknown>): void {
+    this.#held = []
     const prompt = this.#prompt(input)
 
     // Where the agent's own usage record stands before the turn, for an agent
@@ -6748,7 +6829,7 @@ class AcpSession implements AgentSession {
     // on acceptance. Fire, return, and settle the turn when the agent does —
     // including when it dies, which must fail the turn, never strand it.
     this.#turnCompletion = this.#host.connectionFor(this.id)
-      .request<AcpPromptResponse>(control?.method ?? 'session/prompt', control?.params ?? { sessionId: this.id, prompt, ...(promptMeta ? { _meta: promptMeta } : {}) })
+      .request<AcpPromptResponse>(control?.method ?? 'session/prompt', control?.params ?? { sessionId: this.id, prompt, ...(promptMeta ? { _meta: promptMeta } : {}) }, undefined, () => { turn.answered = true })
       .then(async (response) => {
         // A structured goal control may start its own prompt if the original
         // prompt ended while that request was in flight. Keep its updates in
@@ -6772,26 +6853,184 @@ class AcpSession implements AgentSession {
         this.#finishTurn(turn, (control || turn.goalControlled) && turn.interruptRequested ? 'cancelled' : response.stopReason)
       })
       .catch((error: unknown) => {
-        this.#host.refusedForSignIn(error)
-        const code = classifyAcpError(error)
-        // A limit is said in the host's words; the agent's own (often a provider's JSON) is read, never shown.
-        const noModels = code === 'modelUnavailable' && isNoModelsRefusal(error)
-        const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code, error)
-          : noModels ? noModelsAvailableMessage(this.#host.agentName)
-          : code === 'modelUnavailable' ? 'This model is not available to your account.' : describeAcp(error)
-        const resetsAt = statedLimitReset(error, code)
-        const billing = isBillingRefusal(code, error)
-        this.#failTurn(turn, message, code, {
-          ...(resetsAt !== undefined && !billing ? { resetsAt } : {}),
-          ...(billing ? { billing: true } : {}),
-          ...(code === 'modelUnavailable' && !noModels ? { providerReason: modelRefusalDetails(error) } : {}),
-        })
+        this.#refuseTurn(turn, error)
         if (control) throw error
       })
     // A control's result is internal turn bookkeeping, not setter acceptance.
     // Keep its rejection observable to races, with an attached handler always.
     void this.#turnCompletion.catch(() => {})
-    return id
+  }
+
+  // ---------------------------------------------- turns the agent starts itself
+
+  /**
+   * The agent says a turn it started itself began or ended. One that begins
+   * while a prompt's turn is open is that turn going on (the agent holds a
+   * prompt open for work it started), so it opens nothing, and its end closes
+   * nothing either.
+   */
+  ownTurnChanged(changed: AcpOwnTurnChanged): void {
+    if (this.#replaying || this.#reopenPhase !== null) return
+    const turn = this.#currentTurn
+    // The prompt was answered and its turn is about to close: this one is next.
+    if (turn?.answered && (changed.state === 'started' || this.#next.length > 0)) { this.#next.push({ own: changed }); return }
+    if (changed.state === 'started') {
+      if (!turn) this.#openOwnTurn(true, Array.isArray(changed.notices) ? changed.notices.filter((text): text is string => typeof text === 'string' && text.trim() !== '') : [])
+      return
+    }
+    if (changed.state !== 'ended' || !turn?.own) return
+    if (changed.usage) this.#recordTurnUsage(changed.usage, changed.inputTokensAreUncached === true)
+    else this.#forgetLastTurn()
+    if (turn.interruptRequested) this.#finishTurn(turn, 'cancelled')
+    else if (typeof changed.error?.message === 'string') this.#refuseTurn(turn, new AcpError(changed.error.message, undefined, undefined, undefined, changed.error.data))
+    else this.#finishTurn(turn, changed.stopReason)
+  }
+
+  /** What came after the answer to a prompt whose turn has not closed yet, once the agent said it started a turn. */
+  #next: ({ readonly own: AcpOwnTurnChanged } | { readonly update: AcpSessionUpdate })[] = []
+  #takeNext(): void {
+    for (const next of this.#next.splice(0)) {
+      if ('own' in next) this.ownTurnChanged(next.own)
+      else this.applyUpdate(next.update)
+    }
+  }
+
+  /**
+   * Opens a turn nobody's message asked for: a background command the agent
+   * was waiting on ended, and it went back to work. It is a turn like any
+   * other from here, so Stop, approvals, the queue and what is told when it
+   * ends all work as they do for one the person started.
+   */
+  #openOwnTurn(announced: boolean, notices: readonly string[]): MutableTurn {
+    const id = this.#mintTurnId()
+    let settle = (): void => {}
+    this.#turnCompletion = new Promise<void>((resolve) => { settle = resolve })
+    const turn: MutableTurn = {
+      id,
+      model: sessionModel({ settings: this.settings() }),
+      items: notices.map((text, index) => ownTurnNotice(id, index, text)),
+      startedAt: Date.now(),
+      own: { announced, settle },
+    }
+    this.#currentTurn = turn
+    this.#host.emit({
+      type: 'turn/started',
+      sessionId: this.id,
+      turn: { id, items: [...turn.items], status: 'inProgress', startedAt: turn.startedAt },
+    })
+    this.#host.emit({ type: 'session/status', sessionId: this.id, status: { type: 'active' } })
+    const held = this.#held
+    this.#held = []
+    for (const { update } of held) this.applyUpdate(update)
+    for (const done of [...this.#awaitingOwnTurn]) done()
+    this.#awaitQuiet(turn)
+    return turn
+  }
+
+  /**
+   * The turn an update belongs to when no turn is open: a new one, if this is
+   * the agent working on its own, and none if it is a late word of the last.
+   *
+   * An agent that says when its own turns begin is taken at its word, so
+   * without that word nothing opens one. For the others: an update that names
+   * a step or a message of a turn that ended is that turn's; so is whatever
+   * comes in the short tail after a turn ends, unless the agent goes on past
+   * it, in which case what was held is the start of the new turn and is put
+   * back in front of it.
+   */
+  #ownTurnFor(update: AcpSessionUpdate): MutableTurn | null {
+    const ended = this.#ended
+    if (this.#replaying || this.#host.saysOwnTurns || !ended || !OWN_TURN_UPDATES.has(update.sessionUpdate)) return null
+    if (update.sessionUpdate === 'tool_call') {
+      if (this.#turns.some((turn) => turn.items.some((item) => item.id === update.toolCallId))) return null
+    } else if (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk') {
+      if (typeof update.messageId === 'string' && update.messageId === this.#lastMessageId) return null
+      if (textOf(update.content).trim() === '' && this.#held.length === 0) return null
+    }
+    const now = Date.now()
+    const { tailMs, stoppedTailMs, quietMs } = this.#host.ownTurnTimings
+    // A word held long before this one was a tail after all.
+    if (this.#held.length > 0 && now - this.#held.at(-1)!.at > quietMs) this.#held = []
+    if (now - ended.at < (ended.stopped ? stoppedTailMs : tailMs)) {
+      if (this.#held.length < OWN_TURN_HELD_MAX) this.#held.push({ at: now, update })
+      return null
+    }
+    return this.#openOwnTurn(false, [])
+  }
+
+  readonly #awaitingOwnTurn = new Set<() => void>()
+  /**
+   * For a request with no turn open, from an agent that says when its own
+   * begin: settles once one does, or after a short wait. A request that is
+   * no turn's (a background child's) is then put as it came.
+   */
+  ownTurnOpening(): Promise<void> | null {
+    if (this.#replaying || this.#reopenPhase !== null || !this.#host.saysOwnTurns) return null
+    if (this.#currentTurn ? this.#next.length === 0 : !this.#ended) return null
+    return new Promise((resolve) => {
+      const done = (): void => { clearTimeout(timer); this.#awaitingOwnTurn.delete(done); resolve() }
+      const timer = setTimeout(done, OWN_TURN_ASK_MS)
+      this.#awaitingOwnTurn.add(done)
+    })
+  }
+
+  /** An agent that asks for something long after its turn ended, and never says when its own begin, is working again. */
+  #ownTurnForAsk(): void {
+    if (this.#currentTurn || this.#replaying || this.#host.saysOwnTurns || !this.#ended) return
+    const { tailMs, stoppedTailMs } = this.#host.ownTurnTimings
+    if (Date.now() - this.#ended.at >= (this.#ended.stopped ? stoppedTailMs : tailMs)) this.#openOwnTurn(false, [])
+  }
+
+  /** The message id of the last text the last turn wrote, by which a late chunk of it is known. */
+  #lastMessageId: string | null = null
+
+  /** Ends a turn the agent never announced once it has been quiet with nothing running and nothing asked. */
+  #awaitQuiet(turn: MutableTurn): void {
+    if (!turn.own || turn.own.announced || this.#currentTurn !== turn) return
+    clearTimeout(turn.own.timer)
+    turn.own.timer = setTimeout(() => {
+      if (this.#currentTurn !== turn || !turn.own) return
+      const working = this.#pendingPermissions.size > 0 ||
+        turn.items.some((item) => 'status' in item && item.status === 'inProgress')
+      if (working) { this.#awaitQuiet(turn); return }
+      this.#forgetLastTurn()
+      this.#finishTurn(turn, 'end_turn')
+    }, this.#host.ownTurnTimings.quietMs)
+    turn.own.timer.unref?.()
+  }
+
+  /**
+   * A message for a turn the agent started itself. There is no prompt of ours
+   * for a steer to reach, so the words go as one, at once, and it joins the
+   * work: the turn stays the one on screen, and from here it ends when that
+   * prompt is answered.
+   */
+  #joinOwnTurn(turn: MutableTurn, input: readonly UserContent[], recordAs: 'user' | 'notice', promptMeta?: Record<string, unknown>): TurnId {
+    const settle = turn.own?.settle
+    clearTimeout(turn.own?.timer)
+    delete turn.own
+    this.#recordJoined(turn, input, recordAs)
+    this.#drive(turn, input, undefined, promptMeta)
+    void this.#turnCompletion?.then(settle, settle)
+    return turn.id
+  }
+
+  /** Ends a turn the agent refused or broke off, in the host's words where it has some. */
+  #refuseTurn(turn: MutableTurn, error: unknown): void {
+    this.#host.refusedForSignIn(error)
+    const code = classifyAcpError(error)
+    // A limit is said in the host's words; the agent's own (often a provider's JSON) is read, never shown.
+    const noModels = code === 'modelUnavailable' && isNoModelsRefusal(error)
+    const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code, error)
+      : noModels ? noModelsAvailableMessage(this.#host.agentName)
+      : code === 'modelUnavailable' ? 'This model is not available to your account.' : describeAcp(error)
+    const resetsAt = statedLimitReset(error, code)
+    const billing = isBillingRefusal(code, error)
+    this.#failTurn(turn, message, code, {
+      ...(resetsAt !== undefined && !billing ? { resetsAt } : {}),
+      ...(billing ? { billing: true } : {}),
+      ...(code === 'modelUnavailable' && !noModels ? { providerReason: modelRefusalDetails(error) } : {}),
+    })
   }
 
   #prompt(input: readonly UserContent[]): AcpContentBlock[] {
@@ -6836,6 +7075,8 @@ class AcpSession implements AgentSession {
     if (!this.#host.info.capabilities.steer) throw new Error(`${this.#host.agentName} cannot steer a running turn; interrupt it instead.`)
     const turn = this.#currentTurn
     if (!turn || !this.busy) throw new Error('There is no running turn to steer.')
+    // The same mark a steer falls back to below, for the same reason.
+    if (turn.own) { this.#joinOwnTurn(turn, input, recordAs, relayed ? { harnessdesk: { synthetic: true } } : undefined); return }
     const completion = this.#turnCompletion
     const response = await this.#host.connectionFor(this.id).request<{ outcome: string }>(ACP_STEER, {
       sessionId: this.id, prompt: this.#prompt(input), _meta: { steering: { idleBehavior: 'promptRequired', ...(relayed ? { synthetic: true } : {}) } },
@@ -6850,6 +7091,11 @@ class AcpSession implements AgentSession {
       return
     }
     if (response.outcome !== 'injected') throw new Error('The agent did not confirm steering the running turn.')
+    this.#recordJoined(turn, input, recordAs)
+  }
+
+  /** Writes words that went into a running turn where they went in. */
+  #recordJoined(turn: MutableTurn, input: readonly UserContent[], recordAs: 'user' | 'notice'): void {
     const { content, context } = peelUserContent(recordDeskInput(input), ACP_ENVELOPE)
     const item: AgentItem = recordAs === 'notice'
       ? { id: itemId(`${turn.id}-steer-${randomUUID()}`), type: 'notice', text: plainTextOf(input), startedAt: Date.now() }
@@ -6901,6 +7147,15 @@ class AcpSession implements AgentSession {
     this.#host.connectionFor(this.id).notify('session/cancel', { sessionId: this.id })
     this.#cancelForms()
     this.#closePermissionAsks(null)
+    // No prompt will answer for a turn the agent started itself. One it
+    // announced is ended by its own word, or after the wait a prompt's stop
+    // gets; one it did not ends here, and what still trickles in is its tail.
+    const turn = this.busy ? this.#currentTurn : null
+    if (!turn?.own) return
+    if (!turn.own.announced) { this.#finishTurn(turn, 'cancelled'); return }
+    clearTimeout(turn.own.timer)
+    turn.own.timer = setTimeout(() => this.#finishTurn(turn, 'cancelled'), this.#host.cancelSettleMs)
+    turn.own.timer.unref?.()
   }
 
   /** A stopped question can still be answered on the desk. A finished operation cannot. */
@@ -7010,6 +7265,8 @@ class AcpSession implements AgentSession {
       if (this.#currentTurn) this.#currentTurn.declined = true
     }
     resolve(decision)
+    // The agent has its answer to act on: how long it has been quiet counts from here.
+    if (this.#currentTurn) this.#awaitQuiet(this.#currentTurn)
     this.#host.emit({
       type: 'approval/resolved',
       sessionId: this.id,
@@ -7100,6 +7357,7 @@ class AcpSession implements AgentSession {
     // what the open says of the session's mode, model and options is kept.
     if (this.#reopenPhase === 'closing') return
     if (this.#reopenPhase === 'opening' && !REOPEN_SETTINGS_UPDATES.has(update.sessionUpdate)) return
+    if (this.#next.length > 0 && this.#currentTurn?.answered) { this.#next.push({ update }); return }
     if (this.#replaying && update.sessionUpdate === 'user_message_chunk') {
       // Housekeeping the agent has owned up to is never speech, so it neither
       // joins the message beside it nor speaks for the person. It still opens
@@ -7112,6 +7370,12 @@ class AcpSession implements AgentSession {
       // one turn each: split, every block but the last would read as a turn
       // the agent left unanswered.
       const open = this.#currentTurn
+      // Several reports the agent went back to work for together open one
+      // turn, as they did when it ran.
+      if (notice && open && open.opensWithReports && opensOwnTurn(update) && open.items.every((item) => item.type === 'notice')) {
+        open.items.push(ownTurnNotice(open.id, open.items.length, notice))
+        return
+      }
       if (!notice && open && open.items.every((item) => item.type === 'userMessage')) {
         const first = open.items[0]
         if (first && first.type === 'userMessage') {
@@ -7144,10 +7408,12 @@ class AcpSession implements AgentSession {
         ],
         // Always inside the `this.#replaying` guard above -- see MutableTurn's own comment.
         startedAt: null,
+        ...(notice && opensOwnTurn(update) ? { opensWithReports: true } : {}),
       }
       return
     }
-    const turn = this.#currentTurn
+    const turn = this.#currentTurn ?? this.#ownTurnFor(update)
+    if (turn?.own) this.#awaitQuiet(turn)
     if (turn && !this.#replaying && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
         (update.status === 'completed' || update.status === 'failed')) {
       this.#closePermissionAsks(turn, update.toolCallId)
@@ -7713,6 +7979,7 @@ class AcpSession implements AgentSession {
   requestPermission(request: AcpPermissionRequest): Promise<{ outcome: AcpPermissionOutcome }> {
     // A session a stop is closing and reopening has nobody to ask for.
     if (this.#reopenPhase) return Promise.resolve({ outcome: { outcome: 'cancelled' } })
+    this.#ownTurnForAsk()
     const id = approvalId(`acp-${request.toolCall.toolCallId}-${randomUUID()}`)
     // What an earlier request on this call said, before this one is added to
     // it: a request can come before any tool notice, and a later one on the
@@ -7874,6 +8141,7 @@ class AcpSession implements AgentSession {
    */
   requestElicitation(request: AcpElicitationRequest): Promise<AcpElicitationResponse> {
     if (this.#reopenPhase) return Promise.resolve({ action: 'cancel' })
+    this.#ownTurnForAsk()
     const questions = elicitedQuestions(request)
     if (!questions) {
       const message = `${this.#host.agentName} asked for something this app cannot show, so the question was withdrawn.`
@@ -7926,6 +8194,7 @@ class AcpSession implements AgentSession {
   }
 
   agentDied(): void {
+    this.#next = []
     // Its children went with it, or are no longer this handle's to stop.
     this.#runningDelegations = new Map()
     this.#strandDelegations()
@@ -7935,6 +8204,7 @@ class AcpSession implements AgentSession {
   }
 
   released(): void {
+    this.#next = []
     this.#runningDelegations = new Map()
     this.#strandDelegations()
     const turn = this.#currentTurn
@@ -8042,12 +8312,10 @@ class AcpSession implements AgentSession {
       // to allow for it.
       durationMs: turn.startedAt === null ? null : completedAt - turn.startedAt,
     }
-    this.#currentTurn = null
-    this.#turns.push(finished)
-    this.#host.emit({ type: 'turn/completed', sessionId: this.id, turn: finished })
-    this.#host.emit({ type: 'session/status', sessionId: this.id, status: this.#idleStatus() })
+    this.#closeTurn(turn, finished)
     // An agent may name the conversation after the turn without saying so.
     if (!this.#replaying) void this.#host.refreshTitle(this)
+    this.#takeNext()
   }
 
   /** Idle, and whether counted sub-agents still running outlast the turn. */
@@ -8078,7 +8346,6 @@ class AcpSession implements AgentSession {
     this.#closePermissionAsks(turn)
     const completedAt = Date.now()
     this.#finishToolDelegations(turn, 'failed')
-    this.#currentTurn = null
     const finished: Turn = {
       id: turn.id,
       items: [...turn.items],
@@ -8091,14 +8358,26 @@ class AcpSession implements AgentSession {
       completedAt,
       durationMs: turn.startedAt === null ? null : completedAt - turn.startedAt,
     }
-    this.#turns.push(finished)
-    this.#host.emit({ type: 'turn/completed', sessionId: this.id, turn: finished })
-    this.#host.emit({ type: 'session/status', sessionId: this.id, status: this.#idleStatus() })
+    this.#closeTurn(turn, finished)
     this.#host.emit({
       type: 'error',
       sessionId: this.id,
       error: { message, code },
     })
+    this.#takeNext()
+  }
+
+  /** The turn is over: nothing is running, and what comes next is a new turn or this one's tail. */
+  #closeTurn(turn: MutableTurn, finished: Turn): void {
+    this.#currentTurn = null
+    this.#turns.push(finished)
+    this.#ended = { at: Date.now(), stopped: finished.status === 'interrupted' }
+    this.#held = []
+    this.#lastMessageId = turn.textMessage?.messageId ?? null
+    clearTimeout(turn.own?.timer)
+    turn.own?.settle()
+    this.#host.emit({ type: 'turn/completed', sessionId: this.id, turn: finished })
+    this.#host.emit({ type: 'session/status', sessionId: this.id, status: this.#idleStatus() })
   }
 }
 
@@ -8121,6 +8400,16 @@ interface MutableTurn {
   declined?: true
   /** Steps that failed after Stop was pressed: cut by it (`interruptedItems`). */
   stoppedSteps?: Set<string>
+  /**
+   * Set while the turn is the agent's own doing and no prompt of ours will
+   * end it: whether the agent announced it and so will say when it ends,
+   * what waits for that, and the timer that ends it otherwise.
+   */
+  own?: { readonly announced: boolean; readonly settle: () => void; timer?: NodeJS.Timeout }
+  /** The agent answered the prompt; the turn closes as soon as that is taken in. */
+  answered?: boolean
+  /** Replay only: opened by the report the agent went back to work for. */
+  opensWithReports?: true
   goalControlled?: boolean
   controls?: Set<Promise<unknown>>
   items: AgentItem[]

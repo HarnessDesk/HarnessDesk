@@ -7,6 +7,72 @@ the rule is the last line of its section.
 
 ---
 
+## Going through conversations does not start their agents — 2026-12-22
+
+A conversation clicked in the sidebar, picked in the palette or stepped to
+with the keyboard is read at once and drawn from what the desk keeps. Its
+agent is started only after the person has stayed on it for a second and a
+half, or as soon as they press something in its composer or type there. One
+with work in it (a turn, helpers, a question, a background task, a waiting
+message) is attached at once, as before.
+
+The agent of a conversation that was only read is let go after a minute rather
+than ten, and at most three are held at a time, the latest ones. Reaching for
+the composer, or a turn, takes a conversation out of that count. Letting go
+uses the same quiet check as every other rest, so work is never cut, and the
+next message opens the conversation again on the picks it had.
+
+It is not put off until the first message. What the desk keeps for a
+conversation holds its words, name and usage. It does not hold the controls
+the agent offered, whether the limits the person set are held, that the
+folder is gone, or that another program has the conversation open. All of
+those are learned by opening it, and the composer and its notices draw them.
+Until those are kept as well, a conversation a person stays in is opened.
+
+An agent without a transcript file of its own that the desk can check, or one
+whose file changed since the desk last read it, is still started to be read.
+That handle is let go after five seconds.
+
+**The rule:** looking is not using. Anything that starts an agent for a
+person who is only looking has to be short-lived and counted.
+
+---
+
+## Work an agent goes back to by itself is a turn — 2026-12-22
+
+An agent that left a command in the background goes back to work when it
+ends, with nobody asking. That work is a turn of its own in the conversation:
+it opens with what the agent went back to work for, streams, and ends like
+any other. Status, Stop, approvals, waiting messages, unread marks and
+notifications need no rule of their own, because it is the same kind of turn.
+Each such turn is told when it ends. A desk cannot tell a wait from a server
+that never stops, so the end of the first turn is told as well.
+
+ACP has nothing that says such a turn began, and what an agent sends without
+a prompt open can as well be the last words of the turn before. So:
+
+- An agent that knows says so (`_harnessdesk/turn/changed`, declared as
+  `ownTurns`; the Claude bridge does) and is taken at its word. Anything it
+  sends with neither a prompt nor such a turn open is a late word, however
+  late, and is dropped.
+- For any other agent, an update naming a step or a message of a finished
+  turn is that turn's. So is what comes within two seconds of the end, or ten
+  after a Stop, unless the agent goes on past that: then it was the beginning
+  of a turn, and is put back in front of it. The turn ends after fifteen quiet
+  seconds with nothing running and nothing asked. Nothing said before the
+  first message is a turn.
+
+A message sent into such a turn goes to the agent at once as a prompt and
+joins the turn, which from then on ends with that prompt. A replay marks the
+reports a turn opened with (`ownTurn`), so the turn read back after a restart
+has the same id and rows as the one that ran. A copy the desk saved while such
+work was still replayed as part of the turn before gives way to the replay.
+
+**The rule:** work that goes on without a prompt is a turn, and a late word
+about the last turn is not.
+
+---
+
 ## The host holds plugin questions — 2026-12-21
 
 The host resolves the checkout before reading the tool's action policy. One

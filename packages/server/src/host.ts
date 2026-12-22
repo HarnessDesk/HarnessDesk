@@ -821,6 +821,8 @@ export interface HostOptions {
   readonly seatRestMs?: number
   /** How long a personal conversation stays quiet before its live handle is released. */
   readonly sessionRestMs?: number
+  /** The same for one opened only to be read, which nobody has asked anything of (`READ_REST_MS`). */
+  readonly readRestMs?: number
   /**
    * How long a direct send counts the conversation as busy while the agent
    * has not yet accepted it. See `SEND_ACCEPT_DEADLINE_MS`.
@@ -984,6 +986,14 @@ const REOPEN_REFUSALS_TO_LET_GO = 2
 const CONSULT_RETIRED_KEPT = 1024
 const IDLE_STOP_MS = 10 * 60_000
 const SEAT_REST_MS = IDLE_STOP_MS
+/**
+ * A conversation opened only to be read holds a whole agent for a person who
+ * may never ask it anything, so it is let go sooner, and at most this many
+ * are held at once: going through a sidebar never leaves an agent running
+ * for every conversation in it (#2472).
+ */
+const READ_REST_MS = 60_000
+const READ_HELD_MAX = 3
 const LIVE_RUNTIME_METHODS = new Set<PropertyKey>([
   'createSession', 'resumeSession', 'forkSession', 'readSession', 'sourceOf', 'searchSessions', 'archiveSession',
   'deleteSession', 'setOption', 'setSkillEnabled', 'login', 'cancelLogin', 'submitLoginCode',
@@ -1103,6 +1113,8 @@ export class Host {
   readonly #sessionActivity = new Map<string, number>()
   readonly #idleSince = new Map<string, number>()
   readonly #conversationQuietSince = new Map<string, { since: number; changedAt: number }>()
+  /** Conversations opened only to be read and not used since, the latest opened last. */
+  readonly #openedToRead = new Set<string>()
   /** Conversations whose pane closed while a turn ran: released once the work ends, never cut off (`#closePaneWhenQuiet`). */
   readonly #closeWhenQuiet = new Set<string>()
   readonly #seatQuietSince = new Map<string, { since: number; changedAt: number }>()
@@ -4492,7 +4504,7 @@ export class Host {
   #startIdleReaper(): void {
     const delay = this.options.idleStopMs ?? IDLE_STOP_MS
     if (delay <= 0 || this.#idleReaper !== null) return
-    const cadence = Math.max(10, Math.min(1_000, delay, this.options.seatRestMs ?? SEAT_REST_MS, this.options.sessionRestMs ?? SEAT_REST_MS))
+    const cadence = Math.max(10, Math.min(1_000, delay, this.options.seatRestMs ?? SEAT_REST_MS, this.options.sessionRestMs ?? SEAT_REST_MS, this.options.readRestMs ?? READ_REST_MS))
     this.#idleReaper = setInterval(() => {
       for (const runtime of this.#runtimes.values()) void this.#reapIdleRuntime(runtime, delay)
     }, cadence)
@@ -4638,6 +4650,7 @@ export class Host {
     // agent's process until the desk restarts (#2321).
     const seats = new Set<string>(this.#evidence.seats.all().filter(seat => seat.closed === null)
       .map(seat => sessionKey(seat.session.runtime, seat.session.sessionId)))
+    const surplus = this.#surplusReads(seats)
     for (const record of this.registry.all()) {
       if (record.runtime !== runtime.info.id) continue
       const key = recordKey(record)
@@ -4651,9 +4664,26 @@ export class Host {
         this.#conversationQuietSince.set(key, { since: Date.now(), changedAt })
         continue
       }
-      if (Date.now() - prior.since < delay || this.#restingSessions.has(key)) continue
+      const after = surplus.has(key) ? 0 : this.#openedToRead.has(key) ? Math.min(delay, this.options.readRestMs ?? READ_REST_MS) : delay
+      if (Date.now() - prior.since < after || this.#restingSessions.has(key)) continue
       await this.#releaseQuiet(record)
     }
+  }
+
+  /** Conversations held only to be read, past the few latest that are kept. */
+  #surplusReads(seats: ReadonlySet<string>): ReadonlySet<string> {
+    if (this.#openedToRead.size <= READ_HELD_MAX) return new Set()
+    const live = new Set(this.registry.all().filter((record) => record.live).map((record) => recordKey(record)))
+    const held = [...this.#openedToRead].filter((key) => live.has(key) && !seats.has(key))
+    return new Set(held.slice(0, Math.max(0, held.length - READ_HELD_MAX)))
+  }
+
+  /** A conversation already open is as it was: reading it asks nothing new of its agent. */
+  #noteOpening(runtime: RuntimeId, id: SessionId, reading: boolean): void {
+    const key = String(sessionKey(runtime, id))
+    if (reading && this.registry.get(runtime, id)?.live && !this.#openedToRead.has(key)) return
+    this.#openedToRead.delete(key)
+    if (reading) this.#openedToRead.add(key)
   }
 
   /**
@@ -4682,6 +4712,7 @@ export class Host {
             this.#handleLife(live).abort()
             record.live = null
             record.detached = false
+            this.#openedToRead.delete(key)
             await this.#releaseSessionBody(record)
           }
         }
@@ -8637,6 +8668,7 @@ export class Host {
           const record = this.registry.get(params.runtime, makeSessionId(params.sessionId))
           if (record) await this.#releaseQuiet(record)
         },
+        opening: ({ runtime, sessionId, reading }) => this.#noteOpening(runtime, sessionId, reading),
         closePane: async (params) => {
           const record = this.registry.get(params.runtime, params.sessionId)
           if (record) {
@@ -16220,6 +16252,7 @@ export class Host {
       // The opened row already owns its Team facts. Promotion publishes it immediately;
       // ordinary metadata follows the settle window without another dispatch lookup.
       this.#sessionIndex.promote(runtime, record.session.id)
+      this.#openedToRead.delete(recordKey(record))
       this.#rememberPicks(record)
       this.#sendingNow.delete(recordKey(record))
       const seat = this.#evidence.seats.all().find((candidate) => candidate.session.runtime === runtime && candidate.session.sessionId === record.session.id && !candidate.closed && !candidate.restored)

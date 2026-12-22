@@ -824,6 +824,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           // A hit found by the words typed opens on those words.
           void store.openSession(summary.id, {
             runtime: summary.runtime,
+            browsing: true,
             onTranscriptReady: content || hit
               ? pane => askFindIn(sessionKey(summary.runtime, summary.id), needle, pane)
               : undefined,
