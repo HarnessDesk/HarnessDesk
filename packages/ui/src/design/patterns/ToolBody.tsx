@@ -153,7 +153,7 @@ export const ToolRow = ({ mark, name, title, quiet = false, reading, action, res
       {(action != null || reserveAction) && <span data-slot="tool-row-action" className="relative -mx-(--hd-space-1) flex min-w-(--hd-target-min) shrink-0 items-center justify-end">{action}</span>}
       {folds && <span aria-hidden="true" className="pointer-events-none relative flex shrink-0 items-center"><DisclosureChevron open={open} size="sm" placement="trailing" /></span>}
     </div>
-    {detail != null && <div data-slot="tool-row-detail" className="-mt-(--hd-space-1) min-w-0 pe-(--hd-inset-row) pb-(--hd-space-1) ps-[calc(var(--hd-inset-row)_+_var(--hd-space-6))]">{detail}</div>}
+    {detail != null && <div data-slot="tool-row-detail" className="-mt-(--hd-space-1) min-w-0 wrap-anywhere pe-(--hd-inset-row) pb-(--hd-space-1) ps-[calc(var(--hd-inset-row)_+_var(--hd-space-6))]">{detail}</div>}
     <div id={bodyId} hidden={!open} data-slot="tool-row-body" className={nest ? 'ps-(--hd-space-6)' : undefined}>{open && children}</div>
   </div>
 }

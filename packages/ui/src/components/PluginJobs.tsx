@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { isFinishedJobState, pluginIdOfOwner, type PluginJob, type PluginJobStatus } from '@harnessdesk/protocol'
 
-import { ActionError, Button, CodeBlock, SectionBody, Spinner, Text, ToolSection } from '../design'
+import { ActionError, Button, CodeBlock, FormStack, SectionBody, Spinner, Text, ToolSection } from '../design'
 import { formatSpan, jobPercent, jobReason, jobStateWord, jobSub } from '../lib/tasks'
 import { elapsedSince } from '../lib/clock'
 import { sanitizeText } from '../lib/sanitize'
@@ -74,12 +74,14 @@ export const JobRow = ({ job, now }: { job: PluginJob; now: number }) => {
       {log.state === 'failed' && <SectionBody spacing="inline"><ActionError>The log could not be read.</ActionError></SectionBody>}
       {log.state === 'open' && (
         <SectionBody spacing="inline">
-          <CodeBlock output={log.status.log ? sanitizeText(log.status.log) : '(nothing logged)'}>
-            {log.status.logTruncated && <TaskLogNote>Showing the end of a longer log.</TaskLogNote>}
-          </CodeBlock>
-          {log.status.artifacts.length > 0 && (
-            <TaskLogNote>Made {log.status.artifacts.map((facts) => sanitizeText(facts.name)).join(', ')}</TaskLogNote>
-          )}
+          <FormStack>
+            <CodeBlock output={log.status.log ? sanitizeText(log.status.log) : '(nothing logged)'}>
+              {log.status.logTruncated && <TaskLogNote>Showing the end of a longer log.</TaskLogNote>}
+            </CodeBlock>
+            {log.status.artifacts.length > 0 && (
+              <TaskLogNote>Made {log.status.artifacts.map((facts) => sanitizeText(facts.name)).join(', ')}</TaskLogNote>
+            )}
+          </FormStack>
         </SectionBody>
       )}
     </TaskFrame>

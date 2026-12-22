@@ -136,6 +136,7 @@ const ProgressMark = ({ value, max = 100, tone = 'neutral', width = 'glyph', lab
       value={value}
       max={max}
       tone={tone}
+      size="sm"
       label={false}
       className={cn('shrink-0 [&>[data-slot=progress-track]]:bg-(--hd-border-emphasis)', width === 'glyph' ? 'w-4' : 'w-16')}
       {...(label ? { 'aria-label': label } : { 'aria-hidden': true })}

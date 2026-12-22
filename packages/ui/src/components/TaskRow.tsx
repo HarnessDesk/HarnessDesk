@@ -41,7 +41,7 @@ export const taskHasLog = (task: BackgroundTask): boolean => {
 }
 
 /** A line about a log rather than in it, such as that only its end is shown. */
-export const TaskLogNote = ({ children }: { readonly children: ReactNode }) => <Text role="meta" className="mt-2 block">{children}</Text>
+export const TaskLogNote = ({ children }: { readonly children: ReactNode }) => <Text as="div" role="meta">{children}</Text>
 
 /** What a task ran and what it printed: the plate the transcript draws for a command. */
 export const TaskLog = ({ task }: { task: BackgroundTask }) => {
@@ -105,8 +105,8 @@ export const TaskRow = ({ task: given, now, name: called, detail, onStop, reserv
       action={canStop ? <StopTask name={name} onStop={onStop} /> : undefined}
       reserveAction={reserveStop}
       detail={detail ?? (made || reason ? <>
-        {made && <Text role="meta" truncate title={made} className="block">{made}</Text>}
-        {reason && <Text role="meta" ink="secondary" className="block [overflow-wrap:anywhere]">{reason}</Text>}
+        {made && <Text as="div" role="meta" truncate title={made}>{made}</Text>}
+        {reason && <Text as="div" role="meta" ink="secondary">{reason}</Text>}
       </> : undefined)}
       foldLabel={`Log for ${name}`}
     >
