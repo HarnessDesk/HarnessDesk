@@ -1035,8 +1035,6 @@ export class FlowExecutions {
   readonly #checks = new Map<string, Set<AbortController>>()
   /** Stop is requested outside the queue; deferred checks must see it before spawning. */
   readonly #stopRequests = new Map<string, number>()
-  /** Seats a person stopped (`stopSeat`): while one is still leaving, its turn's end hands it nothing. */
-  readonly #stoppedSeats = new Set<string>()
   readonly #checking = new Map<Promise<unknown>, string>()
   readonly #liveCheckOperations = new Map<string, AbortController>()
   /** `run_check` asks by `goal#card`: the turn they were last counted on, how many in it, how many in all (#1082). */
@@ -5519,8 +5517,10 @@ export class FlowExecutions {
     // A Seat no run opened has no run to wait on, so its Team stands in for one: it owns no card of any round.
     if (!live) { await this.#release(goal, [id], true, runs.at(-1)?.id ?? goal, true); return }
     await this.#queue.within(live.id, async () => {
-      const claim = this.#claimOf(goal, seat, this.#cardsOf(live.id))
-      const card = claim && this.#team.stateFor(goal).intents.find((one) => one.id === claim.card)
+      // The card it was handed, too: one it blocked itself carries no claim, and is still this Seat's alone.
+      const handed = this.#get(live.id).operations.find((one) => one.kind === 'seat' && one.seat === id)?.card
+      const held = this.#claimOf(goal, seat, this.#cardsOf(live.id))?.card ?? handed
+      const card = this.#team.stateFor(goal).intents.find((one) => one.id === held)
       if (card && !done(card)) {
         await this.#stall(live.id, `You stopped ${seat.agent?.name ?? seat.seatLabel} while it held card #${card.id}, so this run waits for you. Stop the run, or run it again.`)
       }
@@ -5603,11 +5603,6 @@ export class FlowExecutions {
 
   /** A v2 Seat whose turn ended with its card still open is handed the card again, within the run's budget. */
   async reArm(runtime: string, sessionId: string): Promise<boolean> {
-    for (const id of this.#stoppedSeats) {
-      const seat = this.#port.seatOf(id)
-      if (!seat || seat.closed) this.#stoppedSeats.delete(id)
-      else if (seat.session.runtime === runtime && seat.session.sessionId === sessionId) return true
-    }
     for (const run of [...this.#runs.values()]) {
       if (run.state !== 'running') continue
       const operation = run.operations.find((one) => {

@@ -80,6 +80,8 @@ const PLAN_WHY: Readonly<Partial<Record<PlanStanding, string>>> = {
   past: 'This Seat’s plan is used up, so its work is billed on top of the plan.',
 }
 
+const PAST_PLAN_WHY = 'Some of its work was billed on top of its plan while the plan was used up.'
+
 /** Which of the stop reasons a refusal is. */
 export const stopReasonOf = (refusal: string): TriggerStopReason =>
   refusal.startsWith('Timed out') ? 'timed out' : refusal.startsWith('Out of budget') ? 'out of budget' : 'needs a person'
@@ -203,7 +205,7 @@ export class TriggerBudgets {
     // A pause lifts on its own: it holds work, and a resume continues it — never a stop a resume would have to undo.
     if (refused === PAUSED_STOP) return { ok: false, reason: refused, transient: true }
     if (refused?.startsWith('Spend is unknown')) {
-      const why = spend.runtime === null ? 'What is left of the allowance could not be read.' : [spend.why, PLAN_WHY[this.#port.plan(spend.runtime)]].filter(Boolean).join(' ')
+      const why = spend.runtime === null ? 'What is left of the allowance could not be read.' : [spend.why, PLAN_WHY[this.#port.plan(spend.runtime)] ?? (spend.pastPlan && PAST_PLAN_WHY)].filter(Boolean).join(' ')
       return { ok: false, reason: why ? `${refused} ${why}` : refused }
     }
     if (refused) return { ok: false, reason: refused }
@@ -213,9 +215,12 @@ export class TriggerBudgets {
     return { ok: true }
   }
 
-  /** The spend the dollar limit is held against: a Seat its plan pays for counts for what it reported. */
+  /**
+   * The spend the dollar limit is held against: a Seat its plan pays for counts for what it reported. One that worked
+   * past its plan spent money nobody has a figure for, and the plan refilling since does not say how much.
+   */
   #bound(budget: IntakeBudget, now: number): ReturnType<typeof boundSpend> {
-    return boundSpend(Object.values(budget.meters), now, (meter) => this.#port.plan(meter.runtime) === 'covered')
+    return boundSpend(Object.values(budget.meters), now, (meter) => !meter.pastPlan && this.#port.plan(meter.runtime) === 'covered')
   }
 
   /**

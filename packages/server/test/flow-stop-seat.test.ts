@@ -71,6 +71,27 @@ test('stopping a Seat that holds a card stalls its run first, and the turn it en
   assert.equal(rig.seats.get(second)?.closed, null, 'the other Seat is untouched')
 })
 
+test('stopping a Seat that blocked its own card stalls the run too, and never hands the card back to it', async t => {
+  const rig = await goalRig(t)
+  const run = await rig.start(TWO, TWO_AGENTS)
+  const first = run.rounds[0]!.seats[0]!
+  const card = run.rounds[0]!.cards[0]!
+  const { runtime, sessionId } = rig.sessionOf(first)
+  await rig.team.intentAction(run.goal, card, 'block', 'Waiting for the figures.')
+  await rig.flows.flush()
+  rig.turnsEndLater = true
+  rig.busySeats.add(first)
+  const from = rig.events.length
+  await rig.flows.stopSeat(run.goal, first)
+  assert.equal(rig.flows.executionOf(run.id)?.state, 'stalled')
+  assert.match(rig.flows.executionOf(run.id)?.reason ?? '', new RegExp(`#${card}\\b`))
+  rig.busySeats.delete(first)
+  await rig.flows.reArm(runtime, sessionId)
+  rig.flows.retryRelease(runtime, sessionId)
+  await rig.flows.flush()
+  assert.deepEqual(after(rig.events, from), [`interrupt:${first}`, `release:${first}`])
+})
+
 test('stopping a Seat whose card is done leaves its run going', async t => {
   const rig = await goalRig(t)
   const run = await rig.start(TWO, TWO_AGENTS)

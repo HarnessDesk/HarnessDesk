@@ -559,6 +559,9 @@ test('a covered Goal gives its reservation back at the end; one that stopped on 
     standing = 'past'
     await one.d.budgets.read(one.goal, [], [], { at: DAY + 4, complete: false })
     standing = 'covered'
+    const verdict = one.d.budgets.check(one.run())
+    if (settles) assert.equal(verdict.ok, true)
+    else assert.match(verdict.ok ? '' : verdict.reason, /^Spend is unknown.*billed on top of its plan while the plan was used up\.$/, 'the plan refilling does not let it go on')
     assert.equal(await one.d.budgets.settle(one.goal), settles, `a plan used up by ${while_}`)
   }
 })

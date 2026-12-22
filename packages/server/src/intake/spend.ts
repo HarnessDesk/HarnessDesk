@@ -253,11 +253,13 @@ export function boundSpend(meters: readonly SessionMeter[], now: number, covered
   readonly spentMicros: number | null
   readonly why: string | null
   readonly runtime: string | null
+  /** The Seat the figure is missing for worked past its plan. */
+  readonly pastPlan?: true
 } {
   let spent = 0
   for (const meter of meters) {
     const total = meterTotal(meter, now)
-    if (total.micros === null && !covered(meter)) return { spentMicros: null, why: total.why, runtime: meter.runtime }
+    if (total.micros === null && !covered(meter)) return { spentMicros: null, why: total.why, runtime: meter.runtime, ...(meter.pastPlan ? { pastPlan: true as const } : {}) }
     spent += total.micros ?? Math.max(0, counted(meter))
   }
   return { spentMicros: spent, why: null, runtime: null }
