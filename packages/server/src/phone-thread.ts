@@ -673,8 +673,13 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     title = `Change ${plural(approval.changes.length, 'file')}`
     const hidden = approval.changes.some(change => holdsCredentials(change.path) || withoutSecretHunks(change.diff, hasSecret) !== change.diff ||
       (change.kind.type !== 'update' && hasSecret(change.diff)))
-    readable = !hidden
-    command = [changedFileLines(approval.changes, cwd),
+    // What the agent said it would do leads, as on the desk's card: a command can change a file too. A project path in it
+    // is said from the project; a sentence this card would shorten or hide is decided on the desk.
+    const said = scrubProjectText(approval.summary, cwd ?? '', 200)
+    const whole = !hasSecret(approval.summary) && said === (cwd ? approval.summary.split(`${cwd}/`).join('') : approval.summary).trim()
+    readable = whole && !hidden
+    command = [hasSecret(approval.summary) ? shownCommand({ text: '', whole: false }) : whole ? said : `${said}\n(cut short: review it on the desk)`,
+      changedFileLines(approval.changes, cwd),
       ...(hidden ? ['Hidden: it may hold a secret. Review it on the desk.'] : approval.changes.every(change => change.diff !== '') ? [] : ['The agent did not send every change to show here.'])].join('\n')
     if (!hidden) files = approvalPreview(approval.changes, cwd)
     highRisk = true
