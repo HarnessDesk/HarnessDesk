@@ -253,13 +253,19 @@ const ChartBlock = ({ block }: { block: Extract<UiBlock, { type: 'chart' }> }) =
   )
 }
 
-const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => {
+interface CodeDraft {
+  readonly text: string | undefined
+  readonly change: (text: string) => void
+}
+
+const CodeBlock = ({ block, heldDraft }: { block: Extract<UiBlock, { type: 'code' }>; heldDraft?: CodeDraft }) => {
   const theme = useTheme()
   const { editorPrefs } = useSnapshot()
   const appearance = useMemo(() => editorLook(editorPrefs), [editorPrefs])
   // What a save carries is the person's own text; the block has to go on offering the save itself.
   const { press, question } = useCommandPress((command) => block.editable === true && block.onSave?.command === command)
-  const [draft, setDraft] = useState<string | null>(null)
+  const [localDraft, setLocalDraft] = useState<string>()
+  const draft = heldDraft ? heldDraft.text : localDraft
 
   // A block that says it is editable but names nothing to run on save would
   // take a person's typing and drop it. Reading the intent as read-only is
@@ -273,7 +279,7 @@ const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => 
       {(block.path || editable) && (
         <PatchHeader level="block">
           {block.path && <CodeText size="inherit" className="min-w-0 truncate">{block.path}</CodeText>}
-          {editable && draft !== null && draft !== block.text && (
+          {editable && draft !== undefined && draft !== block.text && (
             <Text role="meta" ink="secondary" className={styles.codeDirty}>Unsaved — ⌘S</Text>
           )}
         </PatchHeader>
@@ -296,14 +302,14 @@ const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => 
             {...(block.decorations ? { decorations: block.decorations } : {})}
             {...(editable
               ? {
-                  onChange: setDraft,
+                  onChange: heldDraft?.change ?? setLocalDraft,
                   onSave: () => {
                     const onSave = block.onSave
                     if (!onSave) return
                     // The whole text is the argument: a command contribution
                     // takes one string, and a patch would need the plugin to
                     // know what it had already been sent.
-                    press(onSave.command, draft ?? block.text, 'Save')
+                    press(onSave.command, text, 'Save')
                   },
                 }
               : {})}
@@ -408,7 +414,7 @@ const TreeNode = ({ node }: { node: UiTreeNode }) => {
 
 // -------------------------------------------------------------------- block
 
-export const Block = ({ block }: { block: UiBlock }) => {
+export const Block = ({ block, draft }: { block: UiBlock; draft?: CodeDraft }) => {
   const inTool = useMount()?.area === 'right'
   switch (block.type) {
     case 'markdown':
@@ -451,7 +457,7 @@ export const Block = ({ block }: { block: UiBlock }) => {
     case 'actions':
       return <ActionsBlock block={block} />
     case 'code':
-      return <CodeBlock block={block} />
+      return <CodeBlock block={block} heldDraft={draft} />
     case 'document':
       return (
         <RowEdge><div className={styles.document}>
@@ -551,20 +557,25 @@ export const PanelSection = ({
   title,
   sidebarPanelOpen,
   legacyId,
+  hasUnsavedEdit = false,
   children,
 }: {
   id: string
   title: string | undefined
   sidebarPanelOpen?: boolean
   legacyId?: string
+  hasUnsavedEdit?: boolean
   children: ReactNode
 }) => {
   const inTool = useMount()?.area === 'right'
   const store = useStore()
+  const [bodyFocused, setBodyFocused] = useState(false)
   const { panelsCollapsed, panelsExpanded } = useSnapshot().listPrefs
   const isCollapsed = (entry: string) => entry === id || entry === legacyId
-  const open = !panelsCollapsed.some(isCollapsed) && (panelsExpanded.includes(id) || (sidebarPanelOpen ?? true))
+  const open = !panelsCollapsed.some(isCollapsed) &&
+    ((sidebarPanelOpen ?? true) || panelsExpanded.includes(id) || bodyFocused || hasUnsavedEdit)
   const toggle = (): void => {
+    if (open) setBodyFocused(false)
     store.setListPrefs({
       panelsCollapsed: open ? [...panelsCollapsed, id] : panelsCollapsed.filter(entry => !isCollapsed(entry)),
       ...(sidebarPanelOpen !== undefined ? {
@@ -593,16 +604,43 @@ export const PanelSection = ({
         </Button>
       )}
       {/* A title-less panel has no way to unfold itself, so it never folds. */}
-      {(open || !title) && <div className={styles.sectionBody}>{children}</div>}
+      {(open || !title) && <div className={styles.sectionBody}
+        onFocusCapture={sidebarPanelOpen === undefined ? undefined : () => setBodyFocused(true)}
+        onBlurCapture={sidebarPanelOpen === undefined ? undefined : event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setBodyFocused(false)
+        }}>{children}</div>}
     </Section>
   )
 }
 
 const Panel = ({ contribution, sidebarPanelOpen }: SlotProps) => {
-  if (contribution?.kind !== 'ui') return null
-  const { data, label, owner } = contribution
-  if (!isPanelData(data)) return null
+  const data = contribution?.kind === 'ui' && isPanelData(contribution.data) ? contribution.data : undefined
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const blocks = useMemo(() => data?.blocks.map((block, index) => {
+    const editorKey = block.type === 'code' && block.editable === true && block.onSave
+      ? JSON.stringify([index, block.path, block.onSave.command]) : null
+    return { block, editorKey }
+  }) ?? [], [data])
+
+  useEffect(() => {
+    // A plugin can publish the saved text or replace a block in a new revision.
+    setDrafts(current => {
+      if (current.size === 0) return current
+      const pending = new Map<string, string>()
+      for (const { block, editorKey } of blocks) {
+        if (editorKey === null || block.type !== 'code') continue
+        const draft = current.get(editorKey)
+        if (draft !== undefined && draft !== block.text) pending.set(editorKey, draft)
+      }
+      return pending.size === current.size ? current : pending
+    })
+  }, [blocks])
+
+  if (!data || contribution?.kind !== 'ui') return null
+  const { label, owner } = contribution
   const legacyId = `${owner}:${label}`
+  const hasUnsavedEdit = blocks.some(({ block, editorKey }) =>
+    block.type === 'code' && editorKey !== null && drafts.has(editorKey) && drafts.get(editorKey) !== block.text)
   return (
     <PanelOwner.Provider value={String(owner)}>
       <PanelSection
@@ -610,10 +648,20 @@ const Panel = ({ contribution, sidebarPanelOpen }: SlotProps) => {
         legacyId={legacyId}
         title={data.title || (sidebarPanelOpen !== undefined ? label : undefined)}
         sidebarPanelOpen={sidebarPanelOpen}
+        hasUnsavedEdit={hasUnsavedEdit}
       >
-        {data.blocks.map((block, index) => (
-          <Block key={index} block={block} />
-        ))}
+        {blocks.map(({ block, editorKey }, index) => {
+          if (editorKey === null || block.type !== 'code') return <Block key={index} block={block} />
+          return <Block key={editorKey} block={block} draft={{
+            text: drafts.get(editorKey),
+            change: text => setDrafts(current => {
+              const next = new Map(current)
+              if (text === block.text) next.delete(editorKey)
+              else next.set(editorKey, text)
+              return next
+            }),
+          }} />
+        })}
       </PanelSection>
     </PanelOwner.Provider>
   )

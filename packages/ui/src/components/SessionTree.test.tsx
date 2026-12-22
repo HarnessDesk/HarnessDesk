@@ -807,6 +807,26 @@ it('draws a pinned conversation once in Pinned, preserving pin order and hiding 
   expect(view.container.querySelectorAll('[data-active="true"]')).toHaveLength(0)
 })
 
+it('compares visible pinned and unpinned titles in their own project', () => {
+  const first = summary({ id: 'notes', title: 'Prepare the launch notes for the web app' })
+  const second = summary({ id: 'desktop', title: 'Prepare the launch notes for the desktop app' })
+  const unrelated = summary({ id: 'mobile', title: 'Prepare the launch notes for the mobile app', cwd: '/other' })
+  const { store, update } = treeWith([], [first, second, unrelated])
+  const pin = (...rows: SessionSummary[]) => update({
+    listPrefs: { ...store.getSnapshot().listPrefs, pinnedSessions: rows.map(row => sessionKey(row.runtime, row.id)) },
+  })
+  const endings = () => [...container.querySelectorAll('[data-region="session-row"] bdi')].map(row => row.textContent)
+  expect(endings()).toEqual([first.title, second.title])
+  pin(first, unrelated)
+  const pinned = container.querySelector('[data-sidebar-band="pinned"]')!
+  expect(pinned.querySelector('bdi')?.textContent).toBe(first.title)
+  expect(endings()).toEqual([first.title, second.title])
+  pin(first, second, unrelated)
+  expect(endings()).toEqual([first.title, second.title])
+  update({ listPrefs: { ...store.getSnapshot().listPrefs, collapsed: ['/repo'], pinnedSessions: [sessionKey(first.runtime, first.id)] } })
+  expect(endings()).toEqual([])
+})
+
 it('reveals the active session in a collapsed project', () => {
   const active = summary({ id: 'active' })
   const { store } = treeWith(

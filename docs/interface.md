@@ -738,14 +738,17 @@ A conversation is named by its title or the first thing you asked, passing
 over an agent's summary of its compacted history. A Team's Seat with no words
 of yours to name it is called by its job and Team, such as
 **Implementer · Fix the retry bug**.
-Conversation rows show the beginning of long titles. Rows in the same project
-that share the first 20 characters, ignoring case, show the ending instead.
+Conversation rows show the beginning of long titles. Visible rows in the same
+project, including pinned conversations, show the ending when they share the
+first 20 characters, ignoring case.
 The full title is available on hover.
 
 Inline plugin panels share a scroll area below Projects. It uses at most
 40 percent of the sidebar and leaves room for the project list. A single panel
 starts open. With several panels, each starts folded to its heading unless
-the person has opened it before. The desk remembers each panel’s fold.
+the person has opened it before. The desk remembers each panel’s fold. An
+editor with focus or unsaved text stays open when another panel arrives.
+Folding it by hand keeps the draft until the panel is removed.
 
 Trailing marks and actions share one inset rail. **Needs you** uses the orange
 dot; errors keep their failure mark. Activity, branch, worktree and pin facts
@@ -1403,7 +1406,8 @@ is a card among its conversation's background tasks: *Job*, its state in
 words (Waiting, Running, Done, Failed, Stopped, Interrupted), its duration,
 how far along it is as a figure, what it is doing on the line under its
 name, and Stop while it runs. **Log** opens its output on request and keeps
-showing new lines while open. Once the job is done the line under its name
+showing new lines while open. When an open log finishes empty, it says
+**Nothing was logged.** Once the job is done the line under its name
 names the files it made. A job
 that did not succeed says why, whole. Activity heads its tasks with the
 desk's **Jobs** card: every job on the desk, whoever started it and from

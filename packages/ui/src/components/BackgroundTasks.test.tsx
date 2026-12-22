@@ -146,6 +146,22 @@ it('keeps only the requested running log open across updates and completion', ()
   expect(container.textContent).toContain('Finished rendering')
 })
 
+it('keeps the focused Log disclosure when a job finishes without writing output', () => {
+  const job = { plugin: 'demo.video', kind: 'render' }
+  mount([running('render', 'Render the video', { kind: 'other', job: { ...job, state: 'running' } })])
+  const log = button('Log for Render the video')
+  act(() => { log.focus(); log.click() })
+  expect(cards()[0]!.textContent).toContain('Nothing logged yet.')
+  mount([done('render', 'Render the video', { kind: 'other', job: { ...job, state: 'succeeded' } })])
+  expect(cards()[0]!.contains(log)).toBe(true)
+  expect(document.activeElement).toBe(log)
+  expect(log.getAttribute('aria-expanded')).toBe('true')
+  expect(cards()[0]!.textContent).toContain('Nothing was logged.')
+  act(() => log.click())
+  expect(document.activeElement).toBe(log)
+  expect(log.getAttribute('aria-expanded')).toBe('false')
+})
+
 const button = (label: string): HTMLButtonElement => {
   const found = [...container.querySelectorAll('button')].find(
     (element) => element.getAttribute('aria-label') === label || element.textContent?.includes(label),

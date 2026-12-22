@@ -202,6 +202,28 @@ test('tokens lent to a page are plain values under the desk prefix', () => {
   assert.equal(tokensCss({ '--hd-x': '1px' }), ':root {\n  --hd-x: 1px;\n}\n')
 })
 
+test('a malformed token is omitted and the following declaration stays independent', () => {
+  const longFamily = Array.from({ length: 18 }, (_, index) => `"Example Sans ${index}"`).join(', ')
+  assert.ok(longFamily.length > 300)
+  for (const invalid of [
+    `${longFamily}, "Unfinished`,
+    `${longFamily}, calc(1px`,
+    'rgb(0 0 0))',
+    '"line\nbreak"',
+    '1px /* unfinished',
+  ]) {
+    assert.equal(tokensCss({ '--hd-font-family': invalid, '--hd-accent': 'rgb(10 20 30)' }),
+      ':root {\n  --hd-accent: rgb(10 20 30);\n}\n')
+  }
+  assert.deepEqual(readTokens({
+    '--hd-font-family': `${longFamily}, "Sans (Display)"`,
+    '--hd-reading-width': 'min(100%, calc(42ch + 2px))',
+  }), {
+    '--hd-font-family': `${longFamily}, "Sans (Display)"`,
+    '--hd-reading-width': 'min(100%, calc(42ch + 2px))',
+  })
+})
+
 const fakeSession = () => {
   const ses = new EventEmitter()
   ses.handlers = {}

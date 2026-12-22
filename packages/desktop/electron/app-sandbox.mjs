@@ -149,13 +149,37 @@ export const appFileFor = async (root, pathname, entry, directory = root) => {
 const TOKEN_NAME = /^--hd-[a-z0-9-]{1,64}$/
 // The font family names a face for each script it falls back to, over 300 characters in all.
 const TOKEN_VALUE = /^[\w\s#%(),.+\-/'"*!]{0,1000}$/
+
+/** The allowed characters leave only functions and strings that can span a declaration. */
+const completeTokenValue = value => {
+  let depth = 0
+  let quote = ''
+  for (let index = 0; index < value.length; index++) {
+    const char = value[index]
+    if (quote) {
+      if (char === quote) quote = ''
+      else if (char === '\n' || char === '\r' || char === '\f') return false
+    } else if (char === '"' || char === "'") {
+      quote = char
+    } else if (char === '(') {
+      depth++
+    } else if (char === ')') {
+      if (depth === 0) return false
+      depth--
+    } else if (char === '/' && value[index + 1] === '*') {
+      return false
+    }
+  }
+  return depth === 0 && quote === ''
+}
+
 export const readTokens = (raw) => {
   const tokens = {}
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return tokens
   for (const [name, value] of Object.entries(raw).slice(0, 800)) {
     if (!TOKEN_NAME.test(name) || typeof value !== 'string') continue
     const trimmed = value.trim()
-    if (!TOKEN_VALUE.test(trimmed) || /url\s*\(|image\s*\(|image-set|expression|@|\\/i.test(trimmed)) continue
+    if (!TOKEN_VALUE.test(trimmed) || /url\s*\(|image\s*\(|image-set|expression|@|\\/i.test(trimmed) || !completeTokenValue(trimmed)) continue
     tokens[name] = trimmed
   }
   return tokens
