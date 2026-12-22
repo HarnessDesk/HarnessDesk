@@ -7,6 +7,15 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A phone can open everything a session changed.** The desk reads the change from the session's folder, so one an agent made with a script is there too. A request only the desk can allow now says so on the phone, with Deny still there.
+- Stopping an agent takes its question about starting a server away with it.
+- An agent that reads a status again after doing something else is no longer stopped as if it were stuck.
+- Lines quoted in a message you sent are drawn as code instead of showing the marks around them.
+- A walkthrough keeps each step's words beside the steps while its lines are on screen, and no longer lists blank lines as left out.
+- In a long diff, what you can do with the lines you picked stays in view.
+- A conversation says it is merging while its work is merged, instead of saying the work is not merged yet.
+- Merging an attempt names the attempt and a short commit.
+- A machine you open for the first time says Connecting, not Reconnecting.
 - **A phone can answer when an agent wants to start a server.** Its Allow once was refused, so the agent waited until somebody reached the desk. The question now has an Allow once for that start, and the phone shows the command.
 - **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.
 - **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.

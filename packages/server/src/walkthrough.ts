@@ -151,7 +151,7 @@ export function walkthroughView(snapshot: WalkthroughSnapshot, saved: Saved | nu
       return { ...place, available }
     }),
   }))
-  const uncovered: WalkthroughUncovered[] = []
+  let uncovered: WalkthroughUncovered[] = []
   for (const { part, path } of snapshot.files) {
     const key = fileKey({ part, path })
     const changed = lines.get(key)!.changed
@@ -169,6 +169,13 @@ export function walkthroughView(snapshot: WalkthroughSnapshot, saved: Saved | nu
       } else uncovered.push({ part, path, ...line })
     }
   }
+  // A blank line explains nothing and needs no explaining: one is reported only inside a run that says something.
+  uncovered = uncovered.filter(({ part, path, side, start, end }) => {
+    if (!side || !start || !end) return true
+    const text = lines.get(fileKey({ part, path }))![side]
+    for (let at = start; at <= end; at++) if (text.get(at)?.trim()) return true
+    return false
+  })
   return { change, files, result: { outOfDate: change !== saved.change, omitted: saved.omitted, stops }, uncovered }
 }
 

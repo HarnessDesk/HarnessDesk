@@ -507,7 +507,30 @@ const linkedText = (text: string): ReactNode[] => {
   return parts
 }
 
-/** Literal message text, folded only when its rendered box exceeds twelve lines. */
+const FENCED = /^(`{3,})([\w+#.-]*)[^\S\n]*\n([\s\S]*?)\n\1[^\S\n]*$/gm
+
+/**
+ * Lines a message quotes, a file's or a change's, are drawn as code: the desk's own Quote and line notes write them
+ * between fences, which read as noise around them. Everything else in the message stays as it was typed.
+ */
+const messageText = (text: string): ReactNode[] => {
+  const parts: ReactNode[] = []
+  let cursor = 0
+  for (const match of text.matchAll(FENCED)) {
+    const start = match.index, code = match[3] ?? ''
+    // The line break on each side belongs to the block, not to the words around it.
+    parts.push(...linkedText(text.slice(cursor, start).replace(/\n$/, '')))
+    parts.push(
+      <CodeBlock key={`code-${start}`} {...(match[2] === 'diff' ? { diff: code } : { output: code })} />,
+    )
+    cursor = start + match[0].length
+    if (text[cursor] === '\n') cursor += 1
+  }
+  parts.push(...linkedText(text.slice(cursor)))
+  return parts
+}
+
+/** Literal message text, its quoted lines aside, folded only when its rendered box exceeds twelve lines. */
 const UserText = ({ text }: { text: string }) => {
   const body = useRef<HTMLDivElement>(null)
   const revealed = useContext(FindRevealContext)
@@ -529,7 +552,7 @@ const UserText = ({ text }: { text: string }) => {
   return (
     <Bubble variant="secondary">
       <BubbleContent ref={body} clampLines={12} expanded={expanded} fadeOverflow={overflowed}>
-        {linkedText(text)}
+        {messageText(text)}
       </BubbleContent>
       {overflowed && (
         <Button

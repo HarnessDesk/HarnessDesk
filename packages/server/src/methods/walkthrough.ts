@@ -26,6 +26,12 @@ async function comparison(ctx: HostContext, address: WalkthroughAddress) {
   return { params, record, snapshot, root, blocked }
 }
 
+/** What Review compares for a conversation, as files: null where it may not read its whole checkout, or has none. */
+export async function sessionChanges(ctx: HostContext, address: { readonly runtime: string; readonly sessionId: string }) {
+  const { snapshot, blocked } = await comparison(ctx, { ...address, staged: false })
+  return snapshot.repository && !blocked() ? snapshot.files : null
+}
+
 export const walkthroughMethods = {
   'walkthrough/read': async (ctx, address) => {
     const { record, snapshot, blocked } = await comparison(ctx, address)

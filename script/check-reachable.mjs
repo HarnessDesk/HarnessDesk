@@ -97,6 +97,8 @@ const UNREACHED = {
     'likewise — the native phone continues or discards a held queue here; its Swift caller is outside the directories searched, and the window uses turn/queue/flush, turn/queue/cancel and turn/queue/clear',
   'workspace/stop':
     'likewise — the native phone stops a turn here; the window uses turn/interrupt directly',
+  'workspace/session/changes':
+    'the paired iOS app opens a session\'s change from DexLive.swift; the window reads Git itself',
   'workspace/thread/photos':
     'the paired iOS app reads attached photos from DexLive.swift outside the scanned directories',
   'workspace/thread/read':

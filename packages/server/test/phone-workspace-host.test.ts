@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
@@ -309,7 +310,7 @@ test('the host answers the phone’s snapshot of the work in the phone’s own u
   assert.equal(snapshot.items[0]!.title, 'Fix the sign-in for … in …')
   assert.equal(snapshot.items[0]!.project, undefined, 'a folder that is no repository names no project, in the list or in the conversation')
   assert.equal(snapshot.deskName, 'Desk')
-  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true, queue: true, searchContent: true })
+  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true })
   assert.deepEqual(snapshot.models.map(model => model.id), runtime.models.map(model => model.id))
   // The desk starts its default agent in the background; once it answers it is listed with its own models.
   const ready = await host.call('workspace/read', {})
@@ -1094,4 +1095,21 @@ test('a conversation marked unread shows unread on the phone, and opening it cle
   assert.equal(await unread(), true)
   await phoneCall(host, 'workspace/session/opened', { id })
   assert.equal(await unread(), false)
+})
+
+test('the phone opens a change an agent made with a script, read from the session’s own checkout', async t => {
+  const { host, root, runtime } = await desk(t)
+  const repo = join(root, 'repo')
+  await mkdir(repo)
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', ...args], { cwd: repo, stdio: 'pipe' })
+  git('init', '-q'); await writeFile(join(repo, 'style.css'), 'a {}\n'); git('add', '.'); git('commit', '-qm', 'start')
+  await host.call('workspace/open', { path: repo })
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: repo } })
+  const id = `${runtime.info.id}:${session.id}`
+  assert.deepEqual(await host.call('workspace/session/changes', { id }), { files: [] })
+  await writeFile(join(repo, 'style.css'), 'a {}\nb {}\n')
+  const changes = await host.call('workspace/session/changes', { id })
+  assert.deepEqual(changes.files.map(file => [file.path, file.added, file.removed]), [['style.css', 1, 0]])
+  assert.deepEqual(changes.files[0]!.hunks[0]!.lines.at(-1), { kind: 'add', number: 2, text: 'b {}' })
+  assert.ok(!JSON.stringify(changes).includes(root))
 })

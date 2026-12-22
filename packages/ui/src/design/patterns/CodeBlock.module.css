@@ -62,3 +62,15 @@
 .exit {
   color: var(--hd-danger-ink);
 }
+
+.body > [data-line] {
+  display: block;
+}
+
+.body > [data-line='add'] {
+  background: var(--hd-code-add-fill);
+}
+
+.body > [data-line='remove'] {
+  background: var(--hd-code-remove-fill);
+}

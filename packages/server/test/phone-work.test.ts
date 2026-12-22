@@ -514,7 +514,7 @@ test('the snapshot says what the desk honours, in micro-dollars, with usage left
   const empty = await rig().work.snapshot()
   assert.deepEqual(empty, {
     deskName: 'Studio Mac', items: [], projects: [], models: [], agents: [{ id: String(RT), name: 'Agent A', models: [], default: true }], flows: [], commands: [], threads: [],
-    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, searchContent: true },
+    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true },
   })
   assert.ok(!('usage' in empty))
   const usage = { spentToday: { micros: 1_250_000 } } as never
@@ -759,6 +759,40 @@ test('the session grant is refused for a high risk request, for a deny, and wher
     await assert.rejects(r.work.approvalDecide({ id: 'ap-1', session: key, ...how }), message, name)
     assert.deepEqual(r.responded, [], `${name}: nothing reached the agent`)
   }
+})
+
+test('a phone opens a session’s change from its checkout, scrubbed, bounded and only for a session it may read', async () => {
+  const r = rig()
+  const asked: unknown[] = []
+  const read = (files: { path: string; diff: string }[] | null) => async (address: unknown) => { asked.push(address); return files }
+  const changes = await r.work.sessionChanges({ id: key }, read([
+    { path: 'web/app.js', diff: `--- a/web/app.js\n+++ b/web/app.js\n@@ -1,2 +1,3 @@\n keep\n-const at = '${CWD}/x'\n+const token = 'sk-abcdefghijklmnop'\n+const at = 2\n` },
+    { path: 'logo.png', diff: 'Binary files a/logo.png and b/logo.png differ\n' },
+  ]))
+  assert.deepEqual(asked, [{ runtime: RT, sessionId: SID }])
+  assert.deepEqual(changes.files.map(file => [file.path, file.added, file.removed, file.hunks.length]), [['web/app.js', 2, 1, 1], ['logo.png', 0, 0, 0]])
+  assert.deepEqual(changes.files[0]!.hunks[0]!.lines.map(line => [line.kind, line.number]), [['context', 1], ['remove', 2], ['add', 2], ['add', 3]])
+  assert.doesNotMatch(JSON.stringify(changes), /sk-abcdef|\/home\/|\/Users\//)
+
+  const long = await r.work.sessionChanges({ id: key }, read([{ path: 'long.txt', diff: `@@ -0,0 +1,900 @@\n${'+line\n'.repeat(900)}` }]))
+  assert.equal(long.files[0]!.added, 900)
+  assert.equal(long.files[0]!.hunks[0]!.lines.length, 400)
+  assert.equal(long.truncated, true)
+
+  await assert.rejects(r.work.sessionChanges({ id: key }, read(null)), /Open Review on the desk/)
+  await assert.rejects(r.work.sessionChanges({ id: `${RT}:somebody-else` }, async () => { throw new Error('never read') }), /not a session this desk can show/)
+})
+
+test('a request with no answer a phone may allow says so, and its deny still works', async () => {
+  const r = rig()
+  r.setPending([command('pnpm test', { options: [forever, deny] })])
+  const turn = (await r.work.threadRead({ id: key })).turns[0] as any
+  assert.equal(turn.allowAtDesk, true)
+  await r.work.approvalDecide({ id: 'ap-1', session: key, allow: false })
+  assert.equal(r.responded.length, 1)
+  const usual = rig()
+  usual.setPending([command('pnpm test')])
+  assert.equal(((await usual.work.threadRead({ id: key })).turns[0] as any).allowAtDesk, undefined)
 })
 
 test('a phone reads the command a conversation would serve, and can allow that one start', async () => {

@@ -23,6 +23,7 @@ export const MergeDialog = ({
   refs,
   preselect,
   fixedRef,
+  fixedLabel,
   expectedBranch,
   beforeMerge,
   performMerge,
@@ -35,6 +36,8 @@ export const MergeDialog = ({
   preselect?: string
   /** A comparison merges its recorded revision; the generic Git dialog keeps its picker. */
   fixedRef?: string
+  /** What `fixedRef` is to the person, where a commit id alone would not say. */
+  fixedLabel?: string
   expectedBranch?: string
   beforeMerge?: () => Promise<void>
   performMerge?: () => Promise<void>
@@ -104,7 +107,7 @@ export const MergeDialog = ({
         >
           {ref === '' && <option value="" disabled>Choose what to merge…</option>}
           {choices.map((choice) => {
-            const label = sessions.label(choice)
+            const label = choice === fixedRef ? fixedLabel ?? revisionLabel(choice) : sessions.label(choice)
             // The ref goes on hover only when a conversation's title stands in for it.
             return (
               <option key={choice} value={choice} {...(label === choice ? {} : { title: choice })}>
@@ -114,8 +117,8 @@ export const MergeDialog = ({
           })}
         </NativeSelect>
         <Note>
-          A conflict is not a failure: the files stay in the working tree, named, and committing concludes the
-          merge.
+          If both sides changed the same lines, the merge stops there: Changes lists the files to settle, and
+          committing them finishes it.
         </Note>
         {error && (
           <ActionError>{error}</ActionError>

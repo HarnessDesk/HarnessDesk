@@ -45,6 +45,16 @@ test('checks every range on its own side and patch, and leaves uncovered ranges 
   ])
 })
 
+test('added lines that are blank are not listed as left out, except inside a run that says something', () => {
+  const file: WalkthroughFile = { part: 'working', path: 'style.css', status: 'modified', diff:
+    'diff --git a/style.css b/style.css\n@@ -1,3 +1,9 @@\n top\n+.new {}\n+\n middle\n+  \n end\n+.a {}\n+\n+.b {}\n' }
+  const covered = { part: 'working', path: 'style.css', side: 'after', start: 2, end: 2 } as const
+  const checked = checkWalkthroughReply(reply([stop([covered])]), [file])
+  assert.ok(checked)
+  const view = walkthroughView({ change: 'current', files: [file] }, { change: 'current', ...checked })
+  assert.deepEqual(view.uncovered.map(({ side, start, end }) => [side, start, end]), [['after', 7, 9]])
+})
+
 test('a malformed stop rejects the whole reply and stale text keeps only unchanged locations clickable', () => {
   assert.equal(checkWalkthroughReply(reply([stop([newName]), { title: 'Incomplete' }]), files), null)
   assert.equal(checkWalkthroughReply('The answer has no fenced payload.', files), null)

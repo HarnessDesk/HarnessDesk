@@ -133,8 +133,8 @@ conversation. If the agent is working, the request waits in that conversation's
 queue and can be cancelled from Review. The conversation shows the request and
 the agent's short reply.
 
-The stops follow the agent's reading order. Select one to read its explanation
-and highlight its lines in the diff. Select a location when a stop has several.
+The stops follow the agent's reading order. Select one to read its explanation,
+which stays beside the stops, and highlight its lines in the diff. Select a location when a stop has several.
 **Previous** and **Next**, or **J** and **K**, step through the stops. Line notes
 work in the highlighted diff. Review reports how many locations it could not
 match and lists the files and changed lines it did not cover under **Not in the

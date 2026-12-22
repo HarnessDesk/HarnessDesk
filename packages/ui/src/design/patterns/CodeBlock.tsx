@@ -6,6 +6,8 @@ import styles from './CodeBlock.module.css'
 export type CodeBlockProps = {
   command?: string
   output?: string
+  /** Lines of a change, `+` and `-` first: each is tinted as the diff views tint it. */
+  diff?: string
   exitCode?: number | null
   /** Let an opened report scroll with its surrounding document. */
   unfolded?: boolean
@@ -20,6 +22,7 @@ export type CodeBlockProps = {
 export const CodeBlock = ({
   command,
   output,
+  diff,
   exitCode,
   unfolded = false,
   copyLabel = 'Copy this command',
@@ -27,7 +30,7 @@ export const CodeBlock = ({
   className,
   children,
 }: CodeBlockProps) => {
-  const hasBody = output !== undefined || children !== undefined
+  const hasBody = output !== undefined || diff !== undefined || children !== undefined
 
   return (
     <div data-slot="code-block" className={`${styles.plate} ${className ?? ''}`}>
@@ -41,6 +44,9 @@ export const CodeBlock = ({
       {hasBody && (
         <pre data-slot="code-block-body" className={styles.body} data-unfolded={unfolded || undefined}>
           {output}
+          {diff?.split('\n').map((line, index) => (
+            <span key={index} data-line={line.startsWith('+') ? 'add' : line.startsWith('-') ? 'remove' : 'context'}>{line}{'\n'}</span>
+          ))}
           {children}
         </pre>
       )}

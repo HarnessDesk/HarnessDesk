@@ -1,5 +1,5 @@
 /** `ready` is a host that answered a check and has no window open yet. */
-export type MachineState = 'connected' | 'ready' | 'not-connected' | 'not-running' | 'not-installed' | 'different-version' | 'reconnecting'
+export type MachineState = 'connected' | 'ready' | 'not-connected' | 'not-running' | 'not-installed' | 'different-version' | 'connecting' | 'reconnecting'
 
 export interface MachineStatus {
   readonly state: MachineState

@@ -10,7 +10,7 @@ import type { CarryOnDecision, CarryOnIncidentView, CarryOnKey } from './carry-o
 import type { ForgeGitEntry, ForgeRequester } from './forge.js'
 import type {
   PhoneDashboard, PhoneLinkState, PhonePairing, PhoneRange, PhoneSessionsList, PhoneSessionState, PhoneTeamsList, PhoneTier,
-  PhoneWorkItem, PhoneWorkSnapshot, PhoneWorkThread,
+  PhoneWorkItem, PhoneWorkSnapshot, PhoneSessionChanges, PhoneWorkThread,
 } from './phone.js'
 import type { LeadChatControlList, LeadRepeatControl, LeadBudgetRaise, LeadSpendLimitSet, LeadWakeLog, LeadActionInput, LeadCardDecision, LeadWindowProjection, LeadNameReceipt, LeadSettingsUpdate, LeadThreadSend, LeadSendReceipt, LeadChanged, LeadSchedule, LeadMemory, LeadContextFacts, LeadContextUse } from './lead.js'
 import type { ConversationLoadouts } from './loadout.js'
@@ -1181,6 +1181,8 @@ export interface HostMethods {
    */
   'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard'; readonly reply?: string }; result: Record<string, never> }
   /** One session's conversation for the phone: its words scrubbed, no command output, no lines of a change. */
+  /** One session's change, read from its checkout rather than from what its agent reported. Read tier, as the thread is. */
+  'workspace/session/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
   'workspace/thread/photos': { params: { readonly id: string; readonly row: string }; result: { readonly images: readonly string[] } }
   'workspace/thread/read': { params: { readonly id: string }; result: PhoneWorkThread }
   /**

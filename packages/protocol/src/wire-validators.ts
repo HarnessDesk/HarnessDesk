@@ -1509,6 +1509,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     if (params.action === 'continue' && params.reply !== undefined) throw new ValidationError(`${path}.reply`, 'continue takes no reply')
     return params
   },
+  'workspace/session/changes': phoneShape({ id: phoneText(300) }),
   'workspace/thread/photos': phoneShape({ id: phoneText(300), row: phoneText(100) }),
   'workspace/thread/read': shape({ id: isString }),
   'workspace/session/opened': phoneShape({ id: phoneText(300) }),

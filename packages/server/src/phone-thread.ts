@@ -2,7 +2,7 @@ import { carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turn
 import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
-  AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
+  AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneSessionChanges, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
   PlanStep, Session, SessionQueue, SplitText, Turn, UserContent,
 } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
@@ -713,6 +713,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
       ...(Number.isFinite(approval.requestedAt) ? { requestedAt: approval.requestedAt } : {}),
       // Offered only where it is safe and the desk has the option: never for a high risk request.
       ...(!highRisk && readable && session ? { sessionGrant: scrub(session.label, 80) || 'Allow for this session' } : {}),
+      ...(!once && (highRisk || !readable || !session) ? { allowAtDesk: true as const } : {}),
       // Nothing that outlives the session is ever offered: an agent's lasting rule can reach wider than the request
       // shown (a prefix the agent picks, in its global rules), which a phone cannot show. decisions.md, 2026-12-08.
       // A refusal that ends the turn says so, as the desk's button does, rather than reading as a plain Deny.
@@ -1138,6 +1139,16 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   const stopped = stoppedTurnLine(turn, latest)
   if (stopped) turns.push({ type: 'agent', id: rowId('stopped', 0), markdown: scrub(stopped, 300) })
   return turns
+}
+
+/** A session's change read from its checkout, drawn and bounded as a turn's own change is. */
+export const checkoutChanges = (files: readonly { readonly path: string; readonly diff: string }[], cwd: string): PhoneSessionChanges => {
+  let truncated = false
+  const all = changesWithHunks(files.map(({ path, diff }) => ({ path, diff, kind: { type: 'update' } })), cwd, () => { truncated = true })
+  const fitted = fitChanges({ type: 'changes', id: '', files: all }, THREAD_BYTES)
+  const shown = fitted?.type === 'changes' ? fitted.files : []
+  const lines = (list: readonly PhoneWorkFileChange[]) => list.reduce((sum, file) => sum + file.hunks.reduce((count, hunk) => count + hunk.lines.length, 0), 0)
+  return { files: shown, ...(truncated || shown.length < all.length || lines(shown) < lines(all) ? { truncated: true } : {}) }
 }
 
 /** Leave room below the relay's 1 MiB encrypted-frame ceiling, including wire framing. */

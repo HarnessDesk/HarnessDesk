@@ -300,7 +300,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
           subject={attemptLabel(selected.card)}
           onDone={() => setGitDialog(null)} returnFocus={() => diffButton.current} />}
         {gitDialog === 'merge' && root && refs && selected && <MergeDialog
-          root={root} refs={refs} fixedRef={selected.at} expectedBranch={refs.branch ?? undefined}
+          root={root} refs={refs} fixedRef={selected.at} fixedLabel={`${attemptLabel(selected.card)} · ${selected.at.slice(0, 7)}`} expectedBranch={refs.branch ?? undefined}
           performMerge={() => confirmReview(true)}
           onDone={() => setGitDialog(null)} returnFocus={() => mergeButton.current}
         />}

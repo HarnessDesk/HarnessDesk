@@ -150,3 +150,17 @@ it('keeps the expiry visible outside folded work', () => {
   render(trailing[0]!)
   expect(container.textContent).toContain('Expired — the agent stopped waiting for an answer.')
 })
+
+it('draws the lines a sent message quotes as code, and keeps the rest as it was typed', () => {
+  const text = 'Please address this note on your changes.\n\n1. web/style.css:55–56\n```diff\n+.new { color: red }\n-.old {}\n```\nNote: **Mix** these.\nNot closed: ```js'
+  render({ id: itemId('note'), type: 'userMessage', content: [{ type: 'text', text }] } as AgentItem)
+  const code = container.querySelector('[data-slot="code-block-body"]')!
+  expect([...code.querySelectorAll('[data-line]')].map(line => [line.getAttribute('data-line'), line.textContent])).toEqual([
+    ['add', '+.new { color: red }\n'], ['remove', '-.old {}\n'],
+  ])
+  const shown = container.textContent!
+  expect(shown).not.toContain('```diff')
+  expect(shown).toContain('1. web/style.css:55–56')
+  expect(shown).toContain('Note: **Mix** these.')
+  expect(shown).toContain('Not closed: ```js')
+})

@@ -209,6 +209,23 @@ test('archiving while server permission is pending withdraws the question withou
   assert.equal(starts.length, 0)
 })
 
+test('Stop takes the server question away and starts nothing', async t => {
+  const { host, owner, invoke, runtime, starts } = await rig(t)
+  runtime.processes.blocksListening = async () => true
+  const denied = assert.rejects(invoke('start', { command: serve }), /Servers need permission/)
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  await until(() => approvals.size === 1)
+  t.mock.method(host.registry.get(owner.runtime, owner.sessionId)!.live!, 'interrupt', async () => {})
+  await host.call('turn/interrupt', owner)
+  await until(() => approvals.size === 0, 1500, 'the question to go')
+  await denied
+  assert.equal(starts.length, 0)
+  // The next start asks for itself: a stop before it is not an answer to it.
+  const retry = invoke('start', { command: serve })
+  await answerServer(host, owner, 'allow')
+  assert.equal((await retry).state, 'running')
+})
+
 test('server permission is unnecessary for full access and for a different process provider', async t => {
   const { host, runtime, starts, invoke, owner, cwd } = await rig(t)
   runtime.processes.blocksListening = async () => false

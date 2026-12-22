@@ -13,7 +13,7 @@ import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneApprovalState, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
   type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionSummary,
 } from '@harnessdesk/protocol'
-import { assessApproval, buildThread, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
+import { assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
@@ -212,7 +212,7 @@ export interface PhoneWorkPorts {
 /** The controls the desk honours for a phone so far. The rest are left false, and the phone leaves them out. */
 const CAPABILITIES: PhoneWorkCapabilities = {
   startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false,
-  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, searchContent: true,
+  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true,
 }
 
 /** How long a phone's search looks before it answers with what it found, and how long a line it sends. */
@@ -803,6 +803,16 @@ export class PhoneWork {
     const message = thread.turns.find(turn => turn.id === params.row)
     if (message?.type !== 'you' || images.length !== message.attachments.length || !validPhonePhotos(images)) return { images: [] }
     return { images }
+  }
+
+  /** The session's change, read by the desk from its checkout: an agent that wrote its files with a script reports none. */
+  async sessionChanges(params: HostParams<'workspace/session/changes'>, read: (address: { runtime: RuntimeId; sessionId: SessionId }) => Promise<readonly { path: string; diff: string }[] | null>): Promise<HostResult<'workspace/session/changes'>> {
+    const { runtime, session } = this.#target(params.id, true, true)
+    const files = await guarded(() => read({ runtime, sessionId: session }))
+    // What this phone may see can have changed while Git was read.
+    this.#target(params.id, true, true)
+    if (files === null) return refuse('This session has no change a phone can show. Open Review on the desk.')
+    return checkoutChanges(files, this.#ports.live(runtime, session).cwd ?? '')
   }
 
   async threadRead(params: { id: string }, admit?: DispatchAdmission<string>): Promise<PhoneWorkThread> {

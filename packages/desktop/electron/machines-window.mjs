@@ -15,7 +15,7 @@ export const remoteWindowOptions = name => ({
 })
 
 const waiting = 'data:text/html;charset=utf-8,' + encodeURIComponent(
-  '<!doctype html><meta charset="utf-8"><title>Reconnecting…</title><p role="status">Reconnecting to your machine…</p>',
+  '<!doctype html><meta charset="utf-8"><title>Connecting…</title><p role="status">Connecting to your machine…</p>',
 )
 
 export const createRemoteWindow = ({ BrowserWindow, name, origin, openExternal, onClose }) => {
@@ -61,6 +61,7 @@ export const createRemoteWindow = ({ BrowserWindow, name, origin, openExternal, 
   contents.on('will-attach-webview', event => event.preventDefault())
   window.on('page-title-updated', event => event.preventDefault())
   let connectedUrl = null
+  let met = false
   let loadedUrl = null
   let loading = false
   let retry
@@ -96,7 +97,8 @@ export const createRemoteWindow = ({ BrowserWindow, name, origin, openExternal, 
       clearTimeout(retry)
       connectedUrl = event.state === 'connected' ? event.url : null
       if (incomplete) loadedUrl = null
-      window.setTitle(connectedUrl ? `${name} — HarnessDesk` : `${name} — Reconnecting…`)
+      if (connectedUrl) met = true
+      window.setTitle(connectedUrl ? `${name} — HarnessDesk` : `${name} — ${met ? 'Reconnecting' : 'Connecting'}…`)
       if (connectedUrl) void load()
     },
   }

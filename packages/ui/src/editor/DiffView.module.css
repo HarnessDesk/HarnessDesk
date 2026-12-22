@@ -157,6 +157,21 @@
   flex: 1;
 }
 
+/* What can be done with the picked lines stays in view while they are: a long
+   diff is picked far below its head. The slot holds it where the tip is. */
+.picked {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--hd-card);
+}
+
+.slot:has(> .picked) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
 /* The note editor: the note takes the whole row and its three buttons the
    row below, so a narrow panel never squeezes the words to a sliver. The
    buttons end the row, primary last, and the form is set in the interface's
