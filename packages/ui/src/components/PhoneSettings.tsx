@@ -443,8 +443,9 @@ export const PhoneAsk = () => {
   if (!ask) return null
   return <ConfirmDialog title="Allow this phone?" confirmLabel="Allow" cancelLabel="Not now" busy={busy}
     onConfirm={() => void run(() => store.phone.allow(ask.id))} onCancel={() => void run(() => store.phone.deny(ask.id))}>
-    <Text role="prose">Match on both screens <strong><CodeText as="code" size="inherit">{phoneMatchCode(ask.deviceId)}</CodeText></strong></Text>
-    <Text role="prose">{ask.name} showed this desk's pairing code. {PHONE_ALLOW_WORDS}</Text>
+    <Text as="p" role="prose">{ask.name} showed this desk's pairing code. Match on both screens:</Text>
+    <Text as="p" role="page"><CodeText as="code" size="inherit">{phoneMatchCode(ask.deviceId)}</CodeText></Text>
+    <Text as="p" role="prose">{PHONE_ALLOW_WORDS}</Text>
     {error && <Banner role="alert" tone="warning">{error}</Banner>}
   </ConfirmDialog>
 }

@@ -987,8 +987,8 @@ With Mobile on, Show code displays a QR code that works once for
 ten minutes; New code creates another. Scan it from a phone on the same network,
 or, while Reachable from your phone is on, from anywhere: the row says which,
 and counts the time left down every second, **Expires in 4:32**, as the phone
-does. **Or paste the link on the phone** copies the code's link, which the page never
-prints, for pasting on the phone's Connect screen (Universal Clipboard carries
+does. **Or paste the link on the phone** shows the code's link and copies it,
+for pasting on the phone's Connect screen (Universal Clipboard carries
 it). Once a phone has used the code, which happens the moment it shows it, or
 the ten minutes are up, the QR code and the copy go, and the row says **A phone
 used this code.** or, as a fact on the row rather than a warning, **Expired.
