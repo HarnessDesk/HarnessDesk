@@ -146,6 +146,16 @@ test('work that began in the tail and went on past it is a turn, and keeps its b
   assert.deepEqual(words(own!.items), ['Back again.'])
 })
 
+test('a step that began in the tail keeps how it ended', async (t) => {
+  // The step ends in the tail, and then only after it.
+  for (const wait of [20, TAIL + 40]) {
+    const { events, session } = await open(t)
+    await run(session, says('Waiting.', 'm1'), { answer: 'end_turn' }, { wait: 20 }, step('b', 'pending'), { wait }, step('b', 'completed', 'tool_call_update'), { wait: TAIL + 60 }, says('It passed.', 'm2'))
+    const [, own] = await until('two turns', () => completed(events).length === 2 && completed(events))
+    assert.deepEqual(own!.items.map((item) => ('status' in item ? `${item.type} ${item.status}` : item.type)), ['command completed', 'assistantMessage'])
+  }
+})
+
 test('what an agent still says after a stop is not a new turn', async (t) => {
   const { events, session } = await open(t)
   await run(session, says('Working.'), { wait: 60 }, { answer: 'cancelled', anyway: true }, { wait: TAIL + 40, anyway: true }, { ...says('Oh, you stopped me.'), anyway: true })

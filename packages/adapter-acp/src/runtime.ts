@@ -6940,6 +6940,12 @@ class AcpSession implements AgentSession {
    */
   #ownTurnFor(update: AcpSessionUpdate): MutableTurn | null {
     const ended = this.#ended
+    // How a held step goes on is held with it: put back without its end, it would run for ever and keep the turn open.
+    if (update.sessionUpdate === 'tool_call_update' && this.#held.some((held) => held.update.sessionUpdate === 'tool_call' && held.update.toolCallId === update.toolCallId)) {
+      const ends = update.status === 'completed' || update.status === 'failed'
+      if (ends || this.#held.length < OWN_TURN_HELD_MAX) this.#held.push({ at: Date.now(), update })
+      return null
+    }
     if (this.#replaying || this.#host.saysOwnTurns || !ended || !OWN_TURN_UPDATES.has(update.sessionUpdate)) return null
     if (update.sessionUpdate === 'tool_call') {
       if (this.#turns.some((turn) => turn.items.some((item) => item.id === update.toolCallId))) return null
