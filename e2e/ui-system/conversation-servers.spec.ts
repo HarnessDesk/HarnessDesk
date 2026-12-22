@@ -42,6 +42,8 @@ for (const theme of ['light', 'dark']) test(`Details keeps one readable server w
   const finished = details.getByRole('region', { name: 'Background tasks', exact: true })
   await finished.getByRole('button', { name: 'Background tasks', exact: true }).click()
   const stopped = finished.locator('[data-slot="task-row"][data-state="stopped"]')
+  await expect(stopped.locator('[data-tool-row-reading]')).toHaveText('Stopped')
+  await expect(stopped.locator('[data-tool-row-reading]')).toBeVisible()
   await stopped.getByRole('button', { name: 'Log for terminal-find-preview' }).click()
   await expect(stopped.getByText('pnpm dev', { exact: true }).first()).toBeVisible()
 })
