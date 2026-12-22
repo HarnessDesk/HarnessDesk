@@ -138,7 +138,7 @@ import {
   PaneColumn, PaneTabsRow,
   PaneSurface,
   Popover,
-  ProgressRing,
+  ProgressMark,
   Text,
   ToolPaneNotice,
   TurnWorkLive,
@@ -1952,18 +1952,18 @@ const triggerRootOf = (snapshot: AppSnapshot, room: string): string | null =>
  */
 export const BudgetFooter = ({ state, now }: { readonly state: TriggerBudgetState; readonly now: number }) => {
   const words = budgetMeterWords(state, now)
-  /* Brand ink while there is plenty left, like the context ring: in grey a
-     full 14px ring was the track's own colour one step darker, and read as
-     an empty outline at the very moment it was full. */
+  /* Brand ink while there is plenty left, like the context bar: in grey a
+     full meter is its track's own colour one step darker, and reads as empty
+     at the very moment it is full. */
   const tone: Tone = words.percentLeft === null ? 'neutral' : words.percentLeft <= 0 ? 'danger' : words.percentLeft < 20 ? 'warning' : 'brand'
   /* A spend the host cannot read is not nothing spent: the host stops the run
-     on it (`budgetRefusal`), so the meter says so — an unfilled, dashed ring
-     and "Spend unknown" — rather than a full ring and the whole budget left. */
+     on it (`budgetRefusal`), so the meter says so — an unfilled, dashed bar
+     and "Spend unknown" — rather than a full bar and the whole budget left. */
   const reading = words.leftUsd === null ? 'Spend unknown' : `${formatMeterUsd(words.leftUsd)} left`
   return (
     <div data-slot="room-budget" className="mt-2 flex items-center justify-end gap-(--hd-space-2)">
       <InfoCard
-        trigger={<Button variant="ghost" size="chip"><ProgressRing value={words.percentLeft} size={14} tone={tone} label="Budget left" /><Text role="meta">{reading}{words.roundNow !== null && ` · Round ${words.roundNow} of ${words.roundsTotal}`}</Text></Button>}
+        trigger={<Button variant="ghost" size="chip"><ProgressMark value={words.percentLeft} tone={tone} label="Budget left" /><Text role="meta">{reading}{words.roundNow !== null && ` · Round ${words.roundNow} of ${words.roundsTotal}`}</Text></Button>}
         title="Run budget"
         side="top"
         align="end"

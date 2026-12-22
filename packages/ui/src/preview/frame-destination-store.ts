@@ -66,6 +66,19 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
     }
     // What the scene holds is what the desk keeps: a frame that sets a conversation's
     // tasks answers a read of them with those, whatever its agent keeps itself.
+    if (method === 'tasks/stop') {
+      const { runtime, sessionId, taskId } = params as HostParams<'tasks/stop'>
+      const held = store.getSnapshot().tasks.get(sessionKey(runtime, sessionId)) ?? []
+      const task = held.find(one => one.id === taskId && one.stoppable && one.state === 'running')
+      if (!task) return { stopped: false }
+      const tasks = held.map(one => one === task ? { ...one, state: 'stopped' as const, stoppable: false } : one)
+      // The scene owns the host list. Re-read it through the real task store
+      // so the conversation and Details see the same stopped record.
+      const key = sessionKey(runtime, sessionId)
+      Object.assign(store.getSnapshot(), { tasks: new Map(store.getSnapshot().tasks).set(key, tasks) })
+      await store.refreshTasks(key)
+      return { stopped: true }
+    }
     if (method === 'tasks/list') {
       const query = params as HostParams<'tasks/list'>
       return store.getSnapshot().tasks.get(sessionKey(query.runtime, query.sessionId)) ?? []

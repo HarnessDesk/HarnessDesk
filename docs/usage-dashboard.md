@@ -1512,8 +1512,8 @@ first ⌘U.
 
 **In the composer — no meter of its own.** This was going to be a micro-meter
 on the agent chip, appearing under 20%. The strip above makes it a second meter
-for the same fact, two inches from the context ring, which is exactly the
-confusion the original note warned about. The composer keeps the context ring —
+for the same fact, two inches from the context bar, which is exactly the
+confusion the original note warned about. The composer keeps the context bar —
 how full *this conversation* is — and the plan lives in one place; the ring's
 card lists the active metered agent's windows as rows, with no bar
 ([context-usage.md](context-usage.md)). The account menu in

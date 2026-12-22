@@ -54,6 +54,11 @@
   overflow-wrap: anywhere;
 }
 
+/* A line about the output rather than in it, such as that only its end is shown. */
+.body > div {
+  margin-top: var(--hd-space-2);
+}
+
 .body[data-unfolded] {
   max-height: none;
   overflow: visible;

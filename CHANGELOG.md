@@ -7,14 +7,16 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- **A file's Changes view in the Editor highlights the changed words inside a line, as Review does.** A one-character change in a long line showed only as a whole line removed and a whole line added. Highlight changed words, in a diff's view options, turns it off in both.
-- **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.
-- **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
+- **The side panel is a tidy column again.** Every row is one line, counts and times end on the same edge, and a long server name no longer breaks into pieces. A running server is listed once. Its log, and a background task's, open when you press the row, and finished tasks share one line. Team and Lead panels use the same rows.
+- **How full the context is shows as a blue bar, beside the model and in the side panel.** It turns red from 90%. The ring it replaces looked like something loading. Hover over the bar for the exact figures.
 - **Approval buttons stay under the pointer.** In Team Chat, the first click on Allow could miss when keyboard shortcuts appeared.
 - **Short conversations stay where you scroll.** Read the first line in a small window, then use Jump to latest to return to the end.
 - **Go to file highlights what Return will open.** Use the arrow keys to choose another match. You can also open a file from the empty Editor with the sidebar hidden. Long names in Explorer keep their endings.
 - **CSV and TSV files open as tables.** Scroll across wide tables to read whole identifiers, or choose Source to edit the text.
-- **Server addresses are easier to click and copy.** Long-running jobs in the conversation use the same hours and minutes as their task details.
+- **Server addresses are easier to click and copy.** A long-running server shows hours and minutes in the conversation. The side panel shows the full time on hover.
+- **A file's Changes view in the Editor highlights the changed words inside a line, as Review does.** A one-character change in a long line showed only as a whole line removed and a whole line added. Highlight changed words, in a diff's view options, turns it off in both.
+- **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.
+- **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
 - A refused plugin tool now names the plugin and the power it has, instead of saying a merge was refused.
 - New Team warns before the start when a plugin Flow's seats may not use the plugin's tools.
 - A plugin's own screen no longer stays on "not answering" when its page was already ready.

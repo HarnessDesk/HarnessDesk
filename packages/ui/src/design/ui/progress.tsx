@@ -112,52 +112,38 @@ const Progress = ({
   )
 }
 
-type ProgressRingProps = Omit<React.ComponentProps<'span'>, 'children'> & {
+type ProgressMarkProps = Omit<React.ComponentProps<'span'>, 'children'> & {
   value: number | null
   max?: number
-  size: number
   tone?: Tone
-  label?: string
+  /** `glyph` fits a small button in a toolbar; `row` is long enough to be read on a line of a rail. */
+  width?: 'glyph' | 'row'
+  /** What a reader hears. Leave it out where `reading` or the control's own name already says it. */
+  label?: string | undefined
+  /** The figure beside the bar. */
+  reading?: React.ReactNode
 }
 
-const ProgressRing = ({
-  value,
-  max = 100,
-  size,
-  tone = 'brand',
-  label,
-  className,
-  style,
-  ...props
-}: ProgressRingProps) => {
-  const known = value !== null && Number.isFinite(value)
-  const safeMax = max > 0 ? max : 1
-  const announced = known ? Math.min(safeMax, Math.max(0, value)) : 0
-  const percent = (announced / safeMax) * 100
-  const ringStyle = {
-    '--progress-ring-size': `${size}px`,
-    '--progress-ring-stroke': `${Math.max(2, Math.round(size / 8))}px`,
-    '--progress-ring-fill': `${percent}%`,
-    ...style,
-  } as React.CSSProperties
-  return (
-    <span
-      data-slot="progress-ring"
-      data-tone={tone}
-      {...(!known ? { 'data-unknown': '' } : {})}
-      className={cn(styles.ring, className)}
-      style={ringStyle}
-      {...(label
-        ? {
-            role: 'progressbar',
-            'aria-label': label,
-            ...(known ? { 'aria-valuenow': announced, 'aria-valuemin': 0, 'aria-valuemax': safeMax } : { 'aria-valuetext': 'not reported' }),
-          }
-        : { 'aria-hidden': true })}
-      {...props}
+/**
+ * How much of something is used or left, small enough to sit in a line of
+ * controls: a context window, a budget. A bar and never a ring, because beside
+ * work that is running a part-filled ring reads as a spinner.
+ */
+const ProgressMark = ({ value, max = 100, tone = 'neutral', width = 'glyph', label, reading, className, ...props }: ProgressMarkProps) => (
+  <span data-slot="progress-mark" className={cn('inline-flex shrink-0 align-top items-center gap-2', className)} {...props}>
+    <Progress
+      as="span"
+      value={value}
+      max={max}
+      tone={tone}
+      size="sm"
+      label={false}
+      className={cn('shrink-0 [&>[data-slot=progress-track]]:bg-(--hd-border-emphasis)', width === 'glyph' ? 'w-4' : 'w-16')}
+      {...(label ? { 'aria-label': label } : { 'aria-hidden': true })}
     />
-  )
-}
+    {reading != null && <span className="tabular-nums">{reading}</span>}
+  </span>
+)
 
 /**
  * One share of the whole. Without a colour of its own, a part takes the next
@@ -216,4 +202,4 @@ const ProgressStack = ({ label, parts, className, ...props }: ProgressStackProps
   </div>
 )
 
-export { Progress, ProgressRing, ProgressStack, type ProgressProps, type ProgressStackPart }
+export { Progress, ProgressMark, ProgressStack, type ProgressProps, type ProgressStackPart }

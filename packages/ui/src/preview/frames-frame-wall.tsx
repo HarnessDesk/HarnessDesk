@@ -155,11 +155,33 @@ const storeFor = (destination: Destination): AppStore => {
         }] }) })
       }
       if (new URLSearchParams(location.search).has('frame-servers')) {
-        const tasks: readonly BackgroundTask[] = [{ id: 'owned-server', label: 'storefront', server: { name: 'storefront', url: 'http://localhost:5733/' }, kind: 'command', state: 'running', command: 'pnpm dev', output: 'Local: http://localhost:5733/\n', stoppable: true }]
+        const long = new URLSearchParams(location.search).get('frame-servers') === 'long'
+        const name = long ? 'terminal-find-preview' : 'storefront'
+        const tasks: readonly BackgroundTask[] = [{ id: 'owned-server', label: name, ...(long ? { startedAt: Date.now() - 432_060_000 } : {}), server: { name, url: 'http://localhost:5733/' }, kind: 'command', state: 'running', command: 'pnpm dev', output: 'Local: http://localhost:5733/\n', stoppable: true }]
         Object.assign(store.getSnapshot(), { tasks: new Map([[PREVIEW_SESSION_KEY, tasks]]),
           runtimes: store.getSnapshot().runtimes.map(info => ({ ...info, capabilities: { ...info.capabilities, backgroundTasks: true } })) })
-        store.refreshTasks = async () => 'loaded'
-        store.stopTask = async () => { Object.assign(store.getSnapshot(), { tasks: new Map() }); store.notice('info', 'Server stopped.') }
+      }
+      // Every card a conversation's rail can hold at once, with names as long as real ones are: a server that has run for
+      // hours, work still going, one failure among what is over. `frame-context` sets how full the window is.
+      if (new URLSearchParams(location.search).get('frame-rail') === 'full') {
+        const snapshot = store.getSnapshot(), session = snapshot.sessions.get(PREVIEW_SESSION_KEY)!, now = Date.now(), minute = 60_000
+        const over = (id: string, label: string, command: string, more: Partial<BackgroundTask> = {}): BackgroundTask =>
+          ({ id, label, command, kind: 'command', state: 'completed', stoppable: false, startedAt: now - 20 * minute, endedAt: now - 18 * minute, output: 'Done.\n', ...more })
+        const tasks: readonly BackgroundTask[] = [
+          { id: 'rail-server', label: 'terminal-find-preview', server: { name: 'terminal-find-preview', url: 'http://127.0.0.1:54935/' }, kind: 'command', state: 'running', stoppable: true, startedAt: now - (14 * 60 + 45) * minute,
+            command: 'pnpm --filter @acme/storefront exec vite --host 127.0.0.1 --port $PORT --strictPort', output: '9:41:07 AM [vite] (client) hmr update /src/checkout/Summary.tsx\n' },
+          { id: 'rail-watch', label: 'Watch the checkout tests while the summary changes', kind: 'command', state: 'running', stoppable: true, startedAt: now - 12 * minute, command: 'pnpm vitest --watch src/checkout', output: 'Test Files  4 passed (4)\n     Tests  38 passed (38)\n' },
+          over('rail-build', 'Build the storefront', 'pnpm build'), over('rail-lint', 'Lint the storefront', 'pnpm lint'), over('rail-types', 'Check the types', 'pnpm typecheck'),
+          over('rail-e2e', 'Run the checkout end to end', 'pnpm e2e checkout', { state: 'failed', exitCode: 1, output: '1 failed\n' }),
+        ]
+        const percent = Number(new URLSearchParams(location.search).get('frame-context') ?? Number.NaN)
+        Object.assign(snapshot, { tasks: new Map([[PREVIEW_SESSION_KEY, tasks]]),
+          runtimes: snapshot.runtimes.map(info => ({ ...info, capabilities: { ...info.capabilities, backgroundTasks: true } })),
+          sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, { ...session,
+            ...(session.usage && Number.isFinite(percent) ? { usage: { ...session.usage, contextWindow: 200_000, contextUsed: percent * 2_000 } } : {}),
+            turns: session.turns.map((turn, at) => at === session.turns.length - 1 ? { ...turn,
+              diff: 'diff --git a/src/worktrees.ts b/src/worktrees.ts\n--- a/src/worktrees.ts\n+++ b/src/worktrees.ts\n@@ -1 +1,2 @@\n-const a = 1\n+const a = 2\n+const b = 3\n',
+              plan: [{ step: 'Find where the list is read', status: 'completed' }, { step: 'Keep only branches that resolve', status: 'inProgress' }, { step: 'Cover it with a test', status: 'pending' }] } : turn) }) })
       }
       return store
     }

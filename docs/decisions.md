@@ -2380,7 +2380,7 @@ whole profile, which would execute capabilities the person did not choose on
 this surface.
 
 The values sent are not facts about the resulting conversation. The live
-model comes from the thread response, and the context ring remains empty until
+model comes from the thread response, and the context bar remains empty until
 Codex reports its context window in usage. A profile can ask; only Codex can
 say what landed.
 
@@ -10588,3 +10588,29 @@ terminal facts. A `FlowStepRecorder` can rebuild from those persisted events,
 deduplicating by Run, operation and phase. This keeps one record of what
 happened when a process dies between an external effect and its result.
 Uncertain work needs inspection before a fresh attempt.
+
+## The rail lists a running thing once, on one line — 2026-12-22
+
+The rail's cards had each grown their own row. A server was a bordered list
+under Servers and a card with its log open under Background tasks, with a word
+for Stop in one and a red square in the other. In the second its name took what
+width its status left, so a name of 21 letters stood nine lines tall beside
+"Server · Running · 14h 45m" (#2822). Card summaries were meant to end on the
+card's edge and ended in its middle.
+
+A rail is read in glances, so its rows now share one shape (`ToolRow`): one
+line, columns that line up from card to card, and everything longer behind the
+row. A server is listed under Servers alone. Finished tasks share a line, and a
+failure never joins it, because a count is where a failure goes unread.
+
+The context reading is a bar, in the composer and in the rail. It was a ring in
+the composer, which beside a running turn read as a spinner (#2433), and words
+in the rail. It is blue until 90% and red from there. It used to turn amber at
+70%: with a bar the length already says "mostly full", and a colour that is on
+for the last third of every long conversation stops being a warning.
+
+- **Rejected:** moving Servers and Background tasks above Workspace. What runs
+  is looked at more often, but the rail's order is what lets a person find a
+  card without reading, and it was asked to stay.
+- **Rejected:** hiding the bar until the window is half full. A control that
+  comes and goes moves the ones beside it.

@@ -124,13 +124,8 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
     const usage = toolbar.locator('[data-composer-track="context"] button')
     await expect(usage).toHaveAccessibleName('Usage')
     await expect(usage).toHaveAttribute('title', 'Usage')
-    const context = toolbar.locator('[data-composer-track="context"]')
-    if (await context.getAttribute('data-folded') === null) {
-      await expect(usage.locator('[data-slot="progress-ring"]')).toBeVisible()
-    } else {
-      await expect(usage.locator('[data-slot="progress-ring"]')).toHaveCount(0)
-      await expect(usage.locator('svg')).toBeVisible()
-    }
+    // One bar at every width: it is no wider than the glyphs it stands beside, so nothing replaces it when the row folds.
+    await expect(usage.locator('[data-slot="progress"]')).toBeVisible()
     await expect(usage.locator('[data-role="meta"]')).toHaveCount(0)
     if (width === 1280) {
       const folder = toolbar.locator('[data-composer-track="work-in"] [data-slot="text"][data-role="row"]')

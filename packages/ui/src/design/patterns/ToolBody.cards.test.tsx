@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ToolBody, ToolFold, ToolSection } from './ToolBody'
+import { ToolBody, ToolFold, ToolRow, ToolSection } from './ToolBody'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let container: HTMLDivElement
@@ -49,6 +49,29 @@ it('the fold line hides the rest until asked', () => {
   expect(container.textContent).toContain('Rounds 2')
 })
 
+
+it('a row opens from anywhere on it, keeps its action outside the fold, and shows its name whole once open', () => {
+  const stop = vi.fn()
+  act(() => root.render(<ToolSection label="Servers">
+    <ToolRow mark={<i />} name="terminal-find-preview" title="pnpm dev" reading="14h" action={<button onClick={stop}>Stop</button>} detail="127.0.0.1:5173" foldLabel="Log for terminal-find-preview"><p>ready</p></ToolRow>
+    <ToolRow mark={<i />} name="Nothing to open" reserveAction />
+  </ToolSection>))
+  const [row, plain] = [...container.querySelectorAll<HTMLElement>('[data-slot="tool-row"]')]
+  const fold = row!.querySelector<HTMLButtonElement>('[data-disclosure]')!, name = row!.querySelector('[data-tool-row-name]')!
+  expect(fold.getAttribute('aria-label')).toBe('Log for terminal-find-preview')
+  expect(fold.title).toBe('pnpm dev')
+  expect(fold.querySelector('button')).toBeNull()
+  expect(name.className).toContain('truncate')
+  expect(container.textContent).not.toContain('ready')
+  act(() => row!.querySelector<HTMLButtonElement>('[data-slot="tool-row-action"] button')!.click())
+  expect(stop).toHaveBeenCalledTimes(1)
+  expect(fold.getAttribute('aria-expanded')).toBe('false')
+  act(() => fold.click())
+  expect(container.textContent).toContain('ready')
+  expect(name.className).not.toContain('truncate')
+  expect(plain!.querySelector('[data-disclosure]')).toBeNull()
+  expect(plain!.querySelector('[data-slot="tool-row-action"]')).not.toBeNull()
+})
 
 it('uses the summary as part of the disclosure target while keeping title actions independent', () => {
   const action = vi.fn()
