@@ -7,6 +7,9 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- A refused plugin tool now names the plugin and the power it has, instead of saying a merge was refused.
+- New Team warns before the start when a plugin Flow's seats may not use the plugin's tools.
+- New Team lets you choose who sits on a plugin Flow for one Run, with the plugin's steps unchanged.
 - Plugin panels fold and scroll in their own sidebar area, leaving Projects visible.
 - Sidebar conversations show the start of their titles unless nearby titles share the same opening.
 - Background jobs show their result and duration, with raw output behind Log.

@@ -811,6 +811,7 @@ interface TeamFormProps {
   readonly vars: Readonly<Record<string, string>>
   readonly primary?: string
   readonly disabled?: boolean
+  /** The steps may not be edited (a plugin ships them); who sits still can. */
   readonly editingDisabled?: boolean
   readonly validation?: ReactNode
   readonly done?: ReactNode
@@ -822,7 +823,8 @@ interface TeamFormProps {
 
 /** The compact start form composes the same input and dry-run contracts as a saved Run. */
 const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabled: formDisabled, editingDisabled, validation, done, details, onVar, onReadingChange, onPolicy }: TeamFormProps) => {
-  const disabled = formDisabled || editingDisabled
+  const disabled = formDisabled
+  const stepsLocked = formDisabled || editingDisabled
   const snapshot = useSnapshot()
   const store = useStore()
   const checkId = useId()
@@ -889,7 +891,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     const role = flow.roles.find(one => one.id === seat.role)
     if (role?.kind !== 'agent') return null
     const slots = preview.seats.filter(one => one.role === role.id).sort((a, b) => a.index - b.index)
-    return <NativeSelect aria-label={`Instructions for ${role.id} ${seat.index + 1}`} disabled={disabled} value={seat.agent ?? ''} onChange={event => {
+    return <NativeSelect aria-label={`Instructions for ${role.id} ${seat.index + 1}`} disabled={stepsLocked} value={seat.agent ?? ''} onChange={event => {
       editRole({ ...role, uses: slots.map(one => one.index === seat.index ? event.target.value : one.agent ?? role.uses[0] ?? ''), count: undefined })
     }}>
       {!seat.agent || !roster.get(seat.agent)?.definition ? <option value={seat.agent ?? ''} disabled={!seat.agent}>{instructionName(seat)}</option> : null}
@@ -910,7 +912,8 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     const label = seatLabel(flow, role.id, seat.index)
     const repeatsInReviewLoop = seat.reviews && flow.rules.some(rule => rule.on === seat.role && rule.then.role === flow.seed.role)
     const alternative = alternativeFor(seat)
-    const optional = hasJudge && role.id === 'judge'
+    // Taking the judge away is an edit to the steps.
+    const optional = hasJudge && role.id === 'judge' && !editingDisabled
     const controls = { label, root, optional, seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) ?? roleCeiling(role, roster) }
     const mark = picked ? <RuntimeMark runtime={snapshot.runtimes.find(one => one.id === picked.runtime) ?? { id: picked.runtime, presentation: { name: 'Selected runtime' } }} size={16} /> : <AgentIcon size={16} />
     return {
@@ -971,7 +974,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       return content ? [content] : []
     }).concat(hasJudge && step.id === 'judge' && !judgePreview ? [{
       key: 'judge-pending', title: 'Judge', mark: <AgentIcon size={16} />, instructions: 'Reading agents…', badge: undefined,
-      control: <TeamSeatControls label="Judge" root={root} optional seat={judgeSeat} automaticName={null} needs={judgeNeeds} disabled={disabled} onChange={chooseJudge} />, picker: null, problem: null,
+      control: <TeamSeatControls label="Judge" root={root} optional seat={judgeSeat} automaticName={null} needs={judgeNeeds} disabled={stepsLocked} onChange={chooseJudge} />, picker: null, problem: null,
     }] : [])} />,
   ]))
   const mostSeats = Math.max(1, ...model.steps.map(step => preview.seats.filter(seat => seat.role === step.id).length))
@@ -1001,14 +1004,14 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       </Button>
       <div id={detailsId} data-flow-details hidden={!detailsOpen} className={detailsOpen ? styles.flow : undefined}>
     {hasReviewOptions && <div className={styles.options}>
-      <Field label="Review rounds, at most">{() => <Segmented label="Review rounds, at most" value={String(Math.max(1, Math.min(3, Math.floor(((flow.budget?.rounds ?? 7) - 1) / 2))))} options={['1', '2', '3'].map(value => ({ value, label: value, disabled }))} onChange={value => onPolicy({ ...flow, budget: { rounds: Number(value) * 2 + 1, withoutProgress: flow.budget?.withoutProgress ?? 2 } })} />}</Field>
-      <Field label="When the review approves">{() => <Segmented label="When the review approves" value={flow.roles.find(one => one.id === 'referee')?.kind === 'agent' ? 'merge' : 'wait'} options={[{ value: 'merge', label: 'Merge it', disabled }, { value: 'wait', label: 'Wait for me', disabled }]} onChange={value => onPolicy(withReviewHandoff(flow, value))} />}</Field>
+      <Field label="Review rounds, at most">{() => <Segmented label="Review rounds, at most" value={String(Math.max(1, Math.min(3, Math.floor(((flow.budget?.rounds ?? 7) - 1) / 2))))} options={['1', '2', '3'].map(value => ({ value, label: value, disabled: stepsLocked }))} onChange={value => onPolicy({ ...flow, budget: { rounds: Number(value) * 2 + 1, withoutProgress: flow.budget?.withoutProgress ?? 2 } })} />}</Field>
+      <Field label="When the review approves">{() => <Segmented label="When the review approves" value={flow.roles.find(one => one.id === 'referee')?.kind === 'agent' ? 'merge' : 'wait'} options={[{ value: 'merge', label: 'Merge it', disabled: stepsLocked }, { value: 'wait', label: 'Wait for me', disabled: stepsLocked }]} onChange={value => onPolicy(withReviewHandoff(flow, value))} />}</Field>
     </div>}
     {hasJudge && !judgeOn && <Rows><Row title={<span className={styles.roleTitle}>Judge<Chip tone="neutral" size="sm">Optional</Chip>{judgePreview && <Text as="span" role="meta">{instructionName(judgePreview)}</Text>}</span>} desc={judgeOn && judgePreview && !judgeAutomatic ? firstReason(judgePreview.plan, snapshot.runtimes) ?? undefined : undefined} control={<div className={styles.roleControls}>
       <TeamSeatControls label="Judge" root={root} optional seat={judgeSeat} needs={judgeNeeds}
         automaticName={null} instructions={judgePreview ? instructionControl(judgePreview) : undefined}
-        disabled={disabled} onChange={chooseJudge} />
-      {judgeAlternative && <Button variant="secondary" size="sm" disabled={disabled} onClick={() => chooseJudge({ runtime: judgeAlternative.id })}>Use {judgeAlternative.presentation.name}</Button>}
+        disabled={stepsLocked} onChange={chooseJudge} />
+      {judgeAlternative && <Button variant="secondary" size="sm" disabled={stepsLocked} onClick={() => chooseJudge({ runtime: judgeAlternative.id })}>Use {judgeAlternative.presentation.name}</Button>}
     </div>} /></Rows>}
     {hasAttemptCheck && (hasJudge
       ? <Field label="Check each attempt with" hint={checkHint}>{checkControl}</Field>

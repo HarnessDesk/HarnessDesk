@@ -3126,7 +3126,12 @@ A plugin Flow names its provider. Choose it in **New Team** to preview the
 job titles, inputs, time limits and consent target. Preview shows whether
 the Run stops, asks first or proceeds under a standing answer, with the
 date when available. Only Agent roles need
-seat choices. A provider change invalidates the selection. Select the Flow
+seat choices. A plugin's steps are read-only, but who sits on them is chosen
+under **Who does what** like any other Flow: the agent, model and effort of
+each seat, for this Run. How many seats a step has stays as the plugin ships
+it. The preview also warns, without holding Start Team, when a seat may not
+use the plugin's tools, or an installed tool its orders name, and says which
+plugin and which power. A provider change invalidates the selection. Select the Flow
 again to review the new version. Open a template in **Flows** to inspect
 its source or customize a project or personal copy. The visual editor preserves host
 roles. Use the file editor on a copy for complex job inputs.

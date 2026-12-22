@@ -465,6 +465,16 @@ export class FlowPreviews {
       ? [] : await this.#port.agents(root)
     const projectCheckRuns = await this.#unresolvedCheckRuns(root, parsed.document)
     let compiled = compileFlowPolicy(parsed.document, agents, projectCheckRuns, overrides)
+    /* A plugin's steps stay as shipped: a Run's seat choice says who sits, never how many. */
+    if (pluginSource && Object.keys(overrides).length > 0) {
+      const shipped = compileFlowPolicy(parsed.document, agents, projectCheckRuns)
+      for (const role of Object.keys(overrides)) {
+        const width = (of: CompiledFlow) => of.bindings.filter(one => one.role === role).length
+        const had = width(shipped)
+        if (had > 0 && width(compiled) !== had) problems.push({ level: 'error', at: `seats.${role}`,
+          text: `This plugin’s step "${role}" has ${had === 1 ? '1 seat' : `${had} seats`}. Choose who sits in each without changing how many there are.` })
+      }
+    }
     let hostSteps: FlowPreview['hostSteps']
     problems.push(...compiled.problems)
     // Only the Agent format starts a new Goal (`startGoal` refuses the old

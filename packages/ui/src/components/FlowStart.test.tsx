@@ -1683,7 +1683,7 @@ it('shows complete escaped plugin input and what happens without consent', () =>
   expect(container.textContent).toContain('a'.repeat(700) + '\\u202eend')
 })
 
-it('keeps plugin agent configuration read-only before a policy rewrite can be offered', async () => {
+it('lets who sits be chosen on a plugin Flow while its steps stay read-only', async () => {
   const flow = TEAM_START_POLICIES['fix-and-review']
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview })
   const preview = { ...emptyPreview(), seats: [seat('writer', false)] }
@@ -1691,9 +1691,10 @@ it('keeps plugin agent configuration read-only before a policy rewrite can be of
     flow, template: flow, preview, editingDisabled: true, roster: new Map(), vars: {}, onVar: vi.fn(), onReadingChange: vi.fn(), onPolicy: vi.fn(),
   }} /></StoreProvider>))
   const button = container.querySelector<HTMLButtonElement>('[aria-label="Configure Writes"]')!
-  expect(button.disabled || button.getAttribute('aria-disabled') === 'true').toBe(true)
+  expect(button.disabled || button.getAttribute('aria-disabled') === 'true').toBe(false)
   await act(async () => button.click())
-  expect(document.querySelector('[aria-label="Runtime for Writes"]')).toBeNull()
+  expect(document.querySelector('[aria-label="Runtime for Writes"]')).not.toBeNull()
+  expect(document.querySelector<HTMLSelectElement>('[aria-label="Instructions for writer 1"]')!.disabled).toBe(true)
 })
 
 it.each([
