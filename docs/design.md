@@ -1118,6 +1118,17 @@ still says "Time not recorded" for a step it did not time. A fact that needs
 its name at all ("Requested ceiling", "No progress") stays in a keyed list —
 the Run's record details keep their keys.
 
+**A rail's running things are one line each.** `ToolRow` is the row: a mark, a
+name, one short reading, one small action, and whatever else there is to read
+behind the row itself. The name truncates and is whole on hover, and wraps once
+the row is open; the reading, the action and the chevron keep their columns, so
+rows in different cards end on the same edges. A reading is its largest unit
+("14h", with "14h 45m" on hover). A log, a command or a list of finished work
+never stands open on its own. Every row of a rail card is `--hd-panel-row-h`
+tall, in a conversation, a Team and Lead alike, and a card holds rows, never a
+bordered list inside its own border. A command in a row folds between its words
+(`CodeText wrap="words"`), so a flag is never parted from its dashes.
+
 **A page earns the rail by registering one.** A destination page has no work
 subject, so the shell draws a rail column for it only when the page registers
 details under its own owner (`useWorkDetails('destination:<kind>', …)`) and puts

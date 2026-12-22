@@ -31,3 +31,11 @@ it('spaces a code read aloud through a token, and only when asked', () => {
   expect(renderToStaticMarkup(<CodeText spaced>WDJB-MJHT</CodeText>)).toContain('data-spaced=""')
   expect(renderToStaticMarkup(<CodeText>main</CodeText>)).not.toContain('data-spaced')
 })
+
+it('folds a command between its words, never after the dashes of a flag', () => {
+  const html = renderToStaticMarkup(<CodeText wrap="words">pnpm install --frozen-lockfile</CodeText>)
+  expect(html).toContain('<span class="inline-block max-w-full">--frozen-lockfile</span>')
+  // What is read and copied is the command as it was written.
+  expect(html.replace(/<[^>]*>/g, '')).toBe('pnpm install --frozen-lockfile')
+  expect(renderToStaticMarkup(<CodeText>pnpm install</CodeText>)).not.toContain('inline-block')
+})

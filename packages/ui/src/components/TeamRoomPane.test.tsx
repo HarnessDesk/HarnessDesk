@@ -2904,12 +2904,12 @@ it('keeps the budget in the footer strip with and without a pending approval', a
 
   const waiting = container.querySelector<HTMLElement>('[data-slot="room-budget"]')
   expect(waiting?.textContent).toBe('$3.80 left · Round 1 of 1')
-  // The ring fills with what is left — $3.80 of $5 is 76% — in the ink a
-  // meter with plenty left wears, so a full ring never reads as an empty one.
-  const ring = waiting!.querySelector<HTMLElement>('[data-slot="progress-ring"]')!
-  expect(ring.getAttribute('aria-valuenow')).toBe('76')
-  expect(ring.style.getPropertyValue('--progress-ring-fill')).toBe('76%')
-  expect(ring.getAttribute('data-tone')).toBe('brand')
+  // The bar fills with what is left — $3.80 of $5 is 76% — in the ink a
+  // meter with plenty left wears, so a full bar never reads as an empty one.
+  const bar = waiting!.querySelector<HTMLElement>('[data-slot="progress"]')!
+  expect(bar.getAttribute('aria-valuenow')).toBe('76')
+  expect(bar.querySelector<HTMLElement>('[data-slot="progress-fill"]')!.style.width).toBe('76%')
+  expect(bar.getAttribute('data-tone')).toBe('brand')
   // Under the card, not above it.
   const card = container.querySelector('[data-slot="approval-card"]')!
   expect(card.compareDocumentPosition(waiting!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -3061,9 +3061,9 @@ it('says spend is unknown, with an unfilled ring, when the host cannot read it',
   const footer = container.querySelector<HTMLElement>('[data-slot="room-budget"]')!
   expect(footer.textContent).toBe('Spend unknown · Round 1 of 1')
   expect(footer.textContent).not.toContain('left')
-  const ring = footer.querySelector<HTMLElement>('[data-slot="progress-ring"]')!
-  expect(ring.hasAttribute('data-unknown')).toBe(true)
-  expect(ring.getAttribute('aria-valuenow')).toBeNull()
+  const bar = footer.querySelector<HTMLElement>('[data-slot="progress"]')!
+  expect(bar.hasAttribute('data-unknown')).toBe(true)
+  expect(bar.getAttribute('aria-valuenow')).toBeNull()
 
   const trigger = footer.querySelector('[data-slot="hover-card-trigger"]')!
   await act(async () => {
@@ -3084,7 +3084,7 @@ it('says its plan pays, not that it is about to stop, when that is why no spend 
   await act(async () => {})
   const footer = container.querySelector<HTMLElement>('[data-slot="room-budget"]')!
   expect(footer.textContent).toBe('Billed by plan · Round 1 of 1')
-  expect(footer.querySelector('[data-slot="progress-ring"]')!.hasAttribute('data-unknown')).toBe(true)
+  expect(footer.querySelector('[data-slot="progress"]')!.hasAttribute('data-unknown')).toBe(true)
 })
 
 /**

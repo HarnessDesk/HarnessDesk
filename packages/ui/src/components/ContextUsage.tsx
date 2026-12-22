@@ -11,17 +11,16 @@ import { hostLimits, retainedLimits, formatReset } from '../lib/limits'
 import { formatResetCountdown } from '../lib/usage'
 import { useActiveSession, useRuntime, useSnapshot, useStore } from '../state/context'
 import { useNarrowToolbar } from './ComposerControls'
-import { UsageIcon } from './Icons'
-import { Button, ComposerTrack, InfoCard, ProgressRing, type InfoFact, type Tone } from '../design'
+import { Button, ComposerTrack, InfoCard, ProgressMark, type InfoFact, type Tone } from '../design'
 
 /**
- * The ring beside the model: how full the context window is, for whichever
+ * The bar beside the model: how full the context window is, for whichever
  * agent this pane is talking to. Design: docs/context-usage.md.
  *
  * Everything drawn here is read off `session.usage` and `snapshot.limits`.
- * The ring divides `contextUsed` by `contextWindow` and nothing else — the
+ * The bar divides `contextUsed` by `contextWindow` and nothing else — the
  * runtime decided what "in context" means for its model, and an agent that
- * did not say gets a dashed ring and a sentence, never an estimate.
+ * did not say gets a dashed bar and a sentence, never an estimate.
  */
 export const ContextUsage = () => {
   const { ref, folded, tight } = useNarrowToolbar('context')
@@ -29,7 +28,7 @@ export const ContextUsage = () => {
   const snapshot = useSnapshot()
   const store = useStore()
   const hostTime = store.hostTime?.() ?? null
-  // The ring is about the session, so the runtime is the session's own —
+  // The bar is about the session, so the runtime is the session's own —
   // the pane's runtime is the same thing inside a pane, and outside one it
   // would be the active runtime, which may not be who this session talks to.
   const paneRuntime = useRuntime()
@@ -45,14 +44,14 @@ export const ContextUsage = () => {
   const qualified = metered ? hostLimits(snapshot.limits, hostTime) : null
   const limits = metered ? qualified ?? retainedLimits(snapshot.limits, snapshot.limits?.fetchedAt ?? 0) : null
 
-  const usageTrigger = (fill: ContextFill | null, ringLabel: string) => <Button
+  const usageTrigger = (fill: ContextFill | null, reading: string) => <Button
     variant="ghost"
     size="icon-xs"
     aria-label="Usage"
-    title="Usage"
+    title={view ? reading : 'Usage'}
     data-info-source="context"
   >
-    {folded ? <UsageIcon size={14} /> : <Ring fill={fill} size={16} label={ringLabel} />}
+    <ContextBar fill={fill} label={reading} />
   </Button>
   if (!view) return <ComposerTrack name="context" folded={folded} tight={tight}>
     <span ref={ref} style={{ display: 'contents' }}>
@@ -83,7 +82,7 @@ export const ContextUsage = () => {
     measured: formatTokens(composition.measured), approximate: composition.approximate,
     parts: composition.segments.map(segment => ({ id: segment.id, label: segment.label, value: segment.percent, reading: formatTokens(segment.tokens), meta: `${segment.percent}%`, detail: segment.count != null ? `(${segment.count})` : undefined })),
   } : undefined
-  const contextMeter = fill ? { label: 'Context window', value: fill.percent, max: 100, tone: toneOf(fill.tone), reading: `${fill.percent}% full` } : undefined
+  const contextMeter = fill ? { label: 'Context window', value: fill.percent, max: 100, tone: contextTone(fill), reading: `${fill.percent}% full` } : undefined
   return <ComposerTrack name="context" folded={folded} tight={tight}>
     <span ref={ref} style={{ display: 'contents' }}>
       <InfoCard title={view.title} side="top" align="end"
@@ -94,19 +93,22 @@ export const ContextUsage = () => {
 }
 
 /**
- * The ring itself: a conic gradient over a masked disc. Drawn in CSS rather
- * than as vector markup because it is a meter, not a glyph — the icon rule
- * keeps every glyph in Icons.tsx, and a meter that animates between values
- * wants a custom property, not a path.
+ * The bar itself: how much of the context window is taken, in the app's blue.
+ *
+ * One bar for the composer and the rail's Context row, so the two cannot
+ * disagree. It stays blue while there is room and turns red once compaction is
+ * imminent. A bar and not a ring: beside a turn that is running, a part-filled
+ * ring reads as a spinner (#2433).
  */
-const toneOf = (tone: ContextFill['tone'] | 'none' | undefined): Tone =>
-  tone === 'warn' ? 'warning' : tone === 'bad' ? 'danger' : tone === 'good' ? 'brand' : 'neutral'
+export const ContextBar = ({ fill, reading, label }: {
+  fill: ContextFill | null
+  /** The figure to write beside the bar, where there is a line to write it on. */
+  reading?: string
+  /** What a reader hears where no figure is written. */
+  label?: string
+}) => <ProgressMark value={fill ? fill.percent : null} tone={fill ? contextTone(fill) : 'neutral'} width={reading ? 'row' : 'glyph'} reading={reading} label={label} />
 
-export const Ring = ({ fill, size, label }: { fill: ContextFill | null; size: number; label?: string }) => (
-  <ProgressRing
-    value={fill ? fill.percent : null}
-    size={size}
-    tone={toneOf(fill?.tone)}
-    {...(label ? { label } : {})}
-  />
-)
+const contextTone = (fill: ContextFill): Tone => fill.tone === 'bad' ? 'danger' : 'brand'
+
+const toneOf = (tone: ContextFill['tone']): Tone =>
+  tone === 'warn' ? 'warning' : tone === 'bad' ? 'danger' : 'brand'

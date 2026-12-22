@@ -361,7 +361,8 @@ const ListRow = ({
  * the card's edge reaching in. Every row keeps the same air above and below
  * its words: the trail's 28px control sits inside the row's padding instead
  * of setting a one-line row's height, so a one-line row and a two-line row
- * leave the same 8px.
+ * leave the same 8px. On the rail that air is what makes a one-line row
+ * `--hd-panel-row-h`, the height of every other row in a card (`DockPanel`).
  *
  * It is meant for `sm` rows, which are the only rows it re-pads. A default
  * row in a panel list keeps its own table-edge padding and height and only

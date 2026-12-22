@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { sessionKey, type ProjectCommands as Commands, type ProjectCommandsRead, type Session, type SessionKey } from '@harnessdesk/protocol'
-import { ActionError, Button, CodeText, Field, Input, Row, Rows, Section, SectionBody, Text, ToolSection, Toolbar } from '../design'
+import { ActionError, Button, CodeText, Field, Input, Row, Rows, Section, SectionBody, SummaryItem, SummaryList, Text, ToolSection, Toolbar } from '../design'
 import { useDestinationActive } from '../panels/destination-page'
 import { useSnapshot, useStore } from '../state/context'
 import { sanitizeText } from '../lib/sanitize'
+import { TerminalIcon } from './Icons'
 import type { PaneId } from '../state/layout'
 
 export const useProjectCommands = (root: string, again?: unknown) => {
@@ -57,11 +58,11 @@ export const ConversationRunCommand = ({ session }: { session: Pick<Session, 'ru
   const { store, commands } = useProjectCommands(cwd), [busy, setBusy] = useState(false)
   if (!commands?.run) return null
   const command = commands.run
-  return <ToolSection label="Run command"><SectionBody spacing="inline"><Rows><Row title={<CodeText>{sanitizeText(command)}</CodeText>}
-    control={<Button variant="outline" size="sm" disabled={busy} onClick={() => {
+  return <ToolSection label="Run command"><SummaryList surface="panel" keys="icon"><SummaryItem label="Command" icon={<TerminalIcon />} title={sanitizeText(command)}
+    action={<Button variant="outline" size="sm" disabled={busy} onClick={() => {
       setBusy(true)
       void store.openTerminal({ cwd, command, session: sessionKey(session.runtime, session.id) }).finally(() => setBusy(false))
-    }}>{busy ? 'Starting…' : 'Run'}</Button>} /></Rows></SectionBody></ToolSection>
+    }}>{busy ? 'Starting…' : 'Run'}</Button>}><CodeText wrap="words">{sanitizeText(command)}</CodeText></SummaryItem></SummaryList></ToolSection>
 }
 
 /** Long enough to name `pnpm --filter web dev`; a longer line says so in its title. */

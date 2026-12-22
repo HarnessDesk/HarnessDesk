@@ -2,14 +2,15 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { isFinishedJobState, pluginIdOfOwner, type PluginJob, type PluginJobStatus } from '@harnessdesk/protocol'
 
-import { ActionError, Button, CodeBlock, SectionBody, Spinner, Text, ToolSection } from '../design'
+import { ActionError, Button, CodeBlock, FormStack, SectionBody, Spinner, Text, ToolSection } from '../design'
 import { formatSpan, jobPercent, jobReason, jobStateWord, jobSub } from '../lib/tasks'
 import { elapsedSince } from '../lib/clock'
 import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
 import { AlertIcon, CheckIcon, ClockIcon, StopIcon } from './Icons'
-import { TaskFrame, TaskLogNote, TaskStack } from './BackgroundTasks'
+import { TaskFrame, TaskStack } from './BackgroundTasks'
 import { PanelRow } from './Panel'
+import { StopTask, TaskLogNote } from './TaskRow'
 
 /**
  * Plugin jobs: minutes of work a plugin runs in the background — a build, a
@@ -66,23 +67,21 @@ export const JobRow = ({ job, now }: { job: PluginJob; now: number }) => {
         tooltip={[title, job.error].filter(Boolean).join('\n')}
         trail={<>
           <Button variant="ghost" size="xs" aria-expanded={log.state === 'open'} title="Show what this job logged" onClick={toggleLog}>Log</Button>
-          {!done && (
-            <Button variant="destructive" size="xs" aria-label={`Stop ${title}`} title="Stop this job" onClick={() => void store.stopJob(job.id)}>
-              <StopIcon size={11} />
-            </Button>
-          )}
+          {!done && <StopTask name={title} title="Stop this job" onStop={() => void store.stopJob(job.id)} />}
         </>}
       />
       {log.state === 'reading' && <SectionBody spacing="inline"><Text role="meta">Reading the log…</Text></SectionBody>}
       {log.state === 'failed' && <SectionBody spacing="inline"><ActionError>The log could not be read.</ActionError></SectionBody>}
       {log.state === 'open' && (
         <SectionBody spacing="inline">
-          <CodeBlock output={log.status.log ? sanitizeText(log.status.log) : '(nothing logged)'}>
-            {log.status.logTruncated && <TaskLogNote>Showing the end of a longer log.</TaskLogNote>}
-          </CodeBlock>
-          {log.status.artifacts.length > 0 && (
-            <TaskLogNote>Made {log.status.artifacts.map((facts) => sanitizeText(facts.name)).join(', ')}</TaskLogNote>
-          )}
+          <FormStack>
+            <CodeBlock output={log.status.log ? sanitizeText(log.status.log) : '(nothing logged)'}>
+              {log.status.logTruncated && <TaskLogNote>Showing the end of a longer log.</TaskLogNote>}
+            </CodeBlock>
+            {log.status.artifacts.length > 0 && (
+              <TaskLogNote>Made {log.status.artifacts.map((facts) => sanitizeText(facts.name)).join(', ')}</TaskLogNote>
+            )}
+          </FormStack>
         </SectionBody>
       )}
     </TaskFrame>
