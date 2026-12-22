@@ -864,7 +864,7 @@ const PATTERN_SYMBOL_AXES: Readonly<Record<string, CatalogSymbolAxes>> = {
   'LeadAvatar': { 'LeadAvatar': { 'size': ['navigation', 'turn', 'header', 'popover', 'picker'] } },
   'FlowCards': { 'FlowCardGrid': { 'size': ['compact', 'large'] } },
   'Menu': { 'MenuLabel': { 'size': ['default', 'compact'] } },
-  'Notices': { 'ComposerTail': { 'variant': ['default', 'floating', 'plain'] }, 'InboxPanel': { 'size': ['icon-sm', 'icon-xs'] } },
+  'Notices': { 'ComposerTail': { 'variant': ['default', 'plain', 'floating'] }, 'InboxPanel': { 'size': ['icon-sm', 'icon-xs'] } },
   'Settings': { 'AccountMark': { 'size': ['sm', 'lg', 'dot', 'row', 'menu'] }, 'Chip': { 'size': ['default', 'sm'], 'variant': ['default', 'outline', 'quiet'] }, 'CodeText': { 'size': ['default', 'inherit'] }, 'Dot': { 'variant': ['default', 'navigation', 'presence'] }, 'Search': { 'size': ['default', 'compact', 'bare'] } },
   'ToolBody': { 'ToolProse': { 'variant': ['prose', 'note'] } },
 }
