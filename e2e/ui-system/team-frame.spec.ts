@@ -341,8 +341,14 @@ for (const theme of ['light', 'dark'] as const) {
     const allow = approval.getByRole('button', { name: 'Allow', exact: true })
     await expect(allow).toBeVisible()
     await page.evaluate(() => document.fonts.ready)
+    await page.evaluate(() => {
+      window.addEventListener('preview:approval', event => {
+        document.body.dataset.answer = JSON.stringify((event as CustomEvent).detail)
+      }, { once: true })
+    })
     await allow.click()
     await expect(approval).toHaveCount(0)
+    await expect(page.locator('body')).toHaveAttribute('data-answer', JSON.stringify({ type: 'option', optionId: 'once' }))
   })
 }
 

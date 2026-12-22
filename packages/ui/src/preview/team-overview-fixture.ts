@@ -1,4 +1,4 @@
-import { WAITING_LEDGER, approvalId, itemId, runtimeId, sessionId, sessionKey, turnId, type FlowExecution, type GoalView, type InsightAmounts, type InsightMetric, type InsightReport, type Intent, type SeatRecord, type Session } from '@harnessdesk/protocol'
+import { WAITING_LEDGER, approvalId, itemId, runtimeId, sessionId, sessionKey, turnId, type ApprovalDecision, type FlowExecution, type GoalView, type InsightAmounts, type InsightMetric, type InsightReport, type Intent, type SeatRecord, type Session } from '@harnessdesk/protocol'
 import { teamOverview, type TeamOverviewInput } from '../lib/team-overview'
 import { PREVIEW_GOAL } from './goal-fixture'
 import { PREVIEW_PLAY } from './browser-work-fixture'
@@ -70,7 +70,8 @@ export const overviewTeamStore = (scene: 'unchecked' | 'done' | 'running' | 'nee
  }
  const loadFindings = base.loadFindings
  if (scene === 'needs-you') Object.assign(base, {
-   respondToApproval: async (key: string, id: string) => {
+   respondToApproval: async (key: string, id: string, decision: ApprovalDecision) => {
+     window.dispatchEvent(new CustomEvent('preview:approval', { detail: decision }))
      base.patch({ approvals: base.getSnapshot().approvals.filter(one => one.key !== key || one.approval.id !== id) })
      return { ok: true as const }
    },

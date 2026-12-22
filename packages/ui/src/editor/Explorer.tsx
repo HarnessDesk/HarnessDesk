@@ -26,6 +26,11 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
   const [git, setGit] = useState<GitStatus | null>(null)
   const [gitError, setGitError] = useState(false)
   const [finding, setFinding] = useState(false)
+  const opener = useRef<Element | null>(null)
+  const findFile = useCallback(() => {
+    opener.current = document.activeElement
+    setFinding(true)
+  }, [])
   const live = useRef(false), browsing = useRef(new Set<string>()), gitBusy = useRef(false)
   const expanded = useRef(state.expanded)
   expanded.current = state.expanded
@@ -71,11 +76,11 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
       const here = anchor.current
       if (onOpen && (!here?.isConnected || here.parentElement?.closest('[hidden], [data-hidden], [inert]'))) return
       one.preventDefault()
-      setFinding(true)
+      findFile()
     }
     window.addEventListener(event, open)
     return () => window.removeEventListener(event, open)
-  }, [onOpen])
+  }, [onOpen, findFile])
   const branch = useBranchChanges(session ?? null, root, git?.headSha)
   const committed = useMemo(() => branchFiles(branch).map(file => ({ path: file.path, status: committedStatus(file.diff) })), [branch])
   const changes = explorerChanges(root, git, committed)
@@ -88,6 +93,9 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
     // Keep Explorer available for a second click. Reveal the file without
     // closing the pane's tabs or disturbing a side-by-side conversation.
     if (rightPanelOverlays(snapshot.workbench, snapshot.windowWidth)) store.toggleWorkPanel()
+    // After a swap, Close Chat tucks the entire main region even on a wide
+    // screen. Swap back only if it is hidden. The tool stays mounted.
+    else if (anchor.current?.closest('[data-slot="fixed-shell"][data-main-hidden="true"]')) store.swapWorkPane()
     // A docked Conversation can leave too little room for Details even on a wide desk.
     const current = store.getSnapshot()
     if (workRailOpen(current.workbench) && railLayout(current).floats) store.toggleWorkRail()
@@ -112,16 +120,25 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
         <Button variant="muted" size="sm" onClick={() => browse(path)}>Retry</Button></LeftColumnEmpty>)}
     </LeftColumnBody>
     <span ref={anchor} hidden />
-    <LeftColumnExplorerFoot onClick={() => setFinding(true)} />
-    {finding && <GoToFile root={root} runtime={runtime} onClose={() => setFinding(false)} onChoose={path => {
+    <LeftColumnExplorerFoot onClick={findFile} />
+    {finding && <GoToFile root={root} runtime={runtime} onClose={() => {
+      setFinding(false)
+      const back = opener.current
+      requestAnimationFrame(() => {
+        if (back instanceof HTMLElement && back.isConnected && document.activeElement === document.body) back.focus({ preventScroll: true })
+      })
+    }} onChoose={path => {
       const opened = openFile(path, true)
       setFinding(false)
       if (!opened) return
+      // Selection leaves the picker for the file. Dismiss a floating Explorer
+      // before focusing the tab so its content is no longer inert.
+      store.closeFloatingSidebar()
       // The dialog can unmount before the new file tab has joined the tab list.
       requestAnimationFrame(() => {
         const shell = anchor.current?.closest('[data-slot="fixed-shell"]')
         const tab = shell?.querySelector<HTMLElement>('[data-frame-region="main"] [data-slot="file-tabs"] [role="tab"][aria-selected="true"]')
-        if (tab && document.activeElement === document.body) tab.focus({ preventScroll: true })
+        tab?.focus({ preventScroll: true })
       })
     }} />}
   </>

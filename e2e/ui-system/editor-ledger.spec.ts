@@ -138,3 +138,45 @@ for (const width of [1280, 1800]) {
     await expect(selected).toBeVisible()
   })
 }
+
+for (const width of [720, 1440]) {
+  test(`Go to file opens from Explorer and gives the selected tab focus at ${width}px`, async ({ page }) => {
+    await openFrame(page, 'frame-wall=conversation&frame-editor-mode=ledger', width === 720 ? 'dark' : 'light', width)
+    if (width === 720) {
+      await page.getByRole('button', { name: 'Back to editor', exact: true }).click()
+      await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+    }
+    const open = page.getByRole('button', { name: 'Go to file', exact: true })
+    const search = page.getByRole('searchbox', { name: 'Find a file' })
+    await open.click()
+    await search.press('Escape')
+    await expect(open).toBeFocused()
+    await open.press('Enter')
+    await search.fill('ledger')
+    await expect(page.getByRole('dialog').getByText('ledger.tsv', { exact: true })).toBeVisible()
+    await search.press('Enter')
+    const tab = page.getByRole('tab', { name: 'ledger.tsv', exact: true })
+    await expect(tab).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(search).toHaveCount(0)
+    await page.locator('[data-slot="editor-main"]').getByText('Source', { exact: true }).click({ trial: true })
+    if (width === 1440) {
+      await open.click()
+      await search.fill('auth')
+      await page.getByRole('dialog').getByText('src/auth.ts', { exact: true }).click()
+      await expect(page.getByRole('tab', { name: 'auth.ts', exact: true })).toBeFocused()
+    }
+  })
+}
+
+test('Explorer keeps the draft after opening a file behind a swapped tool', async ({ page }) => {
+  await openFrame(page, 'frame-wall=conversation&frame-editor-mode=ledger', 'light', 1800)
+  const draft = page.locator('[data-frame-region="right"] textarea:visible')
+  await draft.fill('Keep this note')
+  await page.getByRole('button', { name: 'Swap pane into main', exact: true }).click()
+  await page.getByRole('button', { name: 'Close Chat', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Show Chat', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'checkout.ts', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'checkout.ts', exact: true })).toBeVisible()
+  await expect(draft).toHaveValue('Keep this note')
+})

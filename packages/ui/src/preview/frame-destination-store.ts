@@ -71,7 +71,7 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
       const held = store.getSnapshot().tasks.get(sessionKey(runtime, sessionId)) ?? []
       const task = held.find(one => one.id === taskId && one.stoppable && one.state === 'running')
       if (!task) return { stopped: false }
-      const tasks = held.map(one => one === task ? { ...one, state: 'stopped' as const, stoppable: false } : one)
+      const tasks = held.map(one => one === task ? { ...one, state: 'stopped' as const, endedAt: Date.now(), stoppable: false } : one)
       // The scene owns the host list. Re-read it through the real task store
       // so the conversation and Details see the same stopped record.
       const key = sessionKey(runtime, sessionId)
