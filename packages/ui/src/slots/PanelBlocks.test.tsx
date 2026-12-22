@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { sessionKey, type CapabilityContribution, type RuntimeId, type SessionId, type UiBlock } from '@harnessdesk/protocol'
+import { sessionKey, type CapabilityContribution, type PhoneCardAsk, type RuntimeId, type SessionId, type UiBlock } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -32,6 +32,9 @@ let container: HTMLDivElement
 let root: Root
 
 const runCommand = vi.fn()
+const commandRequest = vi.fn<(name: string, argument: string, owner?: string) => PhoneCardAsk | undefined>()
+const answerCommand = vi.fn()
+
 
 beforeEach(() => {
   // jsdom has no media queries, and both `markdown` and `code` reach the
@@ -48,6 +51,8 @@ beforeEach(() => {
   document.body.appendChild(container)
   root = createRoot(container)
   runCommand.mockReset()
+  commandRequest.mockReset()
+  answerCommand.mockReset()
   setListPrefs.mockReset()
   installPanelComponent()
 })
@@ -80,7 +85,18 @@ const mount = (
   const store = {
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     getSnapshot: () => snapshot,
-    runCommand,
+    runCommand: (name: string, argument: string, owner?: string, onAsk?: (ask: PhoneCardAsk) => void) => {
+      const ask = commandRequest(name, argument, owner)
+      if (ask) onAsk?.(ask)
+      else runCommand(name, argument, owner)
+    },
+    answerCommand: (ask: string, yes: boolean) => {
+      answerCommand(ask, yes)
+      if (yes) {
+        const request = commandRequest.mock.calls.at(-1)!
+        runCommand(...request)
+      }
+    },
     setListPrefs,
   } as unknown as AppStore
   const contribution = {
@@ -528,12 +544,33 @@ describe('chart', () => {
   })
 })
 
+it('shows a question supplied by the host even before the action metadata arrives', () => {
+  commandRequest.mockReturnValue({ ask: 'held', sentence: 'Close every open position', plugin: 'acme-arena', name: 'Arena', undoable: false, expiresAt: Date.now() + 60_000 })
+  mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme' })
+  click(container.querySelector('button')!)
+  expect(document.body.textContent).toContain('Close every open position?')
+  expect(commandRequest).toHaveBeenCalledWith('stop-all', '', 'acme')
+  expect(answerCommand).not.toHaveBeenCalled()
+  const yes = [...document.body.querySelectorAll('button')].find(button => button.textContent === 'Stop all trading' && !container.contains(button))!
+  click(yes)
+  expect(answerCommand).toHaveBeenCalledExactlyOnceWith('held', true)
+  expect(commandRequest).toHaveBeenCalledTimes(1)
+})
+
 describe('a button whose command is a declared action', () => {
   const declared = (): Partial<AppSnapshot> => ({
     contributions: [{ kind: 'command', id: 'c1', owner: 'acme', scope: { kind: 'global' }, name: 'stop-all', description: 'Stop', action: 'stop-trading' }] as unknown as AppSnapshot['contributions'],
     plugins: [{ instanceId: 'acme', identity: { id: 'acme-arena', name: 'Arena', source: { kind: 'installed' } }, actions: [
       { id: 'stop-trading', sentence: 'Close every open position', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false },
     ] }] as unknown as AppSnapshot['plugins'],
+  })
+
+  beforeEach(() => {
+    commandRequest.mockImplementation((name, _argument, owner) => {
+      if (name !== 'stop-all' || owner !== 'acme') return undefined
+      return { ask: `held-${commandRequest.mock.calls.length}`, sentence: 'Close every open position',
+        plugin: 'acme-arena', name: 'Arena', undoable: false, expiresAt: Date.now() + 60_000 }
+    })
   })
 
   it('asks first, with the action\'s sentence, and runs only after a yes', () => {
@@ -551,6 +588,7 @@ describe('a button whose command is a declared action', () => {
     mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
     click(container.querySelector('button')!)
     click([...document.body.querySelectorAll('button')].find((button) => button.textContent === "Don't")!)
+    expect(answerCommand).toHaveBeenCalledExactlyOnceWith('held-1', false)
     expect(runCommand).not.toHaveBeenCalled()
   })
 
@@ -563,6 +601,16 @@ describe('a button whose command is a declared action', () => {
   const asked = (): boolean => document.body.textContent?.includes('Close every open position?') === true
   const yesButton = (label: string): HTMLButtonElement | undefined =>
     [...document.body.querySelectorAll('button')].find((button) => button.textContent === label && !container.contains(button))
+
+  it('removes a question withdrawn by the host while the panel stays open', () => {
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click(container.querySelector('button')!)
+    expect(asked()).toBe(true)
+    changeSnapshot({ commandWithdrawals: new Set(['held-1']) })
+    expect(asked()).toBe(false)
+    expect(yesButton('Stop all trading')).toBeUndefined()
+    expect(answerCommand).not.toHaveBeenCalled()
+  })
 
   it('withdraws the question when the plugin points the command at another step while it is open', () => {
     mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
@@ -579,7 +627,9 @@ describe('a button whose command is a declared action', () => {
     expect(asked()).toBe(false)
     expect(yesButton('Stop all trading')).toBeUndefined()
     expect(runCommand).not.toHaveBeenCalled()
-    // Pressed again, the person is asked about the step it performs now.
+    // Pressed again, the host asks about the step it performs now.
+    commandRequest.mockReturnValueOnce({ ask: 'new-step', sentence: 'Withdraw every fund',
+      plugin: 'acme-arena', name: 'Arena', undoable: false, expiresAt: Date.now() + 60_000 })
     click(container.querySelector('button')!)
     expect(document.body.textContent).toContain('Withdraw every fund?')
   })

@@ -4,13 +4,13 @@ import { accessSync, constants, mkdirSync, writeFileSync, readFileSync, realpath
 import { open, realpath, lstat } from 'node:fs/promises'
 import { delimiter, join, resolve, relative, isAbsolute, dirname } from 'node:path'
 import { promisify } from 'node:util'
-import { gitWritePreferences, parseGitWrite, parseGitCommand, gitCommandUsesAbsoluteBinary, gitCommandDirectories, parseCompletedGitCommand, gitAliasResolver, redactGitCommand, type GitSteerMode, type GitWrite, type ToolResult } from '@harnessdesk/protocol'
+import { gitWritePreferences, parseGitWrite, parseGitCommand, gitCommandUsesAbsoluteBinary, gitCommandDirectories, parseCompletedGitCommand, gitAliasResolver, redactGitCommand, type GitSteerMode, type GitWrite, type ToolResult, type TurnId } from '@harnessdesk/protocol'
 import type { HeldQuestion } from '../ceilings/gate.js'
 import type { GitGateway, GitRecordEntry } from './index.js'
 import { gitSteerContext } from './steer-context.js'
 const exec = promisify(execFile)
 const FORGE_OPERATIONS: Readonly<Record<string, GitRecordEntry['op']>> = { pr_create: 'pr.create', pr_update: 'pr.update', pr_merge: 'pr.merge', pr_comment: 'pr.comment', pr_review: 'pr.review', issue_comment: 'issue.comment' }
-export interface SteerScope { readonly runtime: string; readonly sessionId: string; readonly cwd: string; readonly root: string; readonly turn: string; readonly name: string; readonly owner?: object }
+export interface SteerScope { readonly runtime: string; readonly sessionId: string; readonly cwd: string; readonly root: string; readonly turn: string; readonly activeTurn?: TurnId; readonly name: string; readonly owner?: object }
 export interface SteerReply { readonly action: 'done' | 'own'; readonly ok?: boolean; readonly output?: string; readonly ticket?: string }
 export interface SteeringPort {
   preferences(): Record<string, unknown>

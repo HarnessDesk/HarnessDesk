@@ -395,6 +395,25 @@ test('ctx.consent: a spend the host cannot record is refused, and the token stay
   assert.equal(spent.length, 1)
 })
 
+test('ctx.consent.use refuses a spend when Stop lands during its record write', async t => {
+  const { kernel, used, tool } = await load()
+  t.after(() => kernel.dispose())
+  const stopped = new AbortController()
+  let start = () => {}, finishWrite = () => {}
+  const writing = new Promise<void>(resolve => { start = resolve })
+  const written = new Promise<void>(resolve => { finishWrite = resolve })
+  setConsentPort({
+    decide: async () => ({ answer: 'yes', mode: 'ask' }),
+    spent: async () => { start(); await written },
+  })
+  const pending = withToolCallSignal(stopped.signal, () => kernel.invokeTool(tool('release'), { build: '7' }, scope))
+  await writing
+  stopped.abort()
+  finishWrite()
+  await pending
+  assert.deepEqual(used, [false])
+})
+
 test('a step too large to show in full is refused unasked: a gated call’s arguments, or a request’s details', async (t) => {
   const { kernel, ran, said, tool } = await load()
   t.after(() => kernel.dispose())

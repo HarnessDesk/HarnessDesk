@@ -169,7 +169,8 @@ import type {
 // 34 carries each job kind's flowAction. A peer that drops it would turn a
 //    guarded Flow job into a job that runs without a decision.
 // 35 binds job/run to the specific registration admitted by the parent.
-export const EXTENSION_PROTOCOL_VERSION = 35
+// 36 carries the admitted contribution registration in command/run.
+export const EXTENSION_PROTOCOL_VERSION = 36
 
 const MAX_HOOK_FAILURE_LENGTH = 2_000
 
@@ -347,7 +348,7 @@ export interface PluginHostMethods {
     result: null
   }
   'command/run': {
-    params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly name: string; readonly argument: string; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
+    params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly name: string; readonly argument: string; readonly registrationId: ContributionId; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: { readonly handled: boolean }
   }
   'tool/invoke': {

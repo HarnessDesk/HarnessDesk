@@ -13,7 +13,7 @@ import {
   type ContributionKind,
   type ExtensionEvent,
   type HookInvocation,
-  type HookVerdict,
+  type HookCheck,
   type PluginInstance,
   type RunRecordFile,
   type RunRecordTurnRef,
@@ -244,7 +244,7 @@ export class DeliveryRegistry implements CapabilityRegistry {
     return deliveries.deliver(args, scope)
   }
 
-  runHooks(invocation: HookInvocation): Promise<HookVerdict> { return this.inner.runHooks(invocation) }
+  runHooks(invocation: HookInvocation): Promise<HookCheck> { return this.inner.runHooks(invocation) }
   resolveContext(query: ScopeQuery): Promise<readonly { label: string; text: string }[]> { return this.inner.resolveContext(query) }
   subscribe(listener: (event: ExtensionEvent) => void): () => void { return this.inner.subscribe(listener) }
 }

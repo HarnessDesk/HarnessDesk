@@ -72,7 +72,7 @@ const stable = (value: unknown): string =>
 /**
  * What a lasting yes for one action is tied to: where the plugin came from, and the code that takes the step — the
  * version its manifest names, and for a package from npm the version installed and its integrity — with the tools
- * that claim the action and the action exactly as it declares it. A change to any of them reads the Act as Ask.
+ * and commands that claim the action and the action exactly as it declares it. A change to any of them reads the Act as Ask.
  * A plugin from a local folder has no integrity to check: its code can be edited in place, and its choices hold until
  * its manifest's version changes (`docs/extending.md`).
  */
@@ -80,12 +80,14 @@ export const consentBinding = (plugin: PluginInstance, action: PluginAction): Co
   const source = plugin.identity.source
   const jobs = plugin.contributions.flatMap(entry => entry.kind === 'job' && entry.flowAction === action.id ? [entry.name] : []).sort()
   const tools = plugin.contributions.flatMap((entry) => entry.kind === 'tool' && entry.action === action.id ? [entry.name] : []).sort()
+  const commands = plugin.contributions.flatMap(entry => entry.kind === 'command' && entry.action === action.id ? [entry.name] : []).sort()
   return {
     source: stable(source),
     digest: createHash('sha256').update(stable({
       id: action.id, sentence: action.sentence, undoable: action.undoable, audience: action.audience,
       defaultMode: action.defaultMode, fromNowOn: action.fromNowOn,
       tools,
+      ...(commands.length ? { commands } : {}),
       ...(jobs.length ? { jobs } : {}),
       version: plugin.identity.version ?? null,
       ...(source.kind === 'npm' ? { installed: source.version ?? null, integrity: source.integrity ?? null } : {}),

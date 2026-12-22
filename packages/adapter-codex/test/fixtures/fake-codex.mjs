@@ -1333,6 +1333,11 @@ const callDeclaredToolAsChild = () => {
   }
   const child = `${THREAD}-child`
   notify('thread/started', { thread: thread({ id: child, parentThreadId: THREAD, preview: 'A sub-agent.' }) })
+  if (mode === 'delegated-tools-completes') {
+    notify('turn/started', {
+      threadId: child, turn: { id: 'turn-child', items: [], itemsView: 'full', status: 'inProgress', error: null, startedAt: nowSeconds() },
+    })
+  }
   send({
     id: ++approvalRequestId,
     method: 'item/tool/call',
@@ -2408,6 +2413,9 @@ rl.on('line', (line) => {
     }
 
     case 'thread/read': {
+      if (mode === 'delegated-tools-completes' && params?.threadId === THREAD) {
+        notify('turn/completed', { threadId: `${THREAD}-child`, turn: pastTurn('turn-child', [], nowSeconds()) })
+      }
       if (deletedThreads.has(params?.threadId)) {
         send({ id, error: { code: -32600, message: `thread ${params.threadId} not found` } })
         return
@@ -2921,7 +2929,7 @@ rl.on('line', (line) => {
         playTurn()
       })
       if (mode === 'dynamic-tools' || mode === 'dynamic-tools-structured') setImmediate(callDeclaredTool)
-      if (mode === 'delegated-tools') setImmediate(callDeclaredToolAsChild)
+      if (mode === 'delegated-tools' || mode === 'delegated-tools-completes') setImmediate(callDeclaredToolAsChild)
       if (mode === 'delegated-tools-deep') setImmediate(() => callDeclaredToolAsDeepChild(9))
       if (mode === 'delegated-tools-evicted') setImmediate(() => callDeclaredToolAsDeepChild(2001))
       if (mode === 'delegated-tools-restart-epoch') setImmediate(callRestartEpochTools)

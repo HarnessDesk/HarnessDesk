@@ -43,6 +43,7 @@ export interface Replay {
 
 /** The host side a scripted agent calls through: what an adapter holds. */
 export interface ToolPath {
+  readonly handlesToolHooks?: true
   list(kind: 'tool', scope: ScopeQuery): readonly { readonly id: ContributionId; readonly name: string }[]
   runHooks(invocation: { event: 'preToolUse' | 'postToolUse'; toolName: string; arguments: unknown; result?: ToolResult; scope: ScopeQuery }): Promise<{ decision: string; reason?: string }>
   invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult>
@@ -76,8 +77,11 @@ export class KitAgent {
   async #call(tool: string, args: unknown): Promise<ToolResult> {
     const found = this.path.list('tool', this.scope).find((entry) => entry.name === tool)
     if (!found) return { ok: false, error: `${tool} is not a tool any loaded plugin offers in this conversation.` }
+    if (this.path.handlesToolHooks) return this.path.invokeTool(found.id, args, this.scope)
     const verdict = await this.path.runHooks({ event: 'preToolUse', toolName: tool, arguments: args, scope: this.scope })
-    if (verdict.decision === 'deny') return { ok: false, error: verdict.reason ?? 'Refused by a hook.' }
+    if (verdict.decision !== 'allow') {
+      return { ok: false, error: verdict.decision === 'ask' ? `The person did not allow ${tool}.` : verdict.reason ?? 'Refused by a hook.' }
+    }
     const result = await this.path.invokeTool(found.id, args, this.scope)
     // An adapter does not wait for these; a test does, so it can read what they did.
     await this.path.runHooks({ event: 'postToolUse', toolName: tool, arguments: args, result, scope: this.scope })

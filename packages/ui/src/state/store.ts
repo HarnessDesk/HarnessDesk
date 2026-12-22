@@ -104,6 +104,7 @@ import {
   type OptionValue,
   type ReviewRequest,
   type ScopeQuery,
+  type PhoneCardAsk,
   type RuntimeCatalog,
   type RuntimePlugin,
   type SeatFix,
@@ -2030,6 +2031,12 @@ export class AppStore {
         }
         if (notification.method === 'chats/rootsChanged') this.#applyChatRoots(notification.params)
         if (notification.method === 'app/approvals/changed') this.#applyApprovals(notification.params)
+        if (notification.method === 'command/questionClosed') {
+          const { ask } = notification.params
+          const commandWithdrawals = new Set([...this.#snapshot.commandWithdrawals, ask].slice(-64))
+          const commandQuestion = this.#snapshot.commandQuestion
+          this.#patch({ commandWithdrawals, ...(commandQuestion?.ask.ask === ask ? { commandQuestion: null } : {}) })
+        }
         if (notification.method === 'account/changed') {
           this.#harnessDeskAccountRequested = true
           this.#harnessDeskAccountRevision += 1
@@ -13036,7 +13043,7 @@ export class AppStore {
    * a command that ran and failed reports its own error here and reads as
    * handled, so the caller does not add a second, wronger message.
    */
-  async runCommand(name: string, argument: string, owner?: string): Promise<boolean> {
+  async runCommand(name: string, argument: string, owner?: string, onAsk?: (ask: PhoneCardAsk) => void): Promise<boolean> {
     try {
       const key = this.#snapshot.activeSessionKey
       const result = await this.transport.request('command/run', {
@@ -13045,11 +13052,30 @@ export class AppStore {
         ...(key ? address(key) : {}),
         ...(owner ? { owner } : {}),
       })
+      if (result.refusal) this.resultNotice('warning', result.refusal)
+      if (result.ask && !this.#snapshot.commandWithdrawals.has(result.ask.ask) && key === this.#snapshot.activeSessionKey) {
+        if (onAsk) onAsk(result.ask)
+        else this.#patch({ commandQuestion: { ask: result.ask, label: `Run /${name}`, at: key } })
+      }
       return result.handled
     } catch (error) {
       this.resultNotice('error', describe(error))
       return true
     }
+  }
+
+  async answerCommand(ask: string, yes: boolean): Promise<void> {
+    if (this.#snapshot.commandQuestion?.ask.ask === ask) this.#patch({ commandQuestion: null })
+    try {
+      const result = await this.transport.request('command/answer', { ask, yes })
+      if (!result.handled) this.resultNotice('warning', 'That command is no longer available.')
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  dismissCommandQuestion(ask: string): void {
+    if (this.#snapshot.commandQuestion?.ask.ask === ask) this.#patch({ commandQuestion: null })
   }
 
   // ------------------------------------------------------------ plugin jobs

@@ -45,6 +45,12 @@ export interface ConsentQuestion {
   /** The plugin's id. */
   readonly plugin: string
   readonly pluginName: string
+  /** The plugin providing the tool when a hook asked for this decision. */
+  readonly toolPlugin?: string
+  /** A matching pre-tool hook requires an explicit answer for this call. */
+  readonly hookAsk?: true
+  /** Access limits that also require approval of this call. */
+  readonly accessReasons?: readonly string[]
   /** The declared action, as read from the manifest the person agreed to. Null for a step the plugin did not declare. */
   readonly action: PluginAction | null
   /** The action id the plugin named when it is not one it declared. */
@@ -64,6 +70,10 @@ export interface ConsentQuestion {
   readonly digest: string
   /** The call that asks: once it is gone — cancelled, timed out, its turn over — the question is withdrawn, and no yes comes of it. */
   readonly signal?: AbortSignal
+  /** Whether the registration that asked is still current. */
+  readonly current?: () => boolean
+  /** Checks that the same checkout is still admitted. */
+  readonly recheck?: () => Promise<boolean>
   /** Told when the person's card for this call opens and closes, so a caller with a clock of its own stops it meanwhile. */
   readonly waiting?: (open: boolean) => void
 }
@@ -503,6 +513,7 @@ export interface ConsentCallContext {
   readonly signal?: AbortSignal
   readonly waiting?: (open: boolean) => void
   readonly ledger?: ConsentLedger
+  readonly current?: () => boolean
 }
 
 /** Decides a request and issues its token, in the process that holds the port. */
@@ -515,10 +526,10 @@ export const answerConsentRequest = async (
   const { instance, scope, signal, ledger = consentLedger } = at
   const question = requestConsentQuestion(input, owner, scope, Date.now(), { ...(signal ? { signal } : {}), ...(at.waiting ? { waiting: at.waiting } : {}) })
   if ('refused' in question) return { answer: 'no', mode: 'ask', reason: question.refused }
-  const answer = await decideConsent(question)
+  const answer = await decideConsent(at.current ? { ...question, current: at.current } : question)
   if (answer.answer === 'no') return { answer: 'no', mode: answer.mode, reason: answer.reason ?? 'Refused.' }
   // An answer for a call that is gone is not handed to anyone.
-  if (signal?.aborted) return { answer: 'no', mode: answer.mode, reason: CONSENT_WITHDRAWN }
+  if (signal?.aborted || at.current?.() === false) return { answer: 'no', mode: answer.mode, reason: CONSENT_WITHDRAWN }
   const token = ledger.issue({
     owner: instance,
     call: at.call,
@@ -547,9 +558,9 @@ export const CONSENT_NOT_RECORDED = 'Not done: the host could not record this st
 export const spendConsentToken = async (
   token: unknown,
   spend: ReturnType<typeof cleanConsentSpend>,
-  at: Pick<ConsentCallContext, 'instance' | 'scope' | 'call' | 'ledger'>,
+  at: Pick<ConsentCallContext, 'instance' | 'scope' | 'call' | 'ledger' | 'signal' | 'current'>,
 ): Promise<boolean> => {
-  if ('refused' in spend) return false
+  if ('refused' in spend || at.signal?.aborted || at.current?.() === false) return false
   const { instance, scope, ledger = consentLedger } = at
   const taken = ledger.take(token, instance, {
     target: `action:${spend.action}`,
@@ -575,7 +586,7 @@ export const spendConsentToken = async (
     taken.putBack()
     throw new Error(CONSENT_NOT_RECORDED)
   }
-  return true
+  return !at.signal?.aborted && at.current?.() !== false
 }
 
 /** The engine in the process that holds the port: the call the kernel set around the plugin's tool answers for it. */
@@ -585,14 +596,14 @@ const localEngine: ConsentEngine = {
     const known = call?.owner === owner ? call.known() : undefined
     if (!call || !known) return { answer: 'no', mode: 'ask', reason: OUTSIDE_A_CALL }
     return answerConsentRequest(input, known, {
-      instance: owner, scope: call.scope, call, ledger: consentLedger,
+      instance: owner, scope: call.scope, call, ledger: consentLedger, current: () => call.known() !== undefined,
       ...(call.signal ? { signal: call.signal } : {}), ...(call.waiting ? { waiting: call.waiting } : {}),
     })
   },
   async use(token, spend, owner) {
     const call = consentCall.getStore()
     if (!call || call.owner !== owner || call.signal?.aborted) return false
-    return spendConsentToken(token, cleanConsentSpend(spend), { instance: owner, scope: call.scope, call })
+    return spendConsentToken(token, cleanConsentSpend(spend), { instance: owner, scope: call.scope, call, current: () => call.known() !== undefined, ...(call.signal ? { signal: call.signal } : {}) })
   },
 }
 

@@ -13,6 +13,7 @@ move is real work and is not news to a person weighing an upgrade.
 - New Team shows project and personal Flows before built-ins and tells you when a Flow needs updating.
 
 - **A plugin's own screen uses the desk's typeface.** It fell back to a serif face, because the desk's font setting never reached the page.
+- **The desk waits for your answer when a plugin hook asks.** Declared plugin commands also follow the project's consent settings from the composer, palette and panels.
 - **Start a plugin Flow in New Team.** Preview the jobs and approval steps, follow progress in Tasks or Activity, and answer live requests from the board or Inbox. You can customize a personal copy. After an interruption, check the recorded result before starting again. The desk never repeats an upload automatically.
 
 - **A Team's message box lines up like a conversation's.** The model and More sit beside Send, with permissions and mode at the start. The line about what sending will do has its own ground, so it reads over the pages behind it. A menu that several Agents cannot use says why once.

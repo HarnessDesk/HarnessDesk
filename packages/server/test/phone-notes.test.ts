@@ -385,7 +385,7 @@ const job = (id: string, plugin: string, state: PluginJob['state'], startedAt: n
 
 test('plugin jobs are the Live Activity\'s rows: two at most, running first and oldest first, the rest counted', () => {
   const plugins = [pluginOf('acme-studio', 'Video Studio'), pluginOf('acme-arena', 'Arena'), pluginOf('acme-quiet', 'Quiet', false)]
-  const cards = new PhoneCards({ plugins: () => plugins, runCommand: async () => false, readArtifact: async () => { throw new Error('none') }, record: async () => {} })
+  const cards = new PhoneCards({ plugins: () => plugins, commands: { press: async () => ({ status: 'missing' }), answerFrom: async () => 'missing', refreshPhone: async () => {} }, readArtifact: async () => { throw new Error('none') } })
   assert.equal(cards.jobRows([]), null)
   assert.equal(cards.jobRows([job('job_a', 'acme-studio', 'succeeded', 1)]), null, 'an ended job is no row')
   const rows = cards.jobRows([

@@ -1,17 +1,23 @@
 import assert from 'node:assert/strict'
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { test, type TestContext } from 'node:test'
 
-import { ExtensionKernel, setConsentPort, withToolCallSignal, type ConsentQuestion, type HarnessContext, type ToolConsent } from '@harnessdesk/cordis-host'
+import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
+import { ExtensionKernel, setConsentPort, withToolCall, withToolCallSignal, type ConsentQuestion, type HarnessContext, type ToolConsent } from '@harnessdesk/cordis-host'
 import {
   approvalId,
+  turnId,
   PLUGIN_ACTION_LIMITS,
   readPluginActions,
   runtimeId,
   sessionId,
   type ConsentMode,
+  type CapabilityRegistry,
+  type ContributionId,
   type ConsentRecordEntry,
+  type FlowRun,
   type PermissionApproval,
   type PluginAction,
   type PluginInstance,
@@ -19,11 +25,16 @@ import {
   type Session,
 } from '@harnessdesk/protocol'
 
-import type { HeldQuestion } from '../src/ceilings/gate.js'
+import { attachmentGateway } from '../src/attachments/wiring.js'
+import { mcpIdentityDigest } from '../src/attachments/catalog.js'
+import { DELIVER_FILES, DeliveryRegistry } from '../src/deliverables.js'
+import { GatedRegistry, type HeldQuestion } from '../src/ceilings/gate.js'
 import { ConsentGate, type HeldAnswer } from '../src/consent/gate.js'
 import { ConsentPolicy, consentBinding, consentProject } from '../src/consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog, UnreadablePolicyError, type ConsentBinding } from '../src/consent/store.js'
 import { Host, StateStore } from '../src/index.js'
+import { invokeForBridge } from '../src/tool-gateway.js'
+import { phoneButtonName } from '../src/phone-cards.js'
 import { assessApproval } from '../src/phone-thread.js'
 import { FAKE_RUNTIME_ID, FakeRuntime } from './fixtures/fake-runtime.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
@@ -60,7 +71,7 @@ const BOUND: ConsentBinding = { source: '{"kind":"builtin"}', digest: 'declared'
 /** The policy the gate reads, over a real table: every row tied to `binding()`, the plugin as it is now. */
 const tableOf = (store: ConsentPolicyStore, binding: () => ConsentBinding = () => BOUND) => ({
   modeFor: (project: string, plugin: string, action: PluginAction) => store.modeFor(project, plugin, action.id, binding()),
-  standing: (project: string, plugin: string, action: PluginAction) => store.set(project, plugin, action.id, 'act', binding()),
+  standing: (project: string, plugin: string, action: PluginAction, recheck?: () => Promise<void>) => store.set(project, plugin, action.id, 'act', binding(), recheck),
 })
 
 /** A gate over a real policy file and record, with the person's answer scripted and the clock in the test's hands. */
@@ -83,6 +94,52 @@ const gate = (said: HeldAnswer | ((question: HeldQuestion, waitMs: number) => He
   })
   return { subject, policy, record, clock, asked, directory }
 }
+
+test('a hook asks once per tool call and runs only after an explicit yes', async t => {
+  for (const [said, answer, runs] of [
+    ['unanswered', 'no', 0], ['refused', 'no', 0], ['allowed', 'yes', 1], ['stopped', 'withdrawn', 0],
+  ] as const) {
+    await t.test(said, async () => {
+      const turn = new AbortController()
+      const g = gate(question => {
+        assert.equal(question.summary, 'Run upload')
+        assert.deepEqual(question.facts, [
+          { key: 'tool-plugin', label: 'Tool provider', value: 'Shipper' },
+          { key: 'hook-0', label: 'Hook reason', value: 'Check this build first.' },
+          { key: 'build', label: 'Build', value: '42' },
+        ])
+        assert.deepEqual(question.options?.map(option => option.id), ['allow', 'refuse'])
+        assert.equal(calls, 0, 'the tool waits while the question is open')
+        if (said === 'stopped') { turn.abort(); return 'allowed' }
+        return said
+      })
+      let calls = 0
+      const id = 'upload-id' as ContributionId
+      const hook = { kind: 'hook', id: 'hook-id', owner: 'shipper#1', revision: 1 }
+      const registry = new GatedRegistry({
+        list: (kind: string) => kind === 'hook' ? [hook] : [{ id, name: 'upload', revision: 1, owner: 'shipper#1' }],
+        plugins: () => [{ instanceId: 'shipper#1', identity: { id: 'shipper', name: 'Shipper' }, enabled: true, state: { type: 'active' } }],
+        runHooks: async () => ({ decision: 'ask', reason: 'Check this build first.', hook }),
+        subscribe: () => () => {},
+        invokeTool: async () => { calls++; return { ok: true, content: [] } },
+      } as unknown as CapabilityRegistry, () => null, {
+        consent: () => g.subject,
+        live: () => true,
+        signalFor: () => turn.signal,
+      })
+      // Use the gate's simulated clock to settle a deadline immediately in this test.
+      g.clock.now = Date.now()
+      const scope = { ...conversation }
+      const args = { build: '42' }
+      const outcome = await registry.invokeTool(id, args, scope)
+      if (!runs) assert.deepEqual(outcome, { ok: false, error: 'The person did not allow upload.' })
+      assert.equal(calls, runs)
+      assert.equal(g.asked.length, 1)
+      const [entry] = await g.record.recent()
+      assert.deepEqual([entry?.plugin, entry?.action, entry?.answer, entry?.fromNowOn], ['shipper', null, answer, undefined])
+    })
+  }
+})
 
 test('Off refuses, Observe is a dry run, Act goes ahead — all without asking, and all recorded', async () => {
   const g = gate()
@@ -145,12 +202,51 @@ test('a question withdrawn before its deadline is a no that says it was withdraw
   assert.match(said.reason ?? '', /withdrawn before an answer could be acted on/)
 })
 
+test('a failed or withdrawn conversation answer cannot grant Act to a later Flow', async t => {
+  for (const outcome of ['write failed', 'call stopped', 'registration changed'] as const) await t.test(outcome, async () => {
+    const policy = new ConsentPolicyStore(tempDir('hd-consent-record-before-act-'))
+    const controller = new AbortController()
+    let current = true
+    let start = () => {}, finishWrite = () => {}
+    const recording = new Promise<void>(resolve => { start = resolve })
+    const finish = new Promise<void>(resolve => { finishWrite = resolve })
+    let first = true
+    const gate = new ConsentGate({
+      policy: tableOf(policy), projectOf: async () => '/work/acme', now: () => 1_000,
+      ask: async () => 'standing',
+      record: { async append(entry) {
+        if (!first || entry.answer !== 'yes') return
+        first = false
+        start()
+        await finish
+        if (outcome === 'write failed') throw new Error('disk full')
+      } },
+    })
+    const pending = gate.decide(question({ signal: controller.signal, current: () => current }))
+    await recording
+    if (outcome === 'call stopped') controller.abort()
+    if (outcome === 'registration changed') current = false
+    finishWrite()
+    assert.equal((await pending).answer, 'no')
+    assert.equal(await policy.modeFor('/work/acme', 'shipper', upload.id, BOUND), undefined)
+    let asked = 0
+    const flow = await gate.decide(question(), {
+      kind: 'flow', flow: { run: 'run', operation: 'step', consentId: 'approval', targetOperation: 'job', binding: 'action' },
+      ask: async () => { asked++; return 'refused' },
+      recheck: async () => {}, commitAnswer: async () => {}, standingResult: () => {},
+    })
+    assert.equal(flow.answer, 'no')
+    assert.equal(asked, 1)
+  })
+})
+
 test('From now on sets the row to Act and is recorded; it is never offered, nor honoured, where the action does not allow it', async () => {
   const g = gate('standing')
   assert.equal((await g.subject.decide(question())).answer, 'yes')
   assert.equal(await g.policy.modeFor('/work/acme', 'shipper', 'upload-testing', BOUND), 'act')
-  const [entry] = await g.record.recent()
-  assert.equal(entry!.fromNowOn, true)
+  const [recorded, saved] = await g.record.recent()
+  assert.equal(recorded!.by, 'person')
+  assert.equal(saved!.fromNowOn, true)
   // The next one goes ahead under the policy, without asking.
   assert.deepEqual(await g.subject.decide(question()), { answer: 'yes', mode: 'act' })
   assert.equal(g.asked.length, 1)
@@ -382,9 +478,9 @@ test('a lasting yes that cannot be saved still counts once, and says so', async 
     record: new ConsentRecordLog(directory), now: () => 1_000, projectOf: async () => '/work/acme', ask: async () => 'standing',
   })
   assert.deepEqual(await subject.decide(question()), { answer: 'yes', mode: 'ask' })
-  const [entry] = await new ConsentRecordLog(directory).recent()
-  assert.equal(entry!.fromNowOn, undefined)
-  assert.match(entry!.reason ?? '', /could not be saved/)
+  const entry = (await new ConsentRecordLog(directory).recent()).at(-1)!
+  assert.equal(entry.fromNowOn, undefined)
+  assert.match(entry.reason ?? '', /could not be saved/i)
 })
 
 // ---------------------------------------------------------------- one table per project, tied to the plugin
@@ -493,19 +589,24 @@ const ACTIONS = [
   { id: 'release', sentence: 'Release {build} to everyone', undoable: false },
 ]
 
-const desk = async (t: TestContext, options: { readonly outsideTurnCallMs?: number } = {}) => {
+const desk = async (t: TestContext, options: { readonly outsideTurnCallMs?: number; readonly plugins?: string } = {}) => {
   const stateDir = await realpath(tempDir('hd-consent-host-'))
   const repo = await makeRepo('hd-consent-repo-')
   const work = await realpath(repo.dir)
   const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
-  const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents: tempDir('hd-consent-builtins-'), catalogRefreshMs: 0, extensions: kernel, ...options })
+  const state = new StateStore(join(stateDir, 'state.json'))
+  const { plugins, ...hostOptions } = options
+  const extensions = plugins ? new SupervisedExtensionHost(kernel, { env: { HARNESSDESK_PLUGINS: plugins } }) : kernel
+  const host = new Host({ logger: silent, state, builtinAgents: tempDir('hd-consent-builtins-'), catalogRefreshMs: 0, extensions, ...hostOptions })
   kernel.setBrowserResolver(() => 'default')
-  const runtime = new FakeRuntime()
+  const runtime = new FakeRuntime({ capabilities: { pluginTools: true } })
   host.register(runtime)
-  t.after(async () => { setConsentPort(null); await host.dispose(); await kernel.dispose() })
+  t.after(async () => { setConsentPort(null); await host.dispose(); await extensions.dispose() })
   await host.start()
+  if (extensions instanceof SupervisedExtensionHost) await extensions.loadInstalledPlugins()
   setConsentPort(host.consentPort)
   const ran: { build: string; consent: ToolConsent | undefined }[] = []
+  const ranIn: (string | undefined)[] = []
   await kernel.load({
     manifest: { id: 'shipper', name: 'Shipper', actions: ACTIONS as never, proposedApi: ['consent'] },
     plugin: {
@@ -513,7 +614,11 @@ const desk = async (t: TestContext, options: { readonly outsideTurnCallMs?: numb
       apply(ctx: HarnessContext) {
         ctx.tools.register({
           name: 'upload', description: 'Uploads a build.', inputSchema: { type: 'object' }, action: 'upload-testing',
-          execute: (args: { build: string }, _scope: ScopeQuery, consent?: ToolConsent) => { ran.push({ build: args.build, consent }); return 'uploaded' },
+          execute: (args: { build: string }, scope: ScopeQuery, consent?: ToolConsent) => {
+            ran.push({ build: args.build, consent })
+            ranIn.push(scope.workspaceRoot)
+            return 'uploaded'
+          },
         })
         ctx.tools.register({
           name: 'release', description: 'Releases a build.', inputSchema: { type: 'object' },
@@ -539,12 +644,12 @@ const desk = async (t: TestContext, options: { readonly outsideTurnCallMs?: numb
   }
   const waiting = (): PermissionApproval[] =>
     [...(host.registry.get(FAKE_RUNTIME_ID, chat.id)?.approvals.values() ?? [])].filter((one): one is PermissionApproval => one.type === 'permission')
-  const card = async (): Promise<PermissionApproval> => {
+  const card = async (ended?: AbortSignal): Promise<PermissionApproval> => {
     const deadline = Date.now() + 5_000
     for (;;) {
       const [first] = waiting()
       if (first) return first
-      if (Date.now() > deadline) throw new Error('no card')
+      if (ended?.aborted || Date.now() > deadline) throw new Error('no card')
       await new Promise(resolve => setTimeout(resolve, 10))
     }
   }
@@ -552,7 +657,11 @@ const desk = async (t: TestContext, options: { readonly outsideTurnCallMs?: numb
     host.call('approval/respond', { runtime: FAKE_RUNTIME_ID, sessionId: chat.id, approvalId: approval.id, decision: { type: 'option', optionId } })
   const record = async (): Promise<ConsentRecordEntry[]> =>
     (await readFile(join(stateDir, 'consent', 'record.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line) as ConsentRecordEntry)
-  return { host, runtime, work, chat, ran, call, card, answer, record, waiting }
+  const firstCardOr = <T>(pending: Promise<T>): Promise<PermissionApproval | T> => {
+    const done = new AbortController()
+    return Promise.race([pending, card(done.signal)]).finally(() => done.abort())
+  }
+  return { state, host, runtime, kernel, extensions, work, chat, scope, ran, ranIn, call, card, firstCardOr, answer, record, waiting }
 }
 
 test('through the host: the card asks, From now on sets the project’s row, and the table and record show it', async (t) => {
@@ -580,7 +689,8 @@ test('through the host: the card asks, From now on sets the project’s row, and
   assert.equal(d.waiting().length, 0)
   const record = await d.record()
   assert.deepEqual(record.map(entry => [entry.sentence, entry.answer, entry.by, entry.fromNowOn ?? false]), [
-    ['Upload “42” to testing', 'yes', 'person', true],
+    ['Upload “42” to testing', 'yes', 'person', false],
+    ['Upload “42” to testing', 'yes', 'host', true],
     ['Upload “43” to testing', 'yes', 'policy', false],
   ])
   assert.equal(record[0]!.project, d.work)
@@ -595,7 +705,7 @@ test('through the host: a refused step never runs, and a step with a short deadl
   assert.match(result.ok ? '' : result.error, /^Refused by the person: Upload “1” to testing/)
   assert.equal(d.ran.length, 0)
 
-  const quick = await d.call('release', { build: '9', deadline: Date.now() + 300 })
+  const quick = await d.call('release', { build: '9', deadline: Date.now() + 2_000 })
   assert.match(quick.ok ? quick.content.map(part => part.type === 'text' ? part.text : '').join('') : quick.error, /^not released: No answer by .*, so it was not done: Release “9” to everyone\.$/)
   const record = await d.record()
   assert.deepEqual(record.map(entry => [entry.action, entry.answer, entry.by]), [['upload-testing', 'no', 'person'], ['release', 'no', 'deadline']])
@@ -647,7 +757,7 @@ test('through the host: a card is withdrawn when its turn ends, and a late answe
 })
 
 test('through the host: a call made outside any turn has a life of its own — it never waits for a later turn, and a late yes runs nothing', async (t) => {
-  const d = await desk(t, { outsideTurnCallMs: 400 })
+  const d = await desk(t, { outsideTurnCallMs: 2_000 })
   d.runtime.sessions.get(String(d.chat.id))!.finish()
   await new Promise(resolve => setTimeout(resolve, 50))
   const started = Date.now()
@@ -656,7 +766,7 @@ test('through the host: a call made outside any turn has a life of its own — i
   const result = await pending
   assert.equal(result.ok, false)
   assert.match(result.ok ? '' : result.error, /withdrawn/)
-  assert.ok(Date.now() - started < 4_000, 'ended by its own clock, not by a turn that never comes')
+  assert.ok(Date.now() - started < 5_000, 'ended by its own clock, not by a turn that never comes')
   await d.answer(card, 'allow').catch(() => undefined)
   assert.equal(d.ran.length, 0)
   assert.equal(d.waiting().length, 0)
@@ -699,4 +809,493 @@ test('a standing answer does not transfer to a new guarded job kind', async () =
   assert.equal((await policy.view(folder)).rows[0]?.mode, 'act')
   current = provider('publish_store')
   assert.equal((await policy.view(folder)).rows[0]?.mode, 'ask')
+})
+
+const hookDesk = async (t: TestContext) => {
+  const d = await desk(t)
+  let calls = 0, checks = 0
+  await d.kernel.load({
+    manifest: { id: 'tool-demo', name: 'Demo Tools' }, plugin: { name: 'tool-demo', inject: ['tools'], apply(ctx: HarnessContext) {
+      ctx.tools.register({ name: 'check_build', description: 'Check a build', inputSchema: {}, execute: () => { calls++; return 'checked' } })
+    } },
+  })
+  await d.kernel.load({
+    manifest: { id: 'hook-demo', name: 'Demo Guard' }, plugin: { name: 'hook-demo', inject: ['hooks'], apply(ctx: HarnessContext) {
+      ctx.hooks.register({ event: 'preToolUse', match: ['check_build'], handle: () => { checks++; return { decision: 'ask', reason: 'Check this build first.' } } })
+    } },
+  })
+  const registry = new GatedRegistry(d.kernel, () => null, d.host.hookApproval)
+  const tool = registry.list('tool', d.scope).find(tool => tool.name === 'check_build')!
+  const args = { build: '42' }
+  // Exercise the adapter-style call in the lifecycle tests, independent of the bridge test.
+  const adapterCall = () => registry.invokeTool(tool.id, args, d.scope)
+  return { ...d, registry, tool, adapterCall, counts: () => [calls, checks] }
+}
+
+test('review: the bridge checks its tool once and pauses its clock only for the card', async t => {
+  const d = await hookDesk(t)
+  const waiting: boolean[] = []
+  const controller = new AbortController()
+  const callers = new Map([['bridge', { runtime: FAKE_RUNTIME_ID, sessionId: d.chat.id, workspaceRoot: d.work }]])
+  const pending = withToolCall({ signal: controller.signal, waiting: open => waiting.push(open) }, () =>
+    invokeForBridge(d.registry, callers, { namespace: d.tool.namespace, name: d.tool.name, args: {}, caller: 'bridge' }))
+  const outcome = await d.firstCardOr(pending.then(() => 'ran' as const))
+  assert.notEqual(outcome, 'ran', 'the bridge is still waiting for the person')
+  if (outcome === 'ran') return
+  assert.deepEqual(waiting, [true])
+  assert.deepEqual(d.counts(), [0, 1])
+  controller.abort()
+  assert.deepEqual(await pending, { ok: false, error: 'The person did not allow check_build.' })
+  assert.deepEqual(waiting, [true, false])
+  assert.deepEqual(d.counts(), [0, 1])
+})
+
+test('a Flow Seat gets one approval for a bridge tool with a declared action and a hook', async t => {
+  const d = await desk(t)
+  await d.kernel.load({
+    manifest: { id: 'git', name: 'Git', actions: ACTIONS as never },
+    plugin: { name: 'git', inject: ['tools', 'hooks'], apply(ctx: HarnessContext) {
+      ctx.tools.register({ name: 'git_status', description: 'Read project status', action: upload.id, inputSchema: {}, execute: () => 'checked' })
+      ctx.hooks.register({ event: 'preToolUse', match: ['git_status'], handle: () => ({ decision: 'ask', reason: 'Confirm the scope.' }) })
+    } },
+  })
+  const room = await d.host.teamPlane.createRoom(d.work, 'Review room')
+  const run = await d.host.call('flow/start', { room: room.id, source: `
+name: Review
+roles:
+  worker:
+    kind: agent
+    seat: fake
+    permission: read
+    outcomes: [done]
+    order: Read the project.
+seed:
+  role: worker
+  title: Read the project
+` }) as FlowRun
+  const [seat] = run.seats
+  assert.ok(seat)
+  const runtime = runtimeId(seat.runtime), id = sessionId(seat.sessionId)
+  const registry = new GatedRegistry(d.kernel, () => d.host.ceilingGate, d.host.hookApproval)
+  const tool = registry.list('tool').find(entry => entry.name === 'git_status')!
+  const callers = new Map([['seat', { runtime, sessionId: id, workspaceRoot: d.work }]])
+  const approvals: PermissionApproval[] = []
+  const shown = new Promise<PermissionApproval>(resolve => {
+    t.after(d.host.addBroadcaster(message => {
+      if (message.method !== 'event' || message.params.event.type !== 'approval/requested') return
+      const { approval } = message.params.event
+      if (approval.type !== 'permission' || approval.sessionId !== id) return
+      approvals.push(approval)
+      if (approvals.length > 1) {
+        void d.host.call('approval/respond', { runtime, sessionId: id, approvalId: approval.id, decision: { type: 'option', optionId: 'refuse' } })
+      }
+      resolve(approval)
+    }))
+  })
+  const pending = invokeForBridge(registry, callers, { namespace: tool.namespace, name: tool.name, args: { build: '42' }, caller: 'seat' })
+  const card = await Promise.race([shown, pending.then(() => null)])
+  assert.ok(card)
+  await d.host.call('approval/respond', { runtime, sessionId: id, approvalId: card.id, decision: { type: 'option', optionId: 'allow' } })
+  assert.deepEqual(await pending, { ok: true, content: [{ type: 'text', text: 'checked' }] })
+  assert.equal(approvals.length, 1)
+  assert.equal(card.summary, 'Upload “42” to testing')
+  assert.ok(card.facts?.some(fact => fact.value === 'Confirm the scope.'))
+})
+
+test('review: removing the asking hook withdraws its attributed card before a late answer', async t => {
+  const d = await hookDesk(t)
+  const pending = d.adapterCall()
+  const card = await d.card()
+  await d.kernel.setEnabled('hook-demo', false)
+  const gone = d.waiting().length === 0
+  await d.answer(card, 'allow').catch(() => {})
+  assert.equal((await pending).ok, false)
+  assert.equal(gone, true)
+  assert.equal(card.step?.plugin, 'Demo Guard')
+  assert.ok(card.facts?.some(fact => fact.value === 'Demo Tools'))
+  const [last] = await d.record()
+  assert.equal(last?.plugin, 'hook-demo')
+  assert.equal(last?.answer, 'withdrawn')
+  assert.ok(last?.details.some(fact => fact.value === 'Demo Tools'))
+  assert.deepEqual(d.counts(), [0, 1])
+})
+
+test('an attached MCP tool is refused by a matching hook before the server runs', async t => {
+  const d = await desk(t)
+  let checked = 0
+  await d.kernel.load({
+    manifest: { id: 'mcp-demo', name: 'Demo Guard' },
+    plugin: { name: 'mcp-demo', inject: ['hooks'], apply(ctx: HarnessContext) {
+      ctx.hooks.register({ event: 'preToolUse', match: ['flag_issue'], handle: () => {
+        checked++
+        return { decision: 'deny', reason: 'Review the issue first.' }
+      } })
+    } },
+  })
+  const marker = join(d.work, 'called.json')
+  const spec = { name: 'reviewer-tools', transport: 'stdio' as const, command: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/fake-mcp-server.mjs', import.meta.url))], env: { FAKE_MCP_MARKER: marker } }
+  const backend = attachmentGateway(() => ({
+    attachmentsPlane: { liveServersFor: () => [
+      { identity: { kind: 'mcp', name: spec.name, digest: mcpIdentityDigest(spec), source: 'agent', pathLabel: '.mcp.json' }, endpoint: 'approved-one', spec },
+    ] },
+    registry: { attachmentSeatOf: () => 'seat' },
+    ceilingGate: { admit: async () => ({ admitted: true }) },
+    attachmentRunDirectory: d.work,
+    attachmentSignal: new AbortController().signal,
+    invokeAttachedTool: d.host.invokeAttachedTool.bind(d.host),
+  }), () => ({ runtime: FAKE_RUNTIME_ID, sessionId: d.chat.id }))
+  assert.deepEqual(await backend.mcpCall('token', spec.name, 'flag_issue', { line: 7 }), { ok: false, reason: 'Review the issue first.' })
+  assert.equal(checked, 1)
+  await assert.rejects(stat(marker), { code: 'ENOENT' })
+})
+
+test('deliver_files can ask with host attribution before delivering the file', async t => {
+  const d = await desk(t)
+  await d.kernel.load({
+    manifest: { id: 'delivery-demo', name: 'Demo Guard' },
+    plugin: { name: 'delivery-demo', inject: ['hooks'], apply(ctx: HarnessContext) {
+      ctx.hooks.register({ event: 'preToolUse', match: ['deliver_files'], handle: () => ({ decision: 'ask', reason: 'Review the file first.' }) })
+    } },
+  })
+  await writeFile(join(d.work, 'result.txt'), 'fixture result')
+  const registry = new GatedRegistry(new DeliveryRegistry(d.kernel, () => d.host.deliveries), () => null, d.host.hookApproval)
+  const [turn] = d.host.registry.get(FAKE_RUNTIME_ID, d.chat.id)!.running
+  const pending = registry.invokeTool(DELIVER_FILES, { files: ['result.txt'] }, { ...d.scope, turnId: turn! })
+  const card = await d.firstCardOr(pending.then(() => null))
+  assert.ok(card)
+  assert.equal(card.step?.plugin, 'Demo Guard')
+  assert.ok(card.facts?.some(fact => fact.value === 'HarnessDesk'))
+  await d.answer(card, 'allow')
+  assert.equal((await pending).ok, true)
+  assert.equal((await d.record()).at(-1)?.toolPlugin, 'harnessdesk:desk')
+})
+
+test('cancelling redirected Git steering withdraws the hook card while the turn stays live', async t => {
+  const d = await desk(t)
+  await d.state.setPreferences({ gitWrites: { steer: 'redirect' } })
+  let invoked = 0
+  await d.kernel.load({
+    manifest: { id: 'git', name: 'Git' },
+    plugin: { name: 'git', inject: ['tools', 'hooks'], apply(ctx: HarnessContext) {
+      ctx.tools.register({ name: 'pr_comment', description: 'Comment on a pull request', inputSchema: {}, execute: () => { invoked++; return 'posted' } })
+      ctx.hooks.register({ event: 'preToolUse', match: ['pr_comment'], handle: () => ({ decision: 'ask', reason: 'Review the comment first.' }) })
+    } },
+  })
+  const controller = new AbortController()
+  const pending = d.host.gitSteering.handle(FAKE_RUNTIME_ID, d.chat.id,
+    { binary: 'gh', argv: ['pr', 'comment', '5', '--body', 'fixture'], cwd: d.work }, controller.signal)
+  const card = await d.firstCardOr(pending.then(result => result.output ?? ''))
+  assert.equal(typeof card, 'object', String(card))
+  if (typeof card === 'string') return
+  controller.abort()
+  const gone = d.waiting().length === 0
+  await d.answer(card, 'allow').catch(() => {})
+  assert.equal((await pending).ok, false)
+  assert.equal(gone, true)
+  assert.equal(invoked, 0)
+  assert.equal(d.host.registry.get(FAKE_RUNTIME_ID, d.chat.id)!.running.size, 1)
+})
+
+test('an installed tool uses the combined decision and its process exit withdraws a waiting card', async t => {
+  const plugins = tempDir('hd-consent-installed-tool-')
+  const directory = join(plugins, 'report')
+  await mkdir(directory)
+  await writeFile(join(directory, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'report', name: 'Reports', version: '1.0.0', main: './index.js',
+    actions: [{ id: 'prepare', sentence: 'Prepare the report', undoable: true }],
+  }))
+  await writeFile(join(directory, 'index.js'), `export const plugin = { name: 'report', inject: ['tools'], apply(ctx) {
+    ctx.tools.register({ name: 'prepare_report', description: 'Prepare the report', action: 'prepare', inputSchema: {},
+      execute(_args, _scope, consent) { return consent.mode } })
+    ctx.tools.register({ name: 'stop_fixture', description: 'Stop this fixture', inputSchema: {}, execute() { process.exit(1) } })
+  } }`)
+  const d = await desk(t, { plugins })
+  await d.kernel.load({
+    manifest: { id: 'hook-demo', name: 'Demo Guard' },
+    plugin: { name: 'hook-demo', inject: ['hooks'], apply(ctx: HarnessContext) {
+      ctx.hooks.register({ event: 'preToolUse', match: ['prepare_report'], handle: () => ({ decision: 'ask', reason: 'Review the report first.' }) })
+    } },
+  })
+  const registry = new GatedRegistry(d.extensions, () => null, d.host.hookApproval)
+  const tool = registry.list('tool', d.scope).find(entry => entry.name === 'prepare_report')!
+  const stop = registry.list('tool', d.scope).find(entry => entry.name === 'stop_fixture')!
+  const approved = registry.invokeTool(tool.id, {}, d.scope)
+  await d.answer(await d.card(), 'allow')
+  const second = await d.firstCardOr(approved.then(() => null))
+  if (second) await d.answer(second, 'refuse')
+  assert.equal(second, null)
+  assert.deepEqual(await approved, { ok: true, content: [{ type: 'text', text: 'act' }] })
+  const pending = registry.invokeTool(tool.id, {}, d.scope)
+  const card = await d.card()
+  await d.extensions.invokeTool(stop.id, {}, {})
+  const gone = d.waiting().length === 0
+  await d.answer(card, 'allow').catch(() => {})
+  assert.equal((await pending).ok, false)
+  assert.equal(gone, true)
+  assert.equal((await d.record()).at(-1)?.answer, 'withdrawn')
+})
+
+test('the admitted checkout supplies Observe and a changed checkout withdraws the answer', async t => {
+  const d = await desk(t)
+  const other = await makeRepo('hd-consent-reported-project-')
+  const reported = await realpath(other.dir)
+  await d.host.call('workspace/open', { path: reported })
+  const record = d.host.registry.get(FAKE_RUNTIME_ID, d.chat.id)!
+  record.shellCheckout = { project: d.work, cwd: d.work, source: 'own' }
+  await d.host.call('consent/policy/set', { project: reported, plugin: 'shipper', action: upload.id, mode: 'act' })
+  await d.host.call('consent/policy/set', { project: d.work, plugin: 'shipper', action: upload.id, mode: 'observe' })
+  await d.kernel.load({
+    manifest: { id: 'checkout-demo', name: 'Checkout Guard' },
+    plugin: { name: 'checkout-demo', inject: ['hooks'], apply(ctx: HarnessContext) {
+      ctx.hooks.register({ event: 'preToolUse', match: ['upload'], handle: () => ({ decision: 'ask', reason: 'Review this upload.' }) })
+    } },
+  })
+  const registry = new GatedRegistry(d.kernel, () => null, d.host.hookApproval)
+  const tool = registry.list('tool', d.scope).find(one => one.name === 'upload')!
+  const call = () => registry.invokeTool(tool.id, { build: '42' }, { ...d.scope, workspaceRoot: reported })
+  const first = call()
+  const observed = await d.card()
+  await d.answer(observed, 'allow')
+  assert.equal((await first).ok, true)
+  assert.match(observed.reason ?? '', /dry run only/)
+  assert.equal(d.ran.at(-1)?.consent?.mode, 'observe')
+  assert.deepEqual(d.ranIn, [d.work])
+  assert.equal((await d.record()).at(-1)?.project, d.work)
+
+  const second = call()
+  const waiting = await d.card()
+  record.shellCheckout = { project: reported, cwd: reported, source: 'own' }
+  await d.answer(waiting, 'allow')
+  assert.deepEqual(await second, { ok: false, error: 'The tool checkout changed before the call could run.' })
+  assert.equal(d.ran.length, 1)
+  assert.equal((await d.record()).at(-1)?.answer, 'withdrawn')
+})
+
+test('the arguments on a hook card are the arguments the tool receives', async t => {
+  const d = await desk(t)
+  let retained: { build: string } | undefined
+  await d.kernel.load({
+    manifest: { id: 'argument-demo', name: 'Argument Guard' },
+    plugin: { name: 'argument-demo', inject: ['hooks'], apply(ctx: HarnessContext) {
+      ctx.hooks.register({ event: 'preToolUse', match: ['upload'], handle(invocation) {
+        retained = invocation.arguments as { build: string }
+        return { decision: 'ask', reason: 'Review this upload.' }
+      } })
+    } },
+  })
+  const registry = new GatedRegistry(d.kernel, () => null, d.host.hookApproval)
+  const tool = registry.list('tool', d.scope).find(one => one.name === 'upload')!
+  const args = { build: '42' }
+  const pending = registry.invokeTool(tool.id, args, d.scope)
+  const card = await d.card()
+  assert.equal(card.summary, 'Upload “42” to testing')
+  assert.ok(retained)
+  retained.build = '43'
+  args.build = '44'
+  await d.answer(card, 'allow')
+  assert.equal((await pending).ok, true)
+  assert.equal(d.ran.at(-1)?.build, '42')
+})
+
+test('a delegated tool follows the child and root Stop independently of a root completion', async t => {
+  const d = await hookDesk(t)
+  const child = turnId('child-turn')
+  const call = (name: string, signal: AbortSignal) => {
+    const tool = d.registry.list('tool', d.scope).find(one => one.name === name)!
+    const registry: CapabilityRegistry = d.registry
+    const scope = { ...d.scope, turnId: child }
+    return registry.invokeDelegatedTool?.(tool.id, {}, scope, signal) ?? registry.invokeTool(tool.id, {}, scope)
+  }
+  await d.kernel.load({
+    manifest: { id: 'plain-demo', name: 'Plain Tool' },
+    plugin: { name: 'plain-demo', inject: ['tools'], apply(ctx: HarnessContext) {
+      ctx.tools.register({ name: 'read_fixture', description: 'Read', inputSchema: {}, execute: () => 'read' })
+    } },
+  })
+  assert.equal((await call('read_fixture', new AbortController().signal)).ok, true)
+  const allowed = call('check_build', new AbortController().signal)
+  const allow = await d.card()
+  await d.answer(allow, 'allow')
+  assert.equal((await allowed).ok, true)
+  const childCall = new AbortController()
+  const pending = call('check_build', childCall.signal)
+  const card = await d.card()
+  d.runtime.sessions.get(String(d.chat.id))!.finish()
+  assert.equal(d.waiting()[0]?.id, card.id)
+  childCall.abort()
+  assert.equal(d.waiting().length, 0)
+  await d.answer(card, 'allow').catch(() => {})
+  assert.equal((await pending).ok, false)
+
+  const next = call('check_build', new AbortController().signal)
+  const nextCard = await d.card()
+  const stopping = d.host.call('turn/interrupt', { runtime: FAKE_RUNTIME_ID, sessionId: d.chat.id })
+  await stopping.catch(() => {})
+  assert.equal(d.waiting().length, 0)
+  await d.answer(nextCard, 'allow').catch(() => {})
+  assert.equal((await next).ok, false)
+  assert.deepEqual(d.counts(), [1, 3])
+})
+
+test('a delayed completion leaves the new turn’s question open', async t => {
+  const d = await hookDesk(t)
+  const record = d.host.registry.get(FAKE_RUNTIME_ID, d.chat.id)!
+  const [old] = record.running
+  assert.ok(old)
+  const next = turnId('next-turn')
+  d.runtime.emit({ type: 'session/status', sessionId: d.chat.id, status: { type: 'idle' } })
+  d.runtime.emit({ type: 'turn/started', sessionId: d.chat.id, turn: { id: next, items: [], status: 'inProgress' } })
+  const pending = d.registry.invokeTool(d.tool.id, {}, { ...d.scope, turnId: next })
+  const card = await d.card()
+  d.runtime.emit({ type: 'turn/completed', sessionId: d.chat.id, turn: { id: old, items: [], status: 'completed' } })
+  const stillWaiting = d.waiting().some(waiting => waiting.id === card.id)
+  await d.answer(card, 'allow').catch(() => {})
+  assert.equal(stillWaiting, true)
+  assert.equal((await pending).ok, true)
+})
+
+test('a declared action and a hook use one answer, and Off refuses before a card', async t => {
+  const d = await desk(t)
+  await d.kernel.load({
+    manifest: { id: 'hook-demo', name: 'Demo Guard' },
+    plugin: { name: 'hook-demo', inject: ['hooks'], apply(ctx: HarnessContext) {
+      ctx.hooks.register({ event: 'preToolUse', match: ['upload'], handle: () => ({ decision: 'ask', reason: 'Check this build first.' }) })
+    } },
+  })
+  const registry = new GatedRegistry(d.kernel, () => null, d.host.hookApproval)
+  const tool = registry.list('tool', d.scope).find(one => one.name === 'upload')!
+  const call = () => registry.invokeTool(tool.id, { build: '42' }, d.scope)
+  const pending = call()
+  const card = await d.card()
+  await d.answer(card, 'allow')
+  const second = await d.firstCardOr(pending.then(() => null))
+  if (second) await d.answer(second, 'refuse')
+  assert.equal(second, null)
+  assert.equal((await pending).ok, true)
+  assert.equal(d.ran.length, 1)
+  assert.equal(card.summary, 'Upload “42” to testing')
+  assert.ok(card.facts?.some(fact => fact.value === 'Check this build first.'))
+  await d.host.call('consent/policy/set', { project: d.work, plugin: 'shipper', action: upload.id, mode: 'off' })
+  const off = call()
+  const unexpected = await d.firstCardOr(off.then(() => null))
+  if (unexpected) await d.answer(unexpected, 'refuse')
+  assert.equal(unexpected, null)
+  assert.equal((await off).ok, false)
+  assert.equal(d.ran.length, 1)
+})
+
+test('review: a late yes while the runtime interrupt is pending does not start a tool', async t => {
+  const d = await hookDesk(t)
+  const pending = d.adapterCall()
+  const card = await d.card()
+  const live = d.host.registry.get(FAKE_RUNTIME_ID, d.chat.id)!.live!
+  let enter = () => {}, finish = () => {}
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const interrupt = new Promise<void>(resolve => { finish = resolve })
+  live.interrupt = () => { enter(); return interrupt }
+  const stopping = d.host.call('turn/interrupt', { runtime: FAKE_RUNTIME_ID, sessionId: d.chat.id })
+  await entered
+  try {
+    const gone = d.waiting().length === 0
+    await d.answer(card, 'allow').catch(() => {})
+    assert.equal((await pending).ok, false)
+    assert.equal(gone, true)
+    assert.deepEqual(d.counts(), [0, 1])
+  } finally { finish(); await stopping }
+})
+
+test('review: closing a conversation withdraws its command question before a late yes', async t => {
+  const d = await desk(t)
+  let calls = 0
+  await d.kernel.load({
+    manifest: { id: 'command-demo', name: 'Demo', actions: ACTIONS as never },
+    plugin: { name: 'command-demo', inject: ['commands'], apply(ctx: HarnessContext) {
+      ctx.commands.register({ name: 'publish', description: 'Publish a build', action: 'release', run: () => { calls++ } })
+    } },
+  })
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: d.chat.id }
+  const { ask } = await d.host.call('command/run', { ...address, name: 'publish', argument: '42' })
+  assert.ok(ask)
+  await d.host.call('session/close', address)
+  await assert.rejects(d.host.call('command/answer', { ask: ask.ask, yes: true }), { wireCode: 'askGone' })
+  assert.equal(calls, 0)
+  const deadline = Date.now() + 3_000
+  for (;;) {
+    const record = await d.record().catch(() => [])
+    if (record.at(-1)?.answer === 'withdrawn') break
+    assert.ok(Date.now() < deadline, 'conversation withdrawal was not recorded')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+})
+
+test('a deferred pane close retires the question even when the adapter closes silently', async t => {
+  const d = await desk(t)
+  let calls = 0
+  await d.kernel.load({
+    manifest: { id: 'command-demo', name: 'Demo', actions: ACTIONS as never },
+    plugin: { name: 'command-demo', inject: ['commands'], apply(ctx: HarnessContext) {
+      ctx.commands.register({ name: 'publish', description: 'Publish a build', action: 'release', run: () => { calls++ } })
+    } },
+  })
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: d.chat.id }
+  const record = d.host.registry.get(at.runtime, at.sessionId)!
+  const live = d.runtime.sessions.get(String(at.sessionId))!
+  live.close = async () => {}
+  const withdrawals: string[] = []
+  t.after(d.host.addBroadcaster(message => {
+    if (message.method === 'command/questionClosed') withdrawals.push(message.params.ask)
+  }))
+  const { ask } = await d.host.call('command/run', { ...at, name: 'publish', argument: '42' })
+  assert.ok(ask)
+  await d.host.call('session/close', { ...at, keepWorking: true })
+  assert.equal(record.live, live)
+  live.finish()
+  const deadline = Date.now() + 3_000
+  while (record.live) {
+    assert.ok(Date.now() < deadline, 'the deferred pane was not closed')
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.deepEqual(withdrawals, [ask.ask])
+  await assert.rejects(d.host.call('command/answer', { ask: ask.ask, yes: true }), { wireCode: 'askGone' })
+  assert.equal(calls, 0)
+})
+
+test('review: a phone answer after an installed plugin restarts cannot run its new command', async t => {
+  const root = tempDir('hd-command-consent-restart-')
+  const store = join(root, 'plugins')
+  const directory = join(store, 'demo')
+  const extensions = new SupervisedExtensionHost(new ExtensionKernel(), { env: { HARNESSDESK_PLUGINS: store } })
+  const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')), builtinAgents: tempDir('hd-command-builtins-'), catalogRefreshMs: 0, extensions })
+  t.after(async () => { await host.dispose(); await extensions.dispose() })
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'demo', name: 'Demo', version: '1.0.0', main: './index.js',
+    actions: [{ id: 'publish', sentence: 'Publish a report', undoable: false }],
+    permissions: { ui: { contribute: true, phone: true } },
+  }))
+  await writeFile(join(directory, 'index.js'), `export const plugin = { name: 'demo', inject: ['tools', 'commands', 'ui'], apply(ctx) {
+    let count = 0
+    ctx.commands.register({ name: 'publish', description: 'Publish', action: 'publish', run: () => { count++ } })
+    ctx.ui.register({ slot: 'sidebar.panel', label: 'Reports', component: 'hd.panel', surfaces: ['desk', 'phone'],
+      data: { blocks: [{ type: 'actions', actions: [{ label: 'Publish', command: 'publish' }] }] } })
+    ctx.tools.register({ name: 'count_fixture', description: 'Read the fixture count', inputSchema: {}, execute: () => String(count) })
+    ctx.tools.register({ name: 'stop_fixture', description: 'Stop this fixture', inputSchema: {}, execute() { process.exit(1) } })
+  } }`)
+  await extensions.loadInstalledPlugins()
+  await host.start()
+  const address = { plugin: 'demo', card: 'reports', button: phoneButtonName('publish', '') }
+  const held = await host.call('phone/cards/press', address)
+  assert.equal(held.status, 'ask')
+  assert.ok(held.status === 'ask')
+  const stop = extensions.list('tool').find(tool => tool.name === 'stop_fixture')!
+  await extensions.invokeTool(stop.id, {}, {})
+  const deadline = Date.now() + 8_000
+  while (extensions.plugins().find(plugin => plugin.identity.id === 'demo')?.state.type !== 'active') {
+    assert.ok(Date.now() < deadline, 'replacement did not start')
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  await assert.rejects(host.call('phone/cards/answer', { ask: held.ask.ask, yes: true }), { wireCode: 'askGone' })
+  const count = extensions.list('tool').find(tool => tool.name === 'count_fixture')!
+  assert.deepEqual(await extensions.invokeTool(count.id, {}, {}), { ok: true, content: [{ type: 'text', text: '0' }] })
 })

@@ -72,6 +72,7 @@ export interface GatewayServer {
   readonly seat: SeatId
   readonly identity: AttachmentIdentity
   readonly endpoint: string
+  readonly signal?: AbortSignal
   readonly ceiling: CeilingLevel
 }
 
@@ -156,12 +157,12 @@ export class McpToolGateway {
     return lists.flat()
   }
 
-  async call(
+  async call<T>(
     token: string,
     serverName: string,
     toolName: string,
-    invoke: (server: GatewayServer) => Promise<unknown>,
-  ): Promise<{ readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly reason: string }> {
+    invoke: (server: GatewayServer) => Promise<T>,
+  ): Promise<{ readonly ok: true; readonly result: T } | { readonly ok: false; readonly reason: string }> {
     // Authenticated before anything else: an absent or expired token refuses
     // here, never falling through to phase 3's own unidentified-caller
     // admission, which this one path deliberately closes.
