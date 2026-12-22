@@ -686,3 +686,17 @@ test('through the host: two values that read alike on the card but differ past w
   assert.equal(phone.readable, false)
   assert.match(phone.turn.command, /cut short: review it on the desk/)
 })
+
+test('a standing answer does not transfer to a new guarded job kind', async () => {
+  const folder = await realpath(tempDir('hd-flow-binding-'))
+  const base = shipper({ kind: 'path', path: '/plugins/shipper' })
+  const provider = (name: string): PluginInstance => ({
+    ...base, contributions: [{ kind: 'job', name, flowAction: 'upload-testing' } as never],
+  })
+  let current = provider('upload')
+  const policy = new ConsentPolicy(new ConsentPolicyStore(tempDir('hd-flow-binding-state-')), () => [current])
+  await policy.set({ project: folder, plugin: 'shipper', action: 'upload-testing', mode: 'act' })
+  assert.equal((await policy.view(folder)).rows[0]?.mode, 'act')
+  current = provider('publish_store')
+  assert.equal((await policy.view(folder)).rows[0]?.mode, 'ask')
+})

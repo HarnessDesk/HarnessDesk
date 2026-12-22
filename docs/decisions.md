@@ -734,7 +734,6 @@ Skills default to two-column catalogue cards. The title and a bounded descriptio
 
 **Rule:** one skill-management destination; runtime diagnostics are a deliberate view, never a repeating wall of marks on every card. Typography and spacing come from the shared page, card and row patterns.
 
-
 ## A skill opens as a page, not a sheet — 2026-10-17
 
 A skill has enough definition and evidence to read as a destination: the definition is a card on the left, while loaded runtimes, recorded source and copies, files and cost stay in cards on the right. Back returns to Customize (then the Library) and history retains the route. Findings sit above the columns, and More keeps the less frequent copy actions; writes still open reviewed plans. This keeps the skill consistent with other details and gives long definitions the page’s scroll owner rather than two constrained dialog lanes. MCP retains its existing dialog. **Rule:** a detail is a page with a way back; dialogs are for confirming.
@@ -4887,7 +4886,6 @@ The Agents page, Team roles, Seats, sub-agents and Library’s Declared by
 filter keep their role meaning. This is a copy boundary; identifiers, wire
 methods, protocol fields and file names keep their existing spellings.
 
-
 ## Rows share one highlight and floating surfaces share one motion
 
 The visual refinement in #1733 uses the row's hover fill for keyboard focus
@@ -4939,7 +4937,6 @@ diagnostics for cleanup and still lists an entry with a usable copy elsewhere.
 Empty and whitespace-only definitions count as hollow. Descriptions in both
 list and matrix, and in the reading sheet, use sanitized markdown so backticks
 produce inline code.
-
 
 ## Development pushes run the browser specs their change reaches — 2026-10-16
 
@@ -5042,7 +5039,6 @@ repository's known state. Suggested tasks from a source with an unknown folder
 keep the open project's folder; a recorded managed chat explicitly requests a
 fresh allocation.
 
-
 ## The Library's skills page is cards under filter chips — 2026-10-16
 
 > Superseded by [Customize is the shared capability destination](#customize-is-the-shared-capability-destination--2026-10-21):
@@ -5055,7 +5051,6 @@ ToggleGroup gained a `chips` variant, and BoardCard gained `marks`, `finding`, `
 
 **Rule:** a card carries at most one problem line, and banners live under Needs you.
 
-
 ## Orange waits on a person; blue is unseen Team news — 2026-10-17
 
 A Team’s orange mark means someone waits on the person: an answer, an approval, a held queue, a Flow decision or another actionable board reason. Done cards whose only reason is “nothing checked” keep that column on the Board but raise no Team attention, with or without a Run. Ready to wrap is news, so it joins unread Seat activity and ended Runs under a blue mark, cleared by opening any Team tab. The existing Goal store owns last-seen and ready times so another window, a restart and the phone agree. Overview counts the same attention list it renders and gives unchecked finished cards a quiet count and Board action; no badge can ask for an answer its body does not show.
@@ -5067,7 +5062,6 @@ The dry run already computed, for each seat whose Agent declares skills or MCP s
 The line is a rendering of facts the host already decided (`FlowPreviewSeat.attachments`), not a second decision: it adds no problem, removes none, and touches neither `startable` nor the Start button, wherever the seats section is rendered — the Start dialog, the dry-run report on a Flow page, a trigger’s preview and a saved Run again. A declaration of kind `notes` is neither skill nor server and stays out of the line entirely.
 
 **Rule:** a seat's attachment facts sit under that seat; the problems list still decides whether Start is allowed.
-
 
 ## A Team opens on its recorded Work — 2026-10-19
 
@@ -5132,7 +5126,6 @@ possible, and the renderer never imports the wire (`pnpm layering`).
 
 **Rule:** the client holds no service secret and the service trusts nothing the client says.
 
-
 ## Desktop account sign-in uses explicit browser approval and host polling — 2026-10-24
 
 The desktop now connects through the shared cloud contract. This supersedes
@@ -5183,7 +5176,6 @@ The supervisor gives a send a 180-second deadline. Three transport attempts of
 host kills the child through the existing exit path, records in-flight dispatches
 as uncertain and parks for a person instead of leaving controls behind a paid
 request. The short control journal queue never awaits that request.
-
 
 ## Lead consent renewal preserves the approved contract — 2026-10-18
 
@@ -5253,7 +5245,6 @@ and decisions share the session's ComposerNoticeStack and composer gap.
 Lead is a conversation root for design accounting too. Its component-owned
 message renderer and session Items stay in the same measured screen family.
 
-
 ## A person can stop the Lead goal and begin another — 2026-10-18
 
 Stop goal is a revision-fenced window operation. It first records the journal's
@@ -5287,7 +5278,6 @@ implementer committed and the review never opened, because the Flow's review
 must be independent and the desk could not show it was. The person had approved
 work that could never reach a result to accept. The refusal crosses the child
 boundary as a code, like an oversized card, so the Lead process stays live.
-
 
 ## A Lead plan is a flow in its conversation, and trigger consent stays in the project — 2026-10-24
 
@@ -5384,7 +5374,6 @@ The record journals before effects and hash-chains its physical lines. It is
 kept in host state, not in a worker-controlled checkout. Interrupted forge
 writes are not replayed blindly; recovered pushes require the matching remote
 head and a recorded successful outcome before the Lead can adopt them.
-
 
 ## Lead probes its child runtime, and the desktop bundles a Node LTS for it — 2026-10-26
 
@@ -5791,7 +5780,6 @@ Known Lead and worker spend reaching 80% produces a journaled At 80% entry with 
 
 Raise limit… is a person-only direct caps update in the shared Dialog. It can increase dollars, rounds or both and preserves an existing stop latch. The raise belongs to its goal: the next goal starts from the caps in force before it, and a fresh approval of a stopped repeat turns that repeat back on. A second Lead approval card for the person's own choice, changing the standing prompt mid-goal, estimating unknown spend and automatically clearing a stopped goal were rejected: none is needed to make the remaining allowance useful.
 
-
 ## Worker approvals can be remembered for one Lead goal — 2026-10-31
 
 “Yes for this goal” is a person's decision through the authenticated window or
@@ -5996,7 +5984,6 @@ The account key and the phone-link key stay separate: the first names the desk
 to the account and signs the relay's challenge; the second is the one the
 phone pins for the encrypted session.
 
-
 ## An empty Lead page shows Dex and the folder step — 2026-11-03
 
 With Lead on and no folder open, the host refuses `lead/thread/read` and
@@ -6018,7 +6005,6 @@ and stays in the status popover. An empty disc replaces "…" for the moment
 before settings arrive. A chosen name with an empty thread now greets rather
 than leaving a blank page.
 
-
 ## Paired phones can review bounded output and changes — 2026-11-03
 
 The owner approved command output and diff lines reaching a paired phone on
@@ -6036,7 +6022,6 @@ The complete thread is capped at 512 KB of serialized JSON, retaining recent
 entries and shortening a recent change if necessary to fit beneath the relay
 frame ceiling. HarnessDesk context injections are omitted; only
 host-verified Lead envelopes contribute Lead words and attribution.
-
 
 ## Lead acceptance stays internal and distinguishes a broken check from broken code — 2026-11-05
 
@@ -6059,7 +6044,6 @@ never the model's confidence. Internal failure reasons are not rendered as
 person-facing prose. A failed result may offer at most one general, sourced
 Remember: lesson; an errored check teaches no lesson about the code.
 
-
 ## Lead questions offer choices; delegation keeps the person's words — 2026-11-05
 
 A decision carries two to four short options and a recommended pick so it is
@@ -6074,7 +6058,6 @@ The model selects message ids, never re-types their words. This keeps wording
 and scope intact, rejects references outside the current journal window, and
 refuses an oversized brief plus quotes instead of silently losing context.
 Stored proactive reports without options remain readable.
-
 
 ## Delegated chat recovery follows the provider's clock, then the person's choice — 2026-11-05
 
@@ -6133,7 +6116,6 @@ Once the first message starts, its id is returned even if saving the receipt
 fails, and the durable claim still prevents a duplicate move. It leaves the
 old chat intact. Agent configuration and credentials remain in the agents'
 own worlds.
-
 
 ## 2026-11-07 — Simulator input belongs to the host
 
@@ -6435,7 +6417,6 @@ The Lead kept memory as a flat list of lines in `memory.json`, filled from `Reme
 - **Keep with edited words, on the desktop or the phone, is the person writing the entry.** Its text is saved as the person's own (`by: 'person'`), like a line written in Settings: it is cleaned, held to the length limit and refused if it carries a credential, but never refused as an instruction, since the person choosing those words for the Lead to read is exactly what a rule they mean is. The proposal it replaces was scanned when the Lead made it. Since #2181 a plain Keep is the person's too: see "A note the person kept is the person's" below.
 - **The old file is read, not replaced.** `memory.json` is the migration source: its kept lines become the person's Core entries once, numbered m1, m2, … in their old order so a plan's tag still names the same line, while the lines it offered are numbered c1, c2, … apart and pass the scan on their way to the inbox; and `lead/memory/read` and `lead/memory/update` keep working for older clients against the person's entries.
 
-
 ## The Lead only says a note is kept when it is — 2026-11-10
 
 Core is frozen for an epoch, so a Keep, a No or a Forget in the middle of one is invisible to the Lead until the next checkpoint. Proposing a note that already waited came back `refused: duplicate`, and the Lead read that as "already recorded"; after the person declined everything and forgot every entry, it still said so. The chip stayed under the old reply, and a declined note could never be proposed again.
@@ -6549,7 +6530,6 @@ A sitting saw every question the Lead asked "expire" within a minute: the phone 
 - **An upgrade settles the reports already there.** Reports' questions were never answerable before this, so on every start each report question the thread holds with no record of its own is recorded as expired then, nothing done; the set is taken before the file is read, so a report that arrives meanwhile is new. Rejected: tracking them all as new (the newest ignored report, days old, would land in both inboxes dated now), a cut-off by age (any age would still reopen a report the person had chosen to leave), and a one-time marker in the record (an older build keeps the marker but records no report, so going back to it and forward again reopened what it saw).
 - **One count for the question.** `leadPersonNeeds` counts the open question, and `leadNeedsYou` is the Lead's whole count, which the inbox's Lead rows add up to and the Lead's word says. A question's replaced state outlives its own clock: replaced first, it stays replaced. Rejected: counting the question only in the inbox (the header and the bell agreed only through the desk's total, and the rule that says they never disagree did not know the question).
 - **One receipt, drawn the same everywhere.** A settled question keeps its options as disabled buttons, the picked one marked, with one line: who answered, on which device, and when, or that it expired or was replaced and nothing was done. A newly seen question publishes `lead/presence/changed`, so the other surface redraws without waiting for its next read. Rejected: settled options as plain text (they read as part of the message, not as a choice that was made or missed).
-
 
 ## Carry on past a usage limit — 2026-11-11
 
@@ -6833,7 +6813,6 @@ Every runtime reports delegation as `subagent` items, and the transcript drew ea
 - **Four surfaces, one row.** The transcript card (`AgentFlowCard`, placed at the first call of each run of sub-agent calls — a reply from the agent ends a run, so a second batch gets its own card — reading the whole conversation so it keeps up with later waits), the strip over the composer, nested sidebar rows for children still working, and the Agents panel's groups and lanes (`AgentLanes`). The sidebar shows only working children so a finished delegation costs no height.
 - **Rejected:** a node graph of parent and children (delegation here is one level of fan-out and fan-in; a graph would spend a pane on a shape a list already says, and Flows already own the graph idiom); one card per call (the noise this replaces); a new wire method for child state (the items carry it, and a second source would disagree with the transcript).
 
-
 ## Optional features belong in Settings — 2026-11-14
 
 Lead and Mobile stay discoverable under Agents and Access while off. Each page
@@ -6914,7 +6893,6 @@ check names, tier admission and tree-proof requirements remain in place.
 or computation only when the same failure remains detectable; a smaller count
 of test invocations is not itself a reason to remove an assertion.
 
-
 ## Account identity, this desk and application artwork have separate owners
 
 The signed-in HarnessDesk account represents a person. A nullable nickname is
@@ -6935,7 +6913,6 @@ A room actor records only a host-known account id and safe name. The current
 account can lend a picture only to a matching recorded id; old anonymous entries
 remain You. User message grouping includes recorded identity so a new person is
 introduced with their own header. No image, email or credential enters an actor.
-
 
 ## A runtime that has completed a turn is proven ready — 2026-11-21
 
@@ -7239,11 +7216,9 @@ Asking is the caller's to opt into: the dialogs send `independent` on every dry 
 
 Rejected: treating two different runtimes on different model families as independent when a provider is unreadable (a runtime's name decides nothing here, and a gateway can route either anywhere), and asking at the step instead of at the start (the writer's work is already paid for by then).
 
-
 ## Transcript loopback links open the conversation's Browser pane — 2026-11-22
 
 A local server URL in an answer went to the system browser, leaving the person and agent looking at different pages (#2325). An ordinary click on an HTTP or HTTPS link to localhost, IPv4 loopback or IPv6 loopback now opens the existing Browser pane under the answer's conversation profile. Modified clicks keep their normal navigation. The URL is parsed before its host is matched, so a host prefix cannot redirect this choice. Other hosts keep their existing destination; the pane's Open in default browser remains the explicit way out. The browser tool description names the shared visible pane, local dev servers and console inspection, while respecting the person's Pages open setting. Rejected: intercepting shell commands, guessing which network hosts are development servers, or creating a second browser surface.
-
 
 ## A conversation lists only the servers its agent owns — 2026-11-22
 
@@ -7306,11 +7281,9 @@ Rejected: a third outcome on the person step in the Flow file (`review-again` be
 
 Rejected: a three-step checklist in the pane (Option B: a fixed sequence for something most people finish in one click, and a "Hide it" control to keep), and a one-time dialog that picks the runtime before the pane (Option C: a modal in front of the first thing a person sees, and a choice the composer's runtime menu already offers). Also not done: a runtime that comes with the app (none does today), and a reset time on an out-of-quota row (only the draft's runtime's window is read).
 
-
 ## A saved project command is a terminal command — 2026-11-22
 
 A project keeps one run command in the host’s existing local project preferences, keyed by its resolved main checkout so worktrees share it (#2330). Project settings admits the canonical main checkout of an open linked worktree through the same repository-aware admission as provenance controls; unrelated repositories remain refused. Project settings edits it; conversation Details runs it in that conversation’s checkout on an explicit click. The command is sent as shell text to terminal/open; the host selects the same executable as an ordinary terminal (COMSPEC on Windows, SHELL or /bin/sh elsewhere) and its command flags, using the same provider selection, sandbox, permission inheritance, startup acknowledgement and confinement as an ordinary terminal. It never starts an agent turn. A terminal/stop control kills only the existing provider handle and keeps scrollback; Run again remains the terminal’s restart action. Rejected: another host process runner, automatic command execution on save, and guessing a command from repository files.
-
 
 ## Worktree setup is an explicit terminal action — 2026-11-22
 
@@ -8028,7 +8001,6 @@ new.
 Rule: a phone method that changes what an agent may do moves it only toward the
 start of the adapter's `carefulOrder`, refuses any choice with `risk`, and
 reaches the same host method the window uses.
-
 
 ## A permission level says under its name what it lets through — 2026-12-09
 
@@ -10550,3 +10522,23 @@ one can be built on the same read when there is a reason to.
   not a Git observation, and its replay budget is sized for capture.
 - **Rejected:** inferring delivered files from the turn's diff. The diff says
   what changed, not what the result is.
+
+## A plugin Flow keeps its provider and records each job once — 2026-12-21
+
+A personal or project file wins over a plugin template, and a plugin wins
+over a built-in. A collision between plugins makes that choice unavailable.
+Silently choosing a provider could turn a familiar name into different work.
+Only the current desk process remembers unavailable descriptions. A selected
+template remains bound to its provider even if all its steps use Agents.
+
+The same project policy decides a declared action whether a conversation or
+a Flow asks. Observe records the decision and ends the Flow before the job.
+Ask can offer a standing choice only where the action allows it. Act records
+a yes without a prompt. A recorded decision can explain a Run after restart
+but can never recreate authorization to perform an external action.
+
+The Run owns the sequence of preparation, association, consumption and
+terminal facts. A `FlowStepRecorder` can rebuild from those persisted events,
+deduplicating by Run, operation and phase. This keeps one record of what
+happened when a process dies between an external effect and its result.
+Uncertain work needs inspection before a fresh attempt.

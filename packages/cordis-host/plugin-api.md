@@ -951,10 +951,19 @@ ConsentSpendRequest: interface
 readonly ConsentSpendRequest.action: string
 readonly ConsentSpendRequest.details?: Readonly<Record<string, boolean | number | string>>
 ConsentVerdict: type = "no" | "observe" | "yes"
+FlowStepIdentity: interface
+readonly FlowStepIdentity.card: number
+readonly FlowStepIdentity.kind: "consent" | "job"
+readonly FlowStepIdentity.operation: string
+readonly FlowStepIdentity.role: string
+readonly FlowStepIdentity.run: string
+FlowsApi: interface
+FlowsApi.define: (id: string, spec: { readonly source: string }) => () => void
 readonly HarnessContext.app: AppApi
 readonly HarnessContext.artifacts: ArtifactsApi
 readonly HarnessContext.config: ConfigApi
 readonly HarnessContext.consent: ConsentApi
+readonly HarnessContext.flows: FlowsApi
 readonly HarnessContext.jobs: JobsApi
 readonly HarnessContext.notify: NotifyApi
 readonly HarnessContext.runRecord: RunRecordApi
@@ -970,6 +979,7 @@ readonly JobHandle.signal: AbortSignal
 readonly JobHandle.workDir: string
 JobKindSpec: interface
 readonly JobKindSpec.description?: string
+readonly JobKindSpec.flowAction?: string
 readonly JobKindSpec.inputSchema?: Readonly<Record<string, unknown>>
 JobKindSpec.run: (input: Record<string, unknown>, job: JobHandle) => unknown
 readonly JobKindSpec.title: string
@@ -989,6 +999,7 @@ readonly PluginJob.conversation.sessionId: string
 readonly PluginJob.createdAt: number
 readonly PluginJob.endedAt?: number
 readonly PluginJob.error?: string
+readonly PluginJob.flow?: FlowStepIdentity
 readonly PluginJob.id: string
 readonly PluginJob.kind: string
 readonly PluginJob.plugin: string

@@ -48,6 +48,7 @@ export interface RegisteredPlugin {
    * as a signed request is through `ctx.http.fetch`, checks here.
    */
   readonly proposedApi: ReadonlySet<string>
+  readonly actionIds: ReadonlySet<string>
 }
 
 export class HostRuntime {
@@ -94,6 +95,7 @@ export class HostRuntime {
     permissions: PluginPermissions,
     toolsDescription?: string,
     proposedApi: readonly string[] = [],
+    actionIds: readonly string[] = [],
   ): { entry: RegisteredPlugin; meta: Record<symbol, unknown> } {
     const entry: RegisteredPlugin = {
       instanceId,
@@ -101,6 +103,7 @@ export class HostRuntime {
       gate: new PermissionGate(permissions, () => this.workspace.root, () => this.inOtherCheckout),
       ...(toolsDescription ? { toolsDescription } : {}),
       proposedApi: new Set(proposedApi),
+      actionIds: new Set(actionIds),
     }
     this.#byInstance.set(instanceId, entry)
     return { entry, meta: { [OWNER]: instanceId } }

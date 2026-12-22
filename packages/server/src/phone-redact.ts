@@ -35,6 +35,11 @@ const ASSIGNMENT_VALUE = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:bearer|basi
 
 const SECRET_NAME = /(?:^|[_-])(?:password|passwd|pass|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|bearer|credentials?)(?:[_-]|$)/i
 
+// A structured key can contain punctuation where the assignment scanner starts a new word, as in db.password.
+export const phoneSecretName = (name: string): boolean => SECRET_NAME.test(
+  name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^a-zA-Z0-9]+/g, '_'),
+)
+
 type Edit = (from: number, to: number, size: number) => void
 
 const withoutSecretValues = (text: string, edit?: Edit): string => {
@@ -43,9 +48,7 @@ const withoutSecretValues = (text: string, edit?: Edit): string => {
   for (const match of text.matchAll(ASSIGNMENT_KEY)) {
     if (match.index < at) continue
     const prefix = match[0]
-    const key = prefix.replace(/["' \t]*[:=][ \t]*$/, '').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-      .replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[ \t]+/g, '_')
-    if (!SECRET_NAME.test(key)) continue
+    if (!phoneSecretName(prefix.replace(/["' \t]*[:=][ \t]*$/, ''))) continue
     const value = ASSIGNMENT_VALUE.exec(text.slice(match.index + prefix.length))?.[0]
     if (!value) continue
     result += text.slice(at, match.index) + prefix + '…'

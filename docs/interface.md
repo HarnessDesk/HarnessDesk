@@ -3108,9 +3108,23 @@ trigger Goal's receipt keeps that same origin and stop reason.
 
 ## Flows
 
+A plugin Flow names its provider. Choose it in **New Team** to preview the
+job titles, inputs, time limits and consent target. Preview shows whether
+the Run stops, asks first or proceeds under a standing answer, with the
+date when available. Only Agent roles need
+seat choices. A provider change invalidates the selection. Select the Flow
+again to review the new version. Open a template in **Flows** to inspect
+its source or customize a project or personal copy. The visual editor preserves host
+roles. Use the file editor on a copy for complex job inputs.
+
+**Tasks** shows host-owned job and consent cards. Job progress, logs and
+Stop use the same job as Activity. A live question also appears in the
+Inbox. Check the full action and target input before answering. Once closed,
+the card and Run show the recorded outcome without answer controls.
+
 **Flows**, after Teams in the left column, opens a wide page of cards. Its
-heading, **New Flow** and an origin filter (All, Built in, or a project) share
-the first body row; search follows below and the bar keeps its tools. A card
+heading, **New Flow** and an origin filter (All origins, Built in, Plugin
+when available, or a project) share the first body row; search follows below and the bar keeps its tools. A card
 names the Flow and its origin, draws its actual steps and rules as a mini
 graph, carries its short summary and counts recorded Runs of
 that policy. Shared user and built-in entries appear once; a project's own

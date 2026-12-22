@@ -1,6 +1,6 @@
 import type { BoardEvidence, CardEvidence, EvidenceView } from './evidence.js'
 import type { FlowRole, FlowRun } from './flow.js'
-import type { FlowExecution } from './flow-policy.js'
+import type { FlowExecution, FlowPolicyRole } from './flow-policy.js'
 import type { Intent } from './team.js'
 
 import { isPersonReviewStep } from './flow-policy.js'
@@ -54,7 +54,7 @@ export const flowRoleOf = (intent: Intent, run: FlowRun | undefined): FlowRole |
 
 /** What a card is to the flow that opened it: whose step, and the words that step may answer. */
 export interface FlowStep {
-  readonly kind: FlowRole['kind']
+  readonly kind: FlowPolicyRole['kind']
   readonly outcomes: readonly string[]
   /** Whether the run that opened it is stopped for a person (`stalled`), rather than running. */
   readonly stopped: boolean

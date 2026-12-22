@@ -4,9 +4,13 @@ import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { parseClientMessage, ValidationError, contributionId, GLOBAL_SCOPE, NO_PERMISSIONS, pluginInstanceId, type JobContribution, type PluginInstance } from '@harnessdesk/protocol'
 import type { AgentEntry, AttachmentDeclaration, CeilingLevel, FlowSeat, SeatPlan, SeatReason } from '@harnessdesk/protocol'
 
-import { CHANGED_PREVIEW, FlowPreviews, LEGACY_START, agentOnSteps, independenceQuestion, stepNamesOf, stepsPhrase, type FlowPreviewPort } from '../src/flow-preview.js'
+import { checkFlowJobSchema } from '../src/flow-step-inputs.js'
+import { FlowCatalog } from '../src/flow-catalog.js'
+import { PluginFlows } from '../src/plugin-flows.js'
+import { CHANGED_PREVIEW, FlowPreviews, FlowStepValidation, LEGACY_START, agentOnSteps, independenceQuestion, stepNamesOf, stepsPhrase, type FlowPreviewPort } from '../src/flow-preview.js'
 import { rig as consentRig } from './fixtures/intake-consent.js'
 import { AttachmentsPlane } from '../src/attachments/plane.js'
 import { bundleDigest } from '../src/attachments/catalog.js'
@@ -1050,4 +1054,335 @@ test('a winner that only reads differently at Start still redeems; the seat itse
   const again = await previews.preview('/repo', FLOW, {})
   state.winner = { runtime: 'beta' }
   assert.equal(await previews.redeem(again.token!, '/repo', FLOW, {}), null, 'a moved winner still refuses')
+})
+
+const source = `version: 2
+name: Archive
+inputs:
+  scheme: { label: Scheme, default: App }
+roles:
+  make: { kind: job, job: { plugin: release, kind: archive, input: { scheme: { $ref: inputs.scheme } } } }
+  ask: { kind: consent, consent: { plugin: release, action: publish, for: upload, details: { build: { $ref: steps.make.result.build } } } }
+  upload: { kind: job, job: { plugin: release, kind: upload, input: { build: { $ref: steps.make.result.build } } } }
+seed: { role: make, title: Make }
+rules:
+  - { on: make, when: { every: [succeeded] }, then: { role: ask, title: Ask } }
+  - { on: ask, when: { every: [yes] }, then: { role: upload, title: Upload } }
+complete: { upload: [succeeded] }
+`
+const plugin: PluginInstance = {
+  instanceId: pluginInstanceId('release-1'), identity: { id: 'release', name: 'Release', version: '1', source: { kind: 'builtin' } },
+  enabled: true, state: { type: 'active' }, revision: 1, permissions: NO_PERMISSIONS, injects: [], provides: [], contributions: [],
+  actions: [{ id: 'publish', sentence: 'Publish {build}', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false }],
+}
+const jobs: JobContribution[] = ['archive', 'upload'].map((name, index) => ({
+  kind: 'job', id: contributionId(name), owner: plugin.instanceId, revision: 1, scope: GLOBAL_SCOPE, name, title: name, ...(index ? { flowAction: 'publish' } : {}),
+  inputSchema: { type: 'object', properties: { [index ? 'build' : 'scheme']: { type: 'string' } }, required: [index ? 'build' : 'scheme'], additionalProperties: false },
+}))
+const setup = () => {
+  const plugins = new PluginFlows()
+  plugins.refresh([plugin], [], jobs)
+  const identity = { id: 'folder-1' }
+  const reads: string[] = []
+  const flowSteps = new FlowStepValidation(plugins, async root => { reads.push(root); return identity.id })
+  const previews = new FlowPreviews({
+    flowSteps, confine: async () => {}, now: () => 1,
+    agents: async () => assert.fail('unexpected roster read'), previewAgent: async () => assert.fail('unexpected seating'),
+  })
+  return { plugins, identity, reads, flowSteps, previews }
+}
+
+test('preview uses only declarations and project reads, leaving ancestor data unresolved', async () => {
+  const { previews, reads, flowSteps } = setup()
+  const preview = await previews.preview('/repo', source)
+  assert.deepEqual(preview.problems, [])
+  assert.ok(preview.token)
+  assert.deepEqual(preview.seats, [])
+  assert.deepEqual(preview.hostSteps?.map(step => [step.role, step.description, step.timeout, step.unresolved]), [
+    ['make', 'archive', 3600, []], ['ask', 'Publish ‹build›', 86400, ['steps.make.result.build']], ['upload', 'upload', 3600, ['steps.make.result.build']],
+  ])
+  assert.deepEqual(preview.hostSteps?.[0]?.input, { scheme: 'App' })
+  assert.equal(preview.hostSteps?.[1]?.target, 'upload')
+  const filled = await previews.preview('/repo', source.replaceAll('steps.make.result.build', 'inputs.scheme'))
+  assert.equal(filled.hostSteps?.[1]?.description, 'Publish “App”')
+  const redeemed = await previews.redeem(preview.token, '/repo', source, {})
+  assert.ok(redeemed)
+  const { document, providers } = redeemed.compiled
+  assert.ok(document.format === 'agents')
+  const role = document.flow.roles[2]!
+  assert.ok(role.kind === 'job')
+  await flowSteps.validate('/repo', providers, role, { build: '47' })
+  assert.ok(reads.every(root => root === '/repo'))
+  await assert.rejects(flowSteps.validate('/other', providers, role, { build: '47' }))
+  await assert.rejects(flowSteps.validate('/repo', providers, role, { build: 47 }))
+  await assert.rejects(flowSteps.validate('/repo', providers, role, { build: '47', workspaceRoot: '/other' }))
+})
+
+test('removed kind, changed action, schema, same-version replacement or changed project invalidate redemption', async () => {
+  for (const change of ['kind', 'action', 'schema', 'replacement', 'project']) {
+    const { plugins, identity, previews } = setup()
+    const { token } = await previews.preview('/repo', source)
+    assert.ok(token)
+    if (change === 'project') identity.id = 'folder-2'
+    else if (change === 'kind') plugins.refresh([plugin], [], jobs.slice(1))
+    else if (change === 'action') plugins.refresh([{ ...plugin, actions: [{ ...plugin.actions![0]!, sentence: 'Send {build}' }] }], [], jobs)
+    else if (change === 'schema') plugins.refresh([plugin], [], jobs.map(job => ({ ...job, inputSchema: { type: 'object' } })))
+    else {
+      const instanceId = pluginInstanceId('release-2')
+      plugins.refresh([{ ...plugin, instanceId }], [], jobs.map(job => ({ ...job, owner: instanceId })))
+    }
+    assert.equal(await previews.redeem(token, '/repo', source, {}), null, change)
+  }
+})
+
+test('invalid static fields and unavailable declarations refuse tokens and describe the affected step', async () => {
+  const { plugins, previews } = setup()
+  assert.equal((await previews.preview('/repo', source.replace('{ $ref: inputs.scheme }', '42'))).token, null)
+  plugins.refresh([plugin], [], jobs.slice(1))
+  const preview = await previews.preview('/repo', source)
+  assert.equal(preview.token, null)
+  assert.equal(preview.hostSteps?.[0]?.available, false)
+  assert.match(preview.problems[0]?.text ?? '', /archive/)
+})
+
+test('unsupported schema checks fail explicitly even below deferred result references', async () => {
+  const { plugins, previews } = setup()
+  plugins.refresh([plugin], [], [jobs[0]!, { ...jobs[1]!, inputSchema: { properties: { build: { pattern: '.*' } } } }])
+  const preview = await previews.preview('/repo', source)
+  assert.equal(preview.token, null)
+  assert.match(preview.problems[0]?.text ?? '', /unsupported.*pattern/i)
+})
+
+const writerTemplate = 'version: 2\nname: Write\nroles:\n  author: { kind: agent, uses: writer }\nseed: { role: author, title: Write }\nrules: []\n'
+const selectedTemplate = (text = writerTemplate) => {
+  const root = tempDir('hd-preview-plugin-')
+  const plugins = new PluginFlows()
+  const catalogue = new FlowCatalog({ plugins, confine: async () => {} })
+  const flow = { kind: 'flow' as const, owner: plugin.instanceId, id: contributionId('f'), revision: 1, name: 'archive', scope: GLOBAL_SCOPE, source: text }
+  plugins.refresh([plugin], [flow], jobs)
+  const pluginSource = { root, id: flow.name, plugin: 'release', contributionId: flow.id, revision: plugins.revision }
+  const flowSteps = new FlowStepValidation(plugins, async project => project, catalogue)
+  const previews = new FlowPreviews({ ...rig().port, flowSteps })
+  const preview = () => previews.preview(root, text, {}, undefined, undefined, { pluginSource })
+  return { root, plugins, flow, pluginSource, flowSteps, previews, preview }
+}
+
+test('selected plugin source withdrawn before preview is refused even for an agent-only template', async () => {
+  const { preview, plugins } = selectedTemplate()
+  plugins.refresh([], [], [])
+  assert.equal((await preview()).token, null)
+})
+
+test('a selected template changes after preview while an identical personal copy stays independent', async () => {
+  const { root, plugins, flow, preview, previews } = selectedTemplate()
+  const selected = await preview()
+  const copy = await previews.preview(root, writerTemplate)
+  assert.ok(selected.token)
+  assert.ok(copy.token)
+  plugins.refresh([plugin], [{ ...flow, source: writerTemplate + '\n' }], jobs)
+  assert.equal(await previews.redeem(selected.token, root, writerTemplate, {}), null)
+  assert.ok(await previews.redeem(copy.token, root, writerTemplate, {}))
+})
+
+test('a selected source is checked at dispatch when a project copy shadows it', async () => {
+  const { root, preview, previews, flowSteps } = selectedTemplate(source)
+  const selected = await preview()
+  assert.ok(selected.token)
+  const redeemed = await previews.redeem(selected.token, root, source, {})
+  assert.ok(redeemed?.compiled.document.format === 'agents')
+  const role = redeemed.compiled.document.flow.roles[0]!
+  assert.ok(role.kind === 'job')
+  const { mkdir, writeFile } = await import('node:fs/promises')
+  await mkdir(join(root, '.harnessdesk/flows'), { recursive: true })
+  await writeFile(join(root, '.harnessdesk/flows/archive.yml'), source)
+  await assert.rejects(flowSteps.validate(root, redeemed.compiled.providers, role, { scheme: 'App' }))
+})
+
+test('preview inputs carry a bounded plugin selection through both preview methods', () => {
+  const { root, pluginSource } = selectedTemplate()
+  for (const [method, params] of [['flow/preview', { root }], ['authoring/start/preview', { context: { kind: 'project', root } }]] as const) {
+    const call = (revision: number) => parseClientMessage({ id: 1, method, params: { ...params, source, vars: {}, pluginSource: { ...pluginSource, revision } } })
+    call(1)
+    assert.throws(() => call(-1), ValidationError)
+  }
+})
+
+test('job root inputs must be objects even for permissive schemas', async () => {
+  const { plugins, previews, flowSteps } = setup()
+  plugins.refresh([plugin], [], jobs.map(job => ({ ...job, inputSchema: {} })))
+  const preview = await previews.preview('/repo', source)
+  assert.ok(preview.compiled.document.format === 'agents')
+  const role = preview.compiled.document.flow.roles[0]!
+  assert.ok(role.kind === 'job')
+  for (const input of [42, null, [], 'string', true]) {
+    const text = source.replace('{ scheme: { $ref: inputs.scheme } }', JSON.stringify(input))
+    assert.equal((await previews.preview('/repo', text)).token, null)
+    await assert.rejects(flowSteps.validate('/repo', preview.compiled.providers, role, input))
+  }
+})
+
+test('dispatch rechecks the redeemed provider even after an identical provider restarts', async () => {
+  const { plugins, previews, flowSteps } = setup()
+  const preview = await previews.preview('/repo', source)
+  assert.ok(preview.token)
+  const redeemed = await previews.redeem(preview.token, '/repo', source, {})
+  assert.ok(redeemed?.compiled.document.format === 'agents')
+  const role = redeemed.compiled.document.flow.roles[1]!
+  assert.ok(role.kind === 'consent')
+  await flowSteps.validate('/repo', redeemed.compiled.providers, role, { build: '47' })
+  plugins.refresh([], [], [])
+  plugins.refresh([plugin], [], jobs)
+  await assert.rejects(flowSteps.validate('/repo', redeemed.compiled.providers, role, { build: '47' }), /changed/)
+})
+
+test('array bounds, item types, choices, constants and object keys are enforced at preview', async () => {
+  const { plugins, previews } = setup()
+  plugins.refresh([plugin], [], [{ ...jobs[0]!, inputSchema: {
+    type: 'object', required: ['scheme'], additionalProperties: false,
+    properties: { scheme: { type: 'array', minItems: 1, maxItems: 2, items: { type: 'integer', minimum: 1, maximum: 5, enum: [0, 2, 4, 6] } },
+      channel: { const: 'test' } },
+  } }, jobs[1]!])
+  const preview = (fields: string) => previews.preview('/repo', source.replace('scheme: { $ref: inputs.scheme }', fields))
+  assert.ok((await preview('scheme: [2, 4], channel: test')).token)
+  for (const fields of ['scheme: [2, 4, 2]', 'scheme: []', 'scheme: [0]', 'scheme: [6]', 'scheme: [3]', 'scheme: ["2"]',
+    'scheme: [2], channel: public', 'scheme: [2], other: 0', 'channel: test']) {
+    assert.equal((await preview(fields)).token, null, fields)
+  }
+})
+
+test('schema budgets include declaration data and repeated enum, type and required checks', () => {
+  for (const schema of [{ enum: Array(9000).fill('a') }, { required: Array(9000).fill('k') },
+    { type: Array(9000).fill('object') }, { examples: ['x'.repeat(66000)] }]) {
+    assert.throws(() => checkFlowJobSchema(schema, { k: 1 }), /complex|64 KiB/)
+  }
+  const values = Array.from({ length: 128 }, (_, i) => i)
+  for (const [items, value] of [
+    [{ enum: values }, 127],
+    [{ type: [...Array<string>(128).fill('boolean'), 'object'] }, {}],
+    [{ required: Array<string>(128).fill('k') }, { k: 1 }],
+    [{ const: values }, values],
+  ] as const) {
+    assert.throws(() => checkFlowJobSchema({ items }, Array(100).fill(value)), /complex/)
+  }
+})
+
+test('a true subschema passes deferred descendants to a parent constant until dispatch', async () => {
+  const { plugins, previews, flowSteps } = setup()
+  const inputSchema = { const: { payload: { id: 1 } }, properties: { payload: true } }
+  plugins.refresh([{ ...plugin, actions: [{ ...plugin.actions![0]!, sentence: 'Publish build' }] }], [], [jobs[0]!, { ...jobs[1]!, inputSchema }])
+  const text = source.replace('input: { build: { $ref: steps.make.result.build } }', 'input: { payload: { id: { $ref: steps.make.result.build } } }')
+  const preview = await previews.preview('/repo', text)
+  assert.deepEqual(preview.problems, [])
+  assert.ok(preview.token)
+  assert.ok(preview.compiled.document.format === 'agents')
+  const role = preview.compiled.document.flow.roles[2]!
+  assert.ok(role.kind === 'job')
+  await flowSteps.validate('/repo', preview.compiled.providers, role, { payload: { id: 1 } })
+  await assert.rejects(flowSteps.validate('/repo', preview.compiled.providers, role, { payload: { id: 2 } }), /constant/)
+})
+
+test('repeated input expansion refuses preview without returning the oversized payload', async () => {
+  const { previews } = setup()
+  const text = source.replace('scheme: { $ref: inputs.scheme }', 'scheme: { $ref: inputs.scheme }, extra: { $ref: inputs.scheme }')
+  for (const size of [32765, 60000]) {
+    const preview = await previews.preview('/repo', text, { scheme: 'x'.repeat(size) })
+    assert.equal(preview.token, null)
+    assert.match(preview.problems[0]?.text ?? '', /64 KiB/)
+    assert.deepEqual(preview.hostSteps?.[0]?.input, { scheme: { $ref: 'inputs.scheme' }, extra: { $ref: 'inputs.scheme' } })
+  }
+})
+
+test('a fresh provider process with the same first revision cannot inherit a job pin', async () => {
+  const first = setup()
+  const second = setup()
+  const preview = await first.previews.preview('/repo', source)
+  const role = preview.compiled.document.flow.roles.find(one => one.id === 'upload')
+  assert.ok(role?.kind === 'job')
+  await assert.rejects(second.flowSteps.validate('/repo', preview.compiled.providers, role, { build: '47' }), /changed/)
+})
+
+test('trigger closure pins a selected Agent template across replacement and withdrawal', async () => {
+  const { TriggerClosures } = await import('../src/intake/consent.js')
+  const { parseTriggers } = await import('../src/intake/definition.js')
+  const definition = parseTriggers('- id: write\n  on: pull-request\n  opens: { flow: archive }\n').definitions[0]!
+  const text = 'version: 2\nname: Write\nroles:\n  author: { kind: agent, uses: writer }\nseed: { role: author, title: Write }\nrules: []\n'
+  const { root, plugins, flow, previews } = selectedTemplate(text)
+  const catalogue = new FlowCatalog({ plugins, confine: async () => {} })
+  const closures = new TriggerClosures({
+    flowSource: (project, id) => catalogue.resolve(project, id),
+    preview: (project, source, againRole, pluginSource) => previews.freeze(project, source, { unattended: true, againRole, pluginSource }),
+  })
+  const original = await closures.freeze(root, definition)
+  assert.equal(original.preview?.compiled.pluginSource?.plugin, 'release')
+  plugins.refresh([plugin], [{ ...flow, revision: 2 }], jobs)
+  assert.notEqual((await closures.freeze(root, definition)).digest, original.digest)
+  const { mkdir, writeFile } = await import('node:fs/promises')
+  await mkdir(join(root, '.harnessdesk/flows'), { recursive: true })
+  await writeFile(join(root, '.harnessdesk/flows/archive.yml'), text)
+  const copy = await closures.freeze(root, definition)
+  plugins.refresh([], [], [])
+  assert.equal((await closures.freeze(root, definition)).digest, copy.digest)
+  assert.equal(copy.preview?.compiled.pluginSource, undefined)
+})
+
+test('a guarded Flow job cannot skip its provider’s action or borrow another action', async () => {
+  const { plugins, previews } = setup()
+  const other = { ...plugin.actions![0]!, id: 'testing', fromNowOn: true, defaultMode: 'act' as const, audience: 'private' as const }
+  plugins.refresh([{ ...plugin, actions: [{ ...plugin.actions![0]!, defaultMode: 'off' }, other] }], [], jobs)
+  for (const text of [
+    source.replace(/^  ask:.*\n/m, '').replace(/^  - \{ on: ask.*\n/m, '').replace('role: ask', 'role: upload'),
+    source.replace('action: publish', 'action: testing'),
+  ]) {
+    const preview = await previews.preview('/repo', text)
+    assert.equal(preview.token, null)
+    assert.match(preview.problems.map(item => item.text).join(' '), /consent.*publish/i)
+  }
+})
+
+test('consent cannot cover an unguarded job, including after a provider changes its declaration', async () => {
+  const { plugins, previews, flowSteps } = setup()
+  const preview = await previews.preview('/repo', source)
+  assert.ok(preview.token)
+  const role = preview.compiled.document.flow.roles.find(item => item.id === 'upload')
+  assert.ok(role?.kind === 'job')
+  const unguarded = jobs.map(({ flowAction: _action, ...job }) => job)
+  plugins.refresh([plugin], [], unguarded)
+  await assert.rejects(flowSteps.validate('/repo', preview.compiled.providers, role, { build: '42' }), /changed/)
+  const next = await previews.preview('/repo', source)
+  assert.equal(next.token, null)
+  assert.match(next.problems.map(item => item.text).join(' '), /does not guard/i)
+})
+
+test('consent preview refuses a headline for a different build and fills it from job input alone', async () => {
+  const { previews } = setup()
+  const text = source.replace('{ $ref: steps.make.result.build }', '"1.0"').replace('{ $ref: steps.make.result.build }', '"9.9"')
+  const conflict = await previews.preview('/repo', text)
+  assert.equal(conflict.token, null)
+  assert.match(conflict.problems.map(item => item.text).join(' '), /build.*job input/i)
+  const target = await previews.preview('/repo', text.replace('details: { build: "1.0" }', 'details: {}'))
+  assert.ok(target.token, JSON.stringify(target.problems))
+  assert.equal(target.hostSteps?.[1]?.description, 'Publish “9.9”')
+})
+
+test('consent preview defers build equality when either side comes from an earlier job', async () => {
+  const { previews } = setup()
+  const ref = '{ $ref: steps.make.result.build }'
+  for (const field of ['details', 'input']) {
+    const text = source.replace(`${field}: { build: ${ref} }`, `${field}: { build: "9.9" }`)
+    const preview = await previews.preview('/repo', text)
+    assert.ok(preview.token, JSON.stringify(preview.problems))
+    assert.deepEqual(preview.hostSteps?.[1]?.unresolved, ['steps.make.result.build'])
+  }
+})
+
+test('consent preview refuses a detail still to come against a job input that is an object', async () => {
+  const { previews } = setup()
+  const ref = '{ $ref: steps.make.result.build }'
+  const text = source
+    .replace(`details: { build: ${ref} }`, `details: { build: ${ref}, metadata: ${ref} }`)
+    .replace(`input: { build: ${ref} }`, `input: { build: ${ref}, metadata: { channel: "stable" } }`)
+  assert.notEqual(text, source)
+  const preview = await previews.preview('/repo', text)
+  assert.equal(preview.token, null)
+  assert.match(JSON.stringify(preview.problems), /Consent detail “metadata” conflicts with the job input/)
 })

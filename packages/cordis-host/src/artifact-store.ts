@@ -55,6 +55,8 @@ export interface ArtifactPutRequest {
 }
 
 export interface ArtifactStoreOptions {
+  readonly pinned?: (job: string) => boolean
+  readonly cleanupReady?: () => boolean
   readonly directory: string
   readonly now?: () => number
   /** The largest artifact kept, in bytes. 4 GiB unless the host says. */
@@ -326,6 +328,7 @@ export class ArtifactStore {
   cleanup(group?: { readonly project: string; readonly plugin: string; readonly kind: ArtifactKind }): Promise<number> {
     return this.#serially(async () => {
       await this.load()
+      if (this.#options.cleanupReady?.() === false) return 0
       let removed = 0
       const now = this.#now
       const projects = group ? [this.#projects.get(group.project)].filter((entry): entry is Project => entry !== undefined) : [...this.#projects.values()]
@@ -342,7 +345,7 @@ export class ArtifactStore {
         for (const list of groups.values()) {
           newestFirst(list).forEach((facts, index) => {
             const expired = 'days' in facts.retention ? now - facts.createdAt > facts.retention.days * DAY_MS : index >= facts.retention.keep
-            if (expired) gone.push(facts)
+            if (expired && !(facts.job && this.#options.pinned?.(facts.job))) gone.push(facts)
           })
         }
         for (const facts of gone) project.artifacts.delete(facts.id)

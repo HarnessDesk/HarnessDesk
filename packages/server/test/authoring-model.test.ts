@@ -278,3 +278,22 @@ test('trigger output uses intake vocabulary', () => {
   assert.throws(() => writeTriggers([{ ...definitions[0]!, again: { role: 'reviewer', title: 'Something else', detail: null } }]), /again/)
   assert.throws(() => writeTriggers([definitions[0]!, definitions[0]!]), /twice/)
 })
+
+test('visual edits preserve plugin consent, typed job inputs and source comments', () => {
+  const source = `version: 2
+name: Release
+roles:
+  # Keep the release approval.
+  ask: { kind: consent, consent: { plugin: release, action: publish, for: upload, details: { build: 42 } } }
+  upload: { kind: job, job: { plugin: release, kind: upload, input: { build: 42, flag: true, extra: [false, 3] } } }
+seed: { role: ask, title: Approve }
+rules:
+  - { on: ask, when: { every: [yes] }, then: { role: upload, title: Upload } }
+complete: { upload: [succeeded] }
+`
+  const flow = flowOf(source)
+  const edited = { ...flow, name: 'Release files' }
+  const result = writeShape(edited, source)
+  assert.deepEqual(flowOf(result), edited)
+  assert.match(result, /# Keep the release approval/)
+})

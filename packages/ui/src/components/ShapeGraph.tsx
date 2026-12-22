@@ -25,6 +25,7 @@ const roleWord = (policy: FlowPolicy, id: string): string => {
   const role = policy.roles.find((one) => one.id === id)
   if (!role) return id
   if (role.kind === 'agent') return `${role.uses.join(', ') || 'no Agent yet'} — ${role.grant}${role.count && role.count > 1 ? ` ×${role.count}` : ''}`
+  if (role.kind === 'job' || role.kind === 'consent') return role.kind === 'job' ? `${role.job.plugin} · ${role.job.kind}` : `${role.consent.plugin} · ${role.consent.action} → ${role.consent.for}`
   if (role.kind === 'check') return role.check.run || 'no command yet'
   return role.outcomes.join(', ') || 'no outcomes yet'
 }

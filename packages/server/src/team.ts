@@ -1628,6 +1628,7 @@ export class Team {
     const board = this.#mutableBoardById(room)
     const intent = board.intents.find((entry) => entry.id === id)
     if (!intent) throw Object.assign(new Error(`There is no card #${id} on this board.`), { wireCode: 'cardMissing' })
+    if (intent.hostStep && !origin) throw Object.assign(new Error('Only the host may change this Flow card.'), { wireCode: 'refused' })
     /* The same answer to a card already answered that way is a retry (a
        person's pick answered once, a second press), not news: nothing is
        signalled or handed to its flow twice. A changed person answer and
@@ -2483,6 +2484,7 @@ export class Team {
        * carrying it is returned rather than added again, and one carrying it
        * with different content is refused: a replay never forks a round.
        */
+      hostStep?: Intent['hostStep']
       dispatch?: string
     },
     by: TeamActor,
@@ -2491,7 +2493,7 @@ export class Team {
     if (args.dispatch) {
       const found = board.intents.find((intent) => intent.dispatch === args.dispatch)
       if (found) {
-        const same = found.title === args.title.trim() && (found.detail ?? null) === (args.detail?.trim() || null)
+        const same = found.hostStep === args.hostStep && found.title === args.title.trim() && (found.detail ?? null) === (args.detail?.trim() || null)
           && (found.role ?? null) === (args.role.trim() || null)
           && JSON.stringify([...found.dependsOn].sort((a, b) => a - b)) === JSON.stringify([...new Set(args.dependsOn ?? [])].filter((dep) => board.intents.some((intent) => intent.id === dep)).sort((a, b) => a - b))
         if (!same) throw new Error(`Card #${found.id} was already opened for this step with different content, so nothing was added.`)
@@ -2636,6 +2638,7 @@ export class Team {
     /* Addressed work, before anything else is decided about it. A card with
        no role reaches this and passes, which is every card on every board
        that has no flow. */
+    if (intent.hostStep) return 'Refused: only the host may claim this Flow card.'
     const misaddressed = this.#misaddressed(board, intent, caller)
     if (misaddressed) return misaddressed
 
@@ -2969,6 +2972,7 @@ export class Team {
     const held = (since?: number): { intent: Intent } | { refused: string } => {
       const intent = board.intents.find((entry) => entry.id === intentId)
       if (!intent) return { refused: `There is no card #${intentId}.` }
+      if (intent.hostStep) return { refused: 'Refused: only the host may complete this Flow card.' }
       if (
         intent.state !== 'claimed' ||
         !intent.claim ||
@@ -3075,6 +3079,7 @@ export class Team {
     if (this.#boardOf(this.#caller(scope)) !== board) return 'Refused: you left this room before the release could be made.'
     this.#assertMutable(board)
     const intent = board.intents.find((entry) => entry.id === intentId)
+    if (intent?.hostStep) return 'Refused: only the host may release this Flow card.'
     if (!intent) return `There is no card #${intentId}.`
     if (
       intent.state !== 'claimed' ||
@@ -4869,6 +4874,7 @@ export class Team {
       /** Who the card is for. Only a flow sets this; everything else adds open work. */
       role?: string
       /** The host's dispatch key, for a card a flow opened. */
+      hostStep?: Intent['hostStep']
       dispatch?: string
     },
     by: TeamActor,
@@ -4902,6 +4908,7 @@ export class Team {
          open to anybody rather than merely missing a field. */
       role: args.role?.trim() || null,
       ...(args.dispatch ? { dispatch: args.dispatch } : {}),
+      ...(args.hostStep ? { hostStep: args.hostStep } : {}),
       outcome: null,
       claim: null,
       blockedReason: null,

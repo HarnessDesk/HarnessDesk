@@ -1193,6 +1193,8 @@ export interface LeadDeskSummary {
   readonly runningMore: number
   /** Up to twenty attention items, including those outside recent. May overlap recent. */
   readonly needsYou: readonly LeadDeskItem[]
+  /** Teams beyond the list whose only wait is already counted by the individual Flow questions. */
+  readonly flowConsentMore?: number
   readonly needsYouMore: number
   /** Items outside the recent window, including any also listed in needsYou. */
   readonly olderCount: number
@@ -1203,7 +1205,7 @@ export interface LeadDeskSummary {
 /** One thing that waits on the person: the Lead's open question (`ask`, its message id), the Lead itself (`lead`, with
  * `count` when it waits on more than one thing), or a chat or Team (`id` as a ref takes it). Titles are untrusted. */
 export interface LeadDeskWaitingItem {
-  readonly kind: 'ask' | 'lead' | 'chat' | 'team'
+  readonly kind: 'ask' | 'lead' | 'chat' | 'team' | 'consent'
   readonly id: string
   readonly title: string
   readonly project?: string

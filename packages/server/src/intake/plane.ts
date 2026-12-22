@@ -6,7 +6,7 @@ import { basename, join } from 'node:path'
 
 import {
   DEFAULT_TRIGGER_DAILY_USD, TRIGGER_DAILY_USD_MAX, TRIGGER_HISTORY_PAGE,
-  type FlowExecution, type FlowOrigin, type ForgeReference, type FlowPreview, type GoalOrigin, type SeatRecord, type TriggerArmPreview,
+  type FlowExecution, type FlowOrigin, type PluginFlowSource, type ForgeReference, type FlowPreview, type GoalOrigin, type SeatRecord, type TriggerArmPreview,
   type TriggerAttention, type TriggerFact, type TriggerFiring, type TriggerGoalStatus, type TriggerHistoryPage,
   type TriggerDefinition, type TriggerPreferences, type TriggerProjectView, type TriggerSource, type TriggerSourceStatus, type TriggerView,
   type WireNotification, type PhoneTriageRow, type PhoneTriageTrigger, PHONE_TRIAGE_TRIGGERS_MAX, type TriggerDecision, type TriggerDecisionsPage, type TriggerMode,
@@ -100,9 +100,9 @@ export interface IntakeHostPort {
   /** The committed triggers file; `readTriggerSource` unless a test reads another way. */
   source?(root: string): Promise<TriggerSourceFile>
   /** `FlowCatalog.resolve`. */
-  flowSource(root: string, id: string): Promise<{ readonly source: string; readonly origin: FlowOrigin; readonly path: string }>
+  flowSource(root: string, id: string): Promise<{ readonly source: string; readonly origin: FlowOrigin; readonly path: string; readonly pluginSource?: PluginFlowSource }>
   /** `FlowPreviews.freeze`, with the trigger's dependency-free `again` route. */
-  preview(root: string, source: string, againRole?: string | null): Promise<FlowPreview>
+  preview(root: string, source: string, againRole?: string | null, pluginSource?: PluginFlowSource): Promise<FlowPreview>
   /** Each attachment one Agent resolves to now, as its identity (`TriggerClosureReads.attachments`). */
   attachments?(root: string, agent: string): Promise<readonly string[]>
   lead?(operation: IntakeOperation): Promise<{ readonly delivered: true } | { readonly delivered: false; readonly reason: string; readonly final?: true }>
@@ -268,7 +268,7 @@ export class IntakePlane {
     this.#forge = new ForgeSource({ ...(port.gh ? { run: port.gh } : {}), now: () => port.now(), posted: (fact) => this.#postedHere(fact) })
     const closures = this.#closures = new TriggerClosures({
       flowSource: (root, id) => port.flowSource(root, id),
-      preview: (root, source, againRole) => port.preview(root, source, againRole),
+      preview: (root, source, againRole, pluginSource) => port.preview(root, source, againRole, pluginSource),
       ...(port.attachments ? { attachments: (root: string, agent: string) => port.attachments!(root, agent) } : {}),
     })
     this.#consent = new TriggerConsent(port.home, port.cipher, {

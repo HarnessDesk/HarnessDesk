@@ -17,6 +17,7 @@ export const authoringMethods = {
     target: params.target,
     expected: params.expected,
     source: params.source,
+    ...(params.pluginSource ? { pluginSource: params.pluginSource } : {}),
     ...(params.agents ? { agents: params.agents } : {}),
   }, params.expectedFolder),
   'authoring/save/apply': (ctx: HostContext, params) => ctx.authoring.apply(params.token),
@@ -26,6 +27,7 @@ export const authoringMethods = {
   /** Spends nothing: the context is resolved on the host and the dry run is phase 6's, strict. Start is `flow/start-goal`. */
   'authoring/start/preview': (ctx: HostContext, params) => ctx.frontDoor.preview({
     context: params.context,
+    ...(params.pluginSource ? { pluginSource: params.pluginSource } : {}),
     source: params.source,
     vars: params.vars,
     ...(params.goal ? { goal: params.goal } : {}),

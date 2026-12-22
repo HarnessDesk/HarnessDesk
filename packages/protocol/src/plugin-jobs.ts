@@ -35,6 +35,8 @@ export interface PluginJobProgress {
 }
 
 export interface PluginJob {
+  /** Assigned by the host only. The operation is stable across replay. */
+  readonly flow?: import('./flow-steps.js').FlowStepIdentity
   /** `job_` and a random id; the handle every reader and Stop uses. */
   readonly id: string
   /** The manifest id of the plugin that defined the kind. */
@@ -60,6 +62,38 @@ export interface PluginJob {
   readonly error?: string
   /** The artifacts it made, as references. */
   readonly artifacts: readonly string[]
+}
+
+export const isPluginJobId = (value: unknown): value is string =>
+  typeof value === 'string' && /^job_[a-f0-9]{8,32}$/.test(value)
+
+/** JSON.parse can produce infinite numbers. Do not let stringify silently change those to null. */
+export function validJobResult(result: unknown): boolean {
+  if (result === undefined) return true
+  try {
+    const encoded = JSON.stringify(result, (_key, value: unknown) => {
+      if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value) ||
+        (typeof value === 'object' && (Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null))) return value
+      throw new Error('Invalid JSON job result.')
+    })
+    return new TextEncoder().encode(encoded).length <= 64 * 1024
+  } catch { return false }
+}
+
+/** Both the job store and the recovering Flow check the durable association before using its output. */
+export function validFlowJob(job: PluginJob): boolean {
+  const flow = job.flow
+  if (!flow || flow.kind !== 'job' || typeof flow.run !== 'string' || !flow.run || typeof flow.role !== 'string' || !flow.role ||
+    !Number.isSafeInteger(flow.card) || flow.card < 1 || typeof flow.operation !== 'string') return false
+  const prefix = flow.run + ':', suffix = ':' + flow.role + ':1'
+  const round = flow.operation.slice(prefix.length, -suffix.length)
+  if (!flow.operation.startsWith(prefix) || !flow.operation.endsWith(suffix) || !/^[1-9][0-9]*$/.test(round)) return false
+  return job.startedBy === 'flow' && isPluginJobId(job.id) && typeof job.project === 'string' && !!job.project &&
+    typeof job.plugin === 'string' && !!job.plugin && typeof job.kind === 'string' && !!job.kind && typeof job.title === 'string' &&
+    Number.isFinite(job.createdAt) && (job.startedAt === undefined || Number.isFinite(job.startedAt)) &&
+    (isFinishedJobState(job.state) ? job.endedAt !== undefined && Number.isFinite(job.endedAt) && job.endedAt >= 0 : (job.state === 'queued' || job.state === 'running') && job.endedAt === undefined) &&
+    (job.error === undefined || typeof job.error === 'string') && validJobResult(job.result) &&
+    Array.isArray(job.artifacts) && job.artifacts.every(reference => artifactIdOf(reference) !== null)
 }
 
 /** A job with the tail of its log, as a status read returns it. */

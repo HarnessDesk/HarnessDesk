@@ -25,7 +25,7 @@ export const RunAgain = ({ execution, root, sentence, onClose, onStarted }: {
     setProblem(null)
     setProgress('Reading the saved Flow and inputs…')
     void store.flowExecutionSource(execution.id).then(saved => {
-      if (live) setInitial({ ...saved, seats: execution.overrides, attended: execution.attended !== false })
+      if (live) setInitial({ pluginSource: execution.pluginSource, ...saved, seats: execution.overrides, attended: execution.attended !== false })
     }, error => { if (live) setProblem(error instanceof Error ? error.message : String(error)) })
     return () => { live = false }
   }, [execution, store])
@@ -40,7 +40,7 @@ export const RunAgain = ({ execution, root, sentence, onClose, onStarted }: {
       setProblem(error instanceof Error ? error.message : String(error))
       // A refused start may already have redeemed its one-use token. Keep the edits, and preview them afresh.
       setChoice(null)
-      setInitial({ source: choice.source, vars: choice.vars, seats: choice.seats, attended: choice.attended })
+      setInitial({ pluginSource: execution.pluginSource, source: choice.source, vars: choice.vars, seats: choice.seats, attended: choice.attended })
       setBusy(false)
     }
   }

@@ -2,9 +2,21 @@ import { ruleTitleWords, checkRetryRefusal, endedOnPersonAnswer, currentTurn, is
 import { lifecycleWords } from './words.js'
 import { reviewPublication, runPublication, type ReviewPublication } from './review-publication.js'
 import { wordOf } from './words.js'
-import { runNeedsAttention } from './run-attention.js'
+import { pendingFlowCards, runNeedsAttention } from './run-attention.js'
 import { runStory } from './run-story.js'
 import { reviewRound, roundWords } from './review-round.js'
+
+export const hostOutcomeWords = (output: import('@harnessdesk/protocol').FlowStepOutput): string => {
+  if (output.kind === 'consent') {
+    switch (output.outcome) {
+      case 'yes': return 'Allowed'
+      case 'no': case 'refused': return 'Refused'
+      case 'cancelled': return 'Withdrawn'
+      case 'observed': return 'Observed'
+    }
+  }
+  return wordOf(output.outcome)
+}
 
 /**
  * Shared plain-data contract: runTimeline(input)
@@ -59,7 +71,7 @@ export interface RunChange {
 }
 export interface RunTimelineRow {
   id: string
-  kind: 'start' | 'brief' | 'round' | 'card' | 'check' | 'attempt' | 'person' | 'findings' | 'ahead' | 'end'
+  kind: 'start' | 'brief' | 'round' | 'card' | 'job' | 'consent' | 'check' | 'attempt' | 'person' | 'findings' | 'ahead' | 'end'
   title: string
   detail: string | null
   round: number | null
@@ -102,6 +114,7 @@ export interface RunTimelineRow {
   change: RunChange | null
 }
 export interface RunTimelineInput {
+  pendingConsent?: readonly import('./run-attention.js').LiveFlowConsent[] | null
   execution: FlowExecution
   cards: readonly Intent[]
   /** Live conversations qualify a retained claim after the Run ends. */
@@ -226,10 +239,11 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
   const endedAt = currentRunEnd(execution)
   const findingRun = input.findingRun?.run === execution.id && input.findingRun.goal === execution.goal ? input.findingRun : null
   const publication = runPublication(findingRun, input.publicationOn !== false)
-  const needsYou = runNeedsAttention(execution, publication?.needsYou === true)
+  const pending = pendingFlowCards(execution, input.pendingConsent)
+  const needsYou = pending.size > 0 || runNeedsAttention(execution, publication?.needsYou === true)
   const header: RunHeader = { run: execution.id, flow: execution.document.flow.name, state: execution.state, needsYou, publication,
     revision: execution.revision ?? null, continues: execution.continues ?? null, end: execution.end,
-    interruptedCheck: execution.state === 'stalled' ? execution.operations.find(one => one.kind === 'check' && one.state === 'uncertain')?.card ?? null : null,
+    interruptedCheck: !execution.providers && execution.state === 'stalled' ? execution.operations.find(one => one.kind === 'check' && one.state === 'uncertain')?.card ?? null : null,
     answer: null }
   const rows: RunTimelineRow[] = [row('start', 'start', 'Start', { detail: input.origin ?? null, since: execution.startedAt ?? null })]
   if (execution.brief) rows.push(row('brief', 'brief', 'Brief', { detail: execution.brief }))
@@ -275,7 +289,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       ? Math.max(0, Math.min(Math.max(...cards.map(one => one!.updatedAt)), endedAt ?? Infinity) - since) : null
     rows.push(row(`round-${round.n}`, 'round', `${roundWords(execution, round.n)} · ${round.role}`, {
       round: round.n, detail: `${finished} of ${round.cards.length} answered`, complete: finished === round.cards.length, durationMs, since,
-      working: execution.state === 'running' && round.state === 'running', asked: round.cards.length, answered: finished,
+      working: execution.state === 'running' && round.state === 'running' && !round.cards.some(id => pending.has(id)), asked: round.cards.length, answered: finished,
       blind: round.cards.length > 1 && round.blind === true && round.state !== 'closed' && (execution.state === 'running' || execution.state === 'stalled'),
     }))
     const roundFindings = (input.findings ?? []).filter(one => one.origin.run === execution.id && one.origin.round === round.n)
@@ -286,6 +300,19 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
     const role = roleOf(round.role)
     round.cards.forEach((id, index) => {
       const card = cards[index]
+      const events = execution.steps?.filter(event => event.card === id && event.role === round.role)
+      const hostKind = events?.[0]?.kind ?? role?.kind
+      if (hostKind === 'job' || hostKind === 'consent') {
+        const terminal = events?.findLast(event => event.phase === 'terminal')
+        const attention = !terminal && pending.has(id)
+        const working = !attention && !terminal && execution.state === 'running' && round.state !== 'closed'
+        rows.push(row(`${hostKind}-${round.n}-${id}`, hostKind, card?.title ?? round.role, {
+          round: round.n, card: id, working, attention, status: attention ? 'Needs you' : terminal ? hostOutcomeWords(terminal.output)
+            : working ? 'Working' : execution.state === 'stopped' ? 'Stopped' : 'Result unavailable',
+          summary: terminal?.output.reason ?? null,
+        }))
+        return
+      }
       if (!card) { rows.push(row(`card-${round.n}-${id}`, 'card', `#${id} · Card unavailable`, { round: round.n, card: id })); return }
       const since = claimAt(card, input.signals ?? [])
       const operation = [...execution.operations].reverse().find(one => one.kind === 'check' && one.card === id)
@@ -307,7 +334,8 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       if (role?.kind === 'check') {
         kind = 'check'
         title = role.check?.run ?? card.title
-        retryRefusal = checkRetryRefusal(execution.state, operation?.state ?? null)
+        retryRefusal = execution.providers && (execution.state === 'stalled' || execution.state === 'stopped')
+          ? 'Inspect the recorded work before starting a new Run.' : checkRetryRefusal(execution.state, operation?.state ?? null)
         const result = input.evidence?.cards.find(one => one.card === id)?.facts
           .map(one => one.record).filter(one => one.round === round.n && one.fact.kind === 'check' && one.fact.name === round.role && one.fact.run === title)
           .sort((a, b) => b.observedAt - a.observedAt)[0]?.fact

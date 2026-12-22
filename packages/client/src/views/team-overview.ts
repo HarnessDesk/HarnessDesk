@@ -44,7 +44,7 @@ import {
   type TeamSignal,
   sessionKey,
 } from '@harnessdesk/protocol'
-import { runNeedsAttention, waitingForEvidence, waitingForFindings } from './run-attention.js'
+import { pendingFlowCards, runNeedsAttention, waitingForEvidence, waitingForFindings } from './run-attention.js'
 
 export type SeatState = 'needs-you' | 'unread' | 'working' | 'idle'
 
@@ -117,6 +117,7 @@ export interface TeamOverviewSeat {
 }
 
 export interface TeamOverviewInput {
+  pendingConsent?: readonly import('./run-attention.js').LiveFlowConsent[] | null
   readonly team: string
   readonly seats: readonly TeamOverviewSeat[]
   readonly cards: readonly Intent[]
@@ -238,12 +239,14 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
     const opening = execution ? [...execution.operations].reverse().find((operation) => operation.kind === 'seat' && operation.card === card.id && operation.seat !== null) : undefined
     return opening ? input.seats.find((seat) => seat.record.id === opening.seat) : undefined
   }
+  const pending = execution ? pendingFlowCards(execution, input.pendingConsent) : new Set<number>()
   const personRoles = new Set(execution?.document.flow.roles.filter((role) => role.kind === 'person').map((role) => role.id) ?? [])
   const personCards = activeCards.filter((card) => (execution?.state === 'running' || execution?.state === 'stalled') &&
     card.role && personRoles.has(card.role) && rounds.some((round) =>
       round.state !== 'closed' && round.role === card.role && round.cards.includes(card.id)) &&
     (card.state === 'open' || card.state === 'claimed' || (card.blockedBy === 'hand' && Boolean(card.blockedReason?.trim()))))
-  const needsYou: NeedsYouItem[] = personCards.map((card) => ({
+  const decisions = [...personCards, ...activeCards.filter(card => pending.has(card.id))]
+  const needsYou: NeedsYouItem[] = decisions.map((card) => ({
     kind: 'card', seat: ownerOf(card)?.record.id ?? null, card: card.id, summary: card.title, since: card.updatedAt,
   }))
   const sentences = input.toolSentences ?? new Map<string, string>()
@@ -323,7 +326,7 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
     waitingEvidence: waitingForEvidence(execution),
     waitingFindings: waitingForFindings(execution),
     ...(checkout ? { checkoutAttention: checkout } : {}),
-    needsYou: runNeedsAttention(execution, Boolean(reviewNeedsYou)),
+    needsYou: pending.size > 0 || runNeedsAttention(execution, Boolean(reviewNeedsYou)),
     ...(findingRun ? { findingRun, publicationOn: input.publicationOn !== false } : {}),
     reviewRounds: execution.findings ? {
       used: execution.findings.closedRounds.length,

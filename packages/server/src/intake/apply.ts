@@ -130,9 +130,9 @@ export class IntakeEffects implements AdmissionEffects {
   async ensureRound(operation: IntakeOperation, evidence: readonly string[]): Promise<string | null> {
     const payload = this.#payload(operation)
     if ('lead' in payload.definition.opens) return null
-    // The old head's work stops first: nothing of it is handed a card again once this round exists.
-    if (supersedes(operation)) await this.#targets.supersede?.(operation)
     try {
+      // A previous host step can require inspection instead of accepting a new head.
+      if (supersedes(operation)) await this.#targets.supersede?.(operation)
       if (operation.mode === 'start') {
         const run = await this.#targets.flows.startTriggered({
           key: operation.key, id: operation.run, goal: operation.goal, root: operation.project,
