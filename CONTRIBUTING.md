@@ -207,7 +207,7 @@ measurement is missing. With no overlap it uses the full time as recorded.
 The full table's split hover bounds entries use slower built-page timings as
 estimates until a full recording measures them. The split preview coverage
 entries use non-recording dev-server timings. The planner caps the PR matrix
-at twelve shards and the full recording matrix at seventeen. The browser
+at twelve shards and the full recording matrix at twenty. The browser
 plan tests check the 25-minute planned wall-time budget for both.
 
 Non-recording browser shards share one build of `preview.html`, `design.html`,
