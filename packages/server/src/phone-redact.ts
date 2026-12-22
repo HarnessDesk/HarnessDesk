@@ -323,17 +323,20 @@ export const money = (value: number | null | undefined): number | null =>
 /** Dollars as the phone's own money: whole micro-dollars. */
 export const micros = (dollars: number): { micros: number } => ({ micros: Math.round(dollars * 1_000_000) })
 
+/** Name by name: a long path is not a key because its folders run together. */
+const scrubPath = (path: string): string => shorten(path.split('/').map(part => scrub(part, 200)).join('/'), 200)
+
 /**
  * Where a file is, said inside its project and never on this machine: the path from the project's folder when it is
  * under it, and the file's own name when it is not.
  */
 export const projectPath = (path: string, cwd: string | null | undefined): string => {
-  if (path.startsWith('~/')) return scrub(path.slice(2), 200)
+  if (path.startsWith('~/')) return scrubPath(path.slice(2))
   if (cwd && isAbsolute(path)) {
     const inside = relative(cwd, path)
-    if (inside !== '' && !inside.startsWith('..') && !isAbsolute(inside)) return scrub(inside.split('\\').join('/'), 200)
+    if (inside !== '' && !inside.startsWith('..') && !isAbsolute(inside)) return scrubPath(inside.split('\\').join('/'))
   } else if (!isAbsolute(path) && !path.split(/[\\/]/).includes('..')) {
-    return scrub(path, 200)
+    return scrubPath(path)
   }
   return scrub(basename(path), 120) || 'file'
 }

@@ -8,7 +8,7 @@ import { itemId, runtimeId, sessionId, turnId, typedUserText, type Turn, type Wa
 
 import { FAKE_RUNTIME_ID } from './fixtures/fake-runtime.js'
 import { Client, start, stop as stopHarness } from './fixtures/harness.js'
-import { Walkthroughs, captureWalkthrough, checkWalkthroughReply, walkthroughView } from '../src/walkthrough.js'
+import { Walkthroughs, captureSessionChange, captureWalkthrough, checkWalkthroughReply, walkthroughView } from '../src/walkthrough.js'
 
 const files: readonly WalkthroughFile[] = [
   { part: 'committed', path: 'new name.ts', origin: 'old name.ts', status: 'renamed', diff:
@@ -53,6 +53,30 @@ test('added lines that are blank are not listed as left out, except inside a run
   assert.ok(checked)
   const view = walkthroughView({ change: 'current', files: [file] }, { change: 'current', ...checked })
   assert.deepEqual(view.uncovered.map(({ side, start, end }) => [side, start, end]), [['after', 7, 9]])
+})
+
+test('a session’s change is one comparison a file, with what is staged in it', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-session-change-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', ...args], { cwd: root, encoding: 'utf8' }).trim()
+  git('init', '-q')
+  await writeFile(join(root, 'a.txt'), 'one\n')
+  // Before any commit, what is there is all new.
+  git('add', '-A')
+  assert.deepEqual((await captureSessionChange(root, async () => null)).files.map(file => file.path), ['a.txt'])
+  git('commit', '-qm', 'base')
+  const base = git('rev-parse', 'HEAD')
+  await writeFile(join(root, 'a.txt'), 'one\ntwo\n')
+  git('commit', '-qam', 'work')
+  await writeFile(join(root, 'a.txt'), 'one\nthree\n')
+  await writeFile(join(root, 'staged.txt'), 'new\n')
+  git('add', '-A')
+  await writeFile(join(root, 'loose.txt'), 'new\n')
+  const { files } = await captureSessionChange(root, async () => base)
+  assert.deepEqual(files.map(file => file.path).sort(), ['a.txt', 'loose.txt', 'staged.txt'])
+  const a = files.find(file => file.path === 'a.txt')!.diff
+  assert.match(a, /^\+three$/m)
+  assert.doesNotMatch(a, /two/, 'a line that came and went is no change')
 })
 
 test('a malformed stop rejects the whole reply and stale text keeps only unchanged locations clickable', () => {

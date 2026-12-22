@@ -953,8 +953,8 @@ export type PhoneWorkTurn =
       /** The desk's own words for allowing until the session ends; present only where the approval offers that. */
       readonly sessionGrant?: string
       /**
-       * No answer a phone may give allows this one: the desk's card has no Allow once, and its wider choice stays
-       * there. A deny still works. Left out otherwise, and by a desk older than this field.
+       * No answer a phone may give allows this one: the desk's card has no Allow once, or the request is too long or
+       * too sensitive to show here. A deny still works. Left out otherwise, and by a desk older than this field.
        */
       readonly allowAtDesk?: true
       /** The desk's words for the refusal when it is not a plain deny ("Cancel turn"); absent for a plain deny. */

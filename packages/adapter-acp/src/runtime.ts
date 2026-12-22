@@ -504,6 +504,8 @@ const REOPEN_DEADLINE_MS = 15_000
  * Past it the next open or model read asks the agent again.
  */
 export const NO_MODELS_FRESH_MS = 60_000
+/** A catalogue read that fails after this long is one a person waited for. */
+const SLOW_REFUSAL_MS = 1_000
 
 /** What a stop's reopen is opening on, so a reopen given up on can end it. */
 interface ReopenTrack {
@@ -2389,13 +2391,15 @@ export class AcpRuntime implements AgentRuntime {
    */
   async knownModels(): Promise<readonly ModelInfo[] | null> {
     if (this.#health.state !== 'ready' && this.#restored?.models) return this.#restored.models
-    // One that just would not say is not made to be waited for again: a seat check asks every agent, twice a form.
+    // One just waited for in vain is not waited for again: a seat check asks every agent, twice a form. One that
+    // refuses at once costs nothing to ask, and is asked every time.
     const refused = this.#catalogRefusedAt !== null && Date.now() - this.#catalogRefusedAt < NO_MODELS_FRESH_MS
     if (!this.#catalogKnown && !refused && this.#health.state === 'ready') {
+      const asked = Date.now()
       try {
         await this.#useProbe(undefined, async () => {})
       } catch (error) {
-        this.#catalogRefusedAt = Date.now()
+        if (Date.now() - asked >= SLOW_REFUSAL_MS) this.#catalogRefusedAt = Date.now()
         this.#config.logger?.debug?.('the agent would not open a probe session', {
           agent: this.#config.id,
           error: describeAcp(error),
@@ -4000,7 +4004,7 @@ export class AcpRuntime implements AgentRuntime {
    * a restart — the old process's answer is still the last one given.
    */
   #catalogKnown = false
-  /** When a conversation opened only to read the catalogue last failed: for `NO_MODELS_FRESH_MS` it is not opened again. */
+  /** When a conversation opened only to read the catalogue last failed slowly: for `NO_MODELS_FRESH_MS` it is not opened again. */
   #catalogRefusedAt: number | null = null
   /** The model the agent chose for itself, before any draft pick moved it. */
   #catalogDefault: string | null = null
@@ -5093,6 +5097,8 @@ export class AcpRuntime implements AgentRuntime {
   }
 
   emit(event: AgentEvent): void {
+    // Another account may open a conversation the last one could not, and listeners read the models on this event.
+    if (event.type === 'account/changed') this.#catalogRefusedAt = null
     for (const listener of this.#listeners) listener(event)
   }
 

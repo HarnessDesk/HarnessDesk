@@ -8272,9 +8272,9 @@ export class Host {
       servers: this.#servers,
       jobs: this.#jobs,
       allowServersOutsideSandbox: async (runtime, id, command, asked) => {
-        // The start that asks is a tool call of the turn: stopping the turn ends it, and its card goes with it.
+        // Stop ends the tool call that asks, and its card goes with it. A turn that ends by itself does not: a helper can outlast it.
         const stopped = this.#turnSignals.stopSignalFor(runtime, id)
-        const signal = AbortSignal.any([asked, this.#turnSignals.signalFor({ runtime, sessionId: id }) ?? asked, ...(stopped.aborted ? [] : [stopped])])
+        const signal = AbortSignal.any([asked, ...(stopped.aborted ? [] : [stopped])])
         const record = this.registry.get(runtime, id)
         if (!record?.live || this.#disposed || signal.aborted) return false
         if (this.#sessionIndex.serversAllowed(runtime, id)) return 'always'

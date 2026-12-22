@@ -713,7 +713,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
       ...(Number.isFinite(approval.requestedAt) ? { requestedAt: approval.requestedAt } : {}),
       // Offered only where it is safe and the desk has the option: never for a high risk request.
       ...(!highRisk && readable && session ? { sessionGrant: scrub(session.label, 80) || 'Allow for this session' } : {}),
-      ...(!once && (highRisk || !readable || !session) ? { allowAtDesk: true as const } : {}),
+      ...(!readable || (!once && (highRisk || !session)) ? { allowAtDesk: true as const } : {}),
       // Nothing that outlives the session is ever offered: an agent's lasting rule can reach wider than the request
       // shown (a prefix the agent picks, in its global rules), which a phone cannot show. decisions.md, 2026-12-08.
       // A refusal that ends the turn says so, as the desk's button does, rather than reading as a plain Deny.
@@ -884,25 +884,37 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
   }
 }
 
-const mergeChanges = (changes: readonly FileChange[], cwd: string): { path: string; added: number; removed: number }[] => {
-  const byPath = new Map<string, { path: string; added: number; removed: number }>()
+const mergeChanges = (changes: readonly FileChange[], cwd: string): { path: string; added: number; removed: number }[] =>
+  [...changedFiles(changes, cwd).values()]
+
+/** A change's own file, whether its agent named it by its full path or from the project. */
+const fileOf = (path: string, cwd: string): string => cwd && isAbsolute(path) ? relative(cwd, path) : path
+
+/** One entry a file, by the file itself: two that would be shown alike stay two. */
+const changedFiles = (changes: readonly FileChange[], cwd: string): Map<string, { path: string; added: number; removed: number }> => {
+  const files = new Map<string, { path: string; added: number; removed: number }>()
+  const shown = new Set<string>()
   for (const change of changes) {
-    const path = projectPath(change.path, cwd)
+    const file = fileOf(change.path, cwd)
     const counted = countLines(change.diff, change.kind)
-    const known = byPath.get(path)
-    if (known) { known.added += counted.added; known.removed += counted.removed } else byPath.set(path, { path, ...counted })
+    const known = files.get(file)
+    if (known) { known.added += counted.added; known.removed += counted.removed; continue }
+    const name = projectPath(change.path, cwd)
+    let path = name
+    for (let at = 2; shown.has(path); at++) path = `${name} (${at})`
+    shown.add(path)
+    files.set(file, { path, ...counted })
   }
-  return [...byPath.values()]
+  return files
 }
 
 /** Parse only unified hunks; binary notices and absent diffs have no readable lines. */
 const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTruncated: () => void): PhoneWorkFileChange[] => {
-  const files = mergeChanges(changes, cwd).map(file => ({ ...file, hunks: [] as { header: string; lines: PhoneDiffLine[] }[] }))
-  const byPath = new Map(files.map(file => [file.path, file]))
+  const byFile = new Map([...changedFiles(changes, cwd)].map(([key, file]) => [key, { ...file, hunks: [] as { header: string; lines: PhoneDiffLine[] }[] }]))
   const counts = new Map<string, number>()
   let total = 0
   for (const change of changes) {
-    const file = byPath.get(projectPath(change.path, cwd))!
+    const file = byFile.get(fileOf(change.path, cwd))!
     let hunk: { header: string; lines: PhoneDiffLine[] } | undefined
     let old = 0, next = 0, oldLeft = 0, nextLeft = 0
     if (change.diff.includes('\0') || /^(?:Binary files |GIT binary patch)/.test(change.diff)) continue
@@ -935,7 +947,7 @@ const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTrunc
       total++
     }
   }
-  return files
+  return [...byFile.values()]
 }
 
 /**
@@ -1141,10 +1153,31 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   return turns
 }
 
-/** A session's change read from its checkout, drawn and bounded as a turn's own change is. */
-export const checkoutChanges = (files: readonly { readonly path: string; readonly diff: string }[], cwd: string): PhoneSessionChanges => {
+/** Files that hold credentials wherever they are: a checkout has the person's own beside what an agent wrote. */
+const CREDENTIAL_PATH = /(^|\/)(\.env[^/]*|\.ssh|\.aws|\.kube|\.docker|\.gnupg|\.npmrc|\.netrc|\.pgpass|\.htpasswd)(\/|$)/i
+const holdsCredentials = (path: string): boolean => CREDENTIAL_PATH.test(path) || namesSecret(path)
+const RENAMED_FROM = /^rename from (.+)$/m
+
+/**
+ * A session's change read from its checkout, drawn and bounded as a turn's own change is. Every file is listed, but
+ * no line of one that holds credentials, or of a hunk with a secret in it, is sent: unlike a turn's change, this one
+ * has files no agent ever reported.
+ */
+export const checkoutChanges = (files: readonly { readonly path: string; readonly diff: string }[], cwd: string, hasSecret: (text: string) => boolean): PhoneSessionChanges => {
   let truncated = false
-  const all = changesWithHunks(files.map(({ path, diff }) => ({ path, diff, kind: { type: 'update' } })), cwd, () => { truncated = true })
+  // A file Git lists twice (one that became a link) is one entry, so each entry is screened by its own path.
+  const byPath = new Map<string, string>()
+  for (const { path, diff } of files) byPath.set(path, (byPath.get(path) ?? '') + diff)
+  const each = [...byPath].map(([path, diff]) => ({ path, diff }))
+  const read = changesWithHunks(each.map(({ path, diff }) => ({ path, diff, kind: { type: 'update' } })), cwd, () => { truncated = true })
+  const all = read.map((file, index) => {
+    const { path, diff } = each[index]!
+    const from = RENAMED_FROM.exec(diff)?.[1]
+    const hunks = holdsCredentials(path) || (from && holdsCredentials(from)) ? []
+      : file.hunks.filter(hunk => !hasSecret(hunk.lines.map(line => line.text).join('\n')))
+    if (hunks.length < file.hunks.length) truncated = true
+    return { ...file, hunks }
+  })
   const fitted = fitChanges({ type: 'changes', id: '', files: all }, THREAD_BYTES)
   const shown = fitted?.type === 'changes' ? fitted.files : []
   const lines = (list: readonly PhoneWorkFileChange[]) => list.reduce((sum, file) => sum + file.hunks.reduce((count, hunk) => count + hunk.lines.length, 0), 0)

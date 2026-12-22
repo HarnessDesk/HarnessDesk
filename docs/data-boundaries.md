@@ -368,7 +368,9 @@ using the session and row IDs. The same JPEG count and size limits apply.
 The host never opens local files or fetches URLs for this request. Read also
 lets it open a session's change (`workspace/session/changes`): the desk reads
 Git in that session's checkout, as Review does, and sends each file's project
-path, counts and lines, scrubbed and cut to the limits of a turn's change.
+path, counts and lines, scrubbed and cut to the limits of a turn's change. A
+file that holds credentials (`.env`, a key, a token file) sends its path and
+counts only, and a hunk with a secret in it is left out.
 Answer permits
 a reply to a pending question through `workspace/question/answer`. The
 phone sends the session id, a card digest, selected indices and any requested

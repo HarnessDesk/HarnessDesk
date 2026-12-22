@@ -1,20 +1,21 @@
 import { allowsWrite, runtimeId, sessionId, type AgentSession, type WalkthroughAddress } from '@harnessdesk/protocol'
 
 import type { DispatchAdmission } from '../dispatch-admission.js'
-import { captureWalkthrough, walkthroughInput } from '../walkthrough.js'
+import { captureSessionChange, captureWalkthrough, walkthroughInput } from '../walkthrough.js'
 import { confineWorkspaceAction, readWorkspaceFolder } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { queueTurn } from './turns.js'
 
-const sessionOf = (address: WalkthroughAddress) =>
+const sessionOf = (address: Omit<WalkthroughAddress, 'staged'>) =>
   ({ runtime: runtimeId(address.runtime), sessionId: sessionId(address.sessionId) })
 
-async function comparison(ctx: HostContext, address: WalkthroughAddress) {
+async function comparison<T extends { readonly repository: string | null }>(ctx: HostContext, address: Omit<WalkthroughAddress, 'staged'>,
+  capture: (root: string, start: () => Promise<string | null>) => Promise<T>) {
   const params = sessionOf(address)
   const record = ctx.sessions.record(params)
   const session = record.session
   const root = await confineWorkspaceAction(session.cwd, session.folderBinding ?? undefined, ctx.workspaces.confineGitRoot)
-  const snapshot = await captureWalkthrough(root, address.staged, async () =>
+  const snapshot = await capture(root, async () =>
     (await ctx.reviewBase.read(record.runtime, session.id, root, session.git?.sha)).sha)
   const blocked = () => {
     if (!snapshot.repository) return
@@ -26,20 +27,23 @@ async function comparison(ctx: HostContext, address: WalkthroughAddress) {
   return { params, record, snapshot, root, blocked }
 }
 
-/** What Review compares for a conversation, as files: null where it may not read its whole checkout, or has none. */
-export async function sessionChanges(ctx: HostContext, address: { readonly runtime: string; readonly sessionId: string }) {
-  const { snapshot, blocked } = await comparison(ctx, { ...address, staged: false })
+const reviewed = (ctx: HostContext, address: WalkthroughAddress) =>
+  comparison(ctx, address, (root, start) => captureWalkthrough(root, address.staged, start))
+
+/** Everything a conversation changed in its checkout, as files: null where it may not read the whole of it, or has none. */
+export async function sessionChanges(ctx: HostContext, address: Omit<WalkthroughAddress, 'staged'>) {
+  const { snapshot, blocked } = await comparison(ctx, address, captureSessionChange)
   return snapshot.repository && !blocked() ? snapshot.files : null
 }
 
 export const walkthroughMethods = {
   'walkthrough/read': async (ctx, address) => {
-    const { record, snapshot, blocked } = await comparison(ctx, address)
+    const { record, snapshot, blocked } = await reviewed(ctx, address)
     return ctx.walkthroughs.read(address, snapshot, record.queue.status === 'paused', blocked())
   },
 
   'walkthrough/write': async (ctx, address) => {
-    const { params, record, root, snapshot, blocked } = await comparison(ctx, address)
+    const { params, record, root, snapshot, blocked } = await reviewed(ctx, address)
     const assertAccess = () => {
       const reason = blocked()
       if (reason) throw new Error(reason)
@@ -80,7 +84,7 @@ export const walkthroughMethods = {
       ctx.registry.cancelQueued(record, address.id)
       ctx.queue.push(record)
     }
-    const { snapshot, blocked } = await comparison(ctx, address)
+    const { snapshot, blocked } = await reviewed(ctx, address)
     return ctx.walkthroughs.read(address, snapshot, record.queue.status === 'paused', blocked())
   },
 } satisfies MethodsUnder<'walkthrough/'>

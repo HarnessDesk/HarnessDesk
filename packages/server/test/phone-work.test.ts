@@ -783,6 +783,24 @@ test('a phone opens a session’s change from its checkout, scrubbed, bounded an
   await assert.rejects(r.work.sessionChanges({ id: `${RT}:somebody-else` }, async () => { throw new Error('never read') }), /not a session this desk can show/)
 })
 
+test('a session’s change names every file and sends no line of one that holds credentials', async () => {
+  const r = rig()
+  const added = (path: string, ...lines: string[]) => ({ path, diff: `--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}\n`).join('')}` })
+  const changes = await r.work.sessionChanges({ id: key }, async () => [
+    added('.env.local', 'DB_PW=correct-horse'),
+    added('deploy/server.pem', 'correct-horse'),
+    { path: 'settings.txt', diff: 'similarity index 90%\nrename from .env\nrename to settings.txt\n--- a/.env\n+++ b/settings.txt\n@@ -1 +1 @@\n-DB_PW=correct-horse\n+DB_PW=battery\n' },
+    added('packages/server/test/phone-workspace-host.test.ts', 'one'),
+    added('packages/server/test/phone-workspace-thread.test.ts', 'two', 'three'),
+  ])
+  assert.deepEqual(changes.files.map(file => [file.path, file.added, file.hunks.length]), [
+    ['.env.local', 1, 0], ['deploy/server.pem', 1, 0], ['settings.txt', 1, 0],
+    ['packages/server/test/phone-workspace-host.test.ts', 1, 1], ['packages/server/test/phone-workspace-thread.test.ts', 2, 1],
+  ])
+  assert.doesNotMatch(JSON.stringify(changes), /correct-horse|battery/)
+  assert.equal(changes.truncated, true)
+})
+
 test('a request with no answer a phone may allow says so, and its deny still works', async () => {
   const r = rig()
   r.setPending([command('pnpm test', { options: [forever, deny] })])
@@ -820,6 +838,7 @@ test('a phone reads the command a conversation would serve, and can allow that o
     desk.setPending([server(value)])
     const shown = (await desk.work.threadRead({ id: key })).turns[0] as any
     assert.match(shown.command, /[Rr]eview it on the desk/)
+    assert.equal(shown.allowAtDesk, true, 'no Allow is offered that would be refused')
     assert.doesNotMatch(JSON.stringify(shown), /sk-abc/)
     await assert.rejects(desk.work.approvalDecide({ id: 'ap-1', session: key, allow: true }), /too long or too sensitive/)
     assert.deepEqual(desk.responded, [])

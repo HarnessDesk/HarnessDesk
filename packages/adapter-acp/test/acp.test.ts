@@ -2182,11 +2182,11 @@ test('a catalogue the agent never managed to declare is unknown, though the pick
   }
 })
 
-test('an agent that just would not declare its catalogue is not asked again at once, and is after a restart', async () => {
+test('an agent waited for in vain is not waited for again at once, and is after a sign-in or a restart', async () => {
   let probes = 0
   const logger = { debug: (message: string) => { if (message.includes('would not open a probe')) probes += 1 }, info() {}, warn() {}, error() {} }
   const runtime: AgentRuntime = new AcpRuntime({
-    id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath, args: [FAKE], env: { FAKE_ACP_SERVER_ERROR: '1' }, logger,
+    id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath, args: [FAKE], env: { FAKE_ACP_SERVER_ERROR: '1', FAKE_ACP_SLOW_OPEN_MS: '1100' }, logger,
   })
   await runtime.start()
   try {
@@ -2194,9 +2194,12 @@ test('an agent that just would not declare its catalogue is not asked again at o
     assert.equal(await runtime.knownModels?.(), null)
     assert.deepEqual(await runtime.listModels(), [])
     assert.equal(probes, 1, 'one failed opening answers the asks right after it')
+    ;(runtime as AcpRuntime).emit({ type: 'account/changed', runtime: runtime.info.id })
+    assert.equal(await runtime.knownModels?.(), null)
+    assert.equal(probes, 2, 'another account is asked for itself')
     await runtime.start()
     assert.equal(await runtime.knownModels?.(), null)
-    assert.equal(probes, 2, 'a new process is asked again')
+    assert.equal(probes, 3, 'a new process is asked again')
   } finally {
     await runtime.dispose()
   }

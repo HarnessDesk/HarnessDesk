@@ -812,7 +812,7 @@ export class PhoneWork {
     // What this phone may see can have changed while Git was read.
     this.#target(params.id, true, true)
     if (files === null) return refuse('This session has no change a phone can show. Open Review on the desk.')
-    return checkoutChanges(files, this.#ports.live(runtime, session).cwd ?? '')
+    return checkoutChanges(files, this.#ports.live(runtime, session).cwd ?? '', this.#ports.hasSecret)
   }
 
   async threadRead(params: { id: string }, admit?: DispatchAdmission<string>): Promise<PhoneWorkThread> {
