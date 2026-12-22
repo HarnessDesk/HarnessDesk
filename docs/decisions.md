@@ -7,6 +7,41 @@ the rule is the last line of its section.
 
 ---
 
+## Work an agent goes back to by itself is a turn — 2026-12-22
+
+An agent that left a command in the background goes back to work when it
+ends, with nobody asking. That work is a turn of its own in the conversation:
+it opens with what the agent went back to work for, streams, and ends like
+any other. Status, Stop, approvals, waiting messages, unread marks and
+notifications need no rule of their own, because it is the same kind of turn.
+Each such turn is told when it ends. A desk cannot tell a wait from a server
+that never stops, so the end of the first turn is told as well.
+
+ACP has nothing that says such a turn began, and what an agent sends without
+a prompt open can as well be the last words of the turn before. So:
+
+- An agent that knows says so (`_harnessdesk/turn/changed`, declared as
+  `ownTurns`; the Claude bridge does) and is taken at its word. Anything it
+  sends with neither a prompt nor such a turn open is a late word, however
+  late, and is dropped.
+- For any other agent, an update naming a step or a message of a finished
+  turn is that turn's. So is what comes within two seconds of the end, or ten
+  after a Stop, unless the agent goes on past that: then it was the beginning
+  of a turn, and is put back in front of it. The turn ends after fifteen quiet
+  seconds with nothing running and nothing asked. Nothing said before the
+  first message is a turn.
+
+A message sent into such a turn goes to the agent at once as a prompt and
+joins the turn, which from then on ends with that prompt. A replay marks the
+reports a turn opened with (`ownTurn`), so the turn read back after a restart
+has the same id and rows as the one that ran. A copy the desk saved while such
+work was still replayed as part of the turn before gives way to the replay.
+
+**The rule:** work that goes on without a prompt is a turn, and a late word
+about the last turn is not.
+
+---
+
 ## The host holds plugin questions — 2026-12-21
 
 The host resolves the checkout before reading the tool's action policy. One

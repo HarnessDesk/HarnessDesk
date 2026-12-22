@@ -40,6 +40,9 @@ import { childEnvironment, environmentAck, environmentIn } from './lane-environm
 import { readOnlyShellCommand } from './shell-allowlist.js'
 import { closeAmbientConfig, guardWrites, sameWriteRoots, writeRootsAck, writeRootsApplied } from './write-roots.js'
 import { TaskRegistry } from './tasks.js'
+import { backgroundReport, oneLine, tagContents, userTexts } from './background-report.js'
+import { OwnTurns, storedOwnTurns, type StoredOwnTurn } from './own-turns.js'
+import { OWN_TURN_CAPABILITY, OWN_TURN_NOTIFICATION } from './own-turn-wire.js'
 import {
   ATTACHMENT_CAPABILITY_VALUE,
   ATTACHMENT_RECEIPT,
@@ -106,7 +109,6 @@ const OUTPUT_STYLE_OPTION_ID = 'output_style'
 const INSTRUCTIONS_CAPABILITY = 'instructions'
 const CLAUDE_CONFIG_DIR = process.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude')
 const TITLE_WINDOW = 512 * 1024
-const NOTICE_LIMIT = 300
 const LABELS: Readonly<Record<string, string>> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
 const AUTOCOMPACT_CHOICES = [
   { value: DEFAULT, name: 'Default', description: "Claude Code's own setting for this project." },
@@ -126,7 +128,6 @@ const FOLDED_TAGS = ['context', 'preview-annotation-context'] as const
 const PLUMBING_TAGS = [...WRAPPER_TAGS.filter((tag) => !(FOLDED_TAGS as readonly string[]).includes(tag)), 'task-notification'] as const
 const INTERRUPTIONS = ['[Request interrupted by user', '[Request interrupted for tool use']
 const IMAGE_NOTES = /\[Image:[^\]]*\]/g
-const ANSI = /\u001b\[[0-9;]*m/g
 
 export const unwrap = (title: string | null | undefined): string | null => {
   let text = title ?? ''
@@ -138,22 +139,17 @@ export const unwrap = (title: string | null | undefined): string | null => {
   const cleaned = text.replace(/\s+/g, ' ').trim()
   return cleaned.length > 0 ? cleaned : null
 }
-const tagContents = (text: string, tag: string): string | null => new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`).exec(text)?.[1] ?? null
-const oneLine = (text: string): string => {
-  const clean = text.replace(ANSI, '').replace(/\s+/g, ' ').trim()
-  return clean.length > NOTICE_LIMIT ? `${clean.slice(0, NOTICE_LIMIT - 1)}…` : clean
-}
+/** The marker Claude Code leaves where a turn was stopped. */
+const isInterruption = (text: string): boolean => INTERRUPTIONS.some((marker) => text.trim().startsWith(marker))
 export type Replayed = { readonly kind: 'prompt'; readonly text: string } | { readonly kind: 'notice'; readonly text: string; readonly echo?: true } | null
 export type StoredKind = 'meta' | 'compact'
 
 export const classifyReplayed = (raw: string, stored?: StoredKind): Replayed => {
   const text = raw.trim()
   if (text.length === 0) return null
-  if (INTERRUPTIONS.some((marker) => text.startsWith(marker))) return { kind: 'notice', text: 'Interrupted' }
-  if (text.startsWith('<task-notification>')) {
-    const summary = oneLine(tagContents(text, 'summary') ?? '')
-    return { kind: 'notice', text: summary.length > 0 ? summary : 'A background task reported back' }
-  }
+  if (isInterruption(text)) return { kind: 'notice', text: 'Interrupted' }
+  const report = backgroundReport(text)
+  if (report !== null) return { kind: 'notice', text: report }
   for (const tag of ['local-command-stdout', 'local-command-stderr'] as const) {
     if (!text.includes(`<${tag}>`)) continue
     const said = oneLine(tagContents(text, tag) ?? '')
@@ -1109,6 +1105,8 @@ type LoadReplay = {
   readonly kinds: Map<string, { readonly kind: StoredKind; left: number }>
   /** Echoed command output already shown once. */
   readonly noticed: Set<string>
+  /** The turns Claude Code started itself that are still to be replayed, in order. */
+  readonly own: StoredOwnTurn[]
   /** The replay sent any part of the history: the history is its, and the bridge sends none. */
   heard: boolean
 }
@@ -1125,13 +1123,6 @@ const storedEntries = (sessionId: string): readonly Record<string, unknown>[] =>
       try { const value = JSON.parse(line) as Record<string, unknown>; return value.type ? [value] : [] } catch { return [] }
     })
   } catch { return [] }
-}
-
-const userTexts = (entry: Record<string, unknown>): readonly string[] => {
-  const content = (entry.message as { content?: unknown } | undefined)?.content
-  const blocks = typeof content === 'string' ? [content] : Array.isArray(content) ? content : []
-  return blocks.flatMap((block) => typeof block === 'string' ? [block]
-    : (block as { type?: string; text?: unknown })?.type === 'text' ? [String((block as { text: unknown }).text)] : [])
 }
 
 const storedKinds = (entries: readonly Record<string, unknown>[]): Map<string, { readonly kind: StoredKind; left: number }> => {
@@ -1181,6 +1172,38 @@ const rereadReplayed = (params: SessionNotification, loading: LoadReplay): Sessi
   return { ...params, update: { ...update, content: { ...update.content, text: replay.text }, ...meta } }
 }
 
+/** What marks a replayed line as what a turn Claude Code started itself opened with. */
+const OWN_TURN_NOTICE = { harnessdesk: { notice: true, ownTurn: true } }
+
+/**
+ * The adapter underneath leaves out of its replay a report that started a turn
+ * (live, it was never a message to the person), so the answer to it was read
+ * as more of the turn before. These are the stored turns whose reports have
+ * to be put back, right before the answer.
+ */
+const leftOut = (turns: readonly StoredOwnTurn[]): StoredOwnTurn[] =>
+  turns.filter((turn) => [...turn.entries].every((entry) => {
+    const origin = entry['origin'] as { kind?: unknown; subkind?: unknown } | null | undefined
+    return origin?.kind === 'task-notification' && origin.subkind === undefined
+  }))
+
+/** The reports that belong right before this replayed update, used up once they are taken. */
+const reportsBefore = (update: SessionNotification['update'], loading: LoadReplay): readonly string[] => {
+  const id = update.sessionUpdate === 'tool_call' ? update.toolCallId
+    : update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk' ? update.messageId : null
+  if (typeof id !== 'string') return []
+  const at = loading.own.findIndex((turn) => turn.before.has(id))
+  return at === -1 ? [] : loading.own.splice(at, 1)[0]!.notices
+}
+
+/** The parts of the adapter underneath that know when Claude Code works with no prompt open. */
+interface ForegroundWork {
+  startAutonomousCycle(sessionId: string, ...rest: unknown[]): void
+  endAutonomousCycle(sessionId: string): void
+  startForeground(sessionId: string, owner: unknown): void
+  runsAutonomousCycle(sessionId: string): boolean
+}
+
 export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #usageReader = new UsageReader()
   readonly #controls = new Map<string, StoredControlsWithRuntime>()
@@ -1193,6 +1216,9 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   /** A conversation's resume in flight, so sends that arrive while it runs wait on that one resume instead of each starting another. */
   readonly #reviving = new Map<string, Promise<void>>()
   readonly #delegations = new Map<string, DelegationRegistry>()
+  readonly #ownTurns = new Map<string, OwnTurns>()
+  /** Whether the client is told of the turns Claude Code starts itself. */
+  readonly #saysOwnTurns: boolean
   readonly #outputPollers = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #deletedSessions = new Set<string>()
   // Sessions whose stored history the adapter underneath is replaying inside a
@@ -1271,6 +1297,9 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
               }
               this.#rawToolResults.set(sessionId, results)
             }
+            const own = this.#ownTurns.get(sessionId) ?? new OwnTurns()
+            this.#ownTurns.set(sessionId, own)
+            own.observe(payload.message)
             const tasks = this.#tasks.get(sessionId) ?? new TaskRegistry()
             const delegations = this.#delegations.get(sessionId) ?? new DelegationRegistry()
             this.#tasks.set(sessionId, tasks)
@@ -1296,6 +1325,10 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         const reread = rereadReplayed(params, loading)
         if (reread === null) return
         next = reread
+      } else if (loading) {
+        for (const text of reportsBefore(params.update, loading)) {
+          await notify({ sessionId: params.sessionId, update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text }, _meta: OWN_TURN_NOTICE } })
+        }
       }
       const update = next.update
       if (update.sessionUpdate === 'tool_call_update' && typeof update.toolCallId === 'string' && (update.status === 'completed' || update.status === 'failed')) {
@@ -1311,11 +1344,52 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
     this.#stateDir = options.stateDir ?? process.env['CLAUDE_ACP_STATE_DIR'] ?? join(homedir(), '.harnessdesk', 'claude-acp')
     this.#log = options.log ?? ((line) => process.stderr.write(`${line}\n`))
+    this.#saysOwnTurns = extNotify !== undefined && this.#followOwnTurns(extNotify)
     const claudeCode = claudeCodeVersionFor()
     this.#skillShellGuarded = claudeCodeAtLeast(claudeCode, SKILL_SHELL_MIN_CLAUDE_CODE)
     if (!this.#skillShellGuarded) {
       this.#log(`claude-acp: Claude Code ${claudeCode ?? '(version unknown)'} predates ${SKILL_SHELL_MIN_CLAUDE_CODE}; skill shell lines run without being asked about.`)
     }
+  }
+  /**
+   * Tells the client when a turn Claude Code starts itself begins and ends.
+   * The adapter underneath already keeps that, for its own bookkeeping, and
+   * says nothing of it; this listens where it does. False when the adapter no
+   * longer keeps it there, and then the client is never told it would be.
+   */
+  #followOwnTurns(notify: (method: string, params: Record<string, unknown>) => Promise<void>): boolean {
+    const work = this as unknown as ForegroundWork
+    const known = ['startAutonomousCycle', 'endAutonomousCycle', 'startForeground', 'runsAutonomousCycle'] as const
+    if (known.some((name) => typeof work[name] !== 'function')) {
+      this.#log('claude-acp: turns Claude Code starts itself cannot be followed; they will not be shown.')
+      return false
+    }
+    const say = (sessionId: string, params: Record<string, unknown>): void => {
+      void notify(OWN_TURN_NOTIFICATION, { sessionId, ...params }).catch(() => {})
+    }
+    const end = (sessionId: string): void => {
+      const { usage, ...ended } = this.#ownTurns.get(sessionId)?.ended(this.sessions[sessionId]?.cancelled === true) ?? { stopReason: 'end_turn' }
+      say(sessionId, { state: 'ended', ...ended, ...(usage ? { usage, inputTokensAreUncached: true } : {}) })
+    }
+    const [starts, ends, takes] = [work.startAutonomousCycle.bind(this), work.endAutonomousCycle.bind(this), work.startForeground.bind(this)]
+    work.startAutonomousCycle = (sessionId, ...rest) => {
+      const running = work.runsAutonomousCycle(sessionId)
+      starts(sessionId, ...rest)
+      if (!running && work.runsAutonomousCycle(sessionId)) say(sessionId, { state: 'started', notices: this.#ownTurns.get(sessionId)?.started() ?? [] })
+    }
+    work.endAutonomousCycle = (sessionId) => {
+      const running = work.runsAutonomousCycle(sessionId)
+      ends(sessionId)
+      if (running) end(sessionId)
+    }
+    // A prompt that Claude Code takes into the turn makes the rest of it the
+    // prompt's. The client sent that prompt, so its answer ends the turn.
+    work.startForeground = (sessionId, owner) => {
+      const running = work.runsAutonomousCycle(sessionId)
+      takes(sessionId, owner)
+      if (running && !work.runsAutonomousCycle(sessionId)) say(sessionId, { state: 'ended', stopReason: 'end_turn' })
+    }
+    return true
   }
   /**
    * A relayed steer goes in marked synthetic. The upstream steer builds its
@@ -1393,6 +1467,8 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
           // A load replays the stored conversation whole and in order (the
           // upstream loader, or this bridge's own replay of the .jsonl).
           completeReplay: true,
+          // It says when a turn Claude Code started itself begins and ends.
+          [OWN_TURN_CAPABILITY]: this.#saysOwnTurns,
           [DELEGATION_CAPABILITY]: true,
           [INSTRUCTIONS_CAPABILITY]: true,
           sessionEnvironment: true,
@@ -1574,7 +1650,8 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     // only when it sent no part of the history, so the history is written
     // once (#2090).
     const entries = storedEntries(request.sessionId)
-    const loading: LoadReplay = { kinds: storedKinds(entries), noticed: new Set(), heard: false }
+    const own = storedOwnTurns(entries, isInterruption)
+    const loading: LoadReplay = { kinds: storedKinds(entries), noticed: new Set(), own: leftOut(own), heard: false }
     this.#loading.set(request.sessionId, loading)
     let response: LoadSessionResponse
     try {
@@ -1591,7 +1668,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     this.#controls.set(request.sessionId, stored)
     this.#tasks.set(request.sessionId, new TaskRegistry())
     this.#delegations.set(request.sessionId, new DelegationRegistry())
-    if (!loading.heard) await this.#replayStored(request.sessionId, entries, loading.noticed)
+    if (!loading.heard) await this.#replayStored(request.sessionId, entries, loading.noticed, own)
     return writeRootsAck(environmentAck(decorateSessionOptions(response, session?.modelInfos ?? [], stored), environmentIn(params._meta)), this.#echoed(request.sessionId, wanted))
   }
   override async resumeSession(request: ResumeSessionRequest): Promise<ResumeSessionResponse> {
@@ -1805,6 +1882,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       this.#controls.delete(sessionId)
       this.#rawToolResults.delete(sessionId)
       this.#tasks.delete(sessionId)
+      this.#ownTurns.delete(sessionId)
       this.#delegations.delete(sessionId)
       this.#releaseAttachments(sessionId)
       const poller = this.#outputPollers.get(sessionId)
@@ -2054,7 +2132,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     }
   }
 
-  async #replayStored(sessionId: string, entries: readonly Record<string, unknown>[], noticed: Set<string>): Promise<void> {
+  async #replayStored(sessionId: string, entries: readonly Record<string, unknown>[], noticed: Set<string>, own: readonly StoredOwnTurn[]): Promise<void> {
     const send = async (update: SessionNotification['update']): Promise<void> => this.client.sessionUpdate({ sessionId, update })
     for (const entry of entries) {
       const message = entry.message as { role?: string; content?: unknown } | undefined
@@ -2068,7 +2146,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
             const echo = replay?.kind === 'notice' && replay.echo === true
             if (replay && !(echo && noticed.has(replay.text))) {
               if (echo) noticed.add(replay.text)
-              await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: replay.text }, ...(replay.kind === 'notice' ? { _meta: { harnessdesk: { notice: true } } } : {}) })
+              await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: replay.text }, ...(replay.kind === 'notice' ? { _meta: own.some((turn) => turn.entries.has(entry)) ? OWN_TURN_NOTICE : { harnessdesk: { notice: true } } } : {}) })
             }
           }
           const toolResult = typeof block === 'object' && block !== null && (block as { type?: string }).type === 'tool_result' ? block as { tool_use_id?: string; content?: unknown } : null

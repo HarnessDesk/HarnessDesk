@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Work an agent goes back to by itself shows in the conversation.** When a command it left in the background ended, an agent such as Claude Code went on working out of sight, and its replies and final summary never arrived. Each time is now a turn of its own that opens with what ended. The conversation reads as working, Stop and approvals work, a message you send reaches it, and you are told when it finishes. It is still there once after a restart.
 - **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.
 - **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
 - A refused plugin tool now names the plugin and the power it has, instead of saying a merge was refused.

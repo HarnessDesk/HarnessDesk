@@ -93,6 +93,9 @@ enough:
   bridge re-reads only its user messages, so a stop marker is an Interrupted notice and what the
   person never typed is dropped or named, and replays the stored `.jsonl` itself only when the
   loader sent no part of the history (no message, thought or tool call). Every other update during a load passes as it came.
+  It also says when Claude Code goes back to work by itself after a background command, and when it is
+  done (`ownTurns`), and puts the report that started such a turn back into the replay, where the loader
+  leaves it out. See [the decision](decisions.md#work-an-agent-goes-back-to-by-itself-is-a-turn--2026-12-22).
 - **`cursor-acp`** — a real bridge onto `cursor-agent --print
   --output-format stream-json` (the npm `cursor-agent-acp` is a stub that
   ends every turn immediately). It decomposes Cursor's model catalogue into
