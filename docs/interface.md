@@ -2970,8 +2970,11 @@ padding and borders as it resizes. Every tile, a browser included, reaches the
 bottom, with the opaque composer and comparison decision card floating over it;
 the spaces around and between them stay transparent and pass clicks through.
 Settings keep
-the ordinary four slots; differing choices read **Mixed** and their menus name
-each recipient. Unavailable recipients show their reason, delivery outcomes
+the ordinary four slots in a conversation's places: Permissions and Mode at the
+start, More and the model beside Send. Differing choices read **Mixed** and their
+menus name each recipient, those that can be changed first; a reason several
+recipients share is said once above them. The lines over the box share one card
+as wide as their words, so they read over any page. Delivery outcomes
 name each copy, queued copies mark their recipient tile, and **Stop** stops the
 addressed working Seats.
 
