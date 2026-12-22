@@ -8,25 +8,13 @@ import { AppStore } from '../state/store'
 import { MountProvider } from '../panels/mount'
 import { TerminalSurface, isTerminalFindChord } from './TerminalPane'
 
-/**
- * Find in a terminal, against a terminal that holds known text.
- *
- * xterm draws on a canvas jsdom does not have, so the terminal and its search
- * addon are stand-ins that keep the contract the pane relies on: the search
- * reports its counts through `onDidChangeResults`, `findNext` and
- * `findPrevious` walk and wrap, and `clearDecorations` takes the highlight off.
- */
+// The real search addon runs against a small, fixed-width buffer in jsdom.
+type Decoration = { x: number; marker: { line: number }; backgroundColor: string }
 
 const fake = vi.hoisted(() => ({
-  text: '',
-  selection: '',
-  focused: 0,
-  terminal: null as null | { element: HTMLElement },
-  search: null as null | {
-    calls: { method: string; term: string; incremental: boolean; decorated: boolean }[]
-    cleared: number
-    index: number
-  },
+  rows: [] as string[],
+  selection: undefined as { start: { x: number; y: number }; end: { x: number; y: number } } | undefined,
+  decorations: new Set<Decoration>(),
 }))
 
 vi.mock('@xterm/xterm', () => ({
@@ -34,52 +22,78 @@ vi.mock('@xterm/xterm', () => ({
     rows = 24
     cols = 80
     options: Record<string, unknown> = {}
-    element: HTMLElement | null = null
+    private input: HTMLTextAreaElement | null = null
+    private addons: { dispose: () => void }[] = []
+    buffer = { active: {
+      length: Math.max(this.rows, fake.rows.length),
+      baseY: Math.max(0, fake.rows.length - this.rows),
+      viewportY: 0,
+      cursorY: 0,
+      getLine: (row: number) => {
+        const text = fake.rows[row] ?? ''
+        return {
+          length: this.cols,
+          isWrapped: false,
+          translateToString: () => text,
+          getCell: (col: number) => ({
+            getChars: () => text[col] ?? '',
+            getCode: () => text.charCodeAt(col) || 0,
+            getWidth: () => 1,
+          }),
+        }
+      },
+    } }
     open(element: HTMLElement) {
-      const textarea = document.createElement('textarea')
-      textarea.className = 'xterm-helper-textarea'
-      element.appendChild(textarea)
-      this.element = element
-      fake.terminal = { element }
+      this.input = document.createElement('textarea')
+      this.input.className = 'xterm-helper-textarea'
+      element.appendChild(this.input)
     }
-    loadAddon(addon: { activate: (terminal: unknown) => void }) { addon.activate(this) }
+    loadAddon(addon: { activate: (terminal: unknown) => void; dispose: () => void }) {
+      this.addons.push(addon)
+      addon.activate(this)
+    }
     write() {}
-    focus() { fake.focused += 1 }
-    getSelection() { return fake.selection }
+    focus() { this.input?.focus() }
+    getSelectionPosition() { return fake.selection }
+    getSelection() {
+      const selection = fake.selection
+      if (!selection) return ''
+      return fake.rows[selection.start.y]?.slice(selection.start.x, selection.end.x) ?? ''
+    }
+    clearSelection() { fake.selection = undefined }
+    select(x: number, y: number, length: number) {
+      fake.selection = { start: { x, y }, end: { x: x + length, y } }
+    }
+    scrollLines() {}
+    registerMarker(offset: number) {
+      return { line: offset + this.buffer.active.baseY, dispose() {} }
+    }
+    registerDecoration(decoration: Decoration) {
+      fake.decorations.add(decoration)
+      let onDispose: () => void = () => {}
+      return {
+        marker: decoration.marker,
+        onRender: this.onData,
+        onDispose: (callback: () => void) => {
+          onDispose = callback
+          return { dispose() {} }
+        },
+        dispose() {
+          if (fake.decorations.delete(decoration)) onDispose()
+        },
+      }
+    }
     onData() { return { dispose() {} } }
-    dispose() {}
+    onWriteParsed = this.onData
+    onLineFeed = this.onData
+    onCursorMove = this.onData
+    onResize = this.onData
+    dispose() { this.addons.forEach((addon) => addon.dispose()) }
   },
 }))
 
 vi.mock('@xterm/addon-fit', () => ({
   FitAddon: class { activate() {} fit() {} dispose() {} },
-}))
-
-vi.mock('@xterm/addon-search', () => ({
-  SearchAddon: class {
-    private listeners = new Set<(event: { resultIndex: number; resultCount: number }) => void>()
-    private term = ''
-    state = { calls: [] as { method: string; term: string; incremental: boolean; decorated: boolean }[], cleared: 0, index: -1 }
-    constructor() { fake.search = this.state }
-    activate() {}
-    dispose() {}
-    onDidChangeResults = (listener: (event: { resultIndex: number; resultCount: number }) => void) => {
-      this.listeners.add(listener)
-      return { dispose: () => this.listeners.delete(listener) }
-    }
-    private walk(method: string, term: string, options: { incremental?: boolean; decorations?: unknown }, delta: number) {
-      this.state.calls.push({ method, term, incremental: Boolean(options.incremental), decorated: Boolean(options.decorations) })
-      const total = term ? fake.text.split(term).length - 1 : 0
-      if (term !== this.term) { this.term = term; this.state.index = -1 }
-      if (total === 0) this.state.index = -1
-      else if (!(options.incremental && this.state.index >= 0)) this.state.index = ((this.state.index + delta) % total + total) % total
-      for (const listener of this.listeners) listener({ resultIndex: this.state.index, resultCount: total })
-      return total > 0
-    }
-    findNext(term: string, options: { incremental?: boolean } = {}) { return this.walk('next', term, options, 1) }
-    findPrevious(term: string, options: { incremental?: boolean } = {}) { return this.walk('previous', term, options, -1) }
-    clearDecorations() { this.state.cleared += 1; this.term = ''; this.state.index = -1 }
-  },
 }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -88,9 +102,8 @@ let container: HTMLDivElement, root: Root, store: AppStore
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-  fake.text = 'PASS a\r\nFAIL b\r\nPASS c\r\nFAIL d\r\nFAIL e\r\n'
-  fake.selection = ''
-  fake.focused = 0
+  fake.rows = ['PASS a', 'FAIL b', 'PASS c', 'FAIL d', 'FAIL e']
+  fake.selection = undefined
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container)
   store = new AppStore('ws://localhost:0/')
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) =>
@@ -122,7 +135,7 @@ const type = (value: string) => act(() => {
 })
 const openFind = () => {
   const event = key(textarea(), { key: 'f', metaKey: true })
-  act(() => { vi.runAllTimers() })
+  act(() => { vi.advanceTimersByTime(0) })
   return event
 }
 
@@ -147,8 +160,7 @@ it('typing counts and highlights the matches and goes to the first', async () =>
   openFind()
   type('FAIL')
   expect(count()).toBe('1/3')
-  const last = fake.search!.calls.at(-1)!
-  expect(last).toEqual({ method: 'next', term: 'FAIL', incremental: true, decorated: true })
+  expect(fake.decorations.size).toBe(4)
 })
 
 it('Enter walks to the next match and ⇧Enter to the previous, wrapping', async () => {
@@ -159,7 +171,6 @@ it('Enter walks to the next match and ⇧Enter to the previous, wrapping', async
   key(box()!, { key: 'Enter' }); expect(count()).toBe('3/3')
   key(box()!, { key: 'Enter' }); expect(count()).toBe('1/3')
   key(box()!, { key: 'Enter', shiftKey: true }); expect(count()).toBe('3/3')
-  expect(fake.search!.calls.at(-1)).toMatchObject({ method: 'previous', incremental: false })
 })
 
 it('the buttons walk the matches too', async () => {
@@ -180,19 +191,17 @@ it('a query nothing matches says No results and offers no way between matches', 
   expect(container.querySelector<HTMLButtonElement>('button[aria-label="Next match"]')!.disabled).toBe(true)
   type('')
   expect(count()).toBe('')
-  expect(fake.search!.cleared).toBeGreaterThan(0)
+  expect(fake.decorations.size).toBe(0)
 })
 
 it('Escape closes the bar, clears the highlight and gives the terminal the keyboard back', async () => {
   await render()
   openFind()
   type('FAIL')
-  const focusedBefore = fake.focused
-  const cleared = fake.search!.cleared
   key(box()!, { key: 'Escape' })
   expect(box()).toBeNull()
-  expect(fake.search!.cleared).toBe(cleared + 1)
-  expect(fake.focused).toBe(focusedBefore + 1)
+  expect(fake.decorations.size).toBe(0)
+  expect(document.activeElement).toBe(textarea())
 })
 
 it('the close button does what Escape does', async () => {
@@ -205,11 +214,11 @@ it('the close button does what Escape does', async () => {
 
 it('a one-line selection becomes the query; reopening keeps the last one', async () => {
   await render()
-  fake.selection = 'PASS'
+  fake.selection = { start: { x: 0, y: 0 }, end: { x: 4, y: 0 } }
   openFind()
   expect(box()!.value).toBe('PASS')
   expect(count()).toBe('1/2')
-  fake.selection = ''
+  fake.selection = undefined
   key(box()!, { key: 'f', metaKey: true })
   expect(box()!.value).toBe('PASS')
   expect(count()).toBe('1/2')
@@ -244,4 +253,110 @@ it('the chord is Command and F alone', () => {
   expect(chord({ ctrlKey: true })).toBe(false)
   expect(chord({ metaKey: true, shiftKey: true })).toBe(false)
   expect(chord({ metaKey: true, altKey: true })).toBe(false)
+})
+
+it('Previous wraps to the last match when the only hits are on the final buffer row', async () => {
+  fake.rows = [...Array<string>(23).fill(''), 'needle needle']
+  await render()
+  openFind()
+  type('needle')
+  expect(count()).toBe('1/2')
+  key(box()!, { key: 'Enter', shiftKey: true })
+  expect(count()).toBe('2/2')
+  expect(fake.selection?.start).toEqual({ x: 7, y: 23 })
+})
+
+it('Escape from a find button closes the bar and restores terminal focus', async () => {
+  await render()
+  openFind()
+  type('PASS')
+  const previous = container.querySelector<HTMLButtonElement>('button[aria-label="Previous match"]')!
+  previous.focus()
+  expect(document.activeElement).toBe(previous)
+  expect(key(previous, { key: 'Escape' }).defaultPrevented).toBe(true)
+  expect(box()).toBeNull()
+  expect(document.activeElement).toBe(textarea())
+})
+
+it('⌘F from a find button focuses and selects the query without reaching the window', async () => {
+  await render()
+  openFind()
+  type('PASS')
+  const previous = container.querySelector<HTMLButtonElement>('button[aria-label="Previous match"]')!
+  previous.focus()
+  const seen = vi.fn()
+  document.addEventListener('keydown', seen)
+  try {
+    expect(key(previous, { key: 'f', metaKey: true }).defaultPrevented).toBe(true)
+    expect(seen).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(box())
+    expect([box()!.selectionStart, box()!.selectionEnd]).toEqual([0, 4])
+    expect(count()).toBe('1/2')
+  } finally {
+    document.removeEventListener('keydown', seen)
+  }
+})
+
+it('repaints all matches after a theme change without advancing the active match', async () => {
+  await render()
+  openFind()
+  type('FAIL')
+  key(box()!, { key: 'Enter' })
+  const selected = fake.selection
+  const colors = new Set([...fake.decorations].map((decoration) => decoration.backgroundColor))
+  expect(colors.size).toBe(2)
+  try {
+    await act(async () => {
+      document.body.style.setProperty('--hd-surface-fill', '#111111')
+    })
+    expect(fake.decorations.size).toBe(4)
+    expect([...fake.decorations].every((decoration) => !colors.has(decoration.backgroundColor))).toBe(true)
+    expect(fake.selection).toEqual(selected)
+    expect(count()).toBe('2/3')
+  } finally {
+    await act(async () => { document.body.style.removeProperty('--hd-surface-fill') })
+  }
+})
+
+it.each(['clear', 'close'] as const)('removes search-owned selection on %s so it cannot prefill a new search', async (action) => {
+  await render()
+  openFind()
+  type('FAIL')
+  expect(fake.selection).toBeDefined()
+  if (action === 'clear') type('')
+  else key(box()!, { key: 'Escape' })
+  expect(fake.selection).toBeUndefined()
+  openFind()
+  expect(box()!.value).toBe('')
+})
+
+it('steps through every highlighted overlap in buffer order in both directions', async () => {
+  fake.rows = ['banana', 'banana']
+  await render()
+  openFind()
+  type('ana')
+  expect([...fake.decorations].slice(0, 4).map(({ x, marker }) => [x, marker.line])).toEqual([[1, 0], [3, 0], [1, 1], [3, 1]])
+  expect(count()).toBe('1/4')
+  for (const [index, x, y] of [[2, 3, 0], [3, 1, 1], [4, 3, 1], [1, 1, 0]]) {
+    key(box()!, { key: 'Enter' })
+    expect(count()).toBe(`${index}/4`)
+    expect(fake.selection?.start).toEqual({ x, y })
+  }
+  for (const [index, x, y] of [[4, 3, 1], [3, 1, 1], [2, 3, 0], [1, 1, 0]]) {
+    key(box()!, { key: 'Enter', shiftKey: true })
+    expect(count()).toBe(`${index}/4`)
+    expect(fake.selection?.start).toEqual({ x, y })
+  }
+})
+
+it('marks the capped count and omits the ordinal for a match beyond the cap', async () => {
+  fake.rows = Array<string>(1001).fill('needle')
+  await render()
+  openFind()
+  type('needle')
+  expect(count()).toBe('1/1000+')
+  key(box()!, { key: 'Enter', shiftKey: true })
+  expect(count()).toBe('1000+')
+  expect(fake.selection?.start).toEqual({ x: 0, y: 1000 })
+  expect(container.querySelector<HTMLButtonElement>('button[aria-label="Next match"]')!.disabled).toBe(false)
 })

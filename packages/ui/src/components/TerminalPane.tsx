@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { FitAddon } from '@xterm/addon-fit'
-import { SearchAddon } from '@xterm/addon-search'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 
@@ -9,6 +8,7 @@ import type { TerminalView } from '../state/layout'
 import { useMount } from '../panels/mount'
 import { useTheme } from '../state/theme'
 import { terminalAppearance } from '../design/adapters/terminal'
+import { TerminalSearch, terminalFindLimit } from '../lib/terminal-find'
 import {
   Button,
   FindBar,
@@ -92,10 +92,11 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
   const theme = useTheme()
   const host = useRef<HTMLDivElement>(null)
   const term = useRef<Terminal | null>(null)
-  const search = useRef<SearchAddon | null>(null)
+  const search = useRef<TerminalSearch | null>(null)
+  const matchedSelection = useRef<ReturnType<Terminal['getSelectionPosition']>>(undefined)
   const findBox = useRef<HTMLInputElement>(null)
   /** The find bar: open with a query, or shut. The counts come from xterm's search. */
-  const [find, setFind] = useState<{ query: string; index: number; total: number } | null>(null)
+  const [find, setFind] = useState<{ query: string; position: number | null; total: number } | null>(null)
   const findQuery = useRef('')
   const findOpen = useRef(false)
   findOpen.current = find !== null
@@ -108,21 +109,36 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
   const restart = useRef<HTMLButtonElement>(null)
   const ended = exitCode !== null || error !== null
 
-  const barOpen = find !== null
+  const clearFind = useCallback(() => {
+    search.current?.clearDecorations()
+    const match = matchedSelection.current
+    const selection = term.current?.getSelectionPosition()
+    if (match && selection
+      && match.start.x === selection.start.x && match.start.y === selection.start.y
+      && match.end.x === selection.end.x && match.end.y === selection.end.y) {
+      term.current?.clearSelection()
+    }
+    matchedSelection.current = undefined
+  }, [])
 
   /** Look for `query`, forward or back; an empty one clears what was painted. */
   const runFind = useCallback((query: string, forward: boolean, incremental: boolean) => {
     findQuery.current = query
     const addon = search.current
-    if (!addon) return
+    const terminal = term.current
+    if (!addon || !terminal) return
     if (query === '') {
-      addon.clearDecorations()
-      setFind((was) => was && { ...was, index: 0, total: 0 })
+      clearFind()
       return
     }
     const options = { incremental, decorations: terminalAppearance().find }
-    const found = forward ? addon.findNext(query, options) : addon.findPrevious(query, options)
-    if (!found) setFind((was) => was && { ...was, index: 0, total: 0 })
+    if (incremental) addon.findNext(query, options)
+    else addon.step(terminal, query, forward, options)
+  }, [clearFind])
+
+  const focusFind = useCallback(() => {
+    findBox.current?.focus()
+    findBox.current?.select()
   }, [])
 
   // Opening again keeps the query and the match it is on, unless there is a
@@ -132,33 +148,27 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
     const open = findOpen.current
     const query = starting || (open ? findQuery.current : '')
     if (!open || query !== findQuery.current) {
-      setFind({ query, index: 0, total: 0 })
+      setFind({ query, position: null, total: 0 })
       runFind(query, true, true)
     }
-    window.setTimeout(() => { findBox.current?.focus(); findBox.current?.select() }, 0)
-  }, [runFind])
+    window.setTimeout(focusFind, 0)
+  }, [focusFind, runFind])
 
   const closeFind = useCallback(() => {
     findQuery.current = ''
-    search.current?.clearDecorations()
+    clearFind()
     setFind(null)
     term.current?.focus()
-  }, [])
+  }, [clearFind])
 
   // ⌘F while the bar has the keyboard goes back to its query rather than to
   // the window, which would hand it to a conversation's find.
-  useEffect(() => {
-    const box = findBox.current
-    if (!barOpen || !box) return
-    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (!isTerminalFindChord(event)) return
-      event.preventDefault()
-      event.stopPropagation()
-      box.select()
-    }
-    box.addEventListener('keydown', onKeyDown)
-    return () => box.removeEventListener('keydown', onKeyDown)
-  }, [barOpen])
+  const onFindKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (!isTerminalFindChord(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    focusFind()
+  }
 
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (isTerminalFindChord(event)) {
@@ -208,12 +218,13 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
     })
     const fit = new FitAddon()
     terminal.loadAddon(fit)
-    const finder = new SearchAddon()
+    const finder = new TerminalSearch()
     terminal.loadAddon(finder)
     search.current = finder
     // Counts arrive here, after a search and again as new output lands.
     const onResults = finder.onDidChangeResults(({ resultIndex, resultCount }) => {
-      setFind((was) => was && { ...was, index: Math.max(resultIndex, 0), total: resultCount })
+      matchedSelection.current = terminal.getSelectionPosition()
+      setFind((was) => was && { ...was, position: resultIndex >= 0 ? resultIndex + 1 : null, total: resultCount })
     })
     terminal.open(element)
     const textarea = element.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')
@@ -238,6 +249,7 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
     setStopError(null)
     setFind(null)
     findQuery.current = ''
+    matchedSelection.current = undefined
 
     // Attach first: the scrollback redraws the dock before any live byte.
     void store.transport
@@ -329,8 +341,12 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
   useEffect(() => {
     const retheme = () => {
       if (term.current) term.current.options.theme = terminalAppearance().theme
-      // The highlight is painted from the same tokens, so it is painted again.
-      if (findQuery.current) runFind(findQuery.current, true, true)
+      if (findQuery.current) {
+        // Invalidate the addon's color and query cache while keeping the
+        // terminal selection, so the repaint starts at the current match.
+        search.current?.clearDecorations()
+        runFind(findQuery.current, true, true)
+      }
     }
     retheme()
     const watch = new MutationObserver(retheme)
@@ -348,11 +364,13 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
           inputRef={findBox}
           query={find.query}
           onQueryChange={(query) => {
-            setFind((was) => was && { ...was, query, index: 0, total: 0 })
+            setFind((was) => was && { ...was, query, position: null, total: 0 })
             runFind(query, true, true)
           }}
-          position={find.index + 1}
+          position={find.position}
           total={find.total}
+          capped={find.total === terminalFindLimit}
+          onKeyDownCapture={onFindKeyDown}
           onStep={(forward) => runFind(find.query, forward, false)}
           onClose={closeFind}
         />
