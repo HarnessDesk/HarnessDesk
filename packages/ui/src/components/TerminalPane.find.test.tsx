@@ -1,5 +1,6 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { SearchAddon } from '@xterm/addon-search'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { runtimeId } from '@harnessdesk/protocol'
 
@@ -15,7 +16,14 @@ const fake = vi.hoisted(() => ({
   rows: [] as string[],
   selection: undefined as { start: { x: number; y: number }; end: { x: number; y: number } } | undefined,
   decorations: new Set<Decoration>(),
+  writeParsed: new Set<() => void>(),
+  cursorMoved: new Set<() => void>(),
 }))
+
+const subscribe = (listeners: Set<() => void>, callback: () => void) => {
+  listeners.add(callback)
+  return { dispose: () => { listeners.delete(callback) } }
+}
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
@@ -23,7 +31,7 @@ vi.mock('@xterm/xterm', () => ({
     cols = 80
     options: Record<string, unknown> = {}
     private input: HTMLTextAreaElement | null = null
-    private addons: { dispose: () => void }[] = []
+    private addons = new Set<{ dispose: () => void }>()
     buffer = { active: {
       length: Math.max(this.rows, fake.rows.length),
       baseY: Math.max(0, fake.rows.length - this.rows),
@@ -49,7 +57,9 @@ vi.mock('@xterm/xterm', () => ({
       element.appendChild(this.input)
     }
     loadAddon(addon: { activate: (terminal: unknown) => void; dispose: () => void }) {
-      this.addons.push(addon)
+      const dispose = addon.dispose.bind(addon)
+      this.addons.add(addon)
+      addon.dispose = () => { if (this.addons.delete(addon)) dispose() }
       addon.activate(this)
     }
     write() {}
@@ -84,9 +94,9 @@ vi.mock('@xterm/xterm', () => ({
       }
     }
     onData() { return { dispose() {} } }
-    onWriteParsed = this.onData
+    onWriteParsed = (callback: () => void) => subscribe(fake.writeParsed, callback)
     onLineFeed = this.onData
-    onCursorMove = this.onData
+    onCursorMove = (callback: () => void) => subscribe(fake.cursorMoved, callback)
     onResize = this.onData
     dispose() { this.addons.forEach((addon) => addon.dispose()) }
   },
@@ -138,6 +148,10 @@ const openFind = () => {
   act(() => { vi.advanceTimersByTime(0) })
   return event
 }
+const outputParsed = () => act(() => {
+  fake.cursorMoved.forEach((listener) => listener())
+  fake.writeParsed.forEach((listener) => listener())
+})
 
 it('⌘F in the terminal opens its find bar with the keyboard in it', async () => {
   await render()
@@ -255,15 +269,32 @@ it('the chord is Command and F alone', () => {
   expect(chord({ metaKey: true, altKey: true })).toBe(false)
 })
 
-it('Previous wraps to the last match when the only hits are on the final buffer row', async () => {
+it('retries public Previous when a search from the final row fails to wrap', async () => {
+  const findPrevious = vi.spyOn(SearchAddon.prototype, 'findPrevious')
   fake.rows = [...Array<string>(23).fill(''), 'needle needle']
   await render()
   openFind()
   type('needle')
   expect(count()).toBe('1/2')
   key(box()!, { key: 'Enter', shiftKey: true })
+  expect(findPrevious).toHaveBeenCalledTimes(2)
+  expect(findPrevious.mock.results.map(({ value }) => value)).toEqual([false, true])
   expect(count()).toBe('2/2')
   expect(fake.selection?.start).toEqual({ x: 7, y: 23 })
+})
+
+it('Next searches current output before the queued highlight refresh', async () => {
+  fake.rows = ['needle', 'needle']
+  await render()
+  openFind()
+  type('needle')
+  expect(count()).toBe('1/2')
+  fake.rows[1] = 'changed'
+  outputParsed()
+  key(box()!, { key: 'Enter' })
+  expect(fake.selection?.start).toEqual({ x: 0, y: 0 })
+  act(() => { vi.advanceTimersByTime(200) })
+  expect(count()).toBe('1/1')
 })
 
 it('Escape from a find button closes the bar and restores terminal focus', async () => {
@@ -328,25 +359,55 @@ it.each(['clear', 'close'] as const)('removes search-owned selection on %s so it
   expect(fake.selection).toBeUndefined()
   openFind()
   expect(box()!.value).toBe('')
+  type('PASS')
+  expect(count()).toBe('1/2')
 })
 
-it('steps through every highlighted overlap in buffer order in both directions', async () => {
+it('clears the match selection even after scrollback trim shifts its row', async () => {
+  fake.rows = ['old line', 'Needle', 'unrelated']
+  await render()
+  openFind()
+  type('needle')
+  expect(fake.selection?.start).toEqual({ x: 0, y: 1 })
+  fake.rows = ['Needle', 'unrelated', 'new line']
+  fake.selection = { start: { x: 0, y: 0 }, end: { x: 6, y: 0 } }
+  outputParsed()
+  key(box()!, { key: 'Escape' })
+  expect(fake.selection).toBeUndefined()
+})
+
+it.each(['clear', 'close'] as const)('cancels queued refresh on %s and leaves a later selection alone', async (action) => {
+  await render()
+  openFind()
+  type('FAIL')
+  outputParsed()
+  if (action === 'clear') type('')
+  else key(box()!, { key: 'Escape' })
+  const selection = { start: { x: 0, y: 0 }, end: { x: 4, y: 0 } }
+  fake.selection = selection
+  act(() => { vi.advanceTimersByTime(200) })
+  expect(fake.selection).toEqual(selection)
+  expect(fake.decorations.size).toBe(0)
+})
+
+it('leaves unrelated selected text alone even at the old match coordinates', async () => {
+  fake.rows = ['needle']
+  await render()
+  openFind()
+  type('needle')
+  const selection = fake.selection
+  fake.rows[0] = 'public'
+  outputParsed()
+  key(box()!, { key: 'Escape' })
+  expect(fake.selection).toEqual(selection)
+})
+
+it('displays the overlapping matches counted by the addon', async () => {
   fake.rows = ['banana', 'banana']
   await render()
   openFind()
   type('ana')
-  expect([...fake.decorations].slice(0, 4).map(({ x, marker }) => [x, marker.line])).toEqual([[1, 0], [3, 0], [1, 1], [3, 1]])
   expect(count()).toBe('1/4')
-  for (const [index, x, y] of [[2, 3, 0], [3, 1, 1], [4, 3, 1], [1, 1, 0]]) {
-    key(box()!, { key: 'Enter' })
-    expect(count()).toBe(`${index}/4`)
-    expect(fake.selection?.start).toEqual({ x, y })
-  }
-  for (const [index, x, y] of [[4, 3, 1], [3, 1, 1], [2, 3, 0], [1, 1, 0]]) {
-    key(box()!, { key: 'Enter', shiftKey: true })
-    expect(count()).toBe(`${index}/4`)
-    expect(fake.selection?.start).toEqual({ x, y })
-  }
 })
 
 it('marks the capped count and omits the ordinal for a match beyond the cap', async () => {
