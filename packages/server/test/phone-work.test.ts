@@ -792,15 +792,24 @@ test('a session’s change names every file and sends no line of one that holds 
     added('docker/prod.env', 'DB_PW=correct-horse'),
     { path: 'notes.txt', diff: '@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+key sk-abcdefghijklmnop correct-horse\n' },
     { path: 'settings.txt', diff: 'similarity index 90%\nrename from .env\nrename to settings.txt\n--- a/.env\n+++ b/settings.txt\n@@ -1 +1 @@\n-DB_PW=correct-horse\n+DB_PW=battery\n' },
+    { path: 'plain.txt', diff: 'similarity index 90%\nrename from ".env-\\303\\251"\nrename to plain.txt\n@@ -1,2 +1,2 @@\n DB_PW=correct-horse\n-a\n+b\n' },
     added('packages/server/test/phone-workspace-host.test.ts', 'one'),
     added('packages/server/test/phone-workspace-thread.test.ts', 'two', 'three'),
   ])
   assert.deepEqual(changes.files.map(file => [file.path, file.added, file.hunks.length]), [
-    ['.env.local', 1, 0], ['deploy/server.pem', 1, 0], ['docker/prod.env', 1, 0], ['notes.txt', 2, 1], ['settings.txt', 1, 0],
+    ['.env.local', 1, 0], ['deploy/server.pem', 1, 0], ['docker/prod.env', 1, 0], ['notes.txt', 2, 1], ['settings.txt', 1, 0], ['plain.txt', 1, 0],
     ['packages/server/test/phone-workspace-host.test.ts', 1, 1], ['packages/server/test/phone-workspace-thread.test.ts', 2, 1],
   ])
   assert.doesNotMatch(JSON.stringify(changes), /correct-horse|battery/)
   assert.equal(changes.truncated, true)
+})
+
+test('a session’s change is read from the folder the desk ties the conversation to, not one its transcript names', async () => {
+  const folderBinding = { path: '/work/api', identity: 'folder-1' }
+  const r = rig({ folder: () => ({ cwd: '/work/api', folderBinding }) })
+  const given: unknown[] = []
+  await r.work.sessionChanges({ id: key }, async (_address, session) => { given.push(session.cwd, session.folderBinding); return [] })
+  assert.deepEqual(given, ['/work/api', folderBinding])
 })
 
 test('a request with no answer a phone may allow says so, and its deny still works', async () => {

@@ -1,4 +1,4 @@
-import { carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
+import { movedFrom, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
@@ -1162,7 +1162,6 @@ const SCREENED_HUNK = 256 * 1024
 const withoutSecretHunks = (diff: string, hasSecret: (text: string) => boolean): string =>
   diff.split(/^(?=@@ )/m).filter(part => !part.startsWith('@@ ') ||
     (part.length <= SCREENED_HUNK && !hasSecret(part.split('\n').slice(1).map(line => line.slice(1)).join('\n')))).join('')
-const RENAMED_FROM = /^rename from (.+)$/m
 
 /**
  * A session's change read from its checkout, drawn and bounded as a turn's own change is. Every file is listed, but
@@ -1178,7 +1177,7 @@ export const checkoutChanges = (files: readonly { readonly path: string; readonl
   const update = (path: string, diff: string): FileChange => ({ path, diff, kind: { type: 'update' } })
   const counts = mergeChanges(each.map(({ path, diff }) => update(path, diff)), cwd)
   const all = changesWithHunks(each.map(({ path, diff }) => {
-    const from = RENAMED_FROM.exec(diff)?.[1]
+    const from = movedFrom(diff)
     const kept = holdsCredentials(path) || (from && holdsCredentials(from)) ? '' : withoutSecretHunks(diff, hasSecret)
     if (kept.length < diff.length) truncated = true
     return update(path, kept)
