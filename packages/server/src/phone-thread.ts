@@ -619,6 +619,10 @@ const changeIsLowRisk = (change: FileChange, cwd: string | null | undefined): bo
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
 
+/** A command as a card shows it, or why it does not show all of it. */
+const shownCommand = (view: ReturnType<typeof commandForApproval>): string =>
+  view.whole ? view.text : view.text === '' ? 'Hidden: it may hold a secret. Review it on the desk.' : `${view.text}\n(cut short: review it on the desk)`
+
 /**
  * One pending approval as the phone draws it, and the buttons it may press. Null for an approval a phone cannot
  * answer at all (a structured question), which the thread says in a sentence instead.
@@ -639,7 +643,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     const view = commandForApproval(approval.command, approval.cwd, context.home, hasSecret)
     title = 'Run a command'
     readable = view.whole
-    command = view.whole ? view.text : view.text === '' ? 'Hidden: it may hold a secret. Review it on the desk.' : `${view.text}\n(cut short: review it on the desk)`
+    command = shownCommand(view)
     const kind = lowRiskCommandKind(approval.command, approval.cwd)
     highRisk = !view.whole || kind === null
     runsChecks = kind === 'run'
@@ -663,22 +667,28 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     // A permission request that is one shell line (`asks: 'command'`) is titled as the desk's dialog asks it,
     // "Run this command?"; only a request that widens what the agent may do is a change of what it may do.
     title = approval.asks === 'command' ? 'Run a command' : approval.asks === 'action' ? 'Approve a step' : 'Change what the agent may do'
-    // A plugin's step carries its facts — what is uploaded, where — under the sentence, as the desk's card shows them;
-    // so does a question about a command the desk would run, whose sentence does not name it.
-    const facts = approval.asks === 'action' || approval.facts?.some(fact => fact.label === 'Command') ? approval.facts ?? [] : []
-    command = facts.length
-      ? scrubText([scrub(approval.summary, 200), ...facts.map(fact => scrub(`${fact.label}: ${fact.value}`, 120))].join('\n'), 600)
+    // A plugin's step carries its facts — what is uploaded, where — under the sentence, as the desk's card shows them.
+    command = approval.asks === 'action' && approval.facts?.length
+      ? scrubText([scrub(approval.summary, 200), ...approval.facts.map(fact => scrub(`${fact.label}: ${fact.value}`, 120))].join('\n'), 600)
       : scrub(approval.summary, 300)
     // Every character of a step's values is seen before it is allowed: one the desk's card cut short, or one this
     // card would shorten or hide, is decided on the desk, where the whole of it can be opened.
-    if (facts.length) {
-      const lines = facts.map(fact => `${fact.label}: ${fact.value}`)
-      const whole = facts.every(fact => fact.full === undefined) && lines.every(line => scrub(line, 120) === line) &&
+    if (approval.asks === 'action' && approval.facts?.length) {
+      const lines = approval.facts.map(fact => `${fact.label}: ${fact.value}`)
+      const whole = approval.facts.every(fact => fact.full === undefined) && lines.every(line => scrub(line, 120) === line) &&
         scrubText(lines.join('\n'), 600) === lines.join('\n')
       if (!whole) {
         readable = false
         command = `${command}\n(cut short: review it on the desk)`
       }
+    }
+    // A question about a command the desk would run names it in a fact, not in its sentence. It is a command like any
+    // other: screened for secrets, and allowed only when all of it is on the card.
+    const served = approval.asks === undefined ? approval.facts?.find(fact => fact.label === 'Command') : undefined
+    if (served) {
+      const view = commandForApproval(served.value, cwd, context.home, hasSecret)
+      readable = view.whole && served.full === undefined
+      command = `${scrub(approval.summary, 200)}\n${shownCommand(view)}`
     }
     highRisk = true
   }
