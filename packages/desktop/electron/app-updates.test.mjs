@@ -253,6 +253,25 @@ test('joining the beta during a check asks its list as soon as that check ends',
   rig.flow.dispose()
 })
 
+test('changing lines during a check asks again only once the updater has let go of it', async () => {
+  const rig = lineRig('beta', [])
+  rig.follow('stable')
+  let running = null, asked = 0
+  // As electron-updater does: one check at a time, whose promise is cleared after its events.
+  rig.updater.checkForUpdates = () => {
+    if (running) return running
+    asked += 1
+    running = Promise.resolve().then(() => { rig.updater.emit('checking-for-update'); if (asked === 1) rig.flow.follow(); rig.updater.emit('update-not-available') })
+      .finally(() => { running = null })
+    return running
+  }
+  rig.flow.check(true)
+  await rig.settle()
+  assert.equal(asked, 2)
+  assert.deepEqual(rig.dialogs, ['You’re up to date'], 'the person who asked is answered once')
+  rig.flow.dispose()
+})
+
 test('leaving the beta stops its download, and one already down is named', async () => {
   const rig = lineRig('beta', ['0.8.0-beta.2'])
   let fail, cancels = 0
@@ -270,6 +289,7 @@ test('leaving the beta stops its download, and one already down is named', async
   rig.flow.follow()
   await rig.settle()
   assert.equal(cancels, 1)
+  assert.ok(rig.updater.listenerCount('download-progress') > 0, 'without a listener a partial download never looks for the cancel')
   assert.equal(rig.updater.calls.checks, 2, 'the finished line is asked once the download has let go')
   assert.equal(rig.flow.ready(), null)
   rig.updater.emit('update-downloaded', { version: '0.8.0' })

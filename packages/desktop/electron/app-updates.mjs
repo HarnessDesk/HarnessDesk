@@ -107,6 +107,8 @@ export const attachAppUpdates = ({
   // Downloads start on their own; a downloaded update installs on quit even
   // if the restart offer was declined. Never an older version.
   updater.autoDownload = true
+  // A partial download looks for a cancel only while someone listens to its progress (electron-updater 6.8.9).
+  updater.on('download-progress', () => {})
   updater.autoInstallOnAppQuit = true
   updater.allowDowngrade = false
   // electron-updater turns this on by itself in a beta, and would then pick by date (`update-lines.mjs`).
@@ -333,7 +335,14 @@ export const attachAppUpdates = ({
     onCheckResult('up-to-date')
     phase = 'idle'
     publish()
-    if (again) { again = false; check(interactive); return }
+    if (again) {
+      again = false
+      const wanted = interactive
+      interactive = false
+      // The updater says this from inside the check, and answers another one with that same check until it has ended.
+      setImmediate(() => check(wanted))
+      return
+    }
     if (interactive) {
       interactive = false
       ask({
