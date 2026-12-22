@@ -51,6 +51,8 @@ const EXEMPT: Readonly<Record<string, string>> = {
   // frame or dial of its own; until then they are listed here so the sweep keeps guarding every other export.
   'components/BranchReviewPicker.tsx#BranchReviewPicker': 'Drawn in Flows when a Flow that reviews a branch is started without one; no preview frame starts such a Flow yet.',
   'components/ConversationHistory.tsx#ConversationHistory': 'Drawn above a conversation carried on from an earlier one (its lineage); no preview conversation has a lineage yet.',
+  'components/BackgroundTasks.tsx#TaskLogNote': 'A line inside a background task\'s log, which opens on request; the sweep opens none. BackgroundTasks.test.tsx and background-task-output.spec.ts open one.',
+  'components/CommandQuestion.tsx#CommandQuestion': 'The host\'s question for a plugin command. preview.html?panel-figures&scene=asks opens it over the page, where the sweep does not go; frames-panel-figures.test.tsx and PanelBlocks.test.tsx answer it.',
   'components/FlowHostWork.tsx#FlowConsentDialog': 'Opens from the inbox for a plugin Flow that waits on an answer; no preview desk holds one. The "Flow job and consent" board draws its facts, and plugin-release.spec.ts answers it on a live desk.',
   'components/FlowHostWork.tsx#FlowHostWork': 'Drawn in Tasks for a plugin Flow\'s job or approval; no preview Team runs a plugin Flow. The "Flow job and consent" board draws its facts, and plugin-release.spec.ts drives it on a live desk.',
   'components/FlowStart.tsx#IndependentAnswers': 'The answers to the dry run\'s independence question; the team-start frames ask it only under the ask=independent query, which the sweep does not open.',
