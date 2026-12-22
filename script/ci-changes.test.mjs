@@ -29,7 +29,7 @@ const cliPlan = (paths, event = 'pull_request', env = {}) => {
 
 const serverSpecs = [
   'conversation-switch', 'front-door-edit', 'lead-hidden', 'lead', 'notices-inbox',
-  'project-composer-terminal', 'run-ending', 'template-contest-journey', 'template-journeys',
+  'plugin-release', 'project-composer-terminal', 'run-ending', 'template-contest-journey', 'template-journeys',
 ].map(name => `e2e/ui-system/${name}.spec.ts`)
 
 // check-push consumes the shared planner, independently of CI's tier policy.

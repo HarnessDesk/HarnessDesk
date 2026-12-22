@@ -82,6 +82,7 @@ it('disconnect clears health and rejects stale response application; reconnect r
     if (method === 'app/state/get') return { chatsFolder: '/work/chats', chatsFolderRootsSnapshot: { epoch: 'reconnected-host', revision: 1, roots: ['/work/chats/one'] } }
     if (method === 'provenance/status') return [health({ revision: 1 })]
     if (method === 'carryOn/list') return { incidents: [] }
+    if (method === 'consent/pending/read') return []
     throw new Error(`Unexpected reconnect request: ${method}`)
   })
   const before = request.mock.calls.length; handlers().onStatus('open'); handlers().onStatus('open'); await Promise.resolve()
@@ -95,6 +96,7 @@ it('disconnect clears health and rejects stale response application; reconnect r
     // seat's question a dropped link took away comes back, stamped when the
     // request goes out.
     ['carryOn/list', {}, { onSend: expect.any(Function) }],
+    ['consent/pending/read', {}],
   ])
   expect(store.getSnapshot().provenanceRevision.get(ROOT)).toBe(1)
   expect(store.getSnapshot().chatsFolderRoots).toEqual(['/work/chats/one'])
