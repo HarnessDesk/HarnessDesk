@@ -67,3 +67,62 @@ test('Most used earns its section from recorded starts', async ({ page }) => {
   await expect(most.getByRole('button', { name: 'Side by side', exact: true })).toBeVisible()
   await expect(most.getByRole('button')).toHaveCount(1)
 })
+
+test('plugin panels scroll below a usable Projects list', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 840 })
+  await page.goto(`${preview}?scene=plugin-panels`)
+  const sidebar = page.locator('[data-left-column]')
+  const projects = sidebar.locator('[data-region="sidebar-content"]')
+  const panels = sidebar.getByRole('region', { name: 'Plugin panels' })
+  for (const name of ['Build monitor · Running', 'Reports', 'Deployment']) {
+    await expect(panels.getByRole('button', { name, exact: true })).toHaveAttribute('aria-expanded', 'false')
+  }
+  const header = panels.getByRole('button', { name: 'Build monitor · Running', exact: true })
+  await header.click()
+  await expect(header).toHaveAttribute('aria-expanded', 'true')
+  expect((await panels.boundingBox())!.height).toBeLessThanOrEqual((await sidebar.boundingBox())!.height * 0.4 + 1)
+  expect(await panels.evaluate(node => node.scrollHeight)).toBeGreaterThan((await panels.boundingBox())!.height)
+  const conversations = projects.locator('[data-region="session-row"] [data-slot="sidebar-menu-button"]')
+  await expect(conversations).toHaveCount(5)
+  const lastRow = (await conversations.last().boundingBox())!
+  const list = (await projects.boundingBox())!
+  expect(lastRow.y + lastRow.height).toBeLessThanOrEqual(list.y + list.height)
+  await expect(conversations.nth(0).locator('bdi')).toHaveText('Prepare the launch notes for the web app')
+  await expect(conversations.nth(1).locator('bdi')).toHaveText('Prepare the launch notes for the desktop app')
+  await expect(conversations.nth(2).locator('bdi')).toHaveCount(0)
+  await header.click()
+  await expect(panels.getByRole('button', { name: 'Deployment', exact: true })).toBeInViewport()
+})
+
+test('the sidebar footer stays in the window beside plugin panels and a notice', async ({ page }) => {
+  await page.goto(`${preview}?scene=plugin-panels`)
+  const sidebar = page.locator('[data-left-column]')
+  const settings = sidebar.getByRole('button', { name: 'Settings', exact: true })
+  const panels = sidebar.getByRole('region', { name: 'Plugin panels' })
+  await expect(panels.getByRole('button').first()).toBeVisible()
+  await panels.getByRole('button').first().click()
+  for (const [height, notice] of [[840, 0], [840, 320], [640, 160]] as const) {
+    await page.setViewportSize({ width: 1280, height })
+    // A notice card sits over the account row and takes its height from the column.
+    await settings.evaluate((node, px) => {
+      const bar = node.closest('[data-slot="bar"]') as HTMLElement
+      bar.style.marginTop = `${px}px`
+    }, notice)
+    const bottom = await settings.evaluate(node => node.getBoundingClientRect().bottom)
+    expect(bottom, `Settings at ${height}px with ${notice}px of notice`).toBeLessThanOrEqual(height)
+    expect((await panels.boundingBox())!.height, 'a panel header stays in reach').toBeGreaterThanOrEqual(24)
+  }
+})
+
+test('New Team gives project and added Flows the first cards and names the legacy refusal', async ({ page }) => {
+  await page.goto(`${preview}?scene=shapes&added-flows`)
+  const dialog = page.getByRole('dialog', { name: 'New Team', exact: true })
+  const cards = dialog.locator('[data-slot="flow-card"]')
+  await expect(cards).toHaveCount(4)
+  await expect(cards.nth(0)).toHaveAccessibleName('Old fix')
+  await expect(cards.nth(1)).toHaveAccessibleName('Release checks')
+  await expect(cards.nth(2)).toHaveAccessibleName('Just a Team')
+  await cards.nth(0).click()
+  await expect(dialog.getByText(/cannot start a new Team/)).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Start Team', exact: true })).toBeDisabled()
+})

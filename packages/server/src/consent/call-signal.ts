@@ -1,36 +1,4 @@
-import { withToolCallSignal } from '@harnessdesk/cordis-host'
-import type {
-  CapabilityContribution,
-  CapabilityRegistry,
-  ContributionId,
-  ContributionKind,
-  ExtensionEvent,
-  HookInvocation,
-  HookVerdict,
-  PluginInstance,
-  ScopeQuery,
-  ToolResult,
-} from '@harnessdesk/protocol'
-
-/**
- * Each agent tool call carries the life of the turn it belongs to: a signal
- * the host aborts when that conversation's turn ends, is interrupted, or the
- * conversation goes. Whatever the call asks the person — a plugin step that
- * waits for their say — is withdrawn with it, and a yes that arrives after
- * runs nothing (`withToolCallSignal` in the extension host). A call made
- * while no turn is running has a life of its own instead (`TurnSignals`).
- */
-export class CallSignalRegistry implements CapabilityRegistry {
-  constructor(private readonly inner: CapabilityRegistry, private readonly signalFor: (scope: ScopeQuery) => AbortSignal | undefined) {}
-  list<K extends ContributionKind>(kind: K, query?: ScopeQuery): readonly Extract<CapabilityContribution, { kind: K }>[] { return this.inner.list(kind, query) }
-  plugins(): readonly PluginInstance[] { return this.inner.plugins() }
-  invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
-    return withToolCallSignal(this.signalFor(scope), () => this.inner.invokeTool(id, args, scope))
-  }
-  runHooks(invocation: HookInvocation): Promise<HookVerdict> { return this.inner.runHooks(invocation) }
-  resolveContext(query: ScopeQuery): Promise<readonly { label: string; text: string }[]> { return this.inner.resolveContext(query) }
-  subscribe(listener: (event: ExtensionEvent) => void): () => void { return this.inner.subscribe(listener) }
-}
+import type { ScopeQuery } from '@harnessdesk/protocol'
 
 /**
  * The longest a call made outside any turn lives: as long as the tool bridge
@@ -49,7 +17,8 @@ export const OUTSIDE_TURN_CALL_MS = 37 * 60_000
  * `outsideTurnMs` whatever its caller does.
  */
 export class TurnSignals {
-  readonly #turns = new Map<string, AbortController>()
+  readonly #turns = new Map<string, { readonly id: string; readonly controller: AbortController }>()
+  readonly #stops = new Map<string, AbortController>()
   readonly #outsideTurnMs: number
 
   constructor(outsideTurnMs: number = OUTSIDE_TURN_CALL_MS) {
@@ -57,10 +26,13 @@ export class TurnSignals {
   }
 
   /** The conversation's turn started: its calls share its life from now on. One still open from before is over. */
-  begin(runtime: string, sessionId: string): void {
+  begin(runtime: string, sessionId: string, id: string): void {
     const key = TurnSignals.#key(runtime, sessionId)
-    this.#turns.get(key)?.abort()
-    this.#turns.set(key, new AbortController())
+    const previous = this.#turns.get(key)
+    if (previous?.id === id) return
+    previous?.controller.abort()
+    if (this.#stops.get(key)?.signal.aborted) this.#stops.delete(key)
+    this.#turns.set(key, { id, controller: new AbortController() })
   }
 
   /**
@@ -69,16 +41,56 @@ export class TurnSignals {
    */
   signalFor(scope: ScopeQuery): AbortSignal | undefined {
     if (scope.runtime === undefined || scope.sessionId === undefined) return undefined
-    return this.#turns.get(TurnSignals.#key(String(scope.runtime), String(scope.sessionId)))?.signal
-      ?? AbortSignal.timeout(this.#outsideTurnMs)
+    const turn = this.#turns.get(TurnSignals.#key(String(scope.runtime), String(scope.sessionId)))
+    if (scope.turnId !== undefined && scope.turnId !== turn?.id) return AbortSignal.abort()
+    return turn?.controller.signal ?? AbortSignal.timeout(this.#outsideTurnMs)
   }
 
-  /** The conversation's turn is over — finished, failed or interrupted — or, without `sessionId`, the runtime is gone. */
+  /** A helper can outlast the root's turn. Its root's Stop still ends its call. */
+  stopSignalFor(runtime: string, sessionId: string): AbortSignal {
+    return this.#stopController(runtime, sessionId).signal
+  }
+
+  #stopController(runtime: string, sessionId: string): AbortController {
+    const key = TurnSignals.#key(runtime, sessionId)
+    let controller = this.#stops.get(key)
+    if (!controller) {
+      controller = new AbortController()
+      this.#stops.set(key, controller)
+    }
+    return controller
+  }
+
+  /** Keep the stopped signal in place until the runtime reports the end or starts another turn. */
+  stop(runtime: string, sessionId: string): void {
+    const key = TurnSignals.#key(runtime, sessionId)
+    const turn = this.#turns.get(key)
+    turn?.controller.abort()
+    this.#stopController(runtime, sessionId).abort()
+  }
+
+  /** Only the turn that completed may withdraw its calls. */
+  complete(runtime: string, sessionId: string, id: string): void {
+    const key = TurnSignals.#key(runtime, sessionId)
+    const turn = this.#turns.get(key)
+    if (turn?.id !== id) return
+    this.#turns.delete(key)
+    turn.controller.abort()
+  }
+
+  /** Releases a conversation, or all of a runtime's conversations. */
   end(runtime: string, sessionId?: string): void {
-    for (const [key, controller] of this.#turns) {
-      if (sessionId === undefined ? key.startsWith(`${runtime}\u0000`) : key === TurnSignals.#key(runtime, sessionId)) {
+    const matches = (key: string) => sessionId === undefined ? key.startsWith(`${runtime}\u0000`) : key === TurnSignals.#key(runtime, sessionId)
+    for (const [key, turn] of this.#turns) {
+      if (matches(key)) {
         this.#turns.delete(key)
-        controller.abort()
+        turn.controller.abort()
+      }
+    }
+    for (const [key, stop] of this.#stops) {
+      if (matches(key)) {
+        this.#stops.delete(key)
+        stop.abort()
       }
     }
   }

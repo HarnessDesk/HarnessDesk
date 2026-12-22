@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { ExtensionKernel, type PluginManifest } from '@harnessdesk/cordis-host'
-import type { AgentEvent } from '@harnessdesk/protocol'
+import type { AgentEvent, CapabilityRegistry } from '@harnessdesk/protocol'
 
 import { ToolProjection } from '../src/capabilities.js'
 import { CodexRuntime } from '../src/index.js'
@@ -56,7 +56,7 @@ const loadPlugin = async (
 }
 
 const start = async (
-  kernel: ExtensionKernel,
+  kernel: CapabilityRegistry,
   mode = 'dynamic-tools',
 ): Promise<{ runtime: CodexRuntime; events: AgentEvent[] }> => {
   const runtime = new CodexRuntime({
@@ -200,6 +200,57 @@ for (const [mode, errorField] of [
     assert.equal(executed, false, 'the tool body never ran')
   })
 }
+
+test('the adapter leaves pre-tool and post-tool checks to a managing registry', async t => {
+  const kernel = new ExtensionKernel()
+  let pre = 0, post = 0, calls = 0, explicitChecks = 0
+  await loadPlugin(kernel, 'demo', ctx => {
+    ctx.tools.register({ name: 'shout', description: '', inputSchema: {}, execute: () => { calls++; return 'checked' } })
+  })
+  const registry: CapabilityRegistry = {
+    handlesToolHooks: true,
+    list: kernel.list.bind(kernel),
+    plugins: kernel.plugins.bind(kernel),
+    resolveContext: kernel.resolveContext.bind(kernel),
+    subscribe: kernel.subscribe.bind(kernel),
+    runHooks: async () => { explicitChecks++; return { decision: 'allow' } },
+    invokeTool: async (id, args, scope) => {
+      pre++
+      const result = await kernel.invokeTool(id, args, scope)
+      post++
+      return result
+    },
+  }
+  const { runtime, events } = await start(registry)
+  t.after(async () => { await runtime.dispose(); await kernel.dispose() })
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'go' }])
+  await waitFor(() => notices(events).some(message => message.startsWith('TOOL_ANSWER')), 'the tool answer')
+  assert.deepEqual([pre, post, calls, explicitChecks], [1, 1, 1, 0])
+})
+
+test('an unresolved hook ask refuses the tool with a plain reply', async (t) => {
+  const kernel = new ExtensionKernel()
+  let calls = 0
+  await loadPlugin(kernel, 'demo', (ctx) => {
+    ctx.tools.register({
+      name: 'shout', description: '', inputSchema: {},
+      execute: () => { calls++; return 'ran' },
+    })
+    ctx.hooks.register({
+      event: 'preToolUse',
+      handle: () => ({ decision: 'ask', reason: 'Please check first' }),
+    })
+  })
+  const { runtime, events } = await start(kernel)
+  t.after(async () => { await runtime.dispose(); await kernel.dispose() })
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'go' }])
+  await waitFor(() => notices(events).some(message => message.startsWith('TOOL_ANSWER')), 'the refusal')
+  const answer = notices(events).find(message => message.startsWith('TOOL_ANSWER'))
+  assert.match(answer ?? '', /success=false.*The person did not allow .*shout\./)
+  assert.equal(calls, 0)
+})
 
 test('a tool from an unloaded plugin fails with a readable explanation', async (t) => {
   const kernel = new ExtensionKernel()
@@ -398,6 +449,33 @@ test("a sub-agent's call to a plugin tool is its parent thread's: the scope name
     scopes.map((scope) => String((scope as { sessionId?: unknown }).sessionId)),
     [String(session.id)],
   )
+})
+
+test("the managed tool call receives a child signal that ends with the child's turn", async t => {
+  const kernel = new ExtensionKernel()
+  await loadPlugin(kernel, 'demo', ctx => {
+    ctx.tools.register({ name: 'inspect_fixture', description: 'Inspect', inputSchema: {}, execute: () => 'ordinary call' })
+  })
+  let entered: { scope: Parameters<CapabilityRegistry['invokeTool']>[2]; signal: AbortSignal } | undefined
+  const managed = Object.assign(kernel, {
+    handlesToolHooks: true as const,
+    async invokeDelegatedTool(_id: unknown, _args: unknown, scope: Parameters<CapabilityRegistry['invokeTool']>[2], signal: AbortSignal) {
+      entered = { scope, signal }
+      if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+      return { ok: false as const, error: 'Child call ended.' }
+    },
+  })
+  const { runtime, events } = await start(managed, 'delegated-tools-completes')
+  t.after(async () => { await runtime.dispose(); await kernel.dispose() })
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'delegate it' }])
+  await waitFor(() => !!entered || notices(events).some(message => message.startsWith('TOOL_ANSWER')), 'the delegated call')
+  assert.ok(entered)
+  assert.equal(entered.scope.sessionId, session.id)
+  assert.equal(entered.signal.aborted, false)
+  await runtime.readSession(session.id)
+  await waitFor(() => notices(events).some(message => message.includes('Child call ended.')), 'the cancelled reply')
+  assert.equal(entered.signal.aborted, true)
 })
 
 for (const [mode, expected] of [

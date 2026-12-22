@@ -153,18 +153,15 @@ export const BackgroundTasksView = ({ card = false, jobs = true }: { card?: bool
             />
       )
     ) : (
-          <TaskStack>
-            {running.map((task) => (
+          <TaskStack key={key}>
+            {[...running, ...finished].map((task) => (
               <TaskCard
                 key={task.id}
                 task={task}
                 now={now}
                 card={card}
-                onStop={() => void store.stopTask(task.id, key ?? undefined)}
+                onStop={!isFinishedTask(task) ? () => void store.stopTask(task.id, key ?? undefined) : undefined}
               />
-            ))}
-            {finished.map((task) => (
-              <TaskCard key={task.id} task={task} now={now} card={card} />
             ))}
           </TaskStack>
     )}
@@ -220,6 +217,8 @@ const TaskCard = ({
   card?: boolean
 }) => {
   const key = useSessionKey()
+  // Once requested, keep the control even if the finished job never wrote a log.
+  const [logOpen, setLogOpen] = useState<boolean | null>(null)
   const url = namedServerUrl(task)
   if (task.server) task = { ...task, label: sanitizeText(task.server.name), command: sanitizeText(task.command ?? ''), output: sanitizeText(task.output ?? '') }
   // A plugin's job: every word in it is the plugin's, and is read as such.
@@ -227,23 +226,25 @@ const TaskCard = ({
   const elapsed = taskElapsed(task, now)
   const done = isFinishedTask(task)
   const meta = [taskKindWord(task), taskStateWord(task), task.job && !done ? jobPercent(task.job.progress) : '', elapsed].filter(Boolean).join(' · ')
-  // A finished job with nothing logged has nothing to fetch: no plate at all.
   const hasBlock = Boolean(task.command) || task.output !== undefined || (!done && !task.job) || (!done && task.job?.state === 'running')
+  const showLog = task.job && (hasBlock || logOpen !== null)
+  const canStop = onStop && task.stoppable
+  const noOutput = task.output === undefined || (task.job && task.output === '')
 
-  const plate = hasBlock ? (
+  const plate = (task.job ? logOpen === true : hasBlock) ? (
     <CodeBlock
       {...(task.command ? { command: task.command, copyLabel: `Copy the command for ${task.label}` } : {})}
-      {...(task.output !== undefined ? { output: task.output.length > 0 ? task.output : '(no output)' } : {})}
+      {...(!noOutput ? { output: task.output || '(no output)' } : {})}
     >
-      {task.output === undefined && (
+      {noOutput && (
         /* Three things "no output" can mean, and the plate says which:
            still running, with no output received; over, and the runtime is still
            fetching what it printed; over, and the runtime looked and the
            file was never there. The middle one used to read like the
            last, which left a person unable to tell a race from a loss. */
         <Text role="meta">
-          {!done
-            ? task.job ? 'Nothing logged yet.' : 'No output received from the task yet.'
+          {task.job ? (done ? 'Nothing was logged.' : 'Nothing logged yet.')
+            : !done ? 'No output received from the task yet.'
             : task.outputMissing
               ? 'Its output was never found.'
               : 'Fetching what it printed…'}
@@ -264,8 +265,10 @@ const TaskCard = ({
         {...(task.job ? { ask: jobReason(task.job, done, task.summary), askLines: 'all' as const } : {})}
         meta={task.server ? undefined : meta}
         tooltip={task.server ? task.command : taskTooltip(task)}
-        trail={
-          onStop && task.stoppable ? (
+        trail={showLog || canStop ? <>
+          {showLog && <Button variant="ghost" size="xs" aria-label={`Log for ${task.label}`} aria-expanded={logOpen === true}
+            title={logOpen ? 'Hide the job log' : 'Show the job log'} onClick={() => setLogOpen(open => !open)}>Log</Button>}
+          {canStop && (
             <Button
               variant="destructive"
               size="xs"
@@ -275,8 +278,8 @@ const TaskCard = ({
             >
               <StopIcon size={11} />
             </Button>
-          ) : undefined
-        }
+          )}
+        </> : undefined}
       />
       {plate && (card ? <SectionBody spacing="inline">{plate}</SectionBody> : plate)}
     </TaskFrame>

@@ -205,6 +205,25 @@ test('time spent queued counts toward expiry and no following job launches', asy
   assert.deepEqual(rig.executions.stored(run.id)?.end, { kind: 'job', card: 1, outcome: 'expired' })
 })
 
+test('a deadline timer that rings before the clock reaches it still records an expiry', async t => {
+  let behind = 0
+  const now = () => Date.now() - behind
+  const { hostSteps } = pendingJob()
+  const rig = await goalRig(t, { executionOptions: { now, hostSteps: { ...hostSteps,
+    async reserve() {
+      const ended = deferred<PluginJob>()
+      return { jobId: 'job_12345678', terminal: ended.promise,
+        // The clock is read a little behind the timer that was set by it.
+        launch() { behind = 30 },
+        cancel() { ended.resolve({ id: 'job_12345678', state: 'cancelled', artifacts: [], plugin: 'release', kind: 'archive',
+          title: 'Archive', startedBy: 'flow', createdAt: now(), endedAt: now() }) } }
+    },
+  } } })
+  const run = await rig.start(source.replace('input: {}', 'input: {}, timeout: 1'), [])
+  await until(() => rig.executions.stored(run.id)?.state === 'stopped')
+  assert.deepEqual(rig.executions.stored(run.id)?.end, { kind: 'job', card: 1, outcome: 'expired' })
+})
+
 test('the resolved job input is a deep frozen copy of its exact dependency result', async t => {
   const { hostSteps } = pendingJob()
   const seen: FlowJobRequest[] = []

@@ -98,6 +98,28 @@ test('ctx.consent in a plugin’s own process is answered by the host, whose tok
   }
 })
 
+test('the parent refuses a spend when the installed tool call stops during its record write', async () => {
+  const { host, tool, cleanup } = await start('stop during consent spend')
+  const stopped = new AbortController()
+  let begin = () => {}, finish = () => {}
+  const writing = new Promise<void>(resolve => { begin = resolve })
+  const written = new Promise<void>(resolve => { finish = resolve })
+  setConsentPort({
+    decide: async () => ({ answer: 'yes', mode: 'ask' }),
+    spent: async () => { begin(); await written },
+  })
+  try {
+    const pending = withToolCallSignal(stopped.signal, () => host.invokeTool(tool('release'), { build: '7' }, scope))
+    await writing
+    stopped.abort()
+    finish()
+    assert.deepEqual(json(await pending).spent, [false, false])
+  } finally {
+    finish()
+    await cleanup()
+  }
+})
+
 test('a plugin whose manifest does not name the consent proposal has no ctx.consent, and a frame it writes itself is refused', async () => {
   const { host, tool, cleanup } = await start('consent not named', (manifest) => { delete manifest['proposedApi'] })
   try {

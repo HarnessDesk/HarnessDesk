@@ -50,7 +50,7 @@ test('hooks run in priority order and allow by default', async (t) => {
   assert.equal(verdict.decision, 'allow')
 })
 
-test('the first non-allow verdict wins and stops the chain', async (t) => {
+test('the first denial stops the chain', async (t) => {
   const kernel = new ExtensionKernel()
   t.after(() => kernel.dispose())
   let laterRan = false
@@ -313,4 +313,23 @@ test('commands dispatch by name', async (t) => {
   assert.equal(await kernel.runCommand('deploy', 'staging', {}), true)
   assert.equal(received, 'staging')
   assert.equal(await kernel.runCommand('nope', '', {}), false)
+})
+
+test('a later deny takes precedence over an ask', async t => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  const seen: string[] = []
+  await kernel.load(hookPlugin('guard', ctx => {
+    ctx.hooks.register({ event: 'preToolUse', priority: 1, handle: () => {
+      seen.push('ask')
+      return { decision: 'ask', reason: 'Check first' }
+    } })
+    ctx.hooks.register({ event: 'preToolUse', priority: 2, handle: () => {
+      seen.push('deny')
+      return { decision: 'deny', reason: 'Stopped' }
+    } })
+  }))
+  await settle()
+  assert.deepEqual(await kernel.runHooks({ event: 'preToolUse', scope: {} }), { decision: 'deny', reason: 'Stopped' })
+  assert.deepEqual(seen, ['ask', 'deny'])
 })

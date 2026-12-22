@@ -42,7 +42,15 @@ const stopAll = {
 } as unknown as CapabilityContribution
 
 const figures = previewStore({ ...store.getSnapshot(), theme, plugins: [...store.getSnapshot().plugins, plugin], contributions: [...store.getSnapshot().contributions, stopAll] })
-figures.runCommand = async () => true
+figures.runCommand = async (name, _argument, owner, onAsk) => {
+  if (name !== 'stop-all' || owner !== OWNER) return false
+  onAsk?.({
+    ask: 'preview-stop', sentence: 'Close every open position', plugin: ID, name: plugin.identity.name,
+    undoable: false, expiresAt: Date.now() + 5 * 60_000,
+  })
+  return true
+}
+figures.answerCommand = async () => {}
 
 const BLOCKS: readonly UiBlock[] = [
   { type: 'keyValue', entries: [{ label: 'Profit', value: '+4.2%' }, { label: 'Open positions', value: '12' }] },

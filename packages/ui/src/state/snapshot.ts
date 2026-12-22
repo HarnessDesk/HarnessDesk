@@ -308,6 +308,12 @@ export interface FirstSend {
 }
 
 export interface AppSnapshot {
+  readonly commandWithdrawals: ReadonlySet<string>
+  readonly commandQuestion: {
+    readonly ask: import('@harnessdesk/protocol').PhoneCardAsk
+    readonly label: string
+    readonly at: SessionKey | null
+  } | null
   /** Window-local secondary transcript; never a navigation subject. */
   readonly adjacentSession: { readonly key: SessionKey; readonly subject: string; readonly loading: boolean; readonly error: string | null } | null
   /** Startup capability proved by the host handshake; absent until then. */
@@ -937,6 +943,7 @@ export interface AppSnapshot {
      * they will simply stop doing it.
      */
     readonly panelsCollapsed: readonly string[]
+    readonly panelsExpanded: readonly string[]
     /** Whether the "Other projects" fold is open. */
     readonly othersOpen: boolean
     /**
@@ -1169,6 +1176,8 @@ const EMPTY: AppSnapshot = {
   scanRefresh: 0,
   workbench: EMPTY_WORKBENCH,
   layout: EMPTY_WORKBENCH.main,
+  commandQuestion: null,
+  commandWithdrawals: new Set(),
   activeSessionKey: null,
   adjacentSession: null,
   activeSessionId: null,
@@ -1253,7 +1262,7 @@ const EMPTY: AppSnapshot = {
   typography: 'default',
   textSize: DEFAULT_TEXT_SIZE,
   planEdits: {},
-  listPrefs: { density: 'compact', agent: null, sort: 'recency', pinned: [], pinnedSessions: [], collapsed: [], panelsCollapsed: [], othersOpen: false },
+  listPrefs: { density: 'compact', agent: null, sort: 'recency', pinned: [], pinnedSessions: [], collapsed: [], panelsCollapsed: [], panelsExpanded: [], othersOpen: false },
   editorPrefs: DEFAULT_EDITOR_PREFS,
   diffPrefs: DEFAULT_DIFF_PREFS,
   windowMode: 'conversation',

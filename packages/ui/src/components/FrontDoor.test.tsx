@@ -249,7 +249,7 @@ it('keeps the plain Team first as the catalogue arrives and lets the keyboard re
   await settle()
   const plain = rowFor('Just a Team')
   act(() => plain.focus())
-  await act(async () => answer([ENTRY('a', 'First'), ENTRY('b', 'Second')]))
+  await act(async () => answer([ENTRY('a', 'First', { origin: 'builtin' }), ENTRY('b', 'Second', { origin: 'builtin' })]))
   expect(document.querySelector('[data-slot="flow-card"]')).toBe(plain)
   expect(document.activeElement).toBe(plain)
   act(() => plain.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
@@ -277,6 +277,20 @@ it('shows three quick Flows, then replaces the catalogue with the selected polic
   expect(document.querySelector('[aria-label="Search Flows"]')).toBeNull()
   expect(document.activeElement).toBe(button('Change'))
   expect(document.querySelector('[data-slot="selected-flow"]')?.textContent).toContain('Flow e')
+})
+
+it('places the project and added Flows ahead of built-in cards in New Team', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const entries: FlowEntry[] = [
+    ENTRY('fix-and-review', 'Write and review', { origin: 'builtin' }),
+    { ...ENTRY('installed', 'Plugin checks'), origin: 'user' },
+    { ...ENTRY('project', 'Project review'), origin: 'project' },
+  ]
+  requestSpy(store, { 'flow/catalog': () => entries, 'agent/list': () => [] })
+  render(store)
+  await settle()
+  expect([...document.querySelectorAll('[data-slot="flow-card"]')].map(card => card.getAttribute('aria-label')))
+    .toEqual(['Project review', 'Plugin checks', 'Just a Team', 'Write and review'])
 })
 
 // Round 6: with several refusals the footer names the first and counts the rest.

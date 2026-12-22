@@ -51,7 +51,6 @@ import { ComputerSettingsStore } from './computer-settings.js'
 import { PhoneScreen } from './phone-screen.js'
 import { ComputerRegistry } from './computer-registry.js'
 import { DeliveryRegistry } from './deliverables.js'
-import { CallSignalRegistry } from './consent/call-signal.js'
 
 /**
  * The standard wiring: a host with the Codex runtime registered.
@@ -377,11 +376,16 @@ export const createDefaultHost = (
   // Every runtime sees the same capability surface; the gate consults the
   // host only when a tool is invoked, after the host below exists.
   const gated = new GatedRegistry(new DeliveryRegistry(new ComputerRegistry(
-    // Each tool call carries its turn's life, so a question it asks is withdrawn when the turn is over.
-    new CallSignalRegistry(extensions, scope => host.toolCallSignal(scope)),
+    extensions,
     scope => host.computerInvocation(scope)),
     // The desk's own `deliver_files`, for every runtime whose sessions take the desk's tools; none until the host below exists.
-    () => { try { return host.deliveries } catch { return null } }), () => host.ceilingGate)
+    () => { try { return host.deliveries } catch { return null } }), () => host.ceilingGate, {
+    consent: () => host.hookApproval.consent(),
+    workspace: scope => host.hookApproval.workspace(scope),
+    refusal: (id, scope) => host.hookApproval.refusal(id, scope),
+    signalFor: (scope, delegated) => host.hookApproval.signalFor(scope, delegated),
+    live: scope => host.hookApproval.live(scope),
+  })
 
   // Whether a newer build of an agent is published: one registry read a day
   // per package, cached here, and off entirely with HARNESSDESK_NO_UPDATE_CHECK.

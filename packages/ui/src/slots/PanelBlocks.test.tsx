@@ -1,14 +1,15 @@
 import { MountProvider } from '../panels/mount'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { sessionKey, type CapabilityContribution, type RuntimeId, type SessionId, type UiBlock } from '@harnessdesk/protocol'
+import { sessionKey, type CapabilityContribution, type PhoneCardAsk, type RuntimeId, type SessionId, type UiBlock } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { installPanelComponent } from './PanelBlocks'
-import { resolveComponent } from './registry'
+import { resolveComponent, Slot } from './registry'
 
 /**
  * The block vocabulary, through the DOM.
@@ -21,11 +22,8 @@ import { resolveComponent } from './registry'
  * file, `editable` with nothing to save to — degrades instead of throwing
  * inside the render tree.
  *
- * The code block's editor is deliberately not exercised here: it is
- * `lazy()`, so it resolves a chunk asynchronously and what a synchronous
- * render sees is the Suspense fallback. That fallback carrying the text is
- * itself worth asserting — a panel whose editor chunk is still in flight
- * must still show the code.
+ * Synchronous renders of lazy code blocks see their Suspense fallback.
+ * Editing tests wait for the editor so they can exercise its draft.
  */
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -34,6 +32,9 @@ let container: HTMLDivElement
 let root: Root
 
 const runCommand = vi.fn()
+const commandRequest = vi.fn<(name: string, argument: string, owner?: string) => PhoneCardAsk | undefined>()
+const answerCommand = vi.fn()
+
 
 beforeEach(() => {
   // jsdom has no media queries, and both `markdown` and `code` reach the
@@ -50,6 +51,8 @@ beforeEach(() => {
   document.body.appendChild(container)
   root = createRoot(container)
   runCommand.mockReset()
+  commandRequest.mockReset()
+  answerCommand.mockReset()
   setListPrefs.mockReset()
   installPanelComponent()
 })
@@ -82,7 +85,18 @@ const mount = (
   const store = {
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     getSnapshot: () => snapshot,
-    runCommand,
+    runCommand: (name: string, argument: string, owner?: string, onAsk?: (ask: PhoneCardAsk) => void) => {
+      const ask = commandRequest(name, argument, owner)
+      if (ask) onAsk?.(ask)
+      else runCommand(name, argument, owner)
+    },
+    answerCommand: (ask: string, yes: boolean) => {
+      answerCommand(ask, yes)
+      if (yes) {
+        const request = commandRequest.mock.calls.at(-1)!
+        runCommand(...request)
+      }
+    },
     setListPrefs,
   } as unknown as AppStore
   const contribution = {
@@ -114,6 +128,28 @@ const click = (element: Element): void => {
 }
 
 const text = (): string => container.textContent ?? ''
+
+const slotPanel = (label: string, id: string, blocks: readonly UiBlock[], title?: string) => ({
+  kind: 'ui', slot: 'sidebar.panel', component: 'hd.panel', order: 0,
+  owner: 'demo.panels#1', pluginId: 'demo.panels', id, label, data: { title, blocks },
+}) as unknown as CapabilityContribution
+
+const mountSlot = (contributions: AppSnapshot['contributions']) => {
+  let snapshot: AppSnapshot = { ...emptySnapshot(), contributions }
+  const listeners = new Set<() => void>()
+  const patch = (change: Partial<AppSnapshot>) => {
+    snapshot = { ...snapshot, ...change }
+    for (const listener of listeners) listener()
+  }
+  const store = {
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    setListPrefs: (prefs: Partial<AppSnapshot['listPrefs']>) => patch({ listPrefs: { ...snapshot.listPrefs, ...prefs } }),
+    runCommand,
+  } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><Slot name="sidebar.panel" /></StoreProvider>))
+  return (items: AppSnapshot['contributions']) => act(() => patch({ contributions: items }))
+}
 
 describe('table', () => {
   const columns = [
@@ -334,6 +370,54 @@ describe('the panel as a whole', () => {
 describe('the section around a panel', () => {
   const blocks: readonly UiBlock[] = [{ type: 'markdown', text: 'the body' }]
 
+  it('folds a stack to named headers and remembers a panel opened before a contribution update', () => {
+    const builds = slotPanel('Builds', 'builds-1', blocks, 'Builds · Running')
+    const reports = slotPanel('Reports', 'reports-1', blocks)
+    const replace = mountSlot([builds])
+    const headers = () => [...container.querySelectorAll('button[aria-expanded]')]
+    expect(headers()[0]?.getAttribute('aria-expanded')).toBe('true')
+    replace([builds, reports])
+    expect(headers().map(button => [button.textContent, button.getAttribute('aria-expanded')])).toEqual([
+      ['Builds · Running', 'false'], ['Reports', 'false'],
+    ])
+    expect(text()).not.toContain('the body')
+    click(headers()[0]!)
+    replace([slotPanel('Builds', 'builds-2', blocks, 'Builds · Done'), reports])
+    expect(headers().map(button => [button.textContent, button.getAttribute('aria-expanded')])).toEqual([
+      ['Builds · Done', 'true'], ['Reports', 'false'],
+    ])
+    expect(text()).toContain('the body')
+    click(headers()[0]!)
+    replace([builds])
+    expect(headers()[0]?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it.each(['focused', 'unsaved'] as const)('keeps a %s editor open as another panel arrives and discards its draft on removal', async state => {
+    const code: UiBlock = { type: 'code', text: 'Saved text', editable: true, onSave: { label: 'Save', command: 'save' } }
+    const editor = slotPanel('Notes', 'notes-1', [code])
+    const reports = slotPanel('Reports', 'reports-1', blocks)
+    const replace = mountSlot([editor])
+    const header = () => container.querySelector<HTMLButtonElement>('button[aria-label="Notes"]')!
+    const field = () => container.querySelector<HTMLElement>('.cm-content')!
+    const view = () => EditorView.findFromDOM(field())!
+    const edit = () => act(() => view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: 'Unsaved text' } }))
+    await vi.waitFor(() => expect(field()).toBeTruthy())
+    act(() => field().focus())
+    if (state === 'unsaved') { edit(); act(() => field().blur()) }
+    replace([editor, reports])
+    expect(header().getAttribute('aria-expanded')).toBe('true')
+    if (state === 'focused') { expect(document.activeElement).toBe(field()); edit() }
+    act(() => header().focus())
+    click(header())
+    expect(header().getAttribute('aria-expanded')).toBe('false')
+    replace([slotPanel('Notes', 'notes-2', [code]), reports])
+    click(header())
+    await vi.waitFor(() => expect(view()?.state.doc.toString()).toBe('Unsaved text'))
+    replace([reports])
+    replace([editor, reports])
+    await vi.waitFor(() => expect(view()?.state.doc.toString()).toBe('Saved text'))
+  })
+
   it('folds from its title, keyed on the plugin and the label', () => {
     // Never the contribution id: a plugin reissues that on every update it
     // makes, and a fold keyed on it springs open at the next tick.
@@ -460,12 +544,33 @@ describe('chart', () => {
   })
 })
 
+it('shows a question supplied by the host even before the action metadata arrives', () => {
+  commandRequest.mockReturnValue({ ask: 'held', sentence: 'Close every open position', plugin: 'acme-arena', name: 'Arena', undoable: false, expiresAt: Date.now() + 60_000 })
+  mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme' })
+  click(container.querySelector('button')!)
+  expect(document.body.textContent).toContain('Close every open position?')
+  expect(commandRequest).toHaveBeenCalledWith('stop-all', '', 'acme')
+  expect(answerCommand).not.toHaveBeenCalled()
+  const yes = [...document.body.querySelectorAll('button')].find(button => button.textContent === 'Stop all trading' && !container.contains(button))!
+  click(yes)
+  expect(answerCommand).toHaveBeenCalledExactlyOnceWith('held', true)
+  expect(commandRequest).toHaveBeenCalledTimes(1)
+})
+
 describe('a button whose command is a declared action', () => {
   const declared = (): Partial<AppSnapshot> => ({
     contributions: [{ kind: 'command', id: 'c1', owner: 'acme', scope: { kind: 'global' }, name: 'stop-all', description: 'Stop', action: 'stop-trading' }] as unknown as AppSnapshot['contributions'],
     plugins: [{ instanceId: 'acme', identity: { id: 'acme-arena', name: 'Arena', source: { kind: 'installed' } }, actions: [
       { id: 'stop-trading', sentence: 'Close every open position', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false },
     ] }] as unknown as AppSnapshot['plugins'],
+  })
+
+  beforeEach(() => {
+    commandRequest.mockImplementation((name, _argument, owner) => {
+      if (name !== 'stop-all' || owner !== 'acme') return undefined
+      return { ask: `held-${commandRequest.mock.calls.length}`, sentence: 'Close every open position',
+        plugin: 'acme-arena', name: 'Arena', undoable: false, expiresAt: Date.now() + 60_000 }
+    })
   })
 
   it('asks first, with the action\'s sentence, and runs only after a yes', () => {
@@ -483,6 +588,7 @@ describe('a button whose command is a declared action', () => {
     mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
     click(container.querySelector('button')!)
     click([...document.body.querySelectorAll('button')].find((button) => button.textContent === "Don't")!)
+    expect(answerCommand).toHaveBeenCalledExactlyOnceWith('held-1', false)
     expect(runCommand).not.toHaveBeenCalled()
   })
 
@@ -495,6 +601,16 @@ describe('a button whose command is a declared action', () => {
   const asked = (): boolean => document.body.textContent?.includes('Close every open position?') === true
   const yesButton = (label: string): HTMLButtonElement | undefined =>
     [...document.body.querySelectorAll('button')].find((button) => button.textContent === label && !container.contains(button))
+
+  it('removes a question withdrawn by the host while the panel stays open', () => {
+    mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
+    click(container.querySelector('button')!)
+    expect(asked()).toBe(true)
+    changeSnapshot({ commandWithdrawals: new Set(['held-1']) })
+    expect(asked()).toBe(false)
+    expect(yesButton('Stop all trading')).toBeUndefined()
+    expect(answerCommand).not.toHaveBeenCalled()
+  })
 
   it('withdraws the question when the plugin points the command at another step while it is open', () => {
     mount([{ type: 'actions', actions: [{ label: 'Stop all trading', command: 'stop-all' }] }], undefined, { owner: 'acme', snapshot: declared() })
@@ -511,7 +627,9 @@ describe('a button whose command is a declared action', () => {
     expect(asked()).toBe(false)
     expect(yesButton('Stop all trading')).toBeUndefined()
     expect(runCommand).not.toHaveBeenCalled()
-    // Pressed again, the person is asked about the step it performs now.
+    // Pressed again, the host asks about the step it performs now.
+    commandRequest.mockReturnValueOnce({ ask: 'new-step', sentence: 'Withdraw every fund',
+      plugin: 'acme-arena', name: 'Arena', undoable: false, expiresAt: Date.now() + 60_000 })
     click(container.querySelector('button')!)
     expect(document.body.textContent).toContain('Withdraw every fund?')
   })

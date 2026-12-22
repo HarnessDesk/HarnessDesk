@@ -112,6 +112,56 @@ const done = (id: string, label: string, extra: Partial<BackgroundTask> = {}): B
 })
 
 const cards = (): HTMLElement[] => [...container.querySelectorAll('[data-slot="task-card"]')] as HTMLElement[]
+
+it('keeps a finished plugin job’s result visible and opens its log on request', () => {
+  mount([done('render', 'Render the video', {
+    kind: 'other', command: 'render video', output: 'Rendered frame 240',
+    job: { plugin: 'demo.video', kind: 'render', state: 'succeeded', artifacts: [{ reference: 'artifact:clip', name: 'launch.mp4', kind: 'video' }] },
+  })])
+  const card = cards()[0]!
+  for (const text of ['Render the video', 'Made launch.mp4', 'Job · Done · 1m']) expect(card.textContent).toContain(text)
+  expect(card.querySelector('[data-slot="code-block"]')).toBeNull()
+  const log = card.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!
+  act(() => log.click())
+  expect(card.textContent).toContain('Rendered frame 240')
+  act(() => log.click())
+  expect(card.textContent).not.toContain('Rendered frame 240')
+})
+
+it('keeps only the requested running log open across updates and completion', () => {
+  const render = (output: string) => running('render', 'Render the video', {
+    kind: 'other', output, job: { plugin: 'demo.video', kind: 'render', state: 'running' },
+  })
+  mount([render('First frame')])
+  expect(container.textContent).not.toContain('First frame')
+  act(() => cards()[0]!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
+  mount([render('Final frame'), running('archive', 'Archive', {
+    kind: 'other', output: 'Archiving files', job: { plugin: 'demo.video', kind: 'archive', state: 'running' },
+  })])
+  expect(container.textContent).toContain('Final frame')
+  expect(container.textContent).not.toContain('Archiving files')
+  mount([done('render', 'Render the video', {
+    kind: 'other', output: 'Finished rendering', job: { plugin: 'demo.video', kind: 'render', state: 'succeeded' },
+  })])
+  expect(container.textContent).toContain('Finished rendering')
+})
+
+it('keeps the focused Log disclosure when a job finishes without writing output', () => {
+  const job = { plugin: 'demo.video', kind: 'render' }
+  mount([running('render', 'Render the video', { kind: 'other', job: { ...job, state: 'running' } })])
+  const log = button('Log for Render the video')
+  act(() => { log.focus(); log.click() })
+  expect(cards()[0]!.textContent).toContain('Nothing logged yet.')
+  mount([done('render', 'Render the video', { kind: 'other', job: { ...job, state: 'succeeded' } })])
+  expect(cards()[0]!.contains(log)).toBe(true)
+  expect(document.activeElement).toBe(log)
+  expect(log.getAttribute('aria-expanded')).toBe('true')
+  expect(cards()[0]!.textContent).toContain('Nothing was logged.')
+  act(() => log.click())
+  expect(document.activeElement).toBe(log)
+  expect(log.getAttribute('aria-expanded')).toBe('false')
+})
+
 const button = (label: string): HTMLButtonElement => {
   const found = [...container.querySelectorAll('button')].find(
     (element) => element.getAttribute('aria-label') === label || element.textContent?.includes(label),

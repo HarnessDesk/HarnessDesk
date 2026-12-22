@@ -175,13 +175,14 @@ const cancel = (id: number): void => {
 
 const call = <T>(method: string, params: Record<string, unknown> = {}, timeoutMs = CALL_TIMEOUT_MS, agentRequest?: unknown): Promise<T> => {
   const id = ++nextId
+  const invokesTool = method === 'tools/invoke' || method === 'mcp/call'
   gateway().write(`${JSON.stringify({ id, method, params })}\n`)
   if (agentRequest !== undefined) agentCalls.set(agentRequest, id)
   return new Promise<T>((resolve, reject) => {
     const clock = new CallClock(timeoutMs, PERSON_WAIT_MS, () => {
       pending.delete(id)
       done()
-      if (method === 'tools/invoke') cancel(id)
+      if (invokesTool) cancel(id)
       reject(new Error(`${method} timed out.`))
     })
     const done = () => {
@@ -189,7 +190,7 @@ const call = <T>(method: string, params: Record<string, unknown> = {}, timeoutMs
       clocks.delete(id)
       if (agentRequest !== undefined && agentCalls.get(agentRequest) === id) agentCalls.delete(agentRequest)
     }
-    if (method === 'tools/invoke') clocks.set(id, clock)
+    if (invokesTool) clocks.set(id, clock)
     clock.start()
     pending.set(id, {
       resolve: (value) => {
@@ -326,7 +327,7 @@ const handleLine = async (line: string): Promise<void> => {
             tool: tool.name,
             args: params?.['arguments'] ?? {},
             ...(CALLER ? { caller: CALLER } : {}),
-          })
+          }, undefined, id)
           if (mcpResult.ok) {
             // Already a real upstream MCP `CallToolResult` — passed through
             // exactly as the server answered, never reshaped by a

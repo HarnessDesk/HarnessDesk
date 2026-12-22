@@ -8,6 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { asActor } from './provenance.js'
 import { inShellWorkspace } from './shell-workspace.js'
 import {
+  copyToolArguments,
   NO_PERMISSIONS,
   pluginInstanceId,
   scopeApplies,
@@ -22,6 +23,8 @@ import {
   type HookEvent,
   type HookInvocation,
   type HookVerdict,
+  type HookAsk,
+  type HookCheck,
   type JsonSchema,
   type PluginIdentity,
   type PluginInstance,
@@ -95,7 +98,7 @@ import {
   UiService,
 } from './services.js'
 import { ContributionStore } from './store.js'
-import { canonicalScopeQuery } from './workspace-scope.js'
+import { admitToolWorkspace, canonicalScopeQuery, TOOL_CHECKOUT_CHANGED, toolWorkspaceFor } from './workspace-scope.js'
 
 /**
  * The extension kernel.
@@ -753,8 +756,10 @@ export class ExtensionKernel implements CapabilityRegistry {
     scope: ScopeQuery,
     inherited?: BrowserIdentity | null,
   ): Promise<ToolResult> {
-    const admission = await this.#shellScope(scope)
-    scope = admission.scope
+    const reviewedCheckout = toolWorkspaceFor(scope)
+    const checkout = reviewedCheckout ?? await admitToolWorkspace(scope, this.#shellWorkspaceResolver)
+    const { enterCheckout, ...admitted } = checkout.scope
+    scope = Object.freeze(admitted)
     const workspaceRoot = scope.workspaceRoot
     const entry = this.#store.get(id)
     if (!entry?.executor) {
@@ -773,10 +778,12 @@ export class ExtensionKernel implements CapabilityRegistry {
     // host's port here. No yes, no call (`consent.ts`).
     let consent: { readonly token: string; readonly grant: ConsentGrant } | undefined
     if (entry.contribution.kind === 'tool' && toolIsGated(entry.contribution)) {
-      const decided = await this.#decideToolConsent(owner, entry.contribution, id, args, scope)
+      const decided = await this.#decideToolConsent(owner, entry.contribution, id, args, scope, checkout.recheck)
       if ('error' in decided) return { ok: false, error: decided.error }
       consent = decided
     }
+    if ((reviewedCheckout || consent) && !await checkout.recheck()) return { ok: false, error: TOOL_CHECKOUT_CHANGED }
+    if (toolCallSignal()?.aborted || this.#store.get(id) !== entry) return { ok: false, error: CONSENT_WITHDRAWN }
     let redact: ((text: string) => string) | undefined
     this.#invocations.set(owner, (this.#invocations.get(owner) ?? 0) + 1)
     try {
@@ -794,9 +801,10 @@ export class ExtensionKernel implements CapabilityRegistry {
       // below: `ctx.fs` paths and their boundary, `ctx.workspace` (whose branch is unknown for any checkout but the
       // open one) and `ctx.shell`. With several Teams open, a relative read resolved against the open folder read
       // another Team's files.
+      const consentOwner = () => this.#store.get(id) === entry ? this.#consentOwner(owner) : undefined
       const execute = () => this.#runtime.withContextWorkspace(workspaceRoot, () =>
         inShellWorkspace(workspaceRoot, () => asActor('agent', () => inForgeInvocation(owner, scope, () => withIosScope(scope, () =>
-          withConsentCall(owner, scope, () => this.#consentOwner(owner), () => withConsentToken(consent?.token, () => entry.executor!(args, scope))))))), admission.enterCheckout)
+          withConsentCall(owner, scope, consentOwner, () => withConsentToken(consent?.token, () => entry.executor!(args, scope))))))), enterCheckout === true)
       // Mask the final serialization, including nested steps, protocol JSON and
       // thrown errors, before either the logger or an adapter receives text.
       if (identity && owner.startsWith('browser#')) redact = browserAccess()?.redactor?.(identity)
@@ -816,22 +824,24 @@ export class ExtensionKernel implements CapabilityRegistry {
   }
 
   /**
-   * Runs matching hooks in priority order and returns the first non-allow
-   * verdict. A hook that overruns its deadline is skipped rather than awaited,
-   * because a hung hook would hang the turn.
+   * Runs matching hooks in priority order. A deny ends the check; otherwise
+   * the asking registrations are returned together.
    */
-  async runHooks(invocation: HookInvocation): Promise<HookVerdict> {
+  async runHooks(invocation: HookInvocation): Promise<HookCheck> {
     const matching = this.#store
       .list('hook', invocation.scope)
       .filter((hook) => hook.event === invocation.event)
       .filter((hook) => !hook.match || (invocation.toolName && hook.match.includes(invocation.toolName)))
       .sort((a, b) => a.priority - b.priority)
 
+    const asks: HookAsk[] = []
     for (const hook of matching) {
       const verdict = await this.#invokeHook(hook, invocation)
-      if (verdict.decision !== 'allow') return verdict
+      if (verdict.decision === 'deny') return verdict
+      if (verdict.decision === 'ask') asks.push({ hook, reason: verdict.reason })
     }
-    return { decision: 'allow' }
+    const [first] = asks
+    return first ? { decision: 'ask', ...first, ...(asks.length > 1 ? { asks } : {}) } : { decision: 'allow' }
   }
 
   /**
@@ -850,7 +860,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     const timeout = new CallbackTimeout(`timed out after ${hook.timeoutMs}ms`)
     try {
       const started = performance.now()
-      const result = handler(invocation)
+      const result = handler({ ...invocation, arguments: copyToolArguments(invocation.arguments) })
       const remaining = hook.timeoutMs - (performance.now() - started)
       // After synchronous preparation spends the budget, an already settled
       // result gets the first microtask. A pending result gets no extra time.
@@ -950,9 +960,15 @@ export class ExtensionKernel implements CapabilityRegistry {
   }
 
   /** Runs the command called `name`; with `owner`, a plugin's instance id, only that plugin's. */
-  async runCommand(name: string, argument: string, scope: ScopeQuery, owner?: string): Promise<boolean> {
+  async runCommand(
+    name: string,
+    argument: string,
+    scope: ScopeQuery,
+    owner?: string,
+    expected?: { readonly id: string },
+  ): Promise<boolean> {
     const found = this.#store.list('command', scope).find((entry) => entry.name === name && (owner === undefined || String(entry.owner) === owner))
-    if (!found) return false
+    if (!found || (expected && found.id !== expected.id) || toolCallSignal()?.aborted) return false
     const handler = this.#store.get(found.id)?.command
     if (!handler) return false
     try {
@@ -1103,7 +1119,7 @@ export class ExtensionKernel implements CapabilityRegistry {
   /** The plugin an instance id names, as `ctx.consent` and the gate need it: its id, its name and its actions. */
   #consentOwner(owner: string): ConsentOwner | undefined {
     const entry = [...this.#plugins.values()].find((loaded) => String(loaded.instanceId) === owner)
-    return entry ? { plugin: entry.identity.id, pluginName: entry.identity.name, actions: entry.actions } : undefined
+    return entry?.enabled ? { plugin: entry.identity.id, pluginName: entry.identity.name, actions: entry.actions } : undefined
   }
 
   /**
@@ -1118,6 +1134,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     id: ContributionId,
     args: unknown,
     scope: ScopeQuery,
+    recheck: () => Promise<boolean>,
   ): Promise<{ readonly token: string; readonly grant: ConsentGrant } | { readonly error: string }> {
     const upstream = takeUpstreamConsent()
     let decided: Omit<ConsentGrant, 'owner' | 'target'>
@@ -1129,7 +1146,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       const signal = toolCallSignal(), waiting = toolCallWaiting()
       const question = toolConsentQuestion({ ...known, tool, args, scope, now: Date.now(), ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) })
       if ('refused' in question) return { error: question.refused }
-      const answer = await decideConsent(question)
+      const answer = await decideConsent({ ...question, recheck })
       if (answer.answer === 'no') return { error: answer.reason ?? 'Refused.' }
       // A yes that came after its call was gone runs nothing: nobody is waiting for the step.
       if (signal?.aborted) return { error: CONSENT_WITHDRAWN }

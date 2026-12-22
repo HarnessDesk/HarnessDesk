@@ -1,6 +1,7 @@
 /** Synthetic project-entry fixture: no native picker, host, or account data. */
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { contributionId, pluginInstanceId, sessionId, type UiContribution } from '@harnessdesk/protocol'
 import { Composer } from '../components/Composer'
 import { FrontDoor } from '../components/FrontDoor'
 import { Sidebar } from '../components/Sidebar'
@@ -8,6 +9,7 @@ import { Button, Dialog, PaneColumn, Row, Text } from '../design'
 import { PaneProvider } from '../state/context'
 import type { AppSnapshot } from '../state/store'
 import { useTheme } from '../state/theme'
+import { installPanelComponent } from '../slots/PanelBlocks'
 import { PREVIEW_GOALS } from './goal-fixture'
 import { Mount, previewStore, store } from './harness'
 import { teamStartStore } from './frames-team-start'
@@ -21,8 +23,30 @@ const team = { ...baseGoal.board, id: 'project-entry-team', root: '/work/storefr
 const goal = { ...baseGoal, readyAt: Date.now() - 1000, lastSeenAt: 0, board: team, activity: 'ready-to-wrap' as const, members: [], waitingOn: [],
   goal: { ...baseGoal.goal, id: team.id, root: team.root, cwd: team.root, sentence: team.name, state: 'open' as const } }
 const workspace = { path: goal.goal.root, name: 'storefront', lastOpenedAt: 1 }
-const target = previewStore({ ...seed, history: [], sessions: new Map(), approvals: [], inbox: [], usage: [],
-  workspace: scene === 'finished' ? workspace : null, workspaces: scene === 'finished' ? [workspace] : [],
+const withPanels = scene === 'plugin-panels'
+const hasWorkspace = scene === 'finished' || withPanels
+const panels: readonly UiContribution[] = ['Build monitor', 'Reports', 'Deployment'].map((label, index) => ({
+  kind: 'ui', id: contributionId(`fixture-panel-${index}`), owner: pluginInstanceId(`demo.panel-${index}#installed`),
+  scope: { kind: 'global' }, revision: 1, slot: 'sidebar.panel', label, component: 'hd.panel', order: index,
+  data: {
+    ...(index === 0 ? { title: 'Build monitor · Running' } : {}),
+    blocks: [{ type: 'list', items: Array.from({ length: 24 }, (_, item) => ({ label: `Result ${item + 1}` })) }],
+  },
+}))
+const history = withPanels ? [
+  'Prepare the launch notes for the web app',
+  'Prepare the launch notes for the desktop app',
+  'Review the screenshots for the store listing',
+  'Read the new error reports',
+  'Check the keyboard shortcuts',
+].map((title, index) => ({
+  ...seed.history[0]!, id: sessionId(`panel-conversation-${index}`), title, cwd: workspace.path,
+  updatedAt: 100 - index, git: undefined, worktree: undefined, folderBinding: null,
+})) : []
+if (withPanels) installPanelComponent()
+const target = previewStore({ ...seed, history, sessions: new Map(), approvals: [], inbox: [], usage: [],
+  workspace: hasWorkspace ? workspace : null, workspaces: hasWorkspace ? [workspace] : [],
+  contributions: withPanels ? panels : [],
   worktrees: [], activeSessionKey: null, teams: scene === 'finished' ? new Map([[team.id, team]]) : new Map(),
   goals: scene === 'finished' ? new Map([[goal.goal.id, goal]]) : new Map(), flowExecutions: new Map(),
   foldersGone: params.has('gone') ? new Map([[team.root, 'This project folder no longer exists.']]) : new Map(), tasks: new Map(), queues: new Map(),

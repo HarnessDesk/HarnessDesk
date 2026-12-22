@@ -78,6 +78,8 @@ export interface ToolGatewayBackend {
     server: string,
     tool: string,
     args: unknown,
+    signal?: AbortSignal,
+    waiting?: (open: boolean) => void,
   ): Promise<{ readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly reason: string }>
 }
 
@@ -355,7 +357,13 @@ export class ToolGateway {
           reply({ result: { instructions: [standing, purposes].filter((part) => part !== '').join('\n\n') } })
           return
         }
-        case 'tools/invoke': {
+        case 'tools/invoke':
+        case 'mcp/call': {
+          const mcp = request.method === 'mcp/call'
+          if (mcp && !this.backend.mcpCall) {
+            reply({ result: { ok: false, reason: MCP_UNAVAILABLE } })
+            return
+          }
           const params = request.params ?? {}
           const controller = new AbortController(), abort = () => controller.abort()
           const calls = this.#calls.get(socket) ?? new Map<unknown, AbortController>()
@@ -375,7 +383,9 @@ export class ToolGateway {
             if (state ? open === 1 : open === 0) tell(state)
           }
           try {
-            const result = await this.backend.invokeByName(
+            const result = mcp ? await this.backend.mcpCall!(
+              caller, String(params['server'] ?? ''), String(params['tool'] ?? ''), params['args'], controller.signal, waiting,
+            ) : await this.backend.invokeByName(
               String(params['namespace'] ?? ''),
               String(params['name'] ?? ''),
               params['args'],
@@ -409,21 +419,6 @@ export class ToolGateway {
         }
         case 'mcp/list': {
           reply({ result: { tools: this.backend.mcpList ? await this.backend.mcpList(caller) : [] } })
-          return
-        }
-        case 'mcp/call': {
-          if (!this.backend.mcpCall) {
-            reply({ result: { ok: false, reason: MCP_UNAVAILABLE } })
-            return
-          }
-          const params = request.params ?? {}
-          const result = await this.backend.mcpCall(
-            caller,
-            String(params['server'] ?? ''),
-            String(params['tool'] ?? ''),
-            params['args'],
-          )
-          reply({ result })
           return
         }
         default:

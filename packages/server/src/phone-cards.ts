@@ -1,10 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
-  actionLabel,
   GLOBAL_SCOPE,
   PHONE_BLOCK_SET,
   jsonBytes,
-  PHONE_CARD_ASK_MS,
   PHONE_CARD_LABEL_CHARS,
   PHONE_CARD_MAX_BYTES,
   PHONE_CARD_MEDIA_PIECE_BYTES,
@@ -18,11 +16,9 @@ import {
   phoneCardOf,
   type ArtifactFacts,
   type CommandContribution,
-  type ConsentRecordEntry,
   type PhoneBlock,
   type PhoneCard,
   type PhoneCardAnswer,
-  type PhoneCardAsk,
   type PhoneCardBlock,
   type PhoneCardBody,
   type PhoneCardMedia,
@@ -36,6 +32,7 @@ import {
   type UiContribution,
   scopeApplies,
 } from '@harnessdesk/protocol'
+import type { CommandConsent } from './consent/commands.js'
 import { scrub, scrubText } from './phone-redact.js'
 
 /**
@@ -58,13 +55,10 @@ import { scrub, scrubText } from './phone-redact.js'
 export interface PhoneCardsPorts {
   /** The plugins the desk runs now, with their contributions and declared actions. */
   readonly plugins: () => readonly PluginInstance[]
-  /** Runs `owner`'s command `name`, and no other plugin's of that name. False when it has none. */
-  readonly runCommand: (name: string, argument: string, owner: string) => Promise<boolean>
+  readonly commands: Pick<CommandConsent, 'press' | 'answerFrom' | 'refreshPhone'>
   /** A piece of one of `owner`'s artifacts (`PluginJobs.readArtifact`). */
   readonly readArtifact: (request: { readonly owner: string; readonly reference: string; readonly offset: number; readonly length: number }) =>
     Promise<{ readonly facts: ArtifactFacts; readonly offset: number; readonly data: string }>
-  /** Appends one answer to the desk's consent record. */
-  readonly record: (entry: ConsentRecordEntry) => Promise<void>
   readonly now?: () => number
   readonly log?: (message: string, fields?: Record<string, unknown>) => void
 }
@@ -81,30 +75,6 @@ interface Served {
   readonly actions: PluginInstance['actions']
 }
 
-interface Ask {
-  readonly view: PhoneCardAsk
-  readonly key: string
-  readonly owner: string
-  readonly card: string
-  readonly button: string
-  readonly command: string
-  readonly argument: string
-  readonly action: string | null
-}
-
-/** The step a declared action's question is about, as the person was shown it. */
-interface Step {
-  readonly action: string | null
-  readonly sentence: string
-  readonly undoable: boolean
-}
-
-/** Whether a waiting question still asks about this step: a command whose action, sentence or undo changed is a new step. */
-const sameStep = (held: Ask, step: Step): boolean =>
-  step.action !== null && held.action === step.action && held.view.sentence === step.sentence && held.view.undoable === step.undoable
-
-/** At most this many questions wait at once; a new one past it withdraws the oldest. */
-const ASKS_HELD = 32
 /** Text on a card is scrubbed, never shortened: the card's size was checked when the plugin showed it. */
 const UNLIMITED = Number.MAX_SAFE_INTEGER
 
@@ -137,7 +107,6 @@ export class PhoneCards {
   readonly #now: () => number
   /** When each card's content last changed, by `plugin/card`, as this desk saw it. */
   readonly #seen = new Map<string, { readonly revision: string; readonly at: number }>()
-  readonly #asks = new Map<string, Ask>()
 
   constructor(ports: PhoneCardsPorts) {
     this.#ports = ports
@@ -148,7 +117,7 @@ export class PhoneCards {
     const blockSet = this.#blockSet(params.blockSet)
     const served = this.#served()
     await this.#settle(served)
-    await this.#withdraw(served)
+    await this.#ports.commands.refreshPhone()
     const plugins: PhoneCardsList['plugins'][number][] = []
     for (const one of served) {
       const summary = this.#summary(one)
@@ -187,103 +156,42 @@ export class PhoneCards {
   }
 
   async press(params: { readonly plugin: string; readonly card: string; readonly button: string }): Promise<PhoneCardPress> {
-    await this.#expire()
     const one = this.#find(this.#served(), params.plugin, params.card)
-    const { command, argument, contribution } = this.#button(one, params.button)
-    if (contribution.action === undefined) {
-      if (!await this.#ports.runCommand(command, argument, one.owner)) throw refuse('buttonGone', 'That button no longer does anything; read the card again.')
-      return { status: 'ran' }
-    }
-    const step = this.#step(one, command)
-    // The same button asked about again shows the question already waiting, rather than a second one, while it still
-    // asks about the same step; a step that changed under it withdraws it, and the person is asked about the new one.
-    const key = `${one.plugin}/${one.card}/${params.button}`
-    for (const held of [...this.#asks.values()]) {
-      if (held.key !== key) continue
-      if (sameStep(held, step)) return { status: 'ask', ask: held.view }
-      this.#asks.delete(held.view.ask)
-      await this.#answered(held, 'withdrawn', 'host', 'the step the button performs changed before the answer')
-    }
-    const view: PhoneCardAsk = {
-      ask: randomUUID(),
-      sentence: step.sentence,
-      plugin: one.plugin,
-      name: scrubText(one.name, PHONE_CARD_LABEL_CHARS),
-      undoable: step.undoable,
-      expiresAt: this.#now() + PHONE_CARD_ASK_MS,
-    }
-    while (this.#asks.size >= ASKS_HELD) {
-      const [oldest] = this.#asks.values()
-      this.#asks.delete(oldest!.view.ask)
-      await this.#answered(oldest!, 'withdrawn', 'host', 'more questions were waiting than the desk holds').catch(() => {})
-    }
-    this.#asks.set(view.ask, { view, key, owner: one.owner, card: one.card, button: params.button, command, argument, action: step.action })
-    return { status: 'ask', ask: view }
+    const { command, argument } = this.#button(one, params.button)
+    const cardOf = (served: readonly Served[]): Served | undefined =>
+      served.find(card => card.plugin === one.plugin && card.card === one.card && card.owner === one.owner)
+    const hasButton = (card: Served): boolean =>
+      this.#buttons(card).some(button => button.name === params.button && button.command === command && button.argument === argument)
+    const result = await this.#ports.commands.press({
+      surface: 'phone',
+      key: JSON.stringify([one.plugin, one.card, params.button, command, argument]),
+      scope: {},
+      argument,
+      target: () => {
+        const card = cardOf(this.#served())
+        const contribution = card?.commands.get(command)
+        if (!card || !contribution || !hasButton(card)) return undefined
+        const action = card.actions?.find(action => action.id === contribution.action)
+        return { command: contribution, plugin: card.plugin, name: scrubText(card.name, PHONE_CARD_LABEL_CHARS), ...(action ? { action } : {}) }
+      },
+      gone: () => {
+        const served = this.#served()
+        const card = cardOf(served)
+        if (card) return hasButton(card) ? '' : 'the button left the card'
+        return served.some(current => current.owner === one.owner) ? 'the card was taken away' : 'the plugin stopped'
+      },
+      display: words,
+    })
+    if (result.status === 'ask') return result
+    if (result.status === 'ran') return { status: 'ran' }
+    if (result.status === 'declined') throw new Error(result.refusal)
+    throw refuse('buttonGone', 'That button no longer does anything; read the card again.')
   }
 
   async answer(params: { readonly ask: string; readonly yes: boolean }): Promise<PhoneCardAnswer> {
-    await this.#expire()
-    const held = this.#asks.get(params.ask)
-    if (!held) throw refuse('askGone', 'That question is no longer waiting.')
-    this.#asks.delete(params.ask)
-    // The answer is to the button as it was shown: a card that changed under it, or a plugin that stopped, withdraws it.
-    const one = this.#shown(held, this.#served())
-    if (!one) {
-      await this.#answered(held, 'withdrawn', 'host', 'the card or its button was gone before the answer')
-      throw refuse('askGone', 'That button is no longer on the card.')
-    }
-    // The answer is to the step the question showed: its action, its sentence and whether it can be undone, as declared now.
-    if (!sameStep(held, this.#step(one, held.command))) {
-      await this.#answered(held, 'withdrawn', 'host', 'the step the button performs changed before the answer')
-      throw refuse('askGone', 'That button now performs a different step; press it again to be asked about it.')
-    }
-    if (!params.yes) {
-      await this.#answered(held, 'no', 'person')
-      return { status: 'declined' }
-    }
-    // Recorded before it runs: a yes that cannot be written down is not acted on.
-    await this.#answered(held, 'yes', 'person')
-    // Writing the answer down takes time in which the plugin may change, so the card, its button and the step are read
-    // once more right before the command runs; a yes to a step that is no longer there is recorded as withdrawn.
-    const after = this.#shown(held, this.#served())
-    if (!after || !sameStep(held, this.#step(after, held.command))) {
-      await this.#answered(held, 'withdrawn', 'host', 'the card, its button or its step changed while the answer was recorded').catch(() => {})
-      throw refuse('askGone', 'That button changed while your answer was saved; press it again to be asked about it.')
-    }
-    if (!await this.#ports.runCommand(held.command, held.argument, held.owner)) throw refuse('buttonGone', 'That button no longer does anything; read the card again.')
-    return { status: 'ran' }
-  }
-
-  /** The step a command performs now, as its question shows it; `action` is null for a command that declares none. */
-  #step(one: Served, command: string): Step {
-    const action = one.commands.get(command)?.action
-    if (action === undefined) return { action: null, sentence: '', undoable: false }
-    const declared = one.actions?.find(each => each.id === action)
-    return { action, sentence: words(declared ? actionLabel(declared.sentence) : `Run /${command}`), undoable: declared?.undoable === true }
-  }
-
-  /** The card a question's button is still on, with the same command and argument behind it, or nothing. */
-  #shown(held: Ask, served: readonly Served[]): Served | undefined {
-    const one = served.find(each => each.plugin === held.view.plugin && each.card === held.card && each.owner === held.owner)
-    const still = one ? this.#buttons(one).find(button => button.name === held.button) : undefined
-    return one && still && still.command === held.command && still.argument === held.argument ? one : undefined
-  }
-
-  /**
-   * Withdraws each question whose button is no longer shown: its plugin stopped, its card was taken away, or the
-   * button left the card. The list is read again whenever a plugin or its panels change, so a card that comes back
-   * does not bring an old question with it.
-   */
-  async #withdraw(served: readonly Served[]): Promise<void> {
-    await this.#expire()
-    const owners = new Set(served.map(one => one.owner))
-    for (const held of [...this.#asks.values()]) {
-      if (this.#shown(held, served)) continue
-      this.#asks.delete(held.view.ask)
-      const reason = !owners.has(held.owner) ? 'the plugin stopped'
-        : served.some(each => each.owner === held.owner && each.card === held.card) ? 'the button left the card' : 'the card was taken away'
-      await this.#answered(held, 'withdrawn', 'host', reason).catch(() => {})
-    }
+    const status = await this.#ports.commands.answerFrom('phone', params.ask, params.yes)
+    if (status === 'missing') throw refuse('buttonGone', 'That button no longer does anything; read the card again.')
+    return { status }
   }
 
   // ------------------------------------------------------------ reading
@@ -386,11 +294,10 @@ export class PhoneCards {
       : [])
   }
 
-  #button(one: Served, name: string): { readonly command: string; readonly argument: string; readonly contribution: CommandContribution } {
+  #button(one: Served, name: string): { readonly command: string; readonly argument: string } {
     const found = this.#buttons(one).find(button => button.name === name)
-    const contribution = found ? one.commands.get(found.command) : undefined
-    if (!found || !contribution) throw refuse('buttonGone', 'That button is no longer on the card; read it again.')
-    return { command: found.command, argument: found.argument, contribution }
+    if (!found || !one.commands.has(found.command)) throw refuse('buttonGone', 'That button is no longer on the card; read it again.')
+    return found
   }
 
   #block(one: Served, block: PhoneBlock): PhoneCardBlock {
@@ -455,34 +362,6 @@ export class PhoneCards {
 
   #blockSet(asked: number | undefined): number {
     return typeof asked === 'number' && Number.isSafeInteger(asked) && asked >= 1 ? Math.min(asked, PHONE_BLOCK_SET) : 1
-  }
-
-  // ------------------------------------------------------------ questions
-
-  /** An unanswered question past its time is a no, as the desk's other questions are. */
-  async #expire(): Promise<void> {
-    const now = this.#now()
-    for (const held of [...this.#asks.values()]) {
-      if (held.view.expiresAt > now) continue
-      this.#asks.delete(held.view.ask)
-      await this.#answered(held, 'no', 'deadline').catch(() => {})
-    }
-  }
-
-  async #answered(held: Ask, answer: 'yes' | 'no' | 'withdrawn', by: ConsentRecordEntry['by'], reason?: string): Promise<void> {
-    await this.#ports.record({
-      at: this.#now(),
-      project: null,
-      plugin: held.view.plugin,
-      action: held.action,
-      sentence: held.view.sentence,
-      details: [],
-      mode: 'ask',
-      answer,
-      by,
-      deadlineAt: held.view.expiresAt,
-      ...(reason ? { reason } : {}),
-    })
   }
 }
 

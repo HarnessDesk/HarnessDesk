@@ -251,7 +251,7 @@ export class AttachmentsPlane {
    * gateway never looks a server up anywhere else: a Seat that is gone has no
    * spec left to dial.
    */
-  readonly #live = new Map<SeatId, { readonly servers: readonly LiveServer[] }>()
+  readonly #live = new Map<SeatId, { readonly servers: readonly LiveServer[]; readonly life: AbortController }>()
   /**
    * One queue per staged digest (#895). Two Seats staging the same digest
    * took turns only by luck: one could find the copy missing mid-write, remove
@@ -799,7 +799,9 @@ export class AttachmentsPlane {
         // of the same name live (nor lend it the skill's identity).
         const loadedServer = (name: string): AttachmentLoadResult | undefined =>
           loadResults.find((r) => r.identity.kind === 'mcp' && r.identity.name === name && r.status === 'loaded')
+        this.#live.get(seat.id)?.life.abort()
         this.#live.set(seat.id, {
+          life: new AbortController(),
           servers: prepared.input.mcp.flatMap((one) => {
             const result = loadedServer(one.name)
             const spec = prepared.servers.get(one.endpoint)
@@ -859,12 +861,18 @@ export class AttachmentsPlane {
 
   /** Ends this Seat's live gateway access — called on release, wrap, session delete and host shutdown. Never touches history. */
   async revokeLive(seat: SeatId): Promise<void> {
+    this.#live.get(seat)?.life.abort()
     this.#live.delete(seat)
   }
 
   /** Ends every Seat's live gateway access at once: host shutdown. */
   revokeAll(): void {
+    for (const { life } of this.#live.values()) life.abort()
     this.#live.clear()
+  }
+
+  liveSignalFor(seat: SeatId): AbortSignal | undefined {
+    return this.#live.get(seat)?.life.signal
   }
 
   /** The frozen, live server list for a Seat's gateway calls — `null` once revoked or never loaded. */

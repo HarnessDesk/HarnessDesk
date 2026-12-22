@@ -33,7 +33,7 @@ import { leadRuntimes } from './lead-runtime.mjs'
 import { createComputerControl } from './computer-control.mjs'
 import { MessageChannelMain, protocol, utilityProcess } from 'electron'
 import { createAppPages } from './app-pages.mjs'
-import { appSchemePrivileges } from './app-sandbox.mjs'
+import { appSchemePrivileges, kitFontIn } from './app-sandbox.mjs'
 
 import { readWindowState, writeWindowState } from './window-state.mjs'
 import { aboutWindowChrome, mainWindowChrome } from './window-chrome.mjs'
@@ -153,6 +153,7 @@ protocol.registerSchemesAsPrivileged([appSchemePrivileges()])
 const appPages = createAppPages({
   app, session, ipcMain, MessageChannelMain, utilityProcess,
   kitDirectory: join(assetsDir, 'app-kit'),
+  fonts: kitFontIn(join(uiRoot, 'assets')),
   preload: join(here, 'app-preload.cjs'),
   extensions: () => extensions,
   logger: { warn: (message, data) => logger?.warn(message, data) },

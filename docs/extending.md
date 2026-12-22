@@ -813,8 +813,15 @@ never needed to: their *outcomes* are what a chip carries.
 
 ### Hooks
 
-Hooks observe or veto. They run in priority order and the first non-allow verdict
-wins. A `preToolUse` hook that throws denies the tool call, an observer that
+Hooks observe, refuse, or ask. They run in priority order. The host checks the
+tool's declared action and the matching hooks before putting up a card. A
+denial or Off refuses the call. If a `preToolUse` hook returns
+`{ decision: 'ask', reason }`, the card includes the plugin and its reason
+alongside the tool and any declared action. The host records one answer for
+the call. Cancellation, the deadline, the end of the turn or conversation,
+or the loss of the tool or an asking hook withdraws the question.
+
+A `preToolUse` hook that throws denies the tool call, an observer that
 throws is logged and skipped, and a handler still pending after its own budget
 is spent is skipped. For installed plugins, the host waits for a reply for the
 hook's budget plus one second from dispatch. If that wait expires, a `preToolUse`
@@ -856,21 +863,18 @@ ctx.commands.register({
 list.
 
 `action` names one of the manifest's declared `actions` (see [steps that wait
-for a person](#steps-that-wait-for-a-person)). A panel control that runs the
-command (a button, a tree row, a code block's save) then asks the person
-first, in the action's own sentence, on the desk and in the phone app alike,
-and the command runs only after a yes. The question is to the step it showed:
-if the plugin changes the command's action, or the action's sentence or
-undo, while the question is open, the question is withdrawn and the next
-press asks about the step as it is. On the desk a question also belongs to
-the control that asked it and the conversation it was opened in, where the
-command would run: a panel update that takes the control away or gives it
-another command or argument, or moving to another conversation, withdraws
-it. A control in your panel always runs your plugin's command, never another
-plugin's command of the same name. A button on
-a phone card is the only way a phone reaches a plugin, so a command that moves
-money, publishes or deletes should carry one. A press is the person's own act,
-so it is asked every time and leaves no lasting yes behind.
+for a person](#steps-that-wait-for-a-person)). The host checks that step when
+the person runs the command from a panel, the composer, the palette or a
+phone card. In a project, Act lets it run, Off refuses it and Observe leaves
+the command unrun. A command has no dry-run result. With Ask, or with no
+project, the person sees the step's own sentence and can allow that call
+once or refuse it. The host records the decision.
+
+The answer belongs to the plugin, command, argument and step that were
+shown. A changed action or command needs a fresh answer. A panel also
+withdraws its question if the control changes or goes away, or if the person
+moves to another conversation. Each panel control runs its own plugin's
+command.
 
 ```ts
 ctx.commands.register({
@@ -1468,7 +1472,7 @@ plugin could already do.
 
 **The kit** lends the desk's look, versioned with the plugin API's major
 (`/kit/1/`). `kit.css` sets the desk's tokens (`--hd-*`, kept current as the
-person changes theme) and eight controls by class: `hd-button` (with
+person changes theme) and its typeface, and eight controls by class: `hd-button` (with
 `data-variant="primary"` or `"ghost"`), `hd-input`, `hd-select`, `hd-switch`
 (on a checkbox), `hd-chip`, `hd-row`, `hd-tabs` and `hd-progress`. It has no
 dialogs or overlays: asking the person anything consequential is the desk's,

@@ -8,7 +8,6 @@ import {
   ChartFrame,
   ChartHead,
   ChartTitle,
-  ConfirmDialog,
   ToolSection,
   ToolProse,
   CardViewport,
@@ -32,14 +31,16 @@ import {
   Text,
   TextMark,
 } from '../design'
-import { Suspense, useContext, useEffect, useMemo, useState, type ReactNode, type ComponentProps } from 'react'
+import { Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from 'react'
 
-import { actionLabel, type PluginAction, type SessionKey, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
+import { pluginIdOfOwner, type PhoneCardAsk, type SessionKey, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
 
 import { commandScope, contributionsHere } from '../lib/contributions'
+import type { AppSnapshot } from '../state/store'
 import { useSnapshot, useStore } from '../state/context'
 import { useTheme } from '../state/theme'
 import { CodeView, editorLook, DiffView } from '../editor'
+import { CommandQuestion } from '../components/CommandQuestion'
 import { Markdown } from '../components/Markdown'
 import { BulletIcon, ChevronIcon, TodoDoneIcon, TodoPendingIcon } from '../components/Icons'
 import { publishComponent, type SlotProps } from './registry'
@@ -72,92 +73,59 @@ const isPanelData = (value: unknown): value is UiPanelData =>
   typeof value === 'object' && value !== null && Array.isArray((value as UiPanelData).blocks)
 
 
-/**
- * The declared action a panel button's command performs, when it has one:
- * the desk asks the person first, with the action's own sentence, and the
- * command runs only after a yes. The phone app asks the same question.
- */
-interface DeclaredStep { readonly action: PluginAction; readonly plugin: string }
-
-const useDeclaredAction = (): ((command: string) => DeclaredStep | null) => {
-  const { contributions, plugins, activeSessionKey } = useSnapshot()
-  const owner = useContext(PanelOwner)
-  return (command) => {
-    if (!owner) return null
-    // The command that will run: the plugin's first of that name whose scope applies where the desk runs it.
-    const found = contributionsHere(contributions, commandScope(activeSessionKey))
-      .find((entry) => entry.kind === 'command' && String(entry.owner) === owner && entry.name === command)
-    const id = found?.kind === 'command' ? found.action : undefined
-    if (!id) return null
-    const plugin = plugins.find((one) => String(one.instanceId) === owner)
-    const declared = plugin?.actions?.find((one) => one.id === id)
-    // An action the manifest does not declare still asks, in the desk's own words.
-    return {
-      plugin: plugin?.identity.name ?? 'This plugin',
-      action: declared ?? { id, sentence: `Run /${command}`, undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false },
-    }
-  }
+/** Tracks changes to a control while the host's question is open. The host decides whether to ask. */
+const commandVersion = (snapshot: AppSnapshot, owner: string | null, name: string): string => {
+  const command = contributionsHere(snapshot.contributions, commandScope(snapshot.activeSessionKey))
+    .find(entry => entry.kind === 'command' && String(entry.owner) === owner && entry.name === name)
+  const plugin = snapshot.plugins.find(entry => String(entry.instanceId) === owner)
+  const action = command?.kind === 'command' ? plugin?.actions?.find(action => action.id === command.action) : undefined
+  return JSON.stringify([command, plugin?.identity.name, action])
 }
 
-/** Whether a question still shows the step a command performs now: its action, its sentence, whether it can be undone, and who asks. */
-const sameStep = (shown: DeclaredStep, now: DeclaredStep | null): boolean =>
-  now !== null && shown.action.id === now.action.id && shown.plugin === now.plugin
-  && actionLabel(shown.action.sentence) === actionLabel(now.action.sentence) && shown.action.undoable === now.action.undoable
+interface Asking {
+  readonly ask: PhoneCardAsk
+  readonly owner: string | null
+  readonly command: string
+  readonly argument: string
+  readonly label: string
+  readonly at: SessionKey | null
+  readonly version: string
+}
 
-/** A question as it was opened: the command, the step it showed, and the conversation the desk addressed, where the command would run. */
-interface Asking { readonly command: string; readonly argument: string; readonly label: string; readonly step: DeclaredStep; readonly at: SessionKey | null }
-
-/**
- * Runs a panel control's command; every control that names one (a button, a
- * tree row, a code block's save) comes through here. A command that performs
- * one of the plugin's declared steps asks first, in the step's own sentence,
- * and runs, as the panel's own plugin's, only after a yes. The question is to
- * the step it showed, from the control that showed it, in the conversation it
- * was opened in: a plugin that changes the step or takes the control away
- * (or gives it another command or argument), or the desk moving to another
- * conversation, while the question is open withdraws it, and a yes is checked
- * against all three again before anything runs, since the command runs in
- * the conversation the desk addresses then. `offered` says whether the
- * control still offers a command and argument, from the block as it is now.
- * Any other command runs at once. In a plugin's panel every control runs that
- * plugin's command, never another's of the same name, so the command it asks
- * about is the command that runs.
- */
 const useCommandPress = (offered: (command: string, argument: string) => boolean): {
   readonly press: (command: string, argument: string, label: string) => void
   readonly question: ReactNode
 } => {
   const store = useStore()
   const owner = useContext(PanelOwner)
-  const { activeSessionKey } = useSnapshot()
-  const stepOf = useDeclaredAction()
+  const snapshot = useSnapshot()
   const [asking, setAsking] = useState<Asking | null>(null)
-  const stale = asking !== null
-    && (asking.at !== activeSessionKey || !offered(asking.command, asking.argument) || !sameStep(asking.step, stepOf(asking.command)))
+  const latest = useRef({ offered, owner, request: 0 })
+  latest.current.offered = offered
+  latest.current.owner = owner
+  useEffect(() => () => { latest.current.request++ }, [])
+  const current = (held: Asking, state = store.getSnapshot()): boolean =>
+    !state.commandWithdrawals.has(held.ask.ask) && held.at === state.activeSessionKey && latest.current.owner === held.owner
+    && latest.current.offered(held.command, held.argument)
+    && held.version === commandVersion(state, owner, held.command)
+
+  const stale = asking !== null && !current(asking, snapshot)
   useEffect(() => { if (stale) setAsking(null) }, [stale])
+
   const press = (command: string, argument: string, label: string): void => {
-    const step = stepOf(command)
-    if (step) { setAsking({ command, argument, label, step, at: activeSessionKey }); return }
-    // A panel's control runs its own plugin's command, the one `stepOf` read; a block outside a panel has no plugin to pin it to.
-    void (owner ? store.runCommand(command, argument, owner) : store.runCommand(command, argument))
+    const request = ++latest.current.request
+    const before = store.getSnapshot()
+    const version = commandVersion(before, owner, command)
+    void store.runCommand(command, argument, owner ?? undefined, ask => {
+      const held = { ask, owner, command, argument, label, at: before.activeSessionKey, version }
+      if (latest.current.request === request && current(held)) setAsking(held)
+    })
   }
   const question = asking && !stale ? (
-    <ConfirmDialog
-      title={`${actionLabel(asking.step.action.sentence)}?`}
-      confirmLabel={asking.label}
-      cancelLabel="Don't"
-      onConfirm={() => {
-        const held = asking
-        setAsking(null)
-        // The store's own address, read at the click: the command runs where the desk is then, so that must be where it was asked.
-        if (owner && held.at === store.getSnapshot().activeSessionKey && offered(held.command, held.argument) && sameStep(held.step, stepOf(held.command))) {
-          void store.runCommand(held.command, held.argument, owner)
-        }
-      }}
-      onCancel={() => setAsking(null)}
-    >
-      {`Asked by ${asking.step.plugin}, from its panel. ${asking.step.action.undoable ? 'It can be undone.' : 'It cannot be undone.'}`}
-    </ConfirmDialog>
+    <CommandQuestion ask={asking.ask} label={asking.label} panel answer={yes => {
+      setAsking(null)
+      if (current(asking)) void store.answerCommand(asking.ask.ask, yes)
+    }} />
   ) : null
   return { press, question }
 }
@@ -253,13 +221,19 @@ const ChartBlock = ({ block }: { block: Extract<UiBlock, { type: 'chart' }> }) =
   )
 }
 
-const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => {
+interface CodeDraft {
+  readonly text: string | undefined
+  readonly change: (text: string) => void
+}
+
+const CodeBlock = ({ block, heldDraft }: { block: Extract<UiBlock, { type: 'code' }>; heldDraft?: CodeDraft }) => {
   const theme = useTheme()
   const { editorPrefs } = useSnapshot()
   const appearance = useMemo(() => editorLook(editorPrefs), [editorPrefs])
   // What a save carries is the person's own text; the block has to go on offering the save itself.
   const { press, question } = useCommandPress((command) => block.editable === true && block.onSave?.command === command)
-  const [draft, setDraft] = useState<string | null>(null)
+  const [localDraft, setLocalDraft] = useState<string>()
+  const draft = heldDraft ? heldDraft.text : localDraft
 
   // A block that says it is editable but names nothing to run on save would
   // take a person's typing and drop it. Reading the intent as read-only is
@@ -273,7 +247,7 @@ const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => 
       {(block.path || editable) && (
         <PatchHeader level="block">
           {block.path && <CodeText size="inherit" className="min-w-0 truncate">{block.path}</CodeText>}
-          {editable && draft !== null && draft !== block.text && (
+          {editable && draft !== undefined && draft !== block.text && (
             <Text role="meta" ink="secondary" className={styles.codeDirty}>Unsaved — ⌘S</Text>
           )}
         </PatchHeader>
@@ -296,14 +270,14 @@ const CodeBlock = ({ block }: { block: Extract<UiBlock, { type: 'code' }> }) => 
             {...(block.decorations ? { decorations: block.decorations } : {})}
             {...(editable
               ? {
-                  onChange: setDraft,
+                  onChange: heldDraft?.change ?? setLocalDraft,
                   onSave: () => {
                     const onSave = block.onSave
                     if (!onSave) return
                     // The whole text is the argument: a command contribution
                     // takes one string, and a patch would need the plugin to
                     // know what it had already been sent.
-                    press(onSave.command, draft ?? block.text, 'Save')
+                    press(onSave.command, text, 'Save')
                   },
                 }
               : {})}
@@ -408,7 +382,7 @@ const TreeNode = ({ node }: { node: UiTreeNode }) => {
 
 // -------------------------------------------------------------------- block
 
-export const Block = ({ block }: { block: UiBlock }) => {
+export const Block = ({ block, draft }: { block: UiBlock; draft?: CodeDraft }) => {
   const inTool = useMount()?.area === 'right'
   switch (block.type) {
     case 'markdown':
@@ -451,7 +425,7 @@ export const Block = ({ block }: { block: UiBlock }) => {
     case 'actions':
       return <ActionsBlock block={block} />
     case 'code':
-      return <CodeBlock block={block} />
+      return <CodeBlock block={block} heldDraft={draft} />
     case 'document':
       return (
         <RowEdge><div className={styles.document}>
@@ -538,14 +512,8 @@ export const Block = ({ block }: { block: UiBlock }) => {
 }
 
 /**
- * The chrome around a panel in a fixed slot: a title that folds it away, and
- * a body that scrolls inside its own height.
- *
- * Both exist for the same reason. The sidebar is one column, and a panel with
- * nine tasks in it took half of that column away from the session list with
- * no scrollbar of its own and no way to put it down. A panel is now at most a
- * few rows tall before it scrolls, and its title is the control that folds
- * it — which is where a person reaches for one.
+ * The chrome around a panel in a fixed slot. Its title folds it away, and
+ * the sidebar allots a shared scroll area to all its inline panels.
  *
  * `id` is what the fold is remembered under, so it must be stable across the
  * panel's own updates: a plugin re-registers its panel to change the data,
@@ -555,29 +523,44 @@ export const Block = ({ block }: { block: UiBlock }) => {
 export const PanelSection = ({
   id,
   title,
+  sidebarPanelOpen,
+  legacyId,
+  hasUnsavedEdit = false,
   children,
 }: {
   id: string
   title: string | undefined
+  sidebarPanelOpen?: boolean
+  legacyId?: string
+  hasUnsavedEdit?: boolean
   children: ReactNode
 }) => {
   const inTool = useMount()?.area === 'right'
   const store = useStore()
-  const collapsed = useSnapshot().listPrefs.panelsCollapsed
-  const open = !collapsed.includes(id)
+  const [bodyFocused, setBodyFocused] = useState(false)
+  const { panelsCollapsed, panelsExpanded } = useSnapshot().listPrefs
+  const isCollapsed = (entry: string) => entry === id || entry === legacyId
+  const open = !panelsCollapsed.some(isCollapsed) &&
+    ((sidebarPanelOpen ?? true) || panelsExpanded.includes(id) || bodyFocused || hasUnsavedEdit)
   const toggle = (): void => {
+    if (open) setBodyFocused(false)
     store.setListPrefs({
-      panelsCollapsed: open ? [...collapsed, id] : collapsed.filter((entry) => entry !== id),
+      panelsCollapsed: open ? [...panelsCollapsed, id] : panelsCollapsed.filter(entry => !isCollapsed(entry)),
+      ...(sidebarPanelOpen !== undefined ? {
+        panelsExpanded: open ? panelsExpanded.filter(entry => entry !== id) : [...panelsExpanded, id],
+      } : {}),
     })
   }
 
   if (inTool) return <ToolSection label={title ?? 'Plugin'}>{children}</ToolSection>
   return (
-    <Section variant="panel" className={styles.section} aria-label={title}>
+    <Section variant="panel" className={styles.section} aria-label={title}
+      data-inline-folded={sidebarPanelOpen !== undefined && !open ? '' : undefined}>
       {title && (
-<Button
+        <Button
           type="button"
           variant="row" size="row" className={styles.sectionTitle}
+          aria-label={title}
           aria-expanded={open}
           title={open ? `Hide ${title}` : `Show ${title}`}
           onClick={toggle}
@@ -589,25 +572,64 @@ export const PanelSection = ({
         </Button>
       )}
       {/* A title-less panel has no way to unfold itself, so it never folds. */}
-      {(open || !title) && <div className={styles.sectionBody}>{children}</div>}
+      {(open || !title) && <div className={styles.sectionBody}
+        onFocusCapture={sidebarPanelOpen === undefined ? undefined : () => setBodyFocused(true)}
+        onBlurCapture={sidebarPanelOpen === undefined ? undefined : event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setBodyFocused(false)
+        }}>{children}</div>}
     </Section>
   )
 }
 
-const Panel = ({ contribution }: SlotProps) => {
-  const data = contribution?.kind === 'ui' ? contribution.data : undefined
-  if (!isPanelData(data)) return null
+const Panel = ({ contribution, sidebarPanelOpen }: SlotProps) => {
+  const data = contribution?.kind === 'ui' && isPanelData(contribution.data) ? contribution.data : undefined
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const blocks = useMemo(() => data?.blocks.map((block, index) => {
+    const editorKey = block.type === 'code' && block.editable === true && block.onSave
+      ? JSON.stringify([index, block.path, block.onSave.command]) : null
+    return { block, editorKey }
+  }) ?? [], [data])
+
+  useEffect(() => {
+    // A plugin can publish the saved text or replace a block in a new revision.
+    setDrafts(current => {
+      if (current.size === 0) return current
+      const pending = new Map<string, string>()
+      for (const { block, editorKey } of blocks) {
+        if (editorKey === null || block.type !== 'code') continue
+        const draft = current.get(editorKey)
+        if (draft !== undefined && draft !== block.text) pending.set(editorKey, draft)
+      }
+      return pending.size === current.size ? current : pending
+    })
+  }, [blocks])
+
+  if (!data || contribution?.kind !== 'ui') return null
+  const { label, owner } = contribution
+  const legacyId = `${owner}:${label}`
+  const hasUnsavedEdit = blocks.some(({ block, editorKey }) =>
+    block.type === 'code' && editorKey !== null && drafts.has(editorKey) && drafts.get(editorKey) !== block.text)
   return (
-    <PanelOwner.Provider value={contribution ? String(contribution.owner) : null}>
+    <PanelOwner.Provider value={String(owner)}>
       <PanelSection
-        /* The owner and the label, never the contribution id: the id is
-           reissued on every update the plugin makes. */
-        id={`${String(contribution?.owner ?? '')}:${contribution?.kind === 'ui' ? contribution.label : ''}`}
-        title={data.title}
+        id={sidebarPanelOpen === undefined ? legacyId : `${pluginIdOfOwner(String(owner))}:${label}`}
+        legacyId={legacyId}
+        title={data.title || (sidebarPanelOpen !== undefined ? label : undefined)}
+        sidebarPanelOpen={sidebarPanelOpen}
+        hasUnsavedEdit={hasUnsavedEdit}
       >
-        {data.blocks.map((block, index) => (
-          <Block key={index} block={block} />
-        ))}
+        {blocks.map(({ block, editorKey }, index) => {
+          if (editorKey === null || block.type !== 'code') return <Block key={index} block={block} />
+          return <Block key={editorKey} block={block} draft={{
+            text: drafts.get(editorKey),
+            change: text => setDrafts(current => {
+              const next = new Map(current)
+              if (text === block.text) next.delete(editorKey)
+              else next.set(editorKey, text)
+              return next
+            }),
+          }} />
+        })}
       </PanelSection>
     </PanelOwner.Provider>
   )

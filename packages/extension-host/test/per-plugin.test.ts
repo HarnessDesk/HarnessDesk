@@ -90,7 +90,7 @@ const until = async (predicate: () => boolean, timeoutMs = 10_000): Promise<void
   }
 }
 
-test('the plugin host handshake refuses protocol 31 and accepts protocol 32', { timeout: 5000 }, async (t) => {
+test('the plugin host handshake refuses protocol 35 and accepts protocol 36', { timeout: 5000 }, async (t) => {
   const child = spawn(process.execPath, [fileURLToPath(new URL('../src/child.js', import.meta.url))], { stdio: ['pipe', 'pipe', 'ignore'] })
   const lines = createInterface({ input: child.stdout })
   t.after(() => { lines.close(); child.kill() })
@@ -101,10 +101,10 @@ test('the plugin host handshake refuses protocol 31 and accepts protocol 32', { 
     return JSON.parse(String(line))
   }
 
-  const old = await hello(34)
-  assert.equal(old.id, 34)
+  const old = await hello(35)
+  assert.equal(old.id, 35)
   assert.ok(old.error, 'a mixed build must be refused')
-  assert.deepEqual(await hello(35), { id: 35, result: { protocolVersion: 35, pid: child.pid } })
+  assert.deepEqual(await hello(36), { id: 36, result: { protocolVersion: 36, pid: child.pid } })
 })
 
 test('a plugin runtime that disappears before spawn leaves the host usable', async t => {

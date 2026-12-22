@@ -3719,6 +3719,15 @@ export interface HostMethods {
       /** The plugin whose command it is, by instance id: a panel's button runs its own plugin's command and no other. */
       readonly owner?: string
     }
+    result: {
+      readonly handled: boolean
+      readonly ask?: import('./phone-cards.js').PhoneCardAsk
+      readonly refusal?: string
+    }
+  }
+  /** Answers the desk's question about the exact command call it is holding. */
+  'command/answer': {
+    params: { readonly ask: string; readonly yes: boolean }
     result: { readonly handled: boolean }
   }
   /** A context chip's text, produced by its plugin when the message is sent. */
@@ -3994,6 +4003,7 @@ export type WireNotification =
       readonly params: { readonly id: string; readonly handle?: string; readonly project: string; readonly state: 'running' | 'waiting' | 'idle'; readonly stage?: LeadStage; readonly incident?: import('./lead.js').LeadChatIncidentObservation }
     }
   | { readonly method: 'account/changed'; readonly params: { readonly status: HarnessDeskAccountStatus } }
+  | { readonly method: 'command/questionClosed'; readonly params: { readonly ask: string } }
   | { readonly method: 'phone/changed'; readonly params: PhoneLinkState }
   /** The window's view of the phone screen: the switch, what is missing, and the phone using the computer now. */
   | { readonly method: 'screen/changed'; readonly params: import('./screen.js').ScreenState }
