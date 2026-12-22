@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.
 - **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
 - A refused plugin tool now names the plugin and the power it has, instead of saying a merge was refused.
 - New Team warns before the start when a plugin Flow's seats may not use the plugin's tools.

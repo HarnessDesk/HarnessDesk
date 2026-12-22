@@ -18,7 +18,10 @@ it('mounts the real retained-stop attention component on the recorded coverage b
     await act(async () => root.render(<StoreProvider store={previewStore()}><RetainedComponentsCoverage /></StoreProvider>))
     const select = [...box.querySelectorAll('select')].find(one => one.parentElement?.textContent?.includes('saved component state'))!
     await act(async () => { select.value = 'recorded'; select.dispatchEvent(new Event('change', { bubbles: true })) })
-    expect(document.body.textContent).toContain('Match on both screens A1B2\u2009C3D4')
+    // The code stands alone on its line, so it can be read against the phone's.
+    const code = [...document.querySelectorAll('[role="alertdialog"] code, [role="dialog"] code')].find(one => one.textContent === 'A1B2\u2009C3D4')
+    expect(code?.closest('p')?.textContent).toBe('A1B2\u2009C3D4')
+    expect(code?.closest('p')?.previousElementSibling?.textContent).toMatch(/Match on both screens:$/)
     expect(box.textContent).toContain('Stop unconfirmed')
     expect([...box.querySelectorAll('button')].some(one => one.textContent === 'Mark reviewed')).toBe(true)
   } finally { act(() => root.unmount()); box.remove() }
