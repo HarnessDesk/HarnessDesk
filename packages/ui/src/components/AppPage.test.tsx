@@ -54,6 +54,7 @@ const storeWith = (plugins: readonly PluginInstance[], patch: Partial<AppSnapsho
     uninstallPlugin: vi.fn(async () => {}),
     setAppHidden: vi.fn(async () => {}),
     loadPlugins: vi.fn(async () => {}),
+    refreshJobs: vi.fn(async () => {}),
   } as unknown as AppStore & { restartPlugin: ReturnType<typeof vi.fn>; openDestination: ReturnType<typeof vi.fn> }
 }
 
@@ -259,6 +260,17 @@ describe('the sidebar’s Apps group', () => {
     expect(group()).toBeNull()
     mountGroup(storeWith([studio()]))
     expect(group()?.textContent).toContain('Video Studio')
+  })
+
+  it('reads the jobs once an app is here, and says how far the running one is', () => {
+    const none = storeWith([])
+    mountGroup(none)
+    expect((none as unknown as { refreshJobs: ReturnType<typeof vi.fn> }).refreshJobs).not.toHaveBeenCalled()
+    const unread = storeWith([studio()])
+    mountGroup(unread)
+    expect((unread as unknown as { refreshJobs: ReturnType<typeof vi.fn> }).refreshJobs).toHaveBeenCalledTimes(1)
+    mountGroup(storeWith([studio()], { pluginJobs: [{ plugin: 'video-studio', state: 'running', title: 'Render', createdAt: 1, progress: { fraction: 0.42 } }] as unknown as AppSnapshot['pluginJobs'] }))
+    expect(group()?.textContent).toContain('42%')
   })
 
   it('leaves out a hidden app', () => {

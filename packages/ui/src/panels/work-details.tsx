@@ -28,6 +28,7 @@ import { ConversationServers } from '../components/ConversationServers'
 import { WorktreeSetup } from '../components/WorktreeSetup'
 import { ConversationRunCommand } from '../components/ProjectCommands'
 import { BackgroundTasksView } from '../components/BackgroundTasks'
+import { ConversationPlugins } from '../components/ConversationPlugins'
 import { Slot } from '../slots/registry'
 import { useRailLeave } from './top-bar'
 
@@ -181,6 +182,6 @@ export const ConversationDetails = ({ session, placeAction }: {
       {context && context.fill?.tone !== 'bad' && <ToolFold icon={<UsageIcon />} label="Context" value={contextValue}>{contextDetails}</ToolFold>}
       <Slot name="session.header" />
     </ToolSection>
-    {session && <><SeatRecordBlock besideConversation /><ConversationServers /><ConversationRunCommand session={session} /><BackgroundTasksView card /><TrajectoryCard hideEmpty embedded /></>}
+    {session && <><SeatRecordBlock besideConversation /><ConversationServers /><ConversationRunCommand session={session} /><BackgroundTasksView card /><ConversationPlugins session={session} /><TrajectoryCard hideEmpty embedded /></>}
   </ToolFooterSuppressed></ToolBodySections></ToolBody>
 }

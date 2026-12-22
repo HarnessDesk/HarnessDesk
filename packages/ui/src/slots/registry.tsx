@@ -3,6 +3,7 @@ import { createContext, useContext, useMemo, type ComponentType, type ReactNode 
 import type { CapabilityContribution, UiSlot } from '@harnessdesk/protocol'
 
 import { contributionsHere, scopeHere } from '../lib/contributions'
+import { sidebarPanels } from '../lib/plugin-panels'
 import { useSessionKey, useSnapshot } from '../state/context'
 
 /**
@@ -22,6 +23,8 @@ import { useSessionKey, useSnapshot } from '../state/context'
 export interface SlotProps {
   /** Set when the occupant came from a plugin rather than a built-in feature. */
   readonly contribution?: CapabilityContribution
+  /** Every panel of one plugin, when the sidebar draws them as one row. */
+  readonly contributions?: readonly CapabilityContribution[]
   /** The default fold for an inline sidebar panel, before any saved choice. */
   readonly sidebarPanelOpen?: boolean
 }
@@ -116,7 +119,6 @@ export const Slot = ({
   const table = useSlotRegistry()
 
   const occupants = useMemo(() => {
-    const panelKeys = new Map<string, number>()
     const builtins = table
       .occupants(name)
       .filter((entry) => !entry.when || entry.when(snapshot))
@@ -125,11 +127,12 @@ export const Slot = ({
         order: entry.order,
         component: entry.component,
         contribution: undefined as CapabilityContribution | undefined,
+        contributions: undefined as readonly CapabilityContribution[] | undefined,
       }))
 
     /* Only what applies here: a row scoped to one project, one agent or one
        conversation was drawn in every one of them. `lib/contributions.ts`. */
-    const contributed = contributionsHere(snapshot.contributions, scopeHere(snapshot, key))
+    const inline = contributionsHere(snapshot.contributions, scopeHere(snapshot, key))
       .filter((entry): entry is Extract<CapabilityContribution, { kind: 'ui' }> =>
         entry.kind === 'ui' &&
         entry.slot === name &&
@@ -139,17 +142,18 @@ export const Slot = ({
         // thing on screen twice.
         !(Array.isArray(entry.mounts) && entry.mounts.length > 0),
       )
-      .map((entry) => {
-        const component = table.resolve(entry.component)
-        if (!component) return null
-        // Reissued inline panels keep their editor state within their owning scope.
-        const panelKey = name === 'sidebar.panel' && entry.component === 'hd.panel'
-          ? JSON.stringify([entry.owner, entry.label, entry.scope]) : null
-        if (panelKey) panelKeys.set(panelKey, (panelKeys.get(panelKey) ?? 0) + 1)
-        return { key: String(entry.id), panelKey, order: entry.order, component, contribution: entry }
+    // Where a plugin's panels go in the sidebar is the desk's rule: `lib/plugin-panels.ts`.
+    const groups = name === 'sidebar.panel' ? sidebarPanels(inline, snapshot.plugins) : inline.map((entry) => [entry])
+    const contributed = groups
+      .map((group) => {
+        const [entry] = group
+        const component = entry && table.resolve(entry.component)
+        if (!entry || !component) return null
+        // A plugin's row outlives its contributions: it reissues one on every update.
+        const row = name === 'sidebar.panel' && entry.component === 'hd.panel'
+        return { key: row ? `plugin:${entry.owner}` : String(entry.id), order: entry.order, component, contribution: entry, contributions: row ? group : undefined }
       })
       .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
-      .map(({ panelKey, ...entry }) => panelKey && panelKeys.get(panelKey) === 1 ? { ...entry, key: panelKey } : entry)
 
     return [...builtins, ...contributed].sort((a, b) => a.order - b.order)
   }, [key, name, snapshot, table])
@@ -158,9 +162,9 @@ export const Slot = ({
 
   return (
     <>
-      {occupants.map(({ key, component: Component, contribution }) => (
-        <Component key={key} {...(contribution ? { contribution } : {})}
-          {...(name === 'sidebar.panel' ? { sidebarPanelOpen: occupants.length === 1 } : {})} />
+      {occupants.map(({ key, component: Component, contribution, contributions }) => (
+        <Component key={key} {...(contribution ? { contribution } : {})} {...(contributions ? { contributions } : {})}
+          {...(name === 'sidebar.panel' ? { sidebarPanelOpen: false } : {})} />
       ))}
     </>
   )

@@ -7,7 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
-- Plugin panels fold and scroll in their own sidebar area, leaving Projects visible.
+- **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
 - Sidebar conversations show the start of their titles unless nearby titles share the same opening.
 - Background jobs show their result and duration, with raw output behind Log.
 - New Team shows project and personal Flows before built-ins and tells you when a Flow needs updating.

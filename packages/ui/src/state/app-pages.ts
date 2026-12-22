@@ -1,4 +1,4 @@
-import { gitSpecifier, type PluginInstance, type PluginSource, type PluginStopCause } from '@harnessdesk/protocol'
+import { gitSpecifier, type PendingConsentView, type PluginInstance, type PluginJob, type PluginSource, type PluginStopCause } from '@harnessdesk/protocol'
 
 /**
  * Plugins' own screens, as the desk draws them: which apps the sidebar lists,
@@ -43,6 +43,22 @@ export interface AppActivity {
   readonly running: { readonly title: string; readonly progress: number | null; readonly left: string | null } | null
 }
 export const QUIET: AppActivity = { asks: 0, failed: null, running: null }
+
+/**
+ * An app's activity from the desk's job and ask records. A failed job is not
+ * a mark here: nothing would take it off again, and the conversation or the
+ * jobs list that ran it already says so.
+ */
+export const appActivity = (
+  id: string, jobs: readonly PluginJob[] | null, asks: readonly Pick<PendingConsentView, 'plugin'>[] | null,
+): AppActivity => {
+  const running = jobs?.filter(job => job.plugin === id && job.state === 'running').sort((a, b) => b.createdAt - a.createdAt)[0]
+  return {
+    asks: asks?.filter(ask => ask.plugin === id).length ?? 0,
+    failed: null,
+    running: running ? { title: running.title, progress: running.progress?.fraction ?? null, left: null } : null,
+  }
+}
 
 export type AppRowState =
   | { readonly kind: 'needs-you' }

@@ -129,13 +129,13 @@ const click = (element: Element): void => {
 
 const text = (): string => container.textContent ?? ''
 
-const slotPanel = (label: string, id: string, blocks: readonly UiBlock[], title?: string) => ({
+const slotPanel = (label: string, id: string, blocks: readonly UiBlock[], title?: string, plugin = 'demo.panels') => ({
   kind: 'ui', slot: 'sidebar.panel', component: 'hd.panel', order: 0,
-  owner: 'demo.panels#1', pluginId: 'demo.panels', id, label, data: { title, blocks },
+  owner: `${plugin}#1`, pluginId: plugin, id, label, data: { title, blocks },
 }) as unknown as CapabilityContribution
 
-const mountSlot = (contributions: AppSnapshot['contributions']) => {
-  let snapshot: AppSnapshot = { ...emptySnapshot(), contributions }
+const mountSlot = (contributions: AppSnapshot['contributions'], plugins: AppSnapshot['plugins'] = []) => {
+  let snapshot: AppSnapshot = { ...emptySnapshot(), contributions, plugins }
   const listeners = new Set<() => void>()
   const patch = (change: Partial<AppSnapshot>) => {
     snapshot = { ...snapshot, ...change }
@@ -348,7 +348,8 @@ describe('the panel as a whole', () => {
   })
 
   it('renders nothing at all when the contribution carries no blocks', () => {
-    const store = { subscribe: () => () => {}, getSnapshot: () => emptySnapshot(), runCommand } as unknown as AppStore
+    const snapshot = emptySnapshot()
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, runCommand } as unknown as AppStore
     const Panel = resolveComponent('hd.panel')!
     act(() => {
       root.render(
@@ -370,12 +371,12 @@ describe('the panel as a whole', () => {
 describe('the section around a panel', () => {
   const blocks: readonly UiBlock[] = [{ type: 'markdown', text: 'the body' }]
 
-  it('folds a stack to named headers and remembers a panel opened before a contribution update', () => {
+  it('folds every plugin to a named header and remembers a panel opened before a contribution update', () => {
     const builds = slotPanel('Builds', 'builds-1', blocks, 'Builds · Running')
-    const reports = slotPanel('Reports', 'reports-1', blocks)
+    const reports = slotPanel('Reports', 'reports-1', blocks, undefined, 'demo.reports')
     const replace = mountSlot([builds])
     const headers = () => [...container.querySelectorAll('button[aria-expanded]')]
-    expect(headers()[0]?.getAttribute('aria-expanded')).toBe('true')
+    expect(headers()[0]?.getAttribute('aria-expanded')).toBe('false')
     replace([builds, reports])
     expect(headers().map(button => [button.textContent, button.getAttribute('aria-expanded')])).toEqual([
       ['Builds · Running', 'false'], ['Reports', 'false'],
@@ -392,12 +393,25 @@ describe('the section around a panel', () => {
     expect(headers()[0]?.getAttribute('aria-expanded')).toBe('false')
   })
 
-  it.each(['focused', 'unsaved'] as const)('keeps a %s editor open as another panel arrives and discards its draft on removal', async state => {
+  it('draws several panels of one plugin as one row under its name, each with its title', () => {
+    const plugin = { instanceId: 'demo.panels#1', enabled: true, identity: { id: 'demo.panels', name: 'Demo' } } as unknown as AppSnapshot['plugins'][number]
+    mountSlot([slotPanel('Builds', 'builds-1', blocks, 'Builds · Running'), slotPanel('Reports', 'reports-1', blocks)], [plugin])
+    const headers = [...container.querySelectorAll('button[aria-expanded]')]
+    expect(headers.map(button => button.textContent)).toEqual(['Demo'])
+    click(headers[0]!)
+    expect(text().replace(/\n/g, '')).toBe('DemoBuilds · Runningthe bodyReportsthe body')
+  })
+
+  it.each([
+    ['focused', 'its own plugin', 'demo.panels'], ['unsaved', 'its own plugin', 'demo.panels'],
+    ['focused', 'another plugin', 'demo.reports'], ['unsaved', 'another plugin', 'demo.reports'],
+  ] as const)('keeps a %s editor open as a panel of %s arrives and discards its draft on removal', async (state, _whose, other) => {
     const code: UiBlock = { type: 'code', text: 'Saved text', editable: true, onSave: { label: 'Save', command: 'save' } }
     const editor = slotPanel('Notes', 'notes-1', [code])
-    const reports = slotPanel('Reports', 'reports-1', blocks)
+    const reports = slotPanel('Reports', 'reports-1', blocks, undefined, other)
     const replace = mountSlot([editor])
-    const header = () => container.querySelector<HTMLButtonElement>('button[aria-label="Notes"]')!
+    click(container.querySelector('button[aria-expanded]')!)
+    const header = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!
     const field = () => container.querySelector<HTMLElement>('.cm-content')!
     const view = () => EditorView.findFromDOM(field())!
     const edit = () => act(() => view().dispatch({ changes: { from: 0, to: view().state.doc.length, insert: 'Unsaved text' } }))

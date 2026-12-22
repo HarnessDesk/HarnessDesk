@@ -744,11 +744,19 @@ first 20 characters, ignoring case.
 The full title is available on hover.
 
 Inline plugin panels share a scroll area below Projects. It uses at most
-40 percent of the sidebar and leaves room for the project list. A single panel
-starts open. With several panels, each starts folded to its heading unless
-the person has opened it before. The desk remembers each panel’s fold. An
-editor with focus or unsaved text stays open when another panel arrives.
-Folding it by hand keeps the draft until the panel is removed.
+40 percent of the sidebar and leaves room for the project list. Each plugin has
+one row there, folded to its heading until the person opens it. A plugin with
+several panels shows them in that one row, under the plugin's name. The desk
+remembers each fold. An editor with focus or unsaved text stays open when
+another panel arrives. Folding it by hand keeps the draft until the panel is
+removed.
+
+A plugin with a screen of its own has no panel in the sidebar. Its row under
+**Apps** shows **Needs you** while it waits for an answer, and how far along its
+running job is. Beside a conversation that used it, Details shows its panels in
+a section with its name and **Open**, which goes to its screen. A conversation
+that never used it does not mention it. [Where a plugin's things
+go](decisions.md#a-plugins-tool-lives-on-its-own-screen) has the reasoning.
 
 Trailing marks and actions share one inset rail. **Needs you** uses the orange
 dot; errors keep their failure mark. Activity, branch, worktree and pin facts

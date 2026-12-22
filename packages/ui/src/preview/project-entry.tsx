@@ -1,11 +1,13 @@
 /** Synthetic project-entry fixture: no native picker, host, or account data. */
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { contributionId, pluginInstanceId, sessionId, type UiContribution } from '@harnessdesk/protocol'
+import { contributionId, NO_PERMISSIONS, pluginInstanceId, runtimeId, sessionId, type PluginInstance, type PluginJob, type Session, type UiBlock, type UiContribution } from '@harnessdesk/protocol'
 import { Composer } from '../components/Composer'
+import { ConversationPlugins } from '../components/ConversationPlugins'
 import { FrontDoor } from '../components/FrontDoor'
 import { Sidebar } from '../components/Sidebar'
-import { Button, Dialog, PaneColumn, Row, Text } from '../design'
+import { Button, Dialog, PaneColumn, Row, Text, ToolBody, ToolBodySections } from '../design'
+import { MountProvider } from '../panels/mount'
 import { PaneProvider } from '../state/context'
 import type { AppSnapshot } from '../state/store'
 import { useTheme } from '../state/theme'
@@ -23,7 +25,9 @@ const team = { ...baseGoal.board, id: 'project-entry-team', root: '/work/storefr
 const goal = { ...baseGoal, readyAt: Date.now() - 1000, lastSeenAt: 0, board: team, activity: 'ready-to-wrap' as const, members: [], waitingOn: [],
   goal: { ...baseGoal.goal, id: team.id, root: team.root, cwd: team.root, sentence: team.name, state: 'open' as const } }
 const workspace = { path: goal.goal.root, name: 'storefront', lastOpenedAt: 1 }
-const withPanels = scene === 'plugin-panels'
+// Two plugins, one with a screen of its own, and a conversation that used it.
+const places = scene === 'plugin-places'
+const withPanels = scene === 'plugin-panels' || places
 const hasWorkspace = scene === 'finished' || withPanels
 const panels: readonly UiContribution[] = ['Build monitor', 'Reports', 'Deployment'].map((label, index) => ({
   kind: 'ui', id: contributionId(`fixture-panel-${index}`), owner: pluginInstanceId(`demo.panel-${index}#installed`),
@@ -33,6 +37,26 @@ const panels: readonly UiContribution[] = ['Build monitor', 'Reports', 'Deployme
     blocks: [{ type: 'list', items: Array.from({ length: 24 }, (_, item) => ({ label: `Result ${item + 1}` })) }],
   },
 }))
+const instance = (id: string, name: string, app: boolean): PluginInstance => ({
+  instanceId: pluginInstanceId(`${id}#installed`), identity: { id, name, version: '1.0.0', source: { kind: 'local', path: `/plugins/${id}` } },
+  state: { type: 'active' }, revision: 1, enabled: true, permissions: { ...NO_PERMISSIONS, app }, injects: [], provides: [], contributions: [],
+  ...(app ? { app: { icon: null } } : {}),
+}) as unknown as PluginInstance
+const placed = (plugin: string, label: string, blocks: readonly UiBlock[]): UiContribution => ({
+  kind: 'ui', id: contributionId(`${plugin}:${label}`), owner: pluginInstanceId(`${plugin}#installed`), scope: { kind: 'global' }, revision: 1,
+  slot: 'sidebar.panel', label, component: 'hd.panel', order: 0, data: { blocks },
+}) as unknown as UiContribution
+const placedPanels = [
+  placed('demo.clips', 'Launch clip', [
+    { type: 'keyValue', entries: [{ label: 'Length', value: '12 s' }, { label: 'Size', value: '1080p' }] },
+    { type: 'progress', label: 'Rendering', fraction: 0.42, value: '42%' },
+  ]),
+  placed('demo.builds', 'Last build', [{ type: 'keyValue', entries: [{ label: 'Result', value: 'Passed' }] }]),
+  placed('demo.builds', 'Reports', [{ type: 'list', items: [{ label: 'Coverage' }, { label: 'Bundle size' }] }]),
+]
+const clipJob = { id: 'job_00000001', plugin: 'demo.clips', kind: 'render', title: 'Render the launch clip', state: 'running', createdAt: 1, startedAt: 1,
+  progress: { fraction: 0.42 }, startedBy: { kind: 'agent' }, artifacts: [], conversation: { runtime: 'codex', sessionId: 'panel-conversation-0' } } as unknown as PluginJob
+const usedIt = { id: sessionId('panel-conversation-0'), runtime: runtimeId('codex'), turns: [] } as unknown as Session
 const history = withPanels ? [
   'Prepare the launch notes for the web app',
   'Prepare the launch notes for the desktop app',
@@ -46,7 +70,8 @@ const history = withPanels ? [
 if (withPanels) installPanelComponent()
 const target = previewStore({ ...seed, history, sessions: new Map(), approvals: [], inbox: [], usage: [],
   workspace: hasWorkspace ? workspace : null, workspaces: hasWorkspace ? [workspace] : [],
-  contributions: withPanels ? panels : [],
+  contributions: places ? placedPanels : withPanels ? panels : [],
+  ...(places ? { plugins: [instance('demo.clips', 'Clip Maker', true), instance('demo.builds', 'Build Watch', false)], pluginJobs: [clipJob] } : {}),
   worktrees: [], activeSessionKey: null, teams: scene === 'finished' ? new Map([[team.id, team]]) : new Map(),
   goals: scene === 'finished' ? new Map([[goal.goal.id, goal]]) : new Map(), flowExecutions: new Map(),
   foldersGone: params.has('gone') ? new Map([[team.root, 'This project folder no longer exists.']]) : new Map(), tasks: new Map(), queues: new Map(),
@@ -68,6 +93,11 @@ const Preview = () => {
         : <><PaneColumn inset="bars"><Text role="page">Start a conversation</Text></PaneColumn>
           <PaneProvider scope={{ paneId: 'entry', view: { kind: 'conversation', session: null }, sessionKey: null }}><Composer onChooseProject={chooseProject} /></PaneProvider></>}
     </main>
+    {places && <aside aria-label="Details" className="h-full w-96 shrink-0 border-l border-border">
+      <MountProvider scope={{ area: 'right', id: 'details', view: { kind: 'details' } } as never}>
+        <ToolBody><ToolBodySections><ConversationPlugins session={usedIt} /></ToolBodySections></ToolBody>
+      </MountProvider>
+    </aside>}
   </div>{picker && <Dialog title="Open a project folder" onClose={() => setPicker(false)}><Text>Choose a project folder.</Text></Dialog>}</Mount>
 }
 const Shapes = () => {

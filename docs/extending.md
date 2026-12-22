@@ -942,7 +942,15 @@ crosses the process boundary as JSON. An action names one of your **command**
 contributions, so pressing it runs in the plugin host under your permissions —
 never in the window. The manifest needs `ui: { contribute: true }`.
 
-Every panel's title folds it away, and the fold is remembered per panel across
+**Where it shows is the desk's choice.** A plugin with [a screen of its
+own](#a-screen-of-its-own) has no panels in the sidebar: put the board, the
+controls and the record on the screen. The desk draws its panels in Details,
+beside a conversation that used one of its tools or started one of its jobs, so
+make a panel what the plugin made or is doing for that conversation. A plugin
+without a screen gets one row in the sidebar, folded until the person opens it.
+Several panels share that row, each under its own title.
+
+Every panel's title folds it away, and the fold is remembered across
 restarts. The host controls its height and scrolling. Plugins do not set a
 fixed panel height. Say what your panel *is*, and the host decides how much
 room it gets.
