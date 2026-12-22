@@ -79,9 +79,6 @@ try { verifyAppInterface(appPath) }
 catch (error) { fail(error.message); process.exit(1) }
 console.log('smoke: the interface is bundled')
 
-try { console.log(`smoke: the bundled agent binary is the app's own architecture (${verifyAgentSdk(appPath, { archsOf: binaryArchs })})`) }
-catch (error) { fail(error.message); process.exit(1) }
-
 // Rosetta translates an x86_64 binary on its first launch from a new place —
 // measured at 9.1s for the bundled Lead Node on a freshly mounted DMG, 0.07s
 // after — so a check that gives such a binary a few seconds is a coin toss on
@@ -103,6 +100,8 @@ let iosHelper
 try { iosHelper = verifyIosHelperUniqueness(appPath) }
 catch (error) { fail(error.message); process.exit(1) }
 console.log('smoke: bundled iOS input helper is unique')
+try { console.log(`smoke: the bundled agent binary is the app's own architecture (${verifyAgentSdk(appPath, { archsOf: binaryArchs })})`) }
+catch (error) { fail(error.message); process.exit(1) }
 try { warmIfTranslated(iosHelper, ['--version'], 'iOS input helper') }
 catch (error) { fail(error.message); process.exit(1) }
 const iosVersion = spawnSync(iosHelper, ['--version'], { encoding: 'utf8', timeout: 5000 })
