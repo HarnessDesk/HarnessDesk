@@ -63,6 +63,7 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'components/ProjectCommands.tsx#BrowserRunCommand': 'Drawn in an inline browser pane with no agent pages for a project with a run command; no preview frame sets that up yet.',
   'components/RepositoriesFound.tsx#RepositoriesFound': 'Draws nothing until a folder turns out to hold repositories; no preview workspace does yet.',
   'components/ChangesWalkthrough.tsx#ChangesWalkthrough': 'The wrapper that reads a walkthrough from the host for the Changes pane; the walkthrough frames (?walkthrough) draw what it renders, its panel and the view switch, from fixed views.',
+  'components/SettingsUpdates.tsx#UpdatesSection': 'Settings draws it only when the desktop reports an update; preview.html?frame-update=1 stands in for one, and the sweep opens Settings without it. Its states are covered by SettingsUpdates.test.tsx.',
   'components/SettingsYou.tsx#KeepAgentsRunningRow': 'Settings draws it only when the desktop reports macOS; the preview has no desktop platform. Its states are covered by SettingsYou.keep-running.test.tsx.',
 }
 
