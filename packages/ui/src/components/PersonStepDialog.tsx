@@ -81,8 +81,12 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const goal = snapshot.goals.get(room)
   const modelOf = (card: number, live: string | undefined): string | null => {
     const seatId = live ? null : (role.run ? snapshot.flowExecutions.get(role.run) : undefined)?.operations.find(one => one.kind === 'seat' && one.card === card)?.seat
-    const id = live ?? (seatId ? [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === seatId)?.seat.model : undefined)
-    return id ? snapshot.models.find(one => one.id === id)?.displayName ?? id : null
+    const record = seatId ? [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === seatId) : undefined
+    const id = live ?? record?.seat.model
+    if (id) return snapshot.models.find(one => one.id === id)?.displayName ?? id
+    // A seat left on its agent's own model names none; what it ran on is in the label read back when it was kept.
+    const ran = record?.seatLabel?.split(' · ') ?? []
+    return snapshot.models.find(one => ran.includes(one.displayName))?.displayName ?? record?.seatLabel ?? null
   }
   // A holder's name tells attempts apart only when they differ; the same agent on every row is said by none of them.
   const oneHolder = new Set(reviewDialog.candidates.map(one => one.holder ?? null)).size <= 1

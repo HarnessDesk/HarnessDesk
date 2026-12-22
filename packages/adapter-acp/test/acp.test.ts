@@ -2182,6 +2182,26 @@ test('a catalogue the agent never managed to declare is unknown, though the pick
   }
 })
 
+test('an agent that just would not declare its catalogue is not asked again at once, and is after a restart', async () => {
+  let probes = 0
+  const logger = { debug: (message: string) => { if (message.includes('would not open a probe')) probes += 1 }, info() {}, warn() {}, error() {} }
+  const runtime: AgentRuntime = new AcpRuntime({
+    id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath, args: [FAKE], env: { FAKE_ACP_SERVER_ERROR: '1' }, logger,
+  })
+  await runtime.start()
+  try {
+    assert.equal(await runtime.knownModels?.(), null)
+    assert.equal(await runtime.knownModels?.(), null)
+    assert.deepEqual(await runtime.listModels(), [])
+    assert.equal(probes, 1, 'one failed opening answers the asks right after it')
+    await runtime.start()
+    assert.equal(await runtime.knownModels?.(), null)
+    assert.equal(probes, 2, 'a new process is asked again')
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 test('a catalogue the agent declared is known — and one that declares no models is known to have none', async () => {
   const declared: AgentRuntime = make()
   const none: AgentRuntime = new AcpRuntime({

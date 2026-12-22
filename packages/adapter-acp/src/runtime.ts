@@ -1244,6 +1244,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#initialized = null
     this.#historyCache = null
     this.#catalogKnown = false
+    this.#catalogRefusedAt = null
     this.#catalog = []
     this.#commandsKnown = false
     this.#commands = []
@@ -1735,6 +1736,7 @@ export class AcpRuntime implements AgentRuntime {
     this.#folderDefaultModels.clear()
     this.#draftDefaultRead.clear()
     this.#catalogKnown = false
+    this.#catalogRefusedAt = null
     this.#catalogDefault = null
     // A new process is asked again: its first open says whether the account has models now.
     this.#noteNoModels(false)
@@ -2387,10 +2389,13 @@ export class AcpRuntime implements AgentRuntime {
    */
   async knownModels(): Promise<readonly ModelInfo[] | null> {
     if (this.#health.state !== 'ready' && this.#restored?.models) return this.#restored.models
-    if (!this.#catalogKnown && this.#health.state === 'ready') {
+    // One that just would not say is not made to be waited for again: a seat check asks every agent, twice a form.
+    const refused = this.#catalogRefusedAt !== null && Date.now() - this.#catalogRefusedAt < NO_MODELS_FRESH_MS
+    if (!this.#catalogKnown && !refused && this.#health.state === 'ready') {
       try {
         await this.#useProbe(undefined, async () => {})
       } catch (error) {
+        this.#catalogRefusedAt = Date.now()
         this.#config.logger?.debug?.('the agent would not open a probe session', {
           agent: this.#config.id,
           error: describeAcp(error),
@@ -2481,6 +2486,7 @@ export class AcpRuntime implements AgentRuntime {
   #learnCatalog(result: AcpNewSessionResult, observesDefault = false): void {
     // A conversation opened, so the agent has said what it offers — nothing included.
     this.#catalogKnown = true
+    this.#catalogRefusedAt = null
     this.#noteNoModels(false)
     const configOptions = flatConfigOptions(result.configOptions)
     const modelOption = configOptions.find((option) => option.id === 'model' && option.type === 'select')
@@ -3994,6 +4000,8 @@ export class AcpRuntime implements AgentRuntime {
    * a restart — the old process's answer is still the last one given.
    */
   #catalogKnown = false
+  /** When a conversation opened only to read the catalogue last failed: for `NO_MODELS_FRESH_MS` it is not opened again. */
+  #catalogRefusedAt: number | null = null
   /** The model the agent chose for itself, before any draft pick moved it. */
   #catalogDefault: string | null = null
   /**

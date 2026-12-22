@@ -1479,7 +1479,7 @@ export const TeamRoomPane = ({
                 />)}
               </Rows>}
               checks={<>{comparisonTimeline?.rows.filter(one => one.kind === 'check').map(one => <Text key={one.id} role="meta" as="div">{one.on ? `${sanitizeText(one.on)}: ` : ''}{sanitizeText(one.title)} · {sanitizeText(one.status ?? 'Result not recorded')}</Text>)}</>}
-              judge={comparison?.kind === 'picked' && comparison.reason ? <Text role="prose">“{sanitizeText(comparison.reason)}”</Text> : <Text role="meta">Reason not recorded</Text>}
+              judge={comparison?.kind === 'picked' && comparison.reason ? <Text role="prose">“{sanitizeText(comparison.reason)}”</Text> : <Text role="meta">{comparison?.kind === 'picked' && comparison.judge.kind === 'person' ? 'Chosen by a person, who gave no reason' : 'Reason not recorded'}</Text>}
               onShowAttempts={() => setAttemptsShown(mergeReceipt.run)}
               onRaceAgain={flowExecution && goal?.goal.state === 'open' ? () => setAgain(flowExecution) : undefined}
             /> : <RoomMessagesHeld.Provider value={!messaging}><SideBySide
