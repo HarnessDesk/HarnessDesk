@@ -243,6 +243,13 @@ pnpm --dir packages/desktop run dist:notarized
 
 runs the preflight check, `electron-builder --mac --publish never
 -c.mac.notarize=true` for both `arm64` and `x64`, then staples each DMG.
+pnpm installs the agent SDK's native binary for the build machine only, so
+`beforePack` stages the target's under `packages/desktop/.agent-sdk` before
+each architecture is packed: it copies the installed package when it matches,
+and otherwise downloads it from the npm registry and checks it against the
+integrity in `pnpm-lock.yaml`. The packaged smoke in step 5 fails an app whose
+agent binary is not its own architecture's.
+
 Roughly 20–30 minutes end to end, two notarization round trips with Apple.
 No password prompt: the identity and credentials are already in the
 keychain, found by `preflight-notarize.mjs` before the build starts.

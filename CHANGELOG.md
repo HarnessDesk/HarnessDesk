@@ -11,6 +11,8 @@ move is real work and is not news to a person weighing an upgrade.
 - **Choose which updates to get.** Settings › General follows finished releases, or betas as well for new features earlier. It asks before you join, and you can leave at any time: you keep the version you have until a newer finished release comes out.
 - **An update never goes back to an older version.** An older build cannot open the conversations of a newer one, so a release that is withdrawn is replaced by a newer one.
 - **A file's Changes view in the Editor highlights the changed words inside a line, as Review does.** A one-character change in a long line showed only as a whole line removed and a whole line added. Highlight changed words, in a diff's view options, turns it off in both.
+- **Archiving a conversation removes its separate copy of the project when HarnessDesk’s data folder is reached through a link.** The copy was left on disk.
+- **Claude Code starts on an Intel Mac that has no copy of its own.** The Intel app carried the Apple silicon build of the bundled Claude Code, so it could not run it.
 - **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.
 - **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
 - A refused plugin tool now names the plugin and the power it has, instead of saying a merge was refused.

@@ -377,3 +377,14 @@ test('the Linux build is an x64 .deb with the Lead Node, the link scheme and no 
   assert.match(workflow, /xvfb-run -a node script\/smoke-windows-linux\.mjs \/opt\/HarnessDesk\/harnessdesk/)
   assert.match(workflow, /^permissions:\n  contents: read$/m)
 })
+
+test("a macOS app's agent binary is the staged one for its architecture, never whatever is installed", () => {
+  const mac = manifest.build.mac
+  assert.ok(mac.files.includes('!**/node_modules/@anthropic-ai/claude-agent-sdk-{darwin,linux,win32}-*/**'),
+    'pnpm installs only the build machine\'s package, so what is installed is left out')
+  assert.ok((mac.extraResources ?? []).some((entry) => entry.from === '.agent-sdk/darwin-${arch}' &&
+    entry.to === 'app.asar.unpacked/node_modules/@anthropic-ai/claude-agent-sdk-darwin-${arch}'),
+    'the bridge runs from app.asar.unpacked and resolves the package from there')
+  assert.match(readFileSync(new URL('../../../.gitignore', import.meta.url), 'utf8'), /^packages\/desktop\/\.agent-sdk\/$/m)
+  assert.ok(smoke.includes('verifyAgentSdk(appPath'), 'the packaged smoke checks the architecture')
+})

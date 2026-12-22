@@ -8,6 +8,8 @@ packages/desktop/release/
 packages/desktop/vendor/
 # The Node bundled for the Lead child, fetched and checksummed at pack time.
 packages/desktop/.lead-node/
+# The agent SDK binary for the architecture being packed, staged at pack time.
+packages/desktop/.agent-sdk/
 packages/ui/dist/
 coverage/
 *.log

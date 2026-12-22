@@ -8,7 +8,7 @@ import { createDetached, testCommitOf, changes, list, remove, restore, repositor
 import { holdCeiling } from './ceilings/hold.js'
 import { diskBytes } from './storage-walk.js'
 import { isMissingWorkspaceFileError, measureWorkspaceFolder, readWorkspaceFolder, sameWorkspaceFolder } from './workspace.js'
-import { pathWithin, worktreePathKey } from './path-identity.js'
+import { canonicalPath, pathWithin, worktreePathKey } from './path-identity.js'
 
 /** Conversation-owned inventory survives removal of the conversation's body or row. */
 export class SessionWorktrees {
@@ -77,8 +77,10 @@ export class SessionWorktrees {
     if (!row || this.index.isRemoved(runtime, id)) return
     const previous = this.index.worktree(runtime, id)
     if (previous && (previous.state === 'removed' || !refresh && (samePath(row.cwd, previous.path) || row.cwd.startsWith(previous.path + sep)))) return
-    // Ordinary conversations pay no Git read for this inventory.
-    const inside = relative(join(this.stateDir, 'worktrees'), resolve(row.cwd))
+    // Ordinary conversations pay no Git read for this inventory. A session's
+    // folder is saved resolved and the state directory may be named through a
+    // link, so both are compared resolved.
+    const inside = relative(canonicalPath(join(this.stateDir, 'worktrees')), canonicalPath(row.cwd))
     if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || resolve(inside) === inside) return
     const root = await repositoryRoot(row.cwd)
     check()
