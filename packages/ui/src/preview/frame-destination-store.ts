@@ -64,9 +64,9 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
       const { path } = params as HostParams<'workspace/open'>
       return { path, realPath: path, name: path.split('/').at(-1) || path, lastOpenedAt: 1 }
     }
-    // What the scene holds is what the desk keeps: a frame that sets a conversation's
-    // tasks answers a read of them with those, whatever its agent keeps itself.
-    if (method === 'tasks/stop') {
+    // Only the interactive server scene simulates a host completing Stop.
+    // The rail layout scene keeps the row mounted while testing its controls.
+    if (method === 'tasks/stop' && new URLSearchParams(location.search).has('frame-servers')) {
       const { runtime, sessionId, taskId } = params as HostParams<'tasks/stop'>
       const held = store.getSnapshot().tasks.get(sessionKey(runtime, sessionId)) ?? []
       const task = held.find(one => one.id === taskId && one.stoppable && one.state === 'running')
@@ -79,6 +79,8 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
       await store.refreshTasks(key)
       return { stopped: true }
     }
+    // What the scene holds is what the desk keeps: a frame that sets a conversation's
+    // tasks answers a read of them with those, whatever its agent keeps itself.
     if (method === 'tasks/list') {
       const query = params as HostParams<'tasks/list'>
       return store.getSnapshot().tasks.get(sessionKey(query.runtime, query.sessionId)) ?? []
