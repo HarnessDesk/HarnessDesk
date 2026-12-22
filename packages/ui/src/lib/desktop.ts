@@ -136,6 +136,8 @@ export interface DesktopBridge {
     prepare?(pluginId: string): Promise<boolean>
     setDesk(state: { readonly online?: boolean; readonly tokens?: Readonly<Record<string, string>> }): void
     onEvent(handler: (event: AppPageEvent) => void): () => void
+    /** What the desk last knew of one guest, for a window that may have missed it saying so. */
+    state?(guestId: number): Promise<AppPageEvent | null>
   }
   browserGone?(request: { profile: string | null; webContentsId: number | null }): void
   browserFocused?(request: number): void
@@ -263,6 +265,9 @@ export const hasInlineBrowser = (): boolean => typeof desktop()?.browserReady ==
 export const hasAppPages = (): boolean => typeof desktop()?.appPages?.onEvent === 'function'
 export const onAppPageEvent = (handler: (event: AppPageEvent) => void): (() => void) =>
   desktop()?.appPages?.onEvent(handler) ?? (() => {})
+export const askAppPage = async (guestId: number): Promise<AppPageEvent | null> => {
+  try { return await desktop()?.appPages?.state?.(guestId) ?? null } catch { return null }
+}
 export const setAppDesk = (state: { readonly online?: boolean; readonly tokens?: Readonly<Record<string, string>> }): void => {
   desktop()?.appPages?.setDesk(state)
 }

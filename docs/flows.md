@@ -51,6 +51,19 @@ the selected project, source and provider again while copying. Edit the
 saved file independently. Its job and consent roles still require the
 providers they name.
 
+Who sits is not part of a template's steps. **New Team** lets you choose each
+seat's agent, model and effort for one Run, in the grammar of a role's
+`seats:` and without changing how many seats a step has. The choice travels
+beside the unchanged text: the preview token covers it, the Run records it,
+and it holds after a restart. Any other change still needs a copy.
+
+An installed plugin's tools need a seat that may do what the plugin was
+granted: **Merge** for running programs, operating apps, acting on pull
+requests and issues, reaching the network or starting agents, **Edit** for
+changing files. A refused call names the plugin and the power. The preview of
+a plugin's Flow says the same before Start, as a warning, for each step whose
+grant is below that.
+
 ## A release with a job and a decision
 
 The [release fixture](../packages/server/test/fixtures/acme-release/index.js)

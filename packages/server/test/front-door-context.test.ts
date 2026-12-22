@@ -15,7 +15,8 @@ import { parseFlowPolicy } from '../src/flow-policy.js'
 import { CHANGED_PREVIEW, FlowPreviews } from '../src/flow-preview.js'
 import { builtinFlowRoot } from '../src/host.js'
 import { projectCheckCommand } from '../src/authoring/project-check.js'
-import { flowMethods } from '../src/methods/flows.js'
+import { flowMethods, startGoal } from '../src/methods/flows.js'
+import { authoringMethods } from '../src/methods/authoring.js'
 import type { HostContext } from '../src/methods/context.js'
 import { tempDir } from './scratch.js'
 
@@ -365,4 +366,19 @@ test('a branch start and the branch picker measure from the same base: origin/HE
   await git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
   assert.equal((await resolveContext(port, { kind: 'branch', root, branch: 'feature' })).base, await git(root, 'rev-parse', 'main'))
   assert.equal(await aheadOf(), 1)
+})
+
+test('the front door carries a Run’s seat choice to the preview, its token and the start', async () => {
+  const root = await repository()
+  const { port, ctx, started } = frontDoor()
+  const source = 'version: 2\nname: Read\nroles:\n  reviewer: { kind: agent, uses: [reviewer], grant: read }\nseed: { role: reviewer, title: Read }\n'
+  const seats = { reviewer: [{ runtime: 'holds', model: 'small' }] }
+  const message = parseClientMessage({ id: 1, method: 'authoring/start/preview', params: { context: { kind: 'project', root }, source, vars: {}, seats } })
+  const preview = await authoringMethods['authoring/start/preview']({ frontDoor: { preview: (input: Parameters<typeof previewStart>[1]) => previewStart(port, input) } } as never, message.params as never)
+  const sent = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown
+  assert.deepEqual(sent(preview.flow.overrides?.reviewer?.run), seats.reviewer)
+  await assert.rejects(startGoal(ctx, { root, source, token: preview.flow.token!, sentence: 'Read' }), new RegExp(CHANGED_PREVIEW))
+  const again = await previewStart(port, { context: { kind: 'project', root }, source, vars: {}, seats })
+  await startGoal(ctx, { root, source, token: again.flow.token!, sentence: 'Read', seats })
+  assert.deepEqual(sent((started[0] as { overrides: unknown }).overrides), seats)
 })

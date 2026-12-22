@@ -29,7 +29,7 @@ import type { GrantResolution } from '../grants/resolve.js'
 import { canonicalPath } from '../path-identity.js'
 import type { TurnCause } from './cause.js'
 import { HOLD_WAIT_MS } from './hold.js'
-import { beyondFolders, publishesToForge, TOOL_WORDS, toolCeiling } from './tools.js'
+import { beyondFolders, installedPluginRefusal, publishesToForge, TOOL_WORDS, toolCeiling } from './tools.js'
 
 /** What the tool gate needs from the host. */
 export interface CeilingGatePort {
@@ -85,6 +85,8 @@ export interface GatedCall {
   /** Only the registry may identify a built-in that runs or exercises the app. */
   readonly testAction?: boolean
   readonly needs: CeilingLevel
+  /** The installed (not shipped) plugin whose tool this is, so a refusal can name it and its power. */
+  readonly installed?: PluginInstance
   readonly scope: ScopeQuery
   /** True for a desk tool that posts to a forge: a blind round's embargo holds it back, for the caller and its root. */
   readonly publishes?: boolean
@@ -119,8 +121,9 @@ export const CARRIED_SUFFIX = ' Clear the limits in Access to do this from this 
 
 const WORD: Readonly<Record<CeilingLevel, string>> = { read: 'Read', edit: 'Edit', publish: 'Publish', merge: 'Merge' }
 
-/** A refusal says what the seat may do, never the tool's wire name. */
-export const refusalOf = (tool: string, needs: CeilingLevel, level: CeilingLevel): string => {
+/** A refusal says what the seat may do, never the tool's wire name; an installed plugin's says which plugin and which power. */
+export const refusalOf = (tool: string, needs: CeilingLevel, level: CeilingLevel, installed?: PluginInstance): string => {
+  if (installed) return installedPluginRefusal(installed, level)
   const doing = TOOL_WORDS[tool]?.doing
   return `${WORD[needs]} refused: this seat may ${level}, not ${needs}${doing ? ` — ${doing} needs a seat that may ${needs}` : ''}.`
 }
@@ -273,7 +276,7 @@ export class CeilingGate {
     if (level !== null && !reaches(level, call.needs)) {
       // A fork that carries the limits of the conversation it was made from is told how to lift them, as nothing else was.
       const carried = resolution.kind === 'grant' && resolution.source === 'carried'
-      const refusal = refusalOf(call.tool, call.needs, level) + (carried ? CARRIED_SUFFIX : '')
+      const refusal = refusalOf(call.tool, call.needs, level, call.installed) + (carried ? CARRIED_SUFFIX : '')
       if (!call.quiet) this.port.say(root.runtime, root.sessionId, refusal)
       return this.#refused(call, refusal)
     }
@@ -544,6 +547,7 @@ export class GatedRegistry implements CapabilityRegistry {
       startedAt: Date.now(), tool: tool.name, args, needs: toolCeiling(tool, plugin), scope, publishes: publishesToForge(tool, plugin),
       testAction: plugin?.identity.source.kind === 'builtin' && testRunTool(plugin.identity.id, tool.name),
       ...(beyond !== undefined ? { beyondFolders: beyond } : {}),
+      ...(plugin && plugin.identity.source.kind !== 'builtin' ? { installed: plugin } : {}),
     }
     const questions: AccessQuestion[] = []
     const admitted = await gate.admit(call, this.approval ? question => questions.push(question) : undefined)

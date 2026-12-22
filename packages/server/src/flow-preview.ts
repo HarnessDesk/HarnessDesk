@@ -7,6 +7,8 @@ import {
   type HostParams,
   type AgentEntry,
   type CeilingLevel,
+  reaches,
+  type PluginInstance,
   type CompiledFlow,
   type FlowDocument,
   type FlowEntry,
@@ -22,6 +24,7 @@ import {
   type StartContext,
 } from '@harnessdesk/protocol'
 
+import { installedPluginRefusal, toolCeiling } from './ceilings/tools.js'
 import { checkFlowJobSchema, flowConsentValues } from './flow-step-inputs.js'
 import type { FlowCatalog } from './flow-catalog.js'
 import type { PluginFlows } from './plugin-flows.js'
@@ -52,6 +55,8 @@ import { checkGuardNames, compileFlowPolicy, mayCommit, parseFlowPolicy, reviews
 /** What the host reads to build one preview. */
 export interface FlowPreviewPort {
   readonly flowSteps?: Pick<FlowStepValidation, 'preview'>
+  /** The installed (not shipped) plugins' tools a conversation in `root` is offered, each with the plugin that ships it. */
+  installedTools?(root: string): readonly { readonly name: string; readonly plugin: PluginInstance }[]
   /** Refuses the project unless it is a folder or repository already open. Asked before anything else is read. */
   confine(root: string): Promise<void>
   /** The Agent roster this preview resolves against, project-first. */
@@ -284,6 +289,43 @@ export const stepsPhrase = (ids: readonly string[]): string => {
 export const agentOnSteps = (ids: readonly string[], named: StepNames = NO_STEP_NAMES): string =>
   (ids.length === 1 ? named.get(ids[0]!)?.agent : undefined) ?? `${ids.length > 1 ? 'the agents' : 'the agent'} on ${stepsPhrase(ids)}`
 
+/**
+ * Whether an order or a brief names a tool. A name in one plain word ("search")
+ * is ordinary prose unless it is written as code.
+ */
+const namesTool = (words: string, tool: string): boolean => {
+  const name = tool.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(/[_.-]/.test(tool) ? `(?<![\\w.-])${name}(?![\\w-]|\\.\\w)` : `\`${name}\``).test(words)
+}
+
+/**
+ * What a plugin Flow's preview says before a start that could not work: its own
+ * plugin's tools, or an installed tool a step's orders name, beyond what that
+ * step's Seat may do. A warning — the step may not need the tool after all.
+ */
+const unusablePluginTools = (
+  compiled: CompiledFlow, seats: readonly FlowPreviewSeat[], plugin: string,
+  tools: readonly { readonly name: string; readonly plugin: PluginInstance }[],
+): readonly FlowProblem[] => {
+  if (compiled.document.format !== 'agents') return []
+  const flow = compiled.document.flow
+  const out = new Map<string, FlowProblem>()
+  for (const seat of seats) {
+    const binding = compiled.bindings.find(one => one.role === seat.role && one.index === seat.index)
+    if (!binding) continue
+    const level = seat.plan.ceiling?.level ?? binding.grant
+    const words = [binding.agent.brief, ...[flow.seed, ...flow.rules.map(rule => rule.then)]
+      .filter(then => then.role === seat.role).flatMap(then => [then.title, then.detail ?? ''])].join('\n')
+    for (const tool of tools) {
+      if (tool.plugin.identity.id !== plugin && !namesTool(words, tool.name)) continue
+      if (reaches(level, toolCeiling(tool, tool.plugin))) continue
+      const text = installedPluginRefusal(tool.plugin, level)
+      out.set(JSON.stringify([seat.role, text]), { level: 'warning', at: `roles.${seat.role}`, text })
+    }
+  }
+  return [...out.values()]
+}
+
 export class FlowPreviews {
   readonly #port: FlowPreviewPort
   #tokens = new Map<string, HeldPreview>()
@@ -423,6 +465,16 @@ export class FlowPreviews {
       ? [] : await this.#port.agents(root)
     const projectCheckRuns = await this.#unresolvedCheckRuns(root, parsed.document)
     let compiled = compileFlowPolicy(parsed.document, agents, projectCheckRuns, overrides)
+    /* A plugin's steps stay as shipped: a Run's seat choice says who sits, never how many. */
+    if (pluginSource && Object.keys(overrides).length > 0) {
+      const shipped = compileFlowPolicy(parsed.document, agents, projectCheckRuns)
+      for (const role of Object.keys(overrides)) {
+        const width = (of: CompiledFlow) => of.bindings.filter(one => one.role === role).length
+        const had = width(shipped)
+        if (had > 0 && width(compiled) !== had) problems.push({ level: 'error', at: `seats.${role}`,
+          text: `This plugin’s step "${role}" has ${had === 1 ? '1 seat' : `${had} seats`}. Choose who sits in each without changing how many there are.` })
+      }
+    }
     let hostSteps: FlowPreview['hostSteps']
     problems.push(...compiled.problems)
     // Only the Agent format starts a new Goal (`startGoal` refuses the old
@@ -763,6 +815,7 @@ export class FlowPreviews {
         problems.push({ level: 'error', at: 'roles', text: 'Plugin steps are unavailable.' })
       }
     }
+    if (pluginSource) problems.push(...unusablePluginTools(compiled, seats, pluginSource.plugin, this.#port.installedTools?.(root) ?? []))
     const commands = commandsOf(cwd, compiled)
     const guards = guardsOf(compiled)
     const messaging = compiled.document.format === 'agents' ? compiled.document.flow.messaging : 'board-only'

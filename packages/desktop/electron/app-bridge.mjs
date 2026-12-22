@@ -171,8 +171,7 @@ export const createAppBridge = ({ connect, gate, notify = () => {}, refuse = () 
     close(guestId)
     const page = makeChannel()
     const { port1: own, port2: theirs } = makeChannel()
-    let ready = false
-    const line = { pluginId, desk: own, link: null, release: null, send: () => false }
+    const line = { pluginId, desk: own, link: null, release: null, send: () => false, ready: false }
     const live = () => lines.get(guestId) === line
     /** The desk will not keep this page open: its line ends, and its web view is closed with the reason. */
     const end = (cause) => {
@@ -237,8 +236,8 @@ export const createAppBridge = ({ connect, gate, notify = () => {}, refuse = () 
       if (message.t === 'end') return end(message.cause)
       if (message.t === 'ready') {
         // Told once per line: a page cannot make the desk's window redraw by repeating itself.
-        if (!ready) notify({ guestId, pluginId, state: 'ready' })
-        ready = true
+        if (!line.ready) notify({ guestId, pluginId, state: 'ready' })
+        line.ready = true
         return
       }
       const count = running.get(guestId) ?? 0
@@ -287,5 +286,8 @@ export const createAppBridge = ({ connect, gate, notify = () => {}, refuse = () 
     for (const line of lines.values()) line.send({ t: 'desk', ...next })
   }
 
-  return { open, close, setDesk, desk: () => desk, size: () => lines.size }
+  /** Whether a web view's page has said it is ready on the line it holds now; a line that ended says nothing. */
+  const isReady = (guestId) => lines.get(guestId)?.ready === true
+
+  return { open, close, setDesk, isReady, desk: () => desk, size: () => lines.size }
 }

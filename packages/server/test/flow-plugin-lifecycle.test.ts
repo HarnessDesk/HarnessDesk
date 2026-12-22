@@ -11,6 +11,7 @@ import { flushesFolders } from '../src/directory-sync.js'
 import { ExecutionFiles, sourceDigest } from '../src/flow-execution.js'
 import { executionOf } from '../src/flow-recovery.js'
 import { agent, goalRig, validateFixtureProvider } from './fixtures/flow-goal-rig.js'
+import { compileFlowPolicy, parseFlowPolicy } from '../src/flow-policy.js'
 
 const source = `version: 2
 name: Archive
@@ -371,4 +372,22 @@ test('a failed supersession stop save stalls the host round without handing work
   await next.executions.resume()
   assert.equal(next.executions.stored(run.id)?.state, 'stalled')
   assert.equal(counts.launch, 1)
+})
+
+test('a plugin Flow’s seat choice is recorded with the Run and survives a restart', async t => {
+  const { rig } = await setup(t)
+  const text = 'version: 2\nname: Write\nroles:\n  writer: { kind: agent, uses: writer }\nseed: { role: writer, title: Write }\nrules: []\n'
+  const agents = [agent('writer', ['done'])]
+  const seats = { writer: [{ runtime: 'fake', model: 'chosen', effort: 'high' }] }
+  const parsed = parseFlowPolicy(text).document!
+  const run = await rig.flows.startGoal({ root: '/repo', sentence: 'Write', source: text, sourcePath: null, overrides: seats,
+    compiled: { ...compileFlowPolicy(parsed, agents, [], seats), pluginSource: { root: '/repo', id: 'write', plugin: 'release', contributionId: 'write', revision: 1 },
+      sourceProjectDigest: sourceDigest('project') },
+    authorization: { sourceDigest: sourceDigest(text), commandDigest: sourceDigest(''), approvedAt: 1 } })
+  const next = await rig.restart()
+  await next.executions.resume()
+  const saved = next.executions.stored(run.id)!
+  assert.deepEqual(saved.overrides, seats)
+  assert.deepEqual(saved.compiled.bindings.map(one => one.seats), [seats.writer])
+  assert.equal(saved.source, text)
 })

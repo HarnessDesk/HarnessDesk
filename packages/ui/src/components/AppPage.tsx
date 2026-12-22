@@ -5,7 +5,7 @@ import {
   AppCover, AppGuest, AppMark, AppStage, Banner, Button, Chip, CodeBlock, Dialog,
   EmptyState, MenuItem, MenuSeparator, Spinner,
 } from '../design'
-import { appPageAddress, hasAppPages, onAppPageEvent, prepareAppPage, setAppDesk, type AppPageEvent } from '../lib/desktop'
+import { appPageAddress, askAppPage, hasAppPages, onAppPageEvent, prepareAppPage, setAppDesk, type AppPageEvent } from '../lib/desktop'
 import { useDestinationPage } from '../panels/destination-page'
 import { useTopBar } from '../panels/top-bar'
 import {
@@ -72,21 +72,39 @@ const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; read
   // The guest now drawn, as the shell knows it. The shell tells the window
   // that a guest attached before it says anything of that guest, so a note
   // naming any other guest is about a page already replaced, and is dropped.
+  // A page says ready once, though, and that can pass before the window knows
+  // its guest, so the window also asks what the shell last knew of it.
   const attached = useRef<number | null>(null)
-  const guestRef = useCallback((element: HTMLElement | null) => {
-    if (!element) return
-    const onAttach = () => { attached.current = guestIdOf(element) }
-    element.addEventListener('did-attach', onAttach)
-    return () => {
-      element.removeEventListener('did-attach', onAttach)
-      attached.current = null
-    }
-  }, [])
-  useEffect(() => onAppPageEvent((event: AppPageEvent) => {
+  const heard = useRef(0)
+  const take = useCallback((event: AppPageEvent): void => {
     if (event.pluginId !== id) return
     if (event.guestId !== undefined && event.guestId !== attached.current) return
+    heard.current += 1
     setGuest(event.state === 'ready' ? 'ready' : event.state === 'closed' ? { closed: event.cause } : 'gone')
-  }), [id])
+  }, [id])
+  const ask = useCallback((): void => {
+    const guestId = attached.current
+    if (guestId === null) return
+    const before = heard.current
+    // Anything said while this was on its way is newer than the answer.
+    void askAppPage(guestId).then(known => { if (known && heard.current === before && attached.current === guestId) take(known) })
+  }, [take])
+  const guestRef = useCallback((element: HTMLElement | null) => {
+    if (!element) return
+    const onAttach = () => { attached.current = guestIdOf(element); ask() }
+    element.addEventListener('did-attach', onAttach)
+    element.addEventListener('dom-ready', onAttach)
+    return () => {
+      element.removeEventListener('did-attach', onAttach)
+      element.removeEventListener('dom-ready', onAttach)
+      attached.current = null
+    }
+  }, [ask])
+  useEffect(() => {
+    const stop = onAppPageEvent(take)
+    ask()
+    return stop
+  }, [take, ask])
 
   // A fresh load, or the process coming back, starts the waiting clock again.
   const running = state.kind === 'running'
