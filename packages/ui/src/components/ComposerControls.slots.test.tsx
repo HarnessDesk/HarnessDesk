@@ -207,7 +207,7 @@ it('keeps the ordinary Profile choice explanation in its title', () => {
   expect(none.getAttribute('title')).toBe('Use the ordinary configuration unchanged.')
 })
 
-it('shows every Permissions description under its level and on hover, the risky ones too', () => {
+it('shows every Permissions description on hover, and marks the risky levels with a chip', () => {
   const permissions = {
     id: 'permissions', label: 'Permissions', category: '_permissions', type: 'select', currentValue: 'workspace',
     choices: [
@@ -229,15 +229,21 @@ it('shows every Permissions description under its level and on hover, the risky 
   const menu = document.querySelector<HTMLElement>('[role="menu"]')!
   expect(menu.closest('[data-popup-kind]')?.getAttribute('data-menu-icons')).toBe('none')
   expect(menu.querySelector('[data-menu-icon]')).toBeNull()
+  // A risky level wears a chip inside its label, so the row is found by its name alone.
   const item = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-    .find(one => one.querySelector('[data-menu-label]')?.textContent?.trim() === label)!
-  // Blind test round 18: what each level lets through is a consequence its name cannot carry (rule 9).
+    .find(one => one.querySelector('[data-menu-label]')?.firstChild?.textContent?.trim() === label)!
+  // What each level lets through is on hover, as it is on the chip; the menu lists names (2026-12-20).
   for (const [label, line] of [['Workspace', 'Can work in this project.'], ['Full access', 'Can make changes anywhere.'],
     ['Never ask', 'Runs without another question.'], ['Read only', 'Can inspect files without changing them.']]) {
-    expect(item(label!).querySelector('[data-menu-hint]')?.textContent).toBe(line)
+    expect(item(label!).querySelector('[data-menu-hint]')).toBeNull()
+    expect(item(label!).title).toBe(line)
   }
   expect(item('Full access').title).toBe('Can make changes anywhere.')
   expect(item('Never ask').title).toBe('Runs without another question.')
+  // The widest levels wear one word instead of a sentence.
+  expect(item('Full access').querySelector('[data-menu-badge]')?.textContent).toBe('Risky')
+  expect(item('Never ask').querySelector('[data-menu-badge]')?.textContent).toBe('Risky')
+  expect(item('Workspace').querySelector('[data-menu-badge]')).toBeNull()
   expect(item('Workspace').getAttribute('aria-checked')).toBe('true')
   expect(item('Workspace').querySelector('[data-menu-trailing] svg')).not.toBeNull()
 })
@@ -255,7 +261,7 @@ it('says on a running conversation’s chip which level the project’s next con
   // The menu opens on whom the setting is for, once, as a note rather than a hint on every row (round 24).
   act(() => chip.click())
   const notes = [...document.querySelectorAll('[role="menu"] [data-menu-note]')].map(note => note.textContent)
-  expect(notes[0]).toBe('This chat. New chats in this project start at the same level when it is a careful one.')
+  expect(notes[0]).toBe('For this chat.')
 })
 
 it('says in a new chat that its level comes from the project’s last chat', () => {
@@ -269,7 +275,7 @@ it('says in a new chat that its level comes from the project’s last chat', () 
   expect(chip.getAttribute('aria-label')).toBe('Permissions: Ask for everything')
   expect(chip.title.split('\n')[1]).toBe('From your last chat in this project. Settings › New conversations sets a default for every project.')
   act(() => chip.click())
-  expect(document.querySelector('[role="menu"]')?.textContent).toContain('This chat. From your last chat in this project.')
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain('From your last chat in this project.')
 })
 
 it('draws Work in for drafts and leaves its track out of a live conversation', () => {
@@ -318,6 +324,18 @@ it('names no guessed default while a new conversation waits for its agent, and o
   draw(false, { ...waiting, draftOptions: [loaded] })
   const after = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
   expect(after.textContent).toContain('Small model')
+})
+
+// iOS hands-on 12-17: an agent whose account had no usable model showed a bare "Model" with nothing to say why.
+it('says plainly that the agent has no models when it refused to open a conversation for want of one', async () => {
+  const said = 'Agent One has no models available. Check its sign-in or plan, then try again.'
+  // Even with an empty option list answered, the control says why rather than offer nothing.
+  draw(false, { health: { state: 'ready' }, runtimes: [{ ...agent, modelsUnavailable: said }], draftOptions: [] } as Partial<AppSnapshot>)
+  const model = container.querySelector<HTMLButtonElement>('[data-composer-track="model"] button')!
+  expect(model.textContent).toContain('No models')
+  expect(model.title).toBe(`Model and reasoning — ${said}`)
+  await act(async () => { model.click() })
+  expect(document.body.textContent).toContain(said)
 })
 
 // Blind test round 18: reading a folder's list can take seconds, so the catalogue the desk holds is

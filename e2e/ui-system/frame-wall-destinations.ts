@@ -219,11 +219,11 @@ export const E6_LIBRARY_PAGE_DESTINATIONS: readonly WallDestination[] = [
   { id: 'l1-library-empty', query: 'frame-wall=library&frame-empty=1', pageWidth: 'wide' },
   { id: 'l1-library-add', query: 'frame-wall=library', pageWidth: 'wide', addSkillMenu: true },
   { id: 'e6-library-mcp', query: 'frame-wall=library&frame-kind=mcp', pageWidth: 'wide', tab: 'mcp' },
-  { id: 'e6-library-matrix', query: 'frame-wall=library', pageWidth: 'wide', bodyChoice: {label:'How to show the library',value:'matrix',item:'Matrix'} },
-  { id: 'e6-library-expanded', query: 'frame-wall=library', pageWidth: 'wide', bodyChoice: {label:'How to show the library',value:'matrix',item:'Matrix'}, expandLibraryEntry: true },
+  { id: 'e6-library-matrix', query: 'frame-wall=library', pageWidth: 'wide', bodyChoice: {label:'View',value:'matrix',item:'Runtime comparison'} },
+  { id: 'e6-library-expanded', query: 'frame-wall=library', pageWidth: 'wide', bodyChoice: {label:'View',value:'matrix',item:'Runtime comparison'}, expandLibraryEntry: true },
   { id: 'e6-library-import', query: 'frame-wall=library', pageWidth: 'wide', addSkillChoice: 'Copy from another runtime…' },
-  { id: 'e6-library-attention', query: 'frame-wall=library', pageWidth: 'wide', bodyChoice: {label:'Skills',value:'needs-you',item:'Needs you'} },
-  { id: 'e6-library-conflict', query: 'frame-wall=library', pageWidth: 'wide', bodyChoice: {label:'Filter the library',value:'differs',item:'Copies differ'} },
+  { id: 'e6-library-attention', query: 'frame-wall=library', pageWidth: 'wide', bodyChoice: {label:'Skills',value:'needs-you',item:'Needs attention'} },
+  { id: 'e6-library-conflict', query: 'frame-wall=library', pageWidth: 'wide', bodyChoice: {label:'Filter skills',value:'differs',item:'Copies differ'} },
 ]
 ;(PAGE_WALL_DESTINATIONS as WallDestination[]).push(...E6_LIBRARY_PAGE_DESTINATIONS)
 

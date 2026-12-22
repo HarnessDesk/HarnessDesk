@@ -17,3 +17,13 @@ export function invocationScope(owner: string, claimed?: ScopeQuery): { scope: S
   }
   return { scope: current.scope, signal: current.controller.signal, actor: current.actor }
 }
+
+/**
+ * The scope of the live invocation this owner's code runs in, or undefined.
+ * For a host service that records where work came from (a plugin job's
+ * conversation), never to authorise a call: `invocationScope` does that.
+ */
+export function liveInvocationScope(owner: string): ScopeQuery | undefined {
+  const current = storage.getStore()
+  return current && current.owner === owner && !current.controller.signal.aborted ? current.scope : undefined
+}

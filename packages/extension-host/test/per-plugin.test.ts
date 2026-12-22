@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { after as afterAll, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import type { ContributionId, ExtensionEvent, SessionId } from '@harnessdesk/protocol'
 
-import { mergePermissions } from '@harnessdesk/cordis-host'
+import { hookFailureReason, mergePermissions, PLUGIN_API_VERSION, type IosCapability } from '@harnessdesk/cordis-host'
 
 import { PluginHostProcess, type SupervisedExtensionHost, type SupervisedExtensionHostOptions } from '../src/index.js'
 import { childrenGone, childrenUp, Hosts } from './hosts.js'
@@ -86,6 +90,23 @@ const until = async (predicate: () => boolean, timeoutMs = 10_000): Promise<void
   }
 }
 
+test('the plugin host handshake refuses protocol 31 and accepts protocol 32', { timeout: 5000 }, async (t) => {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/child.js', import.meta.url))], { stdio: ['pipe', 'pipe', 'ignore'] })
+  const lines = createInterface({ input: child.stdout })
+  t.after(() => { lines.close(); child.kill() })
+  const hello = async (protocolVersion: number) => {
+    const reply = once(lines, 'line')
+    child.stdin.write(`${JSON.stringify({ id: protocolVersion, method: 'host/hello', params: { protocolVersion } })}\n`)
+    const [line] = await reply
+    return JSON.parse(String(line))
+  }
+
+  const old = await hello(31)
+  assert.equal(old.id, 31)
+  assert.ok(old.error, 'a mixed build must be refused')
+  assert.deepEqual(await hello(32), { id: 32, result: { protocolVersion: 32, pid: child.pid } })
+})
+
 test('a plugin runtime that disappears before spawn leaves the host usable', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'hd-disappeared-plugin-runtime-'))
   const plugin = new PluginHostProcess({
@@ -111,7 +132,10 @@ const textOf = (result: unknown): string => {
   return match[0]
 }
 
-const spy = async (harness: Harness): Promise<{ secret: string | null; nodeOptions: string | null; path: string | null; proxy: string | null; pid: number; greeting: string | null }> =>
+const spy = async (harness: Harness): Promise<{
+  secret: string | null; nodeOptions: string | null; path: string | null; proxy: string | null
+  pid: number; greeting: string | null; applyGreetings: (string | null)[]
+}> =>
   JSON.parse(textOf(await harness.host.invokeTool(harness.toolId('spy'), {}, scope)))
 
 test('every installed plugin runs in a process of its own', async () => {
@@ -203,6 +227,24 @@ test('a snapshot a plugin forges is held to what the host knows about that plugi
   }
 })
 
+test('a panel keeps its desk drawing but not the phone without the ui.phone grant', async () => {
+  // The fixture rewrites its own frames so its panel lists the phone.
+  const harness = await start(['phone-forger'])
+  try {
+    const panelOf = () => harness.host.list('ui').find((entry) => (entry as { label?: string }).label === 'phone_panel') as
+      { surfaces?: unknown; card?: unknown; owner?: unknown } | undefined
+    await until(() => panelOf() !== undefined)
+    const panel = panelOf()!
+    assert.equal(panel.owner, 'phone-forger#installed', 'the desk still draws the panel')
+    assert.equal(panel.surfaces, undefined, 'the phone is dropped from it')
+    assert.equal(panel.card, undefined)
+    const listed = harness.host.plugins().find((plugin) => plugin.identity.id === 'phone-forger')
+    assert.equal(listed?.contributions.some((entry) => entry.kind === 'ui' && (entry.surfaces !== undefined || entry.card !== undefined)), false)
+  } finally {
+    await cleanup(harness)
+  }
+})
+
 test('whether a plugin is on is the host\'s to say, not the plugin\'s', async () => {
   const harness = await start(['forger'])
   const events = listen(harness.host)
@@ -276,6 +318,104 @@ test('hooks run in priority order across plugins, not in install order', async (
   }
 })
 
+test('installed hooks deny on a throw only when their verdict decides a tool call', async (t) => {
+  const hostLogs: { message: string; details: unknown }[] = []
+  const harness = await start(['hook-outcomes'], { logger: { warn: (message, details) => hostLogs.push({ message, details }) } })
+  t.after(() => cleanup(harness))
+  assert.equal(harness.host.list('hook', scope).length, 6)
+
+  await t.test('plugin stderr stays in the plugin log without producing a host warning', async () => {
+    const before = hostLogs.length
+    assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'stderr_tool', scope }), { decision: 'allow' })
+    await until(() => harness.host.pluginLog('hook-outcomes').some((line) => line.includes('fixture stderr marker')))
+    assert.deepEqual(hostLogs.slice(before), [])
+  })
+  await t.test('a rejected preToolUse hook produces exactly one bounded host warning', async () => {
+    const before = hostLogs.length
+    assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'broken_tool', scope }), {
+      decision: 'deny',
+      reason: 'The hook-outcomes plugin’s preToolUse hook could not run, so this tool call was stopped.',
+    })
+    const error = 'fixture review failed at /fixture/private.txt with token example-secret '
+    await until(() => harness.host.pluginLog('hook-outcomes').some((line) => line.includes(error)))
+    const warnings = hostLogs.slice(before)
+    assert.equal(warnings.length, 1)
+    const warning = warnings[0]!
+    assert.equal(warning.message, 'plugin hook failed')
+    const details = warning.details as { plugin: string; event: string; error: string }
+    assert.equal(details.plugin, 'hook-outcomes')
+    assert.equal(details.event, 'preToolUse')
+    assert.equal(details.error, `${error}${'x'.repeat(1999 - error.length)}…`)
+  })
+  await t.test('a throwing postToolUse observer is skipped', async () => {
+    assert.deepEqual(await harness.host.runHooks({ event: 'postToolUse', toolName: 'broken_tool', scope }), { decision: 'allow' })
+  })
+  await t.test('a process that exits during a preToolUse hook also gives a fixed denial', async () => {
+    assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'exit_tool', scope }), {
+      decision: 'deny',
+      reason: 'The hook-outcomes plugin’s preToolUse hook could not run, so this tool call was stopped.',
+    })
+    assert.ok(harness.host.pluginLog('hook-outcomes').some((line) => line.includes('plugin hook request failed')))
+  })
+})
+
+test('an overrunning preToolUse hook replies before the supervisor stops its process', async (t) => {
+  const harness = await start(['hook-outcomes'], { invokeTimeoutMs: 500 })
+  t.after(() => cleanup(harness))
+  const slow = harness.host.list('hook', scope).find((hook) => hook.match?.includes('slow_tool'))
+  assert.equal(slow?.timeoutMs, 500)
+  const pid = (await harness.host.stats()).processes?.find((proc) => proc.plugin === 'hook-outcomes')?.pid
+  assert.ok(pid)
+
+  assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'slow_tool', scope }), { decision: 'allow' })
+  assert.equal((await harness.host.stats()).processes?.find((proc) => proc.plugin === 'hook-outcomes')?.pid, pid)
+})
+
+test('synchronous hook preparation spends the child’s reply budget', async (t) => {
+  const harness = await start(['hook-outcomes'], { invokeTimeoutMs: 500 })
+  t.after(() => cleanup(harness))
+
+  assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'prepared_tool', scope }), { decision: 'allow' })
+  await until(() => harness.host.pluginLog('hook-outcomes').some((line) => line.includes('plugin hook timed out')), 150)
+})
+
+test('a queued preToolUse hook denies at its reply deadline and its late reply is ignored', async (t) => {
+  let startCapability = (): void => {}, releaseCapability = (): void => {}
+  const started = new Promise<void>((resolve) => { startCapability = resolve })
+  const held = new Promise<void>((resolve) => { releaseCapability = resolve })
+  const iosEngine = { devices: async () => { startCapability(); await held; return [] } } as unknown as IosCapability
+  const debug: string[] = [], warnings: string[] = []
+  const harness = await start(['hook-outcomes'], { iosEngine, invokeTimeoutMs: 5000, logger: {
+    debug: (message) => debug.push(message), warn: (message) => warnings.push(message),
+  } })
+  t.after(async () => { releaseCapability(); await cleanup(harness) })
+  const pid = (await harness.host.stats()).processes?.find((proc) => proc.plugin === 'hook-outcomes')?.pid
+  assert.ok(pid)
+
+  const began = performance.now()
+  const verdict = harness.host.runHooks({ event: 'preToolUse', toolName: 'lease_tool', scope })
+  const stop = new AbortController()
+  const denial = { decision: 'deny', reason: hookFailureReason('hook-outcomes', 'preToolUse') }
+  const ignoredReply = 'plugin host reply ignored with no pending request'
+  const queued = started.then(() => harness.host.runHooks({ event: 'preToolUse', toolName: 'queued_tool', scope }))
+  const observer = started.then(() => harness.host.runHooks({ event: 'postToolUse', scope }))
+  try {
+    assert.deepEqual(await Promise.race([
+      Promise.all([verdict, queued, observer]),
+      delay(1700, 'still waiting on the hook', { signal: stop.signal }),
+    ]), [denial, denial, { decision: 'allow' }])
+    assert.ok(performance.now() - began >= 1000, 'the hook was given its reply grace')
+    assert.equal(debug.filter((message) => message === ignoredReply).length, 0)
+  } finally {
+    stop.abort()
+  }
+  assert.equal((await harness.host.stats()).processes?.find((proc) => proc.plugin === 'hook-outcomes')?.pid, pid)
+  await until(() => harness.host.pluginLog('hook-outcomes').some((line) => line.includes('queued hook fixture failure')))
+  await until(() => debug.filter((message) => message === ignoredReply).length === 3)
+  assert.equal(warnings.includes('plugin hook failed'), false, 'settled requests no longer report hook failures at warn')
+  assert.deepEqual(await queued, denial)
+})
+
 test('a plugin whose manifest changed after it was agreed to does not start', async () => {
   const first = await start(['good'])
   const { dir, store } = first
@@ -335,8 +475,21 @@ test('a plugin that is off still shows the access it gets back when it is turned
   }
 })
 
-test('a plugin\'s config is given back to its process after a restart', async () => {
+test('a plugin with settings saved while off starts once with those settings', async (t) => {
   const harness = await start(['envspy'])
+  t.after(() => cleanup(harness))
+  const original = await spy(harness)
+  await harness.host.setEnabled('envspy', false)
+  await harness.host.reconfigure('envspy', { greeting: 'saved' })
+  await harness.host.setEnabled('envspy', true)
+  const started = await spy(harness)
+  assert.notEqual(started.pid, original.pid)
+  assert.deepEqual(started.applyGreetings, ['saved'])
+})
+
+test('a plugin with saved settings applies once with those settings after a crash', async () => {
+  const harness = await start(['envspy'])
+  const events = listen(harness.host)
   try {
     await harness.host.reconfigure('envspy', { greeting: 'hello' })
     const before = await spy(harness)
@@ -344,15 +497,49 @@ test('a plugin\'s config is given back to its process after a restart', async ()
 
     const died = await harness.host.invokeTool(harness.toolId('spy_exit'), {}, scope)
     assert.equal(died.ok, false)
-    await until(() => harness.host.plugins().some((plugin) => plugin.identity.id === 'envspy' && plugin.state.type === 'active'))
-    await until(() => harness.host.list('tool').some((entry) => entry.name === 'spy'))
+    // The host keeps the old snapshot across a crash. Wait for the new child
+    // to announce its plugin before resolving the tool's current id.
+    await until(() => events.heard.some((event) => event.type === 'plugin/added' && event.plugin.identity.id === 'envspy'))
 
     const after = await spy(harness)
     assert.notEqual(after.pid, before.pid, 'a new process')
-    assert.equal(after.greeting, 'hello', 'with the config it had')
+    assert.deepEqual(after.applyGreetings, ['hello'])
   } finally {
+    events.stop()
     await cleanup(harness)
   }
+})
+
+test('a plugin without saved settings starts once with defaults', async (t) => {
+  const harness = await start(['envspy'])
+  t.after(() => cleanup(harness))
+  assert.deepEqual((await spy(harness)).applyGreetings, [null])
+})
+
+test('reconfiguring a running plugin applies once with the new settings', async (t) => {
+  const harness = await start(['envspy'])
+  t.after(() => cleanup(harness))
+  const original = await spy(harness)
+  await harness.host.reconfigure('envspy', { greeting: 'new' })
+  const updated = await spy(harness)
+  assert.equal(updated.pid, original.pid)
+  assert.deepEqual(updated.applyGreetings, [null, 'new'])
+})
+
+test('loading an installed plugin rejects config that is not a plain object', async (t) => {
+  const directory = join(FIXTURES, 'plugin-envspy')
+  const proc = new PluginHostProcess({
+    plugin: {
+      id: 'envspy', directory,
+      identity: { id: 'envspy', name: 'Fixture', source: { kind: 'local', path: directory } },
+      permissions: mergePermissions({}),
+    },
+  })
+  t.after(() => proc.dispose())
+  for (const config of [null, [], 'invalid']) {
+    await assert.rejects(proc.call('plugins/loadInstalled', { config } as never), /config.*object/i)
+  }
+  assert.deepEqual(proc.plugins, [])
 })
 
 test('a plugin being uninstalled cannot be switched back on, and leaves no process behind', async () => {
@@ -387,6 +574,30 @@ test('a plugin that renamed itself in its manifest does not start under the new 
     assert.equal(((await harness.host.stats()).processes ?? []).filter((entry) => entry.plugin !== undefined).length, 0, 'no plugin process runs')
     const record = await readFile(join(dir, 'plugin-consent.json'), 'utf8').catch(() => '{}')
     assert.equal(record.includes('renamed'), false, 'and nothing was recorded as agreed for the new name')
+  } finally {
+    await cleanup(harness)
+  }
+})
+
+test('a plugin made for a newer plugin API is listed as failed with the reason at start, and can be uninstalled', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-perplugin-'))
+  const target = join(dir, 'plugins', 'good')
+  await cp(join(FIXTURES, 'plugin-good'), target, { recursive: true })
+  const path = join(target, 'harnessdesk.plugin.json')
+  const manifest = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+  const [major] = PLUGIN_API_VERSION.split('.').map(Number) as [number]
+  await writeFile(path, JSON.stringify({ ...manifest, engines: { harnessdesk: `^${major + 1}.0` } }))
+  const harness = await make(dir, 'newer plugin API')
+  try {
+    const good = harness.host.plugins().find((plugin) => plugin.identity.id === 'good')
+    assert.ok(good, 'it is listed, not dropped')
+    assert.equal(good.state.type, 'failed')
+    assert.match(good.state.type === 'failed' ? good.state.message : '', /needs a newer HarnessDesk/, 'with the reason in words')
+    assert.equal(((await harness.host.stats()).processes ?? []).filter((entry) => entry.plugin !== undefined).length, 0, 'no plugin process runs')
+
+    await harness.host.uninstallPlugin('good')
+    assert.equal(harness.host.plugins().some((plugin) => plugin.identity.id === 'good'), false)
+    assert.equal(await readFile(path, 'utf8').then(() => true, () => false), false, 'its files are gone')
   } finally {
     await cleanup(harness)
   }

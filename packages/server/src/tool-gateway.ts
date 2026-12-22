@@ -35,8 +35,20 @@ export interface ToolGatewayBackend {
    * `caller` is the correlation token from the invoking bridge's
    * environment, when it has one — the backend resolves it to the session
    * that spawned the bridge, which is how an MCP tool call gets a scope.
+   * `signal` is the bridge's call: aborted when the bridge cancels it or its
+   * socket closes, so a question it is waiting on is withdrawn. `waiting`
+   * tells the bridge when a card of the person's for this call opens and
+   * closes, so its clock stands still only while one is open.
    */
-  invokeByName(namespace: string, name: string, args: unknown, caller?: string, owner?: string): Promise<ToolResult>
+  invokeByName(
+    namespace: string,
+    name: string,
+    args: unknown,
+    caller?: string,
+    owner?: string,
+    signal?: AbortSignal,
+    waiting?: (open: boolean) => void,
+  ): Promise<ToolResult>
   /**
    * The standing instruction for the agent behind a bridge, or nothing. MCP
    * lets a server say a sentence about itself at `initialize`, and the
@@ -187,15 +199,29 @@ interface Request {
   params?: Record<string, unknown>
 }
 
+/**
+ * Whether the gateway listens on this platform. Its guard is the socket's
+ * owner-only file mode. Windows takes a listen path as a named pipe, which has
+ * no such mode, so until the gateway has a guard of its own there it does not
+ * listen, and agents run without the desk's tools, as they do when the bridge
+ * is missing.
+ */
+export const toolGatewayListens = (platform: NodeJS.Platform = process.platform): boolean => platform !== 'win32'
+
 export class ToolGateway {
   #server: Server | null = null
+  readonly listens: boolean
 
   constructor(
     private readonly socketPath: string,
     private readonly backend: ToolGatewayBackend,
-  ) {}
+    options: { readonly platform?: NodeJS.Platform } = {},
+  ) {
+    this.listens = toolGatewayListens(options.platform)
+  }
 
   start(): void {
+    if (!this.listens) return
     mkdirSync(dirname(this.socketPath), { recursive: true, mode: 0o700 })
     rmSync(this.socketPath, { force: true })
     this.#server = createServer((socket) => this.#serve(socket))
@@ -212,6 +238,8 @@ export class ToolGateway {
   readonly #sockets = new Set<Socket>()
   /** The connected sockets that have made a bridge call, the only ones `toolsChanged` writes to. */
   readonly #bridges = new WeakMap<Socket, string | undefined>()
+  /** The `tools/invoke` calls in flight on each socket, by request id: `tools/cancel` and a closed socket end them. */
+  readonly #calls = new WeakMap<Socket, Map<unknown, AbortController>>()
   #changedCallers = new Set<string>()
   #allToolsChanged = false
 
@@ -329,14 +357,46 @@ export class ToolGateway {
         }
         case 'tools/invoke': {
           const params = request.params ?? {}
-          const result = await this.backend.invokeByName(
-            String(params['namespace'] ?? ''),
-            String(params['name'] ?? ''),
-            params['args'],
-            caller,
-            typeof params['owner'] === 'string' ? params['owner'] : undefined,
-          )
-          reply({ result })
+          const controller = new AbortController(), abort = () => controller.abort()
+          const calls = this.#calls.get(socket) ?? new Map<unknown, AbortController>()
+          this.#calls.set(socket, calls)
+          if (request.id !== undefined) calls.set(request.id, controller)
+          socket.once('close', abort)
+          // The person's cards for this call, open now: the bridge hears when the first opens and the last closes
+          // (`tools/waiting`, no id — it is not a reply), and holds its clock only in between.
+          let open = 0, live = true
+          const tell = (state: boolean): void => {
+            if (live && request.id !== undefined && !socket.destroyed) {
+              socket.write(`${JSON.stringify({ method: 'tools/waiting', params: { id: request.id, open: state } })}\n`)
+            }
+          }
+          const waiting = (state: boolean): void => {
+            open = Math.max(0, open + (state ? 1 : -1))
+            if (state ? open === 1 : open === 0) tell(state)
+          }
+          try {
+            const result = await this.backend.invokeByName(
+              String(params['namespace'] ?? ''),
+              String(params['name'] ?? ''),
+              params['args'],
+              caller,
+              typeof params['owner'] === 'string' ? params['owner'] : undefined,
+              controller.signal,
+              waiting,
+            )
+            live = false
+            reply({ result })
+          } finally {
+            live = false
+            socket.removeListener('close', abort)
+            if (calls.get(request.id) === controller) calls.delete(request.id)
+          }
+          return
+        }
+        case 'tools/cancel': {
+          // The bridge gave up on a call — the agent cancelled it, or its own wait ran out.
+          this.#calls.get(socket)?.get(request.params?.['id'])?.abort()
+          reply({ result: {} })
           return
         }
         case 'git/steer': {

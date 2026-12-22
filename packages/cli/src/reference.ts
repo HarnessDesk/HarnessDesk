@@ -34,10 +34,10 @@ export interface OptionDoc {
 export const EXIT_CODES: Readonly<Record<number, string>> = {
   0: 'Done. For `run wait`: the run settled.',
   1: 'The desk answered with an error not covered below, or the command failed for another reason.',
-  2: 'An ambiguous conversation id, or usage: an unknown command or flag, a missing argument, or a spend without a terminal and without `--yes`.',
+  2: 'An ambiguous Team prefix or conversation id, or usage: an unknown command or flag, a missing argument, or a spend without a terminal and without `--yes`.',
   3: 'No desk: none is running for this home.',
-  4: 'Refused: the desk refused the request (a flow with problems, a tier this desk does not grant, a card not addressed to a person, or a start from an MCP client the person has not allowed or with no starts left for the day), or its socket failed the ownership check. The desk\'s error code is printed on stderr.',
-  5: 'A wait ended on a person card, a question or an approval request.',
+  4: 'Refused: the desk refused the request (a missing run or card, a flow with problems, a tier this desk does not grant, a card not addressed to a person, or a start from an MCP client the person has not allowed or with no starts left for the day), or its socket failed the ownership check. The desk\'s error code is printed on stderr.',
+  5: 'A wait ended on a person card, a question, a tool approval or evidence needing attention.',
   6: 'Incompatible: the desk speaks a different protocol version, or is older than this command line and lacks a method the command needs.',
   7: 'The run stopped, failed or stalled.',
   8: 'The wait timed out.',
@@ -68,7 +68,7 @@ export const GLOBAL_OPTIONS: readonly OptionDoc[] = [
 /** The positional arguments the Team, run and card commands share. */
 export const TEAM_ARGUMENT: ArgumentDoc = {
   name: 'team',
-  description: 'A Team\'s id, as `harnessdesk teams` lists it.',
+  description: 'A Team id, a short id from `harnessdesk teams`, or an unambiguous prefix of its id or title.',
 }
 export const RUN_ARGUMENT: ArgumentDoc = {
   name: 'run',
@@ -155,4 +155,13 @@ export const YES_OPTION: OptionDoc = {
   flag: '--yes',
   description:
     'Answer yes to the confirmation. Needed when there is no terminal to ask on; without it and without a terminal the command exits 2.',
+}
+
+export const MCP_COMMAND = {
+  name: 'mcp',
+  usage: 'mcp [--home DIR]',
+  description: 'Serves HarnessDesk tools to an MCP client over standard input and output.',
+  arguments: [],
+  options: GLOBAL_OPTIONS.filter(option => option.flag === '--home'),
+  exits: { 0: 'The client closed standard input.', 2: 'Invalid arguments.' },
 }

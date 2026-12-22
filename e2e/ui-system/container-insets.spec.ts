@@ -29,7 +29,10 @@ for (const theme of ['light', 'dark'] as const) {
  * containers with an inset tier (docs/design.md). */
 const contracts = [
   { selector: '[data-slot="composer-tail"][data-variant="default"] > *', tier: 'row' },
-  { selector: '[data-slot="board-column"]', tier: 'dense' },
+  { selector: '[data-slot="board-column"]:not([data-collapsed])', tier: 'dense' },
+  // A folded column reserves 6px per side for its single vertical trigger;
+  // open columns still use the dense 8px tier around their cards.
+  { selector: '[data-slot="board-column"][data-collapsed]', tier: 'dense', inlineToken: '--hd-space-1-5' },
   { selector: '[data-slot="board-card"]', tier: 'card' },
   { selector: '[data-slot="bubble"][data-variant="secondary"]', tier: 'card' },
   { selector: '[data-slot="agent-card-band"]', tier: 'row' },
@@ -46,7 +49,7 @@ const contracts = [
   { selector: '[data-slot="summary-card"][data-surface="panel"]', tier: 'row', blockInset: 0 },
 ] as const
 
-const readInsets = (contracts: readonly { selector: string; tier: string; inlineTier?: string; blockInset?: number }[]) => {
+const readInsets = (contracts: readonly { selector: string; tier: string; inlineTier?: string; inlineToken?: string; blockInset?: number }[]) => {
   const visible = (element: Element) => element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
     && !element.closest('.sr-only, [hidden]')
   const contents = (element: Element): DOMRect[] => {
@@ -101,12 +104,12 @@ const readInsets = (contracts: readonly { selector: string; tier: string; inline
       return new DOMRect(left, top, right - left, bottom - top)
     }).filter(rect => rect.width > 0 && rect.height > 0)
   }
-  return contracts.map(({ selector, tier, inlineTier, blockInset }) => {
+  return contracts.map(({ selector, tier, inlineTier, inlineToken = `--hd-inset-${inlineTier ?? tier}`, blockInset }) => {
     const probe = document.createElement('div')
     probe.style.padding = `var(--hd-inset-${tier})`
     document.body.append(probe)
     const minimum = parseFloat(getComputedStyle(probe).paddingLeft)
-    probe.style.padding = `var(--hd-inset-${inlineTier ?? tier})`
+    probe.style.padding = `var(${inlineToken})`
     const inlineMinimum = parseFloat(getComputedStyle(probe).paddingLeft)
     probe.remove()
     const expectedPadding = [blockInset ?? minimum, inlineMinimum, blockInset ?? minimum, inlineMinimum]

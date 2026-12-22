@@ -1,5 +1,5 @@
 import { WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST } from '@harnessdesk/protocol'
-import { carryOnMarker, splitSessionKey } from '@harnessdesk/protocol'
+import { carryOnMarker, networkDestination, splitSessionKey } from '@harnessdesk/protocol'
 import { ReadOnlyTranscriptContext } from '../lib/read-only-transcript'
 import { FindRevealContext, useFindReveal } from '../lib/transcript-find'
 import {
@@ -300,13 +300,13 @@ const StatusMark = ({ status, stopped = false }: { status: ItemStatus; stopped?:
  * Shared disclosure row used by commands, tools, reasoning, and file changes.
  *
  * An opened step hangs its body under its own title, one way: `ListRowDetail`
- * `inset="title"`, the same part a list uses to hang a row's own detail under
+ * `inset="step-title"`, the same part a list uses to hang a row's own detail under
  * it, at the step under a title rather than a list's edge or inner line. The
  * body only places what it holds, and each thing in it — a code plate, a
  * diff, a list of arguments, a line of thought — is a design part that owns
  * its own box.
  *
- * `inset="title"` carries no end padding of its own (see `list-row.tsx`).
+ * `inset="step-title"` carries no end padding of its own (see `list-row.tsx`).
  * The end edge is the register's, never the body's kind: in a plain row every
  * body reaches the row's right edge; in a bordered card every body keeps the
  * card's inner edge. A plate, an argument panel, a result block and a line of
@@ -364,7 +364,7 @@ const Row = ({
       </Button>
       {collapsible && open && (
         <ListRowDetail
-          inset="title"
+          inset="step-title"
           within={register === 'light' ? 'row' : 'card'}
           holds={bareBody ? 'plate' : 'text'}
         >
@@ -1269,6 +1269,14 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
   const waiting = item.status === 'inProgress' && waitsForApproval(snapshot.approvals, key, [item])
   const labels = useContext(StepPathLabels)
   const sentences = useMemo(() => toolSentences(snapshot.contributions), [snapshot.contributions])
+  const stopped = useStopped(item.id)
+  if (item.networkAccess) {
+    const site = sanitizeText(networkDestination(item.networkAccess))
+    const title = waiting ? `Waiting for approval · Access ${site}`
+      : item.status === 'completed' ? `Accessed ${site}`
+      : item.status === 'declined' ? `Access to ${site} denied` : `Access ${site}`
+    return <Row icon={<GlobeIcon size={14} />} title={title} status={waiting || item.status === 'declined' ? undefined : item.status} stopped={stopped} />
+  }
   const described = describedTitle(item)
   const verb = toolCallVerb(item)
   // Null when the adapter's "tool name" was already the sentence above.
@@ -1384,7 +1392,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
         )
       }
       status={waiting ? undefined : effectiveItemStatus(item)}
-      stopped={useStopped(item.id)}
+      stopped={stopped}
       // Edits open on their diff. File inspection keeps its output behind the row, including during a turn.
       defaultOpen={change ? change.kind.type !== 'add' : item.status === 'inProgress' && !isInspectionVerb(verb)}
       bareBody={Boolean(change) || Boolean(command) || recordsCommand}

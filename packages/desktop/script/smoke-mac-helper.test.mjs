@@ -11,7 +11,7 @@ const built = process.platform === 'darwin' && existsSync(helper)
 
 test('computer helper package ships one native executable and its policy resource', () => {
   const manifest = JSON.parse(readFileSync(resolve(root, 'packages/desktop/package.json'), 'utf8'))
-  const entry = manifest.build.extraResources.find(resource => resource.to === 'native/mac')
+  const entry = manifest.build.mac.extraResources.find(resource => resource.to === 'native/mac')
   assert.ok(entry?.filter.includes('hd-mac-control'))
   assert.ok(entry?.filter.includes('MacControl_MacControlCore.bundle/**'))
   assert.ok(manifest.build.mac.binaries.includes('Contents/Resources/native/mac/hd-mac-control'))

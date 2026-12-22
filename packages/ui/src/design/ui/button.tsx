@@ -259,7 +259,7 @@ const boxedVariants = cva(
            its inset as `px-2`. The vertical padding stays, because unlike a
            rail row this one regularly carries a name over a description and
            the floor alone would crowd it. */
-        row: 'h-auto min-h-(--hd-nav-h) gap-(--hd-nav-gap) rounded-(--hd-nav-radius) px-(--hd-nav-inset) data-[indent]:pl-6 py-1 text-(length:--hd-text-sm) leading-(--hd-line-sm) font-normal whitespace-normal in-data-[register=light]:min-h-(--hd-control-h) in-data-[register=light]:py-0.5 in-data-[register=light]:pl-0.5 in-data-[register=light]:pr-1.5 in-data-[register=light]:rounded-(--hd-radius-sm)',
+        row: 'h-auto min-h-(--hd-nav-h) gap-(--hd-nav-gap) rounded-(--hd-nav-radius) px-(--hd-nav-inset) data-[indent]:ms-(--hd-space-4) data-[indent]:max-w-[calc(100%-var(--hd-space-4))] py-1 text-(length:--hd-text-sm) leading-(--hd-line-sm) font-normal whitespace-normal in-data-[register=light]:min-h-(--hd-control-h) in-data-[register=light]:py-0.5 in-data-[register=light]:px-(--hd-space-1) in-data-[register=light]:rounded-(--hd-radius-sm)',
         /* A destination row owns its height, so inherited window-rail density
            cannot make one destination taller than its neighbours. A list the
            person asked to be comfortable is the exception: its rows carry a
@@ -282,6 +282,8 @@ const boxedVariants = cva(
          box takes the same padding and pull-back as `inline-link`. The
          target floor belongs to the primitive, not each sentence's caller. */
       { variant: 'link', size: 'content', class: 'min-h-(--hd-target-min) py-(--hd-space-2) -my-(--hd-space-2)' },
+      { variant: 'quiet', size: 'inline-link', class: 'px-(--hd-space-1) -mx-(--hd-space-1)' },
+      { variant: 'quiet', size: 'content-min', class: 'px-(--hd-space-2)' },
       { variant: 'row', class: 'text-(--hd-foreground)' },
       { variant: 'row', size: 'log-row', class: 'rounded-none border-0 border-b border-b-(--hd-card-divider,var(--hd-border)) data-[selected]:bg-(--hd-selected) data-[selected]:hover:bg-(--hd-selected)' },
     ],
@@ -370,8 +372,8 @@ type ButtonProps = Omit<ButtonPrimitive.Props, 'className'> & {
   stretched?: boolean
   /** Whether this button paints its own hover fill. Set false when an interactive parent owns the hover surface. */
   hoverFill?: boolean
-  /** Fill a figure cell while keeping its text on the column edge and its hover plate inset. */
-  edgePlate?: boolean
+  /** Extend the hover fill past a figure's text edge. Inline keeps the button's natural box. */
+  edgePlate?: boolean | 'inline'
   /**
    * A colour that is itself the choice — an accent to pick. The button is
    * filled with it and keeps it under the pointer; the ring that marks the one
@@ -421,13 +423,14 @@ const Button = ({
       stretched && "static min-w-(--hd-target-min) text-left active:translate-none after:absolute after:inset-0 after:pointer-events-none after:content-[''] in-[:root:not([data-focus-input=pointer])]:focus-visible:after:shadow-[inset_0_0_0_var(--hd-ring-width)_var(--hd-ring-muted)]",
       cursor === 'default' && 'cursor-default',
       !hoverFill && 'hover:bg-transparent',
-      edgePlate && 'h-full w-full -mx-(--hd-space-2) px-(--hd-space-2) items-start justify-start text-left whitespace-normal',
+      edgePlate === true && 'h-full w-full -mx-(--hd-space-2) px-(--hd-space-2) items-start justify-start text-left whitespace-normal',
+      edgePlate === 'inline' && '-mx-(--hd-space-1) px-(--hd-space-1)',
       quietHover && 'not-data-[trouble]:hover:text-(--hd-secondary-foreground)',
       'data-[swatch]:not-data-[swatch=accent]:data-[on]:shadow-[0_0_0_2px_var(--hd-card),0_0_0_4px_var(--hd-border-strong)]',
       'data-[swatch=accent]:data-[on]:shadow-[0_0_0_2px_var(--hd-card),0_0_0_4px_var(--hd-accent)]',
       swatch !== undefined && 'bg-(--swatch) bg-clip-border hover:bg-(--swatch)',
       edgeSize && (edge === 'end' ? 'me-(--edge-pull)' : 'ms-(--edge-pull)'),
-      textEdge === 'start' && size === 'row' && 'ps-0',
+      textEdge === 'start' && size === 'row' && '-ms-(--hd-nav-inset)',
       textEdge === 'start' && size === 'sm' && (bordered ? 'ms-[calc(-1*(var(--hd-btn-padding-inline-sm)+1px))]' : 'ms-[calc(-1*var(--hd-btn-padding-inline-sm))]'),
     )}
     style={

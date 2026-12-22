@@ -40,6 +40,34 @@ public enum ScreenFit {
         func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) <= max(16, b * 0.04) }
         return near(actual.width, target.width) && near(actual.height, target.height)
     }
+    /// Why a fit that was tried did not take, or nil when it did: `minimumSize` when the window stayed larger than
+    /// asked on a side (the app will not go smaller, so asking again cannot help), `refused` otherwise.
+    public static func shortfall(target: ScreenSize, actual: ScreenSize) -> ScreenFitReason? {
+        if accepted(target: target, actual: actual) { return nil }
+        func over(_ a: Double, _ b: Double) -> Bool { a - b > max(16, b * 0.04) }
+        return over(actual.width, target.width) || over(actual.height, target.height) ? .minimumSize : .refused
+    }
+    /// The phone-shaped frame for a window that stopped larger than its target on a side (its minimum size): the
+    /// target's aspect kept at the side the window would not go below, so the picture fills the phone and is only
+    /// scaled down, rather than a short strip. Clamped to `visible` (the window's own minimum still wins over that),
+    /// the top-left kept, nudged onto the display. Nil when the window is no larger than its target on either side.
+    public static func grown(target: ScreenRect, actual: ScreenSize, visible: ScreenRect) -> ScreenRect? {
+        func over(_ a: Double, _ b: Double) -> Bool { a - b > max(16, b * 0.04) }
+        guard over(actual.width, target.width) || over(actual.height, target.height), target.width > 0, target.height > 0 else { return nil }
+        let aspect = target.width / target.height
+        var width = max(target.width, actual.width), height = max(target.height, actual.height)
+        if width / height > aspect { height = width / aspect } else { width = height * aspect }
+        width = max(actual.width, min(width.rounded(), visible.width.rounded(.down)))
+        height = max(actual.height, min(height.rounded(), visible.height.rounded(.down)))
+        return nudge(ScreenRect(x: target.x, y: target.y, width: width, height: height), inside: visible)
+    }
+    /// Whether a window that cannot be resized already has the phone's shape: its aspect within 8 % of the target's,
+    /// so the picture fills the phone and there is nothing a fit could do better.
+    public static func shaped(_ window: ScreenSize, like target: ScreenSize) -> Bool {
+        guard window.width > 0, window.height > 0, target.width > 0, target.height > 0 else { return false }
+        let ratio = (window.width / window.height) / (target.width / target.height)
+        return ratio >= 0.92 && ratio <= 1 / 0.92
+    }
     public static func same(_ a: ScreenRect, _ b: ScreenRect, tolerance: Double = ScreenFit.tolerance) -> Bool {
         abs(a.x - b.x) <= tolerance && abs(a.y - b.y) <= tolerance && abs(a.width - b.width) <= tolerance && abs(a.height - b.height) <= tolerance
     }
@@ -54,6 +82,23 @@ public enum ScreenFit {
         if area > Double(maxPixelArea) { factor *= (Double(maxPixelArea) / area).squareRoot() }
         func even(_ value: Double) -> Int { max(2, Int(value.rounded(.down)) & ~1) }
         return PixelSize(width: even(width * factor), height: even(height * factor))
+    }
+    /// What a zoomed region captures, in desk points: the region (a share of the window, 0–1 from its top-left)
+    /// placed on the window and kept inside `area`, the part of the window on its display; nil when the region
+    /// is the whole area or nothing of it is left there, and the whole area is captured.
+    public static func region(_ region: ScreenRect?, window: ScreenRect, area: ScreenRect) -> ScreenRect? {
+        guard let region else { return nil }
+        let placed = ScreenRect(x: window.x + region.x * window.width, y: window.y + region.y * window.height,
+                                width: region.width * window.width, height: region.height * window.height)
+        guard let kept = placed.intersection(area), kept.width >= 1, kept.height >= 1 else { return nil }
+        return same(kept, area, tolerance: 0.5) ? nil : kept
+    }
+    /// The captured part of the window, normalised to the window (0–1), four decimals: what a phone is told it shows.
+    public static func share(_ captured: ScreenRect, of window: ScreenRect) -> ScreenRect {
+        func four(_ value: Double) -> Double { (min(1, max(0, value)) * 10_000).rounded() / 10_000 }
+        guard window.width > 0, window.height > 0 else { return ScreenRect(x: 0, y: 0, width: 1, height: 1) }
+        return ScreenRect(x: four((captured.x - window.x) / window.width), y: four((captured.y - window.y) / window.height),
+                          width: four(captured.width / window.width), height: four(captured.height / window.height))
     }
     /// A picture-normalised point (0–1) on the captured frame, in desk points.
     /// The far edges map just inside the frame, never onto a neighbour.
@@ -153,18 +198,56 @@ public struct WindowStack: Equatable {
 /// bundle once, never-allowed apps left out, at most 500.
 public struct CatalogApp: Equatable {
     public let bundleId: String; public let name: String; public let running: Bool
-    public init(bundleId: String, name: String, running: Bool) { self.bundleId = bundleId; self.name = name; self.running = running }
-    public var json: [String: Any] { ["bundleId": bundleId, "name": name, "running": running] }
+    /// Its place in the Mac's own Dock, from 0 at the left; nil when it is not kept there.
+    public let dock: Int?
+    /// When it was last opened, in milliseconds since 1970 (Spotlight's last-used date); nil when unknown.
+    public let lastUsed: Double?
+    public init(bundleId: String, name: String, running: Bool, dock: Int? = nil, lastUsed: Double? = nil) {
+        self.bundleId = bundleId; self.name = name; self.running = running; self.dock = dock; self.lastUsed = lastUsed
+    }
+    public var json: [String: Any] {
+        var json: [String: Any] = ["bundleId": bundleId, "name": name, "running": running]
+        if let dock { json["dock"] = dock }
+        if let lastUsed { json["lastUsed"] = lastUsed }
+        return json
+    }
 }
-public func screenAppCatalog(running: [CatalogApp], installed: [CatalogApp], neverAllowed: (String) -> Bool, limit: Int = 500) -> [CatalogApp] {
-    var seen = Set<String>(), result: [CatalogApp] = []
+/**
+ The apps a phone may open: the running ones by name, then the installed ones by name, each once, never a never-allowed
+ one, at most `limit`. `dock` (bundle ids in Dock order, `screenDockOrder`) gives each app kept in the Dock its place, and
+ those apps are kept over others when the limit cuts the list; `lastUsed` (by lower-cased bundle id, milliseconds since
+ 1970) says when each was last opened. Both only add fields: the order stays the names'.
+ */
+public func screenAppCatalog(running: [CatalogApp], installed: [CatalogApp], neverAllowed: (String) -> Bool, limit: Int = 500,
+                             dock: [String] = [], lastUsed: [String: Double] = [:]) -> [CatalogApp] {
+    var places: [String: Int] = [:]
+    for (index, bundleId) in dock.enumerated() where places[bundleId.lowercased()] == nil { places[bundleId.lowercased()] = index }
+    var seen = Set<String>(), candidates: [CatalogApp] = []
     func byName(_ a: CatalogApp, _ b: CatalogApp) -> Bool { a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending }
     for app in running.sorted(by: byName) + installed.sorted(by: byName) {
         let key = app.bundleId.lowercased()
-        guard result.count < limit, validBundleId(app.bundleId), !neverAllowed(app.bundleId), seen.insert(key).inserted else { continue }
-        result.append(CatalogApp(bundleId: app.bundleId, name: String(app.name.prefix(256)), running: app.running))
+        guard validBundleId(app.bundleId), !neverAllowed(app.bundleId), seen.insert(key).inserted else { continue }
+        let used = (app.lastUsed ?? lastUsed[key]).flatMap { $0.isFinite && $0 > 0 ? $0.rounded() : nil }
+        candidates.append(CatalogApp(bundleId: app.bundleId, name: String(app.name.prefix(256)), running: app.running, dock: places[key], lastUsed: used))
     }
-    return result
+    guard candidates.count > limit else { return candidates }
+    // Cut to the limit keeping the running apps, then the Dock's, then the rest in order; the list keeps its order.
+    let rank = { (app: CatalogApp) in app.running ? 0 : app.dock != nil ? 1 : 2 }
+    let kept = Set(candidates.indices.sorted { (rank(candidates[$0]), $0) < (rank(candidates[$1]), $1) }.prefix(max(0, limit)))
+    return candidates.indices.filter(kept.contains).map { candidates[$0] }
+}
+/// The bundle ids of the apps kept in the Dock, left to right, from the `com.apple.dock` preferences
+/// (`persistent-apps`, each tile's `tile-data` › `bundle-identifier`). Folders, files and spacers carry none and are
+/// skipped; at most 100, each once.
+public func screenDockOrder(_ preferences: [String: Any]) -> [String] {
+    guard let tiles = preferences["persistent-apps"] as? [Any] else { return [] }
+    var seen = Set<String>(), order: [String] = []
+    for tile in tiles {
+        guard order.count < 100, let data = (tile as? [String: Any])?["tile-data"] as? [String: Any],
+              let bundleId = data["bundle-identifier"] as? String, validBundleId(bundleId), seen.insert(bundleId.lowercased()).inserted else { continue }
+        order.append(bundleId)
+    }
+    return order
 }
 /// AppKit's own names for an app's Open and Save panels, as Accessibility reports a window's identifier.
 public func screenFilePanel(identifier: String?) -> Bool { identifier == "open-panel" || identifier == "save-panel" }
@@ -192,4 +275,15 @@ extension AppPolicy {
     /// The policy's blocked entries. The agent tiers (view-only, click-only) do
     /// not apply to the person on the phone.
     public func neverAllowed(_ bundleId: String) -> Bool { tier(bundleId) == "deny" }
+}
+
+/// Why a window was not fitted to the phone, on the wire as `fitReason` beside `fitted: false`. `minimumSize` and
+/// `fullScreen` are the app's or the person's to change, so a phone stops offering to retry the fit; `refused` is
+/// anything else (the app did not answer, the host could not record the move), and a retry may take.
+public enum ScreenFitReason: String, Equatable, Sendable {
+    /// The window will not go as small as the phone: it was given the phone's shape at its own minimum instead.
+    case minimumSize
+    /// The window cannot be resized at all (a fixed-size panel such as a calculator) and is not phone-shaped.
+    case fixedSize
+    case fullScreen, refused
 }

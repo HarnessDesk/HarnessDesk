@@ -110,8 +110,16 @@ for (const theme of WALL_THEMES) {
         const icon = button.querySelector<HTMLElement>('[data-slot="sidebar-menu-icon"]')!
         const label = button.querySelector<HTMLElement>('[data-slot="sidebar-menu-label-content"]')!
         const css = getComputedStyle(button)
+        // A disclosable row uses its first and last grid tracks as insets.
+        const endTrack = node.hasAttribute('data-left-disclosable')
+          ? getComputedStyle(node).gridTemplateColumns.split(' ').at(-1)
+          : undefined
         return {
-          nested: node.hasAttribute('data-left-nested'), h: button.getBoundingClientRect().height, inset: icon.getBoundingClientRect().left - button.getBoundingClientRect().left, gap: label.getBoundingClientRect().left - icon.getBoundingClientRect().right,
+          nested: node.hasAttribute('data-left-nested'), h: button.getBoundingClientRect().height,
+          inset: icon.getBoundingClientRect().left - button.getBoundingClientRect().left,
+          indent: button.getBoundingClientRect().left - node.getBoundingClientRect().left,
+          endInset: parseFloat(css.paddingInlineEnd) + (endTrack ? parseFloat(endTrack) : 0),
+          gap: label.getBoundingClientRect().left - icon.getBoundingClientRect().right,
           size: parseFloat(css.fontSize), weight: parseFloat(css.fontWeight), line: parseFloat(css.lineHeight), family: css.fontFamily, smoothing: css.getPropertyValue("-webkit-font-smoothing"), icon: icon.getBoundingClientRect().width,
           iconX: icon.getBoundingClientRect().x, textX: label.getBoundingClientRect().x,
           slots: node.querySelectorAll('[data-left-trailing]').length
@@ -119,7 +127,10 @@ for (const theme of WALL_THEMES) {
       }))
       for (const value of values) {
         expect(value.h).toBe(FRAME.rail.rowHeight)
-        expect(value.inset).toBe(FRAME.rail.inset + (value.nested ? FRAME.rail.icon + FRAME.rail.gap : 0))
+        // A nested seat moves the whole plate, keeping its insets even.
+        expect(value.indent).toBe(value.nested ? FRAME.rail.icon + FRAME.rail.gap : 0)
+        expect(value.inset).toBe(FRAME.rail.inset)
+        expect(value.endInset).toBe(FRAME.rail.inset)
         expect(value.gap).toBe(FRAME.rail.gap)
         expect(value.icon).toBe(FRAME.rail.icon)
         expect(value.size).toBe(FRAME.rail.label)

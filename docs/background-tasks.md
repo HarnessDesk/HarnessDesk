@@ -93,6 +93,15 @@ when a task needs attention) and a **Clear** button. **Clear** appears only when
 finished work exists. Clicking it removes completed, failed, and stopped cards;
 running work is never cleared or stopped by it.
 
+A plugin's job started in the conversation is a card here too, with the kind
+*Job*, its state in the job's own words (*Waiting*, *Running*, *Done*,
+*Failed*, *Stopped* or *Interrupted*), how far along it is, the plugin's
+current step under its name, the end of its log as its output, and the names
+of the files it made once it is done. Stop ends it and the programs it runs.
+Clear forgets its record but keeps what it made. Every job on the desk,
+whichever conversation or panel started it, is also on Activity's **Jobs**
+card ([extending.md](extending.md#jobs-and-artifacts)).
+
 ## What each agent actually does
 
 ### Claude Code

@@ -12,7 +12,6 @@
   height: var(--hd-control-h);
   padding-inline: var(--hd-space-2);
   gap: var(--hd-space-1);
-  border-radius: var(--hd-radius-md);
   color: var(--hd-secondary-foreground);
   font-size: var(--hd-text-sm);
   font-weight: var(--hd-weight-normal);

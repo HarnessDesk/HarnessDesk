@@ -1,0 +1,277 @@
+import { createReadStream } from 'node:fs'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { extname, isAbsolute, join, relative } from 'node:path'
+import { Readable } from 'node:stream'
+
+/**
+ * A plugin's own screen: where its page comes from, and the walls around it.
+ *
+ * Each plugin granted `app` gets one origin, `harnessdesk-app://<plugin id>`,
+ * in a session of its own that keeps nothing on disk. That session answers
+ * the scheme for its own plugin's folder and nothing else, and refuses every
+ * request that is not to its own origin, so the page has no network and
+ * cannot load another plugin's files or the desk's. The page runs with no
+ * Node, context isolation and the Chromium sandbox, under a content policy
+ * that admits only its own origin. Its one way out is the message port the
+ * desk hands it (`app-bridge.mjs`).
+ *
+ * Everything here takes Electron's objects as arguments, so the walls are
+ * tested without starting Electron (`app-sandbox.test.mjs`), and proven with
+ * it in `script/app-sandbox-proof.mjs`.
+ */
+
+export const APP_SCHEME = 'harnessdesk-app'
+
+/** The kit's folder on every page's origin, versioned with the plugin API's major. */
+export const APP_KIT_PATH = '/.harnessdesk/kit/1/'
+
+const PLUGIN_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
+/** What a plugin id is: the plugin host's own rule. */
+export const APP_PLUGIN_ID = PLUGIN_ID
+
+/** No `persist:` prefix: an app page's session keeps nothing on disk. Its state lives in its plugin process. */
+export const appPartition = (pluginId) => `harnessdesk-app-${pluginId}`
+
+export const appPluginOfPartition = (partition) => {
+  const match = /^harnessdesk-app-(.+)$/.exec(typeof partition === 'string' ? partition : '')
+  return match && PLUGIN_ID.test(match[1]) ? match[1] : null
+}
+
+export const appOrigin = (pluginId) => `${APP_SCHEME}://${pluginId}`
+
+/** The plugin whose origin a URL is on, or null for any other URL. */
+export const appPluginOfUrl = (url) => {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== `${APP_SCHEME}:` || parsed.username || parsed.password || parsed.port) return null
+    return PLUGIN_ID.test(parsed.hostname) ? parsed.hostname : null
+  } catch {
+    return null
+  }
+}
+
+/** Registered before the app is ready: a standard, secure scheme, so the page has a real origin of its own. */
+export const appSchemePrivileges = () => ({
+  scheme: APP_SCHEME,
+  privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: false, allowServiceWorkers: false, bypassCSP: false, codeCache: false },
+})
+
+/**
+ * The page's content policy: its own origin, and nothing else. Inline style
+ * is allowed (the kit's controls and most page builders set it); inline
+ * script is not.
+ */
+export const APP_CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "worker-src 'self'",
+  "frame-src 'none'",
+  "object-src 'none'",
+  "manifest-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ')
+
+const HEADERS = {
+  'Content-Security-Policy': APP_CSP,
+  'X-Content-Type-Options': 'nosniff',
+  'X-DNS-Prefetch-Control': 'off',
+  'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Cache-Control': 'no-store',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), bluetooth=(), payment=(), display-capture=(), fullscreen=(), clipboard-read=()',
+}
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
+  '.txt': 'text/plain; charset=utf-8', '.wasm': 'application/wasm',
+}
+
+const answer = (status, body, type = 'text/plain; charset=utf-8') =>
+  new Response(body, { status, headers: { ...HEADERS, 'Content-Type': type } })
+
+const within = (root, path) => {
+  const step = relative(root, path)
+  return step === '' || (!step.startsWith('..') && !isAbsolute(step))
+}
+
+/** The manifest's name, as the installer writes it; never served. */
+const APP_MANIFEST = 'harnessdesk.plugin.json'
+
+/**
+ * Whether a path inside a plugin's folder is never a page's to load: its
+ * manifest, anything hidden (a name starting with a dot, which is also where
+ * the host keeps what it writes there), and installed packages. `steps` is
+ * the path relative to the plugin's folder.
+ */
+export const hiddenFromPage = (steps) => {
+  const parts = steps.split(/[\\/]/).filter(Boolean)
+  return parts.some(part => part.startsWith('.') || part.toLowerCase() === 'node_modules')
+    || (parts.length === 1 && parts[0].toLowerCase() === APP_MANIFEST)
+}
+
+/**
+ * The file a request path names inside a page's folder, followed through
+ * links and refused when it lands outside, or on a file `hiddenFromPage`
+ * keeps from it; null when there is none. `directory` is the plugin's own
+ * folder, which the page's folder is inside.
+ */
+export const appFileFor = async (root, pathname, entry, directory = root) => {
+  let decoded
+  try { decoded = decodeURIComponent(pathname) } catch { return null }
+  if (decoded === '/' || decoded === '') decoded = `/${entry}`
+  if (/[\0\\]/.test(decoded)) return null
+  const parts = decoded.split('/').filter(Boolean)
+  if (parts.some(part => part === '.' || part === '..')) return null
+  try {
+    const real = await realpath(join(root, ...parts))
+    if (!within(await realpath(root), real)) return null
+    const plugin = await realpath(directory)
+    if (!within(plugin, real) || hiddenFromPage(relative(plugin, real))) return null
+    return (await stat(real)).isFile() ? real : null
+  } catch {
+    return null
+  }
+}
+
+/** A token's value, as the desk lends it: plain CSS, nothing that loads, nothing that escapes its declaration. */
+const TOKEN_NAME = /^--hd-[a-z0-9-]{1,64}$/
+const TOKEN_VALUE = /^[\w\s#%(),.+\-/'"*!]{0,240}$/
+export const readTokens = (raw) => {
+  const tokens = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return tokens
+  for (const [name, value] of Object.entries(raw).slice(0, 800)) {
+    if (!TOKEN_NAME.test(name) || typeof value !== 'string') continue
+    const trimmed = value.trim()
+    if (!TOKEN_VALUE.test(trimmed) || /url\s*\(|image\s*\(|image-set|expression|@|\\/i.test(trimmed)) continue
+    tokens[name] = trimmed
+  }
+  return tokens
+}
+
+export const tokensCss = (tokens) =>
+  `:root {\n${Object.entries(readTokens(tokens)).map(([name, value]) => `  ${name}: ${value};`).join('\n')}\n}\n`
+
+/**
+ * Answers one request on a plugin's origin.
+ *
+ * `page()` is asked every time: the plugin must be on, running and agreed to
+ * as it is now, not as it was when the page first loaded. The kit's folder
+ * is the desk's and cannot be shadowed by a file of the plugin's.
+ */
+export const serveAppRequest = async (request, { pluginId, page, kitDirectory, tokens }) => {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return answer(405, 'Not allowed.')
+  let url
+  try { url = new URL(request.url) } catch { return answer(400, 'Not a page address.') }
+  if (appPluginOfUrl(request.url) !== pluginId) return answer(404, 'Not found.')
+  if (url.pathname.startsWith(APP_KIT_PATH)) {
+    const name = url.pathname.slice(APP_KIT_PATH.length)
+    if (name === 'tokens.css') return answer(200, tokensCss(tokens()), TYPES['.css'])
+    if (name !== 'kit.css' && name !== 'kit.js') return answer(404, 'Not found.')
+    return answer(200, await readFile(join(kitDirectory, name)), TYPES[extname(name)])
+  }
+  const served = await page(pluginId)
+  if (!served?.ok) return answer(403, served?.reason ?? 'This screen is not available.')
+  const file = await appFileFor(served.root, url.pathname, served.entry, served.directory ?? served.root)
+  if (!file) return answer(404, 'Not found.')
+  const type = TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream'
+  if (request.method === 'HEAD') return answer(200, null, type)
+  return answer(200, Readable.toWeb(createReadStream(file)), type)
+}
+
+/**
+ * Where everything a page's session sends goes when it is not a request the
+ * line below answers: a proxy that is not there. `<-loopback>` takes away
+ * Chromium's own exception for this machine's addresses, so a socket to
+ * this machine meets the same dead end as one to anywhere else.
+ */
+export const APP_PROXY = Object.freeze({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:1', proxyBypassRules: '<-loopback>' })
+
+/** A page's session saves nothing to disk. */
+const refuseDownload = event => event.preventDefault()
+
+/**
+ * The walls of one plugin's session. Resolves once every wall stands, the
+ * proxy included, and rejects when one could not be put up; the desk lets a
+ * page attach only to a session whose walls stood (`app-pages.mjs`).
+ *
+ * Safe to run again on the same session: Electron keeps a partition's
+ * session for the life of the desk, so the desk asks again after a failure
+ * on the session it already has, and each wall is put up afresh rather than
+ * refused as one that is already there.
+ */
+export const hardenAppSession = async (ses, pluginId, serve) => {
+  const own = appOrigin(pluginId)
+  if (ses.protocol.isProtocolHandled(APP_SCHEME)) ses.protocol.unhandle(APP_SCHEME)
+  ses.protocol.handle(APP_SCHEME, request => serve(request))
+  // The network, every scheme of it: only its own origin is answered.
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    callback({ cancel: !(details.url === own || details.url.startsWith(`${own}/`)) })
+  })
+  ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  ses.setPermissionCheckHandler(() => false)
+  ses.setDevicePermissionHandler?.(() => false)
+  ses.setDisplayMediaRequestHandler?.((_request, callback) => callback({}))
+  ses.setSpellCheckerEnabled?.(false)
+  ses.removeListener('will-download', refuseDownload)
+  ses.on('will-download', refuseDownload)
+  // What sends without a request the line above sees, a WebRTC socket or a
+  // preconnect, meets the proxy; WebRTC sends nothing that bypasses it
+  // (`guardAppGuest`).
+  await ses.setProxy(APP_PROXY)
+}
+
+/**
+ * The web view's own settings for an app page, whatever the window's element
+ * asked for: the plugin's own partition, the desk's minimal bridge preload
+ * and nothing else; no Node, isolated, sandboxed, no popups, and no dialogs a
+ * page could dress as the desk's.
+ */
+export const appWebPreferences = (webPreferences, { pluginId, preload }) => {
+  for (const key of Object.keys(webPreferences)) delete webPreferences[key]
+  Object.assign(webPreferences, {
+    partition: appPartition(pluginId),
+    preload,
+    nodeIntegration: false,
+    nodeIntegrationInWorker: false,
+    nodeIntegrationInSubFrames: false,
+    contextIsolation: true,
+    sandbox: true,
+    webSecurity: true,
+    allowRunningInsecureContent: false,
+    experimentalFeatures: false,
+    webviewTag: false,
+    plugins: false,
+    disablePopups: true,
+    disableDialogs: true,
+    navigateOnDragDrop: false,
+    spellcheck: false,
+    enableWebSQL: false,
+    autoplayPolicy: 'document-user-activation-required',
+    disableHtmlFullscreenWindowResize: true,
+  })
+  return webPreferences
+}
+
+/** Keeps a page on its own origin: no windows, no navigation away, no frames elsewhere. */
+export const guardAppGuest = (guest, pluginId) => {
+  const ownUrl = url => appPluginOfUrl(url) === pluginId
+  guest.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // Electron passes the address on the event; older builds passed it second.
+  for (const name of ['will-navigate', 'will-frame-navigate', 'will-redirect']) {
+    guest.on(name, (event, url) => { if (!ownUrl(event?.url ?? url)) event.preventDefault() })
+  }
+  // WebRTC only through the proxy, which is not there: no UDP of its own.
+  guest.setWebRTCIPHandlingPolicy?.('disable_non_proxied_udp')
+}

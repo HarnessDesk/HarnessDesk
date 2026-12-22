@@ -21,6 +21,7 @@
  * Text remains plain data; consumers render agent text through sanitize.ts.
  */
 import {
+  checkoutWait,
   currentTurn,
   doingSentence,
   inFlightItem,
@@ -29,6 +30,7 @@ import {
   type AgentItem,
   type Approval,
   type ApprovalId,
+  type CheckoutWaitSurface,
   type FlowExecution,
   type FindingRunView,
   type InsightMetric,
@@ -86,6 +88,7 @@ export interface RunStrip {
   needsYou?: boolean
   waitingEvidence?: boolean
   waitingFindings?: boolean
+  checkoutAttention?: NonNullable<ReturnType<typeof checkoutWait>>
   run: string
   state: 'running' | 'settled' | 'stopped' | 'stalled'
   round: number | null
@@ -120,6 +123,7 @@ export interface TeamOverviewInput {
   readonly run: { readonly execution: FlowExecution; readonly startedAt: number | null } | null
   readonly findingRun?: FindingRunView | null
   readonly publicationOn?: boolean
+  readonly checkoutWaitSurface?: CheckoutWaitSurface
   readonly report: InsightReport | null
   /** Held channel signals in append order, including card lifecycle transitions. */
   readonly signals?: readonly TeamSignal[]
@@ -312,11 +316,13 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
   const reviewNeedsYou = findingRun && (findingRun.publication === 'partial' || findingRun.publication === 'uncertain'
     || (findingRun.publication === 'local' && findingRun.boundPr !== null && input.publicationOn !== false
       && findingRun.rounds.some(round => round.state !== 'none')))
+  const checkout = checkoutWait(execution, input.checkoutWaitSurface)
   const run: RunStrip | null = execution && input.run ? {
     run: execution.id, state: execution.state, round: lastRound?.n ?? null, role: lastRound?.role ?? null,
     startedAt: input.run.startedAt,
     waitingEvidence: waitingForEvidence(execution),
     waitingFindings: waitingForFindings(execution),
+    ...(checkout ? { checkoutAttention: checkout } : {}),
     needsYou: runNeedsAttention(execution, Boolean(reviewNeedsYou)),
     ...(findingRun ? { findingRun, publicationOn: input.publicationOn !== false } : {}),
     reviewRounds: execution.findings ? {

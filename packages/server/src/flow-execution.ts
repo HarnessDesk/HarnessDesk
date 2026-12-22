@@ -36,6 +36,7 @@ import type {
   GoalCreateInput,
   GoalOrigin,
   GoalSeatRequest,
+  HostResult,
   Intent,
   ReviewTargetBinding,
   Lane,
@@ -54,9 +55,10 @@ import { cardVars, guardHolds } from './flow.js'
 import { SeatBusyRefusal } from './goals/plane.js'
 import {
   AMBIGUOUS_REVIEWS, evidenceValues, namesEvidence, readyGuard, renderCardTemplate, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
-  PERSON_REVIEWER_ID, WAITING_LEDGER,
+  PERSON_REVIEWER_ID, unchangedRefusal, WAITING_LEDGER,
 } from './flow-evidence.js'
 import { decideLoop, QUESTION_STOP, roundLimit } from './findings/rounds.js'
+import { syncDirectory } from './directory-sync.js'
 import { handedCheckout, writes } from './flow-handed.js'
 import { INDEPENDENT_PROVIDER, independentProviderReason } from './flow-provider.js'
 import { mayCommit, resolveCheckGuard, reviewsIn } from './flow-policy.js'
@@ -64,6 +66,7 @@ import type { FindingJournal, FindingJournalEntry } from './findings/journal.js'
 import type { PublicationEntry, PublicationJournal, StoredPublication } from './findings/publication.js'
 import type { TriggerClosure } from './intake/consent.js'
 import { effectiveBudget } from './intake/definition.js'
+import { POLL_INTERVAL_MS } from './intake/poll.js'
 import { readSplit, type Team } from './team.js'
 import { canonicalDestination } from './git-worktree.js'
 
@@ -317,6 +320,9 @@ export const TRIGGER_RUN_ID = /^flow-trigger-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}
  * boundary; the rest are the reads and sends a round cannot happen without.
  */
 export interface FlowExecutionPort {
+  settledDiffsFor?(goal: string): Promise<void>
+  hasGitHubRemote?(cwd: string): Promise<boolean>
+  lookForPullRequest?(goal: string, subject: FlowSubject, current: () => boolean): Promise<void>
   /** Reads a card's named or Team-bound PR; only the host can observe and bind it. */
   reviewTarget?(
     goal: string, card: Pick<Intent, 'title' | 'detail'> & { readonly id?: number }, number?: number | null,
@@ -555,8 +561,7 @@ export class ExecutionFiles {
       await unlink(temporary).catch(() => {})
       throw error
     }
-    const folder = await open(this.dir, 'r')
-    try { await folder.sync() } finally { await folder.close() }
+    await syncDirectory(this.dir)
   }
 
   /** Every file as it was read, or why it could not be: a broken file is never skipped silently. */
@@ -758,14 +763,15 @@ export const seatRefused = (card: number, cards: readonly number[], why: string)
 /** What a finished round's rule decides: fire one (with the evidence that authorized it), wait, or end the run. */
 export type RuleDecision =
   | { readonly kind: 'fire'; readonly rule: FlowPolicyRule; readonly evidence: readonly string[] }
-  | { readonly kind: 'wait'; readonly rule: FlowPolicyRule; readonly reason?: string }
+  | { readonly kind: 'wait'; readonly rule: FlowPolicyRule; readonly reason?: string; readonly pullRequestWait?: number }
   /** `passed`: each guarded rule whose answers matched but whose evidence contradicted it, and why. */
   | { readonly kind: 'none'; readonly passed?: readonly { readonly rule: string; readonly reason: string }[] }
 
 /** What one rule's evidence guard decided, however it was computed. `reason` says what it waits for, or what contradicted it. */
 export type RuleEvidence =
   | { readonly state: 'matched'; readonly evidence: readonly string[] }
-  | { readonly state: 'no-match' | 'waiting'; readonly reason?: string }
+  | { readonly state: 'no-match'; readonly reason?: string }
+  | { readonly state: 'waiting'; readonly reason?: string; readonly pullRequestWait?: number }
 
 /**
  * Rules are three-valued and read in file order. A rule whose answers match
@@ -790,7 +796,10 @@ export const decide = async (
     if (!rule.when?.evidence?.length && !rule.when?.findings) return { kind: 'fire', rule, evidence: [] }
     const found = await evidence(rule)
     if (found.state === 'matched') return { kind: 'fire', rule, evidence: found.evidence }
-    if (found.state === 'waiting') return { kind: 'wait', rule, ...(found.reason ? { reason: found.reason } : {}) }
+    if (found.state === 'waiting') {
+      return { kind: 'wait', rule, ...(found.reason ? { reason: found.reason } : {}),
+        ...(found.pullRequestWait !== undefined ? { pullRequestWait: found.pullRequestWait } : {}) }
+    }
     if (found.reason) passed.push({ rule: rule.id, reason: found.reason })
   }
   return passed.length > 0 ? { kind: 'none', passed } : { kind: 'none' }
@@ -964,6 +973,7 @@ export interface PersonReviewBinding {
   readonly refusal?: string
   /** A `review: true` step's opening review records: what the agent review it was opened on approved. */
   readonly reviewed?: readonly EvidenceRecord[]
+  readonly unchanged?: string
 }
 
 /** How many providers a subset of them names. */
@@ -983,6 +993,12 @@ export class FlowExecutions {
   readonly #triggered: FlowExecutionsOptions['triggered'] | null
   readonly #releaseStallMs: number
   readonly #queue = new SerialRun()
+  /** As with trigger polling, forge reads have a desk-wide concurrency bound. */
+  readonly #pullRequestReads = new SerialRun()
+  readonly #pullRequestLooks = new Map<string, Promise<void>>()
+  readonly #pullRequestWaits = new Set<string>()
+  #pullRequestPoll: ReturnType<typeof setInterval> | null = null
+  #pollingPullRequests = false
   #runs = new Map<string, StoredFlowExecution>()
   /** Host-incarnation and mutation fence for one-shot mention stops. */
   readonly #mentionStopEpoch = randomUUID()
@@ -1043,19 +1059,13 @@ export class FlowExecutions {
     this.#releaseStallMs = options.releaseStallMs ?? RELEASE_STALL_MS
   }
 
-  /**
-   * Terminal, and the first thing that happens here: set before anything
-   * below it can yield, so nothing checking it afterward ever reads stale.
-   * Every pending release's one timer is cancelled — there is no other timer
-   * or subscription this mechanism owns, since it is answered from the same
-   * host event `reArm` already is, never a poll or a listener of its own —
-   * and the table itself is cleared, so a stray, in-flight `retryRelease`
-   * call finds nothing to act on. Nothing here writes a document again once
-   * this has run (`#disposed` is checked at the top of every release path).
-   */
+  /** Fence late releases and pull request looks before cancelling their timers. */
   dispose(): void {
     if (this.#disposed) return
     this.#disposed = true
+    if (this.#pullRequestPoll) clearInterval(this.#pullRequestPoll)
+    this.#pullRequestPoll = null
+    this.#pullRequestWaits.clear()
     for (const controllers of this.#checks.values()) for (const controller of controllers) controller.abort()
     for (const pending of this.#pendingReleases.values()) clearTimeout(pending.timer)
     this.#pendingReleases.clear()
@@ -1830,6 +1840,21 @@ export class FlowExecutions {
     return this.#runOfCard(goal, card)
   }
 
+  async pullRequestsForCard(goal: string, card: number): Promise<NonNullable<HostResult<'flow/person-card'>>['pullRequests']> {
+    const found = this.#cardOf(goal, card)
+    if (!found || !this.#facts || found.round.evidence.length === 0) return []
+    // These IDs opened this round. A later look can move the PR to another head,
+    // but it cannot change what the person was asked to decide.
+    const pullRequests = new Map<string, NonNullable<HostResult<'flow/person-card'>>['pullRequests'][number]>()
+    const selected = new Set(found.round.evidence)
+    for (const { record } of await this.#facts(goal)) {
+      if (!selected.has(record.id) || record.restored || record.fact.kind !== 'pr') continue
+      const { number, url, head } = record.fact
+      pullRequests.set(JSON.stringify([number, url, head]), { number, url, revision: head })
+    }
+    return [...pullRequests.values()]
+  }
+
   /** The Seat bound to a card, from the run's own journal. */
   #seatForCard(run: StoredFlowExecution, card: number): { readonly operation: FlowOperation | null; readonly seat: SeatRecord | null } {
     const operation = run.operations.find((one) => one.kind === 'seat' && one.card === card) ?? null
@@ -1912,6 +1937,96 @@ export class FlowExecutions {
     if (outcome === null) return `Refused: #${intent.id} belongs to a flow, so it needs an outcome — one of ${answers.join(', ')}.`
     if (!answers.includes(outcome)) return `Refused: "${outcome}" is not an answer this step accepts. It accepts ${answers.join(', ')}. Nothing was recorded.`
     return null
+  }
+
+  async verifyAttemptAnswer(goal: string, intent: Intent, outcome: string): Promise<string | null> {
+    const id = this.#cardOf(goal, intent.id)?.run.id
+    if (!id) return 'This step is no longer waiting for an answer.'
+    // The card can reach the Board while its round is still opening.
+    return this.#queue.within(id, async () => {
+      const found = this.#cardOf(goal, intent.id)
+      if (!found || found.run.id !== id || found.run.state !== 'running' || found.round.state !== 'running') {
+        return 'This step is no longer waiting for an answer.'
+      }
+      const { run, round } = found
+      const role = policyOf(run).roles.find(one => one.id === round.role)
+      if (role?.kind !== 'person' || !role.unchanged) return 'This step has no unchanged answer.'
+      const facts = await this.#facts?.(goal) ?? []
+      const recorded = facts.some(({ record }) => this.#personPicked(record, round.n, intent.id))
+      if (outcome === 'merged' && recorded) return 'Finish recording the selected attempt in the app.'
+      const personPick = recorded || isPersonReviewStep(policyOf(run), role.id) ? intent.id : undefined
+      const picked = outcome === 'merged'
+        ? await this.#pickedSubject(run, round, intent.dependsOn, facts)
+        : await this.#unchangedPick(run, round, intent.dependsOn, facts, personPick)
+      if (this.#stopRequests.has(id)) return 'This step is no longer waiting for an answer.'
+      if (typeof picked === 'string') return picked
+      return outcome === 'merged' && !unchangedRefusal(goal, picked, facts) ? 'This attempt made no changes. Accept its answer instead.' : null
+    })
+  }
+
+  #personPicked(record: EvidenceRecord, round: number, card: number): boolean {
+    return record.round === round && record.card?.id === card && record.fact.kind === 'review' && record.fact.by === PERSON_REVIEWER_ID && !record.restored
+  }
+
+  #recordedPick(
+    round: FlowRoundState,
+    facts: readonly EvidenceView[],
+    personPick?: number,
+  ): { readonly at: string; readonly checkout: NonNullable<EvidenceRecord['checkout']>; readonly verdict: string } | string {
+    const picks = facts.filter(({ record }) => !record.restored && record.fact.kind === 'review' &&
+      (personPick === undefined ? round.evidence.includes(record.id) : this.#personPicked(record, round.n, personPick)))
+    const pick = picks[0]?.record
+    if (pick?.fact.kind !== 'review' || !pick.checkout) return 'Choose an attempt before accepting its answer.'
+    const { fact, checkout } = pick
+    if (picks.some(({ record }) => record.fact.kind !== 'review' || record.fact.at !== fact.at ||
+      record.checkout?.cwd !== checkout.cwd || record.checkout?.branch !== checkout.branch)) {
+      return 'The recorded reviews do not name one attempt.'
+    }
+    return { at: fact.at, checkout, verdict: fact.verdict }
+  }
+
+  async #pickedSubject(
+    run: StoredFlowExecution,
+    round: FlowRoundState,
+    dependsOn: readonly number[],
+    facts: readonly EvidenceView[],
+    personPick?: number,
+  ): Promise<FlowSubject | string> {
+    const pick = this.#recordedPick(round, facts, personPick)
+    if (typeof pick === 'string') return pick
+    const role = policyOf(run).roles.find(one => one.id === round.role)
+    if (personPick !== undefined && (role?.kind !== 'person' || pick.verdict !== role.unchanged)) return 'A different answer is already recorded for this step.'
+    const checkoutMatches = (checkout: FlowSubject['checkout'] | undefined) =>
+      checkout?.cwd === pick.checkout.cwd && checkout.branch === pick.checkout.branch
+    const closure = await this.#closure(run, dependsOn)
+    const matching = closure.subjects.filter(one => checkoutMatches(one.checkout) && one.at === pick.at)
+    const subject = matching.length === 1 ? matching[0] : undefined
+    if (!subject) {
+      if (closure.unsettled.some(one => checkoutMatches(one.checkout) && one.dirty)) {
+        return 'The picked attempt has uncommitted or untracked changes.'
+      }
+      return 'The picked attempt’s revision or checkout changed. The desk cannot confirm it made no changes.'
+    }
+    return subject
+  }
+
+  async #unchangedPick(
+    run: StoredFlowExecution,
+    round: FlowRoundState,
+    dependsOn: readonly number[],
+    facts: readonly EvidenceView[],
+    personPick?: number,
+  ): Promise<FlowSubject | string> {
+    const subject = await this.#pickedSubject(run, round, dependsOn, facts, personPick)
+    if (typeof subject === 'string') return subject
+    const why = unchangedRefusal(run.goal, subject, facts)
+    if (why) return why
+    const head = await this.#port.headOf(subject.checkout.cwd, subject.checkout.branch)
+    if (head.dirty || head.dirtyPaths?.length) return 'The picked attempt has uncommitted or untracked changes.'
+    if (head.at !== subject.at || (head.branch !== undefined && head.branch !== subject.checkout.branch) || head.dirtyPaths?.length !== 0) {
+      return 'The desk could not confirm the picked attempt is still at a clean revision.'
+    }
+    return subject
   }
 
   /** Whether a card is a writer, whose head is a subject: its binding may change files, and its Agent does not judge. */
@@ -2040,11 +2155,11 @@ export class FlowExecutions {
         const team = this.#team.stateFor(run.goal)
         const at = personReview && stopped !== null && !head.dirty && sameCanonicalPath(seat.checkout.cwd, team.cwd ?? team.root)
           ? await this.#port.branchHeadOf?.(seat.checkout.cwd, stopped) : null
-        if (at) subjects.push({ card, round: round.n, checkout: { cwd: seat.checkout.cwd, branch: stopped }, at })
+        if (at) subjects.push({ card, round: round.n, checkout: { cwd: seat.checkout.cwd, branch: stopped }, at, offBranch: true })
         else unsettled.push({ card, why: 'its checkout switched branches after this card finished; return to its final branch before reviewing',
           checkout: { cwd: seat.checkout.cwd, branch: stopped } })
       }
-      else if (head.dirty) unsettled.push({ card, why: 'its checkout has changes that are not committed', checkout: seat.checkout })
+      else if (head.dirty) unsettled.push({ card, why: 'its checkout has changes that are not committed', checkout: seat.checkout, dirty: true })
       else subjects.push({ card, round: round.n, checkout: { cwd: seat.checkout.cwd,
         branch: head.branch === undefined ? seat.checkout.branch : head.branch }, at: head.at })
     }
@@ -2089,6 +2204,15 @@ export class FlowExecutions {
     const evidence = (rule.when?.evidence ?? []).map((guard) => ('check' in guard ? { check: resolveCheckGuard(policy, guard.check) } : guard))
     const result = readyGuard(evidence, await this.#evidenceContext(run, round, await this.#facts(run.goal)), findings)
     if (result.state === 'matched') return { state: 'matched', evidence: result.evidence }
+    if (result.state === 'waiting' && result.pullRequest) {
+      const { subject, state } = result.pullRequest
+      const { cwd, branch } = subject.checkout
+      const target = branch === null ? `card #${subject.card}` : branch
+      const reason = await this.#port.hasGitHubRemote?.(cwd) === false
+        ? `The run needs ${state === 'open' ? 'an open' : 'a merged'} pull request for ${target}. This project has no GitHub remote, so the run cannot reach the ${rule.then.role} step here. Add a GitHub remote to continue.`
+        : result.reason
+      return { state: 'waiting', reason, pullRequestWait: subject.card }
+    }
     return result.reason ? { state: result.state, reason: result.reason } : { state: result.state }
   }
 
@@ -2471,31 +2595,33 @@ export class FlowExecutions {
   personReviewAdmitted(goal: string, card: number, round: number): boolean {
     const found = this.#cardOf(goal, card)
     if (!found || found.run.state !== 'running' || found.run.document.format !== 'agents' ||
-        found.round.n !== round || found.round.state !== 'running') return false
+        this.#stopRequests.has(found.run.id) || found.round.n !== round || found.round.state !== 'running') return false
     const role = found.run.document.flow.roles.find(one => one.id === found.round.role)
     const intent = this.#team.stateFor(goal).intents.find(one => one.id === card)
-    return !!role && role.kind === 'person' && isPersonReviewStep(found.run.document.flow, role.id) && intent?.state === 'open' && intent.role === role.id
+    return role?.kind === 'person' && (Boolean(role.unchanged) || isPersonReviewStep(found.run.document.flow, role.id)) &&
+      intent?.state === 'open' && intent.role === role.id
   }
 
   async #personReviewBindingNow(runId: string, card: number): Promise<PersonReviewBinding | null> {
     const run = this.#runs.get(runId)
-    if (!run || run.state !== 'running' || run.document.format !== 'agents') return null
+    if (!run || run.state !== 'running' || run.document.format !== 'agents' || this.#stopRequests.has(runId)) return null
     const found = this.#cardOf(run.goal, card)
     if (!found || found.run.id !== runId || found.round.state !== 'running') return null
     const { round } = found
     const role = run.document.flow.roles.find((one) => one.id === round.role)
-    if (!role || !isPersonReviewStep(run.document.flow, role.id)) return null
+    if (role?.kind !== 'person' || (!role.unchanged && !isPersonReviewStep(run.document.flow, role.id))) return null
     const intent = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)
     if (!intent || intent.state !== 'open' || intent.role !== role.id) return null
-    const closure = await this.#closure(run, intent.dependsOn, role.kind === 'person' && role.review === true)
+    if (role.unchanged) await this.#port.settledDiffsFor?.(run.goal)
+    const closure = await this.#closure(run, intent.dependsOn, role.review === true)
     const subjects = closure.subjects.map((subject) => {
       const { seat } = this.#seatForCard(run, subject.card)
       return seat?.agent?.name ? { ...subject, holder: seat.agent.name } : subject
     })
     // Only a step that declares itself a review compares the head it offers with what its opening review approved.
     let reviewed: readonly EvidenceRecord[] | undefined
-    if (role.kind === 'person' && role.review === true) {
-      const facts = this.#facts ? await this.#facts(run.goal) : []
+    const facts = role.review || role.unchanged ? await this.#facts?.(run.goal) ?? [] : []
+    if (role.review === true) {
       // A check may sit between the approval and this step. Follow its opening
       // evidence back to the nearest review, rather than losing that approval.
       let opening: FlowRoundState | undefined = round
@@ -2509,10 +2635,16 @@ export class FlowExecutions {
         opening = previous < opening.n ? run.rounds.find((one) => one.n === previous) : undefined
       }
     }
+    const pick = role.unchanged ? this.#recordedPick(round, facts) : null
+    const recommended = pick && typeof pick !== 'string' ? subjects.find(subject => subject.at === pick.at &&
+      subject.checkout.cwd === pick.checkout.cwd && subject.checkout.branch === pick.checkout.branch)?.card : undefined
+    if (!this.personReviewAdmitted(run.goal, card, round.n)) return null
     return {
       goal: run.goal,
       seat: PERSON_REVIEWER_ID,
-      answers: role.kind === 'person' ? role.outcomes : [],
+      answers: role.outcomes,
+      ...(role.unchanged ? { unchanged: role.unchanged } : {}),
+      ...(recommended !== undefined ? { recommended } : {}),
       round: round.n,
       subjects,
       unsettled: closure.unsettled,
@@ -2754,6 +2886,7 @@ export class FlowExecutions {
       throw new JournalWriteError(error)
     }
     this.#runs.set(next.id, next)
+    this.#syncPullRequestPoll(next.id)
     this.#mentionRunVersions.set(next.id, (this.#mentionRunVersions.get(next.id) ?? 0) + 1)
     if (afterSave) await afterSave()
     this.#port.changed(next.goal, this.runs(next.goal))
@@ -3741,6 +3874,13 @@ export class FlowExecutions {
       const facts = this.#facts ? await this.#facts(run.goal) : []
       evidence = evidenceValues(facts.filter((view) => ids.has(view.record.id) && view.freshness.state === 'fresh').map((view) => view.record))
     }
+    if (role.kind === 'person' && role.unchanged && !isPersonReviewStep(policy, role.id) && round.evidence.length > 0) {
+      await this.#port.settledDiffsFor?.(run.goal)
+      const picked = await this.#unchangedPick(run, round, dependsOn, await this.#facts?.(run.goal) ?? [])
+      if (typeof picked !== 'string') {
+        then = { ...then, title: 'Accept the picked answer', detail: `The picked attempt (#${picked.card}) made no changes.` }
+      }
+    }
     const board = this.#team.stateFor(run.goal)
     const before = run.rounds.find((one) => one.n === round.n - 1)
     /* `{{findings.open}}`: how many findings are still open, read once for the round's cards. */
@@ -3808,7 +3948,8 @@ export class FlowExecutions {
         said as string | null,
         repairing && !(said as string | null)?.includes(LEAD_REPAIR_INSTRUCTIONS) ? LEAD_REPAIR_INSTRUCTIONS : null,
         repairDetail,
-        answers.length > 0 && role.kind !== 'check' ? `Finish this with complete_claim and an outcome of exactly one of: ${answers.join(', ')}.` : null,
+        answers.length > 0 && role.kind !== 'check' && !(role.kind === 'person' && role.unchanged)
+          ? `Finish this with complete_claim and an outcome of exactly one of: ${answers.join(', ')}.` : null,
         ...asksSplit,
       ].filter((one): one is string => Boolean(one)).join('\n\n')
       const files = parts ? parts[index]! : then.files ?? []
@@ -4614,6 +4755,89 @@ export class FlowExecutions {
     }
   }
 
+  #pullRequestRound(id: string): FlowRoundState | undefined {
+    const run = this.#runs.get(id)
+    if (this.#disposed || run?.state !== 'running' || run.intake?.dispatchHeld) return
+    const round = run.rounds.at(-1)
+    if (round?.state === 'waiting-evidence' && round.pullRequestWait !== undefined && !this.#continued(run)) return round
+  }
+
+  #syncPullRequestPoll(id: string): void {
+    if (!this.#port.lookForPullRequest) return
+    if (this.#pullRequestRound(id)) this.#pullRequestWaits.add(id)
+    else this.#pullRequestWaits.delete(id)
+    if (this.#pullRequestWaits.size > 0 && !this.#pullRequestPoll) {
+      this.#pullRequestPoll = setInterval(() => { void this.#pollPullRequests() }, POLL_INTERVAL_MS)
+      this.#pullRequestPoll.unref()
+    } else if (this.#pullRequestWaits.size === 0 && this.#pullRequestPoll) {
+      clearInterval(this.#pullRequestPoll)
+      this.#pullRequestPoll = null
+    }
+  }
+
+  async #pollPullRequests(): Promise<void> {
+    if (this.#pollingPullRequests) return
+    this.#pollingPullRequests = true
+    try {
+      // Queue one poll at a time so an immediate look can run before the
+      // rest of the sweep. Recheck that each wait is live before reading it.
+      for (const id of [...this.#pullRequestWaits]) {
+        this.#syncPullRequestPoll(id)
+        await this.lookForPullRequest(id).catch(error => {
+          this.#port.log('a flow could not re-read its pull request wait', { run: id, error: String(error) })
+        })
+      }
+    } finally {
+      this.#pollingPullRequests = false
+    }
+  }
+
+  watchingPullRequest(goal: string, cwd: string): boolean {
+    for (const id of this.#pullRequestWaits) {
+      const run = this.#runs.get(id)
+      if (run?.goal !== goal) continue
+      const card = this.#pullRequestRound(id)?.pullRequestWait
+      if (card !== undefined && this.#seatForCard(run, card).seat?.checkout.cwd === cwd) return true
+    }
+    return false
+  }
+
+  /** An immediate and a scheduled look share the same in-flight read for this wait. */
+  async lookForPullRequest(id: string): Promise<void> {
+    const run = this.#runs.get(id)
+    const round = this.#pullRequestRound(id)
+    const card = round?.pullRequestWait
+    if (!run || !round || card === undefined || !this.#port.lookForPullRequest) return
+    const key = JSON.stringify([id, round.n, card])
+    const pending = this.#pullRequestLooks.get(key)
+    if (pending) return pending
+    const current = () => {
+      const latest = this.#pullRequestRound(id)
+      return latest?.n === round.n && latest.pullRequestWait === card && !this.#stopRequests.has(id)
+    }
+    const advance = () => this.#queue.within(id, async () => {
+      if (current()) await this.#advance(id)
+    })
+    const writer = this.#writer(run, card)
+    const work = this.#pullRequestReads.within('desk', async () => {
+      if (!current()) return
+      // A review-first run resolves its external pull request when judging
+      // the rule. Let that existing read do the work for this kind of wait.
+      if (!writer) return advance()
+      try {
+        const { subjects: [subject] } = await this.#heads(run, [card])
+        if (subject && subject.checkout.branch !== null &&
+            await this.#port.hasGitHubRemote?.(subject.checkout.cwd) !== false && current()) {
+          await this.#port.lookForPullRequest?.(run.goal, subject, current)
+        }
+      } catch (error) {
+        this.#port.log('a flow could not look for its pull request', { run: id, error: String(error) })
+      }
+    }).then(() => writer ? advance() : undefined).finally(() => this.#pullRequestLooks.delete(key))
+    this.#pullRequestLooks.set(key, work)
+    return work
+  }
+
   /** What the last closed-or-closing round decides, recomputed from the board every time it is asked. */
   async #decision(run: StoredFlowExecution, round: FlowRoundState): Promise<{ decision: RuleDecision; completed: number[] } | null> {
     const board = this.#team.stateFor(run.goal)
@@ -4674,12 +4898,18 @@ export class FlowExecutions {
       }
       // Waiting is said, never silent: the run's status names what its rule waits for.
       const reason = `Rule ${found.decision.rule.id}: ${found.decision.reason ?? 'Waiting for its evidence.'}`
-      if (last.state !== 'waiting-evidence' || run.reason !== reason) {
-        await this.#put({ ...this.#round(run, { ...last, state: 'waiting-evidence' }), reason })
-      }
+      const { pullRequestWait } = found.decision
+      if (last.state !== 'waiting-evidence' || run.reason !== reason || last.pullRequestWait !== pullRequestWait) {
+        const { pullRequestWait: _prior, ...round } = last
+        await this.#put({ ...this.#round(run, { ...round, state: 'waiting-evidence',
+          ...(pullRequestWait === undefined ? {} : { pullRequestWait }) }), reason })
+      } else this.#syncPullRequestPoll(run.id)
       return
     }
-    if (last.state !== 'closed') run = await this.#put({ ...this.#round(run, { ...last, state: 'closed' }), reason: null })
+    if (last.state !== 'closed') {
+      const { pullRequestWait: _prior, ...round } = last
+      run = await this.#put({ ...this.#round(run, { ...round, state: 'closed' }), reason: null })
+    }
     if (run.findings) {
       /* The close is journaled, then processed outside this queue, and no
          round opens until its processing is recorded: a restart that finds

@@ -58,7 +58,9 @@ import { ExtensionsSection } from './Extensions'
 import { CeilingsSection } from './SettingsCeilings'
 import { QuestionWaitSection } from './SettingsQuestionWait'
 import { CarryOnSection } from './SettingsCarryOn'
+import { JobWakeSection } from './SettingsJobWake'
 import { ClientAnswersSection } from './SettingsClientAnswers'
+import { SavedSignIns } from './SettingsSignIns'
 import { BrowserSitesSection } from './SettingsBrowserSites'
 import { RemoveWorktree } from './RemoveWorktree'
 import {
@@ -614,6 +616,7 @@ const PermissionsSection = ({ focus = null }: { readonly focus?: string | null }
 
       <QuestionWaitSection />
       <CarryOnSection />
+      <JobWakeSection />
       <GitWriteSettings />
 
       <ClientAnswersSection />
@@ -1242,6 +1245,7 @@ const BrowserSection = () => {
         </>
       )}
 
+      <SavedSignIns />
       <BrowserSitesSection />
     </>
   )

@@ -226,6 +226,54 @@ test('a tool from an unloaded plugin fails with a readable explanation', async (
   assert.match(answer ?? '', /reloaded or removed/, 'says why, rather than a bare error')
 })
 
+test('an open thread says which plugin tools the desk has that it was never offered', async (t) => {
+  const kernel = new ExtensionKernel()
+  await loadPlugin(kernel, 'demo', (ctx) => {
+    ctx.tools.register({ name: 'shout', description: '', inputSchema: {}, execute: () => 'ok' })
+    ctx.tools.register({ name: 'held_back', description: '', inputSchema: {}, execute: () => 'ok' })
+  })
+  const { runtime } = await start(kernel)
+  t.after(async () => {
+    await runtime.dispose()
+    await kernel.dispose()
+  })
+
+  // Codex takes its tools once, at thread/start: a tool the desk withholds
+  // from this conversation was never offered, and never becomes missing.
+  const session = await runtime.createSession({ cwd: '/w', withheldTools: ['held_back'] })
+  assert.deepEqual(session.unofferedTools?.(), [], 'what it was offered is what the desk has')
+
+  await loadPlugin(kernel, 'quiet', () => {})
+  assert.deepEqual(session.unofferedTools?.(), [], 'a plugin with no tools adds nothing an agent could call')
+
+  await loadPlugin(kernel, 'late', (ctx) => {
+    ctx.tools.register({ name: 'wave', description: '', inputSchema: {}, execute: () => 'ok' })
+  })
+  assert.deepEqual(session.unofferedTools?.(), ['hd_late/wave'], 'a plugin installed while the thread is open does not reach it')
+
+  // A removed tool is not missing: a call to it is answered with why it failed.
+  await kernel.unload('demo')
+  await settle()
+  assert.deepEqual(session.unofferedTools?.(), ['hd_late/wave'])
+
+  await kernel.unload('late')
+  await settle()
+  assert.deepEqual(session.unofferedTools?.(), [], 'back within what it was offered')
+
+  // A thread opened again keeps what Codex gave it; what the desk has as it
+  // opens here is the line a later install is measured from.
+  await loadPlugin(kernel, 'early', (ctx) => {
+    ctx.tools.register({ name: 'bow', description: '', inputSchema: {}, execute: () => 'ok' })
+  })
+  await session.close()
+  const resumed = await runtime.resumeSession(session.id)
+  assert.deepEqual(resumed.unofferedTools?.(), [], 'nothing was installed while it was open')
+  await loadPlugin(kernel, 'later', (ctx) => {
+    ctx.tools.register({ name: 'nod', description: '', inputSchema: {}, execute: () => 'ok' })
+  })
+  assert.deepEqual(resumed.unofferedTools?.(), ['hd_later/nod'])
+})
+
 test('a session with no extension kernel behaves exactly as before', async (t) => {
   const runtime = new CodexRuntime({ binaryPath: FAKE, env: testProcessEnv({ FAKE_CODEX_MODE: 'dynamic-tools' }) })
   t.after(() => runtime.dispose())

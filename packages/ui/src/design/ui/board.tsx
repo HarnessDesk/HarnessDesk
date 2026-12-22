@@ -215,7 +215,7 @@ const BoardColumn = ({
       '@container/board-column flex h-fit min-w-0 min-h-40 shrink-0 flex-col gap-2 rounded-(--hd-radius)',
       'border border-(--hd-border-strong) bg-(--hd-muted) p-(--hd-inset-dense)',
       width === 'fluid' ? 'w-full' : 'w-(--hd-board-column-width)',
-      collapsed && 'w-(--board-rail-width) self-stretch items-center',
+      collapsed && 'w-(--board-rail-width) self-stretch items-center px-(--hd-space-1-5)',
       className,
     )}
     {...props}

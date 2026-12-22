@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { AgentError } from '@harnessdesk/protocol'
 import { AcpError } from '@harnessdesk/transport-acp'
 
-import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isBillingRefusal, limitRefusalWords, statedLimitReset } from '../src/errors.js'
+import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isBillingRefusal, isNoModelsRefusal, limitRefusalWords, statedLimitReset } from '../src/errors.js'
 
 const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   // Structured signals first.
@@ -46,6 +46,8 @@ const cases: readonly (readonly [string, unknown, AgentError['code']])[] = [
   ['a model that is not found', new Error('The model `x-1` was not found'), 'modelUnavailable'],
   ['a model refused by account data policy', new AcpError('Internal error: All providers for this model train on request data. Change the account settings to use it.', -32603, '{"status":400}'), 'modelUnavailable'],
   ['a model denied to this account', new AcpError('Internal error', -32603, '{"message":"This account does not have access to the requested model."}'), 'modelUnavailable'],
+  ['an empty model catalogue, in the readable details', new AcpError('Internal error', -32603, 'No models are available'), 'modelUnavailable'],
+  ['an empty model catalogue, named only in the data', new AcpError('Internal error', -32603, undefined, undefined, { name: 'CatalogNotReady' }), 'modelUnavailable'],
   ['an unrelated bad request', new AcpError('Internal error', -32603, '{"status":400,"message":"The request is too large for this model."}'), 'unknown'],
   // Nothing certain is unknown.
   ['a bare -32000', new AcpError('Internal server error', -32000), 'unknown'],
@@ -120,4 +122,13 @@ test('isAlreadyClosed takes an agent saying the session is gone as a close, and 
   assert.equal(isAlreadyClosed(new AcpError('Method not found', -32601)), false)
   assert.equal(isAlreadyClosed(new Error('Session not found: s1')), false)
   assert.equal(isAlreadyClosed('Session not found'), false)
+})
+
+test('isNoModelsRefusal reads an empty catalogue from the words or the data, and nothing else', () => {
+  assert.equal(isNoModelsRefusal(new AcpError('Internal error', -32603, 'No models are available')), true)
+  assert.equal(isNoModelsRefusal(new AcpError('Internal error', -32603, undefined, undefined, { message: 'x', name: 'CatalogNotReady' })), true)
+  assert.equal(isNoModelsRefusal(new Error('Internal error: No models are available')), true)
+  assert.equal(isNoModelsRefusal(new AcpError('Internal error', -32603, 'Unknown model: gpt-9')), false)
+  assert.equal(isNoModelsRefusal(new AcpError('Authentication required', -32000)), false)
+  assert.equal(isNoModelsRefusal('No models are available'), false)
 })

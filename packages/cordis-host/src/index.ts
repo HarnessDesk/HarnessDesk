@@ -6,37 +6,130 @@
  * `adapter-codex` imports Codex.
  */
 
+export type { PreparedSignIn } from './browser-sign-in.js'
 export type { PictureEngine, Comparison } from './pictures.js'
 export type { ServerEngine, ServerRequest } from './servers.js'
-export { ExtensionKernel, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginManifest } from './kernel.js'
+export { ArtifactStore, artifactKindOf, artifactMimeType, readRetention, type ArtifactPutRequest } from './artifact-store.js'
+export { JobBoard, RESTARTED_WHILE_QUEUED, RESTARTED_WHILE_RUNNING, SHUT_DOWN_WHILE_RUNNING, type JobRun, type JobRunner, type JobStart, type JobStopper, type LogRead, type ReaderLogRead } from './job-board.js'
+export {
+  ARTIFACT_BYTES_LIMIT,
+  ARTIFACTS_PROPOSAL,
+  JOBS_PROPOSAL,
+  JOB_WAIT_LIMIT_MS,
+  PluginWorkHost,
+  jobWaitMs,
+  artifactForAgent,
+  jobForAgent,
+  JOB_PROJECT_MOVED,
+  pluginIdOf,
+  sameJobProject,
+  type ArtifactPut,
+  type ArtifactPutSpec,
+  type ArtifactsApi,
+  type JobsApi,
+  type ArtifactRange,
+  type JobHandle,
+  type JobKindSpec,
+  type JobRunRequest,
+  type JobStartRequest,
+  type AgentJobRead,
+  type AgentJobStatus,
+  type PluginRef,
+  type PluginWork,
+} from './jobs.js'
+export { ExtensionKernel, failureText, hookFailureReason, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginAppManifest, type PluginManifest } from './kernel.js'
+export { MAX_HOOK_TIMEOUT_MS } from './services.js'
 export { PermissionDenied, PermissionGate, hostAllowed, pathWithin } from './permissions.js'
+export { appStoreConnectJwt, describeSecret, readHttpAuth, readSecret, SECRETS_PROPOSAL, setPluginSecretVault, setTokenEndpointPolicy, signedFetch, type HttpAuth, type PluginSecretDescription, type PluginSecretVault, type SecretsApi, type SecretsOwner } from './secrets.js'
 export { ContributionStore } from './store.js'
 export { canonicalRoot, canonicalScopeQuery } from './workspace-scope.js'
 export {
   MANIFEST_FILENAME,
   ManifestError,
   describePermissions,
+  isPluginId,
+  manifestActionsProblem,
   parseManifest,
   readPermissions,
   type PluginPackage,
 } from './manifest.js'
+export { PLUGIN_API_VERSION, pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
+export { harnessServices } from './context-members.js'
+export {
+  defineProposal,
+  proposal,
+  proposals,
+  proposalsRefusedSentence,
+  type Proposal,
+  type ProposalScope,
+  type ProposedApis,
+} from './proposals.js'
+export type { PluginManifestFile, PluginManifestPermissions, PluginManifestSecret } from './manifest-file.js'
 export {
   InstallError,
   install,
   inspect,
   escapingLink,
+  FolderMovedError,
+  folderFingerprint,
+  installedFrom,
   listInstalled,
   loadInstalled,
+  npmPackResult,
   pluginsRoot,
+  readDeclaredScreen,
   readInstalledManifest,
   redactCredentials,
   sanitise,
+  stageReload,
   uninstall,
   type InspectedPackage,
+  type StagedReload,
   type InstalledManifest,
   type InstalledPlugin,
 } from './installer.js'
-export { ConsentRecord, consentPath, manifestDigest, type ConsentCheck } from './plugin-consent.js'
+export {
+  previousCopy,
+  readInstallRecord,
+  readInstalledForReview,
+  recordedIndex,
+  rollback,
+  type InstallOptions,
+  type SwapFs,
+} from './installer.js'
+export { GitSourceError, fetchGitSource, listRemoteTags, parseTags } from './git-source.js'
+export { packageDigest } from './package-digest.js'
+export { checkInstalled, checkUpdates, grantChanges, updateReview, type InstalledForCheck, type UpdateSources } from './plugin-updates.js'
+export { PluginIndexError, checkIndexUrl, fetchPluginIndex, parsePluginIndex } from './plugin-index.js'
+export { ConsentRecord, consentPath, manifestDigest, type ConsentCheck, type ConsentEntry } from './plugin-consent.js'
+export { parseVersion, satisfiesRange, versionRangeProblem } from './version-range.js'
+export { checkConfig, type ConfigCheck } from './config-schema.js'
+export {
+  machineMeetsRequirements,
+  machineRequirementsProblem,
+  readRequirements,
+  requirementsRefusal,
+  thisMachine,
+  type MachineFacts,
+} from './requirements.js'
+export {
+  forgetProjectPluginReads,
+  pinProjectPlugin,
+  projectConfig,
+  projectDigest,
+  projectInstallRefusal,
+  projectRefusal,
+  readProjectPlugins,
+  refusalSentence,
+  resolveFrom,
+  standProjectPlugin,
+  standProjectPlugins,
+  type InstalledPluginFacts,
+  type ProjectPin,
+  type ProjectPluginEntry,
+  type ProjectPluginsRead,
+} from './project-plugins.js'
+export { setProjectConfigEngine, type ConfigApi, type ProjectConfigEngine } from './config.js'
 export type { HarnessContext, HarnessPluginModule } from './context.js'
 export { ALL_PERMISSIONS, type WorkspaceState } from './runtime.js'
 export type {
@@ -46,6 +139,8 @@ export type {
   ToolSpec,
   UiSpec,
 } from './services.js'
+export { cleanNote, type NotifyApi, type PluginNote, type PluginNoteResult, type PluginNotes } from './notify.js'
+export { PANEL_BLOCKS, type PanelBlock, type PanelBlocks, type PanelButton, type PanelChart, type PanelListItem, type PanelMedia, type PanelProgress, type PanelTable, type PanelTableColumn } from './blocks.js'
 export {
   setCapabilityBroker,
   type CapabilityBroker,
@@ -100,8 +195,52 @@ export {
   type WaitOptions,
 } from './browser.js'
 export { EditorService, setEditorEngine, type EditorEngine } from './editor.js'
+export { readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, RUN_RECORD_UNAVAILABLE, setRunRecordEngine, type RunRecordApi, type RunRecordEngine } from './run-record.js'
+export { APP_MESSAGE_LIMIT, answerAppCall, asAppJson, assertAppEventFits, createAppApi, isAppName, namesAppProposal, screenWithoutProposalSentence, setAppEngine, type AppApi, type AppCall, type AppEngine, type AppHandler, type AppJson } from './app.js'
 export { TeamService, setTeamEngine, type TeamEngine, type TeamScope } from './team.js'
 export { AgentsService, setAgentsEngine, type AgentsEngine, type AgentsScope, type AskAnswer, type AskInput } from './agents.js'
+export {
+  answerConsentRequest,
+  cleanConsentRequest,
+  cleanConsentSpend,
+  CONSENT_MISSING,
+  CONSENT_NOT_RECORDED,
+  CONSENT_TOKEN_TTL_MS,
+  CONSENT_WITHDRAWN,
+  ConsentLedger,
+  consentLedger,
+  consentPort,
+  consentRequestDigest,
+  decideConsent,
+  setConsentEngine,
+  setConsentPort,
+  spendConsentToken,
+  toolCallSignal,
+  toolCallWaiting,
+  toolConsentQuestion,
+  toolIsGated,
+  upstreamFrom,
+  withConsentToken,
+  withToolCall,
+  withToolCallSignal,
+  withUpstreamConsent,
+  type ConsentAnswer,
+  type ConsentApi,
+  type ConsentEngine,
+  type ConsentGrant,
+  type ConsentOwner,
+  type ConsentPort,
+  type ConsentQuestion,
+  type ConsentRequest,
+  type ConsentResponse,
+  type ConsentSpend,
+  type ConsentSpendCheck,
+  type ConsentSpendRequest,
+  type ConsentVerdict,
+  type ToolCallLife,
+  type ToolConsent,
+  type UpstreamConsent,
+} from './consent.js'
 export {
   BROWSER_UNOWNED,
   BrowserInvocations,
@@ -120,12 +259,13 @@ export type { IosAction, IosAppearance, IosCapability, IosFrame, IosKey, IosOrie
 export { AndroidService, type AndroidAction, type AndroidDevice } from './android.js'
 
 export { IosEngine, IosStaleFrameError } from './ios-engine.js'
+export { iosPlatformProblem } from './ios-environment.js'
 export { validateIosAction, iosActionWorkMs, iosInteractionTimeoutMs } from './ios-validation.js'
 export { iosCallTimeoutMs, iosReplyTimeoutMs } from './ios-deadlines.js'
 export { currentIosInvocation, withIosScope, withIosInvocation, withIosInputSignal } from './ios-invocation.js'
 export { ComputerService } from './computer.js'
 export { ComputerEngine, ComputerBusyError, computerNeverAllowed, validateComputerAction, type ComputerEngineDependencies, type ComputerApproval, type ComputerControl } from './computer-engine.js'
-export { ComputerHelper, macControlExecutable, type ComputerHelperTransport } from './computer-helper.js'
+export { ComputerHelper, computerPlatformProblem, macControlExecutable, type ComputerHelperTransport } from './computer-helper.js'
 export { ScreenHelperError, ScreenRecordReader, ScreenStream, ScreenStreams, SCREEN_RECORD_MAX, screenOpTimeoutMs, type ScreenStreamHandlers, type ScreenStreamsOptions } from './screen-streams.js'
 export { COMPUTER_APPROVAL_MS, computerCallTimeoutMs, computerReplyTimeoutMs } from './computer-deadlines.js'
 export { withComputerInvocation, currentComputerInvocation, type ComputerInvocation } from './computer-invocation.js'

@@ -4,6 +4,7 @@ import { usePane, useSnapshot, useStore, PaneProvider } from '../state/context'
 import { FixedPanelBody, SummaryList, SummaryItem, Text, ToolBody, ToolBodyControls, ToolBodySections, ToolSection, ToolProse, ToolFooterSuppressed, Tabs, TabsList, TabsTrigger } from '../design'
 import { ChangesView, TrajectoryCard } from './Details'
 import { BackgroundTasksView } from './BackgroundTasks'
+import { PluginJobsView } from './PluginJobs'
 import { GitPane } from './GitPane'
 import { MountProvider, useMount } from '../panels/mount'
 import { changesRoot } from '../state/layout'
@@ -81,11 +82,13 @@ export const WorkActivityView = () => {
     ? teamSeats(snapshot.goals.get(room), snapshot.teams.get(room), goalRunOf(room, snapshot.goals.get(room), snapshot.flowExecutions))
       .filter(hasConversation).map(one => one.key)
     : pane?.sessionKey ? [pane.sessionKey] : []
-  const runningKeys = [...snapshot.tasks].filter(([, tasks]) => tasks.some(task => task.state === 'running')).map(([key]) => key)
-  const taskKeys = [...new Set([...runningKeys, ...keys.filter(key => (snapshot.tasks.get(key)?.length ?? 0) > 0)])]
+  // Plugin jobs are on the Jobs card above; a conversation whose only tasks are jobs has no card of its own here.
+  const runningKeys = [...snapshot.tasks].filter(([, tasks]) => tasks.some(task => task.state === 'running' && !task.job)).map(([key]) => key)
+  const taskKeys = [...new Set([...runningKeys, ...keys.filter(key => snapshot.tasks.get(key)?.some(task => !task.job))])]
   return <ToolBody><ToolBodySections><ToolFooterSuppressed>
+    <PluginJobsView />
     {taskKeys.map(key => <PaneProvider key={key} scope={{ ...pane, paneId: pane?.paneId ?? '', view: { kind: 'conversation', session: key }, sessionKey: key }}>
-      <BackgroundTasksView card />
+      <BackgroundTasksView card jobs={false} />
     </PaneProvider>)}
     {keys.map(key => <PaneProvider key={key} scope={{ ...pane, paneId: pane?.paneId ?? '', view: { kind: 'conversation', session: key }, sessionKey: key }}>
       <TrajectoryCard />

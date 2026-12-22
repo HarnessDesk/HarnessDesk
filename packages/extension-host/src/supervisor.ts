@@ -1,13 +1,22 @@
 import { answerComputerCall } from './computer.js'
+import { asAppJson, assertAppEventFits, isAppName, namesAppProposal, screenWithoutProposalSentence, type AppJson } from '@harnessdesk/cordis-host'
+import { readAppInfo, servedAppRoot, type MemberApp } from './app-page.js'
 import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
+import { manifestDigest, pinProjectPlugin, projectConfig, projectInstallRefusal, projectRefusal, requirementsRefusal, standProjectPlugins, type InstalledPluginFacts } from '@harnessdesk/cordis-host'
+import { cleanNote, PermissionDenied, readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, type PluginNotes } from '@harnessdesk/cordis-host'
+import { parseRunRecordQuery, type ProjectPlugins } from '@harnessdesk/protocol'
+import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import { randomUUID } from 'node:crypto'
 import { answerIosCall } from './ios.js'
+import { DEFAULT_PLUGIN_LIMITS, HEAP_FULL, Heartbeat, memorySize, onBeat, sharedResident, type PluginLimits, type ResidentReader } from './limits.js'
+import { choosePluginSandbox, sandboxBuilt, sandboxed, type PluginSandbox, type PluginSandboxProber } from './sandbox.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -17,10 +26,22 @@ import {
   BrowserInvocations,
   ConsentRecord,
   consentPath,
+  failureText,
+  FolderMovedError,
+  hookFailureReason,
+  inspect as inspectPackage,
+  installedFrom,
+  stageReload,
   listInstalled,
+  manifestActionsProblem,
+  MAX_HOOK_TIMEOUT_MS,
   mergePermissions,
   pluginsRoot,
+  proposalsRefusedSentence,
+  readDeclaredScreen,
   readInstalledManifest,
+  readInstallRecord,
+  type ConsentEntry,
   withIosInputSignal, withIosScope, iosCallTimeoutMs,
   type IosCapability,
   canonicalScopeQuery,
@@ -37,6 +58,7 @@ import {
   type BrowserSettings,
   type EditorEngine,
   type ExtensionKernel,
+  type PluginManifest,
   type ForgeEngine,
   type ForgeScope,
   type TeamEngine,
@@ -62,10 +84,24 @@ import {
   currentDocumentEvents,
   type BrowserAccessRequest,
   type BrowserIdentity,
+  answerConsentRequest,
+  cleanConsentSpend,
+  CONSENT_WITHDRAWN,
+  spendConsentToken,
+  toolCallSignal,
+  toolCallWaiting,
+  cleanConsentRequest,
+  consentLedger,
+  decideConsent,
+  toolConsentQuestion,
+  toolIsGated,
+  upstreamFrom,
+  type UpstreamConsent,
 } from '@harnessdesk/cordis-host'
 import {
   choosePluginRuntime,
   confinedArgs,
+  confinedReads,
   hostPluginRuntime,
   real,
   runtimeEnvironment,
@@ -74,6 +110,7 @@ import {
   type PluginRuntimeProber,
 } from './confinement.js'
 import {
+  boundHookFailure,
   EXTENSION_PROTOCOL_VERSION,
   isChildMessage,
   type BrowserSettingsWire,
@@ -102,8 +139,10 @@ import {
   type HookInvocation,
   type HookVerdict,
   type JsonSchema,
+  type PluginAppInfo,
   type PluginIdentity,
   type PluginInstance,
+  type PluginReloadResult,
   type PluginPermissions,
   type IosInvocationAuthority,
   type ScopeQuery,
@@ -111,6 +150,15 @@ import {
   type SessionId,
   type ToolResult,
   type UiDecoration,
+  readPluginActions,
+  type PluginAction,
+  gitSpecifier,
+  isGitSpecifier,
+  parseIndexSpecifier,
+  type PluginIndexEntry,
+  type PluginIndexState,
+  type PluginInstallRecord,
+  type PluginUpdatesResult,
 } from '@harnessdesk/protocol'
 
 /**
@@ -131,8 +179,18 @@ const CHILD_ENTRY = fileURLToPath(new URL('./child.js', import.meta.url))
 
 /** Where a request may wait before the child is declared wedged. */
 const DEFAULT_INVOKE_TIMEOUT_MS = 30_000
+/** Let the child report a skipped hook after its own deadline fires. */
+const HOOK_REPLY_GRACE_MS = 1_000
+/** Leaves time for each source's own deadline, including git's two-minute tag listing. */
+const PLUGIN_UPDATES_TIMEOUT_MS = 150_000
+/** How long a stopped job's code may run on before its process is ended with it. */
+const DEFAULT_JOB_STOP_GRACE_MS = 10_000
 /** Restart delays; after the last one the host stays down until asked again. */
 const BACKOFF_MS = [250, 1000, 4000]
+/** How long a page call stopped at its deadline may run on before its process is restarted. */
+const DEFAULT_APP_CALL_GRACE_MS = 5_000
+/** Restarts for page calls that would not stop a process may have in a window before it waits for the person. */
+const DEFAULT_APP_CALL_RESTARTS = { count: 3, withinMs: 10 * 60_000 } as const
 const IOS_NOT_GRANTED = 'This plugin has no simulator access: it was not granted when the plugin was installed, or its manifest has changed since.'
 
 interface ForgeLease {
@@ -148,6 +206,16 @@ interface Pending {
 }
 
 /**
+ * A page call, followed past its answer: `lingering` once the page was
+ * answered at the deadline while the handler ran on, and `settled` once the
+ * handler has ended, whichever way. Called exactly once.
+ */
+export interface AppCallTrack {
+  lingering: boolean
+  readonly settled: () => void
+}
+
+/**
  * The one installed plugin a process runs, as the host knows it. Every field
  * comes from the host's own reading of the plugin's directory, never from the
  * process: identity and permissions a plugin reports about itself count for
@@ -158,6 +226,10 @@ export interface BoundPlugin {
   readonly directory: string
   readonly identity: PluginIdentity
   readonly permissions: PluginPermissions
+  /** The steps that wait for a person, as the host read them from the agreed manifest. */
+  readonly actions?: readonly PluginAction[]
+  /** The proposed APIs its manifest names, given only where the host allows them. */
+  readonly proposedApi?: readonly string[]
 }
 
 export interface PluginHostOptions {
@@ -168,6 +240,19 @@ export interface PluginHostOptions {
   readonly plugin?: BoundPlugin
   /** How long a single request may take. A wedged child is killed and restarted. */
   readonly invokeTimeoutMs?: number
+  /** How long a stopped job's code may run on before the process is ended with it. Ten seconds unless set. */
+  readonly jobStopGraceMs?: number
+  /**
+   * How long a page call stopped at its deadline may run on, told to stop,
+   * before the process is restarted for it (not counted as a crash).
+   */
+  readonly appCallGraceMs?: number
+  /**
+   * How many of those restarts a process may have within the window; the
+   * next one stops it until the person starts it again, as repeated
+   * crashes do. Three in ten minutes when absent.
+   */
+  readonly appCallRestarts?: { readonly count: number; readonly withinMs: number }
   /** Scale request clocks in deadline tests; production uses one. */
   readonly requestTimeoutScale?: number
   readonly logger?: KernelLogger
@@ -235,10 +320,93 @@ export interface PluginHostOptions {
    * confined — and its stats say why. Never given to the installer.
    */
   readonly confinement?: () => Promise<PluginRuntimeChoice>
+  /**
+   * Whether a confined process on `runtime` also runs inside the operating
+   * system's sandbox (`sandbox.ts`), asked before each confined start. Absent,
+   * or not applied, and it runs confined without it; its stats say why.
+   */
+  readonly sandbox?: (runtime: PluginRuntime) => Promise<PluginSandbox>
+  /** The host's record of jobs and artifacts (`ctx.jobs`, `ctx.artifacts`). Host-owned, as the planes above. */
+  readonly pluginWork?: PluginWork | null
+  /** What the plugin's `ctx.notify` becomes on the host. Host-owned, as the planes above. */
+  readonly pluginNotes?: PluginNotes | null
+  /**
+   * The open project, as the host admits it for no conversation: what a job
+   * started outside a person's or an agent's call (its page's, its own
+   * background work) names, so that it runs there or not at all.
+   */
+  readonly openProject?: () => Promise<ScopeQuery | undefined>
+  /**
+   * The bound plugin's settings for the project at a folder (`ctx.config`),
+   * answered by the host, which knows the installed copy; the folder is the
+   * call's checkout, or the open project outside a call.
+   */
+  readonly projectConfig?: (root: string | undefined) => Promise<Readonly<Record<string, unknown>>>
+  /**
+   * Where the plugin's `ctx.app.post` events go: its open pages, counted.
+   * Only a process bound to a plugin granted `app` reaches it.
+   */
+  readonly onAppPost?: (name: string, data: AppJson) => number
+  /** What the process wrote to stderr, and how it ended, for the plugin's log. */
+  readonly onLog?: (line: string) => void
+  /**
+   * How often a crashed process is started again, and the window in which a
+   * crash counts toward that. Absent, the backoff ladder: three restarts, and
+   * a crash after thirty healthy seconds starts the count again.
+   */
+  readonly restarts?: { readonly count: number; readonly withinMs: number }
+  /** The process quit on its own: when, and how. */
+  readonly onExit?: (exit: PluginExit) => void
+  /**
+   * What the plugin's process is held to: its memory, and whether it still
+   * answers (`limits.ts`). Any field left out takes the default; null turns
+   * the limits off. Never applied to the installer.
+   */
+  readonly limits?: Partial<PluginLimits> | null
+  /**
+   * Where memory readings come from. Absent: the operating system's, where
+   * one is built. Null: none, and the process's own report is used.
+   */
+  readonly readResident?: ResidentReader | null
+  /** How long a run must last to clear the backoff ladder; 30 s. For tests. */
+  readonly healthyRunMs?: number
+}
+
+/**
+ * How a plugin's process last quit on its own, or was stopped: for calls from
+ * its page that would not stop, for its memory (`memory`) or for no longer
+ * answering (`unresponsive`). A stop for a limit carries its sentence.
+ */
+export interface PluginExit {
+  readonly at: number
+  readonly code: number | null
+  readonly signal: string | null
+  readonly cause?: 'would-not-stop' | 'memory' | 'unresponsive'
+  readonly reason?: string
 }
 
 /** How a plugin's process is held, as its stats report it. */
-export type PluginConfinement = { readonly confined: true; readonly runtime: string } | { readonly confined: false; readonly reason: string }
+export type PluginConfinement =
+  | { readonly confined: true; readonly runtime: string; readonly sandbox?: PluginSandbox }
+  | { readonly confined: false; readonly reason: string }
+
+/** A running plugin process's limits, as the host watches them (`PluginHostProcess`, "limits"). */
+interface LimitWatch {
+  readonly child: ChildProcess
+  readonly limits: PluginLimits
+  readonly heartbeat: Heartbeat
+  readonly off: () => void
+  readonly resident: AbortController
+  /** The id of the question out, while one is. */
+  question: number | null
+  /** Readings in a row over the memory limit. */
+  over: number
+  /** The process's own last report of its memory, not yet counted; used where the system's cannot be read. */
+  reported: number | null
+  /** When the process last answered, or was working on something it was asked to do. */
+  healthyAt: number
+  reading: boolean
+}
 
 /** How long a browser call's say may take before it is taken to be waiting on the person. */
 const BROWSER_HOLD_AFTER_MS = 250
@@ -282,9 +450,9 @@ export class PluginHostProcess {
    */
   readonly #teamScopes = new Map<string, number>()
   /**
-   * Tool calls in flight into this process: an agent's, each of them. While
-   * one runs, an editor write from the process may be that agent's, and is
-   * refused (see `#editorRefusal`).
+   * An agent's work in flight in this process: its tool calls, and the jobs
+   * it started, for as long as each runs. While one runs, an editor write
+   * from the process may be that agent's, and is refused (see `#editorRefusal`).
    */
   #agentCalls = 0
   /**
@@ -293,8 +461,26 @@ export class PluginHostProcess {
    * Null for the installer, which runs no plugin.
    */
   readonly #capabilities: PluginCapabilityHost | null
-  /** Invocations in flight into this process, by the lease each was handed. */
-  readonly #capabilityLeases = new Map<string, { readonly lease: CapabilityLease; readonly hold: () => () => void }>()
+  /**
+   * Invocations in flight into this process, by the lease each was handed.
+   * `lease` undefined: the call's work is background work, only its deadline
+   * is held (a page's call). `started` is what a job started on the lease
+   * records: the call's own scope and who made it, as the host knows them.
+   */
+  readonly #capabilityLeases = new Map<string, {
+    readonly lease: CapabilityLease | undefined
+    readonly hold: () => () => void
+    readonly started?: { readonly scope: ScopeQuery; readonly by: PluginJobStarter }
+    readonly job?: AbortSignal
+    /**
+     * Set for an agent's tool call: the conversation `ctx.consent` asks in, when the call ends, and who to tell while
+     * it waits on the person. One object per call, so it is also the call's identity: a token issued to it is spent
+     * in it or not at all.
+     */
+    readonly call?: { readonly scope: ScopeQuery; readonly signal: () => AbortSignal; readonly waiting?: (open: boolean) => void }
+  }>()
+  /** The open folder, as last told to the process: where a put outside any call is read from. */
+  #openRoot: string | null = null
 
   /** True while the running process is held to the permission model. */
   get #confined(): boolean {
@@ -321,11 +507,20 @@ export class PluginHostProcess {
   readonly #forgeLifetimes = new Map<string, Set<ForgeLease>>()
   readonly #suggestionForgeLeases = new Map<string, ForgeLease>()
   #crashes = 0
+  /** A process this host stopped itself, for a page call that would not stop: its exit is not a crash. */
+  #restartedForAppCall: ChildProcess | null = null
+  /** When this host restarted its process for page calls that would not stop, within the window. */
+  #appCallRestarts: number[] = []
+  /** Stopped for page calls that would not stop, until the person starts it again. */
+  #stoppedForAppCalls = false
   #browser: BrowserSettingsWire | null = null
   #startedAt = 0
+  #lastCrashAt = 0
   #wantInstalled = false
   /** The plugin's configuration, replayed into every restarted process. */
   #config: Readonly<Record<string, unknown>> | null = null
+  /** The configuration included in the current process's load request. */
+  #startingConfig: Readonly<Record<string, unknown>> | null = null
   #disposed = false
   #starting: Promise<void> | null = null
   /** Why the last start was refused before a process was spawned, if it was. */
@@ -343,7 +538,7 @@ export class PluginHostProcess {
       ? new PluginCapabilityHost(plugin.id, plugin.permissions, () => ({
           env: pluginEnvironment(this.#options.env),
           signal: this.#capabilityRuns.signal,
-        }))
+        }), plugin.proposedApi)
       : null
   }
 
@@ -363,6 +558,189 @@ export class PluginHostProcess {
   /** Points `ctx.team` at a plane that exists — a setter for the reason the editor's is. */
   setTeamEngine(engine: TeamEngine | null): void {
     this.#options = { ...this.#options, teamEngine: engine }
+  }
+
+  /** The host's record of jobs and artifacts, answered for this process's plugin. A setter for the editor's reason. */
+  setPluginWork(work: PluginWork | null): void {
+    this.#options = { ...this.#options, pluginWork: work }
+  }
+
+  /** The host's notes, sent for this process's plugin. A setter for the editor's reason. */
+  setPluginNotes(notes: PluginNotes | null): void {
+    this.#options = { ...this.#options, pluginNotes: notes }
+  }
+
+  /**
+   * The folder whose `.harnessdesk/plugins.json` a call is held to: the one
+   * it runs in, as `ctx.fs` serves it. A call admitted to the open
+   * workspace's checkout is in the workspace as it was opened (a subfolder,
+   * a linked worktree); another checkout is itself; a call that names none
+   * (a command, a hook, a call outside a lease) is in the open workspace.
+   */
+  projectRootFor(lease: CapabilityLease | undefined): string | undefined {
+    return this.#capabilities ? this.#capabilities.readsUnder(lease) : lease?.root ?? this.#openRoot ?? undefined
+  }
+
+  /**
+   * Runs a job in this process. The job's lease names its checkout, and its
+   * deadline is held for the whole run: a job is minutes of work by design,
+   * and the wedge check is still there for every other request. The signal
+   * reaches the plugin as `job/cancel`; code still running when the grace
+   * after it ends, or a process the cancel cannot reach, is ended with the
+   * process, so a stopped job never holds its slot for good.
+   */
+  async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
+    await this.ensure()
+    if (signal.aborted) throw new Error('Stopped before it started.')
+    const lifetime: ForgeLease = { controller: new AbortController(), resume: AsyncLocalStorage.snapshot(), hold: () => () => {},
+      scope: { ...request.scope, actor: request.startedBy === 'agent' ? 'agent' : 'human' } }
+    let capabilityLease: string | undefined
+    if (this.#capabilities) {
+      capabilityLease = randomUUID()
+      const root = request.scope.workspaceRoot
+      this.#capabilityLeases.set(capabilityLease, {
+        lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true },
+        hold: () => lifetime.hold(),
+        // A job this job starts is started by whoever started this one, as it
+        // is in the host's own process: an agent's job stays an agent's.
+        started: { scope: request.scope, by: request.startedBy === 'agent' ? 'agent' : request.startedBy === 'person' ? 'person' : 'plugin' },
+        // The job's Stop ends the programs it asked the host to run.
+        job: signal,
+      })
+    }
+    const { plugin: _plugin, ...rest } = request
+    // An agent's job is that agent's work for as long as it runs, long after
+    // the call that started it has returned.
+    const agent = request.startedBy === 'agent'
+    if (agent) this.#agentCalls += 1
+    const pending = this.#dispatch('job/run', { ...rest, ...(capabilityLease ? { capabilityLease } : {}) }, lifetime)
+    const release = lifetime.hold()
+    const child = this.#child
+    let settled = false
+    let overdue: ReturnType<typeof setTimeout> | null = null
+    const end = (why: string): void => {
+      if (settled || !child || this.#child !== child) return
+      this.#logger.warn?.('a stopped job did not end; ending its plugin’s process', { job: request.jobId, why })
+      child.kill('SIGKILL')
+    }
+    const cancel = (): void => {
+      void this.call('job/cancel', { jobId: request.jobId }).catch(() => end('the stop could not be delivered'))
+      overdue = setTimeout(() => end('it ran on past the grace after its stop'), this.#options.jobStopGraceMs ?? DEFAULT_JOB_STOP_GRACE_MS)
+      overdue.unref?.()
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      return (await pending).value
+    } finally {
+      settled = true
+      if (agent) this.#agentCalls -= 1
+      if (overdue) clearTimeout(overdue)
+      signal.removeEventListener('abort', cancel)
+      release()
+      lifetime.controller.abort()
+      if (capabilityLease) this.#capabilityLeases.delete(capabilityLease)
+    }
+  }
+
+  /**
+   * A child's `jobs/*` or `artifacts/*`, for the process's own plugin: the
+   * identity is the pipe's and the grants are the person's, never the
+   * process's say. A put during an invocation holds its deadline while the
+   * host copies the file in.
+   */
+  async #answerWork(method: string, raw: unknown): Promise<unknown> {
+    const work = this.#options.pluginWork
+    const bound = this.#options.plugin
+    if (!work || !bound || !this.#capabilities) throw new Error('Jobs and artifacts need a running host.')
+    const plugin = { id: bound.id, permissions: bound.permissions }
+    const params = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
+    // Only as far as the proposals the host gave this plugin: a job's own put
+    // is part of `jobs`, any other put, list or open is `artifacts`.
+    const jobsPut = method === 'artifacts/put' && typeof (params['spec'] as { job?: unknown } | undefined)?.job === 'string'
+    this.#capabilities.assertProposal(method.startsWith('jobs/') || jobsPut ? JOBS_PROPOSAL : ARTIFACTS_PROPOSAL)
+    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
+    const text = (key: string): string => {
+      const value = params[key]
+      if (typeof value !== 'string') throw new Error(`${method} needs ${key}.`)
+      return value
+    }
+    const count = (key: string): number | undefined => {
+      const value = params[key]
+      if (value === undefined) return undefined
+      if (!Number.isSafeInteger(value) || (value as number) < 0) throw new Error(`${key} is a whole number of bytes.`)
+      return value as number
+    }
+    // A wait is the host's work, not the plugin's: the call's deadline holds while it lasts.
+    const waitMs = typeof params['waitMs'] === 'number' && Number.isFinite(params['waitMs']) && params['waitMs'] > 0 ? params['waitMs'] : undefined
+    const waiting = async <T>(work: () => Promise<T>): Promise<T> => {
+      const release = waitMs !== undefined ? leased?.hold() : undefined
+      try { return await work() } finally { release?.() }
+    }
+    // The child says when a read or a stop is its agent's tool; only a lease an agent's call holds is believed, and
+    // the conversation is the lease's.
+    const agent = params['agent'] === true && leased?.started?.by === 'agent' ? leased.started.scope : undefined
+    switch (method) {
+      case 'jobs/start': {
+        const kind = text('kind')
+        const scope = leased?.started ? leased.started.scope : await this.#options.openProject?.()
+        return waiting(() => work.startJob(plugin, {
+          kind,
+          ...(params['input'] !== undefined ? { input: params['input'] } : {}),
+          ...(scope ? { scope } : {}),
+          startedBy: leased?.started?.by ?? 'plugin',
+          ...(waitMs !== undefined ? { waitMs } : {}),
+        }))
+      }
+      case 'jobs/status':
+        return waiting(() => work.jobStatus(plugin, text('jobId'), params['agent'] === true ? {
+          ...(agent ? { reader: agent } : {}),
+          ...(waitMs !== undefined ? { waitMs } : {}),
+          ...(params['wholeLog'] === true ? { wholeLog: true } : {}),
+        } : undefined))
+      case 'jobs/list': return work.listJobs(plugin)
+      case 'jobs/stop': return work.stopJob(plugin, text('jobId'), agent)
+      case 'jobs/progress': {
+        const progress = (params['progress'] ?? {}) as { fraction?: unknown; message?: unknown }
+        await work.jobProgress(plugin, text('jobId'), {
+          fraction: typeof progress.fraction === 'number' ? progress.fraction : null,
+          ...(typeof progress.message === 'string' ? { message: progress.message } : {}),
+        })
+        return null
+      }
+      case 'jobs/log':
+        await work.jobLog(plugin, text('jobId'), text('line'))
+        return null
+      case 'artifacts/put': {
+        const spec = (params['spec'] ?? {}) as Record<string, unknown>
+        const put: ArtifactPut = {
+          name: String(spec['name'] ?? ''),
+          ...(typeof spec['path'] === 'string' ? { path: spec['path'] } : {}),
+          ...(typeof spec['bytes'] === 'string' ? { bytes: new Uint8Array(Buffer.from(spec['bytes'], 'base64')) } : {}),
+          ...(typeof spec['kind'] === 'string' ? { kind: spec['kind'] as ArtifactKind } : {}),
+          ...(typeof spec['mimeType'] === 'string' ? { mimeType: spec['mimeType'] } : {}),
+          ...(typeof spec['build'] === 'string' ? { build: spec['build'] } : {}),
+          ...(spec['retention'] !== undefined ? { retention: spec['retention'] as never } : {}),
+          ...(typeof spec['job'] === 'string' ? { job: spec['job'] } : {}),
+        }
+        const release = leased?.hold()
+        try {
+          return await work.putArtifact(plugin, put, leased?.lease ? leased.lease.root : this.#openRoot ?? undefined, this.#capabilities.readsUnder(leased?.lease))
+        } finally {
+          release?.()
+        }
+      }
+      case 'artifacts/list':
+        return work.listArtifacts(plugin, {
+          ...(typeof params['kind'] === 'string' ? { kind: params['kind'] as ArtifactKind } : {}),
+          ...(typeof params['job'] === 'string' ? { job: params['job'] } : {}),
+        })
+      case 'artifacts/open': {
+        const offset = count('offset'), length = count('length')
+        const bytes = await work.openArtifact(plugin, text('reference'), { ...(offset !== undefined ? { offset } : {}), ...(length !== undefined ? { length } : {}) })
+        return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
+      }
+    }
+    throw new Error(`The host has no method ${method}.`)
   }
 
   /** Points `ctx.forge` at a plane that exists — the team plane's reasoning, verbatim. */
@@ -390,7 +768,22 @@ export class PluginHostProcess {
 
   /** Whether it crashed too often and is stopped until someone starts it again. */
   get failed(): boolean {
-    return this.#crashes > BACKOFF_MS.length
+    return this.#crashes > this.#restartLimit || this.#stoppedForAppCalls
+  }
+
+  /** Why it is stopped until someone starts it again, in a sentence; null when it is not. */
+  get failure(): string | null {
+    const plugin = this.#options.plugin
+    if (this.#stoppedForAppCalls) return `${plugin?.identity.name ?? 'Its plugin'} was stopped because calls from its page would not stop. Turn it off and on again to retry.`
+    if (this.#crashes <= this.#restartLimit) return null
+    if (this.#lastLimit) return `${this.#lastLimit} It happened again after it was restarted, so it waits for you. Turn it off and on again to retry.`
+    return plugin
+      ? `${plugin.identity.name} crashed repeatedly and has been stopped. Turn it off and on again to retry.`
+      : 'The plugin installer crashed repeatedly and has been stopped. Restart HarnessDesk.'
+  }
+
+  get #restartLimit(): number {
+    return this.#options.restarts?.count ?? BACKOFF_MS.length
   }
 
   /** The plugin this process runs, or null for the installer. */
@@ -445,6 +838,10 @@ export class PluginHostProcess {
     const plugin = this.#options.plugin
     if (!plugin) throw new Error('The installer process runs no plugin to configure.')
     this.#config = config
+    if (this.#wantInstalled && (this.#starting || !this.alive)) {
+      await (this.#starting ?? this.ensure())
+      if (this.#startingConfig === config || this.#config !== config) return
+    }
     await this.call('plugin/reconfigure', { pluginId: plugin.id, config })
   }
 
@@ -452,25 +849,26 @@ export class PluginHostProcess {
   async ensure(): Promise<void> {
     if (this.#disposed) throw new Error('The plugin host has been disposed.')
     if (this.alive) return
-    if (this.#crashes > BACKOFF_MS.length) {
-      const plugin = this.#options.plugin
-      throw new Error(
-        plugin
-          ? `${plugin.identity.name} crashed repeatedly and has been stopped. Turn it off and on again to retry.`
-          : 'The plugin installer crashed repeatedly and has been stopped. Restart HarnessDesk.',
-      )
-    }
+    const failure = this.failure
+    if (failure) throw new Error(failure)
     this.#starting ??= this.#start().finally(() => {
       this.#starting = null
     })
     await this.#starting
   }
 
-  /** Loads everything installed, now and after every restart. */
-  async loadInstalled(): Promise<void> {
+  /** Loads the bound plugin with its settings, now and after every restart. */
+  async loadInstalled(config = this.#config): Promise<void> {
+    this.#config = config
     this.#wantInstalled = true
-    await this.ensure()
-    await this.call('plugins/loadInstalled', {})
+    if (this.#starting || !this.alive) await (this.#starting ?? this.ensure())
+    else await this.#loadInstalled()
+  }
+
+  async #loadInstalled(): Promise<void> {
+    const config = this.#config
+    this.#startingConfig = config
+    await this.call('plugins/loadInstalled', config === null ? {} : { config })
   }
 
   async #start(): Promise<void> {
@@ -490,6 +888,13 @@ export class PluginHostProcess {
     const choice: PluginRuntimeChoice | null = plugin
       ? await (this.#options.confinement?.() ?? Promise.resolve({ runtime: null, reason: 'confinement is off' } as const)).catch(
           (error: unknown) => ({ runtime: null, reason: `the runtime could not be chosen (${error instanceof Error ? error.message : String(error)})` }) as const,
+        )
+      : null
+    // The sandbox is asked here too, for the same reason; it applies only to
+    // a confined process, whose reads it mirrors.
+    const sandbox: PluginSandbox | null = plugin && choice?.runtime && this.#options.sandbox
+      ? await this.#options.sandbox(choice.runtime).catch(
+          (error: unknown) => ({ applied: false, reason: `the sandbox could not be checked (${error instanceof Error ? error.message : String(error)})` }) as const,
         )
       : null
     // A stop or uninstall that landed while the checks above were reading must
@@ -514,13 +919,27 @@ export class PluginHostProcess {
       command = choice.runtime.binary
       args = confinedArgs(CHILD_ENTRY, plugin.directory)
       env = runtimeEnvironment(env, choice.runtime)
-      this.#confinement = { confined: true, runtime: `${choice.runtime.label} (Node ${choice.runtime.version})` }
+      const sandboxWas = this.#confinement?.confined ? this.#confinement.sandbox : undefined
+      this.#confinement = { confined: true, runtime: `${choice.runtime.label} (Node ${choice.runtime.version})`, ...(sandbox ? { sandbox } : {}) }
+      // Where there is a sandbox and it could not be applied, say so once; elsewhere the stats carry it.
+      if (process.platform === 'darwin' && sandbox && !sandbox.applied && (sandboxWas === undefined || sandboxWas.applied)) {
+        this.#logger.warn?.('plugin runs outside the sandbox', { plugin: plugin.id, reason: sandbox.reason })
+      }
     } else if (plugin && choice) {
       const reason = choice.runtime === null ? choice.reason : 'no runtime'
       if (this.#confinement?.confined !== false) {
         this.#logger.warn?.('plugin runs unconfined', { plugin: plugin.id, reason })
       }
       this.#confinement = { confined: false, reason }
+    }
+    // The memory limit reaches the plugin's heap from the start (`limits.ts`).
+    args = [...this.#heapArgs(), ...args]
+    // The sandbox wraps the runtime, with the same reads the permission
+    // model grants; it holds from the runtime's first instruction.
+    if (plugin && choice?.runtime && sandbox?.applied) {
+      const wrapped = sandboxed(choice.runtime.binary, args, confinedReads(CHILD_ENTRY, plugin.directory), plugin.directory)
+      command = wrapped.command
+      args = wrapped.args
     }
     const child = spawn(command, [...args], { stdio: ['pipe', 'pipe', 'pipe'], env })
     this.#child = child
@@ -536,11 +955,20 @@ export class PluginHostProcess {
     const lines = createInterface({ input: child.stdout! })
     lines.on('line', (line) => this.#onLine(line))
     const errors = createInterface({ input: child.stderr! })
-    errors.on('line', (line) => this.#logger.debug?.('plugin host', { line }))
+    errors.on('line', (line) => {
+      this.#logger.debug?.('plugin host', { line })
+      this.#options.onLog?.(line)
+      if (HEAP_FULL.test(line)) this.#heapFull = child
+    })
 
     child.on('exit', (code, signal) => {
       if (this.#child !== child) return
       this.#child = null
+      this.#watchEnd()
+      const limit = this.#limitOf(child)
+      this.#lastLimit = limit?.reason ?? null
+      if (this.#limitStop?.child === child) this.#limitStop = null
+      if (this.#heapFull === child) this.#heapFull = null
       // A program the process started dies with it, as it did when the
       // process ran it itself.
       this.#capabilityRuns.abort()
@@ -554,8 +982,13 @@ export class PluginHostProcess {
       // must fail now, not when a timeout eventually fires.
       const how = signal ? ` (${signal})` : code !== null ? ` (code ${code})` : ''
       const bound = this.#options.plugin
+      const stopped = this.#restartedForAppCall === child
+      this.#restartedForAppCall = null
       const reason = new Error(
-        bound
+        limit ? limit.reason
+        : stopped
+          ? `A call from ${bound?.identity.name ?? 'a plugin'}'s page would not stop, so its process was restarted.`
+          : bound
           ? `${bound.identity.name} exited${how}. Its tools are unavailable until it restarts.`
           : `The plugin installer exited${how}.`,
       )
@@ -565,18 +998,55 @@ export class PluginHostProcess {
       }
       this.#pending.clear()
       if (this.#disposed) return
+      if (stopped) {
+        // Not a crash: the host stopped it, and starts it again at once. Its
+        // pages keep their lines, as after any restart of the same start.
+        // Past its allowance in the window it waits for the person instead,
+        // as a plugin that keeps crashing does.
+        const at = Date.now()
+        const allowed = this.#options.appCallRestarts ?? DEFAULT_APP_CALL_RESTARTS
+        this.#appCallRestarts = [...this.#appCallRestarts.filter((then) => at - then < allowed.withinMs), at]
+        if (this.#appCallRestarts.length > allowed.count) {
+          this.#stoppedForAppCalls = true
+          const name = bound?.identity.name ?? 'Its plugin'
+          const message = `${name} was stopped: calls from its page would not stop, ${this.#appCallRestarts.length} times in ${Math.round(allowed.withinMs / 60_000) || 1} minutes. It waits for you to restart it.`
+          this.#logger.error?.('plugin host stopped for page calls that would not stop')
+          this.#options.onLog?.(`${new Date(at).toISOString()} ${message}`)
+          this.#options.onExit?.({ at, code, signal, cause: 'would-not-stop' })
+          this.#options.onEvent?.({ type: 'extension/log', owner: this.instanceId ?? pluginInstanceId('plugin-host'), level: 'error', message })
+          return
+        }
+        this.#logger.warn?.('plugin host restarted for a page call that would not stop')
+        this.#options.onLog?.(`${new Date().toISOString()} ${reason.message}`)
+        this.#options.onEvent?.({ type: 'extension/log', owner: this.instanceId ?? pluginInstanceId('plugin-host'), level: 'warn', message: reason.message })
+        setTimeout(() => {
+          if (!this.#disposed && !this.alive) {
+            void this.ensure().catch((error: unknown) => this.#logger.error?.('plugin host restart failed', { error: String(error) }))
+          }
+        }, 0).unref?.()
+        return
+      }
       // A crash after a long healthy run is a fresh incident, not the next
-      // rung of the backoff ladder.
-      if (Date.now() - this.#startedAt > 30_000) this.#crashes = 0
+      // rung of the backoff ladder, and nothing else clears the ladder: a
+      // plugin's events do not, since loading it produces them. A process
+      // stopped for silence was healthy only until it last answered or worked
+      // (`limits.ts`). A counted window clears only with time.
+      const restarts = this.#options.restarts
+      const ranUntil = limit?.healthyUntil ?? Date.now()
+      const lasted = ranUntil - this.#startedAt > (this.#options.healthyRunMs ?? 30_000)
+      if (restarts ? Date.now() - this.#lastCrashAt > restarts.withinMs : lasted) this.#crashes = 0
+      this.#lastCrashAt = Date.now()
       this.#crashes += 1
       this.#logger.warn?.('plugin host exited', { code, signal, crashes: this.#crashes })
+      this.#options.onLog?.(`${new Date().toISOString()} ${reason.message}`)
+      this.#options.onExit?.({ at: this.#lastCrashAt, code, signal, ...(limit ? { cause: limit.cause, reason: limit.reason } : {}) })
       this.#options.onEvent?.({
         type: 'extension/log',
         owner: this.instanceId ?? pluginInstanceId('plugin-host'),
         level: 'error',
         message: reason.message,
       })
-      if (this.#crashes > BACKOFF_MS.length) {
+      if (this.#crashes > this.#restartLimit) {
         this.#logger.error?.('plugin host crashed repeatedly; giving up')
         return
       }
@@ -614,20 +1084,19 @@ export class PluginHostProcess {
               id: this.#options.plugin.id,
               directory: this.#confined ? real(this.#options.plugin.directory) : this.#options.plugin.directory,
               permissions: this.#options.plugin.permissions,
+              ...(this.#options.plugin.proposedApi?.length ? { proposedApi: true } : {}),
             },
           }
         : {}),
     })
     this.#logger.info?.('plugin host ready', { pid: hello.pid, plugin: this.#options.plugin?.id })
+    this.#watchStart(child)
     // A restarted child must reach the same state the crashed one had; a
     // fresh, empty child answering hook or tool calls would silently allow
     // what a loaded plugin might have denied. That includes its settings.
     if (this.#wantInstalled) {
       try {
-        await this.call('plugins/loadInstalled', {})
-        if (this.#config && this.#options.plugin) {
-          await this.call('plugin/reconfigure', { pluginId: this.#options.plugin.id, config: this.#config })
-        }
+        await this.#loadInstalled()
       } catch (error) {
         // A child that could not take the plugin back is not that plugin: it
         // would answer the hooks and tools the snapshot still names with an
@@ -635,6 +1104,7 @@ export class PluginHostProcess {
         // shown as failed until someone starts it again.
         if (this.#child === child) {
           this.#child = null
+          this.#watchEnd()
           child.kill('SIGKILL')
           const reason = error instanceof Error ? error : new Error(String(error))
           for (const pending of this.#pending.values()) {
@@ -684,7 +1154,10 @@ export class PluginHostProcess {
       return
     }
     const pending = this.#pending.get(parsed.id)
-    if (!pending) return
+    if (!pending) {
+      this.#logger.debug?.('plugin host reply ignored with no pending request', { id: parsed.id })
+      return
+    }
     this.#pending.delete(parsed.id)
     if (pending.timer) clearTimeout(pending.timer)
     if ('error' in parsed) pending.reject(new Error(parsed.error.message))
@@ -741,7 +1214,6 @@ export class PluginHostProcess {
       this.#sendResolvedRoots()
       this.#options.onSnapshot?.()
     } else {
-      this.#crashes = 0 // A healthy event stream clears the backoff ladder.
       const event = this.#checkedEvent(notification.event)
       this.#sendResolvedRoots()
       if (event) this.#options.onEvent?.(event)
@@ -782,14 +1254,25 @@ export class PluginHostProcess {
     }
   }
 
+  /** Whether the host gave this process's plugin the proposed API `name`. */
+  #granted(name: string): boolean {
+    try {
+      this.#capabilities?.assertProposal(name)
+      return this.#capabilities !== null
+    } catch {
+      return false
+    }
+  }
+
   /** The contributions `owner` may make, re-owned by the host's instance id. */
   #allowed(owner: PluginInstanceId, contributions: readonly CapabilityContribution[]): CapabilityContribution[] {
     const bound = this.#options.plugin
     const own = this.instanceId
     if (!bound || !own || !Array.isArray(contributions)) return []
     return contributions
-      .filter((entry) => isRecord(entry) && entry.owner === owner && (entry.kind !== 'ui' || bound.permissions.ui.contribute))
-      .map((entry) => ({ ...entry, owner: own }))
+      .filter((entry) => isRecord(entry) && entry.owner === owner && (entry.kind !== 'ui' || bound.permissions.ui.contribute) &&
+        (entry.kind !== 'job' || this.#granted(JOBS_PROPOSAL)))
+      .map((entry) => withoutPhone({ ...entry, owner: own }, bound.permissions.ui.phone === true))
   }
 
   /**
@@ -924,6 +1407,42 @@ export class PluginHostProcess {
           const result = await Promise.race([withIosInputSignal(lease.signal, () => withIosScope(lease.scope, () => answerIosCall(this.#options.iosEngine!, params.call))), expired])
           reply({ response: request.request, result: result === undefined ? null : result }); return
         } finally { clearTimeout(timer); release() }
+      }
+      if (request.method.startsWith('jobs/') || request.method.startsWith('artifacts/')) {
+        const result = await this.#answerWork(request.method, request.params)
+        reply({ response: request.request, result: result === undefined ? null : result })
+        return
+      }
+      if (request.method === 'notify/send') {
+        // A note under the plugin's name. The pipe names the plugin; the grant and the proposal are the host's record,
+        // never the process's say.
+        const bound = this.#options.plugin
+        const notes = this.#options.pluginNotes
+        if (!bound || !this.#capabilities || this.#plugins[0]?.enabled === false) throw new Error('This plugin is not running.')
+        this.#capabilities.assertProposal('notify')
+        if (bound.permissions.ui?.phone !== true) throw new Error('This plugin was not granted notes on the phone (ui.phone).')
+        if (!notes) throw new Error('This desk sends no notes to a phone.')
+        const note = cleanNote(request.params)
+        if ('refused' in note) throw new Error(note.refused)
+        reply({ response: request.request, result: await notes(String(installedInstanceId(bound.id)), note) })
+        return
+      }
+      if (request.method === 'app/post') {
+        // An event for the plugin's own pages. The pipe names the plugin;
+        // nothing in the request can name another one's pages.
+        const params = request.params as ChildToHostMethods['app/post']['params']
+        if (this.#options.plugin?.permissions.app !== true || this.#plugins[0]?.enabled === false) {
+          throw new Error('This plugin was not granted a screen of its own.')
+        }
+        // `ctx.app` is a proposed API: the parent believes only the list it started the plugin with.
+        this.#capabilities?.assertProposal('app')
+        if (!isAppName(params?.name)) throw new Error('An event for a screen needs a name.')
+        // Refused to the plugin, never dropped on the way: an event its page could not be sent.
+        const data = asAppJson(params.data)
+        assertAppEventFits(params.name, data)
+        const delivered = this.#options.onAppPost?.(params.name, data) ?? 0
+        reply({ response: request.request, result: { delivered } })
+        return
       }
       if (request.method.startsWith('editor/')) {
         const plane = this.#options.editorEngine
@@ -1090,6 +1609,21 @@ export class PluginHostProcess {
             refuse(`Unknown request ${String(request.method)}.`)
             return
         }
+      }
+
+      if (request.method === 'consent/request' || request.method === 'consent/use') {
+        reply({ response: request.request, result: await this.#serveConsent(request.method, request.params) })
+        return
+      }
+
+      if (request.method === 'config/get') {
+        reply({ response: request.request, result: await this.#serveConfig(request.params) })
+        return
+      }
+
+      if (request.method === 'runRecord/read') {
+        reply({ response: request.request, result: await this.#serveRunRecord(request.params) })
+        return
       }
 
       if (request.method === 'agents/ask') {
@@ -1617,9 +2151,79 @@ export class PluginHostProcess {
     const bound = setTimeout(release, capabilityWorkMs(call) * (this.#options.requestTimeoutScale ?? 1))
     bound.unref?.()
     try {
-      return await capabilities.serve(call, leased?.lease)
+      return await capabilities.serve(call, leased?.lease, leased?.job)
     } finally {
       clearTimeout(bound)
+      release()
+    }
+  }
+
+  /**
+   * `ctx.config.get`, for the plugin this process runs: its settings for the
+   * folder the leased call runs in (`projectRootFor`). The host reads the
+   * project's file and holds the plugin to it; a refusal is an error
+   * carrying the reason.
+   */
+  async #serveConfig(raw: unknown): Promise<Readonly<Record<string, unknown>>> {
+    this.#capabilities?.assertProposal('config')
+    if (!this.#options.plugin || !this.#options.projectConfig) throw new Error('Refused: this process answers no plugin\'s settings.')
+    const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
+    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
+    return this.#options.projectConfig(this.projectRootFor(leased?.lease))
+  }
+
+  /**
+   * `ctx.runRecord` for this process's plugin: only with the `runRecord`
+   * proposal and `workspace.read`, both read from what the person agreed to,
+   * and only for the project the lease's call runs in, or the open one.
+   */
+  async #serveRunRecord(raw: unknown): Promise<unknown> {
+    const plugin = this.#options.plugin
+    if (!plugin || !this.#capabilities) throw new Error('The run record needs a running host.')
+    this.#capabilities.assertProposal(RUN_RECORD_PROPOSAL)
+    if (!plugin.permissions.workspace.read) throw new PermissionDenied('workspace.read', 'this plugin cannot read the workspace')
+    const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
+    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
+    const root = (leased?.lease ? leased.lease.root : this.#openRoot) ?? null
+    if (!root) throw new Error(RUN_RECORD_NO_PROJECT)
+    return readRunRecord(parseRunRecordQuery(params['query'], 'query'), root)
+  }
+
+  /**
+   * `ctx.consent` for the plugin this process runs. Asked only during one of
+   * its tool calls, which the lease names: the host asks in that call's
+   * conversation, holds the call's deadline while the person decides, and
+   * keeps the token it issues, so `consent/use` is answered here too. A
+   * request without a live tool call behind it is a no.
+   *
+   * `ctx.consent` is a proposed API, so a plugin whose manifest does not name
+   * it is refused before anything is asked or spent.
+   */
+  async #serveConsent(method: 'consent/request' | 'consent/use', raw: unknown): Promise<unknown> {
+    const plugin = this.#options.plugin
+    this.#capabilities?.assertProposal('consent')
+    const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
+    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
+    const owner = plugin ? String(installedInstanceId(plugin.id)) : ''
+    if (method === 'consent/use') {
+      // Good only for what it was asked about, in the call that asked, while that call is live.
+      if (!plugin || !leased?.call || leased.call.signal().aborted) return false
+      return spendConsentToken(params['token'], cleanConsentSpend(params), { instance: owner, scope: leased.call.scope, call: leased.call, ledger: consentLedger })
+    }
+    if (!plugin || !leased?.call) {
+      return { answer: 'no', mode: 'ask', reason: 'Refused: `ctx.consent` asks only during one of this plugin’s own tool calls, for that call’s conversation.' }
+    }
+    const release = leased.hold()
+    try {
+      return await answerConsentRequest(
+        cleanConsentRequest(params),
+        { plugin: plugin.id, pluginName: plugin.identity.name, actions: plugin.actions ?? [] },
+        {
+          instance: owner, scope: leased.call.scope, call: leased.call, ledger: consentLedger, signal: leased.call.signal(),
+          ...(leased.call.waiting ? { waiting: leased.call.waiting } : {}),
+        },
+      )
+    } finally {
       release()
     }
   }
@@ -1646,9 +2250,10 @@ export class PluginHostProcess {
    * never the process's own report. Opening or marking a file shows it, so it
    * takes `workspace.read`; changing one takes `workspace.write`; the plane
    * keeps the path inside the workspace. A write is refused while an agent's
-   * tool call runs in this process too: the frame cannot say who asked, and a
-   * write on an agent's behalf belongs to that agent's own runtime and its
-   * own approval, which is the rule `ctx.editor` holds inside the process.
+   * tool call or job runs in this process too: the frame cannot say who
+   * asked, and a write on an agent's behalf belongs to that agent's own
+   * runtime and its own approval, which is the rule `ctx.editor` holds inside
+   * the process.
    */
   #editorRefusal(method: string): string | null {
     const permissions = this.#options.plugin?.permissions
@@ -1671,11 +2276,33 @@ export class PluginHostProcess {
    * — a plugin spinning — and the only recovery is on this side: kill it. The
    * exit handler fails everything else in flight and schedules the restart.
    */
+  /**
+   * A call from the plugin's own page, for its `ctx.app` handler. Refused
+   * here, before the process hears it, when the plugin has no screen grant.
+   *
+   * `settled` is called once the handler has ended, which for a call
+   * answered at its deadline is later than its answer: the page's place for
+   * the call is held until then.
+   */
+  async callApp(method: string, params: AppJson, settled: () => void = () => {}): Promise<unknown> {
+    let ended = false
+    const track: AppCallTrack = { lingering: false, settled: () => { if (!ended) { ended = true; settled() } } }
+    try {
+      if (this.#options.plugin?.permissions.app !== true) throw new Error('This plugin was not granted a screen of its own.')
+      if (!isAppName(method)) throw new Error('A screen called a method with no usable name.')
+      return await this.call('app/call', { method, params }, { appTrack: track })
+    } finally {
+      if (!track.lingering) track.settled()
+    }
+  }
+
   async call<M extends PluginHostMethodName>(
     method: M,
     params: PluginHostMethods[M]['params'],
+    options: { readonly appTrack?: AppCallTrack; readonly timeoutMs?: number } = {},
   ): Promise<PluginHostMethods[M]['result']> {
     await this.ensure()
+    const track = options.appTrack
     const suggestion = method === 'context/suggest'
       ? params as PluginHostMethods['context/suggest']['params'] : undefined
     const suggestionOwner = () => suggestion && this.#suggestionOwner(this.#namespaced(suggestion.id), suggestion.scope)
@@ -1761,13 +2388,46 @@ export class PluginHostProcess {
       const { iosInvocations: _untrusted, computerInvocations: _forgedComputer, capabilityLease: _forged, ...plain } = params as { iosInvocations?: unknown; computerInvocations?:unknown; capabilityLease?: unknown }
       params = { ...plain, iosInvocations, computerInvocations } as PluginHostMethods[M]['params']
       if (this.#capabilities) {
+        // The agent's call itself, from the host: a question the plugin asks is withdrawn when it is gone, and its
+        // caller told while it waits on the person.
+        const callSignal = toolCallSignal(), callWaiting = toolCallWaiting()
         capabilityLease = randomUUID()
-        this.#capabilityLeases.set(capabilityLease, { lease: this.#leaseFor(method, params), hold: () => lifetime.hold() })
+        const callScope = (params as { readonly scope?: ScopeQuery }).scope
+        const by: PluginJobStarter | undefined = method === 'tool/invoke' ? 'agent' : method === 'command/run' ? 'person' : undefined
+        this.#capabilityLeases.set(capabilityLease, {
+          lease: this.#leaseFor(method, params), hold: () => lifetime.hold(),
+          ...(by && callScope ? { started: { scope: callScope, by } } : {}),
+          ...(method === 'tool/invoke'
+            ? { call: {
+                scope: (params as PluginHostMethods['tool/invoke']['params']).scope,
+                signal: () => callSignal ? AbortSignal.any([lifetime.controller.signal, callSignal]) : lifetime.controller.signal,
+                ...(callWaiting ? { waiting: callWaiting } : {}),
+              } }
+            : {}),
+        })
+        params = { ...params, capabilityLease } as PluginHostMethods[M]['params']
+      }
+    }
+    let appCall: string | undefined
+    if (method === 'app/call') {
+      // A page's call is the plugin's own background work, whenever its page
+      // makes it: its capability calls are served exactly as background work
+      // is (the open workspace, no conversation, no device). Its lease only
+      // lets the call's deadline wait while the host does work the plugin
+      // asked for, as a tool call's does. Its name is the host's, so a call
+      // past its deadline can be aborted in the process without stopping it.
+      const { capabilityLease: _forged, call: _forgedCall, ...plain } = params as { capabilityLease?: unknown; call?: unknown }
+      appCall = randomUUID()
+      params = { ...plain, call: appCall } as PluginHostMethods[M]['params']
+      if (this.#capabilities) {
+        capabilityLease = randomUUID()
+        this.#capabilityLeases.set(capabilityLease, { lease: undefined, hold: () => lifetime.hold() })
         params = { ...params, capabilityLease } as PluginHostMethods[M]['params']
       }
     }
     if (method === 'workspace/set') {
       const state = params as PluginHostMethods['workspace/set']['params']
+      this.#openRoot = state.root
       this.#capabilities?.setWorkspace({ root: state.root, branch: state.branch, ...(state.admitted ? { admitted: state.admitted } : {}) })
     }
     const armKeys = this.#armedScopesFor(method, params, suggesting)
@@ -1790,7 +2450,7 @@ export class PluginHostProcess {
     const agent = method === 'tool/invoke'
     if (agent) this.#agentCalls += 1
     try {
-      return await this.#dispatch(method, params, lifetime)
+      return await this.#dispatch(method, params, lifetime, appCall ? { track: track ?? { lingering: false, settled: () => {} }, cancel: () => this.#cancelAppCall(appCall) } : undefined, options.timeoutMs)
     } finally {
       if (agent) this.#agentCalls -= 1
       if (capabilityLease) this.#capabilityLeases.delete(capabilityLease)
@@ -1960,39 +2620,243 @@ export class PluginHostProcess {
     )
   }
 
+  /**
+   * A page call past its deadline: its handler is told to stop, and the
+   * process runs on. Its answer is not waited for: whether the handler
+   * stops is what the call's grace decides (`#dispatch`).
+   */
+  #cancelAppCall(call: string): void {
+    const child = this.#child
+    if (!child?.stdin?.writable) return
+    child.stdin.write(`${JSON.stringify({ id: ++this.#nextId, method: 'app/cancel', params: { call } })}\n`)
+  }
+
+  /** A page call told to stop ran on past its grace: the process is restarted, which is not a crash. */
+  #restartForAppCall(child: ChildProcess): void {
+    if (this.#child !== child || this.#restartedForAppCall === child) return
+    this.#restartedForAppCall = child
+    this.#logger.warn?.('a page call would not stop; restarting its plugin host')
+    child.kill('SIGKILL')
+  }
+
   async #dispatch<M extends PluginHostMethodName>(
     method: M,
     params: PluginHostMethods[M]['params'],
     lease?: ForgeLease,
+    app?: { readonly track: AppCallTrack; readonly cancel: () => void },
+    timeoutMs = this.#options.invokeTimeoutMs ?? DEFAULT_INVOKE_TIMEOUT_MS,
   ): Promise<PluginHostMethods[M]['result']> {
     // call() has ensured the child and checked authority; do not yield between
     // minting an invocation's capabilities and sending them to that same child.
     const child = this.#child
     if (!child?.stdin?.writable) throw new Error('The plugin host is not running.')
     const id = ++this.#nextId
-    const timeoutMs = this.#options.invokeTimeoutMs ?? DEFAULT_INVOKE_TIMEOUT_MS
+    const hookParams = method === 'hooks/runOne' ? params as PluginHostMethods['hooks/runOne']['params'] : undefined
+    let hookTimeoutMs: number | undefined
+    if (hookParams) {
+      const hookId = this.#namespaced(hookParams.id)
+      const hook = this.#contributions.find((entry) => entry.id === hookId)
+      const declared = hook?.kind === 'hook' && Number.isFinite(hook.timeoutMs) ? hook.timeoutMs : MAX_HOOK_TIMEOUT_MS
+      hookTimeoutMs = Math.min(declared, MAX_HOOK_TIMEOUT_MS) + HOOK_REPLY_GRACE_MS
+    }
     return new Promise((resolve, reject) => {
       const pending: Pending = { resolve: resolve as (value: unknown) => void, reject, timer: null }
       const arm = () => {
         pending.timer = setTimeout(() => {
           this.#pending.delete(id)
+          if (hookParams) {
+            const { event } = hookParams.invocation
+            const verdict: PluginHostMethods['hooks/runOne']['result'] = event === 'preToolUse'
+              ? { decision: 'deny', reason: hookFailureReason(this.#options.plugin?.id ?? 'unknown', event) }
+              : { decision: 'allow' }
+            pending.resolve(verdict)
+            return
+          }
+          if (app) {
+            // A page's call may run long without the process being wedged:
+            // the page is answered, the handler is told to stop, and the
+            // process runs on. The call stays counted until the handler
+            // ends; one that has not ended within its grace costs the
+            // process a restart, which is not counted as a crash.
+            reject(new Error(`Its plugin did not answer within ${Math.round(timeoutMs / 1000) || 1}s, so the call was stopped. Its plugin is still running.`))
+            app.track.lingering = true
+            const settle = () => app.track.settled()
+            const linger: Pending = { resolve: settle, reject: settle, timer: null }
+            linger.timer = setTimeout(() => {
+              if (this.#pending.get(id) === linger) this.#restartForAppCall(child)
+            }, this.#options.appCallGraceMs ?? DEFAULT_APP_CALL_GRACE_MS)
+            linger.timer.unref?.()
+            this.#pending.set(id, linger)
+            app.cancel()
+            return
+          }
           reject(new Error(`The plugin host did not answer within ${Math.round(timeoutMs / 1000) || 1}s and was restarted. A plugin is monopolising it.`))
           this.#logger.warn?.('plugin host wedged; killing', { method })
           child.kill('SIGKILL')
-        }, timeoutMs)
+        }, hookTimeoutMs ?? timeoutMs)
         pending.timer.unref?.()
       }
       let held = 0
-      if (lease) lease.hold = () => {
+      // A hook's reply deadline includes time spent waiting on host capabilities.
+      if (lease && hookTimeoutMs === undefined) lease.hold = () => {
         held++
         if (pending.timer) clearTimeout(pending.timer)
         pending.timer = null
-        return () => { if (--held === 0 && this.#pending.has(id)) arm() }
+        return () => { if (--held === 0 && this.#pending.get(id) === pending) arm() }
       }
       arm()
       this.#pending.set(id, pending)
       child.stdin!.write(`${JSON.stringify({ id, method, params })}\n`)
     })
+  }
+
+  // ------------------------------------------------------------ limits
+  //
+  // Memory and the heartbeat, checked from this side on a beat shared by every
+  // process (`limits.ts`). A process past either is killed here and restarted
+  // on the crash ladder; its sentence is what its callers, its jobs and its
+  // page are told.
+
+  /** The limits this process is held to; null for the installer, and when they are off. */
+  get #limits(): PluginLimits | null {
+    if (!this.#options.plugin || this.#options.limits === null) return null
+    return { ...DEFAULT_PLUGIN_LIMITS, ...this.#options.limits }
+  }
+
+  /** The running process's watch: its heartbeat, the question out, its readings. Null while none runs. */
+  #watch: LimitWatch | null = null
+
+  /** A process this host stopped for a limit, and why. */
+  #limitStop: { readonly child: ChildProcess; readonly cause: 'memory' | 'unresponsive'; readonly reason: string; readonly healthyUntil?: number } | null = null
+
+  /** A process that said, as it ended, that its JavaScript heap was full. */
+  #heapFull: ChildProcess | null = null
+
+  /** The sentence of the last stop for a limit, while the crash it counted as is the latest. */
+  #lastLimit: string | null = null
+
+  /** The flag that gives a plugin's JavaScript heap the memory limit; none for the installer. */
+  #heapArgs(): readonly string[] {
+    const limits = this.#limits
+    return limits ? [`--max-old-space-size=${Math.max(16, Math.floor(limits.memoryBytes / 2 ** 20))}`] : []
+  }
+
+  /** Starts watching a process that has just come up. */
+  #watchStart(child: ChildProcess): void {
+    const limits = this.#limits
+    if (!limits || this.#child !== child) return
+    this.#watchEnd()
+    const watch: LimitWatch = {
+      child,
+      limits,
+      heartbeat: new Heartbeat(limits.heartbeatMs, limits.missedHeartbeats),
+      off: onBeat(limits.heartbeatMs, () => this.#onBeat(watch)),
+      resident: new AbortController(),
+      question: null,
+      over: 0,
+      reported: null,
+      healthyAt: Date.now(),
+      reading: false,
+    }
+    this.#watch = watch
+  }
+
+  #watchEnd(): void {
+    const watch = this.#watch
+    this.#watch = null
+    watch?.off()
+    watch?.resident.abort()
+  }
+
+  #onBeat(watch: LimitWatch): void {
+    if (this.#watch !== watch) return watch.off()
+    if (this.#child !== watch.child) return this.#watchEnd()
+    // A call in flight explains a busy process; the heartbeat's own question does not.
+    const busy = [...this.#pending.keys()].some((id) => id !== watch.question)
+    if (busy) watch.healthyAt = Date.now()
+    const next = watch.heartbeat.beat({ mono: performance.now(), wall: Date.now() }, busy)
+    if (next === 'stop') {
+      const seconds = Math.max(1, Math.round((watch.limits.heartbeatMs * watch.limits.missedHeartbeats) / 1000))
+      this.#stopForLimit(watch.child, 'unresponsive', `${this.#name} stopped answering for ${seconds} second${seconds === 1 ? '' : 's'} while it was doing nothing it had been asked to, so HarnessDesk stopped it.`, watch.healthyAt)
+      return
+    }
+    if (next === 'ask') this.#ask(watch)
+    void this.#readMemory(watch)
+  }
+
+  /** The heartbeat's question: the stats call, sent past the call deadline, which a silent process must not reach. */
+  #ask(watch: LimitWatch): void {
+    const stdin = watch.child.stdin
+    if (!stdin?.writable) return
+    const id = ++this.#nextId
+    this.#pending.set(id, {
+      resolve: (result) => {
+        if (watch.question !== id) return
+        watch.question = null
+        watch.heartbeat.answered()
+        watch.healthyAt = Date.now()
+        const rss = (result as { rssBytes?: unknown } | null)?.rssBytes
+        if (typeof rss === 'number' && Number.isFinite(rss)) watch.reported = rss
+      },
+      reject: () => {},
+      timer: null,
+    })
+    watch.question = id
+    watch.heartbeat.asked()
+    stdin.write(`${JSON.stringify({ id, method: 'host/stats', params: {} })}\n`)
+  }
+
+  async #readMemory(watch: LimitWatch): Promise<void> {
+    const pid = watch.child.pid
+    if (watch.reading || pid === undefined) return
+    watch.reading = true
+    let bytes: number | undefined
+    try {
+      const given = this.#options.readResident
+      bytes = given === undefined
+        ? await sharedResident()?.(pid, watch.resident.signal)
+        : given === null ? undefined : (await given([pid]).catch(() => new Map<number, number>())).get(pid)
+    } finally {
+      watch.reading = false
+    }
+    if (this.#watch !== watch) return
+    // The process's own report only where the system's could not be read,
+    // and each report counts once: a process that has not answered again has
+    // given no new reading.
+    const used = bytes ?? watch.reported
+    if (bytes === undefined) watch.reported = null
+    if (used === undefined || used === null) return
+    if (used <= watch.limits.memoryBytes) {
+      watch.over = 0
+      return
+    }
+    watch.over += 1
+    if (watch.over < watch.limits.overMemoryReadings) return
+    this.#stopForLimit(watch.child, 'memory', `${this.#name} used ${memorySize(used)} of memory, more than its limit of ${memorySize(watch.limits.memoryBytes)}, so HarnessDesk stopped it.`)
+  }
+
+  /** Kills a process past a limit. Its exit is a crash, with this reason. */
+  #stopForLimit(child: ChildProcess, cause: 'memory' | 'unresponsive', reason: string, healthyUntil?: number): void {
+    if (this.#child !== child || this.#limitStop?.child === child) return
+    this.#limitStop = { child, cause, reason, ...(healthyUntil !== undefined ? { healthyUntil } : {}) }
+    this.#watchEnd()
+    this.#logger.warn?.('plugin host stopped for a limit', { plugin: this.#options.plugin?.id, cause })
+    child.kill('SIGKILL')
+  }
+
+  /** Why an ended process was stopped for a limit, if it was. */
+  #limitOf(child: ChildProcess): { readonly cause: 'memory' | 'unresponsive'; readonly reason: string; readonly healthyUntil?: number } | null {
+    if (this.#limitStop?.child === child) return this.#limitStop
+    if (this.#heapFull === child) {
+      const limits = this.#limits
+      return { cause: 'memory', reason: `${this.#name} ran out of memory${limits ? ` at its limit of ${memorySize(limits.memoryBytes)}` : ''}, so it stopped.` }
+    }
+    return null
+  }
+
+  /** The plugin's name, as a sentence starts with it. */
+  get #name(): string {
+    return this.#options.plugin?.identity.name ?? 'The plugin'
   }
 
   /** Where pages open. Kept, so a child that restarts is told again. */
@@ -2003,6 +2867,7 @@ export class PluginHostProcess {
 
   async dispose(): Promise<void> {
     this.#disposed = true
+    this.#watchEnd()
     const folders = [...this.#pdfFolders]
     this.#pdfFolders.clear()
     await Promise.all(folders.map((folder) => rm(folder, { recursive: true, force: true })))
@@ -2029,6 +2894,12 @@ export class PluginHostProcess {
 export interface SupervisedExtensionHostOptions {
   readonly logger?: KernelLogger
   readonly invokeTimeoutMs?: number
+  /** See `PluginHostOptions`. */
+  readonly jobStopGraceMs?: number
+  /** See `PluginHostOptions.appCallGraceMs`. */
+  readonly appCallGraceMs?: number
+  /** See `PluginHostOptions.appCallRestarts`. */
+  readonly appCallRestarts?: { readonly count: number; readonly withinMs: number }
   readonly requestTimeoutScale?: number
   readonly env?: Readonly<Record<string, string>>
   /** The parent's native Mac capability for child plugins' `ctx.computer`; see `PluginHostOptions`. */
@@ -2062,8 +2933,27 @@ export interface SupervisedExtensionHostOptions {
   readonly runtimes?: readonly PluginRuntime[]
   /** False runs every plugin unconfined. Tests that drive a plugin's own I/O turn it off. */
   readonly confine?: boolean
+  /** What each installed plugin's process is held to; see `PluginHostOptions.limits`. */
+  readonly limits?: Partial<PluginLimits> | null
+  /** Where memory readings come from; see `PluginHostOptions.readResident`. */
+  readonly readResident?: ResidentReader | null
+  /** See `PluginHostOptions.healthyRunMs`. For tests. */
+  readonly healthyRunMs?: number
   /** Replaces the probe, for tests. */
   readonly probeRuntime?: PluginRuntimeProber
+  /**
+   * False runs confined plugins without the operating system's sandbox. On by
+   * default where there is one (macOS); see `sandbox.ts`.
+   */
+  readonly sandbox?: boolean
+  /** Replaces the sandbox probe, for tests. */
+  readonly probeSandbox?: PluginSandboxProber
+  /**
+   * Whether an installed plugin that names proposed APIs may start, asked at
+   * each start. Absent, none may. The kernel holds built-ins to its own
+   * option, which the host sets to the same answer.
+   */
+  readonly proposedApiAllowed?: () => boolean
 }
 
 /**
@@ -2088,6 +2978,7 @@ export class SupervisedExtensionHost {
   readonly #installer: PluginHostProcess
   /** One entry per installed plugin, in install order, running or not. */
   readonly #members = new Map<string, Member>()
+  #installedPluginConfig: (id: string) => Readonly<Record<string, unknown>> | null = () => null
   /** The lifecycle operation each plugin is in, so the next one waits for it. */
   readonly #lifecycle = new Map<string, Promise<void>>()
   readonly #listeners = new Set<(event: ExtensionEvent) => void>()
@@ -2102,6 +2993,10 @@ export class SupervisedExtensionHost {
   #disposed = false
   /** The runtime plugins are confined on, chosen once, at the first start that asks. */
   #runtimeChoice: Promise<PluginRuntimeChoice> | null = null
+  /** Each plugin's open pages, by plugin id: where its `ctx.app.post` events go. */
+  readonly #appPages = new Map<string, Set<AppLine>>()
+  /** What each ticket `appPage` gave out binds a page's line to. */
+  readonly #tickets = new WeakMap<AppPageTicket, { readonly member: Member; readonly generation: number }>()
 
   constructor(kernel: ExtensionKernel, options: SupervisedExtensionHostOptions = {}) {
     this.#kernel = kernel
@@ -2136,24 +3031,43 @@ export class SupervisedExtensionHost {
   /** Where plugins' processes run confined, or why they do not. */
   #pluginRuntime(): Promise<PluginRuntimeChoice> {
     if (this.#options.confine === false) return Promise.resolve({ runtime: null, reason: 'confinement is off' })
-    this.#runtimeChoice ??= choosePluginRuntime(
-      this.#options.runtimes ?? [hostPluginRuntime()],
-      CHILD_ENTRY,
-      ...(this.#options.probeRuntime ? [this.#options.probeRuntime] : []),
-    )
+    this.#runtimeChoice ??= this.#chooseRuntime(this.#options.runtimes ?? [hostPluginRuntime()])
     return this.#runtimeChoice
   }
 
+  /**
+   * The first candidate that confines; where there is a sandbox and that one
+   * cannot run under it, the first later one that confines and can.
+   */
+  async #chooseRuntime(candidates: readonly PluginRuntime[]): Promise<PluginRuntimeChoice> {
+    const probe = this.#options.probeRuntime ? [this.#options.probeRuntime] : []
+    const first = await choosePluginRuntime(candidates, CHILD_ENTRY, ...probe)
+    if (!first.runtime || this.#options.sandbox === false || !sandboxBuilt()) return first
+    if ((await this.#pluginSandbox(first.runtime)).applied) return first
+    for (const runtime of candidates.slice(candidates.indexOf(first.runtime) + 1)) {
+      if ((await choosePluginRuntime([runtime], CHILD_ENTRY, ...probe)).runtime && (await this.#pluginSandbox(runtime)).applied) return { runtime }
+    }
+    return first
+  }
+
+  /** Whether a confined plugin's process on `runtime` runs in the operating system's sandbox, or why not. */
+  #pluginSandbox(runtime: PluginRuntime): Promise<PluginSandbox> {
+    if (this.#options.sandbox === false) return Promise.resolve({ applied: false, reason: 'the sandbox is off' })
+    return choosePluginSandbox(runtime, CHILD_ENTRY, this.#options.probeSandbox ? { probe: this.#options.probeSandbox } : {})
+  }
+
   /** Loads one of the repository's own plugins, in-proc. Not for third-party code. */
-  async loadBuiltin(plugin: HarnessPlugin): Promise<void> {
-    await this.#kernel.load(plugin)
+  async loadBuiltin(plugin: HarnessPlugin, unavailableReason?: string): Promise<void> {
+    await this.#kernel.load(plugin, unavailableReason)
   }
 
   /**
    * Starts a proc for every installed plugin, in parallel. One plugin that
    * fails to start is listed with the reason and does not stop the others.
+   * The settings lookup also serves plugins installed later in this desk.
    */
-  async loadInstalledPlugins(): Promise<void> {
+  async loadInstalledPlugins(configFor = this.#installedPluginConfig): Promise<void> {
+    this.#installedPluginConfig = configFor
     const installed = await listInstalled(this.#root)
     const started: Promise<void>[] = []
     for (const entry of installed) {
@@ -2164,7 +3078,7 @@ export class SupervisedExtensionHost {
       // a manifest that names anything else.
       const id = basename(entry.directory)
       if (this.#members.has(id)) continue
-      const member: Member = { id, directory: entry.directory, proc: null, enabled: true, problem: null, config: null, identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0 }
+      const member: Member = { id, directory: entry.directory, proc: null, enabled: true, problem: null, config: configFor(id), identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0, app: null, log: [], lastExit: null, actions: [] }
       this.#members.set(id, member)
       started.push(this.#start(member))
     }
@@ -2190,11 +3104,14 @@ export class SupervisedExtensionHost {
     // two starts never leave two processes, and a plugin turned off mid-start
     // stays off.
     const generation = ++member.generation
+    // Pages opened for an earlier start reach no later one.
+    this.#retireLines(member.id)
     const current = (): boolean => !this.#disposed && !member.uninstalling && member.generation === generation
     const previous = member.proc
     member.proc = null
     await previous?.dispose()
     let proc: PluginHostProcess | null = null
+    let screenRead = false
     try {
       const { package: pkg, bytes } = await readInstalledManifest(member.directory)
       if (!current()) return
@@ -2209,6 +3126,24 @@ export class SupervisedExtensionHost {
         source: pkg.manifest.source ?? { kind: 'local', path: member.directory },
       }
       member.configSchema = pkg.manifest.configSchema ?? null
+      const installed = await readInstallRecord(member.id, this.#root).catch(() => undefined)
+      if (!current()) return
+      member.installed = installed
+      member.facts = installedFacts(pkg.manifest, bytes, installed?.digest)
+      // Read whether or not the screen was agreed to: a refused plugin's row
+      // says why it did not start. The page itself is served only under the grant.
+      // A screen its plugin could not answer, without `ctx.app`, is no screen:
+      // it is not listed and no page is served, and the host says so once.
+      const unanswered = pkg.manifest.app !== undefined && !namesAppProposal(pkg.manifest.proposedApi)
+      member.screenProblem = unanswered ? screenWithoutProposalSentence(pkg.manifest.name) : undefined
+      if (member.screenProblem && !member.screenReported) {
+        member.screenReported = true
+        remember(member.log, `${new Date().toISOString()} ${member.screenProblem}`)
+        this.#logger.warn?.('installed plugin manifest problem', { plugin: member.id, error: member.screenProblem })
+      }
+      member.app = unanswered ? null : await readAppInfo(member.directory, pkg.manifest.app)
+      screenRead = true
+      if (!current()) return
       if (this.#kernelPluginIds().has(member.id)) {
         member.enabled = false
         this.#logger.warn?.('an installed plugin shadows a built-in of the same id and was switched off', { plugin: member.id })
@@ -2220,6 +3155,7 @@ export class SupervisedExtensionHost {
         member.permissions = (await this.#consent.matches(member.id, bytes).catch(() => false))
           ? mergePermissions(pkg.manifest.permissions)
           : null
+        member.actions = member.permissions ? this.#readActions(pkg.manifest) : []
         return
       }
       // Checked against the bytes the permissions below were parsed from.
@@ -2228,6 +3164,19 @@ export class SupervisedExtensionHost {
         throw new Error(MANIFEST_CHANGED)
       }
       member.permissions = mergePermissions(pkg.manifest.permissions)
+      member.actions = this.#readActions(pkg.manifest)
+      // What it needs of this computer, looked up by the host: a program
+      // missing from this PATH, or another system, and no process starts.
+      const unmet = requirementsRefusal(member.identity.name, pkg.manifest.requires)
+      if (unmet) throw new Error(unmet)
+      // Proposed APIs: where the host does not allow them, no process starts,
+      // and the reason is the plugin's failure.
+      const proposedApi = pkg.manifest.proposedApi ?? []
+      member.proposedApi = proposedApi
+      member.proposalsAllowed = this.#proposalsAllowed()
+      if (proposedApi.length && !member.proposalsAllowed) {
+        throw new Error(proposalsRefusedSentence(member.identity.name, proposedApi))
+      }
       if (!current()) return
       proc = new PluginHostProcess({
         plugin: {
@@ -2235,11 +3184,19 @@ export class SupervisedExtensionHost {
           directory: member.directory,
           identity: member.identity,
           permissions: mergePermissions(pkg.manifest.permissions),
+          actions: member.actions,
+          ...(proposedApi.length ? { proposedApi } : {}),
         },
         ...(this.#options.logger ? { logger: this.#options.logger } : {}),
         ...(this.#options.invokeTimeoutMs ? { invokeTimeoutMs: this.#options.invokeTimeoutMs } : {}),
+        ...(this.#options.jobStopGraceMs !== undefined ? { jobStopGraceMs: this.#options.jobStopGraceMs } : {}),
+        ...(this.#options.appCallGraceMs ? { appCallGraceMs: this.#options.appCallGraceMs } : {}),
+        ...(this.#options.appCallRestarts ? { appCallRestarts: this.#options.appCallRestarts } : {}),
         ...(this.#options.requestTimeoutScale !== undefined ? { requestTimeoutScale: this.#options.requestTimeoutScale } : {}),
         ...(this.#options.env ? { env: this.#options.env } : {}),
+        ...(this.#options.limits !== undefined ? { limits: this.#options.limits } : {}),
+        ...(this.#options.readResident !== undefined ? { readResident: this.#options.readResident } : {}),
+        ...(this.#options.healthyRunMs !== undefined ? { healthyRunMs: this.#options.healthyRunMs } : {}),
         ...(this.#options.computerEngine ? { computerEngine: this.#options.computerEngine } : {}),
         ...(this.#options.iosEngine ? { iosEngine: this.#options.iosEngine } : {}),
         ...(this.#engines.browser ? { browserEngine: this.#engines.browser } : {}),
@@ -2247,7 +3204,31 @@ export class SupervisedExtensionHost {
         ...(this.#engines.team ? { teamEngine: this.#engines.team } : {}),
         ...(this.#engines.forge ? { forgeEngine: this.#engines.forge } : {}),
         ...(this.#engines.agents ? { agentsEngine: this.#engines.agents } : {}),
+        ...(this.#pluginWork ? { pluginWork: this.#pluginWork } : {}),
+        ...(this.#pluginNotes ? { pluginNotes: this.#pluginNotes } : {}),
+        openProject: async () => {
+          const { workspaceRoot } = await this.#shellScope({})
+          return workspaceRoot === undefined ? undefined : { workspaceRoot }
+        },
+        projectConfig: (root) => projectConfig(root, member.id, member.facts),
+        onAppPost: (name, data) => this.#deliverToPages(member.id, name, data),
+        onLog: (line) => remember(member.log, line),
+        onExit: (exit) => {
+          member.lastExit = exit
+          // A stop for a limit stays on the plugin's page past the restart
+          // that follows it, so the person can read why it happened.
+          const limited = exit.cause === 'memory' || exit.cause === 'unresponsive'
+          if (limited && proc && member.proc === proc) member.lastStop = { at: exit.at, cause: exit.cause as 'memory' | 'unresponsive', reason: exit.reason ?? '' }
+          // An exit that stops it until the person acts changes what every
+          // window draws (its screen's Stopped state, its row's chip): say so
+          // now, not at the next unrelated change.
+          if (proc && member.proc === proc && (proc.failed || limited)) this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
+        },
+        // A plugin with a screen of its own is restarted once by itself; a
+        // second crash within five minutes waits for the person's Restart.
+        ...(member.app ? { restarts: { count: 1, withinMs: 5 * 60_000 } } : {}),
         confinement: () => this.#pluginRuntime(),
+        sandbox: (runtime) => this.#pluginSandbox(runtime),
         // Every restart is held to the record too, not only the first start:
         // a plugin that rewrites its manifest and exits must not come back
         // under the permissions it gave itself.
@@ -2257,12 +3238,22 @@ export class SupervisedExtensionHost {
           // agreed, and must not be for a manifest that renamed its plugin.
           if (pkg.manifest.id !== member.id) throw new Error(MANIFEST_CHANGED)
           if ((await this.#consent.check(member.id, now)) === 'changed') throw new Error(MANIFEST_CHANGED)
+          // A program it needs may have gone since the last start.
+          const unmetNow = requirementsRefusal(pkg.manifest.name, pkg.manifest.requires)
+          if (unmetNow) throw new Error(unmetNow)
           // The installer refuses a link that leads outside the package, but
           // a copy installed before that check, or a link placed since, would
           // read through the directory grant. Checked again at every start.
           const link = await escapingLink(member.directory)
           if (link) {
             throw new Error(`${link} is a link that leads outside the plugin, so it was not started. Remove the link, or reinstall the plugin.`)
+          }
+          // A screen it declares has to be there to be shown: a plugin whose
+          // page is gone is refused with that reason, not started with a blank one.
+          if (pkg.manifest.app) {
+            await servedAppRoot(member.directory, pkg.manifest.app.entry).catch((error: unknown) => {
+              throw new Error(`${error instanceof Error ? error.message : String(error)} It was not started; reinstall the plugin.`)
+            })
           }
         },
         stillConsented: async () => this.#consent.matches(member.id, (await readInstalledManifest(member.directory)).bytes),
@@ -2286,8 +3277,7 @@ export class SupervisedExtensionHost {
       if (this.#browserSettings) proc.setBrowserSettings(this.#browserSettings)
       member.proc = proc
       member.problem = null
-      await proc.loadInstalled()
-      if (member.config) await proc.reconfigure(member.config)
+      await proc.loadInstalled(member.config)
       if (!current()) {
         if (member.proc !== proc) await proc.dispose()
         return
@@ -2298,9 +3288,21 @@ export class SupervisedExtensionHost {
         return
       }
       member.problem = error instanceof Error ? error.message : String(error)
+      remember(member.log, `${new Date().toISOString()} ${member.problem}`)
       member.proc = null
       await proc?.dispose()
       this.#logger.error?.('installed plugin failed to start', { plugin: member.id, error: member.problem })
+      if (!screenRead) {
+        // A manifest refused before its screen was read (one made for another
+        // plugin API, say) still names the app it is, so its row and its page
+        // say why it did not start rather than that nothing is installed.
+        // Nothing of it is served: a page is only for a running plugin.
+        const screen = await readDeclaredScreen(member.directory, member.id)
+        if (!current()) return
+        member.app = screen ? await readAppInfo(member.directory, screen.app) : null
+        if (!current()) return
+        if (screen && !member.identity) member.identity = { id: member.id, name: screen.name, source: { kind: 'local', path: member.directory } }
+      }
     }
     this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
   }
@@ -2312,6 +3314,8 @@ export class SupervisedExtensionHost {
    */
   async #stop(member: Member): Promise<void> {
     member.generation += 1
+    member.lastStop = null
+    this.#retireLines(member.id)
     const proc = member.proc
     member.proc = null
     if (!proc) return
@@ -2340,6 +3344,12 @@ export class SupervisedExtensionHost {
         : { type: 'active' },
       enabled: member.enabled,
       ...(member.config ? { config: member.config } : {}),
+      // The host's reading of the agreed manifest and of where it came from, never the process's report.
+      ...(member.identity ? { identity: member.identity } : {}),
+      actions: member.actions,
+      ...(member.app ? { app: appInfo(member) } : {}),
+      ...(member.installed ? { installed: member.installed } : {}),
+      ...(member.lastStop ? { lastStop: member.lastStop } : {}),
     }
   }
 
@@ -2348,7 +3358,7 @@ export class SupervisedExtensionHost {
     const proc = member.proc
     const reported = proc?.plugins[0]
     const problem = proc?.problem
-      ?? (proc?.failed ? `${member.identity?.name ?? member.id} crashed repeatedly and has been stopped. Turn it off and on again to retry.` : null)
+      ?? proc?.failure
       ?? (proc ? null : member.problem)
     if (reported && !problem) return this.#hostLifecycle(member, reported)
     return {
@@ -2363,7 +3373,169 @@ export class SupervisedExtensionHost {
       enabled: member.enabled,
       ...(member.configSchema ? { configSchema: member.configSchema } : {}),
       ...(member.config ? { config: member.config } : {}),
+      ...(member.actions.length ? { actions: member.actions } : {}),
+      ...(member.app ? { app: appInfo(member) } : {}),
+      ...(member.installed ? { installed: member.installed } : {}),
+      ...(member.lastStop ? { lastStop: member.lastStop } : {}),
     }
+  }
+
+  // ------------------------------------------------------------ app pages
+
+  /**
+   * Where a plugin's screen is served from, or why it is not.
+   *
+   * Asked by the desk at every load of the page, never remembered: a plugin
+   * turned off, stopped, or whose manifest changed since it was agreed to
+   * gets no page, and a link placed in its folder since it started is found
+   * here rather than followed.
+   */
+  async appPage(pluginId: string): Promise<{ readonly ok: true; readonly root: string; readonly entry: string; readonly directory: string; readonly ticket: AppPageTicket } | { readonly ok: false; readonly reason: string }> {
+    // The plugin as it is now, held through the checks below: one stopped,
+    // changed or installed again while they ran gets no page, and the
+    // ticket binds a page's line to this one (`connectApp`).
+    const member = this.#members.get(pluginId)
+    const generation = member?.generation
+    const refused = (): string | null => {
+      if (!member || this.#members.get(pluginId) !== member || member.uninstalling) return 'It has no screen of its own.'
+      if (!member.app) return member.screenProblem ?? 'It has no screen of its own.'
+      if (!member.enabled) return 'It is turned off.'
+      if (member.permissions?.app !== true) return member.problem ?? 'Its screen was not agreed to.'
+      if (!member.proc?.alive) return member.problem ?? 'It is not running.'
+      return null
+    }
+    const before = refused()
+    if (before !== null || !member?.app) return { ok: false, reason: before ?? 'It has no screen of its own.' }
+    try {
+      const { bytes } = await readInstalledManifest(member.directory)
+      if (!(await this.#consent.matches(member.id, bytes))) return { ok: false, reason: MANIFEST_CHANGED }
+      const served = await servedAppRoot(member.directory, member.app.entry)
+      const after = refused()
+      if (after !== null) return { ok: false, reason: after }
+      if (member.generation !== generation) return { ok: false, reason: 'Its plugin was stopped or changed while its page opened.' }
+      const ticket: AppPageTicket = Object.freeze({ plugin: pluginId })
+      this.#tickets.set(ticket, { member, generation: member.generation })
+      return { ok: true, ...served, ticket }
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /**
+   * One open page's line to its plugin. `pluginId` is the desk's, taken
+   * from the web view the page lives in; the page never says it. Calls go to
+   * that plugin's process alone, and its events come back through `onEvent`
+   * (which says whether the page was sent the event) until `close`.
+   *
+   * The line is for the plugin as it was when the page opened: that install,
+   * agreed to as it was, turned on, in that start of it. Each call is held
+   * to that, and so is each event. Once the plugin is uninstalled,
+   * installed again, changed, turned off or started afresh, the line is
+   * closed instead, and `onClosed` says why; a page opened again gets a line
+   * of its own. A process restarted after a crash is the same start, and its
+   * pages keep their lines.
+   *
+   * `ticket`, from the `appPage` that served the page, binds the line to the
+   * plugin as that found it; a plugin that is no longer that one is refused
+   * here, with the reason, and no line is made. Without one, the line is for
+   * the plugin as it is now.
+   *
+   * A call's `settled` is called once its handler has ended (`callApp`).
+   */
+  connectApp(
+    pluginId: string,
+    onEvent: (name: string, data: AppJson) => unknown,
+    onClosed: (reason: string) => void = () => {},
+    ticket?: AppPageTicket,
+  ): { call(method: string, params: unknown, settled?: () => void): Promise<unknown>; close(): void } {
+    const bound = ticket === undefined ? undefined : this.#tickets.get(ticket)
+    if (ticket !== undefined && (!bound || ticket.plugin !== pluginId)) throw new Error('This page was not opened for this plugin.')
+    const member = bound ? bound.member : this.#members.get(pluginId)
+    // A declared screen its plugin cannot answer gets no line at all.
+    if (member?.screenProblem && !member.app) throw new Error(member.screenProblem)
+    const line: AppLine = { pluginId, member, generation: bound ? bound.generation : member?.generation ?? -1, onEvent, onClosed }
+    if (bound) {
+      const stale = this.#staleLine(line)
+      if (stale) throw new Error(stale)
+    }
+    const pages = this.#appPages.get(pluginId) ?? new Set()
+    this.#appPages.set(pluginId, pages)
+    pages.add(line)
+    return {
+      call: async (method, params, settled = () => {}) => {
+        let handed = false
+        try {
+          if (!pages.has(line)) throw new Error('This page is closed.')
+          const stale = this.#staleLine(line)
+          if (stale) {
+            this.#closeLine(line, stale)
+            throw new Error(stale)
+          }
+          const proc = line.member?.proc
+          if (!proc?.alive) throw new Error(proc?.failure ?? 'Its plugin is not running.')
+          const json = asAppJson(params)
+          handed = true
+          return await proc.callApp(method, json, settled)
+        } finally {
+          if (!handed) settled()
+        }
+      },
+      close: () => this.#dropLine(line),
+    }
+  }
+
+  /** Why a page's line no longer reaches the plugin it was opened for; null while it does. */
+  #staleLine(line: AppLine): string | null {
+    const member = line.member
+    if (!member || this.#members.get(line.pluginId) !== member || member.uninstalling) return 'Its plugin was removed or installed again since the page opened.'
+    if (!member.enabled) return 'Its plugin was turned off.'
+    if (member.generation !== line.generation) return 'Its plugin was stopped or changed since the page opened.'
+    if (!member.app) return member.screenProblem ?? 'It has no screen of its own.'
+    if (member.permissions?.app !== true) return 'Its screen is not agreed to.'
+    return null
+  }
+
+  #dropLine(line: AppLine): void {
+    const pages = this.#appPages.get(line.pluginId)
+    if (!pages?.delete(line)) return
+    if (pages.size === 0) this.#appPages.delete(line.pluginId)
+  }
+
+  #closeLine(line: AppLine, reason: string): void {
+    if (!this.#appPages.get(line.pluginId)?.has(line)) return
+    this.#dropLine(line)
+    try { line.onClosed(reason) } catch (error) { this.#logger.warn?.('a screen could not be closed', { plugin: line.pluginId, error: String(error) }) }
+  }
+
+  /** Closes the lines of a plugin's pages that no longer reach it: at once, rather than at their next call. */
+  #retireLines(pluginId: string): void {
+    for (const line of [...(this.#appPages.get(pluginId) ?? [])]) {
+      const stale = this.#staleLine(line)
+      if (stale) this.#closeLine(line, stale)
+    }
+  }
+
+  /** What an installed plugin's process wrote to stderr lately, and how it ended. */
+  pluginLog(pluginId: string): readonly string[] {
+    return [...(this.#members.get(pluginId)?.log ?? [])]
+  }
+
+  /** Sends an event to a plugin's open pages; counts only the pages it was sent to. */
+  #deliverToPages(pluginId: string, name: string, data: AppJson): number {
+    let delivered = 0
+    for (const line of [...(this.#appPages.get(pluginId) ?? [])]) {
+      const stale = this.#staleLine(line)
+      if (stale) {
+        this.#closeLine(line, stale)
+        continue
+      }
+      try {
+        if (line.onEvent(name, data) !== false) delivered += 1
+      } catch (error) {
+        this.#logger.warn?.('a screen could not take an event', { plugin: pluginId, error: String(error) })
+      }
+    }
+    return delivered
   }
 
   /** Each proc's figures, and their sum: the cost of a heavy plugin is visible and attributed. */
@@ -2430,6 +3602,46 @@ export class SupervisedExtensionHost {
     this.#kernel.setServerEngine(engine)
   }
 
+  // ------------------------------------------------------------ plugin jobs
+
+  #pluginWork: PluginWork | null = null
+
+  /** The host's record of jobs and artifacts, to every side: the kernel and each plugin's process. */
+  setPluginWork(work: PluginWork | null): void {
+    this.#pluginWork = work
+    this.#kernel.setPluginWork(work)
+    for (const proc of this.#processes()) proc.setPluginWork(work)
+  }
+
+  #pluginNotes: PluginNotes | null = null
+
+  /** What `ctx.notify` becomes, to every side: the kernel and each plugin's process. */
+  setPluginNotes(notes: PluginNotes | null): void {
+    this.#pluginNotes = notes
+    this.#kernel.setPluginNotes(notes)
+    for (const proc of this.#processes()) proc.setPluginNotes(notes)
+  }
+
+  /** True when the plugin, running, defines the kind. */
+  definesJob(plugin: string, kind: string): boolean {
+    const member = this.#members.get(plugin)
+    if (!member) return this.#kernel.definesJob(plugin, kind)
+    return member.enabled && member.proc !== null &&
+      member.proc.contributions.some((entry) => entry.kind === 'job' && entry.name === kind)
+  }
+
+  /** Runs a job where its plugin runs: in its own process when it is installed, here when it is built in. */
+  async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
+    const member = this.#members.get(request.plugin)
+    if (!member) return this.#kernel.runJob(request, signal)
+    if (!member.enabled || !member.proc) throw new Error('The plugin is not running.')
+    // Admitted here, as a tool call's scope is: the job's checkout is the one the host resolves, never a hint,
+    // and it must still be the one the job was started in.
+    const scope = await this.#shellScope(request.scope)
+    sameJobProject(request.scope, scope)
+    return member.proc.runJob({ ...request, scope }, signal)
+  }
+
   /** Resolve in the parent: installed plugins never get a shell-root setter. */
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void {
     this.#shellWorkspaceResolver = resolve
@@ -2454,7 +3666,41 @@ export class SupervisedExtensionHost {
     if (this.#ownsInProcess(id)) return this.#kernel.invokeTool(id, args, scope)
     const proc = this.#processFor(id)
     if (!proc) return { ok: false, error: `No tool is registered with id ${String(id)}` }
+    // A step that waits for a person is decided here, by the host, before the
+    // plugin's process hears of it; the process runs it only with this say.
+    const tool = proc.contributions.find((entry): entry is Extract<CapabilityContribution, { kind: 'tool' }> =>
+      entry.kind === 'tool' && String(entry.id) === String(id))
+    let consent: UpstreamConsent | undefined
+    if (tool && toolIsGated(tool)) {
+      // A plugin the call's project refuses is refused before the person is asked about its step.
+      const refusedEarly = await this.#projectRefusalFor(proc, await this.#shellScope(scope))
+      if (refusedEarly) return { ok: false, error: refusedEarly }
+      const member = [...this.#members.values()].find((candidate) => candidate.proc === proc)
+      const signal = toolCallSignal(), waiting = toolCallWaiting()
+      const question = toolConsentQuestion({
+        plugin: member?.id ?? String(tool.owner),
+        pluginName: member?.identity?.name ?? member?.id ?? String(tool.owner),
+        actions: member?.actions ?? [],
+        tool,
+        args,
+        scope,
+        now: Date.now(),
+        ...(signal ? { signal } : {}),
+        ...(waiting ? { waiting } : {}),
+      })
+      if ('refused' in question) return { ok: false, error: question.refused }
+      const answer = await decideConsent(question)
+      const decided = upstreamFrom(question, answer)
+      if (!decided) return { ok: false, error: answer.reason ?? 'Refused.' }
+      // A yes that came after its call was gone runs nothing: nobody is waiting for the step.
+      if (signal?.aborted) return { ok: false, error: CONSENT_WITHDRAWN }
+      consent = decided
+    }
     scope = await this.#shellScope(scope)
+    // The project the call runs in may name this plugin and refuse it: out of
+    // its range, not its pinned build, or with settings it cannot use.
+    const refused = await this.#projectRefusalFor(proc, scope)
+    if (refused) return { ok: false, error: refused }
     try {
       const profile = this.#browserResolver(scope)
       return await proc.call('tool/invoke', {
@@ -2462,6 +3708,7 @@ export class SupervisedExtensionHost {
         args,
         scope,
         ...(profile ? { browser: { invocation: 'pending-parent-lease', profile } } : {}),
+        ...(consent ? { consent } : {}),
       })
     } catch (error) {
       // The failure is the answer: the turn goes on, told plainly why.
@@ -2484,19 +3731,25 @@ export class SupervisedExtensionHost {
         .filter((hook) => hook.event === invocation.event)
         .filter((hook) => !hook.match || (invocation.toolName !== undefined && hook.match.includes(invocation.toolName)))
         .filter((hook) => !query || scopeApplies(hook.scope, query))
-        .map((hook) => ({ hook, proc: member.proc! })))
+        .map((hook) => ({ hook, member, proc: member.proc! })))
     // A stable sort: equal priorities keep install order, then registration order.
     matching.sort((a, b) => a.hook.priority - b.hook.priority)
-    for (const { hook, proc } of matching) {
+    for (const { hook, member, proc } of matching) {
       try {
-        const verdict = await proc.call('hooks/runOne', { id: proc.strip(hook.id), invocation })
+        const { failure, ...verdict } = await proc.call('hooks/runOne', { id: proc.strip(hook.id), invocation })
+        if (typeof failure === 'string') {
+          this.#logger.warn?.('plugin hook failed', {
+            plugin: member.id, hook: hook.id, event: hook.event, error: boundHookFailure(failure),
+          })
+        }
         if (verdict.decision !== 'allow') return verdict
       } catch (error) {
         // Fail closed: a review that could not run must not read as approval.
-        return {
-          decision: 'deny',
-          reason: `A plugin hook could not run: ${error instanceof Error ? error.message : String(error)}`,
-        }
+        const message = 'plugin hook request failed'
+        const details = { plugin: member.id, hook: hook.id, event: hook.event, error: failureText(error) }
+        this.#logger.warn?.(message, details)
+        remember(member.log, JSON.stringify({ level: 'warn', message, details }))
+        return { decision: 'deny', reason: hookFailureReason(member.id, hook.event) }
       }
     }
     return own
@@ -2564,6 +3817,29 @@ export class SupervisedExtensionHost {
     return this.#serially(pluginId, () => this.#setEnabled(member, enabled))
   }
 
+  /**
+   * Asks again whether plugins that name proposed APIs may run: built-ins
+   * through the kernel, and each installed plugin that is on and last started
+   * under the other answer by starting it over, which either starts it or
+   * lists it as refused. A plugin whose answer is unchanged, or that names
+   * none, is not touched, so asking with nothing changed starts nothing over.
+   */
+  async reconsiderProposedApis(): Promise<void> {
+    await this.#kernel.reconsiderProposedApis()
+    const changed = (member: Member): boolean =>
+      member.enabled && !member.uninstalling && this.#members.get(member.id) === member &&
+      Boolean(member.proposedApi?.length) && member.proposalsAllowed !== this.#proposalsAllowed()
+    await Promise.all([...this.#members.values()]
+      .filter(changed)
+      .map((member) => this.#serially(member.id, async () => {
+        if (changed(member)) await this.#start(member)
+      })))
+  }
+
+  #proposalsAllowed(): boolean {
+    return this.#options.proposedApiAllowed?.() ?? false
+  }
+
   async #setEnabled(member: Member, enabled: boolean): Promise<void> {
     if (member.uninstalling || this.#members.get(member.id) !== member) {
       throw new Error(`${member.identity?.name ?? member.id} is being uninstalled.`)
@@ -2593,10 +3869,11 @@ export class SupervisedExtensionHost {
     name: string,
     argument: string,
     scope: { sessionId?: SessionId },
+    plugin?: string,
   ): Promise<boolean> {
-    if (await this.#kernel.runCommand(name, argument, scope)) return true
+    if (await this.#kernel.runCommand(name, argument, scope, plugin)) return true
     const owner = [...this.#members.values()].find((member) =>
-      member.enabled && member.proc?.contributions.some((entry) => entry.kind === 'command' && entry.name === name))
+      member.enabled && member.proc?.contributions.some((entry) => entry.kind === 'command' && entry.name === name && (plugin === undefined || String(entry.owner) === plugin)))
     if (!owner?.proc) return false
     // The command exists over there; a failure is an answer, not an absence.
     const profile = this.#browserResolver(scope)
@@ -2671,12 +3948,35 @@ export class SupervisedExtensionHost {
    * proc runs no plugins, so whether one with this id is already installed,
    * and would be replaced, is the host's to answer from its own inventory.
    */
-  async inspectPlugin(specifier: string): Promise<InspectedPlugin> {
-    const inspected = await this.#installer.call('plugin/inspect', { specifier })
+  async inspectPlugin(specifier: string, options: { readonly index?: string | null; readonly projectPlugin?: string; readonly gitCommit?: string } = {}): Promise<InspectedPlugin & { readonly refused?: string }> {
+    const { baselineDigest, update, ...inspected } = await this.#inspectResolved(await this.#resolveIndexed(specifier, options.index), options.gitCommit)
+    // An update lists only what changes against the manifest agreed to. An
+    // installed copy that is not that manifest is no baseline, so the dialog
+    // shows every grant instead, as for a first install.
+    const agreed = update !== undefined && baselineDigest !== undefined
+      && (await this.#consent.entry(inspected.id).catch(() => undefined))?.manifest === baselineDigest
+    const refused = await this.#installRefusal(inspected, options.projectPlugin)
     return {
       ...inspected,
+      ...(agreed ? { update } : {}),
       alreadyInstalled: this.#members.has(inspected.id),
+      ...(refused ? { refused } : {}),
     }
+  }
+
+  /**
+   * Why a package is not installed here, said before anything is copied:
+   * what it needs of this computer, and — for an Install a project's row
+   * started — whether it is that row's plugin, in the version range and the
+   * pinned build the project names for it.
+   */
+  async #installRefusal(inspected: InspectedPlugin, projectPlugin: string | undefined): Promise<string | null> {
+    const unmet = requirementsRefusal(inspected.name, inspected.requires)
+    if (unmet) return `${unmet} Nothing was installed.`
+    if (projectPlugin === undefined) return null
+    const root = this.#workspace.root
+    if (root === null) return 'No project is open, so there is nothing to install it for.'
+    return projectInstallRefusal(root, projectPlugin, inspected)
   }
 
   /**
@@ -2688,26 +3988,53 @@ export class SupervisedExtensionHost {
    * the person was shown. The install is refused unless the copy it makes
    * has exactly that manifest, and that digest, not the copy's, is what the
    * consent record keeps.
+   *
+   * `packageDigest` is the digest `inspectPlugin` reported for the whole
+   * package shown, where it reported one. A git source is also held to the
+   * commit shown, fetched by its SHA even if the tag moves.
    */
-  async installPlugin(specifier: string, manifestDigest: string): Promise<string> {
+  async installPlugin(
+    specifier: string,
+    manifestDigest: string,
+    options: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string } = {},
+  ): Promise<string> {
     // An older version of the same plugin stops before its files are
     // replaced: a process left running through the install could rewrite the
     // new manifest before the host records it. The id comes from inspecting
     // the package, which runs none of its code.
-    const inspected = await this.#installer.call('plugin/inspect', { specifier })
-    if (inspected.manifestDigest !== manifestDigest) {
-      throw new Error(
-        `The manifest of ${inspected.id} changed after it was shown to you, so nothing was installed. ` +
-          'Read it again before installing.',
-      )
+    const resolved = await this.#resolveIndexed(specifier, options.index)
+    const gitCommit = options.gitCommit
+    if (isGitSpecifier(resolved.specifier) && gitCommit === undefined) {
+      throw new Error('Read this git source again before installing so the reviewed commit can be used.')
     }
+    const shown = options.packageDigest
+    const changed = (what: string, id: string): Error => new Error(
+      `The ${what} of ${id} changed after it was shown to you, so nothing was installed. Read it again before installing.`,
+    )
+    if (shown !== undefined && resolved.packageDigest !== undefined && shown !== resolved.packageDigest) {
+      throw changed('package', resolved.id ?? specifier)
+    }
+    const inspected = await this.#inspectResolved(resolved, gitCommit)
+    if (inspected.manifestDigest !== manifestDigest) throw changed('manifest', inspected.id)
+    if (shown !== undefined && inspected.packageDigest !== shown) throw changed('package', inspected.id)
+    // Asked again here, not only when it was shown: the computer, or the project's file, may have changed since.
+    const refused = await this.#installRefusal(inspected, options.projectPlugin)
+    if (refused) throw new Error(refused)
     if (this.#members.get(inspected.id)?.uninstalling) {
       throw new Error(`${inspected.name} is being uninstalled; install it again once that is done.`)
     }
-    return this.#serially(inspected.id, () => this.#install(inspected.id, inspected.name, specifier, manifestDigest))
+    const packageDigest = resolved.packageDigest ?? shown ?? (options.projectPlugin !== undefined ? inspected.packageDigest : undefined)
+    return this.#serially(inspected.id, () => this.#install(inspected.id, inspected.name, resolved.specifier, manifestDigest, {
+      ...(packageDigest ? { packageDigest } : {}),
+      ...(gitCommit !== undefined ? { gitCommit } : {}),
+      ...(resolved.index ? { index: resolved.index } : {}),
+    }))
   }
 
-  async #install(id: string, name: string, specifier: string, manifestDigest: string): Promise<string> {
+  async #install(
+    id: string, name: string, specifier: string, manifestDigest: string,
+    held: { readonly packageDigest?: string; readonly index?: string; readonly gitCommit?: string } = {},
+  ): Promise<string> {
     const existing = this.#members.get(id)
     if (existing?.uninstalling) throw new Error(`${name} is being uninstalled; install it again once that is done.`)
     if (existing) await this.#stop(existing)
@@ -2715,26 +4042,28 @@ export class SupervisedExtensionHost {
     // cannot be written then leaves the installed version's files as they
     // were, and a copy that fails puts the earlier entry back, so the version
     // that was running still matches what the person agreed to for it.
-    let previous: string | undefined
+    // The whole entry, so a failed install puts back the copy kept for rollback's digest as well.
+    let previous: ConsentEntry | undefined
     try {
-      previous = await this.#consent.record(id, manifestDigest)
+      previous = await this.#consent.entry(id)
+      await this.#consent.record(id, manifestDigest)
     } catch (error) {
       if (existing?.enabled) await this.#start(existing)
       throw error
     }
     try {
-      const installed = await this.#installer.call('plugin/install', { specifier, manifestDigest })
+      const installed = await this.#installer.call('plugin/install', { specifier, manifestDigest, ...held })
       if (installed.id !== id) throw new Error(`The package installed as ${JSON.stringify(installed.id)}, not ${JSON.stringify(id)}.`)
     } catch (error) {
       // The install did not happen, so the version that was running comes back.
-      await this.#consent.restore(id, previous).catch((restoreError: unknown) =>
+      await this.#consent.put(id, previous).catch((restoreError: unknown) =>
         this.#logger.error?.('the plugin consent record could not be put back', { plugin: id, error: String(restoreError) }),
       )
       if (existing?.enabled) await this.#start(existing)
       throw error
     }
     const directory = join(this.#root, id)
-    const member = this.#members.get(id) ?? { id, directory, proc: null, enabled: true, problem: null, config: null, identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0 }
+    const member = this.#members.get(id) ?? { id, directory, proc: null, enabled: true, problem: null, config: this.#installedPluginConfig(id), identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0, app: null, log: [], lastExit: null, actions: [] }
     this.#members.set(id, member)
     if (member !== existing && existing) await this.#stop(existing)
     member.directory = directory
@@ -2742,6 +4071,181 @@ export class SupervisedExtensionHost {
     member.problem = null
     await this.#start(member)
     return id
+  }
+
+  /**
+   * The open project's `.harnessdesk/plugins.json`, each plugin it names
+   * stood against what is installed here; null with no project open.
+   */
+  async projectPlugins(): Promise<ProjectPlugins | null> {
+    const root = this.#workspace.root
+    if (root === null) return null
+    return standProjectPlugins(root, (id) => this.#factsOf(id))
+  }
+
+  /**
+   * Pins the installed copy of `pluginId` in the open project: its version
+   * range, build digest and source, the entry's settings kept. Answers
+   * the project as it then stands.
+   */
+  async pinToProject(pluginId: string): Promise<ProjectPlugins> {
+    const root = this.#workspace.root
+    if (root === null) throw new Error('No project is open to pin it in.')
+    if (this.#kernelPluginIds().has(pluginId)) throw new Error('A built-in plugin is part of HarnessDesk; there is nothing to pin.')
+    await this.#serially(pluginId, async () => {
+      const member = this.#members.get(pluginId)
+      if (!member) throw new Error(`${pluginId} is not installed.`)
+      const { package: pkg, bytes } = await readInstalledManifest(member.directory)
+      // Keep the manifest, consent and package record together through an update or rollback.
+      if (pkg.manifest.id !== pluginId || !(await this.#consent.matches(pluginId, bytes))) throw new Error(MANIFEST_CHANGED)
+      const installed = await readInstallRecord(pluginId, this.#root)
+      await pinProjectPlugin(root, pluginId, {
+        ...(pkg.manifest.version !== undefined ? { version: pkg.manifest.version } : {}),
+        digest: manifestDigest(bytes),
+        ...(installed.digest !== undefined ? { packageDigest: installed.digest } : {}),
+        source: pkg.manifest.source ?? { kind: 'local', path: member.directory },
+      })
+    })
+    return standProjectPlugins(root, (id) => this.#factsOf(id))
+  }
+
+  /** What a project is held against for `id`: a built-in, the copy that last started, or the copy on disk. */
+  async #factsOf(id: string): Promise<InstalledPluginFacts | undefined> {
+    const own = this.#kernel.plugins().find((plugin) => plugin.identity.id === id)
+    if (own) return { builtin: true, ...(own.configSchema ? { configSchema: own.configSchema } : {}) }
+    const member = this.#members.get(id)
+    if (!member) return undefined
+    if (member.facts) return member.facts
+    try {
+      const { package: pkg, bytes } = await readInstalledManifest(member.directory)
+      const installed = await readInstallRecord(id, this.#root).catch(() => undefined)
+      return installedFacts(pkg.manifest, bytes, installed?.digest)
+    } catch (error) {
+      return { problem: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /** Why the project an admitted call runs in refuses the installed plugin a process runs, or null. */
+  async #projectRefusalFor(proc: PluginHostProcess, scope: ScopeQuery): Promise<string | null> {
+    const member = [...this.#members.values()].find((candidate) => candidate.proc === proc)
+    if (!member) return null
+    const lease = scope.workspaceRoot === undefined ? undefined : { root: scope.workspaceRoot, enterCheckout: scope.enterCheckout === true }
+    return projectRefusal(proc.projectRootFor(lease), member.id, member.facts)
+  }
+
+  /**
+   * The reload door, for `harnessdesk plugin dev`: loads the plugin the
+   * person installed by path from `folder` again, from that folder.
+   *
+   * It reaches only a plugin whose recorded folder has the same real path as
+   * `folder`, so a link cannot point it at another, and never one installed
+   * from npm or built in. It never installs, never turns on a plugin that is
+   * off and never changes what one may do: the folder's manifest has to be
+   * the one the person agreed to, byte for byte, or nothing is loaded and the
+   * window asks them with the install dialog (`plugin/review`).
+   *
+   * The new copy is made and checked while the old code runs on; only then
+   * is the old process stopped, the copy moved in and a new one started. A
+   * call under way when it stops fails as at any stop, and a job ends as at
+   * any stop. A copy that is refused leaves the old code running. A copy
+   * whose code does not start leaves the plugin stopped, with the reason on
+   * its page, until a later save loads one that does: the old code is not
+   * kept running behind a failure, which would hide it.
+   */
+  async reloadPlugin(folder: string, fingerprint: string): Promise<PluginReloadResult> {
+    const notInstalled: PluginReloadResult = {
+      outcome: 'notInstalled', plugin: null,
+      message: 'No plugin on this desk was installed from this folder. Install it once from Customize › Plugins › Add plugin; saves reload it from then on.',
+    }
+    const real = await realpath(folder).catch(() => null)
+    if (!real) return notInstalled
+    const reached: Member[] = []
+    const unproven: Member[] = []
+    for (const member of this.#members.values()) {
+      const from = await installedFrom(member.directory)
+      if (!from) continue
+      const match = await sourceMatch(from, real)
+      if (match === 'same') reached.push(member)
+      else if (match === 'unproven') unproven.push(member)
+    }
+    if (reached.length === 0 && unproven.length > 0) {
+      return this.#reloadRefused(unproven[0]!, 'it was installed before HarnessDesk recorded which folder a plugin came from. Install it again from this folder once, in Customize › Plugins, and saves reload it from then on')
+    }
+    if (reached.length === 0) return notInstalled
+    // Read as an install reads it, importing nothing.
+    let inspected: Awaited<ReturnType<typeof inspectPackage>>
+    try {
+      inspected = await inspectPackage(real)
+    } catch (error) {
+      const member = reached[0]!
+      return this.#reloadRefused(member, `its manifest could not be read: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const member = reached.find((one) => one.id === inspected.manifest.id) ?? reached[0]!
+    if (member.uninstalling) return this.#reloadRefused(member, 'it is being uninstalled')
+    return this.#serially(member.id, () => this.#reload(member, real, inspected.manifest.id, inspected.manifestDigest, fingerprint))
+  }
+
+  async #reload(member: Member, real: string, manifestId: string, digest: string, fingerprint: string): Promise<PluginReloadResult> {
+    const name = member.identity?.name ?? member.id
+    const plugin = { id: member.id, name }
+    if (member.uninstalling || this.#members.get(member.id) !== member) return this.#reloadRefused(member, 'it is being uninstalled')
+    if (this.#kernelPluginIds().has(member.id)) {
+      return this.#reloadRefused(member, 'HarnessDesk now ships a plugin with the same id, so the installed copy stays off')
+    }
+    if (!member.enabled) {
+      return { outcome: 'refused', plugin, message: `${name} is off, so nothing was loaded. Turn it on in Customize › Plugins to reload it.` }
+    }
+    // Read again in the queue: an install from another folder that went
+    // ahead of this reload is the person's later word, and stands.
+    const from = await installedFrom(member.directory)
+    if (!from) return this.#reloadRefused(member, 'where it was installed from is no longer recorded')
+    if (await sourceMatch(from, real) !== 'same') {
+      return this.#reloadRefused(member, 'it was installed again from another folder while this save was read')
+    }
+    if (manifestId !== member.id || !(await this.#consent.agreedTo(member.id, digest).catch(() => false))) {
+      this.#emit({ type: 'plugin/review', pluginId: member.id, name, source: real, manifestDigest: digest })
+      return {
+        outcome: 'review', plugin,
+        message: `${name}: its manifest changed, so nothing was loaded. HarnessDesk is showing what it now asks for; the new code loads once you agree there.`,
+      }
+    }
+    let staged
+    try {
+      staged = await stageReload(this.#root, member.id, { path: from.path, real }, digest, fingerprint)
+    } catch (error) {
+      if (error instanceof FolderMovedError) return { outcome: 'moved', plugin, message: error.message }
+      return this.#reloadRefused(member, error instanceof Error ? error.message : String(error))
+    }
+    if (member.uninstalling || !member.enabled || this.#members.get(member.id) !== member) {
+      await staged.discard()
+      return this.#reloadRefused(member, 'it was turned off or uninstalled while it was copied')
+    }
+    // The old process stops before its files are replaced, as at an install:
+    // one left running could rewrite the new copy before it starts.
+    await this.#stop(member)
+    try {
+      await staged.commit()
+    } catch (error) {
+      await staged.discard()
+      await this.#start(member)
+      return this.#reloadRefused(member, `the new copy could not be moved in (${error instanceof Error ? error.message : String(error)}), so the copy that was running was started again`)
+    }
+    remember(member.log, `${new Date().toISOString()} Reloaded from ${real} by the command line.`)
+    member.problem = null
+    await this.#start(member)
+    const now = this.#describe(member)
+    if (now.state.type === 'failed') {
+      return {
+        outcome: 'failed', plugin,
+        message: `${name}: the new code did not start. ${sentence(now.state.message)} It stays stopped, with this reason on its page, until a save loads code that starts.`,
+      }
+    }
+    return { outcome: 'reloaded', plugin, message: `${name}: reloaded.` }
+  }
+
+  #reloadRefused(member: Member, why: string): PluginReloadResult {
+    const name = member.identity?.name ?? member.id
+    return { outcome: 'refused', plugin: { id: member.id, name }, message: `${name} was not reloaded: ${why}.` }
   }
 
   /**
@@ -2784,10 +4288,150 @@ export class SupervisedExtensionHost {
     // entry in the record. One left behind grants nothing new: a later install
     // of the same id writes its own before it copies anything.
     this.#members.delete(pluginId)
+    this.#retireLines(pluginId)
     this.#emit({ type: 'plugin/removed', instanceId: installedInstanceId(pluginId) })
     await this.#consent.forget(pluginId).catch((error: unknown) =>
       this.#logger.error?.('the plugin consent record could not forget an uninstalled plugin', { plugin: pluginId, error: String(error) }),
     )
+  }
+
+  // ------------------------------------------------- updates, rollback and the index
+
+  /** The plugin index as last read in this run. */
+  #index: { url: string | null; entries: readonly PluginIndexEntry[]; problem?: string; readAt?: number } = { url: null, entries: [] }
+  /** The read of the index under way, which a caller asking meanwhile shares rather than reading again. */
+  #indexRead: { readonly url: string; readonly done: Promise<void> } | null = null
+
+  /**
+   * The plugin index at `url`, read again when `refresh` is true or when it
+   * has not been read at that address in this run. Never on a timer: the
+   * window asks when Customize › Plugins opens, on Check for updates and when
+   * the person refreshes, and a read already under way answers every caller.
+   * The installer process reads it, as it fetches packages.
+   */
+  async readPluginIndex(url: string | null, refresh = false): Promise<PluginIndexState> {
+    if (url === null) {
+      this.#indexRead = null
+      this.#index = { url: null, entries: [] }
+    } else if (this.#indexRead?.url === url) {
+      await this.#indexRead.done
+    } else if (refresh || this.#index.url !== url || this.#index.readAt === undefined) {
+      const read: { readonly url: string; readonly done: Promise<void> } = { url, done: this.#fetchIndex(url, (): boolean => this.#indexRead === read) }
+      this.#indexRead = read
+      try {
+        await read.done
+      } finally {
+        if (this.#indexRead === read) this.#indexRead = null
+      }
+    }
+    const { problem, readAt } = this.#index
+    return { url: this.#index.url, entries: this.#index.entries, ...(problem ? { problem } : {}), ...(readAt !== undefined ? { readAt } : {}) }
+  }
+
+  /** Reads the index at `url`, keeping what it read only while `current` says no other address replaced it meanwhile. */
+  async #fetchIndex(url: string, current: () => boolean): Promise<void> {
+    const readAt = Date.now()
+    try {
+      const { entries } = await this.#installer.call('plugin/index/fetch', { url })
+      if (current()) this.#index = { url, entries, readAt }
+    } catch (error) {
+      if (current()) this.#index = { url, entries: [], problem: error instanceof Error ? error.message : String(error), readAt }
+    }
+  }
+
+  /**
+   * A specifier as the installer reads it. `index:<id>@<version>` names an
+   * entry of the index at `index`: its npm package, or its git commit and
+   * folder, held to the digest the index lists for it.
+   */
+  async #resolveIndexed(specifier: string, index: string | null | undefined): Promise<{
+    readonly specifier: string
+    readonly packageDigest?: string
+    readonly index?: string
+    readonly id?: string
+  }> {
+    const named = parseIndexSpecifier(specifier)
+    if (!named) return { specifier }
+    if (!index) throw new Error('No plugin index is set, so there is nothing to install from it.')
+    const state = await this.readPluginIndex(index)
+    if (state.problem) throw new Error(state.problem)
+    const entry = state.entries.find((candidate) => candidate.id === named.id && candidate.version === named.version)
+    if (!entry) throw new Error(`The plugin index does not list ${named.id} ${named.version}.`)
+    if (entry.unavailable) throw new Error(entry.unavailable)
+    const source = entry.source
+    return {
+      specifier: source.kind === 'npm'
+        ? source.specifier
+        : gitSpecifier({ url: source.url, ref: source.commit, ...(source.directory ? { directory: source.directory } : {}) }),
+      packageDigest: entry.digest,
+      index,
+      id: entry.id,
+    }
+  }
+
+  /** Inspects in the installer proc; a package from the index must be the plugin the index names. */
+  async #inspectResolved(resolved: { readonly specifier: string; readonly packageDigest?: string; readonly id?: string }, gitCommit?: string): Promise<InspectedPlugin> {
+    const inspected = await this.#installer.call('plugin/inspect', {
+      specifier: resolved.specifier,
+      ...(resolved.packageDigest ? { packageDigest: resolved.packageDigest } : {}),
+      ...(gitCommit !== undefined ? { gitCommit } : {}),
+    })
+    if (resolved.id !== undefined && inspected.id !== resolved.id) {
+      throw new Error(`The index lists this package as ${resolved.id}, but its manifest names ${inspected.id}, so nothing was installed.`)
+    }
+    return inspected
+  }
+
+  /**
+   * Asks the source of each plugin installed from npm, git or the index for
+   * something newer, or of one plugin. Installs nothing.
+   */
+  async checkPluginUpdates(options: { readonly pluginId?: string; readonly index: string | null }): Promise<PluginUpdatesResult> {
+    const members = [...this.#members.values()].filter((member) =>
+      !member.uninstalling &&
+      (options.pluginId === undefined || member.id === options.pluginId) &&
+      (member.identity?.source.kind === 'npm' || member.identity?.source.kind === 'git' || member.installed?.fromIndex === true))
+    const fromIndex = options.index !== null && members.some((member) => member.installed?.fromIndex)
+    // A check asks the index again, as it asks every other source.
+    const index = fromIndex ? await this.readPluginIndex(options.index, true) : null
+    const updates = members.length === 0 ? [] : await this.#installer.call('plugin/updates', {
+      plugins: members.map((member) => member.id),
+      index: index && !index.problem ? index.entries : null,
+    }, { timeoutMs: PLUGIN_UPDATES_TIMEOUT_MS * (this.#options.requestTimeoutScale ?? 1) })
+    return { checkedAt: Date.now(), updates }
+  }
+
+  /**
+   * Puts back the copy a plugin's last update replaced. The consent record
+   * is swapped first, as an install writes it before copying: the copy that
+   * comes back is held to the manifest agreed to for it, and the copy it
+   * replaces is kept, so a second rollback undoes the first.
+   */
+  async rollbackPlugin(pluginId: string): Promise<void> {
+    const member = this.#members.get(pluginId)
+    if (!member) throw new Error('Built-in plugins are part of HarnessDesk and have no earlier copy.')
+    if (member.uninstalling) throw new Error(`${member.identity?.name ?? pluginId} is being uninstalled.`)
+    return this.#serially(pluginId, () => this.#rollback(member))
+  }
+
+  async #rollback(member: Member): Promise<void> {
+    const name = member.identity?.name ?? member.id
+    const before = await this.#consent.entry(member.id)
+    if (!before?.previous) throw new Error(`There is no earlier copy of ${name} to go back to.`)
+    await this.#stop(member)
+    try {
+      await this.#consent.put(member.id, { manifest: before.previous, previous: before.manifest })
+      await this.#installer.call('plugin/rollback', { pluginId: member.id, expect: before.previous })
+    } catch (error) {
+      await this.#consent.put(member.id, before).catch((restoreError: unknown) =>
+        this.#logger.error?.('the plugin consent record could not be put back', { plugin: member.id, error: String(restoreError) }),
+      )
+      await this.#start(member)
+      throw error
+    }
+    member.problem = null
+    await this.#start(member)
+    this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
   }
 
   async dispose(): Promise<void> {
@@ -2824,6 +4468,14 @@ export class SupervisedExtensionHost {
   }
 
   /** The proc that answers a namespaced id, by the prefix it carries. */
+  /** A manifest's actions, read by the one rule; a list the host cannot read in full gives none. */
+  #readActions(manifest: PluginManifest): readonly PluginAction[] {
+    const read = readPluginActions(manifest.actions)
+    const problem = manifestActionsProblem(manifest) ?? read.problem
+    if (problem) this.#logger.warn?.('a plugin declares actions the host cannot read, so it has none', { plugin: manifest.id, problem })
+    return read.actions
+  }
+
   #processFor(id: ContributionId): PluginHostProcess | null {
     for (const member of this.#members.values()) {
       if (member.enabled && member.proc?.owns(id)) return member.proc
@@ -2845,6 +4497,25 @@ export class SupervisedExtensionHost {
   #emit(event: ExtensionEvent): void {
     for (const listener of this.#listeners) listener(event)
   }
+}
+
+/**
+ * What `appPage` gives the desk for the page it served, to hand back to
+ * `connectApp`: the page's line is then bound to the plugin as `appPage`
+ * found it. Opaque: what it binds is kept here.
+ */
+export interface AppPageTicket {
+  readonly plugin: string
+}
+
+/** One open page's line to its plugin, bound to the plugin as it was when the page opened (`connectApp`). */
+interface AppLine {
+  readonly pluginId: string
+  readonly member: Member | undefined
+  readonly generation: number
+  /** False when the page could not be sent the event. */
+  readonly onEvent: (name: string, data: AppJson) => unknown
+  readonly onClosed: (reason: string) => void
 }
 
 /** An installed plugin, as the host keeps it: its directory, and its proc when it has one. */
@@ -2869,10 +4540,80 @@ interface Member {
   uninstalling: boolean
   /** Moves on with every start and stop; a start that finds it moved was overtaken. */
   generation: number
+  /** The steps that wait for a person, from the agreed manifest; empty until one has matched. */
+  actions: readonly PluginAction[]
+  /** The screen its installed manifest declares, agreed to or not; null when it has none. */
+  app: MemberApp | null
+  /** How its process last quit on its own; drawn only once the desk has stopped restarting it. */
+  lastExit: PluginExit | null
+  /** The last stop for a limit, kept past the restart until the plugin is turned off, updated or removed. */
+  lastStop?: { readonly at: number; readonly cause: 'memory' | 'unresponsive'; readonly reason: string } | null
+  /** Its process's recent stderr and exits, newest last, for Show its log. */
+  log: string[]
+  /** Why the screen its manifest declares is not shown: it does not name `ctx.app` in `proposedApi`. */
+  screenProblem?: string | undefined
+  /** Whether that was logged already: said once per install, not at every start. */
+  screenReported?: boolean
+  /** The proposed APIs its manifest named when it last started. */
+  proposedApi?: readonly string[]
+  /** Whether proposed APIs were allowed when it last started. */
+  proposalsAllowed?: boolean
+  /** What a project's `.harnessdesk/plugins.json` is held against: the copy it last started from. */
+  facts?: InstalledPluginFacts
+  /** What its install recorded: the package's digest and the copy kept for rollback. Read at every start. */
+  installed?: PluginInstallRecord | undefined
+}
+
+/** What a project's file holds an installed copy to, read from its manifest and the bytes it was parsed from. */
+const installedFacts = (manifest: PluginManifest, bytes: Uint8Array, packageDigest: string | undefined): InstalledPluginFacts => ({
+  ...(manifest.version !== undefined ? { version: manifest.version } : {}),
+  digest: manifestDigest(bytes),
+  ...(packageDigest !== undefined ? { packageDigest } : {}),
+  ...(manifest.configSchema ? { configSchema: manifest.configSchema } : {}),
+})
+
+/** Keeps the last lines of a plugin's log, each cut to a readable length. */
+const LOG_LINES = 200
+
+/** What the desk draws for a plugin's screen. */
+const appInfo = (member: Member): PluginAppInfo => ({
+  icon: member.app?.icon ?? null,
+  ...(member.proc?.failed && member.lastExit ? { stopped: member.lastExit } : {}),
+})
+
+/**
+ * Whether a plugin's recorded source is the folder whose real path is `real`.
+ * A record with a real path is compared by it. One written before real paths
+ * were recorded is the same folder only while its path leads nowhere else;
+ * a path that leads to `real` through a link is `unproven`, and refused.
+ */
+const sourceMatch = async (from: { readonly path: string; readonly real: string | null }, real: string): Promise<'same' | 'unproven' | 'other'> => {
+  if (from.real !== null) return from.real === real ? 'same' : 'other'
+  const now = await realpath(from.path).catch(() => null)
+  if (now !== real) return 'other'
+  return now === from.path ? 'same' : 'unproven'
+}
+
+/** Text that ends as a sentence does, so another can follow it. */
+const sentence = (text: string): string => {
+  const trimmed = text.trim()
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`
+}
+
+const remember = (log: string[], line: string): void => {
+  log.push(line.length > 500 ? `${line.slice(0, 500)}…` : line)
+  if (log.length > LOG_LINES) log.splice(0, log.length - LOG_LINES)
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> & object =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** A panel keeps its desk drawing without the phone grant; only the grant the person agreed to lets it list the phone. */
+const withoutPhone = (entry: CapabilityContribution, phone: boolean): CapabilityContribution => {
+  if (phone || entry.kind !== 'ui' || (entry.surfaces === undefined && entry.card === undefined)) return entry
+  const { surfaces: _phone, card: _card, ...desk } = entry
+  return desk
+}
 
 /** The instance id the host gives an installed plugin, the same in every process it runs in. */
 export const installedInstanceId = (id: string): PluginInstanceId => pluginInstanceId(`${id}#installed`)

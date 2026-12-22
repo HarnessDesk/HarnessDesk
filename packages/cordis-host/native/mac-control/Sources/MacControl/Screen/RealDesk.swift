@@ -216,6 +216,14 @@ import MacControlCore
         }
         return moved && sized
     }
+    func isResizable(_ window: DeskWindow) -> Bool {
+        guard let element = element(window) else { return true }
+        AXUIElementSetMessagingTimeout(element, fitTimeout)
+        var settable = DarwinBoolean(false)
+        // Unknown counts as resizable: the fit is tried, and its read-back says what happened.
+        guard AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &settable) == .success else { return true }
+        return settable.boolValue
+    }
     func isFullScreen(_ window: DeskWindow) -> Bool {
         if window.fullScreen { return true }
         guard let element = element(window) else { return false }
@@ -235,7 +243,102 @@ import MacControlCore
         guard let index = ScreenFit.displayIndex(for: frame, displays: displays.map(\.frame)) else { return nil }
         return displays[index]
     }
-    func raise(_ window: DeskWindow) {
+    @discardableResult func raise(_ window: DeskWindow) async -> Bool {
+        await bringForward(window) { [unowned self] in
+            self.isFront(window.pid) && ScreenRaise.inFront(window: window.id, pid: window.pid, windows: self.layers(fresh: true))
+        }
+    }
+    func raiseRefusal(_ window: DeskWindow) -> ControlFailure? {
+        let covering = ScreenRaise.coveringWindows(window: window.id, pid: window.pid, windows: layers(fresh: true), desk: hostPids)
+        let refused = ScreenRaise.refusedBy(pid: window.pid, over: ScreenRaise.owners(of: covering), front: frontPid, mayCover: mayCover, mayTakeFront: mayTakeFront)
+        // An owner with no bundle id is refused for whatever it is, which is the strict reading: a helper process's
+        // window over the target (the menu bar's, say) is refused like a password manager's. The log says which, by
+        // pid, layer and size alone, and once for a refusal that the steps of a raise read again.
+        if let refused, bundleOf(refused) == nil,
+           let line = unnamedRefusals.line(owner: refused, covering: covering, now: ProcessInfo.processInfo.systemUptime) { streamLog(line) }
+        return coveredFailure(naming: refused)
+    }
+    private var unnamedRefusals = UnnamedRefusalLog()
+    /// What a raise of the app at `appURL` would be refused for now, before it is launched: the front app, which the
+    /// raise takes the front from, and, for an app that is already running, what is over any window it has. nil when
+    /// it may (`ScreenRaise.refusedBeforeOpening`). A window the app has not made yet is read once it exists.
+    private func refusalBeforeOpening(_ appURL: URL) -> Int32? {
+        let running = Bundle(url: appURL)?.bundleIdentifier
+            .flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first { !$0.isTerminated } }
+        let pid = running?.processIdentifier
+        return ScreenRaise.refusedBeforeOpening(app: pid, windows: pid.map { appWindows(pid: $0) } ?? [], over: layers(fresh: true), desk: hostPids,
+                                                front: frontPid, mayCover: mayCover, mayTakeFront: mayTakeFront)
+    }
+    private var frontPid: Int32? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+    private func bundleOf(_ pid: Int32) -> String? { NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }
+    /// Whether a raise may go over a window of `other`'s: not the desk app's own ordinary window, a password manager,
+    /// a security control or surface, or an owner it cannot name (`ScreenRaise.mayRaise`).
+    private func mayCover(_ other: Int32) -> Bool {
+        ScreenRaise.mayRaise(over: bundleOf(other), ownedByDesk: hostPids.contains(other), neverAllowed: policy.neverAllowed)
+    }
+    /// Whether a raise may take the front from `other`, the front app. The desk app left in front is not covered by a
+    /// raise beside it; a password manager or a prompt is not to be taken from, overlapping or not.
+    private func mayTakeFront(_ other: Int32) -> Bool {
+        hostPids.contains(other) || ScreenRaise.mayRaise(over: bundleOf(other), ownedByDesk: false, neverAllowed: policy.neverAllowed)
+    }
+    /// `covered`, naming the app a raise would cover (the desk app's window, a password manager, a security surface)
+    /// or take the front from (a password manager, a security surface); nil when no app was named. The words that
+    /// reach the phone are the host's: the name stays in the helper's message (`coveredApp:<bundle id>`).
+    private func coveredFailure(naming refused: Int32?) -> ControlFailure? {
+        guard let refused else { return nil }
+        if let bundle = bundleOf(refused) { return ControlFailure(ScreenCode.covered, "coveredApp:\(bundle)") }
+        return ControlFailure(ScreenCode.covered, "A window or alert is in front of this app.")
+    }
+    func inFrontOf(_ window: DeskWindow) -> String? {
+        if let pid = ScreenRaise.over(window: window.id, pid: window.pid, windows: layers(fresh: true)) {
+            return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        }
+        guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != window.pid else { return nil }
+        return front.bundleIdentifier
+    }
+    /// Asks for the window in front, then reads whether `there` holds. A helper is a background process, and since
+    /// macOS 14 cooperative activation lets the system ignore its `activate` and the AX frontmost flag without a
+    /// word (iOS hands-on 12-17: the window stayed behind another app's). When the ask did not take, the app is
+    /// opened again through Launch Services with `activates`, which macOS honours from any process (an app with a
+    /// window open gets a reopen, which opens nothing new), and the window is raised and read again.
+    ///
+    /// The refusal (`raiseRefusal`) is read afresh before each of those steps, not once before the first: the waits
+    /// between them are long enough for a password manager or a security prompt to come up, and the Launch Services
+    /// activation is the one step that is honoured whatever is in front. A step the refusal stops is not taken, and
+    /// neither are the ones after it; false then, with `raiseRefusal` still naming what stopped it.
+    private func bringForward(_ window: DeskWindow, until there: () -> Bool) async -> Bool {
+        let outcome = await ScreenRaise.bringForward(
+            there: there,
+            refused: { self.raiseRefusal(window) != nil },
+            ask: { self.askForward(window) },
+            settle: { await self.settle(there, tries: $0) },
+            reopen: { await self.reopenActivating(window) })
+        switch outcome {
+        case .reached: return true
+        case .reachedByReopening:
+            streamLog("raise: the request was ignored; reopening the app brought the window in front")
+            return true
+        case .ignored:
+            streamLog("raise: the window did not come in front")
+            return false
+        case .refused:
+            streamLog("raise: stopped, a window that must not be covered came up")
+            return false
+        }
+    }
+    /// Opens the app again through Launch Services with `activates`. False when the app is gone. Only the step of a
+    /// raise that `ScreenRaise.bringForward` takes after reading the refusal: nothing else here activates an app.
+    private func reopenActivating(_ window: DeskWindow) async -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: window.pid), !app.isTerminated, let url = app.bundleURL else { return false }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        configuration.addsToRecentItems = false
+        configuration.createsNewApplicationInstance = false
+        _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        return true
+    }
+    /// The requests that bring a window in front; macOS may ignore any of them.
+    private func askForward(_ window: DeskWindow) {
         if let app = NSRunningApplication(processIdentifier: window.pid), !app.isActive { app.activate(options: []) }
         let root = AXUIElementCreateApplication(window.pid)
         AXUIElementSetMessagingTimeout(root, fitTimeout)
@@ -281,7 +384,7 @@ import MacControlCore
     func apps() -> [CatalogApp] {
         let running = NSWorkspace.shared.runningApplications.compactMap { app -> CatalogApp? in
             guard app.activationPolicy == .regular, let bundleId = app.bundleIdentifier else { return nil }
-            return CatalogApp(bundleId: bundleId, name: app.localizedName ?? bundleId, running: true)
+            return CatalogApp(bundleId: bundleId, name: app.localizedName ?? bundleId, running: true, lastUsed: app.bundleURL.flatMap(lastUsed))
         }
         var installed: [CatalogApp] = [], visited = 0
         // The system's own apps (Calculator, TextEdit, Preview and the rest, with Utilities) live in /System/Applications.
@@ -295,10 +398,23 @@ import MacControlCore
                 guard url.pathExtension.lowercased() == "app" else { continue }
                 guard let bundle = Bundle(url: url), let bundleId = bundle.bundleIdentifier else { continue }
                 let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String ?? url.deletingPathExtension().lastPathComponent
-                installed.append(CatalogApp(bundleId: bundleId, name: name, running: false))
+                installed.append(CatalogApp(bundleId: bundleId, name: name, running: false, lastUsed: lastUsed(url)))
             }
         }
-        return screenAppCatalog(running: running, installed: installed, neverAllowed: policy.neverAllowed)
+        return screenAppCatalog(running: running, installed: installed, neverAllowed: policy.neverAllowed, dock: dockOrder())
+    }
+
+    /// The Dock's apps, left to right, read fresh each call (the person may have changed it); only the bundle ids leave here.
+    private func dockOrder() -> [String] {
+        guard let tiles = CFPreferencesCopyAppValue("persistent-apps" as CFString, "com.apple.dock" as CFString) else { return [] }
+        return screenDockOrder(["persistent-apps": tiles])
+    }
+
+    /// When the app was last opened, as Spotlight keeps it (milliseconds since 1970); nil when Spotlight does not know.
+    private func lastUsed(_ url: URL) -> Double? {
+        guard let item = MDItemCreateWithURL(kCFAllocatorDefault, url as CFURL),
+              let date = MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date else { return nil }
+        return date.timeIntervalSince1970 * 1000
     }
 
     func open(bundleId: String?, url: String?) async throws -> DeskWindow {
@@ -316,8 +432,18 @@ import MacControlCore
             appURL = browser
         }
         guard let appURL else { throw ControlFailure(ScreenCode.badInput, "open needs a bundleId, a url or both.") }
+        // What a raise of this app would be refused for, read before anything is launched: the front app, or a window
+        // over one the app already has. The open goes ahead either way; it is the same refusal `raiseRefusal` reads
+        // once the window exists, and the window is raised after it only if that allows.
+        if refusalBeforeOpening(appURL) != nil {
+            streamLog("open: a window that must not be covered or left is in front; the app is opened without being brought forward")
+        }
+        // Opened, never brought in front by the open itself: `activates` put the app over a password manager or a
+        // security prompt before any refusal was read, and `raiseRefusal` could only be read after it had happened.
+        // The window is raised afterwards, by `StreamSession.start`, through `raiseRefusal` and `raise`. An app that
+        // raises itself when it launches is not something this can stop.
         let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
+        configuration.activates = false
         let opened: NSRunningApplication
         do {
             if let link { opened = try await NSWorkspace.shared.open([link], withApplicationAt: appURL, configuration: configuration) }
@@ -367,11 +493,14 @@ import MacControlCore
     private func configuration(_ target: CaptureTarget, fps: Int) -> SCStreamConfiguration {
         let config = SCStreamConfiguration()
         config.width = target.pixels.width; config.height = target.pixels.height
-        let area = target.area
+        // The window, or the zoomed region of it at up to the display's own pixels.
+        let area = target.captured
         config.sourceRect = CGRect(x: area.x - target.display.frame.x, y: area.y - target.display.frame.y, width: area.width, height: area.height)
         config.scalesToFit = true
-        // The pointer is the phone's own while it holds the session: the person sees where it is.
-        config.showsCursor = true
+        // The desk's own pointer is never in the picture. In direct touch the finger is the pointer, and a Mac arrow
+        // left where the last touch put it reads as stuck; in trackpad mode the phone draws its pointer itself, at
+        // once, and a second one a video frame behind it was a lag on every move (iOS hands-on 12-17).
+        config.showsCursor = false
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
@@ -458,9 +587,11 @@ import MacControlCore
         if let reason = lockReason(fresh: false) { throw ControlFailure(ScreenCode.locked, reason) }
         guard let app = NSRunningApplication(processIdentifier: target.window.pid), !app.isTerminated else { throw ControlFailure(ScreenCode.windowGone, "The app is no longer running.") }
         let named = Set(lookThrough)
+        // One raise for the whole burst: a second ask in the same input would only fight the person at the desk.
+        let burst = RaiseBurst()
         try await inputDevice.deliver(events, frame: target.area, pid: target.window.pid,
-                                      clear: { [unowned self] point, start in try await self.clear(point, start: start, target: target, lookThrough: named) },
-                                      front: { [unowned self] in try await self.bringFront(target) },
+                                      clear: { [unowned self] point, start in try await self.clear(point, start: start, target: target, lookThrough: named, burst: burst) },
+                                      front: { [unowned self] in try await self.bringFront(target, burst: burst) },
                                       // The lock is read again before each event: a batch takes a moment, and nothing is posted to a locked screen.
                                       unlocked: { if let reason = sessionLockReason() { throw ControlFailure(ScreenCode.locked, reason) } },
                                       cancelled: cancelled)
@@ -502,12 +633,14 @@ import MacControlCore
         return windows
     }
     /// Waits, a few milliseconds at a time, for the desk to show what a raise asked for.
-    private func settle(_ done: () -> Bool) async {
-        for _ in 0..<15 where !done() { try? await Task.sleep(nanoseconds: 20_000_000) }
+    private func settle(_ done: () -> Bool, tries: Int = 15) async {
+        for _ in 0..<tries where !done() { try? await Task.sleep(nanoseconds: 20_000_000) }
     }
     /// The streamed app is what a click at `point` reaches, or the event is refused: it is never let through to
-    /// another app's window (`ScreenCover.step`). Only a press raises the app; a hover or a scroll never does.
-    private func clear(_ point: ScreenPoint, start: PointerStart, target: CaptureTarget, lookThrough: Set<UInt32>) async throws {
+    /// another app's window (`ScreenCover.step`). A press or a scroll raises the app once a burst, never over the
+    /// desk app's own window or a password or security app (`ScreenRaise.mayRaise`); a hover never does. A raise
+    /// macOS would not honour is `cannotRaise`.
+    private func clear(_ point: ScreenPoint, start: PointerStart, target: CaptureTarget, lookThrough: Set<UInt32>, burst: RaiseBurst) async throws {
         let pid = target.window.pid
         var blocker: Int32?
         func verdict(fresh: Bool) -> ScreenCoverVerdict {
@@ -550,29 +683,54 @@ import MacControlCore
             blocker = windows.first { $0.alpha > 0 && $0.frame.holds(point.x, point.y) && !transparent.contains($0.id) }?.pid
             return ScreenCover.verdict(at: point, pid: pid, lookThrough: transparent, windows: windows)
         }
-        var raised = false
+        func covered() -> ControlFailure {
+            if let blocker, blocker != pid, let bundle = NSRunningApplication(processIdentifier: blocker)?.bundleIdentifier {
+                return ControlFailure(ScreenCode.covered, "coveredApp:\(bundle)")
+            }
+            return ControlFailure(ScreenCode.covered, "A window or alert is blocking this point.")
+        }
         while true {
-            switch ScreenCover.step(verdict(fresh: start == .press), front: isFront(pid), start: start, raised: raised) {
+            switch ScreenCover.step(verdict(fresh: start != .hover), front: isFront(pid), start: start, raised: burst.raised) {
             case .post: return
-            case .refuse:
-                if let blocker, blocker != pid, let bundle = NSRunningApplication(processIdentifier: blocker)?.bundleIdentifier {
-                    throw ControlFailure(ScreenCode.covered, "coveredApp:\(bundle)")
-                }
-                throw ControlFailure(ScreenCode.covered, "A window or alert is blocking this point.")
+            case .checkThenPost:
+                // The press goes natively to an app that is not the front one, and a click on its window brings it
+                // forward by itself, all its windows together. This burst has raised once already and does not raise
+                // again, so what came up since (a password manager, a security prompt) is read here, before the press
+                // is posted, and refuses it the way a raise would be refused.
+                if let refusal = raiseRefusal(target.window) { throw refusal }
+                return
+            case .refuse: throw covered()
             case .raise:
-                raised = true
-                raise(target.window)
-                await settle { self.isFront(pid) && verdict(fresh: true) == .clear }
+                burst.raised = true
+                // What is at the point, then the window and the front app (`raiseRefusal`): a raise never covers the
+                // desk app's window, and never covers or takes the front from a password manager or a security prompt,
+                // even when nothing of theirs is at the point.
+                let over = blocker.flatMap { $0 == pid ? nil : NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+                if let blocker, blocker != pid,
+                   !ScreenRaise.mayRaise(over: over, ownedByDesk: hostPids.contains(blocker), neverAllowed: policy.neverAllowed) { throw covered() }
+                if let refusal = raiseRefusal(target.window) { throw refusal }
+                guard await bringForward(target.window, until: { self.isFront(pid) && verdict(fresh: true) == .clear }) else {
+                    // A prompt that came up while it was asked for stopped the raise: that is `covered`, said the same way.
+                    if let refusal = raiseRefusal(target.window) { throw refusal }
+                    throw ControlFailure(ScreenCode.cannotRaise, over.map { "cannotRaise:\($0)" } ?? "The app could not be brought to the front.")
+                }
             }
         }
     }
     /// Keys go to the streamed app's process; it is made the front app first, so its key window takes them.
-    private func bringFront(_ target: CaptureTarget) async throws {
+    private func bringFront(_ target: CaptureTarget, burst: RaiseBurst) async throws {
         let pid = target.window.pid
         if isFront(pid) { return }
-        raise(target.window)
-        await settle { self.isFront(pid) }
-        guard isFront(pid) else { throw ControlFailure(ScreenCode.covered, "The app could not be brought to the front.") }
+        // Never pulled over the desk app's window, or over or in front of a password manager or a security prompt
+        // (`raiseRefusal`): the keys are refused instead, and nothing is raised.
+        if let refusal = raiseRefusal(target.window) { throw refusal }
+        guard !burst.raised else { throw ControlFailure(ScreenCode.cannotRaise, "The app could not be brought to the front.") }
+        burst.raised = true
+        guard await bringForward(target.window, until: { self.isFront(pid) }) else {
+            // A prompt that came up while it was asked for stopped the raise: that is `covered`, said the same way.
+            if let refusal = raiseRefusal(target.window) { throw refusal }
+            throw ControlFailure(ScreenCode.cannotRaise, "The app could not be brought to the front.")
+        }
     }
 
     /// What has the keyboard in the streamed app: a text field, and where it is on the picture.

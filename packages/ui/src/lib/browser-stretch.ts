@@ -67,6 +67,7 @@ const DOING: Readonly<Record<string, string>> = {
   browser_network: 'Reading network requests',
   browser_evaluate: 'Running code in the page',
   browser_cdp: 'Using developer tools',
+  browser_sign_in: 'Signing in',
   browser_handoff: 'Waiting for you',
   browser_close: 'Closing the browser',
 }

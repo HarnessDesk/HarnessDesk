@@ -64,6 +64,15 @@ test('a phone approval allows once or for the session only: any other scope is r
   }
 })
 
+test('a phone deny can carry a reason of typed text, never an empty or overlong one (#2702)', () => {
+  const request = { id: 1, method: 'workspace/approval/decide', params: { id: 'ap-1', session: 's1', allow: false } }
+  assert.equal(parseClientMessage({ ...request, params: { ...request.params, reason: 'Use the staging database instead.' } }).method, 'workspace/approval/decide')
+  assert.equal(parseClientMessage({ ...request, params: { ...request.params, reason: 'x'.repeat(10_000) } }).method, 'workspace/approval/decide')
+  for (const reason of ['', '   ', 'x'.repeat(10_001), 1, ['why'], { text: 'why' }]) {
+    assert.throws(() => parseClientMessage({ ...request, params: { ...request.params, reason } }), ValidationError, JSON.stringify(reason).slice(0, 40))
+  }
+})
+
 test('parseClientMessage accepts a well-formed request', () => {
   const message = parseClientMessage({
     id: 7,

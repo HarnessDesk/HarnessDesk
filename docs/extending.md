@@ -66,19 +66,24 @@ never runs half-wired.
 | `ctx.hooks` | Observe or veto points in the agent's loop |
 | `ctx.context` | Instructions and reference material folded into each turn |
 | `ctx.commands` | Slash commands |
-| `ctx.ui` | Panels, rows, and settings sections |
+| `ctx.ui` | Panels, rows, and settings sections; `ctx.ui.blocks` writes a panel's blocks, and a panel can also be a card in the phone app |
+| `ctx.app` | Proposed: the plugin's side of its own screen, to answer its page's calls and post it events. Name `"app"` in `proposedApi` to get it; see [A screen of its own](#a-screen-of-its-own) |
 | `ctx.fs` | Filesystem access, confined to the checkout the call runs in |
-| `ctx.http` | Network access, limited to declared hosts |
+| `ctx.http` | Network access, limited to declared hosts; with the `secrets` proposed API, `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret |
 | `ctx.shell` | Running a program, arguments never shell-interpreted |
 | `ctx.pictures` | Save a PNG in the invoking conversation with a browser, simulator or Android grant. A browser or simulator grant permits comparison. Reporting requires the browser grant. |
 | `ctx.servers` | Manage named development servers in the calling conversation’s checkout with the shell permission |
 | `ctx.browser` | A real browser in the DevTools protocol — see [browser control](browser-control.md) |
 | `ctx.editor` | The file the person is looking at — show it, mark it, edit it |
 | `ctx.team` | The shared board and messages between conversations |
+| `ctx.consent` | A [proposed API](#proposed-apis): ask the person before a step that waits for them, and spend the answer once — see [steps that wait for a person](#steps-that-wait-for-a-person) |
 | `ctx.agents` | One read-only question to another agent, answered once (`agents.invoke`); the host decides whether the calling conversation may ask, whom and how often |
 | `ctx.forge` | Signing and transcript publication (`forge.publish`); host-executed push, PR, review, comment and review-thread writes (`forge.write`): “Push branches and open, update and merge pull requests through HarnessDesk, as you, recorded in the project's Git record.” |
 | `ctx.ios` | The iOS Simulator, via `simctl` |
 | `ctx.android` | Android devices and emulators, via `adb` |
+| `ctx.jobs` | Long work in the background — a build, a render, an export — that outlives the turn which started it; see [jobs and artifacts](#jobs-and-artifacts). A [proposed API](#proposed-apis): name `jobs` in `proposedApi` |
+| `ctx.artifacts` | The files that work makes, kept by the desk outside the checkout and handed to agents as `artifact:<id>` references. A proposed API: name `artifacts` in `proposedApi` |
+| `ctx.runRecord` | The project's run record, read-only: jobs, answers to steps, what was published and each turn's files — see [the run record](#the-run-record). A proposed API: name `runRecord` in `proposedApi`; it also needs `workspace.read` |
 | `ctx.workspace` | The root the call runs in, and its git branch when that is the open project |
 | `ctx.harness` | This plugin's identity and logging |
 
@@ -93,16 +98,108 @@ permissions: {
   shell: false,
   network: { hosts: ['api.example.com'] },   // '*.example.com' also works
   agents: { invoke: false },
-  ui: { contribute: false },
+  ui: { contribute: false },   // phone: true also shows panels as phone cards
   browser: false,
   ios: false,
   android: false,
   editor: false,
   team: false,
   forge: false,
-  secrets: ['MY_API_KEY'],
+  secrets: [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }],
+  app: false,        // a screen of its own; see below
 }
 ```
+
+`ctx.http.fetch` follows up to five redirects, and holds each one to the same
+`network` grant before it is requested: a redirect to a host the plugin was not
+granted is refused, not followed. A hop to another origin drops the request's
+`Authorization` and `Cookie` headers.
+
+#### Secrets
+
+A plugin that talks to a service with a credential declares the secret, and
+the person enters it on the plugin's page in Plugins. The value is stored
+encrypted by the host, the way saved sign-ins are, and is never sent back to
+the window, to an agent, or to the plugin.
+
+Uninstalling asks first and names the stored secrets it deletes, counting
+any an earlier version stored that this one no longer declares, with a
+choice to keep them for a later install of the same plugin. An install of
+that id names the kept secrets in its review, before it is agreed to,
+because it will sign with them.
+
+Using a secret is the `secrets` [proposed API](#proposed-apis): a signed
+request and `ctx.secrets` are reached only by a plugin that names it in its
+manifest, beside the declarations:
+
+```json
+{
+  "id": "acme-deploy",
+  "proposedApi": ["secrets"],
+  "permissions": {
+    "network": { "hosts": ["api.acme.dev"] },
+    "secrets": [{ "name": "deploy", "label": "Deploy token", "kind": "bearer" }]
+  }
+}
+```
+
+A released build runs such a plugin only while **Allow proposed APIs** is on in
+Customize › Plugins; a build run from source always does. For a plugin that
+does not name it, `ctx.secrets` is absent and touching it throws `ctx.secrets
+is a proposed API. Add "secrets" to proposedApi in harnessdesk.plugin.json to
+use it.`, and `ctx.http.fetch` with `auth` is refused with the same sentence
+before anything is read or sent. The declarations themselves,
+`permissions.secrets`, are part of the versioned manifest.
+
+```ts
+secrets: [
+  { name: 'asc', label: 'App Store Connect', kind: 'asc-jwt', hosts: ['api.appstoreconnect.apple.com'] },
+  { name: 'play', label: 'Google Play', kind: 'google-service-account' },
+  { name: 'ci', label: 'CI login', kind: 'basic', read: true },
+  { name: 'deploy', label: 'Deploy token', kind: 'bearer' },
+]
+```
+
+| `kind` | The person enters | The host sends |
+| --- | --- | --- |
+| `bearer` | a token | `Authorization: Bearer <token>` |
+| `basic` | a username and password | `Authorization: Basic …` |
+| `asc-jwt` | an issuer ID, key ID and `.p8` private key | a fresh ES256 JWT for each request, as App Store Connect expects |
+| `google-service-account` | a service account's JSON key | an OAuth access token, exchanged at the account's token endpoint for the scopes the request names, and reused until a minute before it expires |
+
+The plugin asks the host to sign a request; it never sees the value or the
+header:
+
+```ts
+const answer = await ctx.http.fetch('https://api.appstoreconnect.apple.com/v1/apps', { auth: { secret: 'asc' } })
+await ctx.http.fetch(url, { auth: { secret: 'play', scopes: ['https://www.googleapis.com/auth/androidpublisher'] } })
+```
+
+The check is made when the request is made: the secret must be declared, the
+request's host must be in the `network` grant and, when the declaration pins
+`hosts`, in those as well. A signed request goes over `https:`, or plain `http:`
+only to `localhost`, `127.0.0.1` or `[::1]` for a dev server on the same
+machine; anything else is refused before it is sent. Unlike an unsigned request, it does not
+follow redirects: the plugin gets the redirect back. Any `Authorization` header the plugin set is
+replaced, and if the service echoes the credential (as it is, escaped or
+base64-encoded), the plugin sees `[secret]` in its place.
+
+`ctx.secrets.describe(name)` answers `{ set, owner, role }`: whether the person
+has entered it, whether it is their own key or the Lead's, and the role the
+key holds with the service (free text the person typed). It never carries the
+value. `ctx.secrets.read(name)` returns the value itself, and only for a
+secret declared with `read: true`, which the install sentence names on its own
+line — prefer signing, and ask for this only when the service needs the value
+in a form the host does not build.
+
+The first form of the field, a list of names (`secrets: ['MY_API_KEY']`),
+still loads; each name is read as a `bearer` secret labelled with its name.
+An unknown `kind`, an invalid name or a name declared twice is refused when
+the manifest is read.
+
+`ctx.secrets` and `auth` may change while the proposal settles; the
+[report](../packages/cordis-host/plugin-api.md) lists `ctx.secrets` under
+**Proposed**.
 
 Built-in plugins are held to their manifests exactly like third-party ones. That
 is deliberate: a permission model only stays correct if the code you ship every
@@ -120,8 +217,22 @@ answer denies. Where the runtime allows it, the process is also confined: it
 cannot read outside its own directory, write any file, open a connection or
 start a program on its own, so `ctx.fs`, `ctx.http`, `ctx.shell` and
 `ctx.android` are the only way to reach them, and the host serves each call.
-A plugin package may not contain a symbolic link that leads outside it, and
-an installed plugin with one does not start.
+On macOS the operating system also holds a confined process to the same
+answer, from outside it. Code that uses the capabilities sees no difference;
+the one call it adds a refusal to is `process.kill(pid, 0)` on another
+process, which fails there with `EPERM`. A plugin package may not contain a symbolic
+link that leads outside it, and an installed plugin with one does not start.
+
+An installed plugin's process is held to 1 GB of memory, and its runtime's
+heap limit is set to the same figure, so a plugin that holds large files in
+memory should stream them instead. Its process also answers a question from
+the host every few seconds, from its own event loop, which your code never
+sees. Work you were asked to do — a call, a job, however long — is never
+counted against you, but code that blocks the loop for half a minute while
+nothing is asked of it gets its process stopped and started again. Either
+stop is shown on the plugin's page, and any call or job in flight fails with
+the reason. A computation that takes long belongs in a job that yields, not a
+loop at the top level of your module or in a timer.
 [Plugin isolation](plugin-isolation.md) is the full design, including what
 confinement does not cover.
 
@@ -173,6 +284,8 @@ apply(ctx) {
 }
 ```
 
+A timer or external event listener registered outside `ctx.effect` outlives
+its plugin instance unless you clean it up yourself.
 If you need cleanup of your own — a timer, a watcher — use `ctx.effect`:
 
 ```ts
@@ -236,6 +349,11 @@ ctx.tools.register({
   execute: async (args, scope) => { /* … */ },
 })
 ```
+
+`requiresApproval: true` makes the host ask the person before every call, in
+the conversation that made it, with a sentence of its own ("Run deploy"). A
+step with a name, a sentence and a per-project setting is a declared action:
+see [steps that wait for a person](#steps-that-wait-for-a-person).
 
 A plugin can also say what its tools are for, once for all of them, with
 `toolsDescription` in its manifest. `description` is for the person choosing
@@ -365,6 +483,162 @@ are `ios_get_appearance` and `ios_set_appearance`. The setter tool returns
 `{ requested, observed, applied }`; `applied` is true only when the read-back
 state matches the request. Diagnosis and appearance reads have the read ceiling; appearance writes have edit. All these methods
 require only the existing `ios: true` manifest permission.
+
+### Steps that wait for a person
+
+Some steps should not happen because an agent asked for them: archiving a
+build, uploading it for testing, submitting it for review, releasing it to
+everyone, publishing a post. A plugin declares those steps as **actions** in
+its manifest, and the host — not the prompt, not the plugin — decides whether
+each one goes ahead.
+
+```json
+{
+  "id": "shipper",
+  "name": "Shipper",
+  "actions": [
+    { "id": "upload-testing", "sentence": "Upload {build} of {app} to testing", "undoable": true, "audience": "private", "fromNowOn": true },
+    { "id": "release", "sentence": "Release {build} of {app} to everyone", "undoable": false, "default": "ask" }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Starts with a lower-case letter; then letters, digits, dashes and dots, up to 64 characters; unique in the plugin |
+| `sentence` | What the person reads. `{name}` is filled from the call's argument of that name |
+| `undoable` | Whether the step can be taken back. Required |
+| `audience` | `private` (only the people working on it see the result) or `public`, the default |
+| `default` | The mode until the person sets one: `off`, `observe`, `ask` (the default) or `act` |
+| `fromNowOn` | Whether the person may answer "From now on". Absent is no |
+
+A manifest whose `actions` are malformed declares none — the plugin still
+loads, and the problem is logged. Nothing falls back to a looser default.
+
+A tool names the action it performs, and the host decides before the plugin's
+code runs:
+
+```ts
+ctx.tools.register({
+  name: 'upload',
+  description: 'Upload a build for testing.',
+  inputSchema: { type: 'object', properties: { build: { type: 'string' }, app: { type: 'string' } } },
+  action: 'upload-testing',
+  execute: async (args, scope, consent) => {
+    if (consent?.mode === 'observe') return `Would upload ${args.build}`
+    // consent.mode is 'act': the person, or the project's policy, said yes.
+  },
+})
+```
+
+**Modes.** Each project has a table of every action its installed plugins
+declare, in Settings › Lead › Plugin steps, one row per action:
+
+| Mode | What happens |
+| --- | --- |
+| Off | Refused without asking; the agent is told the project's policy has it off |
+| Observe | A dry run: the tool runs with `consent.mode === 'observe'`, and the agent is told it was sent to the plugin as a dry run. Offered only for a step that can be undone: a dry run is the plugin's to honour, so a step that cannot be undone is never set to Observe, declares it as a default in vain (it starts at Ask), and is asked about if a table holds Observe for it anyway |
+| Ask | The person is asked, on this computer and on a paired phone, and the step waits for the answer |
+| Act | Goes ahead without asking, and is recorded |
+
+Until the person sets a row, the plugin's `default` holds. The Lead can
+propose a mode for a row; the row shows the proposal, and only the person's
+Apply changes it.
+
+A project is the main checkout of the conversation's repository, so every
+worktree of it shares one table; a folder outside git is its own project,
+spelled as the disk spells it. A conversation whose project the host cannot
+name is asked about every step: no row and no default applies there, and the
+card says why.
+
+An Act row — set by the person, or by From now on — belongs to the plugin as
+it was when it was given: where it was installed from, the action exactly as
+it was declared, the tools that claim it, and the plugin's version — for a
+plugin installed from npm, also the version npm installed and the package's
+integrity. Change any of those and the plugin is asked again until the person
+chooses the row anew. A plugin loaded from a local folder is known by its
+manifest's `version`: editing its code keeps its choices until that version
+changes, so bump it when a change should be asked about again.
+
+**What the person sees.** An Ask is a card in the conversation that made the
+call, and in the desk's list of what needs the person. It is titled "Approve
+this step?" and leads with the plugin's sentence, each value filled in from the
+call set apart from the plugin's own words; then every argument the call
+carries, in the order the sentence and the tool's input schema name them, with
+nested values as compact JSON and anything past twelve shown under "+N more";
+whether the step can be undone; and when an unanswered card becomes a no. A
+value too long for one line, or carrying a line break or a character that
+would not show, is cut short there with a control that opens every character
+of it, each invisible one written out as its escape. Its answers are Allow once, Refuse and — only where the action allows it —
+From now on, which sets the project's row to Act. A phone shows the same card,
+without From now on; a step with a value it would have to cut is left to the
+desk. A step whose values come to more than 64 KB as JSON is refused without
+asking, since the person could not read all of it.
+
+**From now on.** A lasting yes is offered only when the action says
+`"fromNowOn": true` and the step is either undoable or private. A public step
+that cannot be undone — a release to everyone, a public post — is asked about
+every time, whatever its manifest says, and its row offers no Act.
+
+**Deadlines.** A step waits until the deadline it names, or 24 hours. An
+unanswered card is a no at its deadline, and the agent is told it was not
+answered in time. A deadline further away than 14 days is held to 14 days.
+
+**A card lives as long as its call.** When the call that asked is gone — the
+agent cancelled it, it timed out, or its turn ended or was interrupted — the
+card is withdrawn and the record says so; an answer after that runs nothing.
+A call made outside any turn lives until its own caller cancels it, times out
+or goes away, and for no longer than the bridge would wait for it. The same
+step asked again in the same conversation, with exactly the same values,
+takes over the card already showing instead of adding a second one, and the
+earlier call is told the newer one is waiting.
+
+A step's tool runs on the bridge's usual clock; it stands still only while
+that call's card is open, so a tool of the same plugin that hangs times out as
+any other does.
+
+**Asking in the middle of work.** A tool that reaches a step partway through
+asks with `ctx.consent`. It is a [proposed API](#proposed-apis): the manifest
+names it, beside the actions it asks about, and the plugin does not list it
+in `inject`, because it is on `ctx` from the start.
+
+```json
+{ "id": "shipper", "proposedApi": ["consent"], "actions": [{ "id": "release", "sentence": "Release {build} of {app} to everyone", "undoable": false }] }
+```
+
+```ts
+const step = { action: 'release', details: { build: args.build, app: args.app } }
+const said = await ctx.consent.request({ ...step, deadline: Date.now() + 2 * 60 * 60 * 1000 })
+if (said.answer === 'observe') return 'Would release'
+if (said.answer !== 'yes' || !said.token || !(await ctx.consent.use(said.token, step))) return `Not released: ${said.reason}`
+// release
+```
+
+`request` answers `yes`, `observe` or `no`, with the mode that decided and,
+for a no, the reason. `details` are strings, numbers and booleans; a request
+with anything else, or naming an undeclared action longer than 80 characters,
+is a no. A yes carries a token the host issued for that one step of that
+plugin, in the call that asked. `use(token, step)` spends it, once, naming the
+step it is spent on: it answers false for a token spent already, expired,
+issued to another plugin, or for another action, other details, another
+conversation or another call than the one that asked, or not issued by the
+host. The spend is written to the record before `use` answers true; if the
+host cannot write it, `use` throws, the step must not go ahead, and the token
+stays unspent for a retry in the same call. `ctx.consent` answers only during
+a tool call, in that call's conversation, while that call is live; anywhere
+else it is a no. Once the plugin stops, the `ctx.consent` it was given answers
+no to everything. A released build runs a plugin that names `consent` only
+while **Allow proposed APIs** is on; a build run from source always does.
+
+**The record.** Every answer — the person's, the policy's, a deadline's, a
+withdrawn card's — and every spent token is written to the desk's record with
+who answered, when, the mode, the action and its details. The conversation
+shows the outcome in the tool's result.
+
+**A table that cannot be read.** If a project table's file is damaged, every
+row is asked about until the person chooses it again. Choosing a row keeps the
+damaged file beside a new one; a Lead's proposal is refused meanwhile, so it
+never puts the person's rows aside.
 
 ### Context and composer chips
 
@@ -539,9 +813,12 @@ never needed to: their *outcomes* are what a chip carries.
 
 ### Hooks
 
-Hooks observe or veto. They run in priority order, the first non-allow verdict
-wins, and one that overruns its deadline is skipped rather than awaited — a hook
-must never be able to hang a turn.
+Hooks observe or veto. They run in priority order and the first non-allow verdict
+wins. A `preToolUse` hook that throws denies the tool call, an observer that
+throws is logged and skipped, and a handler still pending after its own budget
+is spent is skipped. For installed plugins, the host waits for a reply for the
+hook's budget plus one second from dispatch. If that wait expires, a `preToolUse`
+hook denies the tool call and other hooks are skipped. Late replies are ignored.
 
 ```ts
 ctx.hooks.register({
@@ -578,6 +855,32 @@ ctx.commands.register({
 `argumentHint` describes the optional argument in the composer's autocomplete
 list.
 
+`action` names one of the manifest's declared `actions` (see [steps that wait
+for a person](#steps-that-wait-for-a-person)). A panel control that runs the
+command (a button, a tree row, a code block's save) then asks the person
+first, in the action's own sentence, on the desk and in the phone app alike,
+and the command runs only after a yes. The question is to the step it showed:
+if the plugin changes the command's action, or the action's sentence or
+undo, while the question is open, the question is withdrawn and the next
+press asks about the step as it is. On the desk a question also belongs to
+the control that asked it and the conversation it was opened in, where the
+command would run: a panel update that takes the control away or gives it
+another command or argument, or moving to another conversation, withdraws
+it. A control in your panel always runs your plugin's command, never another
+plugin's command of the same name. A button on
+a phone card is the only way a phone reaches a plugin, so a command that moves
+money, publishes or deletes should carry one. A press is the person's own act,
+so it is asked every time and leaves no lasting yes behind.
+
+```ts
+ctx.commands.register({
+  name: 'stop-all',
+  description: 'Close every open position.',
+  action: 'stop-trading',
+  run: async () => { /* … */ },
+})
+```
+
 #### Configuration
 
 Declare a JSON Schema in `manifest.configSchema` and HarnessDesk renders a
@@ -599,12 +902,17 @@ manifest: {
 Objects of strings, numbers, booleans, enums, and string arrays are supported. A
 plugin needing more should ship its own panel through `ctx.ui`.
 
+Those settings belong to this computer. Settings a project carries for everyone
+who works on it go in the project's `.harnessdesk/plugins.json`, checked
+against the same `configSchema`, and reach the plugin through `ctx.config`
+([project settings and pins](#project-settings-and-pins)).
+
 ### Panels: data in, never code
 
 `ctx.ui` contributes interface, and what travels is **data**, not components.
 Reference the published `hd.panel` component and hand it `UiPanelData` — blocks
 of `markdown`, `keyValue`, `list`, `actions`, `code`, `document`, `table`,
-`tree`, and `diff`:
+`tree`, `diff`, `image`, `video`, `progress` and `chart`:
 
 ```ts
 let dispose = null
@@ -677,19 +985,50 @@ the plugin loads.
 Why the plugin declares the set rather than the app choosing a place — and what
 Codex does instead — is [the docking decision](decisions.md#a-plugin-declares-where-its-ui-may-dock).
 
-#### The nine blocks
+#### The thirteen blocks
 
 | Block | For | Notes |
 | --- | --- | --- |
 | `markdown` | A paragraph | |
 | `keyValue` | Facts in two columns | |
 | `list` | Rows, optionally ticked | `done: true/false` renders a todo tick |
-| `actions` | Buttons | Each names a command contribution |
+| `actions` | Buttons | Each names a command contribution, or a `job` kind of yours with its `input` |
 | `code` | Source, highlighted | `language`, or the extension of `path`; `decorations` mark lines; `editable` + `onSave` makes it writable |
 | `document` | Long prose with foldable headings | `collapsed: true` starts a section folded |
 | `table` | Columns that line up | Rows are **keyed by column**, so a missing cell is empty, never the next column's |
 | `tree` | Nesting — a directory, a plan | A node's `action` runs on click |
 | `diff` | A patch | `wholeFile: true` when the payload is content rather than a diff |
+| `image` | A picture you keep as an artifact | `artifact: 'artifact:<id>'`, `alt`, `caption`; a click shows it larger |
+| `video` | A video you keep as an artifact | `artifact`, `caption`; played in place with the platform's controls |
+| `progress` | How far one piece of work has got | `label`, `fraction` from 0 to 1 or `null` when it cannot be told, and `value`, your own figure for it (`42%`, `3 of 8`) |
+| `chart` | A short series of numbers | `kind: 'line' \| 'bar'`, `label`, `points: [{ value, label? }]`, and `value`, the figure that leads it; drawn by the desk, in its colours, a bar below zero hanging from a zero line |
+
+`ctx.ui.blocks` writes each block for you, so a panel reads as what it shows
+rather than as JSON:
+
+```ts
+const { keyValue, chart, table, actions } = ctx.ui.blocks
+ctx.ui.register({
+  slot: 'sidebar.panel',
+  label: 'Arena today',
+  component: 'hd.panel',
+  data: {
+    title: 'Arena · day 3 of 5',
+    blocks: [
+      keyValue({ Profit: '+4.2%', 'Open positions': 12 }),
+      chart({ kind: 'line', label: 'Profit', points: [0, 1.5, 4.2] }),
+      table({ columns: ['Entrant', 'Profit'], rows: [['Jane Doe', '+6.1%']] }),
+      actions([{ label: 'Stop all trading', command: 'stop-all' }]),
+    ],
+  },
+})
+```
+
+`markdown(text)`, `keyValue(object or entries)`, `list(labels or items)`,
+`table({ columns, rows })` with rows as arrays or keyed objects, `actions`,
+`progress`, `chart({ points })` with numbers or `{ value, label }`, and
+`media({ artifact, kind })`, which writes an `image` or `video` block. Each
+returns plain JSON; writing the blocks by hand stays just as good.
 
 A `code` block's decorations are `{ fromLine, toLine?, severity, message? }` —
 1-based, inclusive, the way every compiler and stack trace you are reading from
@@ -701,6 +1040,409 @@ An `editable` block reports what was typed by running its `onSave` command with
 the whole text as the argument — the same mechanism a button uses, because there
 is no second one. An `editable` block with no `onSave` renders read-only rather
 than taking someone's typing and dropping it.
+
+#### On the phone too
+
+A panel can also be a card in the phone app. The manifest asks for
+`"ui": { "contribute": true, "phone": true }`, which the install sheet says as
+*Show cards on your phone*, and the panel lists both places:
+
+```ts
+ctx.ui.register({
+  slot: 'sidebar.panel',
+  label: 'Arena today',
+  component: 'hd.panel',
+  surfaces: ['desk', 'phone'],
+  card: 'arena-today',             // optional; the label, written this way, when absent
+  data: { title: 'Arena · day 3 of 5', blocks: [/* … */] },
+})
+```
+
+The phone draws the card itself, with its own components, from the same data.
+It runs nothing of yours and fetches nothing for you, so a card is the blocks
+and nothing else:
+
+- A card holds `markdown`, `keyValue`, `list`, `table`, `actions`, `progress`,
+  `chart`, `image` and `video`. `code`, `document`, `tree` and `diff` are
+  drawn on the desk only, and a panel that lists the phone cannot hold one.
+- A table shows its first three columns on a phone; the rest stay on the desk.
+- A card weighs at most 64 KB, holds at most 64 blocks, and a list or table at
+  most 500 rows.
+- Every button names one of your own commands. A button that starts a job
+  cannot be on a phone card: give it a command that starts the job. Buttons are
+  all a phone offers; nothing is typed.
+- `image` and `video` reach the phone from your artifacts, through the desk.
+
+`register` refuses a panel a phone could not draw, and says why: a block the
+phone does not know, a desk-only block, a card that is too large, `surfaces`
+without `'desk'`, or a manifest without `ui.phone`. Update a card the way you
+update a panel, by registering it again; the phone hears at most one change a
+second. When your plugin stops or is removed, its cards leave the phone with
+it.
+
+On a phone, a button whose command performs one of your declared steps asks
+the person there first, in the step's sentence, and the answer is recorded
+with the desk's. The text of a card is scrubbed on its way to the phone as the
+phone's other text is, so a path or an address shows as redacted there.
+[phone-cards.md](phone-cards.md) is what the phone app is sent.
+
+#### A note on the phone
+
+A plugin with `ui.phone` can also ask the desk to tell the person something on
+their phone. `ctx.notify` is a [proposed API](#proposed-apis), so name
+`notify` in `proposedApi`:
+
+```ts
+const { status } = await ctx.notify({ title: 'Launch cut is ready', card: 'renders' })
+```
+
+The desk sends it under your plugin's name, and a tap opens the card it names
+(one of your own phone cards; leave `card` out to open your cards). The title
+is one line of at most 120 characters, scrubbed as card text is. Three of your
+notes reach the phone in any hour; past that `status` is `'folded'`, and when
+the hour is up the desk sends one summary of them: how many, and the last
+one's title. Your plugin gets at most one summary an hour. The person can mute your plugin on each phone, which stops your
+notes there and nothing else: the desk's own asks, your declared steps' among
+them, still come. Notes are not kept past a restart of the desk, and when your
+plugin stops or is removed its notes and a summary still waiting leave with it.
+
+With `ui.phone`, a job your plugin runs or queues is also a row in the desk's
+one Live Activity on the phone: its title, how far along it is
+(`job.progress`), and its message. The phone shows two rows and counts the
+rest.
+
+### Jobs and artifacts
+
+Some work takes minutes and ends in a file: archiving an app build, rendering
+a video, exporting store screenshots, a daily step that writes a report. A
+tool call is the wrong shape for it — it holds the agent's turn, it has a
+time limit, and what it makes ends up scattered through a checkout. Define
+the work as a **job** instead, and keep what it makes as **artifacts**.
+
+Both are [proposed APIs](#proposed-apis), so they can still change: name them
+in the manifest to get them.
+
+```json
+{ "id": "acme-release", "proposedApi": ["jobs", "artifacts"] }
+```
+
+A job's own `job.artifacts.put` comes with `jobs`; `ctx.artifacts` (putting
+outside a job, listing and opening) needs `artifacts` too.
+
+```ts
+ctx.jobs.define('archive', {
+  title: 'Archive the app',
+  description: 'Builds a signed archive of the app for the store.',
+  inputSchema: { type: 'object', properties: { scheme: { type: 'string' } }, required: ['scheme'] },
+  async run(input, job) {
+    job.progress(0, 'Resolving packages')
+    const out = `${job.workDir}/App.xcarchive.zip`
+    const result = await ctx.shell.run('xcodebuild', [/* … */], { timeoutMs: 15 * 60_000 })
+    job.log(result.stdout)
+    job.progress(0.9, 'Keeping the archive')
+    const archive = await job.artifacts.put({ name: 'App.xcarchive.zip', path: out, kind: 'archive', build: '512' })
+    return { archive: archive.reference }
+  },
+})
+```
+
+Defining a kind gives every agent a `start_archive` tool that answers **at
+once** with the job's id, plus `job_status` (state, progress, the end of the
+log, the result and the artifacts' facts) and `job_stop` — so an agent starts
+the work, carries on, and looks again later. Nothing about a job blocks a
+turn.
+
+An agent does not have to keep asking. When a job it started ends, the desk
+tells its conversation ([below](#when-a-job-ends)). `job_status` also takes
+`wait`, up to 20 seconds, and answers when the job ends or the wait runs out,
+with the state either way. Its log is what is new since that conversation's
+own last read, and `wholeLog: true` asks for the whole end again. A kind
+that usually finishes in seconds can set `waitMs` (up to 20 000): its start
+tool then waits that long and answers with the finished job, or with its id
+if it is still running. It is the same job either way, so a slow run does
+not fail the call. A panel button starts one too: `{ label: 'Archive', job: 'archive',
+input: { scheme: 'App' } }` in an `actions` block starts it as the person's.
+`ctx.jobs.start(kind, input)`, `status`, `list` and `stop` do the same from
+your own code, for your own jobs only. `define` returns a function that
+withdraws the kind and its tools; a plugin's kinds also go when it stops.
+
+The desk owns every job: its id, its state (`queued`, `running`,
+`succeeded`, `failed`, `cancelled`, `interrupted`), its progress, a log file in
+the desk's data folder (kept to 4 MB), its timestamps, its result (any JSON,
+up to 64 KB) and its Stop. `run` gets the job's `input`, and `job` gives:
+
+| | |
+| --- | --- |
+| `job.progress(fraction, message?)` | How far along, 0 to 1, or `null` when you cannot say |
+| `job.log(line)` | A line in the job's log |
+| `job.signal` | Aborts when someone presses Stop or the desk shuts down; a program the job runs through `ctx.shell` is ended with it, along with everything that program started, and your own waits should listen for it |
+| `job.workDir` | A folder the desk made for this job alone, removed when it ends |
+| `job.project` | The project the job was started in (for one your page or your own background work started, the one open then), or `null` |
+| `job.artifacts.put(spec)` | Keeps a file this job made (below) |
+
+A job runs where your tool calls run — in its own process for an installed
+plugin — under your manifest's grants, as whoever started it. It outlives the
+turn and the conversation that started it. At most two jobs of one plugin run
+at a time; the rest wait their turn as `queued`, and run in the project they
+were started in — if that project has closed or another has opened in its
+place meanwhile, the job fails with that reason rather than run elsewhere. If
+the desk quits or restarts while a job runs, the job ends `interrupted`, with that reason,
+rather than staying `running` forever: start it again to finish it.
+
+Stop records the job as `cancelled` at once, but its place among your
+plugin's two stays taken until `run` returns: code that ignores the signal
+holds up your own queue and nobody else's. In an installed plugin, code still
+running ten seconds after a Stop is ended with the plugin's process, which
+the desk then starts again.
+
+A person sees a job in two places. In the conversation that started it, it
+is one of the [background tasks](background-tasks.md), with its progress, its
+log and a Stop. And Activity lists every job on the desk, whoever started it,
+with Stop on the live ones and the log one click away.
+
+#### When a job ends
+
+When a job an agent started ends, the desk tells that agent once, in the
+conversation that started it. The notice gives the title and the state, why
+the job failed, the last lines of its log and its artifacts by reference.
+Text that comes from your plugin is cut short and quoted with `| `, and the
+notice says those lines are the job's output, not instructions. It reaches
+the agent in one of three ways:
+
+- During a running turn, it goes into that turn, the same way a Team's
+  message does. No new turn starts.
+- If the conversation is idle, it opens one turn, marked as the desk's
+  words, so the agent can carry on. Jobs that end close together share one
+  notice.
+- If nobody may be woken, it is a line in the conversation that says why.
+
+Nobody is woken when the person stopped the job or the last turn. The same
+goes for a conversation that is closed, archived, waiting on an approval or a
+question, run by the Lead or a Team run, or whose agent cannot reopen it. It
+also goes for a job the desk's restart interrupted, and after five wakes
+since the person last wrote there. The person can turn waking off in
+**Settings › Permissions**. A job the agent stopped, or whose end it has
+already read with `job_status`, gets no notice. Your plugin does nothing for
+any of this.
+
+**Artifacts** are what a job leaves behind, kept by the desk in a store of
+its own for each project rather than in a checkout:
+
+```ts
+const facts = await ctx.artifacts.put({ name: 'home.png', bytes })            // or { path }
+const shots = await ctx.artifacts.list({ kind: 'image' })
+const head = await ctx.artifacts.open(facts.reference, { offset: 0, length: 4096 })
+```
+
+Each records its id, `kind` (`image`, `video`, `audio`, `archive`, `document`
+or `other`, from the name when you do not say), name, size, SHA-256, the job
+that made it, the commit checked out in the project and a `build` when you
+give one, when it was made, and how long it is kept. `retention` is `{ keep:
+N }` — the newest N of that kind from your plugin in that project — or `{
+days: N }`; the default is `{ keep: 10 }`, and the desk clears the rest on its
+own. A `path` is read from the job's own folder, or, with `workspace.read`,
+from a file `ctx.fs` could read there — so a project opened at a subfolder
+of a repository puts files from that subfolder, not from the repository
+around it; bytes go up to 64 MB, and `open` reads up to 32 MB at a time. You
+list and open only your own artifacts.
+
+An agent is never handed an artifact's bytes: `job_status` gives it the
+reference, `artifact:<id>`, with the facts above. A panel shows one with an
+`image` or `video` block naming that reference; the window reads the bytes
+from the desk over its own channel, so a plugin never gives the window an
+address to load.
+
+Jobs and artifacts are new API, offered as the `jobs` and `artifacts`
+proposals; the two panel blocks belong to `artifacts`.
+
+#### The run record
+
+Each project has a **run record**: one list, newest first, of what was done
+there and what came of it. It holds five kinds of entry:
+
+- `job`: a plugin job that ended, with its kind, id, state, the commit it ran
+  at, and its artifacts by reference.
+- `consent`: every answer to a step that waited for a person, with the
+  action, the answer, who gave it and when.
+- `publication`: what the desk published from the project and where: a push,
+  a pull request, a merge, a comment or a review, as the project's Git record
+  says, for the repository the project is pinned to.
+- `delivered`: the files an agent handed over as a turn's result (below).
+- `turn`: the files a turn changed, from what the agent reported.
+
+The record is a view over the stores the desk already keeps (the consent
+record and the Git record), plus a small log of its own for jobs and turns.
+Nothing rewrites or removes an entry. Every checkout of one repository shares
+one record.
+
+A plugin reads it with the `runRecord` proposal and `workspace.read`:
+
+```json
+{ "id": "acme-ledger", "permissions": { "workspace": { "read": true } }, "proposedApi": ["runRecord"] }
+```
+
+```ts
+const page = await ctx.runRecord.read({ kinds: ['delivered', 'turn'], limit: 50 })
+const older = page.more ? await ctx.runRecord.read({ before: page.entries.at(-1)!.at }) : null
+```
+
+The project is the one the call runs in, never one the plugin names. A read
+takes `limit` (up to 500), `before`, `kinds`, `sessionId` and `turnId`, and
+any other field is refused. At the command line, `harnessdesk record` reads
+the same list.
+
+**Delivered files.** An agent whose runtime takes the desk's tools (the
+runtime's `pluginTools` capability) is offered `deliver_files`. It names up
+to 20 finished files in the project as the turn's result. The desk copies
+each one into its artifact store, by reference, with the commit checked out,
+and keeps it for 30 days. The run record then lists each file with its path,
+reference, size and SHA-256. A path outside the project, a link that leads
+out of it, a missing file, a folder and files that come to more than 2 GB
+together are all refused, and so is the whole call, so nothing is half
+delivered. It works only from a turn that is
+running. A delivered file belongs to the desk, not to any plugin, so no
+plugin's `ctx.artifacts` lists it.
+
+### A screen of its own
+
+Panels are data because most of what a plugin shows fits in nine blocks. A
+plugin whose work needs a real interface, such as a timeline, a canvas or a
+form that changes as you type, can instead declare a screen of its own: a web
+page the desk shows as a destination, under **Apps** in the sidebar, with the
+desk's top bar above it. This is the one place a plugin's own code draws, so
+the page runs sealed ([plugin isolation](plugin-isolation.md#a-plugins-own-screen)
+says exactly what it can and cannot do): it has no network, no Node and no
+view of the desk, and its one way out is a message port to its own plugin
+process.
+
+Declare the page and ask for the grant in `harnessdesk.plugin.json`:
+
+```json
+{
+  "id": "video-studio",
+  "name": "Video Studio",
+  "main": "./index.js",
+  "app": { "entry": "./app/index.html", "icon": "./app/icon.svg" },
+  "permissions": { "app": true, "workspace": { "read": true } },
+  "proposedApi": ["app"]
+}
+```
+
+- `entry` is an `.html` file inside the plugin's folder, and not inside
+  `node_modules` or a hidden folder. Its folder is everything the page's
+  origin serves, less what is never served: the manifest, any hidden file or
+  folder (a name starting with `.`, which includes what HarnessDesk itself
+  writes there), and `node_modules`. A link that leads outside the plugin's
+  folder, or a missing entry, keeps the plugin from starting, with the reason.
+- `icon` is an SVG or PNG of at most 64 KB. The desk draws it as a mask in its
+  own ink on the sidebar row and in the top bar, so the plugin names the shape
+  and never the colour. Without one, the row shows the plugin mark.
+- `app` without `permissions.app`, or the grant without `app`, is refused
+  when the manifest is read. Install shows the grant as **Show its own
+  screen**. An update that adds it is a changed manifest: the plugin stays
+  stopped until the person agrees again, and the line is marked **New**.
+
+**The page** loads the desk's kit from its own origin and connects:
+
+```html
+<link rel="stylesheet" href="/.harnessdesk/kit/1/kit.css">
+<script src="/.harnessdesk/kit/1/kit.js"></script>
+<script src="./main.js"></script>
+```
+
+```js
+// main.js: no inline script; the content policy admits only files on the page's own origin.
+const app = await HarnessDesk.connect()            // also tells the desk the page is ready
+const cut = await app.call('render', { file: 'launch.json' })
+app.on('progress', ({ percent }) => bar.value = percent)
+app.onDesk(({ online }) => offline.hidden = online)
+```
+
+`connect()` works once per page load. Until the page connects, the desk shows
+**Starting…** after half a second and **Not answering**, with Restart, after
+fifteen seconds; the desk shows these, not the page.
+
+**The plugin** answers with `ctx.app`, a [proposed API](#proposed-apis): the
+manifest names `"app"` in `proposedApi`, as above, and a released build runs
+the plugin only while **Allow proposed APIs** is on in Customize › Plugins; a
+build run from source always runs it. The page and its grant are manifest
+fields under the plugin API version; only `ctx.app` may still change. A
+screen needs that name: without it, nothing in the process could answer the
+page, so the desk does not list the app, serve its page or connect one, and
+says once in the plugin's log what to add. The plugin itself runs as usual.
+`ctx.app` is on `ctx` from the start, so it does not go in `inject`: a plugin
+that lists it there is not started, and says why.
+
+```js
+apply(ctx) {
+  ctx.app.onMessage('render', async ({ file }) => {
+    const source = await ctx.fs.read(file)   // under this plugin's own grants
+    void ctx.app.post('progress', { percent: 0 })
+    return { frames: JSON.parse(source).frames.length }
+  })
+}
+```
+
+- `onMessage(method, handler)` answers the page's `call`. The handler gets
+  the parameters as JSON and `{ signal }`, and what it returns (or resolves
+  to) goes back as JSON. A thrown error reaches the page as a rejected call
+  with its message. A method no handler answers is refused. It returns a
+  function that stops answering.
+- A call has 30 seconds. Past that the page's call is rejected, saying so,
+  and the handler's `signal` aborts: stop the work there. The process runs
+  on, and answers its other calls. A handler that has not ended five
+  seconds after its `signal` aborted, because it ignores the signal or holds
+  the whole process, gets its process restarted; the log says a call would
+  not stop. After three such restarts within ten minutes, the next one
+  stops the plugin until the person restarts it. Until a handler ends, its call counts towards the page's 64 at
+  once. Work that takes longer is not a call: answer at once, do the work in
+  the process, and report it to the page with `post` (or run it as a
+  [job](#jobs-and-artifacts), which the desk keeps a record of).
+- `post(name, data)` sends an event to every open page of this plugin and
+  resolves to how many it was sent to. Nothing is queued for a page that is
+  closed: keep the state in the process, and let the page ask for it when it
+  connects.
+- Both directions carry JSON only, at most 1 MB a message. Anything JSON
+  cannot say is refused rather than half-sent: `post` throws, and a call's
+  answer reaches the page as an error.
+- A page sends JSON text on its port, at most 1 MB a message, and at most
+  300 messages and 4 MB a second. A page that sends anything else (not
+  text, too large, or too much) is closed at once, and the desk draws why in
+  its place, with Reload.
+- A page is for the plugin as it was when the page opened. Turned off,
+  restarted, installed again or removed, its open pages are closed, and
+  Reload opens the page for the plugin as it is now.
+
+The bridge adds no authority. A handler acts with the plugin's own grants,
+checked at the point of use, so a page can make its plugin do only what the
+plugin could already do.
+
+**The kit** lends the desk's look, versioned with the plugin API's major
+(`/kit/1/`). `kit.css` sets the desk's tokens (`--hd-*`, kept current as the
+person changes theme) and eight controls by class: `hd-button` (with
+`data-variant="primary"` or `"ghost"`), `hd-input`, `hd-select`, `hd-switch`
+(on a checkbox), `hd-chip`, `hd-row`, `hd-tabs` and `hd-progress`. It has no
+dialogs or overlays: asking the person anything consequential is the desk's,
+drawn in its own chrome above the page, never the page's.
+
+**What the desk draws, and the page cannot:** the row's state in the sidebar
+(stopped; and, once plugins can ask the person and run jobs, waiting for you,
+a failed job or one running), the app's name and icon from the manifest, the top bar
+with Reload and **⋯** (Restart, Show its log, Plugin settings…, Uninstall…),
+a chip saying where the plugin was installed from (**Built in**, **From
+npm**, **From git** or **From a folder**, with the package, repository and
+commit, or folder on hover),
+an offline notice above the page (the page also hears `{ online: false }`
+through `onDesk`), and the page's place when it cannot run: turned off,
+refused at start with the reason, stopped after crashing, or closed by the
+desk, with why. If the process
+quits, the desk restarts it once; a second quit within five minutes waits for
+the person. If only the page fails, Reload brings it back and the process
+keeps running.
+
+An app's page exists only in the HarnessDesk app. The same interface running
+in a plain browser (the preview harness, the website's demos) shows that it
+opens in the app, and the phone shows no app pages.
 
 ### The editor plane
 
@@ -895,6 +1637,38 @@ installed it, never for an agent.
 
 ### Packaging
 
+`harnessdesk plugin new <id>` starts one: a folder holding the manifest below,
+an `index.js` with one example tool, a `package.json`, a README and a test. The
+command line then keeps it honest ([the reference](cli.md)):
+
+```sh
+harnessdesk plugin check [dir]   # what to change before it installs, one line each
+harnessdesk plugin dev [dir]     # the same check on every save, and the desk reloads it
+harnessdesk plugin pack [dir]    # <id>-<version>.tgz, proved acceptable
+harnessdesk plugin inspect [id]  # what the running desk offers, or one plugin as it sees it
+```
+
+`check` reads the folder with the host's own code, so it says what an install
+would say and learns each new manifest field when the host does. It checks the
+manifest, that `main` is a file that parses, that no link leads outside the
+folder, and that the package is one the installer accepts. Nothing in the
+plugin runs. `pack` unpacks its tarball the way the installer unpacks an npm
+package, checks it again and reads its manifest before it reports success; the
+tarball is installed with `file:` followed by its absolute path as the npm source. The folder is packed as it is, `node_modules` included, because a plugin's bundled dependencies are what it runs on (leave out what only your tests need); its `.git` folder and earlier tarballs are left out.
+
+`inspect` is the one that asks a running desk. Without an id it lists what
+that desk offers a plugin: the plugin API version a manifest's
+`engines.harnessdesk` is held to, the services every `ctx` has, and each
+proposed API with whether a plugin that names it runs there. With an id it
+shows that plugin as the desk sees it: running, starting, failed with the
+reason, or off; what it may do, in the install dialog's words; its tools with
+the fields each takes, its job kinds, the steps it asks the person about, and
+the fields of its settings. `--json` carries every schema whole. It shows
+names and shapes only: never what is stored in a plugin's settings, and its
+secrets by name, never by value. An agent reads the same through the
+`plugin_inspect` MCP tool, a read like `library_show`; the commands that write
+or watch a folder stay at the command line.
+
 An installable plugin is a directory:
 
 ```
@@ -913,11 +1687,24 @@ plus where the code starts:
   "description": "Read pages from the web.",
   "toolsDescription": "Pages from the web, read as text. Use these tools to read a page a task names.",
   "version": "1.0.0",
+  "engines": { "harnessdesk": "^1.0" },
   "main": "./index.js",
   "permissions": { "network": { "hosts": ["*"] }, "ui": { "contribute": true } },
   "configSchema": { "type": "object", "properties": { } }
 }
 ```
+
+`engines.harnessdesk` names the plugin API the plugin was made for, as a
+caret range. The API has its own version, `PLUGIN_API_VERSION` in
+`packages/cordis-host/src/plugin-api.ts`, and it moves with what `ctx`
+offers rather than with the app: a new service, method or manifest field is
+a minor step, and removing or changing one is a major step. `^1.2` asks for
+1.2 or any later 1.x. The host checks the range when it shows the plugin for
+install and again each time it starts the plugin. A plugin outside that range
+is refused before any of its code runs, and the refusal says which side to
+update. One refused at start stays in the plugin list as failed, with that
+reason and Uninstall. A manifest without `engines.harnessdesk`, or with it
+null, predates the version and loads as it always has. Declare the field in any plugin kept outside this repository.
 
 The entry exports the Cordis half **as `plugin`** (or as the default export):
 
@@ -932,27 +1719,307 @@ export const plugin = {
 Do **not** export the `{ manifest, plugin }` pair the in-repo built-ins use —
 on disk, the manifest file is the manifest.
 
+### The plugin API version
+
+`PLUGIN_API_VERSION` is a promise to plugins kept outside this repository:
+everything a plugin could use at version `X.Y` is still there, unchanged, in
+every later `X.*`. What it covers is written down, one line per member, in
+[`packages/cordis-host/plugin-api.md`](../packages/cordis-host/plugin-api.md):
+what `ctx` offers (`HarnessContext`), the plugin definition
+(`HarnessPluginModule`, `HarnessPlugin`) and the manifest file
+(`PluginManifestFile` in `manifest-file.ts`), with every type they use from
+`cordis-host` and `protocol` listed under its own name. A test ties
+`PluginManifestFile` to the fields `parseManifest` reads, so a manifest field
+cannot be added without the report seeing it. `harnessdesk plugin inspect`
+prints the version a desk runs, and its services.
+
+Which step a change needs:
+
+| The change | The step |
+| --- | --- |
+| A new service, method, property or manifest field | minor (`1.1` → `1.2`) |
+| A required member added to a type a plugin writes, such as a manifest field or a property of a spec it passes in | major |
+| A member marked `@deprecated` | minor; it is still there |
+| An optional addition: optional properties added to an object type, or optional parameters added after a function's last one | minor |
+| A wider input: a type a plugin only writes comes to accept more — a union gains a member, a property or argument may now be left out | minor |
+| A member removed, renamed, or its type, parameters, `readonly` or `?` changed in any other way | major (`1` → `2`) |
+| A doc comment, or code behind an unchanged surface | none |
+
+Both minor changes leave every plugin made for the old line working. An
+object a plugin builds need not set the new optional property, and one it
+reads may lack it. A function it calls still takes the old arguments, and one
+it implements may ignore the new ones. A manifest or an argument the plugin
+wrote before is still accepted. Widening is a minor step only where the
+plugin writes and the host reads: in the manifest, in the plugin definition,
+and in the arguments a plugin passes to the methods it calls. Where a plugin
+reads a type, such as a value `ctx` returns or an argument the host passes to
+a method the plugin implements, a widened type can hand the plugin a value it
+never handled, so that change is major. A type a plugin both writes and reads
+counts as read. Narrowing is always major. The report works out which way a
+value goes from the lines themselves. It starts from what each root is: `ctx`
+is read, and the plugin definition and the manifest file are written. An
+argument goes the other way from its function, and a named type takes the
+way of every place that names it.
+
+Some types are used where their exact shape matters: a record's keys, each
+of them a property the record must have, or an argument to a generic type of
+our own, which may use it in any way. In those positions every change is
+major, even an optional addition. So is any change to a named type used
+there.
+
+Parameter names are not part of a line, so an optional parameter inserted
+before another one of a type that accepts the old argument looks like one
+added at the end. Insert a parameter only at the end.
+
+`pnpm plugin-api` reads the surface from the sources, writes the report, and
+records the version in
+[`plugin-api-history.json`](../packages/cordis-host/plugin-api-history.json):
+the text of every line and a digest over them, so the next change can be
+measured against it, and so a changed line can be read for the rule it
+follows. It refuses to record a changed surface under a
+version the upstream branches already record, and says which version to set
+instead. `node script/plugin-api-report.mjs --check`, which `pnpm verify`,
+`pnpm check:push` and CI run, fails when the report is stale, when its version
+is not `PLUGIN_API_VERSION`, when the surface is not the one recorded for that
+version, or when a step between two recorded versions is too small for what
+changed. Each failure names the version to set and the command to run. Both
+commands print each line they counted as a minor change, the rule it
+followed, and what it gained.
+
+A major step refuses every plugin made for the old major version, so it
+comes with an upgrade guide for their authors:
+`docs/plugin-api/upgrades/<version>.md`, one file for each new major version.
+If your plugin is refused because it was made for an older HarnessDesk, read
+the guide for the version the refusal names, or for the first release of its
+major version: `2.0.0.md` covers every plugin moving from 1.x to 2.x. Each
+section quotes the members that changed as they were and as they are, then
+says what changed and how to move.
+
+`pnpm plugin-api` writes the guide's skeleton when it records a major step,
+with every breaking line already quoted, and never writes over a guide that
+is there. `--check` refuses the step until a section quotes each breaking
+line and has words under both **What changed** and **How to move**, and names
+the lines and parts still missing. Put lines that are one change in one
+section. Minor and patch steps need no guide.
+
+### Proposed APIs
+
+A new service is easier to get right after plugins have used it, and a
+service under the version cannot change without a major step that stops every
+installed plugin. So a service starts as a **proposal**: it is defined with
+`defineProposal(name, description, create)` in `cordis-host`
+(`proposals.ts`), its `ctx` member is declared on the `ProposedApis`
+interface beside it, and the report lists it under **Proposed**, outside the
+version. A proposal can change or go away in any release. When it settles, it
+moves onto `HarnessContext` with a minor step, and needs no upgrade guide even
+if its shape changed on the way: no version ever promised the old one.
+
+A plugin asks for one by name in its manifest:
+
+```json
+{ "id": "night-jobs", "proposedApi": ["jobs"] }
+```
+
+- A name this HarnessDesk does not offer is a manifest error, with the reason,
+  at install and at every start.
+- Only a plugin that names a proposal gets it. For any other plugin the member
+  is absent from `ctx`, and touching it throws `ctx.jobs is a proposed API.
+  Add "jobs" to proposedApi in harnessdesk.plugin.json to use it.`
+- A released build runs a plugin that names any proposal only while **Allow
+  proposed APIs** is on in Customize › Plugins. The install dialog lists the
+  proposals a plugin names and, in a released build, offers the switch beside
+  them, saying the plugin starts only with it on; an install that does not
+  start says so, and why, rather than that it was installed. Until the switch
+  is on the plugin is listed as failed with that reason, and can be
+  uninstalled; turning the switch on starts it at once. The choice is kept on this machine, is set
+  only through its own method (`plugin/proposedApi/set`, never as an ordinary
+  window preference), and is not part of a backup.
+- A build run from source always allows proposed APIs: that is where plugins
+  and proposals are written.
+- Built-ins are held to the same rule as installed plugins.
+
+`create` runs each time a plugin that named the proposal starts, and its
+answer is that plugin's member. It is told the plugin's id, permissions and
+permission gate, so a proposal consults the gate at the point of use as every
+service does, and `onDispose` runs when the plugin stops. A proposal whose
+service is served from the host for an installed plugin's process checks
+`PluginCapabilityHost.assertProposal` there first. A proposal is a member of
+`ctx` from the start, not a service to wait for: a plugin that lists one in
+`inject` is not started, and says to take it out. A proposal that adds
+contributions, as a job kind and its tools do, is also given the kernel's
+runtime and the plugin as registered there, which owns them.
+
+`harnessdesk plugin inspect` lists the proposals a desk offers, and whether
+each runs there.
+
+This version offers eight: `app`, the plugin's side of its own screen
+([A screen of its own](#a-screen-of-its-own)); `jobs` and `artifacts`
+([jobs and artifacts](#jobs-and-artifacts)); `consent`, its say before a step
+([steps that wait for a person](#steps-that-wait-for-a-person)); `notify`, a
+note on the person's phone ([a note on the phone](#a-note-on-the-phone));
+`runRecord`, the project's [run record](#the-run-record);
+`secrets`, which adds `ctx.secrets` and `auth` on `ctx.http.fetch`: requests
+the host signs with the secrets the plugin declares ([Secrets](#secrets)); and
+`config`, its settings for the project a call runs in
+([project settings and pins](#project-settings-and-pins)).
+
 ### Installation and development
 
-Install it from **Customize › Plugins → Add plugin**. Two install sources
+Install it from **Customize › Plugins → Add plugin**. Three install sources
 exist, each recording its provenance so Customize can badge it: a **local
-path** and an **npm** package name. The manifest is read and its requested
-grants are shown *before* any code is imported or run; npm packages are
-fetched with `npm pack`, so package install scripts never run. Installation
-copies the directory into `~/.harnessdesk/plugins/<id>` (or
-`$HARNESSDESK_PLUGINS`) and records where it came from.
+path**, an **npm** package name, and a **git** repository at a tag or a
+commit. The manifest is read and its requested grants are shown *before* any
+code is imported or run; npm packages are fetched with `npm pack`, so package
+install scripts never run. Installation copies the directory into
+`~/.harnessdesk/plugins/<id>` (or `$HARNESSDESK_PLUGINS`) and records where it
+came from.
 
-**The development loop:** edit your plugin where it lives, then press
-**Update from source** in the More menu of its page in Customize › Plugins
-(offered for a plugin installed from a local path). The manifest in your
-folder is read and shown, as for a first install; once you agree, the copy is
-refreshed and the module reloaded — imports are cache-busted, so the new code
-is really the code that runs.
+**From git.** Name the repository, the tag or full commit, and the plugin's
+folder in it when it is not at the root:
+
+```text
+git+https://example.com/acme/plugins.git#v1.2.0:word-count
+git+https://example.com/acme/plugins.git#3f2a9c41d07e5b8a6c1f0e9d2b4a7c6e5f8d1a20
+```
+
+The host fetches that one commit anonymously (`https://`, or `file://` for a
+repository on this computer) and writes out the folder's files; nothing in
+the repository runs, and a submodule is refused. A branch is refused too,
+because it moves: name a tag or a full commit. The commit read is recorded,
+and the plugin's page shows it.
+
+**Updates.** When Customize › Plugins opens, and when you choose **Check for
+updates**, the host asks each plugin installed from npm, git or an index
+whether it has something newer: npm's `latest`, a newer tag named like the
+one installed (`v1.2.0` → `v1.3.0`), or a tag that now names another commit.
+Nothing checks on a timer. The row then offers **Update to v1.3.0**, which
+opens the update dialog. That dialog shows only what the new version changes
+in what the plugin may do — its permissions, the steps that wait for a person,
+the proposed APIs it uses, and what it needs on the computer (`requires`) —
+marked New, Changed or Removed, and not the rest of the manifest again. It
+compares with the manifest you agreed to; an installed copy whose manifest is
+no longer that one gets every grant listed instead. A version made for a
+newer major plugin API links to that step's upgrade guide in
+`docs/plugin-api/upgrades/`. **Update from source** shows the same dialog.
+What is installed is the package the dialog showed, held to its package
+digest. For git, the install fetches the reviewed commit by SHA, even when
+its tag moves. If npm's `latest` now serves different bytes, install
+refuses them and the dialog has to read the package again.
+
+**Rollback.** An update keeps the copy it replaced, and the plugin's row
+offers **Roll back to v1.2.0** in one click. The copy kept is put back only
+while its manifest is still the one you agreed to for it, and the copy it
+replaces is kept in turn, so a second rollback undoes the first. Uninstalling
+removes both.
+
+**A failed install or update leaves nothing behind.** The new copy is made
+and checked in a staging folder, then moved into place by renames inside the
+plugins folder; a step that fails puts back what the steps before it moved,
+so the installed copy and the kept one are exactly as they were, byte for
+byte.
+
+**The plugin index.** Customize › Plugins can read an index of plugins you
+choose to trust — none is set by default. It is a JSON file over `https://`,
+or a `file://` path:
+
+```json
+{ "plugins": [
+  { "id": "word-count", "name": "Word count", "version": "1.2.0",
+    "engines": { "harnessdesk": "^1.4" },
+    "source": { "kind": "git", "url": "https://example.com/acme/plugins.git",
+                "commit": "3f2a9c41d07e5b8a6c1f0e9d2b4a7c6e5f8d1a20", "directory": "word-count" },
+    "digest": "sha256:…" },
+  { "id": "release-notes", "version": "0.3.1",
+    "source": { "kind": "npm", "specifier": "@acme/release-notes@0.3.1" },
+    "digest": "sha256:…" }
+] }
+```
+
+An entry with anything wrong refuses the whole index, with where and why. One
+made for a plugin API this desk does not provide stays listed, unavailable,
+with the reason. The index is read again when Customize › Plugins opens and
+on **Check for updates**, so a version it lists since shows up. Installing
+from the index goes through the same dialog as any other install, and the package fetched must have the digest the index
+lists, or nothing is installed. A plugin installed from the index checks that
+index for its updates first.
+
+The **package digest** is `sha256:` and the SHA-256, in hex, of one line per
+file and link in the plugin's folder, sorted by path byte by byte: `F <path>`,
+a NUL, the file's SHA-256 in hex and a newline for a file; `L <path>`, a NUL,
+the link's target and a newline for a link. Paths are relative, with `/`
+between parts. The folder's own `.git` and the records an install writes
+beside the plugin (`.harnessdesk-source.json`, `.harnessdesk-install.json`)
+are left out, so the same package has the same digest wherever it is
+unpacked. The plugin's page shows the digest it was installed with.
+
+**The development loop:** install the plugin once by path, then edit it
+where it lives with `harnessdesk plugin dev` running in its folder. Each save
+is checked, and a save that passes is loaded by the desk:
+
+```
+$ harnessdesk plugin dev
+Watching /work/plugins/sample for changes. Press Ctrl-C to stop.
+No problems found.
+✓ Sample plugin: reloaded.
+```
+
+Saves are gathered for a quarter of a second, and the folder is read again
+after it is copied, so a file written in two steps never loads half written:
+a folder that changed while it was copied is read again, and after three tries
+the command waits for your next save.
+
+**The manifest is the line.** A save that leaves `harnessdesk.plugin.json`
+exactly as you agreed to it reloads with nothing to answer. A save that
+changes it loads nothing: the desk opens the same review as **Update from
+source**, with what the plugin now asks for, and the command says it is
+waiting for you. Agree there and the new code loads; close it and the old code
+goes on running, and that manifest is not put to you again.
+
+What the command can reach is narrow. It reloads only a plugin installed by
+path from that same folder, compared by real path, so a link elsewhere does
+not point it at another plugin. It never installs a plugin, never turns on one
+you turned off, and never loads a manifest you did not agree to. It answers
+every other case with one line:
+
+| It prints | Because |
+| --- | --- |
+| `Sample plugin: reloaded.` | the new code is running |
+| `Waiting for you in the desk: …` | the manifest changed; the review is open |
+| `No plugin on this desk was installed from this folder. …` | install it once by path first |
+| `… was not reloaded: … is off …` | turn it on in Customize › Plugins |
+| `… the new code did not start. …` | see below |
+| `Reload from the command line is off on this desk. …` | see below |
+| `No desk is running, so it is only checked.` | it goes on checking, and reloads once a desk answers |
+
+A call that is running when a save lands is not cut short by the copy: the
+plugin is stopped as at any stop, so the call fails with that reason rather
+than mixing old and new code, and a job behaves as it does when a plugin is
+turned off. When the new code fails to start, the old code does not go on
+running: the plugin stays stopped, with the reason on its page and in its log,
+until a save loads code that starts. When the copy itself is refused (a link
+that leaves the folder, a manifest that no longer parses), nothing is
+replaced and the old code runs on.
+
+**Reload from the command line** is a switch in Customize › Plugins, under
+Developer. A released build has it off; a build run from source has it always
+on. With it off, `plugin dev` still checks every save and says the desk did
+not reload. The command is one only the command line can use: an agent's
+tools and the Lead cannot call it (see
+[the decision](decisions.md#a-save-reloads-a-plugin-only-through-the-persons-switch--2026-12-20)).
+Each reload is recorded in the plugin's log and in the desk's audit of
+commands.
+
+**Update from source**, in the More menu of a path-installed plugin's page,
+does the same without the command line. The manifest in your folder is read
+and shown, as for a first install; once you agree, the copy is refreshed and
+the module reloaded. Either way, imports are cache-busted, so the new code is
+really the code that runs.
 
 What is installed is what was shown. The dialog carries back the digest of
 the manifest it displayed, the copy is checked against it before it replaces
 the installed one, and a manifest that changed in between is refused. That
-digest is what the host records as agreed to.
+digest is what the host records as agreed to, and it is the digest a reload
+from the command line compares against.
 
 [`examples/browser-plugin`](../examples/browser-plugin) is all of the above as
 one working plugin — install it by path and read it side by side with this
@@ -965,6 +2032,151 @@ on this kernel without reimplementing DSH. DSH plugins run where they were
 written to run, in a DSH profile, and HarnessDesk surfaces them the way it
 surfaces Codex's. See
 [the DSH decision](decisions.md#deepseek-harness-joins-over-acp-and-its-plugins-stay-in-its-own-profile).
+
+### Project settings and pins
+
+A project says which plugins it works with, and how each is set up for it, in
+`.harnessdesk/plugins.json` at the top of its checkout, committed with its
+code. Another computer that opens the project sees the same list, installs the
+same builds and gives them the same settings:
+
+```json
+{
+  "plugins": {
+    "release": {
+      "version": "^1.4.0",
+      "from": "@acme/harnessdesk-release",
+      "digest": "sha256:9f2c…",
+      "settings": { "scheme": "App", "track": "beta" }
+    },
+    "notes": { "version": "^2.0.0", "from": "./tools/notes" }
+  }
+}
+```
+
+Each entry is keyed by plugin id, and every field is optional:
+
+- `version` is a range the installed copy must be in: `^1.4.0`, `~1.4`,
+  `>=1.2 <2`, `1.x`, `*`, or several joined with `||`, as npm writes them.
+  Hyphen ranges are not accepted. A prerelease is in a range only when the
+  range names a prerelease of the same version, as in npm.
+- `from` says where **Install** gets it: an npm package name, or a folder
+  inside the project written from the project (`./tools/notes`). An absolute
+  path, a URL and a folder above the project are refused, so the file means
+  the same on every computer and points nowhere else.
+- `digest` pins one build. Use the package digest shown on the plugin's
+  page. A manifest digest from an older install still works.
+- `settings` are the plugin's settings for this project, checked against its
+  manifest's `configSchema`, with the schema's defaults filled in.
+
+**Pin to this project**, in an installed plugin's More menu, writes the
+installed copy's version as a caret range (none when the manifest's version
+is not one, such as `dev`: the digest alone pins it), its digest and where it
+came from, and keeps the settings already there. A package installed by a tag or a range
+(`@latest`, `^1`) is written at the version npm installed, so `from` still
+fetches the build the digest names after the tag moves on.
+
+Customize › Plugins lists what the open project names under **This project**,
+each as it stands on this desk: ready, built in, not installed, another
+version, another build, or refused, with the reason. A row whose `from` the
+desk can use offers **Install**, which opens the same consent dialog as any
+install. That install is held to the project: a package with another id, a
+version outside the range or a build other than the pinned one is refused
+with the reason before anything is copied. Nothing a project names is
+installed without that dialog.
+
+The file is held against the installed copy at every tool call. A call in a
+project that refuses the plugin (out of range, not the pinned build, or with
+settings its schema refuses) is answered with the reason, such as
+"Refused in this project (release): 1.2.0 is installed; this project accepts
+^1.4.0. See .harnessdesk/plugins.json." The plugin keeps running for other
+projects. Only its tools are held: its hooks, context and commands run as
+before, because a hook may be a guardrail, and refusing it would weaken what
+it guards. A built-in is part of HarnessDesk, so its entry takes only
+`settings`, and a project never refuses it. A file that does not read (not
+JSON, an unknown field, a link out of the project, larger than 256 KiB, or
+in a folder the desk may not read) refuses nothing and gives no plugin its
+settings: Customize says what is wrong with it, and `ctx.config` refuses
+with the same words.
+
+#### `ctx.config`
+
+A plugin that names `config` in its manifest's `proposedApi` reads its settings
+for the folder a call runs in, the same folder `ctx.fs` reads: the project as
+it was opened (a subfolder or a linked worktree, for a call admitted to its
+checkout), another checkout as it is, and the open project for a command, a
+hook or a call outside one. Its tool calls are held to that folder's file
+too:
+
+```js
+export const plugin = {
+  name: 'release',
+  inject: ['tools'],
+  apply(ctx) {
+    ctx.tools.register({
+      name: 'upload_build',
+      description: 'Uploads the build for testing.',
+      inputSchema: { type: 'object', properties: { build: { type: 'string' } } },
+      async execute({ build }) {
+        const { scheme, track } = await ctx.config.get()
+        // …
+      },
+    })
+  },
+}
+```
+
+`get()` answers with the project's `settings`, the schema's defaults filled
+in. With no project open, or none that names the plugin, it answers with the
+defaults alone, and refuses with the missing setting's name when the schema
+requires one. A project that refuses the plugin is refused here too, with the
+same sentence. Read it in each call rather than once at start: the person can
+change the file at any time, and a call in another project gets that
+project's settings. The host reads the file for the plugin, so a plugin needs
+no file permission to read its settings.
+
+#### Moving a plugin's own project file to `ctx.config`
+
+A plugin that kept its per-project settings in a file of its own, such as a
+release plugin reading `.harnessdesk/release.json`, moves them like this:
+
+1. Describe the settings in the manifest's `configSchema`: list the ones the
+   plugin cannot work without in `required`, and give the rest a `default`.
+2. Name `config` in the manifest's `proposedApi`.
+3. Read `await ctx.config.get()` where the plugin read its file, and stop
+   reading the file. Drop the `workspace.read` grant if the file was the only
+   reason for it.
+4. Move the file's contents under `settings` in the plugin's entry of
+   `.harnessdesk/plugins.json`, and delete the old file. For one release, a
+   plugin may still read the old file when `ctx.config` has nothing for it,
+   and say in its output that the file has moved.
+
+What changes for the person: the desk checks the settings before the plugin
+sees them, Customize shows a bad value with the schema's message, and the same
+file pins the plugin's version and build, so a second computer gets the same
+plugin with the same settings.
+
+### What a plugin needs of the computer
+
+A plugin that only works on some systems, or that runs programs it does not
+ship, says so in its manifest:
+
+```json
+"requires": { "os": ["macos"], "programs": ["xcodebuild", "xcrun"] }
+```
+
+`os` takes `macos`, `linux` and `windows` (`darwin` and `win32` are read as
+the first and the last). `programs` are names, never paths: letters, digits,
+`.`, `_`, `+` and `-`. The host looks each one up on its own PATH. It checks
+when the plugin is shown for install, and refuses the install with the reason
+("Release needs xcodebuild, which is not on this computer's PATH. Nothing was
+installed."); it checks again each time it starts the plugin, which is listed
+as failed with that reason and gets no process. `machineMeetsRequirements` in
+`@harnessdesk/cordis-host` answers the same question for any machine, given
+its platform and a way to look a program up, so a Flow can ask before it puts
+a step on one. `requires` grants nothing: the plugin is not given a way to
+search the PATH, and running a program still needs `ctx.shell` and the shell
+grant. The plugin API moves to 1.5 for this field.
 
 ### The built-ins
 
@@ -1062,6 +2274,99 @@ const result = await kernel.invokeTool(tool.id, { repo: 'openai/codex' }, {})
 ```
 
 `packages/plugins/test/plugins.test.ts` is the working reference.
+
+A plugin made with `harnessdesk plugin new` carries this test already
+(`plugin.test.js`, run by `node --test`): it loads the plugin through
+`loadInstalled` into a real `ExtensionKernel` and runs the example tool. The
+host package is private to HarnessDesk, so that part of the test runs where
+`@harnessdesk/cordis-host` resolves from the plugin's folder, such as a
+HarnessDesk checkout, and reports itself skipped elsewhere.
+
+#### The test kit
+
+An in-process kernel answers whether the plugin registers what it should. It
+does not answer whether the plugin works the way a person will run it:
+installed, in a process of its own, with the permission gate between it and
+the machine. `@harnessdesk/plugin-testkit` (`packages/plugin-testkit`) does.
+`startKit` starts the real plugin host with a scratch git checkout as its
+workspace. `kit.load(path)` installs the plugin through the installer, as
+**Add plugin** does, and starts it confined (on Node 26 and later, where the
+runtime can confine it). From there the test plays everyone the plugin talks to:
+
+- **The agent.** `kit.callTool(name, args)` calls a tool the way an adapter does,
+  resolving it by name, running `preToolUse` hooks first and `postToolUse` hooks
+  after. `kit.agent()` is a conversation of its own, and every call it makes is
+  kept in its `transcript`.
+- **The person.** A step that waits for a person (an `action` or
+  `requiresApproval`) is decided by the host before the plugin runs it, as in
+  the app. `consent` answers `'yes'`, `'no'` or `'observe'`, or a function of the
+  question. With no answer the step is refused. `kit.consent.asked` keeps every
+  question with its sentence and action.
+- **The programs.** A program `ctx.shell` runs by name can be scripted with
+  `programs: { xcodebuild: (call) => ({ stdout: '…' }) }`. A function that
+  returns nothing marks the call unexpected. A program with no script runs for
+  real (git does, in the scratch checkout). `kit.ran` lists the scripted calls
+  and `kit.unexpected` the unscripted ones. A program run by an absolute path
+  cannot be scripted, so run it by name.
+- **Other agents.** `agents` is a recording of what `ctx.agents.ask` answers, in
+  order. An ask the recording does not have is refused.
+
+What the manifest does not grant is refused at the gate exactly as in the app,
+and the refusal is the tool's answer:
+
+```js
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { resultText, startKit } from '@harnessdesk/plugin-testkit'
+
+test('archiving waits for a person, and the archive is never uploaded', async (t) => {
+  const kit = await startKit({
+    checkout: { files: { 'VERSION': '1.4.0\n' }, remote: ['main'] },
+    programs: { xcodebuild: (call) => call.args.includes('archive') ? { stdout: 'ARCHIVE SUCCEEDED\n' } : undefined },
+  })
+  t.after(() => kit.dispose())
+  await kit.load(new URL('..', import.meta.url).pathname)
+
+  assert.equal((await kit.callTool('release_archive')).ok, false)       // nobody answered
+  kit.consent.answer('yes')
+  assert.match(resultText(await kit.callTool('release_archive')), /archived/)
+  assert.ok(kit.ran.every((call) => !call.args.includes('-exportArchive')))
+
+  const write = await kit.callTool('release_notes', { text: 'Fixes' })   // no workspace.write
+  assert.match(resultText(write), /Permission denied: workspace\.write/)
+})
+```
+
+A job runs in the plugin's process too. `kit.startJob(kind, input)` starts it
+the way an agent does, `kit.settled(id)` waits for it to end, and
+`kit.artifacts({ job })` and `kit.readArtifact(id)` read what it made. Panels are
+read with `kit.panels()`, which holds the data the plugin last sent.
+`agent.tape()` turns a sitting into a recording, and `agent.replay(tape)` plays
+it back and names each answer that moved. One kit runs at a time in a process,
+and `kit.dispose()` stops the plugin's process and removes the scratch folders.
+Register it with `t.after` as soon as the kit starts. A kit left running keeps
+its plugin's process alive, and with it the test file's.
+
+Like the host, the kit is private to HarnessDesk and is not published. A
+plugin kept elsewhere uses it from a HarnessDesk checkout pinned to the release
+it targets, after `pnpm run build:node`, by resolving the package from there
+(`packages/plugin-testkit/test/kit.test.ts` is the reference, on a sample
+plugin that does one of each thing). The kit needs no network, account or
+agent of the machine's.
+
+`@harnessdesk/plugin-types` (`packages/plugin-types`) is the API as declarations
+alone: `HarnessContext`, `HarnessPluginModule`, `HarnessPlugin` and
+`PluginManifestFile`, written from `packages/cordis-host/plugin-api.md` by
+`pnpm plugin-api` and versioned with `PLUGIN_API_VERSION`. A plugin typed
+against it is typed against exactly what that version promises, and the
+report's `--check` reads the package back with the report's own reader to hold
+it to that. It holds no code and is not published either.
+
+Every built-in plugin is held to the outside path the same way:
+`node script/plugins-out-of-process.mjs` packs each one with `plugin pack`,
+installs it from the `.tgz` into the kit's host, and requires it to come up
+confined with the same tools and contributions it has in process. CI runs it as
+**Built-in plugins out of process** whenever a change touches that path.
 
 ## Writing a runtime adapter
 

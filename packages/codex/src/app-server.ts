@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { requireCodex, type CodexInstallation, type DiscoveryOptions } from './discovery.js'
+import { endTree, launchFor } from './launch.js'
 import { CodexError, CodexRpcError } from './errors.js'
 import { NdjsonDecoder, encodeLine } from './framing.js'
 import type { CodexMethod, CodexParams, CodexResult } from './methods.js'
@@ -245,9 +246,13 @@ export class CodexAppServer {
     const env: NodeJS.ProcessEnv = { ...(this.options.baseEnv ? this.options.baseEnv() : process.env), ...this.options.env }
     if (this.options.codexHome) env['CODEX_HOME'] = this.options.codexHome
 
-    const child = spawn(installation.path, args, {
+    // On Windows an npm-installed Codex is `codex.cmd`, which Node will not spawn without `cmd.exe` (`launch.ts`).
+    const launch = launchFor(installation.path, args, { env })
+    const child = spawn(launch.command, [...launch.args], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env,
+      windowsHide: true,
+      ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     }) as ChildProcessWithoutNullStreams
 
     this.#child = child
@@ -329,8 +334,14 @@ export class CodexAppServer {
     if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return
     child.stdin.end()
     const exited = once(child, 'exit')
-    // Give it a moment to drain, then escalate rather than leaking the process.
-    const timer = setTimeout(() => child.kill('SIGKILL'), 3_000)
+    // Give it a moment to drain, then escalate rather than leaking the process. On Windows that ends the tree, since
+    // a batch-file launch's child is cmd.exe and the app-server runs under it.
+    const pid = child.pid
+    const timer = setTimeout(() => {
+      void endTree(pid).then((ended) => {
+        if (!ended) child.kill('SIGKILL')
+      })
+    }, 3_000)
     try {
       await exited
     } finally {

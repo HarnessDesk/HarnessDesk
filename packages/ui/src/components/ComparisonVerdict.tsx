@@ -26,7 +26,7 @@ export const ComparisonVerdict = ({ verdict, nameOfSeat, onOpenRun, onPick, dism
     title={waiting ? 'Your pick is next' : <>{judge} picked {verdict.attempt.label}</>}
     reason={!waiting && verdict.reason ? sanitizeText(verdict.reason) : undefined}
     action={waiting ? { label: 'Pick an attempt…', onSelect: onPick }
-      : next ? { label: 'Merge the picked change', onSelect: () => onOpenRun(next.id) } : undefined}
+      : next ? { label: next.title, onSelect: () => onOpenRun(next.id) } : undefined}
     onDismiss={() => onDismiss ? onDismiss() : setDismissal({ id, hidden: true })}
   />
 }

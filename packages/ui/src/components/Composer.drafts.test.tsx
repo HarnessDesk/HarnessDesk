@@ -649,6 +649,23 @@ describe('folderless drafts (#1727)', () => {
     expect(folder.textContent).toContain('No folder')
     expect(folder.title).toBe('Starts in /data/chats')
   })
+  // iOS hands-on 12-17: an agent with no usable model took the message and failed with "Internal error".
+  it('refuses a start up front, keeping the words, when the agent has no models available', () => {
+    const said = 'Claude Code has no models available. Check its sign-in or plan, then try again.'
+    currentSnapshot = { ...snapshot, workspace: null, runtimes: [{ ...runtime, modelsUnavailable: said }] }
+    store.askSettings = vi.fn()
+    drawNewSessionDraft()
+    type('Build the task')
+    expect(send().disabled).toBe(true)
+    const notice = [...container.querySelectorAll('[data-slot="composer-notice"]')].find((one) => one.textContent?.includes(said))
+    expect(notice).toBeDefined()
+    const open = [...notice!.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Open Settings')!
+    act(() => open.click())
+    expect(store.askSettings).toHaveBeenCalledWith('runtimes', String(runtime.id))
+    act(() => { send().click() })
+    expect(store.queue).not.toHaveBeenCalled()
+    expect(textarea().value).toBe('Build the task')
+  })
   it('sends the unchanged draft once without opening a folder picker', async () => {
     currentSnapshot = { ...snapshot, workspace: null }
     const choose = vi.fn()

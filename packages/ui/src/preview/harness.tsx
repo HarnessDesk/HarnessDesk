@@ -71,6 +71,7 @@ import {
   type TeamPeerInfo,
   type TeamState,
   type BrowserSitesChange,
+  signInSite, type NewSignIn, type SavedSignIn,
 } from '@harnessdesk/protocol'
 
 import { SignInMode } from '../components/SignInMode'
@@ -1008,7 +1009,7 @@ class PreviewStore {
   screenState: import('@harnessdesk/protocol').ScreenState = { enabled: false, available: false, reason: 'off', permissions: { screenRecording: true, accessibility: true }, session: null }
   #screen(enabled: boolean): import('@harnessdesk/protocol').ScreenState {
     const { permissions, session } = this.screenState
-    const reason = !enabled ? 'off' : this.screenState.reason === 'macos' ? 'macos' : !permissions.screenRecording || !permissions.accessibility ? 'permissions' : undefined
+    const reason = this.screenState.reason === 'macos' ? 'macos' : !enabled ? 'off' : !permissions.screenRecording || !permissions.accessibility ? 'permissions' : undefined
     return { enabled, available: reason === undefined, ...(reason ? { reason } : {}), permissions, session: enabled ? session : null }
   }
 
@@ -1852,6 +1853,9 @@ class PreviewStore {
   }
   loadQuestionWait = async (): Promise<'5m'> => '5m'
   setQuestionWait = async (): Promise<boolean> => true
+  private jobWake = true
+  loadJobWake = async (): Promise<boolean> => this.jobWake
+  setJobWake = async (value: boolean): Promise<boolean> => { this.jobWake = value; return true }
   loadUnattendedCeilings = async (): Promise<'seat' | 'refuse'> => 'refuse'
   setUnattendedCeilings = async (): Promise<void> => {}
   /* A pasted sign-in code goes nowhere here, and — unlike the fallback below,
@@ -2167,6 +2171,19 @@ class PreviewStore {
   readonly #browserSites = createBrowserSitesFixture(((mode) => (mode === 'rules' || mode === 'reset' ? mode : 'fresh'))(
     typeof location !== 'undefined' ? new URLSearchParams(location.search).get('frame-browser-sites') : null,
   ))
+  #signIns: SavedSignIn[] = []
+  listSignIns = async () => ({ items: this.#signIns, protection: 'Device', available: true })
+  addSignIn = async (input: NewSignIn) => {
+    const site = signInSite(input.site, true)!
+    if (this.#signIns.some(item => item.site === site.key && item.username === input.username)) throw new Error('That username is already saved for this site.')
+    this.#signIns = [...this.#signIns, { id: String(Date.now()), site: site.key, label: site.label, username: input.username, createdAt: Date.now(), hasCode: !!input.seed }]
+    return this.listSignIns()
+  }
+  replaceSignIn = async () => this.listSignIns()
+  removeSignIn = async (id: string) => {
+    this.#signIns = this.#signIns.filter(item => item.id !== id)
+    return this.listSignIns()
+  }
   loadBrowserSites = () => this.#browserSites.load()
   changeBrowserSites = (change: BrowserSitesChange) => this.#browserSites.change(change)
   loadWorktrees = async () => {}
@@ -2399,8 +2416,6 @@ class PreviewStore {
   refreshTasks = async (key: SessionKey | null = this.#snapshot.activeSessionKey): Promise<'loaded' | 'unsupported'> => {
     if (!key) return 'unsupported'
     const address = splitSessionKey(key)
-    const runtime = this.#snapshot.runtimes.find(one => one.id === address.runtime)
-    if (runtime && !runtime.capabilities.backgroundTasks) return 'unsupported'
     const tasks = await this.transport.request('tasks/list', { runtime: address.runtime, sessionId: address.id }) as readonly BackgroundTask[]
     const next = new Map(this.#snapshot.tasks)
     if (tasks.length === 0) next.delete(key)
@@ -2452,6 +2467,10 @@ class PreviewStore {
   transport = {
     request: async (method: string, params?: unknown): Promise<unknown> => {
       if (method === 'app/features/read') return this.#snapshot.features
+      if (method === 'app/signIns/list') return this.listSignIns()
+      if (method === 'app/signIns/add') return this.addSignIn(params as NewSignIn)
+      if (method === 'app/signIns/replace') return this.replaceSignIn()
+      if (method === 'app/signIns/remove') return this.removeSignIn((params as { id: string }).id)
       if (method === 'app/browserSites/get') return this.#browserSites.load()
       if (method === 'app/browserSites/set') return this.#browserSites.change(params as BrowserSitesChange)
       if (method === 'app/features/set') {

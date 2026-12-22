@@ -58,6 +58,7 @@ import {
   IconTile,
   PaneColumn,
   Menu,
+  MenuGroup,
   MenuItem,
   MenuSeparator,
   Popover,
@@ -636,9 +637,11 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
       <MenuItem label="Board" disabled={layout.compact && 'Board needs at least 600px of content width'} onSelect={() => { setView('board'); close() }} />
       <MenuItem label="List" onSelect={() => { setView('list'); close() }} />
     </Menu> },
+    // A wrapped Team refuses both for one reason, which More says once above them.
+    moreRefusal: record && RECORD_REASON,
     more: [
-      { label: 'Hand out', disabled: record ? RECORD_REASON : openCards === 0 ? 'There are no open cards' : !(peers?.some(peer => !peer.busy)) ? 'No member is idle' : false, run: () => setHanding(true) },
-      { label: 'Start with a team', disabled: record ? RECORD_REASON : !emptyGoal || intents.length > 0 ? 'This Team already has work' : false, run: () => setStartingTeam(true) },
+      { label: 'Hand out', disabled: openCards === 0 ? 'There are no open cards' : !(peers?.some(peer => !peer.busy)) ? 'No member is idle' : false, run: () => setHanding(true) },
+      { label: 'Start with a team', disabled: !emptyGoal || intents.length > 0 ? 'This Team already has work' : false, run: () => setStartingTeam(true) },
     ],
   }, Boolean(owner))
 
@@ -931,7 +934,7 @@ const IntentCard = ({
   const canRetryCheck = checkOperation?.state === 'finished' || checkOperation?.state === 'uncertain'
 
   const openReviewDialog = (): void => { if (role?.review && role.run) setReviewDialog('review') }
-  const openAnswerDialog = (): void => { if (role && !record) setReviewDialog('answer') }
+  const openAnswerDialog = (): void => { if (role && !record) setReviewDialog(role.unchanged ? 'review' : 'answer') }
 
   const { assignee, holderName, holderSeat, note, dependency } = jobCopy(intent, room, snapshot)
   const record = isRecord(snapshot.goals.get(room))
@@ -955,6 +958,7 @@ const IntentCard = ({
     danger?: boolean
     outcome?: string
     review?: true
+    answer?: true
   }[] = [
     /* A card a flow addressed to *the person* is a step, not an absence: the
        round opened, the loop is waiting, and what they answer is what the next
@@ -967,6 +971,8 @@ const IntentCard = ({
        with no finishing verb at all. */
     ...(role?.kind === 'person' && role.review && role.outcomes.length > 0 && intent.state !== 'done' && intent.state !== 'abandoned'
       ? [{ verb: 'done' as const, label: 'Pick an attempt…', review: true as const }]
+      : role?.kind === 'person' && role.unchanged && intent.state !== 'done' && intent.state !== 'abandoned'
+        ? [{ verb: 'done' as const, label: 'Answer…', answer: true as const }]
       : role?.kind === 'person' && role.outcomes.length > 0 && intent.state !== 'done' && intent.state !== 'abandoned'
       ? role.outcomes.map((word) => ({
           verb: 'done' as const,
@@ -1029,7 +1035,7 @@ const IntentCard = ({
   const primary = intent.state === 'done' || intent.state === 'abandoned' || (intent.state === 'blocked' && intent.blockedBy === 'hand')
     ? verbs.find(one => one.verb === 'reopen')
     : intent.state !== 'claimed' && role?.kind === 'person' && role.outcomes.length > 0
-      ? role.review ? verbs.find(one => one.review) : { label: 'Answer…', answer: true as const }
+      ? role.review || role.unchanged ? verbs.find(one => one.review || one.answer) : { label: 'Answer…', answer: true as const }
       // Nobody is working on it: taking it back is the one move, and it is on the card.
       : strandedWords ? verbs.find(one => one.verb === 'release')
       : undefined
@@ -1039,26 +1045,28 @@ const IntentCard = ({
           <Popover label={<MoreIcon size={14} />} title={`What to do with #${intent.id}`} align="right" icons="none">
             {(close) => (
               <Menu close={close}>
-                {onAssign ? <MenuItem label="Give this to…" disabled={record ? RECORD_REASON : false} onSelect={onAssign} /> : null}
-                {onAssign && (checkItems.length > 0 || verbs.length > 0) ? <MenuSeparator /> : null}
-                {checkItems.map((one) => (
-                  <MenuItem
-                    key={`check:${one.key}`}
-                    label={one.label}
-                    disabled={record ? RECORD_REASON : one.why ?? false}
-                    onSelect={() => onRunCheck(one.key)}
-                  />
-                ))}
-                {checkItems.length > 0 && menuVerbs.length > 0 && <MenuSeparator />}
-                {menuVerbs.map((one) => (
-                  <MenuItem
-                    key={one.outcome ? `${one.verb}:${one.outcome}` : one.verb}
-                    label={one.label}
-                    disabled={record ? RECORD_REASON : false}
-                    danger={one.danger}
-                    onSelect={() => one.review ? void openReviewDialog() : onAct(one.verb, one.outcome)}
-                  />
-                ))}
+                {/* A wrapped Team refuses every row for one reason, said once above them. */}
+                <MenuGroup refusal={record && RECORD_REASON}>
+                  {onAssign ? <MenuItem label="Give this to…" onSelect={onAssign} /> : null}
+                  {onAssign && (checkItems.length > 0 || verbs.length > 0) ? <MenuSeparator /> : null}
+                  {checkItems.map((one) => (
+                    <MenuItem
+                      key={`check:${one.key}`}
+                      label={one.label}
+                      disabled={one.why ?? false}
+                      onSelect={() => onRunCheck(one.key)}
+                    />
+                  ))}
+                  {checkItems.length > 0 && menuVerbs.length > 0 && <MenuSeparator />}
+                  {menuVerbs.map((one) => (
+                    <MenuItem
+                      key={one.outcome ? `${one.verb}:${one.outcome}` : one.verb}
+                      label={one.label}
+                      danger={one.danger}
+                      onSelect={() => one.review ? openReviewDialog() : one.answer ? openAnswerDialog() : onAct(one.verb, one.outcome)}
+                    />
+                  ))}
+                </MenuGroup>
               </Menu>
             )}
           </Popover>

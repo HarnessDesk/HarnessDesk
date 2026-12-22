@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
+import { accountCloudUrl, accountStayCloudUrl, createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
 import electronUpdater from 'electron-updater'
 
 import { createInlineBrowserEngine } from './browser-engine.mjs'
@@ -26,14 +26,20 @@ import { createDockIconSetter, defaultIconPath } from './dock-icon.mjs'
 import { menuBarItemDecision, readMenuBarPreference, writeMenuBarPreference } from './menu-bar-policy.mjs'
 import { trayMenuTemplate } from './tray-menu.mjs'
 import { systemDeskName } from './desk-name.mjs'
+import { openKeystore } from './keystore.mjs'
 import { leadEnabled } from './lead-feature.mjs'
 import { syntheticScreen } from './synthetic-screen.mjs'
 import { leadRuntimes } from './lead-runtime.mjs'
 import { createComputerControl } from './computer-control.mjs'
+import { MessageChannelMain, protocol, utilityProcess } from 'electron'
+import { createAppPages } from './app-pages.mjs'
+import { appSchemePrivileges } from './app-sandbox.mjs'
 
 import { readWindowState, writeWindowState } from './window-state.mjs'
+import { aboutWindowChrome, mainWindowChrome } from './window-chrome.mjs'
 import { isAppNavigation } from './navigation.mjs'
 import { helpLinks } from './help-links.mjs'
+import { createBrowserOpener } from './open-in-browser.mjs'
 import { createMachines } from './machines.mjs'
 import { createRemoteWindow } from './machines-window.mjs'
 
@@ -141,6 +147,16 @@ const computerIndicator = createComputerControl({ BrowserWindow, globalShortcut,
 app.once('will-quit', () => computerIndicator.dispose())
 let logger = null
 let extensions = null
+// A plugin's own screen (`app-pages.mjs`). Its scheme is registered before the
+// app is ready, as Chromium requires; its pages attach as web views below.
+protocol.registerSchemesAsPrivileged([appSchemePrivileges()])
+const appPages = createAppPages({
+  app, session, ipcMain, MessageChannelMain, utilityProcess,
+  kitDirectory: join(assetsDir, 'app-kit'),
+  preload: join(here, 'app-preload.cjs'),
+  extensions: () => extensions,
+  logger: { warn: (message, data) => logger?.warn(message, data) },
+})
 /** The app menu's update item — `app-updates.mjs` decides what it says. */
 let updateMenuItem = null
 let repairMode = false
@@ -188,17 +204,13 @@ const createWindow = async (url) => {
     minHeight: 520,
     show: false,
     title: 'HarnessDesk',
-    // The renderer reserves space for the traffic lights in its own chrome.
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 12 },
+    // Inset traffic lights and vibrancy on macOS; the system frame on Windows (`window-chrome.mjs`).
+    ...mainWindowChrome(process.platform),
     // The click that brings the window forward is also a click on whatever it
     // landed on. Without this, the first click on an inactive window only
     // focuses it and the button, row or composer under the pointer does
     // nothing — every other Mac app, and Codex, act on that click.
     acceptFirstMouse: true,
-    vibrancy: 'sidebar',
-    visualEffectState: 'followWindow',
-    backgroundColor: '#00000000',
     webPreferences: {
       preload: join(here, 'preload.cjs'),
       contextIsolation: true,
@@ -213,6 +225,7 @@ const createWindow = async (url) => {
   })
 
   window.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    if (appPages.attach(event, webPreferences, params)) return
     delete webPreferences.preload
     webPreferences.nodeIntegration = false
     webPreferences.contextIsolation = true
@@ -230,6 +243,7 @@ const createWindow = async (url) => {
   // what a browser does, and the reason the pane has tabs — or leaves for the
   // OS browser. The renderer keeps `linksInPane` and tells us on every change.
   window.webContents.on('did-attach-webview', (_event, guest) => {
+    if (appPages.adopt(guest)) return
     const profile = browserEngine.profileOfSession(guest.session)
     if (profile === undefined) {
       guest.close()
@@ -366,7 +380,7 @@ const showAbout = async () => {
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
-    titleBarStyle: 'hidden',
+    ...aboutWindowChrome(process.platform),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   })
   aboutWindow.setMenuBarVisibility(false)
@@ -640,12 +654,12 @@ const sendShortcut = (name) => {
 
 /**
  * A zoom key. A page in the browser pane that has focus zooms itself, by the
- * step Electron's own zoom roles take; anywhere else it is the app's Text
- * size, which the renderer remembers.
+ * step Electron's own zoom roles take; anywhere else, a plugin's own screen
+ * included, it is the app's Text size, which the renderer remembers.
  */
 const zoomShortcut = (name) => {
   const focused = webContents.getFocusedWebContents()
-  sendShortcut(focused?.getType() === 'webview' ? `browser-${name}:${focused.id}` : name)
+  sendShortcut(focused?.getType() === 'webview' && !appPages.owns(focused) ? `browser-${name}:${focused.id}` : name)
 }
 
 /**
@@ -747,6 +761,7 @@ const startAppUpdates = () => {
     updater: electronUpdater.autoUpdater,
     env: process.env,
     packaged: app.isPackaged,
+    platform: process.platform,
     version: app.getVersion(),
     onMenu: (item) => {
       updateMenuItem = item
@@ -795,6 +810,9 @@ const start = async () => {
     await openInstallationRepair()
     return
   }
+  // Asked before the host, which reads stored credentials as it starts. On Linux this waits a few seconds at most
+  // for a keyring that cannot answer, where the synchronous question would wait 20 to 28; see keystore.mjs.
+  const keystore = await openKeystore({ safeStorage, platform: process.platform })
   const bootstrap = createDefaultHost({
     leadEnabled: leadEnabled(process.env),
     mobileEnabled: process.env['HARNESSDESK_PHONE_LINK'] === '1',
@@ -807,6 +825,8 @@ const start = async () => {
     leadRuntimes: leadRuntimes({ execPath: process.execPath, versions: process.versions, resourcesPath: process.resourcesPath, packaged: app.isPackaged, arch: process.arch }),
     stateDir,
     version: app.getVersion(),
+    // A build run from source lets plugins use proposed APIs; a released one asks the person (Customize › Plugins).
+    packaged: app.isPackaged,
     browserEngine,
     ...(app.isPackaged ? { iosHelperPath: join(process.resourcesPath, 'native/ios/hd-ios-control') } : {}),
     ...(app.isPackaged ? { macHelperPath: join(process.resourcesPath, 'native/mac/hd-mac-control') } : {}),
@@ -817,19 +837,18 @@ const start = async () => {
     // The indicator takes no clicks: a phone using an app may click what is under it, and under nothing else of ours.
     computerIndicatorWindows: () => computerIndicator.windowNumbers(),
     // The host pins the service origin and sign-in path before calling this.
-    // Cloud sign-in always leaves the embedded pane for the system browser.
-    accountOpenExternal: url => shell.openExternal(url),
+    // Cloud sign-in always leaves the embedded pane for the system browser,
+    // and fails when no browser opened, so the card can offer its link instead.
+    accountOpenExternal: createBrowserOpener({ platform: process.platform, openExternal: url => shell.openExternal(url) }),
+    // A build run out of a checkout signs in to staging, and keeps a production sign-in it already has; a released app,
+    // to production. HARNESSDESK_CLOUD_URL wins.
+    accountCloudUrl: accountCloudUrl({ source: !app.isPackaged, env: process.env }),
+    accountStayCloudUrl: accountStayCloudUrl({ source: !app.isPackaged, env: process.env }),
     deskName: systemDeskName(),
-    // At-rest protection for stored credentials comes from the OS —
-    // safeStorage keys live in the macOS Keychain. This is the only file in
-    // the repository allowed to touch a keystore API; CI enforces that.
-    credentialCipher: safeStorage.isEncryptionAvailable()
-      ? {
-          protection: process.platform === 'darwin' ? 'macOS Keychain' : 'OS keystore',
-          encrypt: (plaintext) => safeStorage.encryptString(plaintext),
-          decrypt: (blob) => safeStorage.decryptString(blob),
-        }
-      : undefined,
+    // At-rest protection for stored credentials comes from the OS: the
+    // macOS Keychain, or the keystore Windows or Linux provides. Only the
+    // Electron main process may touch a keystore API; CI enforces that.
+    credentialCipher: keystore.cipher,
     logLevel: process.env['HARNESSDESK_LOG_LEVEL'] ?? 'info',
     // Packaged apps have no terminal to write to, and the NDJSON file is what
     // the diagnostics bundle ships anyway.
@@ -841,11 +860,20 @@ const start = async () => {
   host = bootstrap.host
   logger = bootstrap.logger
   extensions = bootstrap.extensions
+  // Settings says it where Sign in is refused; this puts it in the diagnostics bundle.
+  if (keystore.problem) {
+    logger.warn('The keyring cannot be used: stored credentials have file permissions only, and Sign in is refused', {
+      reason: keystore.problem, desktop: process.env['XDG_CURRENT_DESKTOP'] ?? null,
+    })
+  }
+  void keystore.late?.then((open) => {
+    if (open) logger?.info('The keyring was unlocked after start; HarnessDesk uses it from its next start')
+  })
 
   // The built-in plugins are what give every agent its tools — browser,
   // simulators, tests, search. The standalone host loads them in bin.ts;
   // the shell has to do the same or the app ships with an empty toolbox.
-  await loadBuiltinPlugins(extensions)
+  await loadBuiltinPlugins(bootstrap)
   await host.start()
 
   if (!existsSync(uiRoot)) {
@@ -1063,6 +1091,9 @@ ipcMain.on('harnessdesk:tray-summary', (_event, summary) => {
 })
 
 if (primaryInstance) app.whenReady().then(start).catch((error) => {
+  // Written down before the box: the box waits for a click, and a machine with no one at it would never say why.
+  try { logger?.error('HarnessDesk could not start', { error: String(error?.stack ?? error) }) } catch { /* The box still says it. */ }
+  process.stderr.write(`HarnessDesk could not start: ${String(error?.stack ?? error)}\n`)
   dialog.showErrorBox('HarnessDesk could not start', String(error?.stack ?? error))
   app.quit()
 })

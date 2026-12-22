@@ -111,6 +111,11 @@
       "title": "Settings \u203a Phone \u2014 this computer's apps, on"
     },
     {
+      "selector": "[data-frame-id=\"settings-phone-apps-unsupported\"] > div",
+      "id": "settings-phone-apps-unsupported",
+      "title": "Settings \u203a Phone \u2014 this computer's apps, unsupported"
+    },
+    {
       "selector": "[data-frame-id=\"settings-archive\"] > div",
       "id": "settings-archive",
       "title": "Settings \u203a Archive"
@@ -483,6 +488,7 @@
     "Flow cards",
     "Flow canvas toolbar",
     "Sign-in rail",
+    "A plugin\u2019s own screen",
     "Dashboard bands",
     "Page records",
     "Page controls",

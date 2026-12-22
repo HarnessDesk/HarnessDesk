@@ -24,6 +24,7 @@ const TOOL_TABLE: readonly (readonly [name: string, tier: string, properties: re
   ['card_answer', 'answer', ['team', 'card', 'outcome', 'contextFile'], ['team', 'card', 'outcome']],
   ['card_abandon', 'run', ['team', 'card', 'reason'], ['team', 'card', 'reason']],
   ['waiting', 'read', [], []],
+  ['plugin_inspect', 'read', ['id'], []],
 ]
 
 const tools = toolsOf(COMMANDS)
@@ -37,7 +38,7 @@ test('no tool offers a flag the server decides, or one that would raise a ceilin
   for (const tool of tools) {
     assert.equal(tool.inputSchema.additionalProperties, false, tool.name)
     assert.equal(tool.inputSchema.type, 'object')
-    for (const key of ['json', 'home', 'traceWire', 'yes', 'unattended', 'watch', 'until']) {
+    for (const key of ['json', 'home', 'traceWire', 'yes', 'unattended', 'watch', 'until', 'seats']) {
       assert.equal(Object.hasOwn(tool.inputSchema.properties, key), false, `${tool.name} offers ${key}`)
     }
     assert.match(tool.description, /\n\nReturns: [\s\S]+\n\nTier: (read|run|answer)\./)
@@ -100,7 +101,9 @@ test('a value given by position cannot be read as a flag', () => {
 test('every command has a tool or a written reason not to, so a new command needs a decision', () => {
   const named = new Set(tools.map(tool => tool.command))
   assert.deepEqual(COMMANDS.filter(command => !named.has(command.name)).map(command => command.name), Object.keys(MCP_EXCLUDED))
-  assert.deepEqual(MCP_EXCLUDED, { watch: 'streams forever; use run_wait or status', 'run start': 'starts an ordinary conversation with local permission choices' })
+  assert.deepEqual(Object.keys(MCP_EXCLUDED), ['watch', 'run start', 'record', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
+  assert.deepEqual(MCP_EXCLUDED['watch'], 'streams forever; use run_wait or status')
+  assert.deepEqual(MCP_EXCLUDED['run start'], 'starts an ordinary conversation with local permission choices')
   assert.equal(tools.length, COMMANDS.length - Object.keys(MCP_EXCLUDED).length)
 })
 
@@ -110,4 +113,14 @@ test('standard input is the MCP channel, so `-` for a file is a usage error from
   assert.equal(await runCommand(['flow', 'start', 'review', '--brief-file', '-', '--yes', '--json'], io), 2)
   assert.equal(await runCommand(['card', 'answer', 't', '1', 'approved', '--context-file', '-', '--json'], io), 2)
   assert.equal(err.filter(text => text.includes('stdin is the MCP channel; give a file path')).length, 2)
+})
+
+test('tool discovery explains the callable MCP arguments and result', () => {
+  const tool = (name: string) => tools.find(one => one.name === name)!
+  for (const name of ['flow_start', 'run_stop', 'card_abandon', 'waiting']) {
+    assert.doesNotMatch(tool(name).description, /--yes|--watch|\[y\/N\]/)
+  }
+  assert.match(String(tool('flow_start').inputSchema.properties['flow']!['description']), /saved flow/i)
+  assert.match(tool('run_wait').description, /exit.*ended/)
+  assert.match(String(tool('card_show').inputSchema.properties['card']!['description']), /string/i)
 })

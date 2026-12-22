@@ -37,11 +37,21 @@ struct CaptureTarget: Equatable {
     /// display (a window dragged partly off the display is cropped, never
     /// mapped onto a neighbouring display).
     var area: ScreenRect { frame.intersection(display.frame) ?? frame }
+    /// The part of `area` the video is of, in desk points: the zoomed region, or nil for all of it. Input and
+    /// focus stay in the whole window's terms either way; only the picture is cropped.
+    let region: ScreenRect?
+    /// What is captured: the region, or the whole area.
+    var captured: ScreenRect { region ?? area }
+    /// The region normalised to the window (0–1), for the phone: where on the window the video is.
+    var regionJSON: [String: Any]? {
+        region.map { ScreenFit.share($0, of: frame).json }
+    }
 
-    init(window: DeskWindow, frame: ScreenRect, display: DeskDisplay, viewport: ScreenViewport) {
+    init(window: DeskWindow, frame: ScreenRect, display: DeskDisplay, viewport: ScreenViewport, region: ScreenRect? = nil) {
         self.window = window; self.frame = frame; self.display = display
         let area = frame.intersection(display.frame) ?? frame
-        pixels = ScreenFit.pixels(window: area.size, backingScale: display.backingScale, viewport: viewport)
+        self.region = ScreenFit.region(region, window: frame, area: area)
+        pixels = ScreenFit.pixels(window: (self.region ?? area).size, backingScale: display.backingScale, viewport: viewport)
     }
 }
 
@@ -63,14 +73,29 @@ struct CaptureTarget: Equatable {
     /// Whether the window is the app's Open or Save panel: a browser of the person's folders, never listed or streamed on its own.
     func isFilePanel(_ window: DeskWindow) -> Bool
     func apps() -> [CatalogApp]
+    /// Opens an app, or a link in the app that opens it, and returns its first normal window. The open never brings
+    /// the app in front itself: that is what put an app over a password manager or a security prompt before any
+    /// refusal could be read. The window is raised afterwards, only where `raiseRefusal` says it may be.
     func open(bundleId: String?, url: String?) async throws -> DeskWindow
 
     // Window frames through Accessibility.
     func axFrame(_ window: DeskWindow) -> ScreenRect?
     func setFrame(_ window: DeskWindow, to frame: ScreenRect) -> Bool
+    /// Whether the window's size can be set at all; a fixed-size panel (a calculator) cannot.
+    func isResizable(_ window: DeskWindow) -> Bool
     func isFullScreen(_ window: DeskWindow) -> Bool
     func display(for frame: ScreenRect) -> DeskDisplay?
-    func raise(_ window: DeskWindow)
+    /// Brings the window in front and says whether it got there: its app the front one and no other app's ordinary
+    /// window over it. macOS may ignore a helper's request (cooperative activation), so the answer is read back.
+    @discardableResult func raise(_ window: DeskWindow) async -> Bool
+    /// Why the window may not be raised now: `covered`, naming the app it would cover (the desk app's window, or a
+    /// password manager or a security surface, a window of which is over any part of this one, of any layer, and not
+    /// only the topmost) or take the front from (a password manager, a security surface), as `ScreenRaise.refusedBy`
+    /// decides; nil when it may. Read afresh at every call, and before every step of a raise that asks for the front.
+    func raiseRefusal(_ window: DeskWindow) -> ControlFailure?
+    /// The bundle id of the app in front of the window: the one whose ordinary window is over it, else the front app
+    /// when it is another; nil when nothing is.
+    func inFrontOf(_ window: DeskWindow) -> String?
     /// A fit from an earlier helper: the window as it is now, or nil once closed.
     func restoreTarget(pid: Int32, window: UInt32) -> DeskWindow?
 
@@ -98,12 +123,21 @@ struct CaptureTarget: Equatable {
 /// move the window there while shown, back on release — behind the same calls,
 /// so the session and the wire do not change.
 @MainActor protocol Stage: AnyObject {
-    /// Fits (or places) the window for the viewport; returns its frame after and whether the fit took.
-    func present(_ window: DeskWindow, viewport: ScreenViewport) async -> (frame: ScreenRect, fitted: Bool)
+    /// Fits (or places) the window for the viewport; returns its frame after, whether the fit took, and why not.
+    func present(_ window: DeskWindow, viewport: ScreenViewport) async -> StagePresented
     /// Every window this session fitted, most recently fitted last.
     var fits: [FitRecord] { get }
     /// Puts every fitted window back by the restore rule; true when at least one went back and none was left.
     func restoreAll() -> Bool
+}
+
+/// A window as `Stage.present` left it. `reason` is nil exactly when `fitted` is true.
+struct StagePresented {
+    let frame: ScreenRect
+    let reason: ScreenFitReason?
+    var fitted: Bool { reason == nil }
+    /// The reply's fit fields: `fitted`, and `fitReason` beside a fit that did not take.
+    var json: [String: Any] { reason.map { ["fitted": false, "fitReason": $0.rawValue] } ?? ["fitted": true] }
 }
 
 /// The fit in place: `round(pane ÷ textScale)` clamped to the visible frame,
@@ -118,17 +152,22 @@ struct CaptureTarget: Equatable {
     private(set) var fits: [FitRecord] = []
     init(desk: Desk, announce: @escaping (FitRecord) async -> Bool) { self.desk = desk; self.announce = announce }
 
-    func present(_ window: DeskWindow, viewport: ScreenViewport) async -> (frame: ScreenRect, fitted: Bool) {
-        guard let current = desk.axFrame(window) else { return (window.frame, false) }
-        if desk.isFullScreen(window) { return (current, false) }
-        guard let display = desk.display(for: current) else { return (current, false) }
+    func present(_ window: DeskWindow, viewport: ScreenViewport) async -> StagePresented {
+        guard let current = desk.axFrame(window) else { return StagePresented(frame: window.frame, reason: .refused) }
+        if desk.isFullScreen(window) { return StagePresented(frame: current, reason: .fullScreen) }
+        guard let display = desk.display(for: current) else { return StagePresented(frame: current, reason: .refused) }
         let target = ScreenFit.target(window: current, viewport: viewport, visible: display.visible)
-        if ScreenFit.same(target, current) { return (current, true) }
+        if ScreenFit.same(target, current) { return StagePresented(frame: current, reason: nil) }
+        // A window that cannot be resized is left where it is: it fills the phone already when it has the phone's shape,
+        // and no fit can do better when it has not.
+        if !desk.isResizable(window) {
+            return StagePresented(frame: current, reason: ScreenFit.shaped(current.size, like: target.size) ? nil : .fixedSize)
+        }
         // A window fitted again keeps the frame it had before the first fit, and every frame it was fitted to since.
         let known = fits.first { $0.pid == window.pid && $0.window == window.id }
         let fit = known?.adding(target) ?? FitRecord(pid: window.pid, window: window.id, before: current, after: target)
         // The host's record of where the window was comes first: if the host cannot keep it, the window stays put.
-        guard await announce(fit) else { return (current, false) }
+        guard await announce(fit) else { return StagePresented(frame: current, reason: .refused) }
         keep(fit)
         _ = desk.setFrame(window, to: target)
         var actual = desk.axFrame(window) ?? target
@@ -139,13 +178,19 @@ struct CaptureTarget: Equatable {
                 actual = desk.axFrame(window) ?? nudged
             }
         }
+        // A window that would not go as small as the phone is given the phone's shape at its own minimum, so the
+        // picture fills the phone and is only scaled down, instead of a short strip across it.
+        if let grown = ScreenFit.grown(target: target, actual: actual.size, visible: display.visible), !ScreenFit.same(grown, actual) {
+            _ = desk.setFrame(window, to: grown)
+            actual = desk.axFrame(window) ?? grown
+        }
         if !ScreenFit.same(actual, target) {
             // The window already moved: this session's own restore needs the frame it took whatever the host answers.
             let taken = fit.adding(actual)
             keep(taken)
             _ = await announce(taken)
         }
-        return (actual, ScreenFit.accepted(target: target.size, actual: actual.size))
+        return StagePresented(frame: actual, reason: ScreenFit.shortfall(target: target.size, actual: actual.size))
     }
     private func keep(_ fit: FitRecord) {
         fits.removeAll { $0.pid == fit.pid && $0.window == fit.window }
@@ -176,3 +221,6 @@ struct CaptureTarget: Equatable {
         return (ScreenRestore.restored(outcomes), count)
     }
 }
+
+/// Whether one input call has already asked for the streamed window in front: a raise is asked for once a burst.
+@MainActor final class RaiseBurst { var raised = false }

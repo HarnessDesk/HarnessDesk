@@ -3,7 +3,7 @@ import { isAbsolute, normalize, join } from 'node:path'
 
 import { factsOfGoal, parseGrant, UNREADABLE_GRANT, type BackupFile, type BoardEvidence, type EvidenceRecord, type EvidenceView, type GoalReceiptEvidenceSeat, type Intent, type ProjectChecks, type TeamState, type TriggerFact, type WireNotification } from '@harnessdesk/protocol'
 
-import type { ReviewAppendOutcome } from '../flow-evidence.js'
+import type { FlowSubject, ReviewAppendOutcome } from '../flow-evidence.js'
 import type { CredentialCipher } from '../credentials.js'
 import type { SeatedAs } from '../registry.js'
 import { boardEvidence, freshnessReader, RunningChecks } from './board.js'
@@ -40,6 +40,7 @@ export interface EvidencePort {
   push(notification: WireNotification): void
   log(message: string, details?: Readonly<Record<string, unknown>>): void
   canMutateBoard?(board: string): boolean
+  watchingPullRequest?(room: string, cwd: string): boolean
   /**
    * New facts are on the disk for these boards — whoever appended them: a
    * check, an observed branch, a structured review, a restore. Called once
@@ -549,6 +550,11 @@ export class EvidencePlane {
     )
   }
 
+  /** Waits for the diff observations already started by completed cards. */
+  async settledDiffsFor(room: string): Promise<void> {
+    await Promise.allSettled(this.#settling.get(room) ?? [])
+  }
+
   /** Drains evidence work already attached to one board; it never starts a look or check. */
   async settledFor(room: string): Promise<void> {
     await this.seats.settled()
@@ -556,6 +562,23 @@ export class EvidencePlane {
     await this.checks.settledFor(room)
     await Promise.all([...(this.#flowChecking.get(room) ?? [])])
     await this.store.flush()
+  }
+
+  /** A Flow's own branch look bypasses the board's throttle and leaves its diff alone. */
+  async lookForPullRequest(room: string, subject: FlowSubject, current: () => boolean): Promise<void> {
+    const board = this.#port.board(room)
+    const { cwd, branch } = subject.checkout
+    if (this.#closed || !board || branch === null) return
+    const work = (async () => {
+      const project = await projectOf(board.cwd ?? board.root, board.root)
+      const recorded = await this.observer.observe({
+        room, card: subject.card, project, cwd, seat: null, skipDiff: true,
+        pullRequestWait: { branch, current: () => !this.#closed && current() },
+      })
+      if (recorded) this.announce(room)
+    })()
+    this.#trackLook(work)
+    await work
   }
 
   /**
@@ -623,6 +646,7 @@ export class EvidencePlane {
       const upstream = intent.claim?.upstream
       looks.push({
         room, card: intent.id, project, cwd, seat, since,
+        skipForge: () => this.#port.watchingPullRequest?.(room, cwd) ?? false,
         ...(until !== null ? { until } : {}),
         ...(!holder && intent.untilBranch !== undefined ? { untilBranch: intent.untilBranch } : {}),
         ...(skipDiff ? { skipDiff: true } : {}),

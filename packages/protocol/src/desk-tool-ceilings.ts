@@ -27,7 +27,7 @@ export const DESK_TOOL_CEILINGS: Readonly<Record<string, Readonly<Record<string,
   browser: {
     picture_compare: 'read', report_play_finding: 'read', browser_open: 'edit', browser_screenshot: 'read', browser_read_page: 'read', browser_click: 'edit',
     browser_steps: 'edit', browser_pointer: 'edit', browser_key: 'edit', browser_type: 'edit', browser_fill: 'edit', browser_page: 'edit',
-    browser_console: 'read', browser_network: 'read', browser_evaluate: 'edit', browser_cdp: 'edit', browser_close: 'edit',
+    browser_console: 'read', browser_network: 'read', browser_evaluate: 'edit', browser_cdp: 'edit', browser_sign_in: 'edit', browser_close: 'edit',
     // Handing the browser to the person changes nothing; the person acts, not the agent.
     browser_handoff: 'read',
   },
@@ -51,7 +51,13 @@ export const DESK_TOOL_CEILINGS: Readonly<Record<string, Readonly<Record<string,
     android_devices: 'read', android_install: 'edit', android_launch: 'edit', android_screenshot: 'read',
     android_tap: 'edit', android_key: 'edit', android_text: 'edit', android_logcat: 'read',
   },
+  // The desk's own tools, which the host offers rather than a plugin (`DESK_HOST_TOOL_OWNER` owns them). Delivering a
+  // finished file copies it into the desk's own store; nothing in the project changes.
+  harnessdesk: { deliver_files: 'read' },
 }
+
+/** The owner of the tools the host offers itself: a colon is never in a plugin's id, so no plugin can answer to it. */
+export const DESK_HOST_TOOL_OWNER = 'harnessdesk:desk'
 
 /** The built-in tools that exercise the app in a test checkout. */
 export const testRunTool = (plugin: string, tool: string): boolean =>

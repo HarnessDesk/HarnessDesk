@@ -121,13 +121,19 @@ const standingRig = async () => {
     { version: 1, seq: 7, type: 'result', id: 'start', outcome: 'succeeded', identity: { correlationId: 'start', runId: 'run', teamId: 'team' } },
   ]
   const state = records.reduce((state, event) => reduceLeadRecord(state, event), journal.state)
-  const response: { fail: boolean; onAnswer?: () => Promise<void>; onDispatch?: () => Promise<void> } = { fail: false }
+  const response: { fail: boolean; expired?: boolean; onAnswer?: () => Promise<void>; onDispatch?: () => Promise<void> } = { fail: false }
   const restored = await createLeadJournal({ async read() { return [] }, async append(record) { if (record.type === 'worker-rule-dispatch') await response.onDispatch?.() }, checkpoint() { return state } })
   const approval: any = { type: 'fileChange', id: 'first', sessionId: 'session', requestedAt: 1, changes: [{ path: join(project, 'demo.ts'), kind: { type: 'update' }, diff: 'export const demo = 1' }], options: [{ id: 'yes', label: 'Yes', intent: 'approve' }, { id: 'no', label: 'No', intent: 'deny' }] }
   const record = { runtime: 'fixture', session: { id: 'session' }, approvals: new Map([['first', approval]]) }
   const calls: unknown[] = []
   const seat = { role: 'review', closed: null, session: { runtime: 'fixture', sessionId: 'session' }, board: 'team' }
-  const actions = new LeadPersonActions(restored, { registry: { all: () => [record] }, async call(method: string, params: any) { calls.push({ method, params }); await response.onAnswer?.(); if (response.fail) throw Error('fixture responder refused'); record.approvals.delete(params.approvalId) } } as never,
+  const actions = new LeadPersonActions(restored, { registry: { all: () => [record] }, async call(method: string, params: any) {
+    calls.push({ method, params })
+    await response.onAnswer?.()
+    if (response.fail) throw Error('fixture responder refused')
+    record.approvals.delete(params.approvalId)
+    if (response.expired) return { outcome: 'expired' }
+  } } as never,
     { seats: { all: () => [seat] } } as never, async () => {})
   return { actions, journal: restored, record, approval, calls, seat, project, response }
 }
@@ -234,6 +240,18 @@ test('a failed automatic responder leaves no allowed notice or count', async () 
   assert.equal(s.journal.state.workerApprovals[0]!.count, 0)
 })
 
+test('an expired response does not count as using a saved approval', async () => {
+  const s = await standingRig(), [first] = await s.actions.read()
+  assert.ok(first)
+  await s.actions.perform({ id: first.id, contractDigest: digest, choice: 'yes-goal' })
+  s.record.approvals.set('next', { ...s.approval, id: 'next' })
+  s.response.expired = true
+  await assert.rejects(s.actions.autoAnswer('fixture', 'session', 'next'), { approvalNotDelivered: true })
+  assert.equal(s.journal.state.workerApprovals[0]!.count, 0)
+  assert.equal(s.journal.state.workerApprovals[0]!.dispatch, undefined)
+  assert.equal(s.journal.state.phase, 'running')
+})
+
 test('one-time command cards show extra grants and never offer a goal rule', async () => {
   for (const fact of [{ label: 'Additional permissions', value: '{"network":{"enabled":true},"fileSystem":{"write":["/"]}}' }, { label: 'Network approval context', value: '{"host":"example.com","protocol":"https"}' }]) {
     const s = await standingRig()
@@ -288,7 +306,7 @@ for (const cause of ['missing request', 'session unavailable', 'settled while re
   const { turnMethods } = await import('../src/methods/turns.js')
   let pending = cause !== 'missing request', deliveries = 0
   const ctx: any = { ceilings: { answerHeld: () => false }, questions: { answerStopped: async () => false },
-    registry: { hasApproval: () => pending }, sessions: { live: async () => {
+    registry: { approvalExpired: () => false, hasApproval: () => pending }, sessions: { live: async () => {
       if (cause === 'session unavailable') throw Error('fixture unavailable')
       if (cause === 'settled while reopening') pending = false
       return { respondToApproval: async () => { deliveries++ } }
@@ -302,7 +320,7 @@ test('approval preflight preserves the original refusal and its host error code'
   const { turnMethods } = await import('../src/methods/turns.js')
   const refusal = Object.assign(Error('fixture unavailable'), { wireCode: 'session-unavailable' })
   const ctx: any = { ceilings: { answerHeld: () => false }, questions: { answerStopped: async () => false },
-    registry: { hasApproval: () => true }, sessions: { live: async () => { throw refusal } } }
+    registry: { approvalExpired: () => false, hasApproval: () => true }, sessions: { live: async () => { throw refusal } } }
   await assert.rejects(turnMethods['approval/respond'](ctx, { runtime: 'fixture', sessionId: 'session', approvalId: 'request', decision: { type: 'option', optionId: 'yes' } } as any),
     (error: any) => error === refusal && error.wireCode === 'session-unavailable' && error.approvalNotDelivered === true)
 })
@@ -313,7 +331,7 @@ for (const stage of ['held', 'stopped']) test(`approval ${stage} preflight failu
   const refusal = Error('fixture preflight refused')
   const ctx: any = { ceilings: { answerHeld: () => { if (stage === 'held') throw refusal; return false } },
     questions: { answerStopped: async () => { if (stage === 'stopped') throw refusal; return false } },
-    registry: { hasApproval: () => true }, sessions: { live: async () => ({ respondToApproval: async () => { responses++ } }) } }
+    registry: { approvalExpired: () => false, hasApproval: () => true }, sessions: { live: async () => ({ respondToApproval: async () => { responses++ } }) } }
   await assert.rejects(turnMethods['approval/respond'](ctx, { runtime: 'fixture', sessionId: 'session', approvalId: 'request', decision: { type: 'option', optionId: 'yes' } } as any),
     (error: any) => error === refusal && error.approvalNotDelivered === true)
   assert.equal(responses, 0)

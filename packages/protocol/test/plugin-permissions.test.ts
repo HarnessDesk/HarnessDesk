@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { NO_PERMISSIONS, type PluginPermissions } from '../src/capability.js'
-import { describePermissions } from '../src/plugin-permissions.js'
+import { APP_SCREEN_LINE, describePermissions, permissionHint } from '../src/plugin-permissions.js'
 
 /**
  * The one describer the consent dialog and the Plugins page both read.
@@ -88,8 +88,17 @@ const EVERY_GRANT: Record<keyof PluginPermissions, PluginPermissions> = {
   editor: grant({ editor: true }),
   team: grant({ team: true }),
   forge: grant({ forge: true }),
-  secrets: grant({ secrets: ['deploy-token'] }),
+  secrets: grant({ secrets: [{ name: 'deploy-token', label: 'Deploy token', kind: 'bearer' }] }),
+  app: grant({ app: true }),
 }
+
+test('a screen of its own is one sentence, with the hint the install dialog draws under it', () => {
+  assert.deepEqual(describePermissions(grant({ app: true })), [APP_SCREEN_LINE])
+  assert.match(permissionHint(APP_SCREEN_LINE) ?? '', /no network and no view of the desk/)
+  assert.equal(permissionHint('Run programs on this machine'), undefined)
+  // Absent is not granted: a permission set from before the grant existed describes no screen.
+  assert.ok(!describePermissions({ ...NO_PERMISSIONS, app: undefined }).includes(APP_SCREEN_LINE))
+})
 
 test('no grant the manifest type allows goes undescribed', () => {
   for (const [name, permissions] of Object.entries(EVERY_GRANT)) {
@@ -116,4 +125,15 @@ test('no grant the manifest type allows goes undescribed', () => {
   // The control: the fallback is reachable, so the assertion above is a
   // statement about these grants and not one the describer can never fail.
   assert.deepEqual(describePermissions(NO_PERMISSIONS), [FALLBACK])
+})
+
+test('a secret is a signing line, and reading it is a line of its own', () => {
+  assert.deepEqual(describePermissions(grant({ secrets: [
+    { name: 'asc', label: 'App Store Connect key', kind: 'asc-jwt', hosts: ['api.appstoreconnect.apple.com'] },
+    { name: 'token', label: 'Deploy token', kind: 'bearer', read: true },
+  ] })), [
+    'Sign requests to api.appstoreconnect.apple.com with the "App Store Connect key" secret you enter for it',
+    'Sign requests with the "Deploy token" secret you enter for it',
+    'Read the value of the "Deploy token" secret itself',
+  ])
 })

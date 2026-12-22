@@ -25,7 +25,7 @@ export const withComparisonJudge = (flow: FlowPolicy, template: FlowPolicy, seat
   })
   if (!seat) return { ...flow, roles, rules: [
     ...flow.rules.filter(rule => rule.on !== 'judge' && rule.then.role !== 'judge' && rule.id !== incoming?.id),
-    { id: 'to-person', on: before, ...(incoming?.when ? { when: incoming.when } : {}), then: { role: 'referee', title: 'Choose and merge an attempt' } },
+    { id: 'to-person', on: before, ...(incoming?.when ? { when: incoming.when } : {}), then: { role: 'referee', title: roles.some(role => role.kind === 'person' && role.id === 'referee' && role.unchanged) ? 'Choose an attempt' : 'Choose and merge an attempt' } },
   ] }
   roles.splice(roles.findIndex(role => role.id === 'referee'), 0, { ...judge, seats: [seat] })
   if (flow.roles.some(role => role.id === 'judge')) return { ...flow, roles }

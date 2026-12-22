@@ -148,6 +148,14 @@ test('a model absent from the catalogue map falls back to the flat effort list, 
   assert.equal(chosen.passed[0]?.reason.kind, 'noEffort')
 })
 
+test('a model refusal bounds the list of available models', () => {
+  const models = Array.from({ length: 13 }, (_, i) => `model-${i + 1}`)
+  const result = chooseSeat([seat('fake', 'missing')], [offer('fake', { models })])
+  const why = result.passed[0]?.why ?? ''
+  assert.match(why, /Available models: model-1, .*model-10 and 3 more\.$/)
+  assert.doesNotMatch(why, /model-11/)
+})
+
 test('a candidate with no model asks only for the runtime', () => {
   const chosen = chooseSeat([seat('cursor')], [offer('cursor', { models: [] })])
   assert.equal(chosen.seat?.runtime, 'cursor')
@@ -196,7 +204,7 @@ test('a near match is not a match', () => {
   assert.equal(chosen.seat, null)
   assert.deepEqual(
     chosen.passed.map((one) => one.why),
-    ['cursor does not offer M1', 'cursor does not offer High effort'],
+    ['cursor does not offer M1. Available models: m1.', 'cursor does not offer High effort'],
   )
 })
 
@@ -233,7 +241,7 @@ test('the refusal quotes each candidate as it was written, each with a reason of
       '  codex=m1/high — codex is not installed',
       '  gemini=m1/high — gemini is signed out',
       "  claude=m1/high — claude's window is spent",
-      '  cursor=gone/high — cursor does not offer gone',
+      '  cursor=gone/high — cursor does not offer gone. Available models: m1.',
       '  cursor=m1/xhigh+thinking — cursor does not offer xhigh effort',
     ].join('\n'),
   )
@@ -398,7 +406,7 @@ test('a seat that asks for thinking off is held to it — the allowance for a mo
  * carries what the reason is and what removes it, and a surface words both.
  */
 
-test('every reason carries what removes it, and the sentence is unchanged', () => {
+test('every reason carries what removes it and uses the shared sentence', () => {
   const chosen = chooseSeat(
     ['ghost=m1', 'gone=m1', 'old=m1', 'mute=m1', 'out=m1', 'spent=m1', 'window=m1', 'unread=m1', 'cursor=nope', 'cursor=m1/xhigh'].map(
       written,
@@ -426,7 +434,7 @@ test('every reason carries what removes it, and the sentence is unchanged', () =
       [{ kind: 'spent' }, { kind: 'usage', runtime: 'spent' }],
       [{ kind: 'spentModel', model: 'm1' }, { kind: 'usage', runtime: 'window' }],
       [{ kind: 'modelsUnread', model: 'm1' }, { kind: 'runtime', runtime: 'unread' }],
-      [{ kind: 'noModel', model: 'nope' }, { kind: 'seats' }],
+      [{ kind: 'noModel', model: 'nope', available: ['m1'] }, { kind: 'seats' }],
       [{ kind: 'noEffort', effort: 'xhigh' }, { kind: 'seats' }],
     ],
   )
@@ -442,7 +450,7 @@ test('every reason carries what removes it, and the sentence is unchanged', () =
       "spent's window is spent",
       "window's window for m1 is spent",
       'cannot tell whether unread offers m1: its model list could not be read',
-      'cursor does not offer nope',
+      'cursor does not offer nope. Available models: m1.',
       'cursor does not offer xhigh effort',
     ],
   )

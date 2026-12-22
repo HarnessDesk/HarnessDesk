@@ -6,10 +6,12 @@ import { prepareLeadNode } from './prepare-lead-node.mjs'
 test('development startup reuses the pinned fetcher and a fetch failure leaves startup available', async () => {
   const calls = [], warnings = []
   await prepareLeadNode({ platform: 'darwin', arch: 'arm64', fetchNode: async value => { calls.push(value) } })
-  assert.deepEqual(calls, [{ arch: 'arm64' }])
+  await prepareLeadNode({ platform: 'win32', arch: 'x64', fetchNode: async value => { calls.push(value) } })
+  assert.deepEqual(calls, [{ platform: 'darwin', arch: 'arm64' }, { platform: 'win32', arch: 'x64' }])
   await assert.doesNotReject(prepareLeadNode({ platform: 'darwin', arch: 'x64', fetchNode: async () => { throw new Error('fixture network unavailable') }, warn: text => warnings.push(text) }))
   assert.match(warnings[0], /fixture network unavailable/)
-  await prepareLeadNode({ platform: 'linux', fetchNode: async () => assert.fail('macOS fetch only') })
+  await prepareLeadNode({ platform: 'linux', arch: 'x64', fetchNode: async () => assert.fail('no Node is pinned for Linux') })
+  await prepareLeadNode({ platform: 'win32', arch: 'arm64', fetchNode: async () => assert.fail('no Node is pinned for Windows on Arm') })
 })
 
 test('both source launch scripts prepare the fetched runtime before Electron', async () => {

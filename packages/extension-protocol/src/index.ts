@@ -1,6 +1,8 @@
 import type { ComputerCapability } from '@harnessdesk/protocol'
 import type { IosCapability, IosInvocationAuthority } from '@harnessdesk/protocol'
 import type { ForgeAssociatedPullRequest, ForgePush, ForgeCreate, ForgeUpdate, ForgeMerge, ForgeReview, ForgeComment, ForgeRecordQuery, ForgeAttribute, ForgeRequester, ForgeGitEntry, ForgeWriteResult, ForgeThreadsQuery, ForgeReviewThreads, ForgeThreadSettle, ForgeThreadSettled } from '@harnessdesk/protocol'
+import type { ArtifactFacts, ArtifactKind, ArtifactRetention, PluginJob, PluginJobProgress, PluginJobStarter, PluginJobStatus } from '@harnessdesk/protocol'
+import type { RunRecordQuery, RunRecordView } from '@harnessdesk/protocol'
 import type {
   CapabilityContribution,
   ContextSuggestion,
@@ -18,6 +20,9 @@ import type {
   HookVerdict,
   PluginInstance,
   PluginSource,
+  PluginIndexEntry,
+  PluginUpdate,
+  PluginUpdateReview,
   RaiseFindingInput,
   RepairFindingInput,
   ReviewCandidate,
@@ -100,7 +105,71 @@ import type {
 //    `browser/ensure`, `browser/send`, `browser/events`, `browser/close` and
 //    `browser/handoff` to the same say itself, so any of them may wait on
 //    the person.
-export const EXTENSION_PROTOCOL_VERSION = 20
+// 21 adds a plugin's own screen: `app/call` — `{ call, method, params }`,
+//    the page's call, answered by the bound plugin's `ctx.app` handler;
+//    `app/cancel` — `{ call }`, which aborts that handler once the page has
+//    stopped waiting — and, from the child, `app/post` — `{ name, data }`,
+//    an event for the plugin's open pages, answered `{ delivered }`. They
+//    carry JSON only and are refused to a process whose plugin was not
+//    granted `app`.
+// 22 adds plugin jobs and artifacts: the parent's `job/run` and `job/cancel`
+//    (a job's code runs in its plugin's process, under a lease whose
+//    deadline waits for the job, and stops on its signal), and the child's
+//    `jobs/*` and `artifacts/*`, answered from the host's record for the
+//    process's own plugin; a start or a put names its lease, and the parent
+//    takes the conversation, the checkout and who started it from there.
+// 23 adds `consent` to `tool/invoke` — the parent's decision on a step that
+//    waits for a person, which the child's kernel needs before it runs the
+//    tool — and `consent/request` — `{ lease, action, details?, deadline? }` —
+//    and `consent/use` — `{ lease, token, action, details? }`, which spends
+//    a token only on the action and details it was asked about — for
+//    `ctx.consent`. The parent decides and keeps the tokens; the child only
+//    carries them. Both are refused for a plugin whose manifest does not name
+//    the `consent` proposal.
+// 24 adds the `secrets` capability call — `{ method: 'describe' | 'read',
+//    name }` — and `auth: { secret, scopes? }` on an
+//    `http` call's init: the parent signs that request with the plugin's
+//    declared secret, and the child never holds the value. Both belong to
+//    the `secrets` proposed API, and the parent serves them only to a
+//    process whose plugin it gave that proposal.
+// 25 lets an agent's job tools wait and keep their place: `jobs/start` takes
+//    `waitMs`, and `jobs/status` takes `lease`, `agent`, `waitMs` and
+//    `wholeLog` and may answer `logSinceLastRead`; `jobs/stop` takes `lease`
+//    and `agent`. `agent` says the call is an agent's tool; the parent believes
+//    it only for a lease an agent's call holds, and takes the reading
+//    conversation from that lease, never from the child.
+// 27 adds, from the child, `notify/send` — `{ title, card? }`, a note for the
+//    person's phone under the plugin's name, answered `{ status }`: `sent`,
+//    or `folded` into the hour's summary. The parent sends it for the
+//    process's own plugin only, and refuses it to a plugin whose manifest
+//    does not name the `notify` proposal or that was not granted `ui.phone`.
+// 29 adds `config/get` — `{ lease? }` — a plugin's settings for the project
+//    its call runs in (`ctx.config`), answered by the parent from the
+//    project's `.harnessdesk/plugins.json`: the parent knows the installed
+//    copy and the call's checkout, and the child is told neither. Refused for
+//    a plugin whose manifest does not name the `config` proposal.
+//    `InspectedPlugin` carries the manifest's `requires`.
+// 30 lets a hook reply carry `failure`, and an unanswered `preToolUse` hook denies.
+// 31 adds `runRecord/read` — `{ lease?, query? }` — for `ctx.runRecord`: one
+//    page of the project's run record. The parent refuses it for a plugin
+//    whose manifest does not name the `runRecord` proposal or that was not
+//    granted `workspace.read`, and reads the project the lease's call runs
+//    in, or the open one, never a folder the child names.
+// 32 adds install and update to the installer: `plugin/inspect` takes
+//    `packageDigest` and `gitCommit` and answers the package's own digest, the proposed APIs
+//    and secrets it names and, for a plugin already installed, what it
+//    changes; `plugin/install` takes `packageDigest`, `gitCommit` and `index`; and
+//    `plugin/rollback` — `{ pluginId, expect }`, the kept copy's agreed
+//    manifest digest —, `plugin/updates` — `{ plugins, index }` — and
+//    `plugin/index/fetch` — `{ url }` — are new. A git source is fetched
+//    there, as npm is.
+export const EXTENSION_PROTOCOL_VERSION = 32
+
+const MAX_HOOK_FAILURE_LENGTH = 2_000
+
+/** Hook exception details are diagnostics carried on a hook reply. */
+export const boundHookFailure = (detail: string): string =>
+  detail.length > MAX_HOOK_FAILURE_LENGTH ? `${detail.slice(0, MAX_HOOK_FAILURE_LENGTH - 1)}…` : detail
 
 /** What `plugin/inspect` reports, for the consent dialog; nothing is imported. */
 export interface InspectedPlugin {
@@ -113,6 +182,22 @@ export interface InspectedPlugin {
   readonly alreadyInstalled: boolean
   /** The sha256 of the manifest bytes shown; `plugin/install` is held to it. */
   readonly manifestDigest: string
+  /** What it needs of the computer, as its manifest says; the parent checks it. */
+  readonly requires?: import('@harnessdesk/protocol').PluginRequirements
+  /** The digest of the whole package read. */
+  readonly packageDigest?: string
+  /** For a plugin already installed: only what this package changes in its grants. */
+  readonly update?: PluginUpdateReview
+  /**
+   * The sha256 of the installed manifest `update` compares with. The parent
+   * keeps `update` only while that is the manifest agreed to, and never
+   * passes this on.
+   */
+  readonly baselineDigest?: string
+  /** The proposed APIs its manifest names. */
+  readonly proposedApi?: readonly string[]
+  /** The secrets its manifest declares: name, label and kind, never a value. */
+  readonly secrets?: readonly { readonly name: string; readonly label: string; readonly kind: string }[]
 }
 
 /** Resource accounting the child reports about itself. */
@@ -134,8 +219,12 @@ export interface PluginHostStats {
     /**
      * Whether the process runs under the Node permission model, and on which
      * runtime; or why it does not (no runtime refused what the probe tried).
+     * A confined one says whether it also runs inside the operating system's
+     * sandbox, or why not.
      */
-    readonly confinement?: { readonly confined: true; readonly runtime: string } | { readonly confined: false; readonly reason: string }
+    readonly confinement?:
+      | { readonly confined: true; readonly runtime: string; readonly sandbox?: { readonly applied: true } | { readonly applied: false; readonly reason: string } }
+      | { readonly confined: false; readonly reason: string }
   }[]
 }
 
@@ -154,6 +243,18 @@ export interface BrowserSettingsWire {
   readonly keepProfile?: boolean
   /** Where a kept profile lives — inside the host's state directory. */
   readonly profileDir?: string | undefined
+}
+
+/**
+ * The parent's decision on one call to a tool that waits for a person, as it
+ * crosses to the child: structurally `UpstreamConsent` in `cordis-host`.
+ */
+export interface ConsentWire {
+  readonly answer: 'yes' | 'observe'
+  readonly mode: import('@harnessdesk/protocol').ConsentMode
+  readonly action: string | null
+  readonly sentence: string
+  readonly details: readonly import('@harnessdesk/protocol').ConsentDetail[]
 }
 
 export interface PluginHostMethods {
@@ -185,7 +286,16 @@ export interface PluginHostMethods {
        * the plugin to; the process applies them rather than re-reading the
        * manifest, which may have changed since the host checked it.
        */
-      readonly plugin?: { readonly id: string; readonly directory: string; readonly permissions?: PluginPermissions }
+      readonly plugin?: {
+        readonly id: string
+        readonly directory: string
+        readonly permissions?: PluginPermissions
+        /**
+         * True when the host lets the plugin use the proposed APIs its
+         * manifest names. Absent, the process refuses a plugin that names any.
+         */
+        readonly proposedApi?: boolean
+      }
     }
     result: { readonly protocolVersion: number; readonly pid: number }
   }
@@ -196,15 +306,31 @@ export interface PluginHostMethods {
    */
   'browser/settings': { params: { readonly settings: BrowserSettingsWire }; result: null }
   /**
-   * Loads the plugin this process was bound to in `host/hello`. A failure is
-   * the answer, so the parent can say why the plugin is not running.
+   * Loads the plugin this process was bound to in `host/hello` with its saved
+   * config, if any. A failure is the answer, so the parent can say why the
+   * plugin is not running.
    */
-  'plugins/loadInstalled': { params: Record<string, never>; result: null }
-  'plugin/inspect': { params: { readonly specifier: string }; result: InspectedPlugin }
+  'plugins/loadInstalled': { params: { readonly config?: Readonly<Record<string, unknown>> }; result: null }
+  /** `packageDigest`: the package must have this digest, or nothing is shown (an install from the index). */
+  'plugin/inspect': { params: { readonly specifier: string; readonly packageDigest?: string; readonly gitCommit?: string }; result: InspectedPlugin }
+  /**
+   * `packageDigest` holds the copy to that digest; `index` is the address of
+   * the index it came from, recorded so its update check reads that index.
+   * The copy it replaces is kept for `plugin/rollback`.
+   */
   'plugin/install': {
-    params: { readonly specifier: string; readonly manifestDigest: string }
+    params: { readonly specifier: string; readonly manifestDigest: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly index?: string }
     result: { readonly id: string }
   }
+  /** Swaps the installed copy and the one its last update replaced; answers the manifest digest of the copy now installed. */
+  'plugin/rollback': { params: { readonly pluginId: string; readonly expect: string }; result: { readonly manifestDigest: string } }
+  /** Asks each plugin's source for something newer; `index` is the index's entries, when one is set. */
+  'plugin/updates': {
+    params: { readonly plugins: readonly string[]; readonly index: readonly PluginIndexEntry[] | null }
+    result: readonly PluginUpdate[]
+  }
+  /** Reads a plugin index from its address. */
+  'plugin/index/fetch': { params: { readonly url: string }; result: { readonly entries: readonly PluginIndexEntry[] } }
   'plugin/uninstall': { params: { readonly pluginId: string }; result: null }
   'plugin/setEnabled': {
     params: { readonly pluginId: string; readonly enabled: boolean }
@@ -226,6 +352,8 @@ export interface PluginHostMethods {
       readonly args: unknown
       readonly scope: ScopeQuery
       readonly browser?: { readonly invocation: string; readonly profile: string }
+      /** The parent's yes or dry run for a tool that waits for a person. Absent, such a tool is refused. */
+      readonly consent?: ConsentWire
     }
     result: ToolResult
   }
@@ -236,7 +364,7 @@ export interface PluginHostMethods {
    * time, so the first `deny` or `ask` decides across plugins as it does
    * within one.
    */
-  'hooks/runOne': { params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly id: string; readonly invocation: HookInvocation }; result: HookVerdict }
+  'hooks/runOne': { params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly id: string; readonly invocation: HookInvocation }; result: HookVerdict & { readonly failure?: string } }
   'context/resolve': {
     params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly query: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: readonly { readonly label: string; readonly text: string }[]
@@ -250,6 +378,14 @@ export interface PluginHostMethods {
     params: { readonly computerInvocations?: Readonly<Record<string, string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly forgeLease?: string; readonly id: string; readonly query: string; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: readonly ContextSuggestion[] | null
   }
+  /**
+   * A call from the plugin's own page, answered by its `ctx.app` handler
+   * (`cordis-host/app.ts`). `call` is the host's name for it, so `app/cancel`
+   * can abort the handler once the page has stopped waiting.
+   */
+  'app/call': { params: { readonly capabilityLease?: string; readonly call?: string; readonly method: string; readonly params: unknown }; result: unknown }
+  /** Aborts an `app/call`'s handler, by the host's name for it; the process runs on. */
+  'app/cancel': { params: { readonly call: string }; result: null }
   'workspace/set': {
     /** `admitted`: the open folder's checkouts as real paths (`WorkspaceState.admitted` in the kernel). */
     params: { readonly root: string | null; readonly branch: string | null; readonly admitted?: readonly string[] }
@@ -266,6 +402,24 @@ export interface PluginHostMethods {
     result: null
   }
   'host/stats': { params: Record<string, never>; result: PluginHostStats }
+  /**
+   * Runs a job of a kind this process's plugin defined, for a job the host
+   * started. Answered when the job's code returns, however long that is.
+   */
+  'job/run': {
+    params: {
+      readonly capabilityLease?: string
+      readonly kind: string
+      readonly jobId: string
+      readonly input: unknown
+      readonly scope: ScopeQuery
+      readonly workDir: string
+      readonly startedBy: PluginJobStarter
+    }
+    result: { readonly value?: unknown }
+  }
+  /** Aborts a running job's signal. A job this process is not running is ignored. */
+  'job/cancel': { params: { readonly jobId: string }; result: null }
 }
 
 export type PluginHostMethodName = keyof PluginHostMethods
@@ -323,16 +477,55 @@ export type CapabilityCall =
   | { readonly kind: 'http'; readonly url: string; readonly init?: CapabilityHttpInit }
   | { readonly kind: 'shell'; readonly command: string; readonly args?: readonly string[]; readonly options?: { readonly cwd?: string; readonly timeoutMs?: number } }
   | { readonly kind: 'android'; readonly method: string; readonly args: readonly unknown[] }
+  /** `ctx.secrets`: whether a declared secret is set, or (with the raw-read grant) its value. */
+  | { readonly kind: 'secrets'; readonly method: 'describe' | 'read'; readonly name: string }
 
 export interface CapabilityHttpInit {
   readonly method?: string
   readonly headers?: Readonly<Record<string, string>>
   readonly body?: string
   readonly timeoutMs?: number
+  /** Sign with a declared secret; the parent builds the header and makes the request. */
+  readonly auth?: { readonly secret: string; readonly scopes?: readonly string[] }
+}
+
+/** An artifact put over the pipe: bytes travel as base64. */
+export interface ArtifactPutWire {
+  readonly name: string
+  readonly path?: string
+  readonly bytes?: string
+  readonly kind?: ArtifactKind
+  readonly mimeType?: string
+  readonly build?: string
+  readonly retention?: ArtifactRetention
+  readonly job?: string
 }
 
 export interface ChildToHostMethods {
   'capability/call': { params: { readonly lease?: string; readonly call: CapabilityCall }; result: unknown }
+  /**
+   * Plugin jobs and artifacts, for this process's own plugin. A start and a
+   * put name the lease of the call they belong to, if any: the parent takes
+   * the conversation, the checkout and the starter from it.
+   */
+  'jobs/start': { params: { readonly lease?: string; readonly kind: string; readonly input?: unknown; readonly waitMs?: number }; result: PluginJob }
+  /**
+   * `agent` marks an agent's read, made by its `job_status`: the parent reads
+   * the log from that conversation's place in it, the conversation being the
+   * one the lease's call came from.
+   */
+  'jobs/status': {
+    params: { readonly lease?: string; readonly jobId: string; readonly agent?: boolean; readonly waitMs?: number; readonly wholeLog?: boolean }
+    result: PluginJobStatus & { readonly logSinceLastRead?: boolean }
+  }
+  'jobs/list': { params: Record<string, never>; result: readonly PluginJob[] }
+  'jobs/stop': { params: { readonly lease?: string; readonly jobId: string; readonly agent?: boolean }; result: boolean }
+  'jobs/progress': { params: { readonly jobId: string; readonly progress: PluginJobProgress }; result: null }
+  'jobs/log': { params: { readonly jobId: string; readonly line: string }; result: null }
+  'artifacts/put': { params: { readonly lease?: string; readonly spec: ArtifactPutWire }; result: ArtifactFacts }
+  'artifacts/list': { params: { readonly kind?: ArtifactKind; readonly job?: string }; result: readonly ArtifactFacts[] }
+  /** Base64 of the bytes asked for. */
+  'artifacts/open': { params: { readonly reference: string; readonly offset?: number; readonly length?: number }; result: string }
   'computer/call': { params: { readonly invocation: string; readonly call: ComputerCall }; result: unknown }
   'ios/call': { params: { readonly invocation: string; readonly call: IosCall }; result: unknown }
   'browser/ensure': { params: { readonly invocation: string }; result: null }
@@ -400,6 +593,10 @@ export interface ChildToHostMethods {
     result: null
   }
   'editor/close': { params: { readonly path: string }; result: null }
+  /** An event for the plugin's open pages; `delivered` is how many it reached. */
+  'app/post': { params: { readonly name: string; readonly data: unknown }; result: { readonly delivered: number } }
+  /** A note for the person's phone, under the plugin's name (`ctx.notify`); `folded` when the hour's three are spent. */
+  'notify/send': { params: { readonly title: string; readonly card?: string }; result: { readonly status: 'sent' | 'folded' } }
   /**
    * Everything the person has done since *this plugin* last drained — per
    * caller, unlike `browser/events`, so two plugins watching the editor do
@@ -454,6 +651,50 @@ export interface ChildToHostMethods {
     params: { readonly scope: TeamCallScope; readonly agent: string; readonly question: string; readonly context: string | null }
     result: { readonly text: string; readonly agentName: string; readonly truncated: boolean }
   }
+  /**
+   * `ctx.consent.request` — the person's say on a declared step, by the
+   * project's policy. Answered for the tool call the lease names, by the
+   * parent, which keeps the token it issues. May wait on the person until the
+   * step's deadline.
+   */
+  'consent/request': {
+    params: {
+      readonly lease?: string
+      readonly action: string
+      readonly details?: Readonly<Record<string, string | number | boolean>>
+      readonly deadline?: number | string
+    }
+    result: {
+      readonly answer: 'yes' | 'no' | 'observe'
+      readonly mode: import('@harnessdesk/protocol').ConsentMode
+      readonly token?: string
+      readonly reason?: string
+    }
+  }
+  /**
+   * `ctx.consent.use` — spends a token the parent issued to this plugin, naming the action and details it was asked
+   * about. True once, for that step, during the call the token was asked for.
+   */
+  'consent/use': {
+    params: {
+      readonly lease?: string
+      readonly token: string
+      readonly action: string
+      readonly details?: Readonly<Record<string, string | number | boolean>>
+    }
+    result: boolean
+  }
+  /**
+   * `ctx.config.get` — the plugin's settings for the project the call the
+   * lease names runs in (the open project, with no lease), held to its
+   * schema with defaults filled in. Answered by the parent; a project that
+   * refuses the plugin is an error carrying the reason.
+   */
+  'config/get': {
+    params: { readonly lease?: string }
+    result: Readonly<Record<string, unknown>>
+  }
+  'runRecord/read': { params: { readonly lease?: string; readonly query?: RunRecordQuery }; result: RunRecordView }
   'team/board': { params: { readonly scope: TeamCallScope }; result: string }
   'team/addIntent': {
     params: {

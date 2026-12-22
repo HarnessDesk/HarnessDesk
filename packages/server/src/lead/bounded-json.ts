@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { mkdir, open, rename, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { syncDirectory } from '../directory-sync.js'
 
 export type BoundedJsonResult = { readonly kind: 'missing' } | { readonly kind: 'unreadable' } | { readonly kind: 'io'; readonly code: string } | { readonly kind: 'value'; readonly value: unknown }
 
@@ -46,7 +47,6 @@ export const writeAtomicJson = async (file: string, value: unknown, recheck: () 
     try { await handle.writeFile(JSON.stringify(value)); await handle.sync() } finally { await handle.close() }
     await recheck()
     await rename(temporary, file)
-    const parent = await open(directory, 'r')
-    try { await parent.sync() } finally { await parent.close() }
+    await syncDirectory(directory)
   } finally { await rm(temporary, { force: true }) }
 }

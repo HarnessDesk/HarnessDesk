@@ -9,10 +9,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
  * moving up — is drawn and refused rather than missing, so the menu keeps its
  * shape from row to row.
  */
-export const SettingsRowMenu = ({ name, location, label = 'Remove…', onRemove, moves }: {
+export const SettingsRowMenu = ({ name, location, label = 'Remove…', onRemove, moves, action }: {
   readonly name: string
   readonly location?: string
   readonly label?: 'Remove' | 'Remove…'
+  readonly action?: { readonly label: string; readonly onClick: () => void }
   readonly onRemove?: () => void
   readonly moves?: { readonly up?: () => void; readonly down?: () => void }
 }) => (
@@ -25,7 +26,8 @@ export const SettingsRowMenu = ({ name, location, label = 'Remove…', onRemove,
           <DropdownMenuItem disabled={!moves.down} onClick={moves.down} label="Move down" />
         </>
       )}
-      {moves && onRemove && <DropdownMenuSeparator />}
+      {action && <DropdownMenuItem label={action.label} onClick={action.onClick} />}
+      {(moves || action) && onRemove && <DropdownMenuSeparator />}
       {onRemove && <DropdownMenuItem variant="destructive" onClick={onRemove} label={label} icon={<TrashIcon size={14} />} />}
     </DropdownMenuContent>
   </DropdownMenu>

@@ -1,6 +1,7 @@
 import { Toaster as Sonner, toast } from 'sonner'
 import { useLayoutEffect, useRef, type ComponentProps, type CSSProperties } from 'react'
 import { registerToastRegion } from './toast-clearance'
+import './toast.css'
 
 /**
  * Vendored from shadcn/ui (toast), which is Sonner underneath.

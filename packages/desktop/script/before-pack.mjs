@@ -1,8 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { beforePack as prepareLead, LEAD_NODE_DIR } from './fetch-lead-node.mjs'
-import { LEAD_NODE } from '../electron/lead-runtime.mjs'
+import { beforePack as prepareLead, leadNodeCache, leadNodeVerified } from './fetch-lead-node.mjs'
 import { buildIosControl } from '../../../script/build-ios-control.mjs'
 import { buildMacControl } from '../../../script/build-mac-control.mjs'
 
@@ -52,19 +51,36 @@ export const checkExtraResources = ({ entries, arch, base = DESKTOP_DIR, fs = { 
   return checked
 }
 
+/**
+ * The resources one platform's app carries: the shared `build.extraResources`
+ * and then its own `build.mac`, `build.win` or `build.linux` list, the two
+ * electron-builder merges. The Swift helpers and the macOS Node live in
+ * `build.mac`; the Windows Node in `build.win`; the Linux Node in `build.linux`.
+ */
+export const extraResourcesFor = (build, platform) => [
+  ...(build?.extraResources ?? []),
+  ...(build?.[{ darwin: 'mac', win32: 'win', linux: 'linux' }[platform]]?.extraResources ?? []),
+]
+
+/** The platforms the app is packed for, and the architectures each ships. */
+const PACKED = { darwin: new Set(['arm64', 'x64']), win32: new Set(['x64']), linux: new Set(['x64']) }
+
 /** All nested executables must exist before electron-builder copies and signs resources. */
 export const beforePack = async (context) => {
   const arch = { 1: 'x64', 3: 'arm64' }[context.arch]
-  if (context.electronPlatformName !== 'darwin' || !arch) throw new Error('Native iOS packaging requires a supported macOS architecture.')
-  await buildIosControl({ arch, required: true })
-  await buildMacControl({ arch, required: true })
+  const platform = context.electronPlatformName
+  if (!PACKED[platform]?.has(arch)) throw new Error(`HarnessDesk is packed for macOS (arm64, x64), Windows (x64) and Linux (x64), not ${platform} ${arch ?? context.arch}.`)
+  // The iOS and Mac helpers are Swift built against macOS frameworks: a Windows or Linux app has neither.
+  if (platform === 'darwin') {
+    await buildIosControl({ arch, required: true })
+    await buildMacControl({ arch, required: true })
+  }
   // Offline verification runs must never cause the existing Lead fetch hook to download a binary.
-  if (process.env['HARNESSDESK_NO_DOWNLOADS'] === '1') {
-    const folder=join(LEAD_NODE_DIR,arch), stamp=join(folder,'.verified')
-    if (!existsSync(join(folder,'bin/node')) || !existsSync(stamp) || readFileSync(stamp,'utf8') !== `${LEAD_NODE.version} ${LEAD_NODE.sha256[arch]}\n`) throw new Error('Offline packaging requires the already verified Lead runtime cache; downloads are disabled.')
+  if (process.env['HARNESSDESK_NO_DOWNLOADS'] === '1' && !leadNodeVerified(leadNodeCache({ platform, arch }))) {
+    throw new Error('Offline packaging requires the already verified Lead runtime cache; downloads are disabled.')
   }
   await prepareLead(context)
   // Last, so the Lead runtime and the native helpers prepared above count as present.
   const manifest = JSON.parse(readFileSync(join(DESKTOP_DIR, 'package.json'), 'utf8'))
-  checkExtraResources({ entries: manifest.build?.extraResources, arch })
+  checkExtraResources({ entries: extraResourcesFor(manifest.build, platform), arch })
 }

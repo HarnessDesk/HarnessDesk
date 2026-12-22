@@ -248,9 +248,8 @@ it('does not present an unverified account percentage in the new-session picker'
 })
 
 it('keeps a current percentage in the new-session picker', () => {
-  const now = Date.now()
   const reading = usageReport(CLAUDE, [lane({ id: 'weekly', usedPercent: 20 })])
-  mount({ usage: [reading] }, { lowerMs: now, upperMs: now + 1 })
+  mount({ usage: [reading] }, { lowerMs: reading.fetchedAt, upperMs: reading.fetchedAt + 1 })
   click(row())
   click(document.querySelector('[role="menuitem"][data-current]')!)
   expect(seatNamed('olivia@acme.dev')?.textContent).toContain('80%')
@@ -1231,10 +1230,14 @@ it('with addresses hidden, the seat menu names accounts and never draws an addre
 })
 
 it('keeps the selected working account ready despite a stale sibling report', () => {
-  const now = Date.now()
-  const selected = { ...usageReport(keeper.id, [lane({ id: 'weekly', usedPercent: 20 })]), fetchedAt: now }
-  const sibling = { ...usageReport(keeper.id, [lane({ id: 'weekly', usedPercent: 90 })]), account: 'other@example.com', fetchedAt: now - 2_000_000 }
-  mount({ runtimes: [keeper], activeRuntime: keeper.id, accountsByRuntime: { [keeper.id]: { accounts: [], signInMethods: [] } }, usage: [sibling, selected] }, { lowerMs: now, upperMs: now + 1 })
+  const selected = usageReport(keeper.id, [lane({ id: 'weekly', usedPercent: 20 })])
+  const sibling = { ...usageReport(keeper.id, [lane({ id: 'weekly', usedPercent: 90 })]), account: 'other@example.com', fetchedAt: selected.fetchedAt - 2_000_000 }
+  mount({
+    runtimes: [keeper],
+    activeRuntime: keeper.id,
+    accountsByRuntime: { [keeper.id]: { accounts: [], signInMethods: [] } },
+    usage: [sibling, selected],
+  }, { lowerMs: selected.fetchedAt, upperMs: selected.fetchedAt + 1 })
   click(row())
   click(document.querySelector('[role="menuitem"][data-current]')!)
   const item = [...document.querySelectorAll('[role="menuitem"]')].find(el => /^Cline/.test(el.textContent?.trim() ?? ''))

@@ -9,6 +9,7 @@ import { InfoCard, NativeSelect, SubjectActionsMenu } from '../design'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ReactNode, type RefObject } from 'react'
 
 import {
+  checkoutWait,
   endedOnPersonAnswer,
   flowStepOf,
   currentTurn,
@@ -1209,9 +1210,11 @@ export const TeamRoomPane = ({
       message: () => { if (key) { show('room'); setAddressedSeat(key) } },
       inbound: member?.peer.inbound ?? 'accept', setInbound: mode => { if (key) setInbound(key, mode) },
       remove: () => { if (key) leave(key) }, refusal,
-      watchRefusal: stoppedReason ?? (record ? RECORD_REASON : key && !canPlace(grid, key) ? 'No tile is free; unpin one first' : undefined),
-      messageRefusal: missingRuntime ? RUNTIME_NOT_ADDED : stoppedReason ?? (record ? RECORD_REASON : undefined), mutationRefusal: stoppedReason ?? (record ? RECORD_REASON : undefined),
-      removeRefusal: stoppedReason ?? (!goal ? 'This compatibility room is read-only' : undefined),
+      // A stopped Seat or a wrapped Team refuses every action but reading, for one reason the menu says once.
+      actionsRefusal: stoppedReason ?? (record ? RECORD_REASON : undefined),
+      watchRefusal: key && !canPlace(grid, key) ? 'No tile is free; unpin one first' : undefined,
+      messageRefusal: missingRuntime ? RUNTIME_NOT_ADDED : undefined,
+      removeRefusal: !goal ? 'This compatibility room is read-only' : undefined,
     }
   })
   const restoreSeatRuntimes = seatRows.some(row => row.detail === RUNTIME_NOT_ADDED)
@@ -1299,7 +1302,8 @@ export const TeamRoomPane = ({
     }
     const intent = intents.find(one => one.id === card)
     const execution = runs.find(run => run.rounds.some(round => round.cards.includes(card))) ?? flowExecution
-    if (intent && stepDoor(intent, execution)?.kind === 'review') {
+    const door = intent && stepDoor(intent, execution)
+    if (door && door.kind !== 'answer') {
       setDeciding({ room, card })
       return
     }
@@ -1370,7 +1374,7 @@ export const TeamRoomPane = ({
       {comparison?.kind === 'waiting' && pickingComparison === comparison.id && <PersonStepDialog key={comparison.id}
         room={room} intent={comparison.card} role={comparison.step} mode="review" onClose={() => setPickingComparison(null)} />}
       {decidingCard && decidingStep && <PersonStepDialog key={`decide-${decidingCard.id}`}
-        room={room} intent={decidingCard} role={decidingStep} mode="review" onClose={() => setDeciding(null)} />}
+        room={room} intent={decidingCard} role={decidingStep} mode={decidingStep.review || decidingStep.unchanged ? 'review' : 'answer'} onClose={() => setDeciding(null)} />}
       {retryCheck && runs.some(one => one.id === retryCheck.run) && <RetryCheck run={retryCheck.run} card={retryCheck.card} onClose={() => setRetryCheck(null)} />}
 
       {goal ? <GoalHeader view={goal} coveredProblem={flowExecution?.reason ?? timelineRun?.reason} /> : null}
@@ -1753,7 +1757,9 @@ const RoomLiveLine = ({
   readonly suppressWorking?: boolean
 }) => {
   const store = useStore()
-  const runReason = includeRunReason && flowExecution?.reason ? sentence(runReasonWords(flowExecution.reason, flowExecution.document.flow.rules)) : null
+  const runReason = includeRunReason && flowExecution?.reason
+    ? checkoutWait(flowExecution)?.summary ?? sentence(runReasonWords(flowExecution.reason, flowExecution.document.flow.rules))
+    : null
   let reasonOnLiveLine = false
   /*
    * The primary line, exactly as before, wrapped so a pending release's own

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
-  CloseCode, DeskId, DeskToRelay, PairingOffer, RelayToDesk, SendPushRequest, decodeDeskFrame, decodePairingOffer, encodeDeskFrame, encodePairingOffer,
+  CloseCode, DeskId, DeskToRelay, PairingOffer, PhoneToRelay, RelayHeaders, RelayLimits, RelayToDesk, RelayToPhone, SendPushRequest, decodeDeskFrame,
+  decodePairingOffer, encodeDeskFrame, encodePairingOffer,
   FirstPhoneMessage, PUSH_PLAINTEXT_MAX_BYTES, PublicKey, PushPlaintext, RegisterDeskRequest,
 } from '../src/index.js'
 
@@ -33,9 +34,39 @@ describe('contract', () => {
     // The relay names the phone; anything but a device id is not a phone.
     assert.equal(RelayToDesk.safeParse({ t: 'open', conn: 1, dev: 'd' }).success, false)
     assert.equal(RelayToDesk.safeParse({ t: 'open', conn: 1, dev: 'x'.repeat(5000) }).success, false)
+    // A revoked phone is named by its device id alone, whether or not it is connected.
+    assert.equal(RelayToDesk.safeParse({ t: 'revoked', dev }).success, true)
+    assert.equal(RelayToDesk.safeParse({ t: 'revoked', dev: 'd' }).success, false)
+    assert.equal(RelayToDesk.safeParse({ t: 'revoked' }).success, false)
+    assert.equal(RelayToDesk.safeParse({ t: 'renamed', dev }).success, false)
     assert.equal(DeskToRelay.safeParse({ t: 'close', conn: 1, code: 4401 }).success, true)
     assert.equal(DeskToRelay.safeParse({ t: 'close', conn: 1, code: 1000 }).success, false)
     assert.equal(DeskToRelay.safeParse({ t: 'nope' }).success, false)
+  })
+
+  it('validates the words a waiting phone and the relay say to each other', () => {
+    assert.equal(RelayToPhone.safeParse({ t: 'away' }).success, true)
+    assert.equal(RelayToPhone.safeParse({ t: 'here', n: 1 }).success, true)
+    assert.equal(RelayToPhone.safeParse({ t: 'here', n: 0xffffffff }).success, true)
+    // A `here` always carries the number its `go` must repeat.
+    assert.equal(RelayToPhone.safeParse({ t: 'here' }).success, false)
+    assert.equal(RelayToPhone.safeParse({ t: 'here', n: 0 }).success, false)
+    assert.equal(RelayToPhone.safeParse({ t: 'here', n: 1.5 }).success, false)
+    assert.equal(RelayToPhone.safeParse({ t: 'here', n: 2 ** 32 }).success, false)
+    // Nothing about the desk travels in these words beyond away and here.
+    assert.equal(RelayToPhone.safeParse({ t: 'open', conn: 1, dev: 'A'.repeat(22) }).success, false)
+    assert.equal(PhoneToRelay.safeParse({ t: 'go', n: 3 }).success, true)
+    assert.equal(PhoneToRelay.safeParse({ t: 'go' }).success, false)
+    assert.equal(PhoneToRelay.safeParse({ t: 'go', n: '3' }).success, false)
+    assert.equal(PhoneToRelay.safeParse({ t: 'close', conn: 1, code: 4401 }).success, false)
+    assert.equal(RelayHeaders.wait, 'x-hd-wait')
+  })
+
+  it('bounds a hold in hours, and hears from a held phone often enough to tell it is there', () => {
+    assert.ok(RelayLimits.maxHoldSeconds >= 3600 && RelayLimits.maxHoldSeconds <= 24 * 3600)
+    // A phone is taken for gone only after missing several of its own pings in a row.
+    assert.ok(RelayLimits.holdSilenceSeconds >= 3 * RelayLimits.holdPingSeconds)
+    assert.ok(RelayLimits.holdSilenceSeconds < RelayLimits.phoneTicketTtlSeconds)
   })
 
   it('close codes are in the private range and unique', () => {

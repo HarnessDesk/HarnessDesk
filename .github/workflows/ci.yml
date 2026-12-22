@@ -47,6 +47,7 @@ jobs:
       unit_shard_count: ${{ steps.paths.outputs.unit_shard_count }}
       unit_shards: ${{ steps.paths.outputs.unit_shards }}
       node_jobs: ${{ steps.paths.outputs.node_jobs }}
+      plugins: ${{ steps.paths.outputs.plugins }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -252,6 +253,40 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # Every built-in plugin, the way an outside plugin arrives: packed with
+  # `plugin pack`, installed through the installer from the .tgz and started in
+  # a confined process of its own (script/plugins-out-of-process.mjs). The
+  # planner runs it for the full tier and for a change on that path.
+  plugins:
+    name: Built-in plugins out of process
+    needs: changes
+    if: needs.changes.outputs.plugins == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.4.1
+
+      - uses: actions/setup-node@v7
+        with:
+          # A plugin's process runs confined only where the permission model
+          # refuses the network, which Node 26 has and Node 22 does not.
+          node-version: 26
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm run build:node
+
+      - name: Install every built-in plugin from a packed copy
+        run: node script/plugins-out-of-process.mjs
+
   ui-typecheck:
     name: UI typecheck and desktop tests
     needs: changes
@@ -287,6 +322,9 @@ jobs:
 
       - name: Native browser cookie persistence
         run: xvfb-run -a pnpm --filter @harnessdesk/desktop run test:cookie
+
+      - name: Native app page sandbox
+        run: xvfb-run -a pnpm --filter @harnessdesk/desktop run test:app
 
   ui-unit-tests:
     name: UI unit tests shard ${{ matrix.shard }}/${{ needs.changes.outputs.unit_shard_count }}
@@ -466,6 +504,11 @@ jobs:
       - name: CLI reference
         run: node script/cli-doc.mjs --check
 
+      # What a plugin can reach, read from the sources, against the version
+      # `PLUGIN_API_VERSION` promises and the surface recorded for it.
+      - name: Plugin API
+        run: node script/plugin-api-report.mjs --check
+
       - name: Gate matches CI
         run: node script/check-verify-drift.mjs
 
@@ -488,7 +531,7 @@ jobs:
   verify:
     name: "${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && 'Label ignored: Build, typecheck, test' || 'Build, typecheck, test' }}"
     runs-on: ubuntu-latest
-    needs: [node-tests, ui-tests, gates, ios-native-tests]
+    needs: [changes, node-tests, ui-tests, gates, ios-native-tests, plugins]
     if: always() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci')
     timeout-minutes: 5
 
@@ -499,9 +542,17 @@ jobs:
           UI_TESTS_RESULT: ${{ needs.ui-tests.result }}
           GATES_RESULT: ${{ needs.gates.result }}
           IOS_NATIVE_RESULT: ${{ needs.ios-native-tests.result }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          PLUGINS_SELECTED: ${{ needs.changes.outputs.plugins }}
+          PLUGINS_RESULT: ${{ needs.plugins.result }}
         run: |
           failed=0
-          for part in "node-tests:$NODE_TESTS_RESULT" "ui-tests:$UI_TESTS_RESULT" "gates:$GATES_RESULT" "ios-native-tests:$IOS_NATIVE_RESULT"; do
+          # The plugins job is the one part the planner may leave out: skipped
+          # counts only when the planner ran and said the change is off its path.
+          if [ "$CHANGES_RESULT" = "success" ] && [ "$PLUGINS_SELECTED" = "false" ] && [ "$PLUGINS_RESULT" = "skipped" ]; then
+            PLUGINS_RESULT=success
+          fi
+          for part in "node-tests:$NODE_TESTS_RESULT" "ui-tests:$UI_TESTS_RESULT" "gates:$GATES_RESULT" "ios-native-tests:$IOS_NATIVE_RESULT" "plugins:$PLUGINS_RESULT"; do
             if [ "${part#*:}" != "success" ]; then
               echo "${part%%:*} did not succeed (${part#*:})."
               failed=1
@@ -536,6 +587,17 @@ jobs:
         run: >
           ./node_modules/.bin/electron-builder --mac dir
           -c.mac.identity=- -c.mac.notarize=false -c.mac.hardenedRuntime=false
+
+      - name: Test bundled plugin sandbox
+        shell: bash
+        run: |
+          runtimes=("$PWD"/packages/desktop/release/mac*/HarnessDesk.app/Contents/Resources/lead-node/bin/node)
+          if [[ ${#runtimes[@]} -ne 1 || ! -x "${runtimes[0]}" ]]; then
+            echo "Expected one bundled Node executable in the macOS build."
+            exit 1
+          fi
+          HARNESSDESK_SANDBOX_TEST_NODE="${runtimes[0]}" \
+            node --test packages/extension-host/dist/test/sandbox.test.js
 
   # Build the fixture pages once; the shards of a non-recording run share these
   # bytes. A recording run builds them too, though its shards stay on the dev
@@ -616,9 +678,10 @@ jobs:
       # of one run read the same two values, so they deal the same plan.
       UI_SYSTEM_MATRIX: ${{ needs.changes.outputs.matrix }}
       UI_SYSTEM_SPECS: ${{ needs.changes.outputs.browser_specs }}
-    # A balanced full-suite shard takes about 22 minutes; the slowest of five
-    # recent recording runs took 28. The 90-second per-test timeout catches a
-    # hung test; this limit only stops a runaway.
+    # The complete PR and recording plans budget at most 25 minutes per
+    # shard, leaving room for runtime variation and runner setup. The
+    # 90-second per-test timeout catches a hung test; this limit only stops
+    # a runaway.
     timeout-minutes: 40
 
     steps:

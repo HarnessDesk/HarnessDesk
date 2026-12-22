@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { syncDirectorySync as syncDirectory } from '../directory-sync.js'
 
 /** A launch record is host-owned, never read from a checkout or a backup. */
 export interface CheckProcessOwner { readonly board: string; readonly card: number }
@@ -16,11 +17,6 @@ const identityOf = (pid: number): string | null => {
     if ((error as { status?: number }).status === 1) return null // already reaped
     throw error // an unreadable identity cannot authorize a signal
   }
-}
-
-const syncDirectory = (dir: string): void => {
-  const fd = openSync(dir, 'r')
-  try { fsyncSync(fd) } finally { closeSync(fd) }
 }
 
 /** Called while the new shell still waits for its launch handshake. */

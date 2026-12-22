@@ -3,8 +3,10 @@ import { computerMethods } from './computer.js'
 import { simulatorMethods } from './simulator.js'
 import { harnessDeskAccountMethods } from './account.js'
 import { carryOnMethods } from './carry-on.js'
+import { consentMethods } from './consent.js'
 import { leadMethods } from './lead.js'
 import { phoneMethods } from './phone.js'
+import { phoneCardMethods } from './phone-cards.js'
 import { phoneWorkspaceMethods } from './phone-workspace.js'
 import { screenMethods } from './screen.js'
 import type { HostMethodName, HostParams, HostResult } from '@harnessdesk/protocol'
@@ -20,10 +22,12 @@ import { credentialMethods } from './credentials.js'
 import { evidenceMethods } from './evidence.js'
 import { findingMethods } from './findings.js'
 import { provenanceMethods } from './provenance.js'
+import { runRecordMethods } from './run-record.js'
 import { flowMethods } from './flows.js'
 import { goalMethods } from './goals.js'
 import { gitMethods } from './git.js'
 import { insightMethods } from './insight.js'
+import { jobMethods } from './jobs.js'
 import { intakeMethods } from './intake.js'
 import { libraryMethods } from './library.js'
 import { laneMethods } from './lanes.js'
@@ -70,7 +74,9 @@ export const hostMethods: HostMethodTable = {
   ...simulatorMethods,
   ...clientMethods,
   ...leadMethods,
+  ...consentMethods,
   ...phoneMethods,
+  ...phoneCardMethods,
   ...phoneWorkspaceMethods,
   ...screenMethods,
   ...appMethods,
@@ -104,8 +110,10 @@ export const hostMethods: HostMethodTable = {
   ...findingMethods,
   ...intakeMethods,
   ...provenanceMethods,
+  ...runRecordMethods,
   ...gitMethods,
   ...pluginMethods,
+  ...jobMethods,
 }
 
 /**
@@ -118,7 +126,9 @@ export const methodDomains: readonly Readonly<Partial<HostMethodTable>>[] = [
   simulatorMethods,
   clientMethods,
   leadMethods,
+  consentMethods,
   phoneMethods,
+  phoneCardMethods,
   phoneWorkspaceMethods,
   screenMethods,
   appMethods,
@@ -152,8 +162,10 @@ export const methodDomains: readonly Readonly<Partial<HostMethodTable>>[] = [
   findingMethods,
   intakeMethods,
   provenanceMethods,
+  runRecordMethods,
   gitMethods,
   pluginMethods,
+  jobMethods,
 ]
 
 /**

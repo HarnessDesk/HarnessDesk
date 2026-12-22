@@ -1,20 +1,25 @@
 import assert from 'node:assert/strict'
-import { cp, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFile, mkdir } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, readdir, readlink, realpath, rm, stat, symlink, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
 import {
+  PLUGIN_API_VERSION,
+  pluginApiMismatch,
   ExtensionKernel,
   MANIFEST_FILENAME,
   ManifestError,
   describePermissions,
+  folderFingerprint,
   install,
+  installedFrom,
   inspect,
   listInstalled,
   loadInstalled,
   manifestDigest,
+  npmPackResult,
   parseManifest,
   readPermissions,
   redactCredentials,
@@ -66,6 +71,51 @@ test('the id must be safe as a directory name and a tool namespace', () => {
     assert.throws(() => parseManifest({ id, name: 'x' }, at), ManifestError, `accepted ${id}`)
   }
   assert.doesNotThrow(() => parseManifest({ id: 'good-one-2', name: 'x' }, at))
+})
+
+test('a manifest says which plugin API it was made for, and the host refuses one it does not satisfy', () => {
+  const at = { path: '/p/m.json', directory: '/p', source: { kind: 'local' as const, path: '/p' } }
+  const [major, minor] = PLUGIN_API_VERSION.split('.').map(Number) as [number, number]
+  const parsed = parseManifest({ id: 'demo', engines: { harnessdesk: `^${major}.${minor}` } }, at)
+  assert.deepEqual(parsed.manifest.engines, { harnessdesk: `^${major}.${minor}` })
+  assert.doesNotThrow(() => parseManifest({ id: 'demo', engines: { harnessdesk: `^${major}` } }, at))
+  // Written before the version existed: accepted as it always was.
+  assert.equal(parseManifest({ id: 'demo' }, at).manifest.engines, undefined)
+  assert.throws(
+    () => parseManifest({ id: 'demo', engines: { harnessdesk: `^${major}.${minor + 1}` } }, at),
+    (error: unknown) => error instanceof ManifestError && /needs a newer HarnessDesk/.test(error.message),
+  )
+  assert.throws(
+    () => parseManifest({ id: 'demo', engines: { harnessdesk: `^${major + 1}.0` } }, at),
+    (error: unknown) => error instanceof ManifestError && /needs a newer HarnessDesk/.test(error.message),
+  )
+  for (const range of ['>=1.0', '1.0', '^x', '*', '']) {
+    assert.throws(
+      () => parseManifest({ id: 'demo', engines: { harnessdesk: range } }, at),
+      (error: unknown) => error instanceof ManifestError && /caret range/.test(error.message),
+      `accepted ${range}`,
+    )
+  }
+  assert.throws(() => parseManifest({ id: 'demo', engines: { harnessdesk: 1 } }, at), ManifestError)
+  // Null says nothing, as absent does.
+  assert.equal(parseManifest({ id: 'demo', engines: { harnessdesk: null } }, at).manifest.engines, undefined)
+  // Spaces around the range or after the caret are not a different range.
+  assert.deepEqual(parseManifest({ id: 'demo', engines: { harnessdesk: ` ^${major}.${minor} ` } }, at).manifest.engines, { harnessdesk: `^${major}.${minor}` })
+  assert.doesNotThrow(() => parseManifest({ id: 'demo', engines: { harnessdesk: `^ ${major}.${minor}` } }, at))
+  // A leading zero is read as the number it spells.
+  assert.doesNotThrow(() => parseManifest({ id: 'demo', engines: { harnessdesk: `^0${major}.${minor}` } }, at))
+  // An older major is a different message from a newer one, through the manifest too.
+  assert.throws(
+    () => parseManifest({ id: 'demo', engines: { harnessdesk: `^${major - 1}.9` } }, at),
+    (error: unknown) => error instanceof ManifestError && /was made for an older HarnessDesk/.test(error.message),
+  )
+})
+
+test('a plugin made for an older major plugin API is told so', () => {
+  assert.equal(pluginApiMismatch('^1.0', '1.4.2'), null)
+  assert.equal(pluginApiMismatch('^1.4.2', '1.4.2'), null)
+  assert.match(pluginApiMismatch('^1.4.3', '1.4.2') ?? '', /needs a newer HarnessDesk/)
+  assert.match(pluginApiMismatch('^1.0', '2.0.0') ?? '', /was made for an older HarnessDesk/)
 })
 
 test('the entry point cannot escape the plugin directory', () => {
@@ -134,8 +184,8 @@ test('npm fetch failure error does not leak credentials in package specifiers', 
     (error: unknown) => {
       assert.ok(error instanceof Error)
       assert.ok(!error.message.includes(token), `message leaked credential: ${error.message}`)
-      assert.match(error.message, /\[redacted\]/)
-      assert.match(error.message, /Could not fetch git\+https:\/\/\[redacted\]@example\.invalid\/repo\.git from npm/)
+      // A git address is fetched by the host's own git, never npm, and only without credentials.
+      assert.match(error.message, /Leave the user name and password out/)
       return true
     },
   )
@@ -146,7 +196,7 @@ test('npm fetch failure error does not leak credentials in package specifiers', 
     (error: unknown) => {
       assert.ok(error instanceof Error)
       assert.ok(!error.message.includes('secretpassword123'), `message leaked password: ${error.message}`)
-      assert.match(error.message, /Could not fetch git\+https:\/\/\[redacted\]@example\.invalid\/repo\.git from npm/)
+      assert.match(error.message, /Leave the user name and password out/)
       return true
     },
   )
@@ -339,6 +389,47 @@ test('a plugin exporting nothing usable fails with a readable message', async (t
   await assert.rejects(() => loadInstalled(installed.directory), /exports neither/)
 })
 
+test('a plugin made for a newer plugin API is refused before it is copied in', async (t) => {
+  const root = await withPluginsRoot(t)
+  const newer = join(root, '..', 'newer-src')
+  await mkdir(newer, { recursive: true })
+  t.after(() => rm(newer, { recursive: true, force: true }))
+  const [major] = PLUGIN_API_VERSION.split('.').map(Number) as [number]
+  await writeFile(
+    join(newer, 'harnessdesk.plugin.json'),
+    JSON.stringify({ id: 'newer', name: 'Newer', engines: { harnessdesk: `^${major + 1}.0` } }),
+  )
+  await writeFile(join(newer, 'index.js'), 'export const plugin = { name: "newer", apply() {} }\n')
+
+  await assert.rejects(() => inspect(newer), /needs a newer HarnessDesk/)
+  await assert.rejects(() => install(newer), /needs a newer HarnessDesk/)
+  assert.deepEqual(await readdir(root), [])
+})
+
+test('an installed plugin whose manifest stops reading stays listed with the reason, and can be removed', async (t) => {
+  const root = await withPluginsRoot(t)
+  await install(FIXTURE)
+  // Installed, then its manifest changed under it: an update made for a newer
+  // HarnessDesk copied over by hand, say.
+  const path = join(root, 'sample', 'harnessdesk.plugin.json')
+  const [major] = PLUGIN_API_VERSION.split('.').map(Number) as [number]
+  await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), engines: { harnessdesk: `^${major + 1}.0` } }))
+  // None of these was put here by an install: a name that is not an id, a
+  // hidden directory, and the person's own folder that happens to look like one.
+  await mkdir(join(root, 'Not An Id'))
+  await mkdir(join(root, '.cache'))
+  await mkdir(join(root, 'backup'))
+  await writeFile(join(root, 'backup', 'notes.txt'), 'mine')
+
+  const listed = await listInstalled()
+  assert.deepEqual(listed.map((entry) => entry.id), ['sample'])
+  assert.equal(listed[0]?.directory, join(root, 'sample'))
+  assert.match(listed[0]?.problem ?? '', /needs a newer HarnessDesk/)
+
+  await uninstall('sample')
+  assert.deepEqual(await listInstalled(), [])
+})
+
 test('a directory with no manifest is refused', async (t) => {
   const root = await withPluginsRoot(t)
   await assert.rejects(() => inspect(root), /needs one at its root/)
@@ -498,6 +589,67 @@ test('a record is taken only whole, and loading reads the same one the listing d
   }
   await writeFile(record, JSON.stringify({ kind: 'npm', specifier: '@acme/sample@1.2.0' }))
   assert.deepEqual((await loadInstalled(join(root, 'sample'))).manifest.source, { kind: 'npm', specifier: '@acme/sample@1.2.0' })
+})
+
+test('a copy from npm records the version and integrity npm packed, and keeps them when the record is read back', async (t) => {
+  assert.deepEqual(
+    npmPackResult(JSON.stringify([{ filename: '@acme/sample-1.2.0.tgz', version: '1.2.0', integrity: 'sha512-abc', files: [] }])),
+    { tarball: 'acme-sample-1.2.0.tgz', version: '1.2.0', integrity: 'sha512-abc' },
+  )
+  assert.deepEqual(npmPackResult('npm notice\nacme-sample-1.2.0.tgz\n'), { tarball: 'acme-sample-1.2.0.tgz' }, 'an npm too old for --json')
+  assert.deepEqual(npmPackResult(JSON.stringify([{ filename: '../a.tgz', version: ' ', integrity: 7 }])), { tarball: 'a.tgz' })
+  const root = await withPluginsRoot(t)
+  await install(FIXTURE)
+  const record = join(root, 'sample', '.harnessdesk-source.json')
+  await writeFile(record, JSON.stringify({ kind: 'npm', specifier: '@acme/sample@^1', version: '1.2.0', integrity: 'sha512-abc', extra: 'dropped' }))
+  assert.deepEqual((await listInstalled())[0]?.source, { kind: 'npm', specifier: '@acme/sample@^1', version: '1.2.0', integrity: 'sha512-abc' })
+  await writeFile(record, JSON.stringify({ kind: 'npm', specifier: '@acme/sample@^1', version: '', integrity: 5 }))
+  assert.deepEqual((await listInstalled())[0]?.source, { kind: 'npm', specifier: '@acme/sample@^1' })
+})
+
+test('an install from a folder records its real path, which only the reload door reads', async (t) => {
+  const root = await withPluginsRoot(t)
+  const work = await mkdtemp(join(tmpdir(), 'harnessdesk-source-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  await cp(FIXTURE, join(work, 'plugin'), { recursive: true })
+  await symlink(join(work, 'plugin'), join(work, 'named'))
+  await install(join(work, 'named'))
+  const real = await realpath(join(work, 'plugin'))
+  assert.deepEqual(await installedFrom(join(root, 'sample')), { path: join(work, 'named'), real })
+  assert.deepEqual((await listInstalled())[0]?.source, { kind: 'local', path: join(work, 'named') }, 'a page shows the path as it was named')
+  const record = join(root, 'sample', '.harnessdesk-source.json')
+  await writeFile(record, JSON.stringify({ kind: 'local', path: join(work, 'named') }))
+  assert.deepEqual(await installedFrom(join(root, 'sample')), { path: join(work, 'named'), real: null }, 'an older record has no real path')
+  await writeFile(record, JSON.stringify({ kind: 'local', path: join(work, 'named'), real: 'relative/path' }))
+  assert.deepEqual(await installedFrom(join(root, 'sample')), { path: join(work, 'named'), real: null }, 'nor one that is not absolute')
+  await writeFile(record, JSON.stringify({ kind: 'npm', specifier: '@acme/sample@1.2.0' }))
+  assert.equal(await installedFrom(join(root, 'sample')), null, 'a copy from npm was installed from no folder')
+})
+
+test('a folder fingerprint changes with every write, and not with the folder\'s history', async (t) => {
+  const work = await mkdtemp(join(tmpdir(), 'harnessdesk-fingerprint-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  await cp(FIXTURE, work, { recursive: true })
+  const first = await folderFingerprint(work)
+  assert.match(first, /^[0-9a-f]{64}$/)
+  assert.equal(await folderFingerprint(work), first, 'a folder left alone keeps its fingerprint')
+  await mkdir(join(work, '.git'), { recursive: true })
+  await writeFile(join(work, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+  assert.equal(await folderFingerprint(work), first, 'its .git is not part of it')
+  const steps: Array<() => Promise<unknown>> = [
+    () => writeFile(join(work, 'notes.txt'), 'one'),
+    () => writeFile(join(work, 'notes.txt'), 'one more'),
+    () => mkdir(join(work, 'lib')),
+    () => symlink('notes.txt', join(work, 'link')),
+    () => rm(join(work, 'link')).then(() => symlink('index.js', join(work, 'link'))),
+  ]
+  const seen = new Set([first])
+  for (const step of steps) {
+    await step()
+    const now = await folderFingerprint(work)
+    assert.ok(!seen.has(now), 'each write gives a new fingerprint')
+    seen.add(now)
+  }
 })
 
 test('a record calling an installed plugin built in is not taken', async (t) => {

@@ -93,7 +93,8 @@ export const toolWords = (tool: string): string => {
  */
 export const wireNameOf = (tool: string): string | null => {
   const clean = unbacktick(tool)
-  return clean.length === 0 || isPhrase(clean) ? null : clean
+  // A PascalCase identifier already appears as words in the headline.
+  return clean.length === 0 || isPhrase(clean) || (/^[A-Z][A-Za-z0-9]*$/.test(clean) && toolWords(clean) !== clean) ? null : clean
 }
 
 /**

@@ -57,7 +57,7 @@ import {
   ZapIcon,
 } from './Icons'
 import { ModelMark, RuntimeMark } from './BrandIcons'
-import { Menu, MenuItem, MenuLabel, MenuNote, MenuSearch, MenuSeparator, MenuToggle, RefusedAction, Submenu, useMenuClose } from '../design'
+import { Menu, MenuGroup, MenuItem, MenuLabel, MenuNote, MenuSearch, MenuSeparator, MenuToggle, RefusedAction, Submenu, useMenuClose } from '../design'
 import { useOptionConfirm } from './OptionConfirm'
 import { useShell } from '../panels/views'
 import { Popover } from '../design'
@@ -246,6 +246,11 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
     const previousShrink = track.style.flexShrink
     if (trackName === 'work-in') track.style.flexShrink = '0'
     let width = track.getBoundingClientRect().width
+    if (trackName === 'send' && track.hasAttribute('data-count-turn-actions')) {
+      // Keep the same folds as actions appear and disappear. CSS resolves
+      // the registered length for this toolbar's container width.
+      width = Math.max(width, px(getComputedStyle(track).getPropertyValue('--composer-turn-actions-width')))
+    }
     if (trackName === 'work-in') {
       // The folder's name is the one word in the row that may shorten: it is
       // a name, its whole path is on hover, and the track already lets it
@@ -417,6 +422,10 @@ export const useNarrowToolbar = (name: ToolbarTrack): {
       if (entry) update()
     })
     resizeObserver?.observe(toolbar)
+    // A corner without a declared turn width can change the fold threshold
+    // even when the toolbar itself stays the same size.
+    const corner = toolbar.querySelector('[data-composer-track="send"]')
+    if (corner) resizeObserver?.observe(corner)
     // Layout, foundation and viewport changes can alter the threshold without
     // changing this element's width. Re-read and render only across a step.
     const mutationObserver = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => {
@@ -573,6 +582,13 @@ const choiceLabel = (option: ConfigOption, choice: OptionChoice) => (
 )
 
 /**
+ * The word a permission level wears when its adapter marks it as the widest
+ * (`risk: 'high'`: full access, never asking, bypassing permissions). The
+ * menu shows no row icons, so without it nothing in the list set these apart.
+ */
+const RISKY = <Chip size="sm" tone="danger">Risky</Chip>
+
+/**
  * One select's choices, as radio rows. A disabled choice still lists so the
  * reason can be read; it just refuses clicks. Choices that declare a
  * `group` are listed under it.
@@ -598,8 +614,9 @@ const ChoiceRows = ({
     list.push(choice)
     groups.set(choice.group, list)
   }
+  // A whole option refused says why once, above its choices (rule 9).
   return (
-    <>
+    <MenuGroup refusal={option.disabled}>
       {[...groups.entries()].map(([group, list]) => (
         <div key={group ?? ''}>
           {group && <MenuLabel>{group}</MenuLabel>}
@@ -610,21 +627,21 @@ const ChoiceRows = ({
               selected={choice.value === option.currentValue}
               label={choiceLabel(option, choice)}
               name={option.category === 'model' ? choice.label : undefined}
-              badge={refused?.has(choice.value) ? 'Refused' : marked?.has(choice.value) ? 'Default' : undefined}
-              /* What a choice means is the hover's to say: a menu is a list of names. A
-                 permission level is the exception (blind test round 18): "Auto" or "Accept
-                 edits" cannot say what the agent then does without asking, a consequence the
-                 label cannot carry (rule 9), so the runtime's line shows under it. A named
-                 profile is the person's own and keeps its words on hover. */
-              {...(choice.description ? (option.category === '_permissions' && !choice.group
-                ? { hint: choice.description, title: choice.description } : { title: choice.description }) : {})}
-              disabled={option.disabled || choice.disabled}
+              badge={refused?.has(choice.value) ? 'Refused' : marked?.has(choice.value) ? 'Default'
+                : option.category === '_permissions' && choice.risk === 'high' ? RISKY : undefined}
+              /* What a choice means is the hover's to say, and the row's accessible
+                 description: a menu is a list of names (rule 9). With every permission
+                 level's sentence under it, the menu ran past the window (2026-12-20), so a
+                 level says what it lets through on hover, as the chip does, and the widest
+                 wear one word instead of a sentence. */
+              {...(choice.description ? { title: choice.description } : {})}
+              disabled={choice.disabled}
               onSelect={() => void (key ? store.setOption(option.id, choice.value, key) : store.setOption(option.id, choice.value))}
             />
           ))}
         </div>
       ))}
-    </>
+    </MenuGroup>
   )
 }
 
@@ -651,7 +668,6 @@ const OptionRows = ({ option }: { option: ConfigOption }) => {
         <>
           <MenuLabel>{option.label}</MenuLabel>
           <UnavailableChoice option={option} />
-          {option.disabled && <MenuNote>{option.disabled}</MenuNote>}
           <ChoiceRows option={option} />
           {notes?.map((note, index) => <MenuNote key={index}>{note}</MenuNote>)}
         </>
@@ -758,14 +774,16 @@ export const PermissionControl = () => {
         : 'New conversations with this agent start on this choice. Settings › New conversations sets it too.'
   // Whom the setting is for, said once at the top of its menu: the chip never
   // said whether it moved this chat or every chat (blind test round 24). One
-  // line for the group, not a hint on every row (AGENTS.md rule 9).
+  // line for the group, not a hint on every row (AGENTS.md rule 9), and a few
+  // words: how a level carries to the next chat is `origin`, on the chip's
+  // hover and in its accessible description (2026-12-20).
   const scope = first?.id === HOST_APPROVALS_OPTION_ID
-    ? 'This project. Its next chat starts on the same choice.'
+    ? 'For this project.'
     : live
-      ? 'This chat. New chats in this project start at the same level when it is a careful one.'
+      ? 'For this chat.'
       : carried
-        ? `This chat. ${CARRIED_NOTE}`
-        : 'This chat, and new chats with this agent.'
+        ? CARRIED_NOTE
+        : 'For this chat and new chats with this agent.'
   // Name and hover both open on "Permissions:", so a chip reading only "Auto"
   // says which setting it is before what it is set to (blind test round 18).
   const what = current && current !== 'Permissions' && meaning ? `Permissions: ${current} — ${meaning}`
@@ -882,6 +900,11 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   const { ask, dialog } = useOptionConfirm()
   const runtime = useRuntime()?.id
   const agentName = useRuntime()?.presentation.name
+  // The agent refused to open a conversation for want of a model: the picker
+  // says so in the runtime's own sentence rather than wait on a list that is
+  // not coming. A session already open keeps its own control.
+  const modelsUnavailable = useRuntime()?.modelsUnavailable
+  const noModels = session ? undefined : modelsUnavailable
   const slots = optionsBySlot(all)
   const stale = useStaleDefaults('model')
   // A model picked from the catalogue while this folder's list is still being read (below). It belongs to the
@@ -934,7 +957,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
   // can differ, so the chip read "Sonnet 5.5" and then, on its own, "Opus
   // 5.5" (blind test round 17). The same tree as the loaded control below,
   // so a menu opened while waiting stays open when the list arrives.
-  if (waitingOpen || (!model && !all && !session && stale.length === 0 && snapshot.health?.state !== 'unavailable')) {
+  if (waitingOpen || (!model && !session && (noModels || (!all && stale.length === 0 && snapshot.health?.state !== 'unavailable')))) {
     const saved = Object.values(snapshot.draftValues ?? {})
     const catalogue = snapshot.models ?? []
     const earlyLabels = compactModelLabels(catalogue.map(one => one.displayName))
@@ -968,7 +991,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
         onSelect={() => { setEarlyPick({ where, id: one.value }); void store.setOption('model', one.value) }}
       />
     )
-    const waitingFor = !snapshot.health || snapshot.health.state === 'starting'
+    const waitingFor = noModels ? noModels : !snapshot.health || snapshot.health.state === 'starting'
       ? `${agentName ?? 'The runtime'} is starting. Its models appear here when it is ready.`
       : `Reading the models ${agentName ?? 'the runtime'} offers…`
     return (
@@ -984,7 +1007,7 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
             label={
               <>
                 {!folded && (known ? <ModelMark model={`${known.id} ${known.name}`} agent={agent} size={13} /> : <ModelIcon size={13} />)}
-                <Text role="row" truncate data-composer-compressed-model={compressModel || undefined}><bdi>{known?.name ?? 'Model'}</bdi></Text>
+                <Text role="row" truncate data-composer-compressed-model={compressModel || undefined}><bdi>{known?.name ?? (noModels ? 'No models' : 'Model')}</bdi></Text>
                 <Chevron />
               </>
             }
@@ -1094,9 +1117,10 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
                 <>
                   {!session && !model.disabled && <MenuNote>{DRAFT_MODEL_SCOPE}</MenuNote>}
                   <UnavailableChoice option={model} />
-                  {model.disabled && <MenuNote>{model.disabled}</MenuNote>}
-                  {provider && <MenuLabel>{provider}</MenuLabel>}
-                  <ChoiceRows option={model} choices={featured} marked={defaults} refused={refused} />
+                  <MenuGroup refusal={model.disabled}>
+                    {provider && <MenuLabel>{provider}</MenuLabel>}
+                    <ChoiceRows option={model} choices={featured} marked={defaults} refused={refused} />
+                  </MenuGroup>
                 </>
               ) : (
                 <OptionRows option={model} />
@@ -1180,8 +1204,10 @@ export const ModelControl = ({ openRef }: { readonly openRef?: Ref<() => void> }
 
               {rest.length > 0 && model.type === 'select' && (
                 <Submenu icon={<ModelIcon size={14} />} label="More models" value={`${rest.length}`}  wide icons="none">
-                  {provider && <MenuLabel>{provider}</MenuLabel>}
-                  <ChoiceRows option={model} choices={rest} marked={defaults} refused={refused} />
+                  <MenuGroup refusal={model.disabled}>
+                    {provider && <MenuLabel>{provider}</MenuLabel>}
+                    <ChoiceRows option={model} choices={rest} marked={defaults} refused={refused} />
+                  </MenuGroup>
                 </Submenu>
               )}
 
@@ -1254,7 +1280,7 @@ const RuntimeBuildNote = () => {
         icon={<RetryIcon size={14} />}
         label={refreshing ? 'Refreshing models…' : 'Refresh models'}
         title={['Ask the runtime again what it offers; picks up models added since.', build].filter(Boolean).join('\n')}
-        disabled={refreshing}
+        busy={refreshing}
         onSelect={() => void store.refreshCatalog()}
       />
       {update && <MenuItem
@@ -1452,7 +1478,7 @@ const InstalledOfferRows = () => {
           label={offer.name}
           value={<Text role="meta">{installed.busy === offer.key ? 'Adding…' : 'Add'}</Text>}
           title={`Adds ${offer.name} to your agents here, using its own sign-in, and starts this conversation with it. Nothing is installed.`}
-          disabled={installed.busy !== null && installed.busy !== offer.key}
+          busy={installed.busy !== null && installed.busy !== offer.key}
           keepOpen
           onSelect={() => {
             if (installed.busy !== null) return
@@ -1518,7 +1544,7 @@ const ConversationAgentRows = ({
           icon={<RuntimeMark runtime={{ id: runtimeId(offer.key), presentation: offer }} />}
           label={offer.name}
           title={`Adds ${offer.name} to your agents here, using its own sign-in, then ${verb}. Nothing is installed.`}
-          disabled={installed.busy !== null}
+          busy={installed.busy !== null}
           onSelect={() => addThen(offer.key, then)}
         />
       ))}
@@ -1709,8 +1735,7 @@ export const AgentControl = () => {
                     switchTo={others.length > 0 && canSwitchConversation(snapshot, session) ? <Submenu
                       label="Switch this chat to"
                       icon={<SwapIcon size={16} />}
-                      hint="Your next message shares recent conversation context with the agent you choose."
-                      title="This conversation goes on with the agent you choose, in the same sidebar entry."
+                      title="This conversation goes on with the agent you choose, in the same sidebar entry. Your next message shares recent conversation context with it."
                       wide
                       icons="all"
                     >
@@ -1930,7 +1955,6 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const folderPath = pickedFolder ?? workspace?.path
   const folderLabel = pickedFolder ? pickedFolder.split('/').filter(Boolean).at(-1) ?? pickedFolder : workspace?.name ?? 'No folder'
   const folderPicker = <Popover title={folderPath ?? `Starts in ${snapshot.chatsFolder}`} aria-label={folderLabel} drop="up" align="left"
-    triggerVariant={{ variant: 'ghost', size: 'content-min' }}
     label={<><FolderOpenIcon size={13} /><Text role="row" truncate data-composer-folder-name data-composer-yields className={sheet.word}>{folderLabel}</Text></>}>
     {close => <Menu close={close}>
       <MenuItem label="No folder" selected={!workspace && !carried} title={`Starts in ${snapshot.chatsFolder}`} onSelect={() => store.clearDraftFolder()} />

@@ -17,7 +17,7 @@ import { parseLeadAcceptanceContract, type LeadCard, type LeadCardDecision, type
 import { CodexRuntime } from '@harnessdesk/adapter-codex'
 import { ExtensionKernel, setTeamEngine } from '@harnessdesk/cordis-host'
 import { teamPlugin } from '@harnessdesk/plugins'
-import { Host, Logger, StateStore } from '../../src/index.js'
+import { Host, Logger, STAGING_CLOUD_URL, StateStore } from '../../src/index.js'
 import { LeadFileJournal } from '../../src/lead/journal.js'
 import { freezeLeadPlan, leadProjectOf, readLeadEvidence } from '../../src/lead/assembly.js'
 import { GatedRegistry } from '../../src/ceilings/gate.js'
@@ -346,7 +346,8 @@ export async function createLeadRig(options: LeadRigOptions = {}) {
     const setupHost = async () => {
       const restoring = hostStarts++ > 0
       extensions = new ExtensionKernel()
-      host = new Host({ extensions, logger, state: new StateStore(join(home, 'state.json')), leadEnabled: enabled,
+      // The Lead rig is served from a checkout (script/shots/lead-rig.mjs): a Sign in there goes to staging, never production.
+      host = new Host({ extensions, logger, accountCloudUrl: STAGING_CLOUD_URL, state: new StateStore(join(home, 'state.json')), leadEnabled: enabled,
         ...(options.characterizationIntake ? { intake: options.characterizationIntake } : {}),
         ...(options.characterizationTransport ? { leadMessagesTransport: options.characterizationTransport } : {}),
         catalogRefreshMs: 0, libraryHome: join(home, 'person'),

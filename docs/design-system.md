@@ -49,8 +49,10 @@ content edges, and 12px between row text and a one-line trailing value.
 Action menus give every row an icon, including destructive rows in danger
 ink; choice menus have no row icons and put the selected check at the end.
 Agent/account lists show each entry's mark. Labels are unique and group
-labels have no icons. Permissions keep visible reasons only for Full access
-and Never ask; a model update is one row with its command in the title.
+labels have no icons. Permission levels are names with their sentence on
+hover, and the widest ones (`risk: 'high'`, such as Full access and Never
+ask) wear a Risky chip; a model update is one row with its command in the
+title.
 The popup-wall contract enforces the full rule in docs/design.md.
 
 ## Foundation
@@ -1274,6 +1276,39 @@ start to now (or the last end). A working bar reaches the right edge and
 breathes; a finished one is its outcome's colour. Lanes are data geometry —
 their offsets are the measured times, not a layout.
 
+### `AppMark`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+An app's icon, drawn as a mask in the desk's own ink: a plugin names the
+shape, never the colour, so it sits in the sidebar like every other row and
+follows the theme. Without a drawable icon it draws `fallback`.
+
+### `AppStage`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+The whole main area under the desk's own top bar. `notice` is the desk's
+own line above the page, such as being offline, never the page's; the page
+fills the place below it, and a state the desk draws there covers the page
+and never the notice.
+
+### `AppGuest`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+The page itself, in Electron's guest tag (JSX has no type for it, so it is
+made by name, as `ToolPaneGuest` makes the browser pane's). `ref` reaches
+the tag, for the screen to learn which guest it is.
+
+### `AppCover`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+A state the desk draws in the page's place: refused, stopped, starting, not
+answering, not available here. The page under it is not drawn
+(`AppGuest` with `under="cover"`), so nothing it paints sits beside it.
+
 ### `ApprovalReason`
 
 `packages/ui/src/design/patterns/ApprovalDialog.tsx`
@@ -1579,7 +1614,9 @@ that stays shown while the tick is up hears about it through
 
 Where the copy is the row's main action rather than a convenience beside
 some text, `caption` gives it words ("Copy link"), drawn as an outline
-button that reads "Copied" for the same moment.
+button that reads "Copied" for the same moment. Among a banner's actions it
+takes their shape instead: `action` is `primary` or `secondary`, drawn as
+`BannerAction` draws them, at the banner's small size.
 
 ### `CustomizeTabs`
 
@@ -1868,10 +1905,8 @@ at this height.
 One tab, and the ✕ welded to it rather than inside it.
 
 A button inside a button is invalid markup and browsers resolve it by
-dropping one of them — usually the one that was wanted. So the close control
-is a sibling pulled back over the tab's own padding: it looks attached, it is
-separately reachable by keyboard, and the tab's own click never has to guess
-which of the two it was meant for.
+dropping one of them. The close control is a sibling with its own
+target and hover fill, and the pair shares one position in the strip.
 
 Every tab says its name, truncated rather than hidden. The Details column
 this replaces showed the name only for the active tab, and that was right
@@ -2304,6 +2339,26 @@ A complete short explanation for a record. Longer diagnostics stay available on 
 `packages/ui/src/design/patterns/Menu.tsx`
 
 A single-line warning or error with an explanation on hover and in the accessible name.
+
+### `MenuGroup`
+
+`packages/ui/src/design/patterns/Menu.tsx`
+
+Rows refused for one reason, which the group says once (AGENTS.md rule 9).
+
+With a `refusal`, the group opens on it as one `MenuNote`, and every row
+inside — `MenuItem`, `MenuToggle`, `Submenu` — is off with no line of its
+own. The reason stays each row's: it is the row's hover, and the note is
+its accessible description, so the arrows still stop on a refused row and a
+screen reader still says why. Without one the group draws nothing and its
+rows are as they would be anywhere else, so a screen can wrap its rows in
+a group for the state that refuses them all and leave it there.
+
+While the group refuses, a row's own reason (`disabled`) is not shown: the
+group's is the one that holds. A group inside a refusing one adds nothing.
+A row the reason does not touch belongs outside the group; when one comes
+first, the group opens on a rule, so its note does not read as that row's
+second line.
 
 ### `MenuAccountGroup`
 
@@ -3295,6 +3350,7 @@ through.
 `packages/ui/src/design/patterns/ToolBody.tsx`
 
 A card's buttons, on the card's row edge: "Review update…". Never a bare `Button` in a card.
+Use end placement for controls beside a heading that already has its own inset.
 
 A strip of tabs takes the last line of its own. Beside a filter it would
 squeeze the field to a glyph in a 248px card (the trajectory's All, Timed,
@@ -3368,7 +3424,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1905 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1900 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
@@ -3395,12 +3451,12 @@ before anyone edits the source.
 | `draft` | 7 | 1 | 0 |
 | `conversation-details` | 8 | 3 | 0 |
 | `conversation-details-no-background` | 6 | 3 | 0 |
-| `conversation-changes` | 8 | 3 | 0 |
-| `conversation-browser` | 9 | 3 | 0 |
-| `conversation-git` | 12 | 3 | 0 |
-| `conversation-file` | 9 | 3 | 1 |
-| `conversation-terminal` | 9 | 3 | 0 |
-| `conversation-tasks` | 9 | 3 | 0 |
+| `conversation-changes` | 9 | 3 | 0 |
+| `conversation-browser` | 10 | 3 | 0 |
+| `conversation-git` | 13 | 3 | 0 |
+| `conversation-file` | 10 | 3 | 1 |
+| `conversation-terminal` | 10 | 3 | 0 |
+| `conversation-tasks` | 10 | 3 | 0 |
 | `changes-review` | 9 | 1 | 0 |
 | `conversation-update` | 8 | 3 | 0 |
 | `conversation-disconnected` | 8 | 3 | 0 |
@@ -3408,7 +3464,7 @@ before anyone edits the source.
 | `team-reconnecting` | 15 | 1 | 0 |
 | `plugin-unavailable` | 9 | 3 | 0 |
 | `width-1100` | 9 | 3 | 0 |
-| `width-720` | 17 | 2 | 0 |
+| `width-720` | 18 | 2 | 0 |
 | `team-overview` | 15 | 1 | 0 |
 | `team-run` | 16 | 1 | 0 |
 | `team-run-flow` | 11 | 7 | 0 |
@@ -3418,7 +3474,7 @@ before anyone edits the source.
 | `team-board` | 10 | 1 | 0 |
 | `team-board-list` | 11 | 1 | 0 |
 | `team-chat` | 12 | 1 | 0 |
-| `team-chat-side` | 14 | 1 | 0 |
+| `team-chat-side` | 14 | 1 | 1 |
 | `team-findings` | 12 | 1 | 0 |
 | `team-runs` | 10 | 1 | 0 |
 | `team-receipt` | 12 | 1 | 0 |
@@ -3434,6 +3490,10 @@ before anyone edits the source.
 | `plugins-capabilities` | 14 | 1 | 0 |
 | `plugins-detail` | 5 | 1 | 0 |
 | `plugins-failed` | 4 | 1 | 0 |
+| `plugins-stopped` | 2 | 0 | 0 |
+| `plugins-secrets` | 2 | 0 | 0 |
+| `plugins-from-source` | 2 | 0 | 0 |
+| `plugins-project` | 2 | 0 | 0 |
 | `dashboard-overview` | 17 | 2 | 0 |
 | `dashboard-plans` | 9 | 5 | 0 |
 | `dashboard-spend` | 6 | 2 | 1 |
@@ -3475,4 +3535,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 720 | 162 | 10 |
+| **total** | 735 | 162 | 11 |

@@ -13,10 +13,16 @@ import MacControlCore
 /// - Keys sent as `input` drive the desk: ⌘N opens window 2 and makes it key
 ///   (the stream follows it), ⌘W closes the key window (the stream returns, or
 ///   `gone` after the last), ⌘= and ⌘- resize the key window by itself
-///   (`resized`), ⌘L locks the desk for three seconds (`locked`).
+///   (`resized`), ⌘L locks the desk for three seconds (`locked`), ⌘T renames
+///   the key window (`title`), ⌘K puts the other app's window back in front of
+///   the corner, ⌘J makes that app keep the front (`cannotRaise`), ⌘F makes
+///   every window fixed-size, or resizable again (`fixedSize`), and ⌘P puts a
+///   security prompt (`com.apple.SecurityAgent`) in front, or takes it away: it
+///   overlaps nothing, and a raise, a press or a key is refused with `covered`.
 /// - The pointer is drawn where the last pointer event put it. A box near the bottom is a text field: a click
 ///   in it takes the keyboard (`focus` says so), a click elsewhere gives it up. The top right corner is
-///   another app's window: input there is refused with `covered`. A strip along the top is the desk's
+///   another app's window (`com.example.Other`): a press or a scroll there raises the pattern over it once a
+///   burst, as the real desk does, and a hover is refused with `covered`. A strip along the top is the desk's
 ///   indicator (window 9001): it is looked through only when the host names that window, and covers otherwise.
 ///   A box on the left is the desk app's own menu (window 9002): it always covers.
 /// - Windows are at least 320 × 240 points, so a small viewport shows the
@@ -39,6 +45,12 @@ import MacControlCore
     private var fieldFocused: [UInt32: Bool] = [:]
     /// The windows the host named as its indicator in the last input.
     private var named: Set<UInt32> = []
+    /// Whether the other app's window is in front of the corner, and whether it keeps the front when asked.
+    private var otherInFront = true
+    private var otherKeepsFront = false
+    private var fixedSize = false
+    private var promptFront = false
+    private var renames = 0
 
     init(policy: AppPolicy) { self.policy = policy }
 
@@ -78,17 +90,28 @@ import MacControlCore
     }
 
     func axFrame(_ window: DeskWindow) -> ScreenRect? { frames[window.id]?.frame }
+    func isResizable(_ window: DeskWindow) -> Bool { !fixedSize }
     func setFrame(_ window: DeskWindow, to frame: ScreenRect) -> Bool {
-        guard var entry = frames[window.id] else { return false }
+        guard var entry = frames[window.id], !fixedSize else { return false }
         entry.frame = ScreenRect(x: frame.x, y: frame.y, width: max(Self.minimum.width, frame.width), height: max(Self.minimum.height, frame.height))
         frames[window.id] = entry
         return true
     }
     func isFullScreen(_ window: DeskWindow) -> Bool { false }
     func display(for frame: ScreenRect) -> DeskDisplay? { display }
-    func raise(_ window: DeskWindow) {
-        guard frames[window.id] != nil else { return }
+    func inFrontOf(_ window: DeskWindow) -> String? { promptFront ? "com.apple.SecurityAgent" : otherInFront ? "com.example.Other" : nil }
+    func raiseRefusal(_ window: DeskWindow) -> ControlFailure? { promptRefusal }
+    /// The security prompt in front refuses every raise, as the real desk's never-raise-over rule does.
+    private var promptRefusal: ControlFailure? {
+        promptFront ? ControlFailure(ScreenCode.covered, "coveredApp:com.apple.SecurityAgent") : nil
+    }
+    @discardableResult func raise(_ window: DeskWindow) async -> Bool {
+        guard frames[window.id] != nil else { return false }
         order.removeAll { $0 == window.id }; order.insert(window.id, at: 0)
+        if otherKeepsFront { return false }
+        otherInFront = false
+        renderer.update(window.id) { $0.coverBehind = true }
+        return true
     }
 
     func startCapture(_ target: CaptureTarget, fps: Int, pipeline: VideoPipeline) async throws {
@@ -101,15 +124,16 @@ import MacControlCore
 
     func input(_ events: [ScreenInputEvent], target: CaptureTarget, lookThrough: [UInt32], cancelled: @escaping () -> Bool) async throws {
         named = Set(lookThrough)
+        let burst = RaiseBurst()
         if locked() { throw ControlFailure(ScreenCode.locked, "Unlock this computer first.") }
         guard frames[target.window.id] != nil else { throw ControlFailure(ScreenCode.windowGone, "That window is no longer open.") }
         let id = target.window.id
         for event in events {
             if cancelled() { return }
             // The same plan the real desk posts: here it only moves the drawn pointer and counts the presses.
-            if case .pointer(_, let x, let y, _) = event { try point(event, x, y, id) }
-            if case .click(let x, let y, _, _) = event { try point(event, x, y, id) }
-            if case .scroll(let x, let y, _, _) = event { try point(event, x, y, id) }
+            if case .pointer(_, let x, let y, _) = event { try await point(event, x, y, id, burst) }
+            if case .click(let x, let y, _, _) = event { try await point(event, x, y, id, burst) }
+            if case .scroll(let x, let y, _, _) = event { try await point(event, x, y, id, burst) }
             switch event {
             case .pointer(let phase, let x, let y, let button):
                 let kind: SyntheticMark.Kind = phase == .down ? .down : phase == .up ? .up : .move
@@ -121,9 +145,11 @@ import MacControlCore
             case .scroll(let x, let y, let dx, let dy):
                 renderer.update(id) { $0.mark(SyntheticMark(x: x, y: y, kind: .scroll(dx: dx, dy: dy))) }
             case .text(let text):
+                if let refusal = promptRefusal { throw refusal }
                 renderer.update(target.window.id) { $0.type(text) }
             case .key(let name, let modifiers):
                 if modifiers == [.command], trigger(name.lowercased()) { continue }
+                if let refusal = promptRefusal { throw refusal }
                 let label = (modifiers.map { "\($0.rawValue)+" }.joined()) + name
                 renderer.update(target.window.id) { $0.lastKey = label }
             }
@@ -148,6 +174,20 @@ import MacControlCore
             frames[front] = entry
         case "l":
             lockedUntil = now + 3
+        case "t":
+            guard let front = order.first, var entry = frames[front] else { return true }
+            renames += 1
+            entry = Window(frame: entry.frame, title: "Renamed \(renames)")
+            frames[front] = entry
+        case "k":
+            otherInFront = true
+            for window in frames.keys { renderer.update(window) { $0.coverBehind = false } }
+        case "j":
+            otherKeepsFront.toggle()
+        case "f":
+            fixedSize.toggle()
+        case "p":
+            promptFront.toggle()
         default:
             return false
         }
@@ -156,17 +196,33 @@ import MacControlCore
     /// What is on the synthetic screen over the window, front to back, for the real cover check: the desk's
     /// indicator and the desk's own menu (both the desk app's, both floating), and another app's window.
     private func layers(_ id: UInt32) -> [ScreenLayerWindow] {
-        [ScreenLayerWindow(id: SyntheticScene.indicatorWindow, pid: 1, layer: 1000, alpha: 1, frame: SyntheticScene.indicator),
-         ScreenLayerWindow(id: SyntheticScene.deskMenuWindow, pid: 1, layer: 101, alpha: 1, frame: SyntheticScene.deskMenu),
-         ScreenLayerWindow(id: 9003, pid: 2, layer: 0, alpha: 1, frame: SyntheticScene.covered),
-         ScreenLayerWindow(id: id, pid: pid, layer: 0, alpha: 1, frame: ScreenRect(x: 0, y: 0, width: 1, height: 1))]
+        let window = ScreenLayerWindow(id: id, pid: pid, layer: 0, alpha: 1, frame: ScreenRect(x: 0, y: 0, width: 1, height: 1))
+        let other = ScreenLayerWindow(id: 9003, pid: 2, layer: 0, alpha: 1, frame: SyntheticScene.covered)
+        return [ScreenLayerWindow(id: SyntheticScene.indicatorWindow, pid: 1, layer: 1000, alpha: 1, frame: SyntheticScene.indicator),
+                ScreenLayerWindow(id: SyntheticScene.deskMenuWindow, pid: 1, layer: 101, alpha: 1, frame: SyntheticScene.deskMenu)]
+            + (otherInFront ? [other, window] : [window, other])
     }
     /// Where the pointer goes, or `covered` where something that is not the app's is in front; a refusal lets go
-    /// of a held button. The same decision as the real desk's, with nothing to raise.
-    private func point(_ event: ScreenInputEvent, _ x: Double, _ y: Double, _ id: UInt32) throws {
+    /// of a held button. The same decision as the real desk's: the other app's window is raised over once a
+    /// burst, and a raise it will not give way to is `cannotRaise`.
+    private func point(_ event: ScreenInputEvent, _ x: Double, _ y: Double, _ id: UInt32, _ burst: RaiseBurst) async throws {
         if let start = driver.start(of: event) {
-            let verdict = ScreenCover.verdict(at: ScreenPoint(x: x, y: y), pid: pid, lookThrough: named, windows: layers(id))
-            if ScreenCover.step(verdict, front: true, start: start, raised: true) == .refuse {
+            while true {
+                let verdict = ScreenCover.verdict(at: ScreenPoint(x: x, y: y), pid: pid, lookThrough: named, windows: layers(id))
+                let step = ScreenCover.step(verdict, front: !promptFront, start: start, raised: burst.raised)
+                if step == .post { break }
+                // As the real desk: a press that brings the app forward by itself is read against the refusal first.
+                if step == .checkThenPost {
+                    if let window = desk(id), let refusal = raiseRefusal(window) { presses(driver.release(), id); throw refusal }
+                    break
+                }
+                if step == .raise, let window = desk(id) {
+                    burst.raised = true
+                    if let refusal = raiseRefusal(window) { presses(driver.release(), id); throw refusal }
+                    if await raise(window) { continue }
+                    presses(driver.release(), id)
+                    throw ControlFailure(ScreenCode.cannotRaise, "cannotRaise:com.example.Other")
+                }
                 presses(driver.release(), id)
                 throw ControlFailure(ScreenCode.covered, "Something else is in front of that point.")
             }
@@ -227,7 +283,10 @@ final class SyntheticRenderer {
         lock.lock()
         guard let target, let pipeline else { lock.unlock(); return }
         var scene = scenes[target.window.id] ?? SyntheticScene()
-        scene.window = target.window.id; scene.title = target.window.title; scene.points = target.area.size
+        scene.window = target.window.id; scene.title = target.window.title; scene.points = target.captured.size
+        let area = target.area, captured = target.captured
+        scene.region = target.region == nil ? nil : ScreenRect(x: (captured.x - area.x) / area.width, y: (captured.y - area.y) / area.height,
+                                                               width: captured.width / area.width, height: captured.height / area.height)
         frame += 1
         let index = frame, seconds = ProcessInfo.processInfo.systemUptime - began
         lock.unlock()

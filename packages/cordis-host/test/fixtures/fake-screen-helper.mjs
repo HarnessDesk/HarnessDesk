@@ -8,6 +8,7 @@
  *   FAKE_SCREEN          JSON: { windows, apps, defaultBrowser, frameBytes, frameMs, startError, openDelayMs, stopDelayMs,
  *                        receiptMs (how long a fit waits for the host's `recorded`, 5000 as in the helper),
  *                        crashBeforeMove (exit once the host has saved fit number n, before that window moves),
+ *                        minimumSize ({width, height}: no window goes smaller; a fit short of it says `minimumSize`),
  *                        seqBefore (the number before the first frame's, 0; like the helper's, numbers wrap past
  *                        4294967295 to 1 and skip 0) }
  *   FAKE_SCREEN_DIR      a directory where every restore is appended to restores.ndjson, and every command's op to ops.ndjson
@@ -23,8 +24,14 @@
  *   {error: code}  the stream cannot continue              {crash: true}  exit at once, restoring nothing
  *   {garbage: true}  write a record the host cannot accept
  *   {focus: {text, secure?, rect?}}  what has the keyboard changed
+ *   {title: text}  the shown window is renamed
+ *   {keepsFront: bundleId | null}  that app keeps the front: a `viewport` with `raise` is `cannotRaise` naming it
+ *   {guarded: bundleId | null}  that app is in front and may not be raised over (a password manager, a security
+ *                                prompt): a `viewport` with `raise`, a key or text is `covered` naming it
  * An `input` whose pointer, click or scroll lands in the picture's top right corner (x ≥ 0.8, y ≤ 0.2) is refused with
- * `covered`, as the helper refuses a point where another app is in front. `release` is noted in releases.ndjson.
+ * `covered`, as the helper refuses a point where another app is in front; at x = 0.86 it is `cannotRaise` (Safari
+ * kept the front when asked). A `viewport` with a `region` answers with the region kept on the window and video of
+ * that part. `release` is noted in releases.ndjson.
  * and `inspect` answers with what it holds: credit, rate, inputs, current window, fits.
  */
 import { appendFileSync, readFileSync } from 'node:fs'
@@ -42,9 +49,9 @@ const windows = config.windows ?? [
   { id: 14, pid: 504, app: 'HarnessDesk', bundleId: 'app.harnessdesk.desktop', title: 'HarnessDesk', size: { width: 1200, height: 800 }, frontmost: false, fullScreen: false },
 ]
 const apps = config.apps ?? [
-  { bundleId: 'com.apple.Safari', name: 'Safari', running: true },
+  { bundleId: 'com.apple.Safari', name: 'Safari', running: true, dock: 1, lastUsed: 1_765_000_000_000 },
   { bundleId: 'com.apple.keychainaccess', name: 'Keychain Access', running: true },
-  { bundleId: 'com.apple.TextEdit', name: 'TextEdit', running: false },
+  { bundleId: 'com.apple.TextEdit', name: 'TextEdit', running: false, dock: 0 },
   { bundleId: 'com.example.NoWindow', name: 'No Window', running: false },
   { bundleId: 'com.example.FilePanel', name: 'File Panel', running: false },
 ]
@@ -58,6 +65,8 @@ let rate = null
 let seq = config.seqBefore ?? 0
 let keyframe = true
 let nextWindow = 100
+let keepsFront = null
+let guarded = null
 const inputs = []
 /** The indicator windows the host named with the last input, or null when it named none. */
 let lookThrough = null
@@ -113,22 +122,23 @@ const onDisk = entry => {
 }
 
 const fit = async (w, viewport) => {
-  if (w.fullScreen) return false
+  if (w.fullScreen) return { fitted: false, fitReason: 'fullScreen' }
   const key = `${w.pid}:${w.id}`
   const known = fits.get(key)
   const before = known?.before ?? frame(w.size.width, w.size.height)
-  const size = fitSize(viewport)
+  const asked = fitSize(viewport), least = config.minimumSize
+  const size = least ? { width: Math.max(least.width, asked.width), height: Math.max(least.height, asked.height) } : asked
   const entry = { pid: w.pid, window: w.id, before, after: frame(size.width, size.height) }
   const number = fitSeq + 1
   // A window whose record the host could not keep stays where it is.
-  if (!await announce(entry)) return false
+  if (!await announce(entry)) return { fitted: false, fitReason: 'refused' }
   // A helper that dies between the host's answer and the move: the record is saved, the window is where it was.
   if (config.crashBeforeMove === number) process.exit(3)
   fits.delete(key)
   fits.set(key, { pid: w.pid, window: w.id, before, afters: [...(known?.afters ?? []).filter(a => !sameFrame(a, entry.after)), entry.after].slice(-4) })
   if (fitsFile) note('moves.ndjson', { window: w.id, after: entry.after, onDisk: onDisk(entry) })
   w.size = size
-  return true
+  return size.width === asked.width && size.height === asked.height ? { fitted: true } : { fitted: false, fitReason: 'minimumSize' }
 }
 
 const show = w => {
@@ -191,11 +201,13 @@ const start = async (id, command) => {
   shown.length = 0
   shown.push(w)
   keyframe = true
-  reply(id, { size: w.size, pixels: stream.pixels, fitted, window: windowView(w) })
+  reply(id, { size: w.size, pixels: stream.pixels, ...fitted, window: windowView(w) })
 }
 
 const simulate = async (id, command) => {
   if (command.crash) process.exit(3)
+  if (command.keepsFront !== undefined) keepsFront = command.keepsFront
+  if (command.guarded !== undefined) guarded = command.guarded
   if (command.garbage) { process.stdout.write(Buffer.from([0xff, 0xff, 0xff, 0xff, 1])); return }
   // A refusal of a line whose id could not be read carries none; one naming an id never sent is a broken helper.
   if (command.idless) json({ ok: false, code: 'badInput', message: 'The command has no id.' })
@@ -205,6 +217,7 @@ const simulate = async (id, command) => {
   if (command.error) json({ event: 'error', code: command.error, message: 'The stream cannot continue.' })
   if (command.focus) json({ event: 'focus', ...command.focus })
   if (!stream) return
+  if (command.title !== undefined) { stream.window.title = command.title; json({ event: 'title', window: stream.window.id, title: command.title }) }
   if (command.resize) {
     stream.window.size = command.resize
     stream.pixels = pixelsOf(command.resize, stream.viewport)
@@ -252,17 +265,25 @@ const handle = async command => {
     case 'start': return start(id, command)
     case 'viewport': {
       if (!stream) return refuse(id, 'noStream', 'Nothing is streaming.')
-      await fit(stream.window, command.viewport)
+      if (command.raise === true && guarded) return refuse(id, 'covered', `coveredApp:${guarded}`)
+      if (command.raise === true && keepsFront) return refuse(id, 'cannotRaise', `cannotRaise:${keepsFront}`)
+      if (command.raise !== undefined && command.raise !== true) return refuse(id, 'badInput', 'raise must be true when given.')
+      const fitted = await fit(stream.window, command.viewport)
       stream.viewport = command.viewport
-      stream.pixels = pixelsOf(stream.window.size, command.viewport)
+      const size = stream.window.size, asked = command.region
+      // A region (a share of the window) is kept on it; the video is of it, at the window's own pixels (2×).
+      const region = asked && { x: asked.x, y: asked.y, width: Math.min(asked.width, 1 - asked.x), height: Math.min(asked.height, 1 - asked.y) }
+      stream.pixels = region ? { width: Math.round(region.width * size.width) * 2, height: Math.round(region.height * size.height) * 2 } : pixelsOf(size, command.viewport)
       keyframe = true
-      return reply(id, { size: stream.window.size, pixels: stream.pixels })
+      return reply(id, { size, pixels: stream.pixels, ...fitted, ...(region ? { region } : {}) })
     }
     case 'input': {
       if (!stream) return refuse(id, 'noStream', 'Nothing is streaming.')
       lookThrough = command.lookThrough ?? null
       for (const event of command.events) {
         // Nothing after a refused event is sent, and the refusal names no text.
+        if (guarded && (event.k === 'key' || event.k === 'text')) return refuse(id, 'covered', `coveredApp:${guarded}`)
+        if (typeof event.x === 'number' && event.x === 0.86 && event.y <= 0.2) return refuse(id, 'cannotRaise', 'cannotRaise:com.apple.Safari')
         if (typeof event.x === 'number' && event.x >= 0.8 && event.y <= 0.2) return refuse(id, 'covered', event.x === 0.88 ? 'coveredApp:com.apple.Safari' : 'Something else is in front of that point.')
         inputs.push(event)
       }

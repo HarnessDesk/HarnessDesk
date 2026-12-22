@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process'
 
+import { launchFor } from './launch.js'
+
 /**
  * Runs a command for its output, and comes back no matter what.
  *
@@ -58,10 +60,15 @@ export const runForOutput = (
     const maxBytes = options.maxBytes ?? 1 << 20
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(command, [...args], {
+      const env = { ...process.env, ...options.env }
+      // A `.cmd` launcher on Windows runs through `cmd.exe` (`launch.ts`).
+      const launch = launchFor(command, args, { env })
+      child = spawn(launch.command, [...launch.args], {
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
-        env: { ...process.env, ...options.env },
+        windowsHide: true,
+        ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+        env,
       })
     } catch (error) {
       resolve({ ok: false, code: null, stdout: '', stderr: String(error), timedOut: false })

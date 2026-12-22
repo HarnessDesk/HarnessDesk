@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,7 +7,7 @@ import { test } from 'node:test'
 
 import { contributionId, GLOBAL_SCOPE, pluginInstanceId, scopeApplies, sessionId, type CapabilityRegistry, type ScopeQuery, type ToolContribution, type ToolResult } from '@harnessdesk/protocol'
 
-import { invokeForBridge, toolPurposes, ToolGateway } from '../src/tool-gateway.js'
+import { invokeForBridge, toolGatewayListens, toolPurposes, ToolGateway } from '../src/tool-gateway.js'
 
 /**
  * The gateway's half of caller scoping: a `caller` token on `tools/invoke`
@@ -566,6 +566,135 @@ test('toolsChanged coalesces global and caller-only notifications and never push
     await wait(400)
     assert.equal(a.lines.length, 1)
     assert.equal(b.lines.length, 1)
+  } finally {
+    await gateway.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('on Windows the gateway does not listen, so the desk still starts and agents run without its tools', async () => {
+  assert.equal(toolGatewayListens('win32'), false)
+  assert.equal(toolGatewayListens('darwin'), true)
+  assert.equal(toolGatewayListens('linux'), true)
+  const home = await mkdtemp(join(tmpdir(), 'hd-gw-win-'))
+  try {
+    const gateway = new ToolGateway(join(home, 'run', 'tools.sock'), { listTools: () => [], invokeByName: async () => ({ ok: false, error: 'unused' }) }, { platform: 'win32' })
+    assert.equal(gateway.listens, false)
+    gateway.start()
+    gateway.toolsChanged()
+    await gateway.stop()
+    assert.deepEqual(await readdir(home), [], 'no run folder and no socket')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('a bridge call carries its own life: tools/cancel ends it, and so does its socket closing', async () => {
+  const dir = await mkdtemp(join(socketHome(), 'hd-gateway-'))
+  const socketPath = join(dir, 'tools.sock')
+  const signals: AbortSignal[] = []
+  const gateway = new ToolGateway(socketPath, {
+    listTools: () => [],
+    invokeByName: (_namespace, _name, _args, _caller, _owner, signal) => new Promise<ToolResult>((resolve) => {
+      signals.push(signal!)
+      signal!.addEventListener('abort', () => resolve({ ok: false, error: 'withdrawn' }), { once: true })
+    }),
+  })
+  gateway.start()
+  const open = () => new Promise<import('node:net').Socket>((resolve, reject) => {
+    const socket = connect(socketPath, () => resolve(socket))
+    socket.on('error', reject)
+  })
+  const until = async (count: number) => {
+    for (let i = 0; i < 200 && signals.length < count; i += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(signals.length, count)
+  }
+  try {
+    const first = await open()
+    const replies: unknown[] = []
+    let buffer = ''
+    first.on('data', (chunk) => {
+      buffer += chunk.toString()
+      for (let at = buffer.indexOf('\n'); at !== -1; at = buffer.indexOf('\n')) {
+        replies.push(JSON.parse(buffer.slice(0, at)))
+        buffer = buffer.slice(at + 1)
+      }
+    })
+    first.write(`${JSON.stringify({ id: 7, method: 'tools/invoke', params: { namespace: 'shipper', name: 'release', args: {} } })}\n`)
+    await until(1)
+    assert.equal(signals[0]!.aborted, false)
+    first.write(`${JSON.stringify({ id: 8, method: 'tools/cancel', params: { id: 7 } })}\n`)
+    for (let i = 0; i < 200 && replies.length < 2; i += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(signals[0]!.aborted, true)
+    assert.deepEqual(replies.find((reply) => (reply as { id: number }).id === 7), { id: 7, result: { ok: false, error: 'withdrawn' } })
+    first.end()
+
+    const second = await open()
+    second.write(`${JSON.stringify({ id: 1, method: 'tools/invoke', params: { namespace: 'shipper', name: 'release', args: {} } })}\n`)
+    await until(2)
+    second.destroy()
+    for (let i = 0; i < 200 && !signals[1]!.aborted; i += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(signals[1]!.aborted, true, 'a closed socket ends the call')
+  } finally {
+    await gateway.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('the bridge hears when a card of the person’s for its call opens and closes, and a step lists like any tool', async () => {
+  const dir = await mkdtemp(join(socketHome(), 'hd-gateway-'))
+  const socketPath = join(dir, 'tools.sock')
+  let release: (() => void) | undefined
+  const step: ToolContribution = {
+    id: contributionId('shipper/release'), kind: 'tool', owner: pluginInstanceId('shipper'), namespace: 'shipper', name: 'release',
+    description: 'Releases a build.', inputSchema: { type: 'object' }, action: 'release', scope: GLOBAL_SCOPE, revision: 1,
+  }
+  const gateway = new ToolGateway(socketPath, {
+    listTools: () => [step],
+    invokeByName: (_namespace, _name, _args, _caller, _owner, _signal, waiting) => new Promise<ToolResult>((resolve) => {
+      // Two cards at once, as a plugin asking twice in one call would show: the bridge hears the first open and the last close.
+      waiting!(true)
+      waiting!(true)
+      waiting!(false)
+      release = () => { waiting!(false); resolve({ ok: true, content: [{ type: 'text', text: 'released' }] }) }
+    }),
+  })
+  gateway.start()
+  try {
+    const socket = await new Promise<import('node:net').Socket>((resolve, reject) => {
+      const opened = connect(socketPath, () => resolve(opened))
+      opened.on('error', reject)
+    })
+    const lines: Record<string, unknown>[] = []
+    let buffer = ''
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString()
+      for (let at = buffer.indexOf('\n'); at !== -1; at = buffer.indexOf('\n')) {
+        lines.push(JSON.parse(buffer.slice(0, at)))
+        buffer = buffer.slice(at + 1)
+      }
+    })
+    const until = async (ready: () => boolean) => {
+      for (let i = 0; i < 200 && !ready(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+      assert.ok(ready())
+    }
+    socket.write(`${JSON.stringify({ id: 1, method: 'tools/list', params: {} })}\n`)
+    await until(() => lines.some((line) => line['id'] === 1))
+    const listed = (lines.find((line) => line['id'] === 1) as { result: { tools: Record<string, unknown>[] } }).result.tools
+    assert.equal(listed.length, 1)
+    assert.equal('waitsOnPerson' in listed[0]!, false, 'no tool is given a longer wait up front')
+    socket.write(`${JSON.stringify({ id: 2, method: 'tools/invoke', params: { namespace: 'shipper', name: 'release', args: {} } })}\n`)
+    await until(() => release !== undefined)
+    await until(() => lines.some((line) => line['method'] === 'tools/waiting'))
+    release!()
+    await until(() => lines.some((line) => line['id'] === 2))
+    assert.deepEqual(lines.filter((line) => line['method'] === 'tools/waiting'), [
+      { method: 'tools/waiting', params: { id: 2, open: true } },
+      { method: 'tools/waiting', params: { id: 2, open: false } },
+    ])
+    const reply = lines.findIndex((line) => line['id'] === 2), closed = lines.findLastIndex((line) => line['method'] === 'tools/waiting')
+    assert.ok(closed < reply, 'nothing about a call follows its answer')
+    socket.end()
   } finally {
     await gateway.stop()
     await rm(dir, { recursive: true, force: true })

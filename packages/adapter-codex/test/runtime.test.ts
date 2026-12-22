@@ -1933,3 +1933,21 @@ for (const stage of [1, 2] as const) {
     assert.equal(await pending, null)
   })
 }
+
+test('a session asked again by a new agent process never gets an approval id it was given before (#2707)', async (t) => {
+  // Each fake process opens the same thread and numbers its first request 5001, as a restarted app-server does.
+  const asked: Approval[] = []
+  for (let round = 0; round < 2; round++) {
+    const runtime = makeRuntime()
+    t.after(() => runtime.dispose())
+    await runtime.start()
+    const tape = recorder(runtime)
+    const session = await runtime.createSession({ cwd: '/w' })
+    await session.send([{ type: 'text', text: 'List the files here.' }])
+    await tape.until((events) => events.some((event) => event.type === 'approval/requested'))
+    asked.push(tape.events.flatMap((event) => event.type === 'approval/requested' ? [event.approval] : [])[0]!)
+    await runtime.dispose()
+  }
+  assert.equal(asked[0]!.sessionId, asked[1]!.sessionId)
+  assert.notEqual(asked[0]!.id, asked[1]!.id)
+})

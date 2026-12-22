@@ -2,6 +2,9 @@ import type { WalkthroughAddress, WalkthroughView } from './walkthrough.js'
 import type { ComputerState, ComputerSettings, ComputerPermission } from './computer.js'
 import type { IosFrame, SimulatorState } from './ios.js'
 import type { DeskFeatureState } from './features.js'
+import type { ArtifactFacts, PluginJob, PluginJobStatus } from './plugin-jobs.js'
+import type { ProjectPlugins } from './project-plugins.js'
+import type { RunRecordQuery, RunRecordView } from './run-record.js'
 import type { LeadStage } from './lead-stage.js'
 import type { CarryOnDecision, CarryOnIncidentView, CarryOnKey } from './carry-on.js'
 import type { ForgeGitEntry, ForgeRequester } from './forge.js'
@@ -43,12 +46,18 @@ import type {
   ContextImage,
   ContextSuggestion,
   ContributionKind,
+  PluginApiOffer,
+  PluginDescription,
   ExtensionEvent,
   PluginInstance,
+  ProposedApiState,
+  PluginReloadResult,
+  PluginReloadState,
   PluginSource,
   ScopeQuery,
 } from './capability.js'
 import type { EditorDocument, EditorEvent } from './editor.js'
+import type { PluginIndexState, PluginUpdateReview, PluginUpdatesResult } from './plugin-updates.js'
 import type { BoardEvidence, CeilingLevel, ProjectChecks, SeatId, SeatRecord, SessionPointer, Sha } from './evidence.js'
 import type { GoalMemoryIndex, MemoryFile, MemoryResolution, MemorySnapshot } from './memory.js'
 import type { FlowDryRun, FlowFile, FlowPermission, FlowRun, FlowSeat } from './flow.js'
@@ -971,7 +980,8 @@ export interface HarnessDeskAccountStatus {
   readonly status: 'signedOut' | 'pending' | 'signedIn'
   readonly account?: { readonly id?: string; readonly nickname?: string | null; readonly name: string | null; readonly email: string | null; readonly pictureUrl: string | null; readonly pictureDataUrl?: string }
   readonly desk: { readonly name: string; readonly reachable: boolean }
-  readonly pending?: { readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number }
+  /** `openFailed`: the desk could not open the page in a browser, so the page has to be opened another way (its link, on another device). */
+  readonly pending?: { readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number; readonly openFailed?: boolean }
   readonly phones: readonly HarnessDeskPhone[]
   readonly error?: string
 }
@@ -1037,6 +1047,18 @@ export interface BriefRun {
   readonly mode: BriefMode
   readonly commit?: string
 }
+export interface BriefRunSummary {
+  readonly kind: 'brief'
+  readonly id: string
+  readonly team: null
+  readonly flow: 'brief'
+  readonly state: 'running' | 'settled' | 'stopped' | 'failed'
+  readonly round: null
+  readonly role: null
+  readonly reason: null
+  readonly startedAt: number
+}
+
 export interface BriefResult extends BriefRun {
   readonly findings: readonly import('./findings.js').PlayFinding[]
   /** Null only for an observation of a turn still in progress. */
@@ -1054,6 +1076,8 @@ export interface HostMethods {
       readonly commit?: string; readonly title?: string; readonly continue?: string }
     result: BriefRun
   }
+  'brief/list': { params: { readonly project?: string; readonly active?: boolean }; result: readonly BriefRunSummary[] }
+  'brief/stop': { params: { readonly run: string }; result: BriefResult }
   'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number }; result: BriefResult }
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
@@ -1091,6 +1115,31 @@ export interface HostMethods {
   'phone/teams/list': { params: { readonly limit?: number }; result: PhoneTeamsList }
   /** What a paired phone reads of spend and seats for a range. */
   'phone/dashboard/read': { params: { readonly range?: PhoneRange }; result: PhoneDashboard }
+  // Phone cards (docs/phone-cards.md): a plugin's panels the phone app draws from data. `blockSet` is the newest set
+  // the phone draws; the desk sends no block from a newer one.
+  /** Every running plugin with a card for the phone, and its cards. */
+  'phone/cards/list': { params: { readonly blockSet?: number }; result: import('./phone-cards.js').PhoneCardsList }
+  /** One card, as the phone draws it. Refused with `cardGone` when the plugin no longer shows it. */
+  'phone/cards/read': { params: { readonly plugin: string; readonly card: string; readonly blockSet?: number }; result: import('./phone-cards.js').PhoneCard }
+  /** A piece of an artifact a media block on the card shows, at most `PHONE_CARD_MEDIA_PIECE_BYTES`. */
+  'phone/cards/media': { params: { readonly plugin: string; readonly card: string; readonly artifact: string; readonly offset?: number; readonly length?: number }; result: import('./phone-cards.js').PhoneCardMedia }
+  /** Presses a button on the card: runs its command, or answers with the question the desk asks first. */
+  'phone/cards/press': { params: { readonly plugin: string; readonly card: string; readonly button: string }; result: import('./phone-cards.js').PhoneCardPress }
+  /** The person's answer to that question. A yes runs the command; either is recorded. */
+  'phone/cards/answer': { params: { readonly ask: string; readonly yes: boolean }; result: import('./phone-cards.js').PhoneCardAnswer }
+  /**
+   * The words a paired phone looks for inside the conversations it lists: the host's own transcript search, one line
+   * for each conversation, redacted like a thread. Never a runtime's own history search, which reaches conversations
+   * the phone does not list.
+   */
+  'phone/sessions/search': { params: import('./phone.js').PhoneSessionSearchParams; result: import('./phone.js').PhoneSessionSearchResult }
+  /**
+   * The notes plugins sent this phone (`ctx.notify`), newest first, and every plugin that may send one with whether this
+   * phone muted it. The phone link names the calling phone (`phone`); a phone cannot read another's.
+   */
+  'phone/cards/notes': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone-cards.js').PhoneCardNotes }
+  /** Mutes or unmutes one plugin's notes on the calling phone. Its asks are the desk's and still come. */
+  'phone/cards/mute': { params: { readonly plugin: string; readonly muted: boolean; readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: { readonly muted: boolean } }
   /**
    * Everything a paired phone's Sessions, Teams and Dashboard tabs draw, in the shapes the phone decodes. Pushed whole
    * on the `workspace` topic when it changes. Not the window's `workspace/*` file methods: those are folders and files.
@@ -1123,6 +1172,13 @@ export interface HostMethods {
   'workspace/session/pin': { params: { readonly id: string; readonly pinned: boolean }; result: null }
   'workspace/session/delete': { params: { readonly id: string }; result: HostMethods['session/delete']['result'] }
   'workspace/stop': { params: { readonly id: string }; result: { readonly queued?: boolean } }
+  /**
+   * The replies waiting in a session's queue, the ones its thread lists in `queue`: `continue` releases a held queue
+   * (the head goes once nothing runs), `discard` with `reply` takes that one back, and without it throws all of them
+   * away. Run tier, as a reply is; `capabilities.queue` says a desk takes it. Answers `{}`; the queue as it now stands
+   * arrives with the next thread read.
+   */
+  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard'; readonly reply?: string }; result: Record<string, never> }
   /** One session's conversation for the phone: its words scrubbed, no command output, no lines of a change. */
   'workspace/thread/photos': { params: { readonly id: string; readonly row: string }; result: { readonly images: readonly string[] } }
   'workspace/thread/read': { params: { readonly id: string }; result: PhoneWorkThread }
@@ -1136,9 +1192,14 @@ export interface HostMethods {
     params: { readonly session: string; readonly id: string; readonly answers: readonly { choices: readonly string[]; text?: string }[] }
     result: Record<string, never>
   }
+  /**
+   * A phone's answer to one waiting approval. A deny may carry `reason`, which the desk sends after the refusal as the
+   * person's next message (`declinedWithReason`); `capabilities.denyWithReason` says a desk takes one. `unsentReason`
+   * means the refusal went but the reason did not, so the phone keeps the words for the person to send (#2702).
+   */
   'workspace/approval/decide': {
-    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session'; readonly notice?: string }
-    result: Record<string, never>
+    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session'; readonly notice?: string; readonly reason?: string }
+    result: { readonly unsentReason?: true }
   }
   /**
    * Wraps one Team a Lead started, once the person has accepted its result and every card is finished or dropped.
@@ -1209,7 +1270,7 @@ export interface HostMethods {
       readonly desk: { readonly home: string; readonly pid: number; readonly startedAt: number }
       readonly tiers: readonly ClientTier[]
       readonly methods: readonly string[]
-      readonly runtimes: readonly { readonly id: RuntimeId; readonly name: string; readonly health: RuntimeHealth; readonly metered: boolean }[]
+      readonly runtimes: readonly { readonly id: RuntimeId; readonly name: string; readonly health: RuntimeHealth; readonly metered: boolean; readonly models?: readonly ModelInfo[] }[]
     }
   }
   'client/subscribe': {
@@ -2140,6 +2201,11 @@ export interface HostMethods {
    *
    * `sendAt` (epoch ms, at most a week out) holds it until then even on an
    * idle conversation; from then it goes when the conversation can take it.
+   *
+   * `afterDeny` marks the reason for a refusal the person just gave
+   * (`declinedWithReason`): it goes ahead of anything waiting, and past the
+   * hold a turn that the refusal itself ended would put on the queue. A stop
+   * the person presses afterwards still holds it. Not with `sendAt`.
    */
   'turn/queue': {
     params: {
@@ -2147,6 +2213,7 @@ export interface HostMethods {
       readonly sessionId: SessionId
       readonly input: readonly UserContent[]
       readonly sendAt?: number
+      readonly afterDeny?: true
     }
     result: { readonly queuedId: string | null; readonly sent: boolean }
   }
@@ -2231,6 +2298,63 @@ export interface HostMethods {
     result: null
   }
 
+  /**
+   * Plugin jobs (`plugin-jobs.ts`): every job on the desk, running and queued
+   * ones first. A read for the Jobs list's first paint; `jobs/changed` keeps
+   * it current after that.
+   */
+  'jobs/list': {
+    params: Record<string, never>
+    result: readonly PluginJob[]
+  }
+  /**
+   * Starts a job from a plugin's panel, as the person's. `owner` is the
+   * panel's plugin; the kind must be one it defined. Answered at once, with
+   * the job queued or running. With a conversation, the job is that
+   * conversation's and runs in its checkout.
+   */
+  'jobs/start': {
+    params: {
+      readonly owner: string
+      readonly kind: string
+      readonly input?: Readonly<Record<string, unknown>>
+      readonly runtime?: RuntimeId
+      readonly sessionId?: SessionId
+    }
+    result: PluginJob
+  }
+  /** Stops a job. `stopped` is false when it had already ended. */
+  'jobs/stop': {
+    params: { readonly jobId: string }
+    result: { readonly stopped: boolean }
+  }
+  /** One job: its record, the end of its log, and the facts of what it made. */
+  'jobs/read': {
+    params: { readonly jobId: string }
+    result: PluginJobStatus
+  }
+  /**
+   * A piece of an artifact's bytes, as base64, for a panel's `image` or
+   * `video` block. `owner` is the panel's plugin: a block shows only what its
+   * own plugin made. At most 8 MiB a read; a preview reads in steps.
+   */
+  'artifacts/read': {
+    params: { readonly owner: string; readonly reference: string; readonly offset?: number; readonly length?: number }
+    result: { readonly facts: ArtifactFacts; readonly offset: number; readonly data: string }
+  }
+
+  /**
+   * A project's run record (`run-record.ts`), newest first: the jobs that
+   * ended there, the answers to plugin steps, what was published from it, and
+   * each turn's delivered and changed files. Read-only: nothing on the wire
+   * rewrites or removes an entry. `root` is an open project or one of its
+   * checkouts; every checkout of one repository reads the same record.
+   */
+  'runRecord/read': {
+    params: { readonly root: string } & RunRecordQuery
+    result: RunRecordView
+  }
+
   'approval/respond': {
     params: {
       readonly runtime: RuntimeId
@@ -2238,7 +2362,8 @@ export interface HostMethods {
       readonly approvalId: ApprovalId
       readonly decision: ApprovalDecision
     }
-    result: null
+    /** A stale answer was ignored. A delivered answer still returns null. */
+    result: null | { readonly outcome: 'expired' }
   }
 
   /**
@@ -2560,6 +2685,7 @@ export interface HostMethods {
    * reader to the channel to find out. It is optional in the type only because
    * the wire cannot make a caller mean it.
    */
+  'team/card-result': { params: { readonly room: string; readonly id: number }; result: string | null }
   'team/intent': {
     params: {
       readonly room: string
@@ -2733,7 +2859,19 @@ export interface HostMethods {
   /** Starts a new Goal from a frozen, previewed flow. The only v2 call that spends anything. */
   'flow/start-goal': { params: FlowStartRequest & { readonly expectedFolder?: WorkspaceFolderBinding; readonly returnAfterCreate?: boolean }; result: FlowExecution }
   /** One run's current execution state. */
-  'flow/execution': { params: { readonly run: string }; result: FlowExecution }
+  'flow/execution': { params: { readonly run: string; readonly lookForPullRequest?: boolean }; result: FlowExecution }
+  /** The frozen outcomes and observed evidence that opened a person card. */
+  'flow/person-card': {
+    params: { readonly room: string; readonly card: number }
+    result: {
+      readonly outcomes: readonly string[]
+      readonly open: boolean
+      readonly reviewInApp: boolean
+      /** The choices in the app, keyed by attempt card. Direct answers use the recommended attempt. */
+      readonly attempts?: readonly { readonly card: number; readonly outcomes: readonly string[]; readonly recommended?: true }[]
+      readonly pullRequests: readonly { readonly number: number; readonly url: string | null; readonly revision: string }[]
+    } | null
+  }
   /** Stops one run as the person. An already ended run is returned unchanged. */
   'flow/execution/stop': { params: { readonly run: string; readonly reason: string }; result: FlowExecution }
   /**
@@ -3432,9 +3570,19 @@ export interface HostMethods {
     params: { readonly pluginId: string; readonly config: Readonly<Record<string, unknown>> }
     result: null
   }
-  /** Reads a plugin's manifest without installing or importing anything. */
+  /**
+   * Reads a plugin's manifest without installing or importing anything.
+   * `projectPlugin`: the Install was started from that plugin's row of the
+   * open project's plugins, and the package is held to what the project
+   * names for it, the plugin id first.
+   */
   'plugin/inspect': {
-    params: { readonly specifier: string }
+    params: {
+      readonly specifier: string
+      readonly projectPlugin?: string
+      /** Holds a git source to this full commit, even if its tag has moved. */
+      readonly gitCommit?: string
+    }
     result: {
       readonly id: string
       readonly name: string
@@ -3446,6 +3594,20 @@ export interface HostMethods {
       readonly alreadyInstalled: boolean
       /** The sha256 of the manifest shown; the install that follows passes it back. */
       readonly manifestDigest: string
+      /**
+       * Why it will not be installed, in a sentence: a program or a system
+       * this computer lacks, or — with `projectPlugin` — another plugin, or a
+       * version or a build the project does not accept. The install is refused with the same words.
+       */
+      readonly refused?: string
+      /** The digest of the whole package read (`PluginInstallRecord.digest`). */
+      readonly packageDigest?: string
+      /** When a plugin with this id is installed: only what this package changes in its grants. */
+      readonly update?: PluginUpdateReview
+      /** The proposed APIs its manifest names; it starts only where they are allowed. */
+      readonly proposedApi?: readonly string[]
+      /** Labels of secrets kept from an earlier install of this id that this package would sign with again. */
+      readonly keptSecrets?: readonly string[]
     }
   }
   /**
@@ -3454,10 +3616,92 @@ export interface HostMethods {
    * the person agreed to is what is installed.
    */
   'plugin/install': {
-    params: { readonly specifier: string; readonly manifestDigest: string }
+    params: {
+      readonly specifier: string
+      readonly manifestDigest: string
+      readonly projectPlugin?: string
+      /** The digest `plugin/inspect` reported for the package shown. */
+      readonly packageDigest?: string
+      /** The commit `plugin/inspect` reported in its git source. */
+      readonly gitCommit?: string
+    }
     result: { readonly pluginId: string }
   }
-  'plugin/uninstall': { params: { readonly pluginId: string }; result: null }
+  /**
+   * The open project's `.harnessdesk/plugins.json`: each plugin it names, as
+   * it stands on this desk, with the reason when it is not ready. Null with
+   * no project open.
+   */
+  'plugin/project/read': { params: Record<string, never>; result: ProjectPlugins | null }
+  /**
+   * Pins an installed plugin in the open project's file: its version range,
+   * build digest and source, the entry's settings kept. Answers the
+   * project as it then stands.
+   */
+  'plugin/project/pin': { params: { readonly pluginId: string }; result: ProjectPlugins }
+  /** Removes an installed plugin, and its stored secrets unless `keepSecrets`. */
+  'plugin/uninstall': { params: { readonly pluginId: string; readonly keepSecrets?: boolean }; result: null }
+  /** What an installed plugin's process wrote to stderr lately, and how it ended: its app page's Show its log. */
+  /** What this desk offers plugins: the plugin API version, the services of `ctx`, and the proposals with whether each runs here. */
+  'plugin/api': { params: Record<string, never>; result: PluginApiOffer }
+  /** One installed or built-in plugin by id, names and schemas only; null when the desk has none by that id. */
+  'plugin/describe': { params: { readonly pluginId: string }; result: PluginDescription | null }
+  'plugin/log': { params: { readonly pluginId: string }; result: { readonly lines: readonly string[] } }
+  /** Whether plugins that name proposed APIs may run, and the switch that decides it in a released build. */
+  'plugin/proposedApi/read': { params: Record<string, never>; result: ProposedApiState }
+  /** Allow proposed APIs: plugins that name them start or stop at once. */
+  'plugin/proposedApi/set': { params: { readonly allowed: boolean }; result: ProposedApiState }
+  /**
+   * Asks the source of each plugin installed from npm, git or the index
+   * whether it has something newer, or of one plugin. Runs only when asked:
+   * the window asks when Customize › Plugins opens and on Check for updates.
+   * Installs nothing; an update goes through `plugin/inspect` and
+   * `plugin/install` like any install.
+   */
+  'plugin/updates/check': { params: { readonly pluginId?: string }; result: PluginUpdatesResult }
+  /**
+   * Puts back the copy the plugin's last update replaced, with the manifest
+   * the person agreed to for it, and keeps the newer copy in its place, so a
+   * second rollback undoes the first.
+   */
+  'plugin/rollback': { params: { readonly pluginId: string }; result: null }
+  /** The plugin index, read again from its address when `refresh` is true. */
+  'plugin/index/read': { params: { readonly refresh?: boolean }; result: PluginIndexState }
+  /** Sets the plugin index's address, `https://` or `file://`, or clears it with null; reads it at once. */
+  'plugin/index/set': { params: { readonly url: string | null }; result: PluginIndexState }
+  /**
+   * The reload door, for `harnessdesk plugin dev`: loads the plugin installed
+   * by path from `folder` again, from that folder, after a save that checked
+   * clean. It never installs, never turns a plugin on and never changes what
+   * one may do: a changed manifest loads nothing and asks the person in the
+   * window. `fingerprint` is `folderFingerprint` of the folder as it was
+   * checked; a folder that has changed since is not copied.
+   */
+  'plugin/reload': {
+    params: { readonly folder: string; readonly fingerprint: string }
+    result: PluginReloadResult
+  }
+  /** Whether the command line may reload plugins here, and the switch that decides it in a released build. */
+  'plugin/reload/read': { params: Record<string, never>; result: PluginReloadState }
+  /** Reload from the command line, on or off. */
+  'plugin/reload/allow': { params: { readonly allowed: boolean }; result: PluginReloadState }
+
+  // -- a plugin's secrets (window only). Values go in once and never come back.
+  /** What each secret a plugin declares is: set or not, whose, and its role. Never a value. */
+  'plugin/secrets/list': {
+    params: { readonly pluginId: string }
+    result: import('./plugin-secrets.js').PluginSecretsView
+  }
+  /** Stores or replaces one declared secret's value, encrypted on the host. Answers the list, without the value. */
+  'plugin/secrets/set': {
+    params: import('./plugin-secrets.js').PluginSecretWrite
+    result: import('./plugin-secrets.js').PluginSecretsView
+  }
+  /** Forgets one secret's stored value. Absent is success. */
+  'plugin/secrets/remove': {
+    params: { readonly pluginId: string; readonly name: string }
+    result: import('./plugin-secrets.js').PluginSecretsView
+  }
 
   'capability/list': {
     params: { readonly kind: ContributionKind } & ScopeQuery
@@ -3469,6 +3713,8 @@ export interface HostMethods {
       readonly argument: string
       readonly runtime?: RuntimeId
       readonly sessionId?: SessionId
+      /** The plugin whose command it is, by instance id: a panel's button runs its own plugin's command and no other. */
+      readonly owner?: string
     }
     result: { readonly handled: boolean }
   }
@@ -3546,7 +3792,7 @@ export interface HostMethods {
   'screen/apps': { params: import('./screen.js').ScreenAppsParams; result: { readonly apps: readonly import('./screen.js').ScreenApp[] } }
   'screen/icons': { params: import('./screen.js').ScreenIconsParams; result: import('./screen.js').ScreenIcons }
   'screen/start': { params: import('./screen.js').ScreenStartParams; result: import('./screen.js').ScreenStarted }
-  'screen/viewport': { params: import('./screen.js').ScreenViewportParams; result: { readonly size: import('./screen.js').ScreenSize; readonly pixels: import('./screen.js').ScreenSize } }
+  'screen/viewport': { params: import('./screen.js').ScreenViewportParams; result: import('./screen.js').ScreenViewportResult }
   'screen/input': { params: import('./screen.js').ScreenInputParams; result: Record<string, never> }
   'screen/keyframe': { params: import('./screen.js').ScreenKeyframeParams; result: Record<string, never> }
   'screen/stats': { params: import('./screen.js').ScreenStatsParams; result: Record<string, never> }
@@ -3590,6 +3836,12 @@ export interface HostMethods {
   }
   /** Window only. Which sites an agent's browser tools may use without asking, and which never. */
   'app/browserSites/get': { params: Record<string, never>; result: import('./browser-access.js').BrowserSitesView }
+  /** Window only. Saved sign-ins return public metadata only. */
+  'app/signIns/list': { params: Record<string, never>; result: import('./browser-access.js').SignInsView }
+  'app/signIns/add': { params: import('./browser-access.js').NewSignIn; result: import('./browser-access.js').SignInsView }
+  'app/signIns/replace': { params: { id: string; password: string }; result: import('./browser-access.js').SignInsView }
+  'app/signIns/remove': { params: { id: string }; result: import('./browser-access.js').SignInsView }
+
   /** Window only. One change to Settings › Browser › Sites: the local default, or one rule added or removed. */
   'app/browserSites/set': { params: import('./browser-access.js').BrowserSitesChange; result: import('./browser-access.js').BrowserSitesView }
   /** What a paired phone reads of mention triage: every decision, newest first, read only. */
@@ -3640,6 +3892,17 @@ export interface HostMethods {
   'lead/rules/propose': { params: import('./lead-autonomy.js').LeadRulesPropose; result: import('./lead-autonomy.js').LeadSettingsProposeResult }
   /** The person's Apply or No on a proposal card, from the window or a phone. Never on the Lead's door. */
   'lead/settings/decide': { params: import('./lead-autonomy.js').LeadSettingsDecide; result: import('./lead-autonomy.js').LeadAutonomyView }
+
+  // A project's say over the steps its plugins declare (`plugin-actions.ts`). Read and set by the person; the Lead
+  // proposes a mode and never sets one.
+  /** The table for one project: every action an installed plugin declares, and the mode in force for it there. */
+  'consent/policy/read': { params: import('./plugin-actions.js').ConsentPolicyRead; result: import('./plugin-actions.js').ConsentPolicyView }
+  /** The person's mode for one row, or null to go back to the plugin's default. Act only where a lasting yes is allowed. */
+  'consent/policy/set': { params: import('./plugin-actions.js').ConsentPolicySet; result: import('./plugin-actions.js').ConsentPolicyView }
+  /** The Lead proposes a mode for one row. The row shows it; nothing changes until the person applies it. */
+  'consent/policy/propose': { params: import('./plugin-actions.js').ConsentPolicyPropose; result: import('./plugin-actions.js').ConsentProposeResult }
+  /** The person's No to a proposed mode. */
+  'consent/policy/decline': { params: import('./plugin-actions.js').ConsentPolicyDecline; result: import('./plugin-actions.js').ConsentPolicyView }
 }
 
 /** One browser HarnessDesk found, and can start with remote debugging. */
@@ -3818,6 +4081,11 @@ export type WireNotification =
   | {
       readonly method: 'runtime/healthChanged'
       readonly params: { readonly runtime: RuntimeId; readonly health: RuntimeHealth }
+    }
+  | {
+      /** The desk's plugin jobs changed: the whole list, as `jobs/list` answers it. */
+      readonly method: 'jobs/changed'
+      readonly params: { readonly jobs: readonly PluginJob[] }
     }
   | {
       /**

@@ -54,6 +54,7 @@ test('browser tools publish short human titles beside their descriptions', () =>
       ['browser_network', 'Read network activity'],
       ['browser_evaluate', 'Run page script'],
       ['browser_cdp', 'Use browser protocol'],
+      ['browser_sign_in', 'Use a saved sign-in'],
       ['browser_handoff', 'Hand the browser to the person'],
       ['browser_close', 'Close the browser'],
       ['picture_compare', 'Compare pictures'],
@@ -240,4 +241,17 @@ test('every interaction with a picture accepts full, small and none', () => {
     const properties = tools.get('browser_' + name)?.inputSchema?.properties
     assert.deepEqual((properties?.shot as { enum?: string[] })?.enum, ['full', 'small', 'none'], name)
   }
+})
+
+test('sign-in passes only the username and reports kinds and the resulting page', async () => {
+  const tools = withBrowser({
+    signIn: async (...args: unknown[]) => {
+      assert.deepEqual(args, ['jane@acme.dev'])
+      return { site: 'staging.acme.dev', username: args[0], filled: ['username', 'password'], password: 'fake password' }
+    },
+    page: async () => ({ title: 'Home', url: 'https://staging.acme.dev/' }),
+  })
+  const result = await tools.get('browser_sign_in')!.execute({ username: 'jane@acme.dev', site: 'example.com', shot: 'none' })
+  assert.match(JSON.stringify(result), /username, password.*staging.acme.dev.*jane@acme.dev.*Home/)
+  assert.doesNotMatch(JSON.stringify(result), /fake password/)
 })

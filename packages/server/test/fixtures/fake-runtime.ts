@@ -892,6 +892,8 @@ export class FakeSession implements AgentSession {
   readonly decisions: ApprovalDecision[] = []
   /** Every steer, with whether the host said it was relayed rather than the person's own. */
   readonly steers: { readonly input: readonly UserContent[]; readonly relayed: boolean }[] = []
+  /** Set by a test to play an agent whose tool list was fixed as its conversation opened. */
+  unofferedTools?: () => readonly string[]
 
   #values: Record<string, OptionValue>
 
@@ -971,7 +973,7 @@ export class FakeSession implements AgentSession {
     this.host.emit({
       type: 'turn/started',
       sessionId: this.id,
-      turn: { id, items: [], status: 'inProgress' },
+      turn: { id, items: [], status: 'inProgress', startedAt: Date.now() },
     })
     const first = input[0]
     this.host.emit({
@@ -1016,7 +1018,7 @@ export class FakeSession implements AgentSession {
   answer(text: string): void {
     if (!this.#activeTurn) throw new Error('No turn is running.')
     this.host.emit({ type: 'item/completed', sessionId: this.id, turnId: this.#activeTurn,
-      item: { id: itemId(`a-${this.#turn}`), type: 'assistantMessage', text } })
+      item: { id: itemId(`a-${this.#turn}`), type: 'assistantMessage', text, completedAt: Date.now() } })
     this.finish(text)
   }
 
@@ -1024,14 +1026,16 @@ export class FakeSession implements AgentSession {
   finish(answer = ''): void {
     if (!this.#activeTurn) return
     const id = this.#activeTurn
+    const completedAt = Date.now()
     this.#activeTurn = null
     this.host.emit({
       type: 'turn/completed',
       sessionId: this.id,
       turn: {
         id,
-        items: answer === '' ? [] : [{ id: itemId(`a-${this.#turn}`), type: 'assistantMessage', text: answer }],
+        items: answer === '' ? [] : [{ id: itemId(`a-${this.#turn}`), type: 'assistantMessage', text: answer, completedAt }],
         status: 'completed',
+        completedAt,
       },
     })
   }

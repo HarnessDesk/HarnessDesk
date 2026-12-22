@@ -32,6 +32,18 @@ const world = () => {
 }
 const reads = (request: ReturnType<typeof world>['request'], method: string) => request.mock.calls.filter(([name]) => name === method).length
 
+it('shows missing Git in Changes without presenting an empty working tree', async () => {
+  const { store, request } = world()
+  request.mockRejectedValue(Object.assign(new Error('Git is not installed.'), { code: 'gitNotInstalled' }))
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><ChangesView /></StoreProvider>))
+    expect(host.textContent).toContain('Git is not installed')
+    expect(host.textContent).not.toContain('Not committed · 0')
+    expect(host.querySelector('[aria-label="Which changes"]')).toBeNull()
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
+
 it('the Changes pane re-reads when the window comes back, and shows what a git command in a terminal did', async () => {
   const { store, request, restore } = world()
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)

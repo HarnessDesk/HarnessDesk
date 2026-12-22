@@ -153,6 +153,13 @@ test('a shared input still gets the cheap checks that read it, and the notes say
   for (const name of ['ci-browser-shards', 'ci-changes', 'ci-browser-plan']) assert.ok(tests.args.includes(`script/${name}.test.mjs`), name)
 })
 
+test('an upgrade guide alone still runs the plugin API gate that reads it', async () => {
+  const { createPlan } = await api()
+  const status = path => createPlan(root, { paths: [path], chromium: true }).steps.find(step => step.args?.[0] === 'script/plugin-api-report.mjs')?.status
+  assert.equal(status('docs/plugin-api/upgrades/2.0.0.md'), 'run')
+  assert.equal(status('docs/architecture.md'), 'skipped')
+})
+
 test('an empty change runs nothing and says so', async () => {
   const { createPlan } = await api()
   const plan = createPlan(root, { paths: [], chromium: true })
@@ -190,7 +197,8 @@ test('merge-base selection includes committed, staged, unstaged, untracked and b
 
 test('the notes say what the answer is about: the files, not the commit, and the merge base, not the merge', async () => {
   const { createPlan } = await api()
-  const quiet = createPlan(root, { paths: ['docs/guide.md'], chromium: true })
+  // A path no browser spec names, so no spec is selected to run locally whatever the timing tables say.
+  const quiet = createPlan(root, { paths: ['docs/release.md'], chromium: true })
   assert.deepEqual(quiet.notes, ['Checked against the merge base. CI checks your branch merged into the base as it is then.'])
   const dirty = createPlan(root, { paths: ['docs/guide.md'], chromium: true, behind: 3, dirty: ['docs/guide.md', 'a.md', 'b.md', 'c.md'], base: 'origin/main' })
   assert.match(dirty.notes[0], /4 paths are not committed \(docs\/guide\.md, a\.md, b\.md, …\): these checks read your files, which are not what a push sends/)
@@ -389,6 +397,19 @@ test('--fast skips only Node-package tests and browser specs from the ordinary s
   })
 })
 
+test('the built-in plugins’ outside path runs after a Node build for a change on it, and --fast leaves it to CI', async () => {
+  await fixture(async directory => {
+    const { createPlan } = await api()
+    const step = plan => plan.steps.find(entry => entry.name === 'Built-in plugins out of process')
+    const on = createPlan(directory, { paths: ['packages/cordis-host/src/kernel.ts'], chromium: true })
+    assert.equal(step(on).status, 'run')
+    assert.deepEqual(step(on).needs, ['Node build'])
+    assert.equal(on.steps.find(entry => entry.name === 'Node build').status, 'run')
+    assert.match(step(createPlan(directory, { paths: ['packages/cordis-host/src/kernel.ts'], fast: true, chromium: true })).reason, /--fast/)
+    assert.match(step(createPlan(directory, { paths: ['docs/guide.md'] })).reason, /No change on the built-in plugins/)
+  })
+})
+
 test('planner dependencies select planner tests, alongside changed scripts and their own tests', async () => {
   const { createPlan } = await api()
   const plan = createPlan(root, { paths: ['script/ci-browser-shards.mjs', 'script/check-push.test.mjs', 'script/check-layering.mjs'], fast: true })
@@ -559,6 +580,17 @@ test('template script tests require the Node build even for script-only changes'
   const independent = createPlan(root, { paths: ['script/check-layering.test.mjs'], fast: true })
   assert.equal(independent.steps.find(step => step.name === 'Node build').status, 'skipped')
   assert.equal(independent.steps.find(step => step.name === 'Script tests').needs, undefined)
+})
+
+test('the browser plan test builds first, because listing the suite imports compiled packages', async () => {
+  const { createPlan } = await api()
+  for (const path of ['script/ci-browser-plan.test.mjs', 'script/ci-browser-shards.mjs', 'e2e/ui-system/durations.pr.json']) {
+    const plan = createPlan(root, { paths: [path], fast: true })
+    const scripts = plan.steps.find(step => step.name === 'Script tests')
+    assert.ok(scripts.args.includes('script/ci-browser-plan.test.mjs'), path)
+    assert.equal(plan.steps.find(step => step.name === 'Node build').status, 'run', path)
+    assert.deepEqual(scripts.needs, ['Node build'], path)
+  }
 })
 
 test('selected screenshot rig tests build their server imports on a cold checkout', async () => {

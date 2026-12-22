@@ -146,10 +146,42 @@ export const browserSiteOf = (address: string): BrowserSite | null => {
  * A site the person typed into Settings: a bare host means that host on the
  * web, as an address bar reads it. Null when it names no site.
  */
-export const browserSiteFromInput = (input: string): BrowserSite | null => {
+export const browserSiteFromInput = (input: string): BrowserSite | null => browserSiteOf(settingsAddress(input))
+
+function settingsAddress(input: string): string {
   const text = input.trim()
-  if (!text) return null
-  return browserSiteOf(/^[a-z][a-z0-9+.-]*:/i.test(text) && !/^[^/:]+:\d+(?:\/|$)/.test(text) ? text : `https://${text}`)
+  return /^[a-z][a-z0-9+.-]*:/i.test(text) && !/^[^/:]+:\d+(?:\/|$)/.test(text) ? text : `https://${text}`
+}
+
+export interface NewSignIn {
+  readonly site: string
+  readonly username: string
+  readonly password: string
+  readonly seed?: string
+}
+
+export interface SavedSignIn {
+  readonly id: string
+  readonly site: string
+  readonly label: string
+  readonly username: string
+  readonly hasCode: boolean
+  readonly createdAt: number
+  readonly lastUsed?: number
+}
+
+export interface SignInsView {
+  readonly items: readonly SavedSignIn[]
+  readonly protection: string
+  readonly available: boolean
+}
+
+/** Only Settings accepts a bare host. A document must have an actual secure or local web address. */
+export function signInSite(address: string, fromInput = false): BrowserSite | null {
+  const url = parse(fromInput ? settingsAddress(address) : address)
+  if (!url || url.username || url.password) return null
+  const site = browserSiteOf(url.href)
+  return url.protocol === 'https:' || (url.protocol === 'http:' && site?.local) ? site : null
 }
 
 /** A standing rule: always allow, or never allow, one kind of access on one site. */
@@ -194,6 +226,7 @@ export type BrowserSitesChange =
  * answered.
  */
 export type BrowserAsk =
+  | { readonly kind: 'signIn'; readonly site: string; readonly username: string }
   | { readonly kind: BrowserAccessKind; readonly site: string }
   | { readonly kind: 'browser' }
   | { readonly kind: 'handoff'; readonly reason: string }

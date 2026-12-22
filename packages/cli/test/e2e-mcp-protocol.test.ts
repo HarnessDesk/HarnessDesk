@@ -84,7 +84,7 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
 
   await t.test('tools/list is the generated table, nothing more', async () => {
     const listed = (await server.request('tools/list')).result.tools as { name: string; inputSchema: { additionalProperties: boolean } }[]
-    assert.equal(listed.length, 19)
+    assert.equal(listed.length, 20)
     assert.deepEqual(listed.map(tool => tool.name), toolsOf(COMMANDS).map(tool => tool.name))
     assert.ok(listed.every(tool => tool.inputSchema.additionalProperties === false))
     assert.ok(!listed.some(tool => Object.hasOwn(MCP_EXCLUDED, tool.name)))
@@ -354,4 +354,16 @@ test('the same handshake and refusal rule as the desk\'s own tools server', asyn
   assert.deepEqual(hello.result.serverInfo, ours.result.serverInfo)
   assert.equal(refused.error.code, oursRefused.error?.code)
   assert.equal(refused.error.message, oursRefused.error?.message)
+})
+
+test('wire tracing preserves the MCP tool error', async t => {
+  const r = await personDesk(t)
+  await r.up()
+  const peer = mcpServer(t, { HARNESSDESK_CLIENT_DIR: r.directory, HARNESSDESK_HOME: r.home, HARNESSDESK_MCP_TRACE: '1' })
+  await initialize(peer)
+  const result = await peer.tool('run_show', { run: 'missing-run' })
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /exit 4: runMissing: There is no flow run missing-run/)
+  assert.match(peer.stderr(), /"direction":"receive"/)
+  assert.doesNotMatch(result.content[0].text, /"direction":/)
 })

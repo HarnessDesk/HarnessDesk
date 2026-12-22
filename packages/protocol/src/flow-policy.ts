@@ -54,6 +54,8 @@ export type FlowPolicyRole = FlowAgentRole
     readonly outcomes: readonly string[]
     /** Choose a predecessor revision, including at a terminal step. */
     readonly review?: boolean
+    /** This outcome requires a clean, explicitly observed empty diff on the selected attempt. */
+    readonly unchanged?: string
   }
 
 export type FlowEvidenceGuard =
@@ -168,6 +170,8 @@ export interface FlowRoundState {
   readonly evidence: readonly string[]
   readonly state: 'opening' | 'running' | 'waiting-evidence' | 'closed'
   readonly cause: string
+  /** Card whose revision needs a person to provide pull request evidence. */
+  readonly pullRequestWait?: number
   /** Host projection: whether this live round currently seals its siblings’ work. Absent on older hosts. */
   readonly blind?: boolean
 }
@@ -426,6 +430,12 @@ export interface ReviewCandidate {
    * commit is the head offered.
    */
   readonly unreviewed?: { readonly approved: string }
+  /** A clean, observed empty diff at this candidate’s revision. */
+  readonly unchanged?: true
+  /** Completion actions for this attempt when the card has an unchanged outcome. */
+  readonly outcomes?: readonly string[]
+  /** The attempt picked by the review that opened this decision. */
+  readonly recommended?: true
 }
 
 /** What `record_review` takes: a structured verdict against one observed candidate, never prose. */
@@ -452,6 +462,8 @@ export interface FlowEntry {
   readonly problem: string | null
   /** The policy already parsed by the catalogue, for miniature graphs; absent on older hosts. */
   readonly policy?: FlowPolicy | null
+  readonly inputs?: FlowPolicy['inputs']
+  readonly roles?: readonly Pick<FlowPolicyRole, 'id' | 'kind'>[]
   readonly shadows: readonly { readonly origin: FlowOrigin; readonly path: string }[]
   /**
    * What this entry's own `layout.frontDoor` says, read once when the

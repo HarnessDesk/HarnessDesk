@@ -402,9 +402,10 @@ const ListRows = ({
  *
  * A third row has no list at all: a transcript step whose one opened body —
  * reasoning, an argument list, a diff — hangs under the row's own *title*
- * rather than its edge. `inset="title"` is that step: the header's 2px of
- * padding, its 16px icon and the 8px gap after it, so the body's first word
- * lands under the title's first letter. It carries no end padding at all, on
+ * rather than its edge. `inset="step-title"` follows the step header's
+ * border, register-specific padding, 14px icon and 8px gap so the body's
+ * first word lands under the title. The ordinary `inset="title"` uses the
+ * list's standard title inset. A title inset carries no end padding on
  * purpose — a plate, an argument panel, a result block and reasoning text all
  * end at the row's own right edge alike, whatever they hold, rather than each
  * caller having to remember to cancel one. Padding on the start, not margin,
@@ -418,7 +419,7 @@ const ListRowDetail = ({
   holds = 'plate',
   ...props
 }: React.ComponentProps<'div'> & {
-  inset?: boolean | 'title'
+  inset?: boolean | 'title' | 'step-title'
   /**
    * What the row sits in, for a title-hung body's end edge: a plain row lets
    * everything it holds reach the row's own edge; a bordered card keeps its
@@ -432,26 +433,31 @@ const ListRowDetail = ({
    * the parts it stacks.
    */
   holds?: 'plate' | 'text'
-}) => (
-  <div
-    data-slot="list-row-detail"
-    {...(inset === true ? { 'data-inset': '' } : {})}
-    {...(inset === 'title' ? { 'data-inset': 'title' } : {})}
-    {...(inset === 'title' && within === 'card' ? { 'data-within': 'card' } : {})}
-    className={cn(
-      inset === 'title'
-        ? cn(
-            holds === 'text'
-              ? 'grid gap-(--hd-space-2) pt-(--hd-space-2) pb-(--hd-space-3)'
-              : 'pt-(--hd-space-0-5) pb-(--hd-space-1-5)',
-            'ps-(--hd-space-6)',
-            within === 'card' && 'pe-(--hd-space-3)',
-          )
-        : cn('pt-1', inset ? 'px-3 pb-3' : 'pb-2'),
-      className,
-    )}
-    {...props}
-  />
-)
+}) => {
+  const underTitle = inset === 'title' || inset === 'step-title'
+  return (
+    <div
+      data-slot="list-row-detail"
+      {...(inset === true ? { 'data-inset': '' } : {})}
+      {...(underTitle ? { 'data-inset': 'title' } : {})}
+      {...(underTitle && within === 'card' ? { 'data-within': 'card' } : {})}
+      className={cn(
+        underTitle
+          ? cn(
+              holds === 'text'
+                ? 'grid gap-(--hd-space-2) pt-(--hd-space-2) pb-(--hd-space-3)'
+                : 'pt-(--hd-space-0-5) pb-(--hd-space-1-5)',
+              inset === 'step-title'
+                ? 'ps-[calc(var(--hd-border-width)+var(--hd-nav-inset)+2*var(--hd-space-2)+var(--hd-space-1-5))] in-data-[register=light]:ps-[calc(var(--hd-border-width)+var(--hd-space-1)+2*var(--hd-space-2)+var(--hd-space-1-5))]'
+                : 'ps-(--hd-space-6)',
+              within === 'card' && 'pe-(--hd-space-3)',
+            )
+          : cn('pt-1', inset ? 'px-3 pb-3' : 'pb-2'),
+        className,
+      )}
+      {...props}
+    />
+  )
+}
 
 export { ListRow, ListRowDetail, ListRows }

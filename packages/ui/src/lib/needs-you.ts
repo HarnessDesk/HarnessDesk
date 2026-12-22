@@ -42,7 +42,7 @@ export interface StepAnswer {
 export type StepDoor =
   | { readonly kind: 'answer'; readonly card: number; readonly answers: readonly StepAnswer[] }
   /** A review step needs the attempt it answers for, which only the board's picker records. */
-  | { readonly kind: 'review'; readonly card: number }
+  | { readonly kind: 'review' | 'decision'; readonly card: number }
 
 const answerEffect = (flow: FlowPolicy, role: string, outcome: string | null, state: FlowExecution['state']): string => {
   const said = outcome === null ? 'Marking it done' : wordOf(outcome)
@@ -69,6 +69,7 @@ export const stepDoor = (card: Intent, execution: FlowExecution | null | undefin
   const step = flowStepOf(card, undefined, [execution])
   if (step?.kind !== 'person') return null
   if (step.review) return { kind: 'review', card: card.id }
+  if (step.unchanged) return { kind: 'decision', card: card.id }
   const flow = execution.document.format === 'agents' ? execution.document.flow : null
   const role = card.role ?? ''
   const words: readonly (string | null)[] = step.outcomes.length > 0 ? step.outcomes : [null]

@@ -1,7 +1,9 @@
+import { lstatSync } from 'node:fs'
 import { homedir } from 'node:os'
 import type { LeadSettingsChange } from '@harnessdesk/protocol'
 import { LEAD_SETTINGS_PROPOSAL_LIMITS } from '@harnessdesk/protocol'
-import { basename, isAbsolute, relative, resolve } from 'node:path'
+import { parser } from '@lezer/markdown'
+import { basename, isAbsolute, relative, resolve, win32 } from 'node:path'
 
 /**
  * What may leave the desk for a paired phone, one rule per kind of text. A phone is the person's own device but a
@@ -17,8 +19,11 @@ const TEXT_LIMIT = 4000
 
 const EMAIL = /[^\s@<>()"']+@[^\s@<>()"']+\.[^\s@<>()"']+/g
 const URL_WITH_REST = /\bhttps?:\/\/[^\s<>"'`)\]/?#]+[/?#][^\s<>"'`)\]]*/g
-// Require nonempty segments, and exclude regex syntax. URLs and regex literals are protected tokens below.
-const PATH = /(?<![\w:/])(?:[A-Za-z]:\\[^\s"'`)<>{}\[\]\\/]+(?:\\[^\s"'`)<>{}\[\]\\/]+)+|~\/[^\s"'`)<>{}\[\]\\/]+(?:\/[^\s"'`)<>{}\[\]\\/]+)*|\/(?:[^\s"'`)<>{}\[\]\\/]+\/)+[^\s"'`)<>{}\[\]\\/]+)/g
+// Require nonempty segments, and exclude regex syntax. URLs and regex literals are protected tokens below. A path
+// begins a token: a slash glued to a word, a glob's `*`, a closing bracket (`${root}/src`) or a `.` or `..` that
+// opens its own token continues a relative path, and rewriting it would show code that is not what the agent wrote.
+// A full stop glued to a path (`file.txt./home/…`) does not make it relative.
+const PATH = /(?<![\w:/*)\]}])(?<!(?:^|[\s"'`(\[{<>=,;|&/])\.{1,2})(?:[A-Za-z]:\\[^\s"'`)<>{}\[\]\\/]+(?:\\[^\s"'`)<>{}\[\]\\/]+)+|~\/[^\s"'`)<>{}\[\]\\/]+(?:\/[^\s"'`)<>{}\[\]\\/]+)*|\/(?:[^\s"'`)<>{}\[\]\\/]+\/)+[^\s"'`)<>{}\[\]\\/]+)/g
 const URL_TOKEN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`)\]]+/gi
 const REGEX = /(?<![\w/])\/(?:\\.|[^\\/\r\n])+\/[dgimsuvy]*(?=[\s,);.\]}]|$)/g
 const REGEX_LITERAL = new RegExp(`^(?:${REGEX.source})$`, 'i')
@@ -30,7 +35,9 @@ const ASSIGNMENT_VALUE = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:bearer|basi
 
 const SECRET_NAME = /(?:^|[_-])(?:password|passwd|pass|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|bearer|credentials?)(?:[_-]|$)/i
 
-const withoutSecretValues = (text: string): string => {
+type Edit = (from: number, to: number, size: number) => void
+
+const withoutSecretValues = (text: string, edit?: Edit): string => {
   let at = 0, result = ''
   // Scan keys alone so an ordinary assignment cannot consume a later, nested secret.
   for (const match of text.matchAll(ASSIGNMENT_KEY)) {
@@ -42,7 +49,9 @@ const withoutSecretValues = (text: string): string => {
     const value = ASSIGNMENT_VALUE.exec(text.slice(match.index + prefix.length))?.[0]
     if (!value) continue
     result += text.slice(at, match.index) + prefix + '…'
-    at = match.index + prefix.length + value.length
+    const from = match.index + prefix.length
+    at = from + value.length
+    edit?.(from, at, 1)
   }
   return result + text.slice(at)
 }
@@ -60,13 +69,108 @@ const withoutLinkRests = (text: string): string => text.replace(URL_WITH_REST, l
   try { return `${new URL(link).origin}/…` } catch { return '…' }
 })
 
+interface TextRange { readonly from: number; readonly to: number }
+interface RouteSpan extends TextRange { readonly content: string; readonly path: string; readonly root: string }
+const INLINE_ROUTE = /^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?(\/([A-Za-z0-9._~{}:-]+)(?:\/[A-Za-z0-9._~{}:-]+)*\/?)$/
+const DOT_SEGMENT = /\/\.{1,2}(?:\/|$)/
+type MarkdownTree = ReturnType<typeof parser.parse>
+
+const routeSpans = (text: string, markdown?: MarkdownTree, localPaths?: TextRange[]): RouteSpan[] => {
+  const spans: RouteSpan[] = []
+  if (!text.includes('`')) return spans
+  const tree = markdown ?? parser.parse(text)
+  tree.iterate({
+    enter(node) {
+      if (node.name === 'Image') return false
+      if (node.name !== 'InlineCode') return
+      const [open, close] = node.node.getChildren('CodeMark')
+      if (!open || !close || open.to - open.from !== 1 || close.to - close.from !== 1) return false
+      const content = text.slice(open.to, close.from)
+      const match = INLINE_ROUTE.exec(content)
+      if (!match || match[0] !== content) return false
+      const path = match[1]!
+      if (DOT_SEGMENT.test(path)) localPaths?.push({ from: close.from - path.length, to: close.from })
+      else if (withoutIdentities(content) === content) spans.push({ from: open.from, to: close.to, content, path, root: match[2]! })
+      return false
+    },
+  })
+  return spans
+}
+
+/** Select the full destination, including balanced parentheses and any query within it. */
+const localDestinations = (text: string, markdown: MarkdownTree): TextRange[] => {
+  const paths: TextRange[] = []
+  markdown.iterate({
+    enter(node) {
+      if (node.name !== 'URL') return
+      const parent = node.node.parent?.name
+      if (parent !== 'Link' && parent !== 'Image' && parent !== 'LinkReference') return
+      const source = text.slice(node.from, node.to)
+      const destination = source.startsWith('<') ? source.slice(1, -1) : source
+      if (win32.isAbsolute(destination)) paths.push({ from: node.from, to: node.to })
+    },
+  })
+  return paths
+}
+
+const withoutLocalPaths = (text: string, paths: TextRange[], edit: Edit): string => {
+  let at = 0, result = ''
+  for (const { from, to } of paths.sort((a, b) => a.from - b.from)) {
+    result += text.slice(at, from) + '…'
+    at = to
+    edit(from, to, 1)
+  }
+  return result + text.slice(at)
+}
+
+/** Carry Markdown offsets through a text edit, dropping spans the edit touches. */
+const trackRoutes = <Span extends RouteSpan>(spans: Span[], transform: (edit: Edit) => string): { text: string; spans: Span[] } => {
+  let index = 0, shift = 0
+  const unchanged: Span[] = []
+  const keepUntil = (end: number): void => {
+    for (let span = spans[index]; span && span.to <= end; span = spans[++index]) {
+      unchanged.push({ ...span, from: span.from + shift, to: span.to + shift })
+    }
+  }
+  const text = transform((from, to, size) => {
+    keepUntil(from)
+    while (spans[index] && spans[index]!.from < to) index++
+    shift += size - (to - from)
+  })
+  keepUntil(Infinity)
+  return { text, spans: unchanged }
+}
+
+type KeepRoute = (span: RouteSpan) => boolean
+interface RouteProjection {
+  readonly keep: KeepRoute
+  readonly restored: Map<number, RouteSpan>
+}
+
 /** Preserve source syntax while redacting actual paths, credentialed URLs and named secret values. */
-const redact = (text: string, cwd?: string): string => {
-  const safe = withoutSecretValues(text.replace(CREDENTIALLED_URL, '$1…@'))
+const redact = (text: string, cwd?: string, projection?: RouteProjection): string => {
+  const markdown = text.includes('](') || text.includes(']:') ? parser.parse(text) : undefined
+  const localPaths = markdown ? localDestinations(text, markdown) : []
+  const routes = projection ? routeSpans(text, markdown, localPaths) : []
+  const localRedacted = localPaths.length ? trackRoutes(routes, edit => withoutLocalPaths(text, localPaths, edit)) : { text, spans: routes }
+  const credentialled = localRedacted.spans.length ? trackRoutes(localRedacted.spans, edit => localRedacted.text.replace(CREDENTIALLED_URL, (match: string, scheme: string, at: number) => {
+    const replacement = `${scheme}…@`
+    edit(at, at + match.length, replacement.length)
+    return replacement
+  })) : { text: localRedacted.text.replace(CREDENTIALLED_URL, '$1…@'), spans: localRedacted.spans }
+  const cleaned = credentialled.spans.length
+    ? trackRoutes(credentialled.spans, edit => withoutSecretValues(credentialled.text, edit))
+    : { text: withoutSecretValues(credentialled.text), spans: credentialled.spans }
+  const safe = cleaned.text
+  const kept = projection ? cleaned.spans.filter(projection.keep) : []
+  let spanIndex = 0
   let at = 0, result = ''
   for (const match of safe.matchAll(TEXT_TOKEN)) {
     result += withoutIdentities(safe.slice(at, match.index))
     const token = match[0]
+    const end = match.index + token.length
+    while (kept[spanIndex] && kept[spanIndex]!.to <= match.index) spanIndex++
+    const span = kept[spanIndex]
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(token)) {
       // Process the authority separately: the redacted userinfo marker is not an email address.
       const [, scheme = '', host = '', rest = ''] = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(token) ?? []
@@ -74,12 +178,18 @@ const redact = (text: string, cwd?: string): string => {
       result += cwd ? link : withoutLinkRests(link)
     } else if (REGEX_LITERAL.test(token) && (!ABSOLUTE_PATH.test(token) || /[(=,:!&|?{;\[]\s*$/.test(safe.slice(0, match.index)) || safe[match.index + token.length] === '.')) {
       result += withoutIdentities(token)
+    } else if (projection && span && span.from < match.index && end < span.to && !seenRoots.has(span.root.toLowerCase())) {
+      if (!projection.restored.has(span.from)) {
+        const shift = result.length - match.index
+        projection.restored.set(span.from, { ...span, from: span.from + shift, to: span.to + shift })
+      }
+      result += withoutIdentities(token)
     } else {
-      const punctuation = /[.,;:!?]+$/.exec(token)?.[0] ?? ''
+      const punctuation = /[.,;:!?”]+$/.exec(token)?.[0] ?? ''
       const bare = punctuation ? token.slice(0, -punctuation.length) : token
       result += `${cwd ? projectPath(bare, cwd) : '…'}${punctuation}`
     }
-    at = match.index + token.length
+    at = end
   }
   return result + withoutIdentities(safe.slice(at))
 }
@@ -112,8 +222,85 @@ export const phoneAppliesAtDesk = (change: LeadSettingsChange): boolean =>
  * The same rules for a message with lines in it: what a person or an agent said, kept as they laid it out. Trailing
  * space and runs of blank lines are the only things tidied.
  */
-export const scrubText = (text: string, limit = TEXT_LIMIT): string =>
-  shorten(redact(text).replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim(), limit)
+export const scrubText = (text: string, limit = TEXT_LIMIT): string => shorten(tidyText(redact(text)), limit)
+
+const TRAILING_SPACE = /[ \t]+$/gm
+const BLANK_LINES = /\n{3,}/g
+const tidyText = (text: string): string => text.replace(TRAILING_SPACE, '').replace(BLANK_LINES, '\n\n').trim()
+
+type RestoredSpan = RouteSpan & { readonly source: number }
+const tidyRoutes = (text: string, spans: RestoredSpan[]): { text: string; spans: RestoredSpan[] } => {
+  const unpadded = trackRoutes(spans, edit => text.replace(TRAILING_SPACE, (match: string, at: number) => {
+    edit(at, at + match.length, 0)
+    return ''
+  }))
+  const collapsed = trackRoutes(unpadded.spans, edit => unpadded.text.replace(BLANK_LINES, (match: string, at: number) => {
+    edit(at, at + match.length, 2)
+    return '\n\n'
+  }))
+  const shift = collapsed.text.length - collapsed.text.trimStart().length
+  return { text: collapsed.text.trim(), spans: collapsed.spans.map(span => ({ ...span, from: span.from - shift, to: span.to - shift })) }
+}
+
+const WELL_KNOWN_ROOTS = new Set('users home tmp private var opt etc usr bin sbin dev root srv mnt media run proc snap nix volumes system library applications cores'.split(' '))
+// A root can be an unmounted volume on a later read of the same answer.
+const seenRoots = new Set<string>()
+const ROUTE_PROBE_LIMIT = 64
+export type AnswerLstat = (path: string) => unknown
+const folderPrefix = (path: string): string => `${path.replaceAll('\\', '/').replace(/\/$/, '').toLowerCase()}/`
+
+/** The phone's answer Markdown. Only whole inline routes can opt out of path redaction. */
+export const scrubAnswer = (text: string, localFolders: readonly (string | null | undefined)[], lstat: AnswerLstat = lstatSync): { markdown: string; truncated: boolean } => {
+  const probes = new Map<string, 'present' | 'absent' | 'unknown'>()
+  const probe = (path: string) => {
+    const cached = probes.get(path)
+    if (cached) return cached
+    // Root and full-path probes share the answer's filesystem budget.
+    if (probes.size >= ROUTE_PROBE_LIMIT) return 'unknown'
+    let outcome: 'present' | 'absent' | 'unknown' = 'present'
+    try { lstat(path) } catch (error) {
+      outcome = (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'absent' : 'unknown'
+    }
+    probes.set(path, outcome)
+    return outcome
+  }
+
+  const folders = localFolders.filter((path): path is string => !!path).map(path => folderPrefix(resolve(path)))
+  const keep: KeepRoute = ({ path, root }) => {
+    const lower = root.toLowerCase()
+    if (WELL_KNOWN_ROOTS.has(lower) || seenRoots.has(lower)) return false
+    const spelling = probe(`/${root}`)
+    const folded = root === lower || spelling === 'present' ? spelling : probe(`/${lower}`)
+    if (spelling === 'present' || folded === 'present') seenRoots.add(lower)
+    if (spelling !== 'absent' || folded !== 'absent') return false
+    const raw = folderPrefix(path)
+    const normalized = folderPrefix(resolve(path))
+    if (folders.some(folder => raw.startsWith(folder) || normalized.startsWith(folder))) return false
+    return probe(path) === 'absent'
+  }
+  const project = (skip?: ReadonlySet<number>) => {
+    const restored = new Map<number, RouteSpan>()
+    const redacted = redact(text, undefined, { keep: span => !skip?.has(span.from) && keep(span), restored })
+    const rejected = new Set(restored.keys())
+    if (!restored.size) return { text: tidyText(redacted), spans: [], rejected }
+    const output = tidyRoutes(redacted, [...restored].map(([source, span]) => ({ ...span, source })))
+    // Secrets can consume backticks, and trimming can change block boundaries. Check the actual output syntax.
+    const spans = new Map(routeSpans(output.text).map(span => [span.from, span]))
+    for (const span of output.spans) {
+      if (spans.get(span.from)?.content === span.content) rejected.delete(span.source)
+    }
+    return { ...output, rejected }
+  }
+  let projected = project()
+  if (projected.rejected.size) projected = project(projected.rejected)
+  if (projected.rejected.size) {
+    const whole = tidyText(redact(text, undefined, { keep: () => false, restored: new Map() }))
+    return { markdown: shorten(whole, TEXT_LIMIT), truncated: whole.length > TEXT_LIMIT }
+  }
+  if (projected.text.length <= TEXT_LIMIT) return { markdown: projected.text, truncated: false }
+  const clipped = projected.spans.find(span => span.from < TEXT_LIMIT - 1 && span.to > TEXT_LIMIT - 1)
+  return { markdown: shorten(projected.text, clipped ? clipped.from + 1 : TEXT_LIMIT), truncated: true }
+}
 
 /** Transcript scrubbing with in-project absolute paths rewritten to project paths first. */
 export const scrubProjectText = (text: string, cwd: string, limit = 300): string =>
@@ -180,6 +367,65 @@ const quotedScript = (argument: string, exact = false): string | null => {
   return quote === '' && script.trim() !== '' ? script : null
 }
 
+const POWERSHELL_PROGRAMS = new Set(['powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'])
+/** Where Windows keeps PowerShell itself, the only places a program path is read exactly from. */
+const POWERSHELL_HOMES = [
+  /^[A-Za-z]:\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i,
+  /^[A-Za-z]:\\Program Files\\PowerShell\\\d+\\pwsh\.exe$/i,
+]
+/** Options that only quiet PowerShell's start. Any other option before the script leaves the command unread. */
+const POWERSHELL_QUIET = new Set(['-noprofile', '-nologo', '-noninteractive'])
+
+/**
+ * A Windows command line's words, as Windows splits one: spaces part words outside double quotes, and a backslash
+ * is itself. A quote written inside a word (`\"` or `""`) is refused rather than decoded.
+ */
+const windowsWords = (text: string): string[] | null => {
+  const words: string[] = []
+  let word: string | null = null, quoted = false
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]!
+    if (char === '"') {
+      if (text[at + 1] === '"' || text[at - 1] === '\\') return null
+      quoted = !quoted
+      word ??= ''
+    } else if (!quoted && (char === ' ' || char === '\t')) {
+      if (word !== null) words.push(word)
+      word = null
+    } else if (char === '\n' || char === '\r') return null
+    else word = (word ?? '') + char
+  }
+  if (quoted) return null
+  if (word !== null) words.push(word)
+  return words
+}
+
+/** A command's first word as Windows would start it, its quotes taken out, without reading the rest. */
+const leadingProgram = (command: string): string => {
+  const first = /^\s*(?:"([^"]*)"|(\S+))/.exec(command)
+  return (first?.[1] ?? first?.[2] ?? '').replaceAll('"', '')
+}
+
+/**
+ * The script a PowerShell wrapper runs (`powershell.exe -Command Get-ChildItem -Force`, as Codex runs one on Windows),
+ * undefined when the command is no such wrapper, and null when it is one that cannot be read whole. `exact` holds
+ * the program to PowerShell's own name or the folders Windows keeps it in, as `unwrapPhoneCommand` does for a shell.
+ */
+export const powerShellScript = (command: string, exact = false): string | null | undefined => {
+  const words = windowsWords(command.trim())
+  // A command that names PowerShell is PowerShell's even when its words cannot be split, and so cannot be read.
+  if (words === null) return POWERSHELL_PROGRAMS.has(win32.basename(leadingProgram(command)).toLowerCase()) ? null : undefined
+  const [program = '', ...given] = words
+  if (!POWERSHELL_PROGRAMS.has(win32.basename(program).toLowerCase())) return undefined
+  if (exact && !POWERSHELL_PROGRAMS.has(program.toLowerCase()) && !POWERSHELL_HOMES.some(home => home.test(program))) return null
+  let at = 0
+  while (at < given.length && POWERSHELL_QUIET.has(given[at]!.toLowerCase())) at++
+  const flag = given[at]?.toLowerCase()
+  if (flag !== '-command' && flag !== '-c') return null
+  const script = given.slice(at + 1).join(' ').trim()
+  return script === '' ? null : script
+}
+
 /**
  * The script a shell wrapper runs (`/bin/zsh -lc '…'`), or the command itself when it has none. No shell runs, and a
  * wrapper we cannot read whole is refused. It is what the phone shows the person to approve. The phone's rule for
@@ -187,6 +433,12 @@ const quotedScript = (argument: string, exact = false): string | null => {
  * character is unwrapped, and anything else is left for the closer look.
  */
 export const unwrapPhoneCommand = (command: string, exact = false): string | null => {
+  // PowerShell is shown by the script it runs, as a shell is, and whole when its options cannot be read. Read exactly
+  // it is left whole: its script is not shell words, so the phone's rule reads it apart (`powerShellReadKind`).
+  if (!exact) {
+    const script = powerShellScript(command)
+    if (script !== undefined) return script ?? command.trim()
+  }
   let text = command.trim()
   for (let depth = 0; depth < 8; depth++) {
     const program = /^(\S+)(?:\s+|$)/.exec(text)
@@ -246,6 +498,8 @@ export const commandForApproval = (command: string, cwd: string | null | undefin
     if (!folder || folder === '/' || folder.length < 2) return
     const trimmed = folder.replace(/[\\/]+$/, '')
     text = text.split(`${trimmed}/`).join(`${to}/`)
+    // A Windows folder is followed by a backslash.
+    text = text.split(`${trimmed}\\`).join(`${to}\\`)
     text = text.replace(new RegExp(`${trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s"'\`;|&)])`, 'g'), to)
   }
   swap(cwd, '.')

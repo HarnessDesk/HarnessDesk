@@ -11,9 +11,10 @@ This page is for three readers:
 The [authoring guide](extending.md) explains what a plugin can contribute.
 This page explains the boundary the plugin runs behind.
 
-> **Status.** All five layers are built. An operating-system sandbox per
-> plugin process is the step planned after them. The [Delivery](#delivery)
-> table says which parts are in place.
+> **Status.** All six layers are built. The sixth, an operating-system
+> sandbox around each plugin process, is in place on macOS and not yet on
+> Linux or Windows. The [Delivery](#delivery) table says which parts are in
+> place.
 
 ## Words used here
 
@@ -49,7 +50,9 @@ A plugin uses the machine through the capabilities the host serves it:
 each one against that plugin's recorded permissions, at the moment of use.
 Once the runtime is confined ([layer 5](#5-the-runtime-is-confined)), the
 plugin process has no file, network or process access of its own, so those
-capabilities are the only way in.
+capabilities are the only way in. On macOS the operating system holds it to
+the same answer from outside the process
+([layer 6](#6-the-operating-system-holds-the-process)).
 
 **Built-in plugins** run in the host process on the same API, and are held to
 their manifests the same way. They ship with the app and are reviewed with
@@ -74,6 +77,7 @@ it, which is a different kind of trust from code a person installs.
                       │ no fs, net or │  │ no fs, net or │  │ no fs, net or │
                       │ spawn)        │  │ spawn)        │  │ spawn)        │
                       └───────────────┘  └───────────────┘  └───────────────┘
+                       each inside the operating system's sandbox, on macOS
 ```
 
 ## What it promises, and what it does not
@@ -105,13 +109,16 @@ The promises come in two kinds:
 ### What a plugin can do without asking
 
 5. **A failing plugin fails alone.** A crash takes down one process. So does
-   a call that overruns its deadline, because the host kills the process from
-   its own side. The other plugins keep working, and the host restarts the
-   failed one with backoff.
+   a call that overruns its deadline, a process that goes over its memory
+   limit, and one that stops answering while it has nothing to do, because
+   the host stops the process from its own side. The other plugins keep
+   working, and the host restarts the failed one with backoff.
 6. **A confined plugin cannot reach the machine except through the host.**
    Under [layer 5](#5-the-runtime-is-confined), the plugin process cannot
    open files, connect to the network, start programs or load native code on
-   its own.
+   its own. On macOS, [layer 6](#6-the-operating-system-holds-the-process)
+   has the operating system refuse the same things, so the promise does not
+   rest on the runtime alone.
 
 ### What it does not protect
 
@@ -131,8 +138,18 @@ The promises come in two kinds:
   - it can change files the host does not check.
 
   Promises 1–4 still hold, because they concern what the host does, but
-  promise 6 does not. An operating-system sandbox around each plugin process
-  is the planned layer that closes this (see [Delivery](#delivery)).
+  promise 6 does not. On macOS, layer 6 holds a confined process from
+  outside it, so this applies there only to a plugin whose runtime cannot
+  run under the sandbox, and its stats say so. On Linux and Windows there is
+  no such layer yet (see [Delivery](#delivery)).
+- **The sandbox starts from the system's own base.** Layer 6 builds on the
+  base profile macOS gives every sandboxed process: the system's libraries,
+  settings files and the system services they talk to. It narrows files,
+  the network, programs and signals; it does not narrow that base. It also
+  lets the process see that the folders above its grants exist, without
+  listing them, and lets Node's module loader read the `package.json` files
+  in the folders above the plugin's directory, which the loader reads to
+  decide how to load the plugin's files.
 - **The consent record is out of a confined plugin's reach, not out of
   yours.** It lives beside the plugins directory, not in any plugin's own
   files, and it catches a manifest that changed without the person agreeing:
@@ -143,7 +160,9 @@ The promises come in two kinds:
   is outside Node's permission model. So before any plugin code loads, a
   confined process locks it down to signal only itself (asking whether a
   process exists, signal 0, still works). This holds only while the
-  permission model holds, like the rest of layer 5.
+  permission model holds, like the rest of layer 5. Under layer 6 the
+  operating system refuses a signal to any other process, signal 0
+  included.
 - **Links inside a package.** Node follows a symbolic link wherever it
   leads, even past the paths a process may read. So the installer refuses a
   package with a link that leads outside it; a link that stays inside is
@@ -155,16 +174,17 @@ The promises come in two kinds:
   user. What is sensitive stays out of their reach by keeping it in the
   host: plugin processes get an environment built from scratch, and
   credentials never leave the host.
-- **Resource exhaustion and timing channels are out of scope.** The host
-  does not cap a plugin's CPU, memory or disk. It does report each plugin
-  process's memory, so a heavy plugin is visible and attributed. A plugin
-  that spins with no call in flight is not detected until the host next
-  calls it.
+- **CPU time, disk use and timing channels are out of scope.** The host caps
+  each plugin process's memory and stops one that no longer answers while it
+  has nothing to do, as [Lifecycle](#lifecycle) says. It does not cap the
+  CPU time a plugin uses while it answers, nor the disk it fills through the
+  capabilities it was granted.
 
 ## The layers
 
-Layers 1–4 decide what the host will do. Layer 5 limits what a plugin can do
-without asking.
+Layers 1–4 decide what the host will do. Layers 5 and 6 limit what a plugin
+can do without asking: layer 5 from inside the process, layer 6 from the
+operating system.
 
 ### 1. One process per plugin
 
@@ -176,6 +196,10 @@ one plugin, from its installed directory, and refuses to load a second.
   only once its code has run, so the host cannot wait until a tool is first
   called.
 - **Restarted:** after a crash, on the backoff in [Lifecycle](#lifecycle).
+- **Held to limits:** a memory limit, 1 GB unless the host says otherwise,
+  and an answer heartbeat. Both are in [Lifecycle](#lifecycle). The runtime
+  gets a heap limit of the same figure, so a plugin that fills its heap
+  stops at the limit even between the host's readings.
 - **Stopped:** when the plugin is disabled or uninstalled, and when the host
   shuts down. A disabled plugin has no process, and costs nothing.
 - **Fresh environment:** the process gets an environment built from a short
@@ -233,9 +257,9 @@ The consequences:
   request frame itself, so the host checks each one against the grants it
   holds before any engine sees it. An `editor/*` request needs `editor`, plus
   `workspace.read` to show or mark a file and `workspace.write` to change one,
-  and a change is refused while an agent's tool call runs in that process:
-  the frame cannot say who asked, and an agent's edits belong to its own
-  runtime and its own approval.
+  and a change is refused while an agent's tool call, or a job an agent
+  started, runs in that process: the frame cannot say who asked, and an
+  agent's edits belong to its own runtime and its own approval.
 
 ### 3. The host holds the authority
 
@@ -351,8 +375,25 @@ command the host runs for a plugin is ended when that plugin's process
 exits, is turned off or is uninstalled. It does not finish for a plugin that
 is gone.
 
-`agents.invoke` and `secrets` are already in the manifest schema, but no
-plane serves them yet. Each will be added by the recipe under
+**Secrets are used in the host, not handed over.** Secrets are the `secrets`
+proposed API, so the first check is the parent's own record of whether it gave
+the plugin that proposal (`PluginCapabilityHost.assertProposal`): a
+`secrets` call, or an `http` call carrying `auth`, from a process whose
+manifest did not name `"secrets"` in `proposedApi` is refused there, whatever
+the process sends, before anything is read or sent. A request a plugin asks
+to have signed (`ctx.http.fetch(url, { auth: { secret } })`) is checked,
+signed and made in the host: the secret must be declared, the host must be
+in the network grant and in the secret's pinned hosts if it has any, the
+request must go over `https:` (or to a loopback address), and only then is the
+stored value read. The header is built there, the request does
+not follow a redirect, and the answer the plugin gets has the credential
+replaced with `[secret]` wherever it appears. `ctx.secrets.describe` answers
+whether a secret is set, whose it is and its role; the value crosses to the
+plugin process only through `ctx.secrets.read`, for a secret whose declaration
+asks for it with `read: true`.
+
+`agents.invoke` is already in the manifest schema, but no plane serves it to
+an installed plugin yet. It will be added by the recipe under
 [Adding a capability](#adding-a-capability).
 
 ### 5. The runtime is confined
@@ -380,7 +421,7 @@ runs on, and nothing else:
 **Signals.** Node's permission model does not cover `process.kill`. So the
 plugin process guards it itself, before any plugin code loads: it may
 signal only its own process. Asking whether another process exists
-(signal 0) changes nothing and stays allowed. The guard cannot be
+(signal 0) changes nothing and stays allowed here; layer 6 refuses it. The guard cannot be
 reassigned or redefined, and the permission model already refuses
 `process.binding`, the other way to the system call.
 
@@ -418,6 +459,54 @@ unconfined plugin from using Node's own modules directly. The plugin host's
 stats record, for each plugin process, whether it is confined and on which
 runtime, or why it is not, and the host logs a warning when a plugin starts
 unconfined.
+
+### 6. The operating system holds the process
+
+On macOS a confined plugin process also runs inside a sandbox the kernel
+enforces. The host starts it through the system's sandbox launcher with a
+profile written for that process, so the profile holds from the runtime's
+first instruction, and nothing the process does can lift it.
+
+The profile denies everything, then allows:
+- **reading** the system's own libraries and files, from the base profile
+  every sandboxed macOS process gets; the runtime's own folder; and exactly
+  what layer 5 grants: the plugin process's own code and its plugin's
+  directory;
+- **starting** the runtime itself, which is how the launcher becomes it, and
+  nothing after that;
+- **signals** to its own process only.
+
+It allows no file writes (the null device aside), no network, loopback
+included, no new processes and no signal to any other process. The home
+folder, other plugins, the temporary folders and the consent record are out
+of its reach. Every path in the profile is the one the file resolves to,
+since that is the path the kernel checks: `/tmp` is granted as
+`/private/tmp`, and a plugin directory behind a link as its target.
+
+**Which runtime runs under it.** A second probe, run once per runtime for
+the life of the host, starts the runtime under the profile a plugin would
+get, without the permission model, so every refusal it sees comes from the
+kernel. It tries six things: a read and a listing outside its grants, a
+write, a loopback connection to a listener the host owns, starting a
+program, and a signal to the host. Only a runtime the kernel refuses all
+six is run under the sandbox. Where the first candidate that confines
+cannot run under it, the first later candidate that confines and can is
+used instead. The Node the app bundles is self-contained and passes; a
+runtime that loads its libraries from outside its own folder, as some
+package managers' builds of Node do, does not start under the profile and
+fails the probe.
+
+**When the sandbox cannot be applied,** because a runtime fails that probe,
+the plugin runs confined without it, as layer 5 alone. This follows layer
+5's own rule for a runtime that cannot confine: the plugin still works, and
+the gap is reported rather than hidden. The plugin host's stats record, for
+each confined process, whether it runs inside the sandbox or why not, and
+the host logs a warning the first time a plugin starts outside it. A plugin
+that runs unconfined gets no sandbox either, since the profile mirrors
+layer 5's grants.
+
+**Linux and Windows** have no such layer yet. The stats say so for every
+confined process there.
 
 ## A call, end to end
 
@@ -466,14 +555,121 @@ request.
 | **Inspect** | The installer reads the package's manifest in a short-lived process with no plugin code loaded. The person sees what it asks for before anything runs. |
 | **Install or update** | The person agrees to the manifest. If an older version is running, its process is stopped first, so it cannot touch the files being replaced. The host records the manifest before the installer writes the package into the plugins directory, so a record that cannot be written leaves the installed version's files alone, and a copy that fails puts the earlier entry back and restarts the version that was running. A new plugin process then loads the new version. |
 | **Start** | A plugin is the directory it was installed into: a manifest that names another plugin does not start. The host checks the manifest against the record, before every spawn, restarts included. The process is spawned and greeted: protocol version, browser settings, workspace, and the permissions the host holds the plugin to, which it applies rather than re-reading the manifest. It loads its one plugin. The host replays the plugin's stored configuration and keeps its snapshot. A restart that cannot load the plugin again ends that process and shows the plugin as failed. A start that is overtaken, by the plugin being turned off or started again, gives up and stops the process it made. |
+| **Reload** | `harnessdesk plugin dev` asks after a save, on a desk where the person turned on **Reload from the command line** (always on in a build run from source). It reaches only a plugin installed by path from that folder, matched by real path, and only one that is on. The folder is copied into staging and fingerprinted before and after; a folder that changed in between loads nothing. The copy's manifest must be the one the record holds: one that differs loads nothing and the window opens the install review instead. The running process is then stopped as at any stop, the copy replaces the installed one, and a new process loads it. Code that fails to start leaves the plugin stopped, with its reason on its page, not the old code running; a copy refused before the swap leaves the old code running. |
 | **Enable / disable** | Enabling starts the process. Disabling stops it and withdraws its contributions. The plugin stays listed in Settings either way, under the same instance id, showing the access it gets back when it is turned on: the grants of the agreed manifest, or none when the manifest is no longer that one. |
 | **Configure** | The setting goes to that plugin's process only. The host keeps the stored value and replays it after every restart. |
-| **Crash** | The calls in flight on that pipe fail at once and their leases close. A plugin gets three restarts, after 250 ms, 1 s and 4 s. A fourth crash with no healthy run in between marks it failed, with the reason, and it stays stopped until the person enables it again. A healthy run is 30 s up, or any event from the plugin. No other plugin is affected. |
-| **Wedge** | A call that overruns its deadline (30 s unless the host says otherwise) gets the process killed from the host's side. The crash path then takes over. |
+| **Crash** | The calls in flight on that pipe fail at once and their leases close. A plugin gets three restarts, after 250 ms, 1 s and 4 s. A fourth crash with no healthy run in between marks it failed, with the reason, and it stays stopped until the person enables it again. A healthy run is 30 s up; the plugin's own events do not count, since loading it produces them. No other plugin is affected. |
+| **Memory** | Every 5 s the host reads each plugin process's memory from the operating system on macOS and Linux. Two readings in a row over the limit, 1 GB unless the host says otherwise, and the host kills the process from its own side. The runtime's heap limit is set to the same figure, so a heap that fills between readings stops the process there too; on Windows, where the host has no reader of its own yet, that heap limit is what holds the figure. The calls and jobs in flight fail with the reason, the plugin's page says it under *Last stopped* until the plugin is turned off, updated or removed, and the crash path then takes over: a plugin stopped this way again after its restarts waits for the person, with that reason. |
+| **Silence** | Every 5 s the host asks each plugin process a question it answers from its own loop. A process that leaves six questions in a row unanswered (30 s) while the host has nothing else in flight with it is killed from the host's side, with the reason on its page, and the crash path takes over. A call or a job in flight, however long, is the plugin working, so it never counts; nor does a question that went out late because the machine slept or the host was itself held up. Its run counts as healthy only until it last answered, so a plugin that goes silent each time it starts uses up its restarts and then waits for the person. |
+| **Wedge** | A call that overruns its deadline (30 s unless the host says otherwise) gets the process killed from the host's side. The crash path then takes over. A call from the plugin's own page is answered at its deadline instead, and its handler is told to stop; the process runs on. A handler that has not ended five seconds later has its process restarted at once, logged as a call that would not stop and not counted as a crash; after three such restarts within ten minutes, the next stops the plugin until the person starts it again. |
 | **Uninstall** | The process is stopped, then the installed directory and the consent record's entry are removed. Once the directory is gone the plugin is gone, even if its entry cannot be: one left behind grants nothing new, since an install writes its own entry first. Once an uninstall begins, turning the plugin on or installing it again is refused until it ends. |
 | **Host shutdown** | Every process is asked to stop by closing its pipe. After 2 s it is killed. |
 
-Install, uninstall and enable or disable of one plugin run one at a time, in the order they were asked for, so none of them acts on a plugin another has changed under it.
+Install, reload, uninstall and enable or disable of one plugin run one at a time, in the order they were asked for, so none of them acts on a plugin another has changed under it.
+
+## A plugin's own screen
+
+A plugin granted `app` declares a page in its manifest, and the desk shows
+that page as a destination of its own, under an **Apps** group in the
+sidebar. It is the one place a plugin's own code draws, so the page is sealed
+from everything but its own plugin process.
+
+**What the page gets:**
+- **An origin of its own,** `harnessdesk-app://<plugin id>`, in a browsing
+  session of its own that keeps nothing on disk. The origin serves the folder
+  of the page's entry file, inside the plugin's own directory, and the desk's
+  kit (its design tokens as CSS, a few controls and the bridge script). It
+  never serves the plugin's manifest, a hidden file or folder (which includes
+  what the desk writes into the plugin's directory), or `node_modules`. The
+  session's walls are all in place before the page's web view is attached;
+  a web view on a session that is not yet sealed is refused. The page's own
+  walls (no windows, no navigation away, WebRTC only through the proxy) are
+  set when its web contents are made, before it loads anything.
+- **One message port,** handed to it by the desk. Each message is JSON text,
+  at most 1 MB; a page sends at most 300 messages and 4 MB of text a second.
+  A message names a method of its own plugin process, and the process
+  answers; the process can post events back. Nothing else travels on the
+  port. A page that sends anything else (not text, too large, or too much)
+  is closed at its first such message: its port and its web view are
+  closed, and the desk draws why in its place.
+- **A reader of its own.** The page's port is read in a process of its own
+  for each plugin, never in the desk's main process, and that process passes
+  the desk only messages that keep to the port's rules. However large a
+  message a page sends, the desk's window does not wait on it.
+- **A bounded number of calls.** A page has at most 64 calls running in its
+  plugin at once, and a call keeps its place until its handler has ended,
+  not only until it is answered, so reloading the page frees none. Past
+  that, a call is answered "busy".
+
+**What the page cannot do:**
+- **Reach the network.** Every request that is not to its own origin is
+  refused by its session, whatever the page's code or content policy says.
+  What does not pass as a request, such as a preconnect or hyperlink
+  auditing, goes to a proxy that answers nothing, with no exception for
+  local addresses, and WebRTC sends nothing but through that proxy. Its
+  content policy also admits only its own origin, and no inline script.
+- **See the desk.** It runs in Chromium's sandbox with context isolation and
+  no Node. Its only global from the desk asks for the port, once; the desk's
+  page, the wire, its token and the file system are out of reach.
+- **Reach another plugin.** Another plugin's origin is refused like any other
+  host, and its storage is in another session. A message from one plugin's
+  page is delivered to that plugin's process and no other: the desk binds a
+  port to the plugin whose origin asked for it.
+- **Outlive the plugin it was opened for.** A port is bound to the plugin as
+  it was when the desk checked the page's grant and served it, not as it is
+  when the port is handed over. If the plugin is turned off, restarted,
+  installed again or removed, or its grant changes, before or after, the
+  port is closed and every call on it is refused; Reload opens the page for
+  the plugin as it is now.
+- **Open windows, dialogs or downloads.** New windows, navigation away from
+  its own origin, `alert` and its kin, permission prompts and downloads are
+  all refused.
+- **Draw the desk's own chrome.** The top bar, the sidebar row's state and
+  every ask the desk puts to the person are drawn by the desk, outside the
+  page. The chip beside the app's name says where it was installed from, from
+  the desk's own record, never a name the plugin gives itself. The page
+  cannot set a badge, a count or a colour on its row, and it
+  cannot draw or imitate a consent ask: while the desk asks, the page is
+  dimmed and takes no input.
+
+**The bridge adds no authority.** A method a page calls runs in its plugin's
+process, with that plugin's grants, checked at the point of use like every
+other call. A page can ask its plugin to do only what the plugin could do
+anyway.
+
+**The plugin's side is a proposed API.** A plugin answers its page with
+`ctx.app` only if its manifest names `app` in `proposedApi`, and a released
+build starts such a plugin only while Allow proposed APIs is on. A screen
+needs that name end to end: for a manifest that declares `app` without it,
+the desk lists no app, serves no page and makes no line, whether or not
+proposed APIs are allowed. The desk checks both the `app` grant and that name
+itself, against the manifest it started the plugin with, before it passes on
+an event for the plugin's pages.
+
+**A plugin with no `app` gets no web view at all.** Its pages are never
+created, and the scheme does not answer for it.
+
+**When something fails:**
+- If only the page fails, Reload brings it back; the process keeps running.
+- If the page breaks the port's rules, the desk closes it and draws why, with
+  Reload; the process keeps running. A closed page is given time to go on
+  its own, so another page sharing its renderer is not stopped with it;
+  one still standing after that has its renderer stopped.
+- If a call from the page passes its deadline, the page is answered then and
+  the handler is told to stop. A handler that has not ended five seconds
+  later has its process restarted, which the log records as a call that
+  would not stop, not as a crash. After three such restarts within ten
+  minutes, the next one stops the plugin instead, and the page's place
+  says why, with Restart, as after repeated crashes.
+- If the process quits, the desk restarts it once. A second quit within five
+  minutes leaves it stopped, with Restart and its log.
+- If the plugin is refused at start (its manifest changed since the person
+  agreed, it needs a newer HarnessDesk, or its files are not as installed),
+  the desk shows why in the page's place, and no page is created.
+
+The desk UI also runs in a plain browser: the preview harness and the
+website's demos. There is no sandbox to give a page there, so an app's page
+says it opens in the HarnessDesk app.
 
 ## Every plane, and how it is attributed
 
@@ -484,6 +680,8 @@ Install, uninstall and enable or disable of one plugin run one at a time, in the
 | Automatic context, chips | — | plugin process | pipe | lease (actor *context*) |
 | Slash commands | — | plugin process | pipe | lease (actor *person*) |
 | Panels and UI blocks | `ui.contribute` | renderer, as data | pipe | — |
+| The plugin's own page | `app` | a sealed web view on the plugin's own origin ([below](#a-plugins-own-screen)) | the page's port, bound to its plugin by the desk | — |
+| `ctx.app` (proposed) | `app`, and `app` in `proposedApi` | plugin process, answering its own page | pipe | none: its capability calls run in the open workspace, for no conversation |
 | `ctx.workspace` | — | host, as data | pipe | lease's checkout, else the open workspace |
 | `ctx.fs` | `workspace.read` / `write` | host | pipe | lease's checkout, else the open workspace |
 | `ctx.http` | `network.hosts` | host | pipe | — |
@@ -504,10 +702,16 @@ installed plugins' hooks follow; a built-in `deny` or `ask` therefore
 decides before any installed plugin is asked.
 
 **A hook that cannot run:**
-- A hook that throws, or overruns its own timeout (5 s unless it asks for
-  up to 30 s), is skipped, as it was before isolation.
-- A hook whose process is down, or does not answer at all, counts as
-  `deny`: a check that could not run must not read as approval.
+- A `preToolUse` hook that throws denies the tool call, an observer that
+  throws is logged and skipped, and a handler still pending after its own
+  budget is spent is skipped.
+- A hook's deadline is 5 s by default and capped at 30 s. From the time the
+  host sends the request, it waits for the hook's deadline plus one second
+  for the reply. Time spent waiting for a host capability counts toward that
+  limit. If the process has yet to reply when the time runs out, a `preToolUse`
+  hook denies the tool call and other hooks are skipped. The host ignores
+  late replies and the usual process health checks continue. If the process
+  is down or exits before the reply deadline, the host counts the check as `deny`.
 - A plugin that is not running at all, because it is turned off or failed to
   start, contributes no hooks, exactly as if it were not installed. Settings
   shows it as off or failed.
@@ -529,17 +733,26 @@ context is additive.
 | A hook whose plugin is down | The hook denies. |
 | Context from a plugin that is down | It is absent. |
 | A capability request that cannot be attributed | It is refused, and the refusal says why: wrong pipe, closed lease or no lease. |
-| A plugin whose manifest no longer matches its record | The plugin does not start, and Settings says why. |
+| A plugin whose manifest no longer matches its record | The plugin does not start, and Settings says why. So does its app page, in its own place. |
+| A plugin's page | Reload brings it back; its process keeps running. |
+| A plugin process with a page, twice within five minutes | It stays stopped, and its page offers Restart and its log. |
+| A plugin process over its memory limit, or silent with nothing to do | It is stopped and restarted, and its page says why. Any call or job in flight fails with that reason. |
+| A runtime that cannot run under the operating system's sandbox | Its plugins run confined without it. The stats say why, and the host logs a warning. |
 
 None of these affects any other plugin.
 
 ## What it costs
 
-- **Memory.** Each plugin process is a separate runtime. The plugin host
-  reports each process's memory, so the cost of a heavy plugin is visible
-  and attributed.
+- **Memory.** Each plugin process is a separate runtime. Measured idle, an
+  installed plugin's process holds 72 to 88 MB, depending on the runtime
+  that runs it. The plugin host reports each process's memory, so the cost
+  of a heavy plugin is visible and attributed, and holds each to its limit.
 - **Start-up.** Plugin processes start in parallel. A slow plugin delays its
-  own tools, not the others' and not the host's.
+  own tools, not the others' and not the host's. The sandbox probe runs once
+  per runtime, the first time a confined plugin starts on it; measured on a
+  current Mac it takes about 0.2 s. The sandbox launcher hands its process
+  over to the runtime, so a sandboxed plugin costs no extra process or
+  memory.
 - **Brokered work crosses a pipe.** A file read or an HTTP request costs one
   round trip more than an in-process call. Plugin work is paced by agent
   turns, not tight loops, so the trade is worth it.
@@ -604,7 +817,12 @@ Some extensions are not code plugins, and do not belong here:
 - **Skills, MCP servers and agent settings** belong to the agent, which keeps
   them in its own directories ([architecture.md](architecture.md)).
 - **Panels** are data, rendered by the host's own components. No plugin code
-  runs in the renderer.
+  runs in the desk's renderer.
+- **A plugin's own screen** is the one exception to panels being data, and it
+  is declared: a plugin granted `app` draws its own page, in a sealed web view
+  of its own ([above](#a-plugins-own-screen)), never in the desk's renderer.
+  Its authority stays on the host's side of the pipe: the page reaches only
+  its plugin's process.
 
 A future kind of code extension plugs in behind the same pipe. A plugin
 compiled to WebAssembly, or one that runs on another machine, would each be
@@ -631,7 +849,8 @@ side of the pipe is what makes that possible.
 | 3. The host holds the authority, including the consent record | built |
 | 4. Capabilities are served, not handed over | built |
 | 5. The runtime is confined | built |
-| An operating-system sandbox per plugin process | planned |
+| Limits per plugin process: memory and an answer heartbeat | built |
+| 6. An operating-system sandbox per plugin process | built on macOS; not in place on Linux or Windows |
 
 The record of this choice, its costs and its alternatives is in
 [decisions.md](decisions.md#installed-plugins-run-one-to-a-process).

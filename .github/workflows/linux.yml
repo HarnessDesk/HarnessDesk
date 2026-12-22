@@ -1,0 +1,100 @@
+name: Linux
+
+# Builds the unsigned Linux .deb on a Linux runner, installs it the way a
+# person would, and runs the packaged smoke against the installed app. It
+# builds on Linux rather than cross-building for the reason the Windows job
+# builds on Windows: pnpm installs only the host platform's copy of each agent
+# SDK's native binary. The smoke runs the installed copy, not the unpacked
+# folder, because the package's install script is what sets up Chromium's
+# sandbox (an AppArmor profile on Ubuntu 24.04), and an app that only starts
+# from the build folder is not one a person can run. It runs for the same
+# changes as the Windows job.
+on:
+  push:
+    branches: [main, development]
+    paths:
+      - .github/workflows/linux.yml
+      - packages/desktop/package.json
+      - packages/desktop/electron/**
+      - packages/desktop/script/**
+      - packages/server/src/**
+      - packages/protocol/src/**
+      - packages/codex/src/**
+      - packages/transport-acp/src/**
+      - packages/adapter-codex/src/**
+      - packages/adapter-acp/src/**
+      - packages/cordis-host/src/**
+      - packages/plugins/src/**
+      - packages/lead/src/**
+      - packages/phone-link/src/**
+      - pnpm-lock.yaml
+  pull_request:
+    paths:
+      - .github/workflows/linux.yml
+      - packages/desktop/package.json
+      - packages/desktop/electron/**
+      - packages/desktop/script/**
+      - packages/server/src/**
+      - packages/protocol/src/**
+      - packages/codex/src/**
+      - packages/transport-acp/src/**
+      - packages/adapter-codex/src/**
+      - packages/adapter-acp/src/**
+      - packages/cordis-host/src/**
+      - packages/plugins/src/**
+      - packages/lead/src/**
+      - packages/phone-link/src/**
+      - pnpm-lock.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    name: Linux package (unsigned)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.4.1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+
+      - name: Build the package
+        working-directory: packages/desktop
+        run: pnpm run dist:linux
+
+      - name: Install it
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb ./packages/desktop/release/*.deb
+
+      - name: Smoke-test the installed app
+        working-directory: packages/desktop
+        timeout-minutes: 25
+        run: xvfb-run -a node script/smoke-windows-linux.mjs /opt/HarnessDesk/harnessdesk --record ${{ runner.temp }}/smoke-linux.json
+
+      - name: Upload the package
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: harnessdesk-linux-x64
+          path: |
+            packages/desktop/release/*.deb
+            ${{ runner.temp }}/smoke-linux.json
+          if-no-files-found: warn
+          retention-days: 14

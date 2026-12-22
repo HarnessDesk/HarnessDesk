@@ -31,11 +31,23 @@ export const PRIVATE_CLIENT_METHODS = {
   // A proposal to change its own settings: a card the person applies or declines. It changes nothing by itself.
   'lead/autonomy/propose': 'read',
   'lead/rules/propose': 'read',
+  // A project's table of plugin steps, and a proposal for one row: it waits beside the row for the person; the
+  // person's `consent/policy/set` is the only thing that changes a mode, and it is not on this door.
+  'consent/policy/read': 'read',
+  'consent/policy/propose': 'read',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
 export const CLI_ONLY_METHODS = {
   'brief/start': 'run',
   'brief/read': 'read',
+  'brief/list': 'read',
+  'brief/stop': 'run',
+  'flow/person-card': 'read',
+  // `harnessdesk plugin dev`'s reload of a plugin the person installed from a folder. A person's command, so no MCP
+  // client or Lead reaches it, and the host answers it only while Reload from the command line is on.
+  'plugin/reload': 'run',
+  // A project's run record, at the command line; plugins read it through the `runRecord` proposal.
+  'runRecord/read': 'read',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
 /** The methods the client door answers, each with the tier it needs. */
@@ -49,6 +61,7 @@ export const CLIENT_METHODS = {
   'goal/list': 'read',
   'goal/read': 'read',
   'team/intent': 'answer',
+  'team/card-result': 'read',
   'flow/catalog': 'read',
   'flow/source': 'read',
   'flow/preview': 'read',
@@ -65,6 +78,9 @@ export const CLIENT_METHODS = {
   'library/read': 'read',
   'library/definition': 'read',
   'library/usage': 'read',
+  // What the desk offers plugins, and one plugin by id: names and schemas, never a stored setting or a secret.
+  'plugin/api': 'read',
+  'plugin/describe': 'read',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
 /** The action, not the broad method name, grants the verb. Omitted and

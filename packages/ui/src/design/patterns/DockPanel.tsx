@@ -380,10 +380,8 @@ export const DockPanelTabs = ({
  * One tab, and the ✕ welded to it rather than inside it.
  *
  * A button inside a button is invalid markup and browsers resolve it by
- * dropping one of them — usually the one that was wanted. So the close control
- * is a sibling pulled back over the tab's own padding: it looks attached, it is
- * separately reachable by keyboard, and the tab's own click never has to guess
- * which of the two it was meant for.
+ * dropping one of them. The close control is a sibling with its own
+ * target and hover fill, and the pair shares one position in the strip.
  *
  * Every tab says its name, truncated rather than hidden. The Details column
  * this replaces showed the name only for the active tab, and that was right
@@ -467,7 +465,6 @@ export const DockPanelTab = ({
         'data-active:font-medium data-active:text-(--hd-foreground)',
         'group-data-[variant=line]/tabs-list:data-active:after:opacity-0',
         '[&_svg]:shrink-0',
-        onClose && 'pr-5',
         className,
       )}
       {...props}
@@ -483,7 +480,7 @@ export const DockPanelTab = ({
       )}
     </TabsTrigger>
     {onClose && (
-      <Button variant="ghost" size="sm"
+      <Button variant="ghost" size="icon-xs"
         type="button"
         aria-label={`Close ${label}`}
         title={`Close ${label}`}
@@ -535,22 +532,9 @@ export const DockPanelTab = ({
          * it here the paragraph above was a description of what the code did
          * not do, since one pointer anywhere in the panel still lit every ✕.
          */
-        /*
-         * `relative` is load-bearing, and its absence is the whole bug.
-         *
-         * The ✕ is pulled back over the tab's own right padding with `-ml-5`,
-         * and `TabsTrigger` is `position: relative` (it needs to be — the
-         * underline is an `::after` on it). A positioned element paints above
-         * a static one whatever the DOM order, so the trigger covered all 16px
-         * of this button and `elementFromPoint` at its centre returned the tab.
-         * It was painted, focusable and keyboard-operable, and no pointer could
-         * ever reach it: the ✕ did nothing when clicked. Positioning it puts it
-         * back on top, where being the later sibling wins.
-         */
         className={cn(
-          'relative -ml-5 inline-flex size-4 items-center justify-center rounded-(--hd-radius-sm) text-(--hd-muted-foreground) opacity-0 hover:bg-(--hd-hover) hover:text-(--hd-foreground) focus-visible:opacity-100 group-hover/tab:opacity-100 [&_svg]:size-3.5',
+          'size-(--hd-icon-target-sm) rounded-(--hd-radius-sm) text-(--hd-muted-foreground) opacity-0 focus-visible:opacity-100 group-hover/tab:opacity-100 [&_svg]:size-3.5',
           !closeOnHover && 'peer-data-active/tab:opacity-100',
-          unsaved !== undefined && 'ml-[calc(-1*var(--hd-icon-target-sm))] size-(--hd-icon-target-sm)',
           unsaved && 'opacity-100',
           unsaved !== undefined && 'group-focus-within/tab:opacity-100',
         )}

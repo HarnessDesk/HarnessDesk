@@ -62,7 +62,7 @@ export const DashboardTable = ({ kind, compact = false, children }: { readonly k
  * project open in the window says so in a chip on the name's line, since it leads out of rank. */
 export const DashboardProjectName = ({ name, parent, path, open, controls, toggle, current = false }: {
   name: string; parent?: string; path: string; open: boolean; controls?: string; toggle: () => void; current?: boolean
-}) => <Button variant="ghost" size="content-min" bordered={false} className="w-full min-w-0 items-baseline justify-start gap-(--hd-space-2) text-start"
+}) => <Button variant="ghost" size="content-min" bordered={false} edgePlate="inline" className="w-[stretch] min-w-0 items-baseline justify-start gap-(--hd-space-2) text-start"
   title={path} aria-label={parent ? `${parent}/${name}` : name} aria-expanded={open} aria-controls={controls} onClick={toggle}>
   <DisclosureChevron open={open} size="sm" />
   <span className={styles.projectIdentity}>{current

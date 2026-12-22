@@ -5,6 +5,7 @@ import { isAbsolute, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { LEAD_JOURNAL_BYTES, initialLeadState, parseLeadJournalRecord, prepareLeadJournalRecord, reduceLeadRecord, leadCheckpoint, parseLeadCheckpoint,
   type LeadJournalRecord, type LeadJournalStorage, type LeadState, type LeadJournalSecurity, type LeadJournalCheckpoint } from '@harnessdesk/lead'
+import { syncDirectory } from '../directory-sync.js'
 
 const zero = '0'.repeat(64)
 const SNAPSHOT_BYTES = 12 * 1024 * 1024
@@ -16,7 +17,6 @@ const criticalRecord = (record: LeadJournalRecord): boolean =>
   ['management', 'invalidate-results', 'restore-result', 'resume', 'start-resolution', 'stop', 'mention-stop-once', 'person-stop-after-mention', 'person-stop-process-retry', 'person-stop-process-done', 'stop-effects-done', 'card-decision', 'reconciliation', 'recovery-report', 'recovery-block', 'recovery-resolved', 'decision', 'dispatch-start', 'result'].includes(record.type) ||
   record.type === 'attempt' && (record.kind === 'read' || record.method === 'flow/execution/stop' || record.method === 'team/intent' && record.action === 'abandon')
 const checksum = (record: LeadJournalRecord | LeadJournalCheckpoint, previous: string) => createHash('sha256').update(JSON.stringify({ record, previous })).digest('hex')
-const syncDirectory = async (path: string) => { const file = await fs.open(path, 'r'); try { await file.sync() } finally { await file.close() } }
 const hashFile = async (path: string): Promise<string> => {
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(path)) hash.update(chunk)

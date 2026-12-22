@@ -768,7 +768,41 @@ submenu's `title`. A runtime that describes every choice well still gets one
 line per row, because the person opening the menu already knows what they came
 to pick, and a menu that explains itself on every row has explained nothing. The
 lines that stay are not explanations: a refusal (the reason a row is greyed),
-"Nothing matches" in a filter, and a model the agent can no longer serve.
+"Nothing matches" in a filter, and a model the agent can no longer serve. A
+permission level the adapter marks `risk: 'high'` wears a **Risky** chip on its
+label line rather than its sentence, and a fact the adapter states about a whole
+list (what Manual still runs without asking, or that Workspace write asks before
+each edit on a Windows desk whose sandbox is not ready) is one note under it.
+
+**A row that is only waiting says nothing.** A boolean `disabled` shows the
+row's `title` as its reason, which is right for a refusal and wrong for a row
+greyed because another of the menu's actions is running: the Git pane's More
+menu printed all five of its hovers the moment a fetch began, and every agent
+under *Installed on this Mac* printed its Add sentence while another was being
+added. Such a row is `busy`: out of reach, no line, its title still on hover.
+The row that is running already says what is happening ("Adding…",
+"Refreshing models…"), and a refusal the row has of its own still shows.
+
+**A refusal the whole group shares is said once.** A refusal is earned — it is
+the fact that varies — until every row in the group carries the same one. A
+wrapped Team's menus printed *"This Team is wrapped"* under Rename, Run again…
+and Stop run…, and under every action on a board card; a stopped Seat's menu
+printed *"This Seat is stopped. Open its conversation to read the kept
+history."* under six of its seven rows; a model the agent will not change while
+it works said so in a note and again under every model. Those rows go in a
+`MenuGroup` with that `refusal`: the group opens on the reason as one
+`MenuNote`, and its rows are dim with no line. The reason is still each row's —
+its hover, and, through the note, its accessible description — so the arrows
+still stop on a refused row and a screen reader still says why. A row the reason
+does not touch stays outside the group (a wrapped Team's **Open pull request**
+leads its menu; a stopped Seat's **Open conversation** sits above the note, and
+the group opens on a rule after it so the note does not read as that row's
+second line), and a reason only one row has stays on that row. The room composer says a member
+refusal once too when every member shares it, in words written for all of them
+("No member has a mode setting."). The top bar's More draws the rows a page adds
+as data, so it takes the reason as data too: a page's `moreRefusal`
+(`extraMoreRefusal` on `TopBar`) puts those rows in the group, which is how a
+wrapped Team's board says it once above **Hand out** and **Start with a team**.
 
 ### An earned line has to arrive whole
 
@@ -1183,7 +1217,9 @@ The hover plate of a rail head, a card's own fold ("Details") and a small
 list row in a card (`ListRows surface="panel"`) spans the whole row and
 stands 4px inside the card's border, so the words keep 8px of air on both
 sides and stay on the 12px row edge: lighting a row never moves it, never
-paints the card's edge, and is never shorter than the row. A trailing icon
+paints the card's edge, and is never shorter than the row. When a closed
+fold ends the card, the same 4px separates its fill from the bottom edge.
+A trailing icon
 button there (`edge="end"`, `triggerEdge="end"`) pulls its glyph onto the
 same edge as the words, so the plate's air is even at both ends.
 

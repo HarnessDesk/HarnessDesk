@@ -31,6 +31,7 @@ import { Workbench } from '../panels/Workbench'
 import { ShellProvider } from '../panels/views'
 import { Toaster } from '../design'
 import { Notices } from '../components/Notices'
+import { PluginReview } from '../components/PluginReview'
 import { conversationAttention, useConversationOrder } from '../components/SessionTree'
 import { PhoneAsk } from '../components/PhoneSettings'
 import { CommandPalette } from '../components/CommandPalette'
@@ -600,8 +601,9 @@ export const App = () => {
     onOpenSettings={section=>openSettingsAt(section??'runtimes',null)} onOpenLibrary={()=>openSettingsAt('library',null)}
     onOpenAgents={()=>openAgents()} onOpenTeams={openTeams} onOpenFlows={()=>openPage({kind:'flows',root:null,id:null,origin:null})} onOpenUsage={openUsage} onBrowseFolders={chooseFolder}
     onSignIn={runtime=>setSignInOpen(runtime??true)} onSearch={()=>setPaletteOpen(true)}
-    activeDestination={pageActive && current.kind!=='settings' && current.kind!=='changes-review'?current.kind
+    activeDestination={pageActive && current.kind!=='settings' && current.kind!=='changes-review' && current.kind!=='app'?current.kind
       :null}
+    activeApp={pageActive && current.kind==='app'?current.id:null}
     settings={pageActive && settingsSection?{section:settingsSection,onSection:section=>openSettingsAt(section,null),
       onBack:()=>{void store.leaveSettings()}}:undefined}/>
   const frameOwner=(pageActive?`destination:${current.kind}`:null)
@@ -666,6 +668,8 @@ export const App = () => {
           onClose={cancelled => store.closeRaceStart(cancelled)}
         />
       )}
+      {/* A save from the command line whose plugin now asks for something new: the same dialog as any update. */}
+      <PluginReview />
       {/* One mount for the sheet every door that starts an Agent can raise. */}
       {seatRefusal && (
         <SeatSheet

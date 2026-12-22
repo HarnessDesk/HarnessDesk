@@ -26,10 +26,10 @@ test('runner admission shares the input-selection job instead of queuing another
   }
 })
 
-test('browser CI sizes its shards to the work, up to sixteen, with time for setup and reports (#1140)', () => {
+test('browser CI uses the planner’s shard count and leaves time for setup and reports (#1140)', () => {
   const browser = job('ui-system-browser')
   assert.match(browser, /^    name: UI system browser integration shard \$\{\{ matrix.shard \}\}\/\$\{\{ needs.changes.outputs.shard_count \}\}$/m)
-  // The matrix is the plan's own list (one to sixteen, never empty), so the deal and the matrix cannot disagree.
+  // The matrix is the plan's own nonempty list, so the deal and the matrix cannot disagree.
   assert.match(browser, /^        shard: \$\{\{ fromJSON\(needs.changes.outputs.shards\) \}\}$/m)
   assert.match(browser, /^    timeout-minutes: 40$/m)
   // Dealt by measured time, not by Playwright's count of tests (script/ci-browser-shards.mjs):
@@ -93,6 +93,14 @@ test('unsigned packaging proves the app builds without retaining an unused bundl
   assert.doesNotMatch(packaging, /actions\/upload-artifact@|HarnessDesk-unsigned/)
   // Failure diagnostics, the full-run records, Node test timings and tree proof.
   assert.equal([...workflow.matchAll(/uses: actions\/upload-artifact@/g)].length, 10)
+})
+
+test('macOS packaging runs the sandbox suite against the Node inside the built app', () => {
+  const packaging = job('package')
+  assert.match(packaging, /^    runs-on: macos-15$/m)
+  assert.match(packaging, /name: Build app bundle[\s\S]+name: Test bundled plugin sandbox/)
+  assert.match(packaging, /release\/mac\*\/HarnessDesk\.app\/Contents\/Resources\/lead-node\/bin\/node/)
+  assert.match(packaging, /HARNESSDESK_SANDBOX_TEST_NODE="\$\{runtimes\[0\]\}" \\\n\s+node --test packages\/extension-host\/dist\/test\/sandbox\.test\.js$/m)
 })
 
 // Execute the workflow's actual shell, so the required checks cannot report
@@ -245,18 +253,18 @@ test('Node tests run as the manifest deals them, each on its group’s runtime, 
   for (const gone of ['node-e2e', 'lead-e2e']) assert.throws(() => job(gone), undefined, `${gone} is dealt by the manifest now`)
 })
 
-const GATE_PARTS = [['node-tests', 'NODE_TESTS_RESULT'], ['ui-tests', 'UI_TESTS_RESULT'], ['gates', 'GATES_RESULT'], ['ios-native-tests', 'IOS_NATIVE_RESULT']]
+const GATE_PARTS = [['node-tests', 'NODE_TESTS_RESULT'], ['ui-tests', 'UI_TESTS_RESULT'], ['gates', 'GATES_RESULT'], ['ios-native-tests', 'IOS_NATIVE_RESULT'], ['plugins', 'PLUGINS_RESULT']]
 
 test('the gate check waits for every part of the gate and packaging waits for it', () => {
   const gate = job('verify')
   assert.ok(gate.includes("|| 'Build, typecheck, test'"))
-  assert.match(gate, /^    needs: \[node-tests, ui-tests, gates, ios-native-tests\]$/m)
+  assert.match(gate, /^    needs: \[changes, node-tests, ui-tests, gates, ios-native-tests, plugins\]$/m)
   assert.match(gate, /^    runs-on: ubuntu-latest$/m)
   for (const [part, key] of GATE_PARTS) {
     assert.ok(gate.includes(`${key}: \${{ needs.${part}.result }}`), key)
     // Each part builds what it runs against: none of them borrows another's checkout.
     if (part === 'ios-native-tests') { assert.match(job(part), /runs-on: macos-15/); assert.match(job(part), /run: node script\/test-ios-control\.mjs/); continue }
-    if (part !== 'ui-tests') assert.match(job(part), part === 'node-tests' ? /^      - name: Build\n        run: pnpm run build:node$/m : /^      - name: Build\n        run: pnpm run build$/m, `${part} builds`)
+    if (part !== 'ui-tests') assert.match(job(part), part === 'node-tests' || part === 'plugins' ? /^      - name: Build\n        run: pnpm run build:node$/m : /^      - name: Build\n        run: pnpm run build$/m, `${part} builds`)
     else assert.match(job(part), /^    needs: \[changes, ui-typecheck, ui-unit-tests\]$/m, 'UI tests aggregates jobs that build their own inputs')
   }
   assert.match(job('package'), /^    needs: verify$/m)
@@ -272,6 +280,24 @@ test('the gate check passes only when every part succeeded', () => {
       assert.match(output.stdout, new RegExp(`${part} did not succeed`))
     }
   }
+})
+
+test('the plugins part may be left out only when the planner ran and left it out', () => {
+  const all = Object.fromEntries(GATE_PARTS.map(([, key]) => [key, 'success']))
+  const plugins = job('plugins')
+  assert.match(plugins, /^    needs: changes$/m)
+  assert.match(plugins, /^    if: needs\.changes\.outputs\.plugins == 'true'$/m)
+  assert.match(plugins, /^          node-version: 26$/m)
+  assert.match(plugins, /^        run: node script\/plugins-out-of-process\.mjs$/m)
+  assert.ok(job('changes').includes('      plugins: ${{ steps.paths.outputs.plugins }}'))
+  const leftOut = { ...all, PLUGINS_RESULT: 'skipped', CHANGES_RESULT: 'success', PLUGINS_SELECTED: 'false' }
+  assert.equal(runAggregate('verify', leftOut).status, 0)
+  for (const [key, value] of [['PLUGINS_SELECTED', 'true'], ['PLUGINS_SELECTED', ''], ['CHANGES_RESULT', 'failure']]) {
+    const output = runAggregate('verify', { ...leftOut, [key]: value })
+    assert.equal(output.status, 1, `${key}=${value}`)
+    assert.match(output.stdout, /plugins did not succeed/)
+  }
+  assert.equal(runAggregate('verify', { ...leftOut, PLUGINS_RESULT: 'failure' }).status, 1, 'a failure is never left out')
 })
 
 test('changes compares the merge to its first parent and falls back on failed diff', () => {

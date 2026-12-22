@@ -14,6 +14,7 @@ import { cacheTextSize, cachedTextSize, isTextSize, stepTextSize, type TextSize 
 import { applicableLevels, draftCarriedOf, readCarriedLevels, withCarriedLevel } from '../lib/carried-levels'
 import { readLastModels, startingModel, withLastModel } from '../lib/last-models'
 import { approvalsProjectOf, draftApprovalsOf, draftApprovalsProject, draftStartFolder, hostApprovalsIn, withStartingApprovals, type HostApprovals } from '../lib/folder-approvals'
+import { isGitNotInstalled } from '../lib/git-view'
 import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
 import { browserProfileSession, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
@@ -52,6 +53,8 @@ import {
   QUESTION_WAIT_PREFERENCE,
   questionWaitOf,
   type QuestionWait,
+  JOB_WAKE_PREFERENCE,
+  jobWakeOf,
   ARCHIVE_WORKTREE_PREFERENCE,
   DEFAULT_ARCHIVE_WORKTREE,
   archiveWorktreeOf,
@@ -60,6 +63,8 @@ import {
   canonicalTranscriptBody,
   PendingConversationNotices,
   PendingTranscript,
+  APPROVAL_EXPIRED,
+  networkDestination,
   readRuntimeNotices,
   runtimeNoticeKey,
   orderTasks,
@@ -143,6 +148,8 @@ import {
   type TriggerHistoryPage,
   type TriggerPreferences,
   type McpStartsView,
+  type NewSignIn,
+  type PluginSecretWrite,
   type BrowserSitesChange,
   type BrowserSitesView,
   type TriggerProjectView,
@@ -174,6 +181,7 @@ import {
   type GoalSeatRequest,
   type GoalView,
   type HostParams,
+  type HostResult,
   type Lane,
   type LanePreferences,
   type SessionPointer,
@@ -209,6 +217,7 @@ import {
   type TriggerSource,
   type WritableAuthoringTarget,
   isNoticeTurn,
+  NO_MODELS_AVAILABLE,
 } from '@harnessdesk/protocol'
 
 import { staleDefaults, type StaleDefault } from '../lib/composer-slots'
@@ -356,6 +365,7 @@ import {
 import { defaultArea, permits } from '../panels/views'
 import { applyLoginAwaitsCode, applyLoginCompleted, startedLogin, type LoginState } from './login'
 import { readCustomPresets, type AgentPreset } from './presets'
+import { readHiddenApps } from './app-pages'
 import { Transport, transportUrl } from '../lib/transport'
 import { requestChangesReveal } from '../lib/changes-reveal'
 import { HostClockController } from './host-clock'
@@ -689,6 +699,19 @@ export class AppStore {
     return this.#writePreference({ [QUESTION_WAIT_PREFERENCE]: value }, 'How long a question waits when nobody is here')
   }
 
+  /** Whether a background job's end may open a turn in the idle conversation that started it (Settings › Permissions). */
+  async loadJobWake(): Promise<boolean> {
+    try {
+      return jobWakeOf(await this.transport.request('app/state/get', {}))
+    } catch {
+      return true
+    }
+  }
+
+  async setJobWake(value: boolean): Promise<boolean> {
+    return this.#writePreference({ [JOB_WAKE_PREFERENCE]: value }, 'Whether a job’s end wakes the agent')
+  }
+
   /** What archiving does with a conversation's worktree and its branch (Settings › Archive). */
   async loadArchiveWorktree(): Promise<ArchiveWorktreeMode> {
     try {
@@ -831,7 +854,7 @@ export class AppStore {
       if (!side) continue
       this.#carryOnChanged(next, { runtime: side.runtime, sessionId: side.sessionId }, stamp)
     }
-    this.#carryOnInbox(() => this.#settleAnsweredCarryOn())
+    this.#whenInboxReady(() => this.#settleAnsweredCarryOn())
   }
 
   /** Kept carry-on copies already re-read in this window. */
@@ -934,13 +957,13 @@ export class AppStore {
     if (incident) carryOnIncidents.set(at, incident)
     else carryOnIncidents.delete(at)
     this.#patch({ carryOnIncidents })
-    this.#carryOnInbox(() => this.#keepCarryOn(previous, incident))
+    this.#whenInboxReady(() => this.#keepCarryOn(previous, incident))
   }
 
   /** Inbox work runs against the kept inbox and the real notice policy, so it waits for the preferences. */
-  #carryOnInbox(work: () => void): void {
+  #whenInboxReady(work: () => void): void {
     if (this.#snapshot.preferencesLoaded) work()
-    else this.#carryOnInboxPending.push(work)
+    else this.#pendingInboxWork.push(work)
   }
 
   #keepCarryOn(previous: CarryOnIncidentView | undefined, incident: CarryOnIncidentView | null): void {
@@ -997,6 +1020,36 @@ export class AppStore {
       this.resultNotice('error', `Letting MCP clients start work could not be saved. ${describe(error)}`)
       return null
     }
+  }
+
+  listSignIns() {
+    return this.transport.request('app/signIns/list', {})
+  }
+
+  addSignIn(input: NewSignIn) {
+    return this.transport.request('app/signIns/add', input)
+  }
+
+  replaceSignIn(id: string, password: string) {
+    return this.transport.request('app/signIns/replace', { id, password })
+  }
+
+  removeSignIn(id: string) {
+    return this.transport.request('app/signIns/remove', { id })
+  }
+
+  /** A plugin's declared secrets: whether each is set, whose and its role. Never a value. */
+  listPluginSecrets(pluginId: string) {
+    return this.transport.request('plugin/secrets/list', { pluginId })
+  }
+
+  /** Stores one secret for a plugin. The value goes to the host and the answer carries none. */
+  setPluginSecret(input: PluginSecretWrite) {
+    return this.transport.request('plugin/secrets/set', input)
+  }
+
+  removePluginSecret(pluginId: string, name: string) {
+    return this.transport.request('plugin/secrets/remove', { pluginId, name })
   }
 
   /** Settings › Browser › Sites: the local default and the standing rules. `null` when the desk cannot say. */
@@ -1102,7 +1155,7 @@ export class AppStore {
    * write landed, or before a reconnect flushed it, never undoes it. A read
    * dropped that way is read again: at once when the write has finished, or
    * when the last one in flight settles (`#carryOnRulesStale`). Inbox work waits for the kept inbox and the
-   * notice policy (`#carryOnInboxPending`).
+   * notice policy (`#pendingInboxWork`).
    */
   #carryOnSeq = 0
   readonly #carryOnTouched = new Map<string, number>()
@@ -1110,7 +1163,7 @@ export class AppStore {
   #carryOnWrites = 0
   #carryOnRulesStale = false
   #carryOnIdleWaiters: (() => void)[] = []
-  #carryOnInboxPending: (() => void)[] = []
+  #pendingInboxWork: (() => void)[] = []
   // This authority is preparatory only: no body is evicted until the Host's
   // complete notification and durable-receipt guarantees are enabled.
   readonly #transcriptAuthority = new Map<SessionKey, { watermark: TranscriptWatermark; lastFingerprint: string | null; sessionFingerprint: string }>()
@@ -2107,6 +2160,10 @@ export class AppStore {
             void this.loadAccounts({ background: true })
           }
         }
+        if (notification.method === 'jobs/changed') {
+          // The whole list, as `jobs/list` answers it: replaced, never merged.
+          this.#patch({ pluginJobs: notification.params.jobs })
+        }
         if (notification.method === 'runtime/infoChanged') {
           // Replace, never merge: the host sends the whole description, and
           // a field that went away (an update that was installed) must go.
@@ -2468,6 +2525,9 @@ export class AppStore {
           // Chat and seat questions alike: a seat already waiting on a person, or one a dropped link took away, comes back.
           if (previous !== 'open') void this.loadCarryOn()
           if (previous === 'reconnecting' && this.#harnessDeskAccountRequested) void this.loadHarnessDeskAccount()
+          // A job that ended while the link was down sent its `jobs/changed` to no one, and a restarted desk has
+          // marked what it left running as interrupted: a Jobs list already read is read again.
+          if (previous !== 'open' && this.#snapshot.pluginJobs !== null) void this.refreshJobs()
         }
       },
     })
@@ -2979,6 +3039,9 @@ export class AppStore {
   #tellDraftOptionsFailure(runtime: RuntimeId, error: unknown, from: 'draft' | 'live'): void {
     const failure = describe(error)
     if (STOPPED_UNDER_IT.test(failure)) return
+    // An agent with no model to start on says so on the draft itself, in its runtime's own sentence
+    // (`RuntimeInfo.modelsUnavailable`); a toast would only say it twice.
+    if (from === 'draft' && (error as { code?: unknown } | null)?.code === NO_MODELS_AVAILABLE) return
     // The draft's own read speaks only for the agent chosen, and once per failure (#2332); a live
     // option change re-reads for the conversation that changed, and says every refusal it meets.
     if (from === 'draft') {
@@ -5866,7 +5929,18 @@ export class AppStore {
       if (this.#snapshot.draftPlace !== null) return this.#draftStart(text)
       workspace = this.#snapshot.workspace
       if (!checked || workspace.git === undefined) {
-        this.resultNotice('error', 'Could not check this folder’s Git state. Try again, or explicitly choose Local.')
+        const pane = this.#snapshot.layout.focused
+        const draft = draftIdOf(this.#snapshot, pane)
+        this.resultNotice('error', 'Could not check this folder’s Git state. Try again, or choose Local.', {
+          label: 'Use Local',
+          run: () => {
+            if (navigation === this.#navigationEpoch && runtime === this.#snapshot.activeRuntime &&
+              pane === this.#snapshot.layout.focused && draft === draftIdOf(this.#snapshot, pane) &&
+              this.#snapshot.workspace?.path === root && this.#snapshot.draftPlace === null) {
+              this.startDraftIn(null, { remember: false })
+            }
+          },
+        }, undefined, `draft-git:${draft}`)
         return null
       }
     }
@@ -10877,6 +10951,20 @@ export class AppStore {
    * conversation (Send later).
    */
   async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: (message: string) => void): Promise<boolean> {
+    return this.#queue(input, key, sendAt, onRefusal, false)
+  }
+
+  /**
+   * The reason for a refusal the person just gave, as their next message. It
+   * goes next — ahead of anything waiting, and past the hold a turn that the
+   * refusal itself ended would put on the queue — because it is the answer to
+   * what the agent asked. False when it did not get anywhere, as `queue`.
+   */
+  async queueDeclineReason(input: readonly UserContent[], key: SessionKey): Promise<boolean> {
+    return this.#queue(input, key, undefined, undefined, true)
+  }
+
+  async #queue(input: readonly UserContent[], key: SessionKey | null, sendAt: number | undefined, onRefusal: ((message: string) => void) | undefined, afterDeny: boolean): Promise<boolean> {
     if (!key) {
       key = await this.#startDraft(input)
       if (!key) return false
@@ -10887,7 +10975,7 @@ export class AppStore {
       return false
     }
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }) }))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }), ...(afterDeny ? { afterDeny: true as const } : {}) }))
       return true
     } catch (error) {
       this.#dropFirstSend(key)
@@ -10965,7 +11053,8 @@ export class AppStore {
     if (!key) return 'unsupported'
     const owner = address(key).runtime
     const runtime = this.#snapshot.runtimes.find(entry => entry.id === owner)
-    if (runtime ? !runtime.capabilities.backgroundTasks : this.#runtimeAbsent(owner)) return 'unsupported'
+    // An agent that keeps no list of its own still has the desk's: the plugin jobs and servers the host runs for it.
+    if (!runtime && this.#runtimeAbsent(owner)) return 'unsupported'
     try {
       // As with seat metadata, do not interrupt an already-running restore or
       // start one just to read the task list.
@@ -11038,10 +11127,20 @@ export class AppStore {
     }
   }
 
+  // A response can cross a withdrawal on the wire, after the optimistic
+  // removal. Remember only its address, never the person's answer.
+  readonly #expiredApprovals = new Set<string>()
+
   async respondToApproval(key: SessionKey, id: ApprovalId, decision: ApprovalDecision): Promise<ApprovalResponseResult> {
     const pending = this.#snapshot.approvals.find(
       (entry) => entry.key === key && entry.approval.id === id,
     )
+    const token = JSON.stringify([key, id])
+    const expired = () => {
+      this.resultNotice('info', APPROVAL_EXPIRED)
+      return { ok: false as const, message: APPROVAL_EXPIRED }
+    }
+    if (this.#expiredApprovals.has(token)) return expired()
     if (!pending) return { ok: true }
     const { runtime, id: sessionId } = splitSessionKey(key)
     const releaseTranscript = this.retainTranscript(runtime, sessionId)
@@ -11049,13 +11148,15 @@ export class AppStore {
     // `approval/resolved`, and leaving a dead dialog up is worse than a flicker.
     this.#patch({ approvals: this.#snapshot.approvals.filter((entry) => entry !== pending) })
     try {
-      await this.transport.request('approval/respond', {
+      const receipt = await this.transport.request('approval/respond', {
         ...address(key),
         approvalId: id,
         decision,
       })
+      if (receipt?.outcome === 'expired' || this.#expiredApprovals.has(token)) return expired()
       return { ok: true }
     } catch (error) {
+      if (this.#expiredApprovals.has(token)) return expired()
       const message = describe(error)
       this.resultNotice('error', message)
       // A newer request may have reused this id while the older one was
@@ -11292,6 +11393,7 @@ export class AppStore {
         profile,
         appIcon,
         customPresets: readCustomPresets(preferences['customPresets']),
+        hiddenApps: readHiddenApps(preferences['hiddenApps']),
         planEdits,
         listPrefs,
         teamsPrefs: readTeamsPrefs(preferences['teamsPrefs']),
@@ -11354,9 +11456,9 @@ export class AppStore {
       this.#patch({ preferencesLoaded: true })
     }
     this.#drainPendingPersonNotices()
-    const carryOn = this.#carryOnInboxPending
-    this.#carryOnInboxPending = []
-    for (const work of carryOn) work()
+    const pendingWork = this.#pendingInboxWork
+    this.#pendingInboxWork = []
+    for (const work of pendingWork) work()
     void this.#rewordKeptCarryOn()
     const info = this.#pendingInfo
     this.#pendingInfo = []
@@ -11389,6 +11491,7 @@ export class AppStore {
   }
 
   readonly #workspaceGitReads = new Map<string, { next?: Promise<boolean> }>()
+  #noticedMissingGit = false
 
   /** Refresh a menu's checkout without opening it or reordering recent folders. */
   refreshWorkspaceGit(root: string): Promise<boolean> {
@@ -11400,7 +11503,12 @@ export class AppStore {
     this.#workspaceGitReads.set(target, read)
     const pending = (async (): Promise<boolean> => {
       try {
-        const status = await this.transport.request('git/status', { root: target, ...(folder ? { expectedFolder: folder } : {}) })
+        let missingGit = false
+        const status = await this.transport.request('git/status', { root: target, ...(folder ? { expectedFolder: folder } : {}) }).catch(error => {
+          if (!isGitNotInstalled(error)) throw error
+          missingGit = true
+          return null
+        })
         // Older callers follow the newer result, even if it already finished
         // and left the map. A superseded read is not a failed first send.
         if (read.next) return read.next
@@ -11417,6 +11525,10 @@ export class AppStore {
           workspaces: this.#snapshot.workspaces.map(update),
           workspaceGitFacts: facts,
         })
+        if (missingGit && current?.path === root && !this.#noticedMissingGit) {
+          this.#noticedMissingGit = true
+          this.resultNotice('info', 'Git is not installed, so conversations here run in the folder itself.')
+        }
         return true
       } catch { return read.next ?? false /* Keep established facts when the latest read fails. */ }
       finally {
@@ -12698,6 +12810,117 @@ export class AppStore {
     } catch {
       // A build with no extension kernel is a valid configuration.
     }
+    try {
+      this.#patch({ proposedApi: await this.transport.request('plugin/proposedApi/read', {}) ?? null })
+    } catch {
+      // An older host has no such switch; the row stays away.
+    }
+    await this.loadProjectPlugins()
+    try {
+      this.#patch({ pluginReload: await this.transport.request('plugin/reload/read', {}) ?? null })
+    } catch {
+      // An older host has no such switch; the row stays away.
+    }
+  }
+
+  /** The open project's plugins, as the host stands them against what is installed. */
+  async loadProjectPlugins(): Promise<void> {
+    try {
+      this.#patch({ projectPlugins: await this.transport.request('plugin/project/read', {}) ?? null })
+    } catch {
+      // An older host reads no project file; the section stays away.
+      this.#patch({ projectPlugins: null })
+    }
+  }
+
+  /** Writes an installed plugin's version range, build and source into the open project's file. */
+  async pinPluginToProject(pluginId: string): Promise<void> {
+    try {
+      this.#patch({ projectPlugins: await this.transport.request('plugin/project/pin', { pluginId }) })
+      this.resultNotice('info', 'Pinned in .harnessdesk/plugins.json.')
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  /** Reload from the command line: whether `harnessdesk plugin dev` may reload plugins on this desk. */
+  async setPluginReload(allowed: boolean): Promise<void> {
+    try {
+      this.#patch({ pluginReload: await this.transport.request('plugin/reload/allow', { allowed }) })
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  /** Manifests the person closed the review of, by plugin: the same one is not put to them again. */
+  readonly #reviewsClosed = new Map<string, string>()
+
+  /** Closes the install dialog a changed manifest opened, whether it was installed or not. */
+  closePluginReview(): void {
+    const review = this.#snapshot.pluginReview
+    if (!review) return
+    this.#reviewsClosed.set(review.pluginId, review.manifestDigest)
+    this.#patch({ pluginReview: null })
+  }
+
+  /** Allow proposed APIs: the host starts or stops the plugins that name them before it answers. */
+  async setProposedApi(allowed: boolean): Promise<void> {
+    try {
+      this.#patch({ proposedApi: await this.transport.request('plugin/proposedApi/set', { allowed }) })
+      await this.loadPlugins()
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  /**
+   * Asks the sources of installed plugins whether they have something newer,
+   * or of one plugin. Only when asked: Customize › Plugins asks when it opens
+   * and on Check for updates; nothing asks on a timer.
+   */
+  async checkPluginUpdates(pluginId?: string): Promise<void> {
+    try {
+      const result = await this.transport.request('plugin/updates/check', pluginId !== undefined ? { pluginId } : {})
+      const earlier = this.#snapshot.pluginUpdates
+      // A check of one plugin replaces only that plugin's answer.
+      this.#patch({
+        pluginUpdates: pluginId === undefined || !earlier ? result : {
+          checkedAt: result.checkedAt,
+          updates: [...earlier.updates.filter(update => update.pluginId !== pluginId), ...result.updates],
+        },
+      })
+    } catch (error) {
+      // An older host has no update check; the rows simply offer none.
+      if (pluginId !== undefined) this.resultNotice('error', describe(error))
+    }
+  }
+
+  /** Puts back the copy a plugin's last update replaced. */
+  async rollbackPlugin(pluginId: string): Promise<void> {
+    const name = this.#snapshot.plugins.find(plugin => plugin.identity.id === pluginId)?.identity.name ?? pluginId
+    try {
+      await this.transport.request('plugin/rollback', { pluginId })
+      await this.loadPlugins()
+      const version = this.#snapshot.plugins.find(plugin => plugin.identity.id === pluginId)?.identity.version
+      this.resultNotice('info', version ? `${name} is back at ${version}.` : `${name} is back to its earlier copy.`)
+      await this.checkPluginUpdates(pluginId)
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  /** The plugin index, read again from its address when `refresh` is true. */
+  async readPluginIndex(refresh = false): Promise<void> {
+    try {
+      this.#patch({ pluginIndex: await this.transport.request('plugin/index/read', refresh ? { refresh } : {}) })
+    } catch {
+      // An older host has no index; the setting stays away.
+    }
+  }
+
+  /** Sets the plugin index's address, or clears it with null; the host reads it at once. Throws why an address is refused. */
+  async setPluginIndex(url: string | null): Promise<void> {
+    this.#patch({ pluginIndex: await this.transport.request('plugin/index/set', { url }) })
   }
 
   async setPluginEnabled(pluginId: string, enabled: boolean): Promise<void> {
@@ -12709,10 +12932,42 @@ export class AppStore {
     }
   }
 
-  async uninstallPlugin(pluginId: string): Promise<void> {
+  /** Hides a plugin's own screen from the sidebar, or shows it again; it stays in Customize › Plugins either way. */
+  async setAppHidden(pluginId: string, hidden: boolean): Promise<void> {
+    const rest = this.#snapshot.hiddenApps.filter(id => id !== pluginId)
+    const hiddenApps = hidden ? [...rest, pluginId] : rest
+    this.#patch({ hiddenApps })
     try {
-      await this.transport.request('plugin/uninstall', { pluginId })
+      await this.transport.request('app/state/set', { patch: { hiddenApps } })
+    } catch (error) {
+      this.resultNotice('warning', describe(error))
+    }
+  }
+
+  /** Starts a plugin's process again: off and on, which also clears a crash the desk stopped restarting. */
+  async restartPlugin(pluginId: string): Promise<void> {
+    try {
+      await this.transport.request('plugin/setEnabled', { pluginId, enabled: false })
+      await this.transport.request('plugin/setEnabled', { pluginId, enabled: true })
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    } finally {
       await this.loadPlugins()
+    }
+  }
+
+  /** What a plugin's process wrote to stderr lately, and how it ended. */
+  async readPluginLog(pluginId: string): Promise<readonly string[]> {
+    return (await this.transport.request('plugin/log', { pluginId })).lines
+  }
+
+  /** Removes an installed plugin, and its stored secrets unless `keepSecrets`. */
+  async uninstallPlugin(pluginId: string, options: { readonly keepSecrets?: boolean } = {}): Promise<void> {
+    try {
+      await this.transport.request('plugin/uninstall', { pluginId, ...(options.keepSecrets ? { keepSecrets: true } : {}) })
+      await this.loadPlugins()
+      // Hiding an app is a choice about this copy: one installed again starts shown.
+      if (this.#snapshot.hiddenApps.includes(pluginId)) await this.setAppHidden(pluginId, false)
       this.resultNotice('info', 'Plugin uninstalled.')
     } catch (error) {
       this.resultNotice('error', describe(error))
@@ -12725,10 +12980,11 @@ export class AppStore {
   ): Promise<void> {
     try {
       await this.transport.request('plugin/configure', { pluginId, config })
-      await this.loadPlugins()
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
+    // The host may have saved the settings before the plugin failed to apply them.
+    await this.loadPlugins()
   }
 
   /**
@@ -12736,19 +12992,72 @@ export class AppStore {
    * a command that ran and failed reports its own error here and reads as
    * handled, so the caller does not add a second, wronger message.
    */
-  async runCommand(name: string, argument: string): Promise<boolean> {
+  async runCommand(name: string, argument: string, owner?: string): Promise<boolean> {
     try {
       const key = this.#snapshot.activeSessionKey
       const result = await this.transport.request('command/run', {
         name,
         argument,
         ...(key ? address(key) : {}),
+        ...(owner ? { owner } : {}),
       })
       return result.handled
     } catch (error) {
       this.resultNotice('error', describe(error))
       return true
     }
+  }
+
+  // ------------------------------------------------------------ plugin jobs
+
+  /** Reads the desk's plugin jobs, for the Jobs list's first paint. `jobs/changed` keeps it current after. */
+  async refreshJobs(): Promise<void> {
+    try {
+      this.#patch({ pluginJobs: await this.transport.request('jobs/list', {}) })
+    } catch (error) {
+      this.resultNotice('warning', describe(error))
+    }
+  }
+
+  /**
+   * Starts a job from a plugin's panel: `owner` is the panel's plugin. The
+   * job belongs to the conversation in front, when there is one.
+   */
+  async startJob(owner: string, kind: string, input?: Readonly<Record<string, unknown>>): Promise<void> {
+    try {
+      const key = this.#snapshot.activeSessionKey
+      const job = await this.transport.request('jobs/start', {
+        owner,
+        kind,
+        ...(input ? { input } : {}),
+        ...(key ? address(key) : {}),
+      })
+      this.resultNotice('info', `${job.title} started. It runs in the background.`)
+    } catch (error) {
+      this.resultNotice('error', describe(error))
+    }
+  }
+
+  async stopJob(jobId: string): Promise<void> {
+    try {
+      const { stopped } = await this.transport.request('jobs/stop', { jobId })
+      if (!stopped) {
+        this.resultNotice('info', 'That job had already finished.')
+        void this.refreshJobs()
+      }
+    } catch (error) {
+      this.resultNotice('warning', describe(error))
+    }
+  }
+
+  /** One job's log and the facts of what it made. */
+  readJob(jobId: string): Promise<HostResult<'jobs/read'>> {
+    return this.transport.request('jobs/read', { jobId })
+  }
+
+  /** A piece of an artifact a panel shows; `owner` is the panel's plugin. */
+  readArtifact(owner: string, reference: string, offset: number, length: number): Promise<HostResult<'artifacts/read'>> {
+    return this.transport.request('artifacts/read', { owner, reference, offset, length })
   }
 
   // ------------------------------------------------------------------ private
@@ -12786,6 +13095,13 @@ export class AppStore {
       case 'extension/log':
         if (event.level === 'error') this.infoNotice('error', event.message)
         return
+      case 'plugin/review': {
+        if (this.#reviewsClosed.get(event.pluginId) === event.manifestDigest) return
+        const open = this.#snapshot.pluginReview
+        if (open?.pluginId === event.pluginId && open.manifestDigest === event.manifestDigest) return
+        this.#patch({ pluginReview: { pluginId: event.pluginId, name: event.name, source: event.source, manifestDigest: event.manifestDigest } })
+        return
+      }
     }
   }
 
@@ -12805,6 +13121,7 @@ export class AppStore {
     if (event.type === 'approval/requested') {
       const key = sessionKey(runtime, event.approval.sessionId)
       if (this.#snapshot.approvals.some((entry) => entry.key === key && entry.approval.id === event.approval.id)) return
+      this.#expiredApprovals.delete(JSON.stringify([key, event.approval.id]))
       this.#patch({ approvals: [...this.#snapshot.approvals, { key, approval: event.approval }] })
       // The approval dialog lives inside the conversation pane. If that pane
       // is hidden behind an expanded tool, an agent is now waiting on a
@@ -12819,6 +13136,24 @@ export class AppStore {
     }
     if (event.type === 'approval/resolved') {
       const key = sessionKey(runtime, event.sessionId)
+      if (event.resolution.outcome !== 'decided') {
+        const token = JSON.stringify([key, event.approvalId])
+        this.#expiredApprovals.add(token)
+        if (this.#expiredApprovals.size > 2000) this.#expiredApprovals.delete(this.#expiredApprovals.values().next().value!)
+        // Only a request the agent stopped waiting for says so in the Inbox: a
+        // stop the person made, or an answer from another client, is not news.
+        if (event.resolution.outcome === 'expired') {
+          const pending = this.#snapshot.approvals.find(entry => entry.key === key && entry.approval.id === event.approvalId)?.approval
+          const title = pending?.type === 'permission' && pending.networkAccess
+            ? `Expired · Access ${networkDestination(pending.networkAccess)}` : 'Approval expired'
+          const name = this.#snapshot.sessions.get(key)?.title || 'Conversation'
+          const at = Date.now()
+          this.#whenInboxReady(() => this.keep({
+            id: `expired:${token}`, title, body: APPROVAL_EXPIRED, at, tone: 'warning',
+            from: { runtime, sessionId: event.sessionId, name },
+          }))
+        }
+      }
       this.#patch({
         approvals: this.#snapshot.approvals.filter(
           (entry) => !(entry.key === key && entry.approval.id === event.approvalId),

@@ -4,6 +4,10 @@ import { expect, type Page } from '@playwright/test'
 export const applyEditorModeFrameActions = async (page: Page, id: string) => {
   if (!id.startsWith('editor-')) return
   const main = page.locator('[data-slot="editor-main"]'), right = page.locator('[data-frame-region="right"]')
+  const revealMain = async () => {
+    const back = page.getByRole('button', { name: /^Back to (conversation|work)$/ })
+    if (!await main.isVisible() && await back.isVisible()) await back.click()
+  }
   if (id === 'editor-settings') {
     await expect(page.locator('[data-left-top] [data-mode-switch]')).toHaveCount(0)
     // A narrow floating drawer masks the settings labels. Verify its top row,
@@ -32,10 +36,12 @@ export const applyEditorModeFrameActions = async (page: Page, id: string) => {
     await right.locator('.cm-content').focus()
     await page.keyboard.press('Meta+End'); await page.keyboard.insertText('\nCheck the payment reference before retrying.\n')
     await right.getByRole('button', { name: 'Pop out to Editor mode', exact: true }).click()
+    await revealMain()
     await expect(main.locator('.cm-content')).toContainText('Check the payment reference before retrying.')
     await expect(main.getByRole('tab', { name: 'README.md, unsaved', exact: true })).toBeVisible()
     return
   }
+  await revealMain()
   await expect(main.getByRole('tab')).toHaveCount(2)
   await expect(main.locator('[data-slot="file-tab-unsaved"]')).toHaveCount(1)
   if (id === 'editor-preview') {

@@ -73,7 +73,7 @@ const forge = (): Forge => {
     if (!open.has(branch)) return { stdout: '', stderr: 'no pull requests found for branch', exitCode: 1 }
     return {
       stdout: JSON.stringify({
-        number: 41, state: 'OPEN', headRefOid: head, url: null,
+        number: 41, state: 'OPEN', headRefOid: head, url: 'https://github.com/acme/widgets/pull/41',
         statusCheckRollup: [{ __typename: 'CheckRun', name: 'build', status: 'COMPLETED', conclusion: 'SUCCESS' }],
       }),
       stderr: '',
@@ -104,6 +104,7 @@ export interface Second { readonly id: string; readonly provider?: string | null
 export interface DeskOptions {
   /** Let a caller combine host disposal with its other owned fixture resources. */
   readonly registerHostCleanup?: (host: Host) => void
+  readonly evidenceNow?: () => number
   readonly evidenceGh?: GhInCheckout
   readonly gatewayFactory?: (stateDir: string, root: string) => import('../../src/git-gateway/index.js').GitGateway
   readonly findingForge?: FindingForgePort
@@ -147,7 +148,7 @@ export const desk = async (t: TestContext, second: Second = { id: 'fake-b', prov
     state: new StateStore(join(stateDir, 'state.json')),
     builtinAgents: tempDir('hd-flow-host-builtins-'),
     catalogRefreshMs: 0,
-    evidence: { gh: options.evidenceGh ?? gh.gh },
+    evidence: { gh: options.evidenceGh ?? gh.gh, now: options.evidenceNow },
     ...(options.gatewayFactory ? { gitGateway: options.gatewayFactory(stateDir, repo.dir) } : {}),
     ...(options.findingForge ? { findingForge: options.findingForge } : {}),
     ...(options.questionTimers ? { questionTimers: options.questionTimers } : {}),

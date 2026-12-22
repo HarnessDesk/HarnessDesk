@@ -1,7 +1,7 @@
-import { answeredWithNothing, brandKeyField, isLaneKnown, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage, todaySpendSaid } from '@harnessdesk/protocol'
+import { answeredWithNothing, brandKeyField, isLaneKnown, burn, elapsedMinutes, formatElapsed, formatResetIn, remainingOf, leadStage, isWaitingOnYou, isSilentUsage, periodSpendSaid, todaySpendSaid } from '@harnessdesk/protocol'
 import { teamLeadStage } from './work-stage.js'
 import {
-  sessionIndexCursorOf, sessionLabel,
+  sessionLabel,
   type LeadUsageSummary, type LeadUsageWindow, type LeadDeskSummary, type LeadDeskItem, type LeadStage,
   type GoalView, type LedgerQuery, type LedgerReport, type PhoneDashboard, type PhoneProjectShare, type PhoneRange, type PhoneSeatUsage,
   type PhoneSessionRow, type PhoneSessionsList, type PhoneSessionState, type PhoneTeamRow, type PhoneTeamsList, type PhoneTeamStage,
@@ -9,6 +9,7 @@ import {
   type RuntimeId, type SessionId, type SessionSummary, type UsageLane, type UsageReport, type UsageStandingStatus, useFirstNote, usageLaneBlocks, usageLaneNote, usageStandingSaid, usageStandingOf, usageIsFresh, keptReading, pacingAdvice, type PhoneWorkPacing,
 } from '@harnessdesk/protocol'
 import { folderName, micros, money, scrub } from './phone-redact.js'
+import { lastActivity, phoneCursorOf } from './session-index.js'
 
 export { scrub }
 
@@ -31,8 +32,6 @@ export interface PhoneLiveSession {
   readonly waiting: boolean
   /** The latest turn was interrupted: stopped, not finished. */
   readonly stopped?: boolean
-  /** When the conversation last changed; a stopped one counts against "finished" only when it changed in the window. */
-  readonly updatedAt?: number
   readonly cost: number | null
   /** Live opening, while the runtime's preview has not reached the index yet. */
   readonly preview?: string | null
@@ -86,10 +85,9 @@ export interface PhoneWorkspacePorts {
     /** `byRuntime` lets a count leave out agents the desk cannot show, as the list does. */
     counts(): { active: number; archived: number; byRuntime?: readonly { runtime: RuntimeId; active: number; archived: number }[] }
     touchedSince(since: number): number
+    isTouchedSince(runtime: RuntimeId, id: SessionId, since: number): boolean
     coldStoppedSince(since: number, live: readonly PhoneLiveSession[]): number
     costliestSince(since: number, limit: number): { summary: SessionSummary; cost: number }[]
-    /** When a turn last ended on the desk: a runtime's record keeps the time a conversation was opened. */
-    lastRanAt?(runtime: RuntimeId, id: SessionId): number | undefined
   }
   /** The person's own open conversations that are live in this host right now. */
   readonly live: () => readonly PhoneLiveSession[]
@@ -214,7 +212,9 @@ export class PhoneWorkspace {
     const one = live.get(keyOf(summary.runtime, summary.id))
     const id = `${summary.runtime}:${summary.id}`
     const linked = this.#ports.isLinked?.(summary.runtime, summary.id)
-    const activity = Math.max(summary.updatedAt, this.#ports.sessions.lastRanAt?.(summary.runtime, summary.id) ?? 0)
+    // A runtime's own time can be when the conversation was opened; the end of the last turn the desk saw is kept with
+    // the row, so the time is the same after a restart as before it.
+    const activity = lastActivity(summary)
     return {
       id,
       ...(summary.fromPhone ? { fromPhone: true as const } : {}),
@@ -277,13 +277,13 @@ export class PhoneWorkspace {
         if (row && (params.state === undefined || row.state === params.state)) rows.push(row)
         if (rows.length === limit) {
           const more = index < page.rows.length - 1 || page.nextCursor !== null
-          next = more ? sessionIndexCursorOf(entry.summary, archived ? 'only' : 'exclude') : null
+          next = more ? phoneCursorOf(entry.summary, archived) : null
           break
         }
       }
       if (rows.length === limit) break
       if (page.nextCursor === null) { next = null; break }
-      if (scanned >= SCAN_LIMIT && last) { next = sessionIndexCursorOf(last, archived ? 'only' : 'exclude'); break }
+      if (scanned >= SCAN_LIMIT && last) { next = phoneCursorOf(last, archived); break }
       cursor = page.nextCursor
     }
     return { rows, counts: this.#counts(liveSessions), next }
@@ -555,7 +555,8 @@ export class PhoneWorkspace {
   #finishedSince(since: number, live: readonly PhoneLiveSession[], teams: readonly PhoneTeamInput[]): number {
     const touched = this.#ports.sessions.touchedSince(since)
     // A stopped conversation finished nothing, so it is not counted as finished either.
-    const busy = live.filter(one => (one.running || one.waiting || one.failed || one.stopped || one.queued || one.unanswered) && (one.updatedAt ?? since) >= since && this.#ports.sessions.isOwn(one.runtime, one.id)).length
+    const busy = live.filter(one => (one.running || one.waiting || one.failed || one.stopped || one.queued || one.unanswered) &&
+      this.#ports.sessions.isTouchedSince(one.runtime, one.id, since)).length
     const wrapped = teams.filter(({ view }) => view.goal.state === 'wrapped' && view.goal.updatedAt >= since).length
     const coldStopped = this.#ports.sessions.coldStoppedSince(since, live)
     return Math.max(0, touched - busy - coldStopped) + wrapped
@@ -599,6 +600,14 @@ export class PhoneWorkspace {
       updatedAt: row.lastActivityAt, ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
       ...(row.cost === null ? {} : { cost: micros(row.cost) }),
     }
+  }
+
+  /** The conversation of each Team seat the phone may open, keyed as `keyOf` keys it, to the id of the Team it lists. */
+  async teamSeats(): Promise<ReadonlyMap<string, string>> {
+    const seats = new Map<string, string>()
+    for (const input of await this.#ports.teams())
+      for (const member of input.members ?? []) if (member.readable !== false) seats.set(keyOf(member.session.runtime, member.session.id), input.view.goal.id)
+    return seats
   }
 
   /** Open sessions and Teams as the phone lists them, newest first. */
@@ -725,6 +734,9 @@ export class PhoneWorkspace {
         finished: this.#finishedSince(daysAgo(midnight, span - 1), live, teams),
         // The desk keeps neither how often it needed the person nor rule breaks per range, so both are left out.
         spent: micros(spent),
+        // Said with the figure: "Spend · last 7 days" read as money paid on a subscription (iOS hands-on 12-17).
+        ...(runtimes.provenance !== 'unknown' ? { spentBasis: runtimes.provenance } : {}),
+        spentSaid: periodSpendSaid(runtimes.provenance, span),
         ...(previous !== null && previous > 0 ? { change: Math.round((spent - previous) / previous * 1000) / 1000 } : {}),
         slices,
         byProject: projectShares(projects).map(share => ({ name: share.project, cost: micros(share.spent) })),

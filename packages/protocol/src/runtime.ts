@@ -511,6 +511,8 @@ export interface InstallInfo {
     readonly version: string | null
     /** True when the fallback is a download the desk made and can replace. */
     readonly managed: boolean
+    /** True when the fallback is the copy the agent's bridge carries, which ships with HarnessDesk. */
+    readonly bundled?: boolean
   } | null
   /** The oldest version that can do the job, and why, when there is a floor. */
   readonly minVersion?: string
@@ -580,6 +582,16 @@ export interface RuntimeInfo {
    * until the first refresh after start.
    */
   readonly catalogCheckedAt?: number | null
+  /**
+   * Set while the agent's last attempt to open a conversation was refused
+   * because it has no models to offer this account (`NoModelsAvailableError`):
+   * the sentence to show, naming the agent by `presentation.name`. A surface
+   * refuses a new conversation up front with it instead of a bare model
+   * picker. Cleared as soon as a conversation opens again or the agent
+   * restarts, and no longer claimed a minute after the refusal (the account
+   * may have gained a model; the next open asks again); absent otherwise.
+   */
+  readonly modelsUnavailable?: string
   /**
    * Set when the runtime is a bridge driving a separate agent CLI — an ACP
    * shim that wraps Claude Code, say. `version` above is then the bridge's,
@@ -1491,6 +1503,19 @@ export interface AgentSession {
   settings(): SessionSettings
   /** Reserve history identities retained by the host but possibly omitted by a replay. */
   reserveTurnIds?(ids: readonly TurnId[]): void
+  /**
+   * The plugin tools the desk has now that this conversation's agent was
+   * never offered, by the names the agent would know them by.
+   *
+   * Only a runtime that fixes an agent's tool list when its conversation
+   * opens implements this. One whose agent hears of a change mid-conversation
+   * (MCP's `tools/list_changed`) leaves it out: nothing is missing there.
+   * After a plugin change the host asks every open conversation, and puts a
+   * note in each one that names a tool it has not been told about yet — the
+   * new tools arrive in the next conversation, not this one. A tool taken
+   * away is not missing: a call to it is answered with why it failed.
+   */
+  unofferedTools?(): readonly string[]
 
   /**
    * Start a turn. Resolves once the runtime has accepted the input.

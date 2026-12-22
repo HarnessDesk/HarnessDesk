@@ -28,11 +28,11 @@ export const StepAnswer = ({ door, onAnswer, onPickAttempt }: {
   const [busy, setBusy] = useState(false)
   const [refused, setRefused] = useState<ReadonlySet<string>>(new Set())
   const [problem, setProblem] = useState<string | null>(null)
-  if (door.kind === 'review') {
+  if (door.kind !== 'answer') {
     return (
       <div data-slot="step-answer" data-kind="review" className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" onClick={() => onPickAttempt(door.card)} title="This step records which attempt you choose.">
-          Pick an attempt…
+        <Button variant="outline" onClick={() => onPickAttempt(door.card)} title={door.kind === 'review' ? 'This step records which attempt you choose.' : undefined}>
+          {door.kind === 'review' ? 'Pick an attempt…' : 'Answer…'}
         </Button>
       </div>
     )

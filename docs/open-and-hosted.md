@@ -45,8 +45,15 @@ Its fixed test vectors describe the bytes an implementation must reproduce.
 The hosted service and phone application are outside this repository.
 
 Building and launching the desktop does not configure the hosted account
-service. By default, account sign-in uses `https://app.harnessdesk.app`;
-`HARNESSDESK_CLOUD_URL` selects another HTTPS origin for a development launch.
+service. By default, a packaged app and a host installed from its archive sign
+in to `https://app.harnessdesk.app`, and a desktop or host run from a checkout
+signs in to `https://app-staging.harnessdesk.app`, so development never creates
+production accounts. A desk run from a checkout that finished signing in to
+production, and not to staging, stays on production until it is signed out
+there, from the desk or from anywhere else: its account and phone links live on
+that service. A sign-in that was
+cancelled or declined does not count. `HARNESSDESK_CLOUD_URL`
+selects another HTTPS origin, and wins over either default.
 Each origin has its own encrypted desk identity. Use the intended environment
 explicitly; the desktop does not fall back to a different service on failure.
 
@@ -54,9 +61,11 @@ For local development against the staging account service, run
 `pnpm app:staging`. It uses a separate `~/.harnessdesk-staging` desk by
 default, with an Electron profile under that desk, so an already-running
 production app cannot intercept the launch.
-An explicit `HARNESSDESK_HOME` overrides that staging desk directory. To
-choose another service, set `HARNESSDESK_CLOUD_URL` explicitly when running
-`pnpm app`. Ordinary `pnpm app` and packaged builds keep the production default.
+An explicit `HARNESSDESK_HOME` overrides that staging desk directory. Ordinary
+`pnpm app` uses staging too, but in your usual desk directory, unless that desk
+is signed in to production already. To choose another service, set
+`HARNESSDESK_CLOUD_URL` explicitly when running `pnpm app`. Packaged builds keep
+the production default.
 
 An HTTP 503 from `POST /v1/desk/challenge` means the service is unavailable.
 If its response says the service is not configured, the hosted environment

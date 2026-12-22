@@ -183,9 +183,23 @@ test('observed facts carry no round, and are found on the writer’s own card by
 
   const pr = (state: 'open' | 'merged' | 'closed') => ({ ...research, facts: [view({ kind: 'pr', card: 1, at: 'sha-a', prState: state })] })
   assert.equal(evidenceGuard([{ pr: 'open' }], pr('open')).state, 'matched')
-  assert.equal(evidenceGuard([{ pr: 'merged' }], pr('open')).state, 'waiting', 'an open pull request may still merge')
+  const merge = evidenceGuard([{ pr: 'merged' }], pr('open'))
+  assert.equal(merge.state, 'waiting', 'an open pull request may still merge')
+  assert.match(merge.state === 'waiting' ? merge.reason : '', /Merge the pull request for lane-1.*desk sees it merged/)
+  const ciWait = evidenceGuard([{ ci: 'green' }, { pr: 'open' }], ci('pending'))
+  assert.equal(ciWait.state === 'waiting' && 'pullRequest' in ciWait, false, 'pending CI is not a PR action')
   assert.equal(evidenceGuard([{ pr: 'merged' }], pr('closed')).state, 'no-match', 'a closed one will not')
   assert.equal(evidenceGuard([{ pr: 'open' }], pr('merged')).state, 'no-match')
+})
+
+test('a pull request that moved to another head no longer passes at its old head', () => {
+  const writer = { ...A, checkout: { cwd: '/repo', branch: 'work' } }
+  const before = view({ kind: 'pr', card: 1, at: writer.at })
+  const moved = view({ kind: 'pr', card: 1, at: 'sha-other', freshness: STALE })
+  const waiting = evidenceGuard([{ pr: 'open' }], judged([writer], [before, moved]))
+  assert.equal(waiting.state, 'waiting')
+  assert.match(waiting.state === 'waiting' ? waiting.reason : '', /Pull request #7.*at a different revision/)
+  assert.equal(evidenceGuard([{ pr: 'open' }], judged([writer], [before, moved, before])).state, 'matched')
 })
 
 // ------------------------------------------------------------------ reviews

@@ -2,7 +2,7 @@ import { FeatureSettings } from './FeatureSettings'
 import { useSnapshot } from '../state/context'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { focusWhenDrawn } from '../lib/focus-when-drawn'
-import { LEAD_LIMITS, leadNoSpendLimit, type ClientMethodName, type LeadWindowProjection, type LeadPermissionPolicy, type LeadSettingsProjection, type LeadSettingsUpdate, type LeadCard } from '@harnessdesk/protocol'
+import { LEAD_LIMITS, LEAD_RULE_METHODS, LEAD_TOOLS, leadNoSpendLimit, type ClientMethodName, type LeadWindowProjection, type LeadPermissionPolicy, type LeadSettingsProjection, type LeadSettingsUpdate, type LeadCard } from '@harnessdesk/protocol'
 import { Banner, Button, Chip, ConfirmDialog, FormStack, InlineParts, Input, NativeSelect, Row, Rows, Section, LeadNameChoice, Switch, Text } from '../design'
 
 import { useStore } from '../state/context'
@@ -18,9 +18,12 @@ import { LeadMemorySection } from './LeadMemory'
 import { LeadAutonomySection } from './LeadAutonomySettings'
 import { LeadMentionBudget } from './LeadMentionBudget'
 import { LeadRulesSection } from './LeadRulesSettings'
+import { PluginStepSettings } from './PluginStepSettings'
 
 const modes = { plan: 0, default: 1, manage: 2 }
 const effects = { deny: 0, ask: 1, allow: 2 }
+const ruleMethods = new Set<ClientMethodName>(LEAD_RULE_METHODS)
+const ruleMethodOptions = [...ruleMethods].map(method => <option key={method} value={method} title={method}>{PERMISSION_LABELS[method] ?? method}</option>)
 export const leadPolicyWidens = (previous: LeadPermissionPolicy, next: LeadPermissionPolicy) => modes[next.mode] > modes[previous.mode] ||
   previous.rules.some(old => !next.rules.some(rule => rule.id === old.id) && old.effect !== 'allow') || next.rules.some(rule => {
     const old = previous.rules.find(old => old.id === rule.id)
@@ -120,13 +123,19 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
       <Section title="Permissions">
       <Rows>
         <Row title="Permission mode" desc={widening ? 'Asks for your approval in the conversation.' : 'Tightening applies at once.'} control={<NativeSelect aria-label="Permission mode" value={policy.mode} disabled={pending} onChange={event => setPolicy({ ...policy, mode: event.target.value as LeadPermissionPolicy['mode'] })}><option value="plan">Plan</option><option value="default">Default</option><option value="manage">Manage</option></NativeSelect>} />
-        {policy.rules.map((rule, index) => <Row key={rule.id} title={`Rule ${index + 1}`} desc={<FormStack>
-          <NativeSelect aria-label={`Rule ${index + 1} effect`} value={rule.effect} disabled={pending} onChange={event => setPolicy({ ...policy, rules: policy.rules.map(one => one.id === rule.id ? { ...one, effect: event.target.value as typeof rule.effect } : one) })}>{(['allow', 'ask', 'deny'] as const).map(effect => <option key={effect} value={effect}>{effect}</option>)}</NativeSelect>
-          <NativeSelect aria-label={`Rule ${index + 1} method`} value={rule.method} disabled={pending} onChange={event => setPolicy({ ...policy, rules: policy.rules.map(one => one.id === rule.id ? { ...one, method: event.target.value as ClientMethodName } : one) })}>{(Object.keys(PERMISSION_LABELS) as ClientMethodName[]).map(method => <option key={method} value={method} title={method}>{PERMISSION_LABELS[method]}</option>)}</NativeSelect>
-          <Input aria-label={`Rule ${index + 1} action`} placeholder="All actions" value={rule.action ?? ''} disabled={pending} onChange={event => setPolicy({ ...policy, rules: policy.rules.map(one => one.id === rule.id ? { ...one, action: event.target.value || null } : one) })} />
-          <Input aria-label={`Rule ${index + 1} project`} placeholder="Approved project" value={rule.project ?? ''} disabled={pending} onChange={event => setPolicy({ ...policy, rules: policy.rules.map(one => one.id === rule.id ? { ...one, project: event.target.value || null } : one) })} />
-        </FormStack>} control={<Button variant="quiet" disabled={pending} onClick={() => setPolicy({ ...policy, rules: policy.rules.filter(one => one.id !== rule.id) })}>Remove rule</Button>} />)}
-        <Row title="Rules" control={<Button variant="outline" disabled={pending || policy.rules.length >= LEAD_LIMITS.rules} onClick={() => setPolicy({ ...policy, rules: [...policy.rules, { id: crypto.randomUUID(), effect: 'ask', method: 'flow/start-goal', action: null, project: null }] })}>Add rule</Button>} />
+        {policy.rules.map((rule, index) => {
+          const unavailable = !ruleMethods.has(rule.method)
+          return <Row key={rule.id} title={`Rule ${index + 1}`} titleChip={unavailable ? <Chip tone="neutral">Method unavailable</Chip> : undefined} desc={<FormStack>
+            <NativeSelect aria-label={`Rule ${index + 1} effect`} value={rule.effect} disabled={pending} onChange={event => setPolicy({ ...policy, rules: policy.rules.map(one => one.id === rule.id ? { ...one, effect: event.target.value as typeof rule.effect } : one) })}>{(['allow', 'ask', 'deny'] as const).map(effect => <option key={effect} value={effect}>{effect}</option>)}</NativeSelect>
+            <NativeSelect aria-label={`Rule ${index + 1} method`} value={rule.method} disabled={pending} onChange={event => setPolicy({ ...policy, rules: policy.rules.map(one => one.id === rule.id ? { ...one, method: event.target.value as ClientMethodName } : one) })}>
+              {unavailable && <option value={rule.method} title={rule.method} disabled>{PERMISSION_LABELS[rule.method] ?? rule.method}</option>}
+              {ruleMethodOptions}
+            </NativeSelect>
+            <Input aria-label={`Rule ${index + 1} action`} placeholder="All actions" value={rule.action ?? ''} disabled={pending} onChange={event => setPolicy({ ...policy, rules: policy.rules.map(one => one.id === rule.id ? { ...one, action: event.target.value || null } : one) })} />
+            <Input aria-label={`Rule ${index + 1} project`} placeholder="Approved project" value={rule.project ?? ''} disabled={pending} onChange={event => setPolicy({ ...policy, rules: policy.rules.map(one => one.id === rule.id ? { ...one, project: event.target.value || null } : one) })} />
+          </FormStack>} control={<Button variant="quiet" disabled={pending} onClick={() => setPolicy({ ...policy, rules: policy.rules.filter(one => one.id !== rule.id) })}>Remove rule</Button>} />
+        })}
+        <Row title="Rules" control={<Button variant="outline" disabled={pending || policy.rules.length >= LEAD_LIMITS.rules} onClick={() => setPolicy({ ...policy, rules: [...policy.rules, { id: crypto.randomUUID(), effect: 'ask', method: LEAD_TOOLS.flow_start_goal.method, action: null, project: null }] })}>Add rule</Button>} />
       </Rows>
       <Row title={null} control={<Button disabled={pending || !policyChanged} aria-busy={pending} onClick={() => void submit({ policy: { ...policy, revision: settings.policy.revision + 1 } })}>Save permissions</Button>} />
       {waiting('permission-change')}
@@ -139,10 +148,10 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
 
 /**
  * A door into one row of this page, from a digest item or anywhere else that names it: a kept note (`memory:m4`), an
- * autonomy kind (`autonomy:brief`) or a rule section (`rules:done`). Each section reads its own view, so the row may
+ * autonomy kind (`autonomy:brief`), a rule section (`rules:done`) or a plugin step (`steps:shipper.release`). Each section reads its own view, so the row may
  * arrive after the page does: the page waits for it (a few seconds at most), then brings it into view and focus once.
  */
-const SETTINGS_ROW_FOCUS = /^(memory|autonomy|rules):([\w.:-]{1,200})$/
+const SETTINGS_ROW_FOCUS = /^(memory|autonomy|rules|steps):([\w.:-]{1,200})$/
 const useSettingsRowFocus = (focus: string | null | undefined, nonce?: number): void => {
   const store = useStore(), done = useRef<string | null>(null)
   useEffect(() => {
@@ -185,5 +194,7 @@ export const LeadSettingsSection = (props: { readonly focus?: string | null; rea
   const { features } = useSnapshot()
   return <><FeatureSettings feature="lead" />
     {features && !features.problem && (features.lead ? <EnabledLeadSettingsSection {...props} /> : null)}
+    {/* A plugin's steps wait for the person whether or not the Lead is on, so their table is here either way. */}
+    <PluginStepSettings />
   </>
 }

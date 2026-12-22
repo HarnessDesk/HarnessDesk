@@ -2330,6 +2330,13 @@ const AdoptedBoard = () => {
           ))}
         </div>
 
+        {/* AttachmentMedia `video`: the video itself with the platform's
+            controls, under the same ceiling as a lone picture. */}
+        <div className={styles.caseLabel} style={{ marginTop: 'var(--hd-space-3)' }}>
+          attachment media &mdash; video, with the platform&rsquo;s controls, under the same cap
+        </div>
+        <AttachmentMedia variant="video" data-catalog-variant="video" aria-label="Sample video" />
+
         <div className={styles.caseLabel} style={{ marginTop: 'var(--hd-space-3)' }}>
           data-table &mdash; press a heading, tick a row
         </div>
@@ -3053,13 +3060,14 @@ const COMPARISONDECISION_CATALOG_STATES = ['default', 'disabled'] as const
 const ComparisonDecisionBoard = () => <Specimen measure="wide" caption="Recorded pick and unavailable merge">
   <div className="grid gap-4">
     {COMPARISONDECISION_CATALOG_STATES.map(state => <div key={state} data-catalog-state={state} data-catalog-case={state}>
-      <ComparisonDecision title="The judge picked A" reason="“A keeps the retry inside the client.”" mergeLabel="Merge A into main"
-        mergeRefusal={state === 'disabled' ? 'This Run has no pending person merge step.' : undefined}
-        onMerge={() => {}} onCompare={() => {}} keepLabel="Keep B instead" onKeep={() => {}} />
+      <ComparisonDecision title="The judge picked A" reason="“A keeps the retry inside the client.”" primaryLabel="Merge A into main"
+        primaryRefusal={state === 'disabled' ? 'This Run has no pending person merge step.' : undefined}
+        onPrimary={() => {}} onCompare={() => {}} keepLabel="Keep B instead" onKeep={() => {}} />
     </div>)}
+    <ComparisonDecision title="Accept the picked answer" reason="Attempt A made no changes." primaryLabel="Accept" onPrimary={() => {}} />
     {COMPARISONDECISION_CATALOG_VARIANTS.map(variant => <div key={variant} data-catalog-variant={variant}>
       {COMPARISONDECISION_CATALOG_SIZES.map(size => <div key={size} data-catalog-size={size} data-catalog-case="person-pick">
-        <ComparisonDecision title="You picked B" reason="Judge picked A: “A keeps the retry inside the client.”" mergeLabel="Merge B into main" onMerge={() => {}} onCompare={() => {}} keepLabel="Keep A instead" onKeep={() => {}} />
+        <ComparisonDecision title="You picked B" reason="Judge picked A: “A keeps the retry inside the client.”" primaryLabel="Merge B into main" onPrimary={() => {}} onCompare={() => {}} keepLabel="Keep A instead" onKeep={() => {}} />
       </div>)}
     </div>)}
   </div>
@@ -3311,6 +3319,7 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   { id: 'flow-cards', title: 'Flow cards', about: 'Policy thumbnails, source chips, complete summaries and selection in the destination and picker.', render: () => <FlowCardsBoard /> },
   { id: 'flow-canvas-toolbar', title: 'Flow canvas toolbar', about: 'Two floating groups leave the canvas available between controls.', render: () => <FlowCanvasToolbarBoard /> },
   {id:'sign-in-rail',title:'Sign-in rail',about:'The first-run navigation boundary.',render:() => <SignInRailBoard />},
+  {id:'app-screen',title:'A plugin\u2019s own screen',about:'The desk\u2019s mark, its notice above the page and a state drawn in the page\u2019s place.',render:() => <AppScreenBoard />},
   {id:'dashboard-bands',title:'Dashboard bands',about:'Long labels, unavailable values and empty source bands in both themes.',render:DashboardBandsBoard},
   {id:'page-records',title:'Page records',about:'Content-width table and list rows, complete reasons and isolated actions.',render:() => <PageRecordsBoard />},
   {id:'page-controls',title:'Page controls',about:'Labelled fields, complete prose and semantic input measures.',render:() => <PageControlsBoard />},
@@ -3691,7 +3700,7 @@ export function LeftColumnBoard() {
   </LeftColumnGroup><LeftColumnBulkBar count={2} onCancel={() => {}}><Button variant="ghost" size="sm">Pin</Button><Button variant="ghost" size="sm">Archive</Button><Button variant="ghost" size="sm">Delete</Button></LeftColumnBulkBar></LeftColumnGroup>}
 </LeftColumnBody>}
   footer={<>{mode === 'editor' && <LeftColumnExplorerFoot onClick={() => {}} />}<LeftColumnSeat notifications={<Button variant="ghost" size="icon-sm" aria-label="Inbox"><BellIcon size={16} /></Button>} settingsOpen={false} onSettings={() => {}}
-    menu={<Button variant="ghost" size="pattern" className="inline-flex items-center gap-(--hd-space-2) px-(--hd-space-2) text-(length:--hd-text) font-(weight:--hd-weight-medium)" data-catalog-size="default"><UserIcon size={16} />Jane Doe</Button>} /></>} />
+    menu={<Button variant="navigation" size="navigation" data-catalog-size="default"><UserIcon size={16} />Jane Doe</Button>} /></>} />
 }
 
 
@@ -3848,6 +3857,25 @@ export const LibraryMatrixBoard = () => {
     </Page>
   </div>
 }
+
+import { AppCover, AppMark, AppStage, Banner } from '..'
+import { CameraIcon, PluginIcon } from '../../components/Icons'
+const APPSCREEN_CATALOG_VARIANTS = ['default'] as const
+const APPSCREEN_CATALOG_SIZES = ['default'] as const
+const APPSCREEN_CATALOG_STATES = ['default', 'warning', 'failed'] as const
+/** A plugin's own screen, with the page not drawn: the desk's notice above, and a state in the page's place. */
+export const AppScreenBoard = () => <div data-catalog-variants={APPSCREEN_CATALOG_VARIANTS.join(' ')} data-catalog-sizes={APPSCREEN_CATALOG_SIZES.join(' ')} data-catalog-states={APPSCREEN_CATALOG_STATES.join(' ')}>
+  <Specimen measure="wide" caption="The desk's mark: a manifest icon in the desk's ink, or the plugin glyph without one">
+    <AppMark icon={null} fallback={<CameraIcon size={16} />} /> <AppMark icon={null} fallback={<PluginIcon size={16} />} />
+  </Specimen>
+  <Specimen measure="wide" caption="Offline notice above the page, and a stopped state in its place">
+    <div className="h-72"><AppStage notice={<Banner tone="warning" title="You're offline.">Video Studio keeps what it has on this Mac; anything it needs the network for waits until you're back.</Banner>}>
+      <AppCover><EmptyState fill childrenInRow title="Video Studio stopped" description="Its process quit at 2:31 PM (exit code 1).">
+        <Button>Restart</Button><Button variant="secondary">Show its log</Button>
+      </EmptyState></AppCover>
+    </AppStage></div>
+  </Specimen>
+</div>
 
 import { SignInRail, RailSection } from '..'
 const SIGNINRAIL_CATALOG_VARIANTS = ['default'] as const

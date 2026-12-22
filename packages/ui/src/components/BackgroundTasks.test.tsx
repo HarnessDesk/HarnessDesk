@@ -333,7 +333,8 @@ it('omits an unsupported optional card before paint, including after a conversat
   const inspect = () => { frames.push(container.textContent ?? '') }
   mount([], { capable: false, card: true, inspect })
   expect(frames).toEqual([''])
-  expect(calls.refreshTasks).not.toHaveBeenCalled()
+  // Still read: the desk keeps plugin jobs for an agent that keeps no list of its own.
+  expect(calls.refreshTasks).toHaveBeenCalledWith(KEY)
   calls.refreshTasks.mockImplementation(() => new Promise(() => {}))
   mount([], { card: true })
   expect(container.textContent).toContain('Reading background tasks')

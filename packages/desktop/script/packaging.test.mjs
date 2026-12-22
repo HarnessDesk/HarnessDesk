@@ -268,7 +268,7 @@ test('the Lead Node is fetched before packing, copied as a resource and signed w
   const hook = await import('./before-pack.mjs')
   assert.equal(manifest.build.beforePack, './script/before-pack.mjs', 'electron-builder runs the checksummed fetch before it copies extraResources')
   assert.equal(typeof hook.beforePack, 'function', 'electron-builder calls the named beforePack export')
-  const resource = (manifest.build.extraResources ?? []).find((entry) => typeof entry === 'object' && entry.to === 'lead-node')
+  const resource = (manifest.build.mac.extraResources ?? []).find((entry) => typeof entry === 'object' && entry.to === 'lead-node')
   assert.deepEqual(resource, { from: '.lead-node/${arch}', to: 'lead-node', filter: ['bin/node', 'LICENSE'] },
     'each architecture packs its own verified binary, and only the binary and its licence')
   assert.equal(LEAD_NODE_RESOURCE, 'lead-node/bin/node')
@@ -293,7 +293,7 @@ test('the packaged smoke proves the Lead Node is there, executable, signed with 
 
 test('the source-built iOS helper is an architecture-specific signed extra resource', () => {
   assert.equal(manifest.build.beforePack,'./script/before-pack.mjs')
-  assert.ok(manifest.build.extraResources.some(r=>r.from==='../cordis-host/dist/native/darwin-${arch}' && r.to==='native/ios' && r.filter.includes('hd-ios-control')))
+  assert.ok(manifest.build.mac.extraResources.some(r=>r.from==='../cordis-host/dist/native/darwin-${arch}' && r.to==='native/ios' && r.filter.includes('hd-ios-control')))
   assert.ok(manifest.build.mac.binaries.includes('Contents/Resources/native/ios/hd-ios-control'))
   assert.match(smoke,/verifyIosHelperUniqueness\(appPath\)/)
   assert.match(smoke,/--version/)
@@ -319,4 +319,61 @@ test('linked native package source and SwiftPM products never enter the app arch
     const ancestors=parts.map((_,i)=>parts.slice(0,i+1).join('/'))
     assert.ok(excluded.some(glob=>ancestors.some(path=>matchesGlob(path,glob))),`${file} must be excluded`)
   }
+})
+
+/**
+ * The Windows app: an unsigned, per-user NSIS installer for x64 that carries
+ * the Lead's own `node.exe` and none of the macOS helpers, built and smoked on
+ * a Windows runner (pnpm installs only the host's copy of each agent SDK's
+ * native binary, so a Mac cross-build would ship none).
+ */
+test('the Windows build is a per-user x64 installer with the Lead Node and no macOS helpers', () => {
+  const win = manifest.build.win
+  assert.deepEqual(win.target, [{ target: 'nsis', arch: ['x64'] }])
+  assert.deepEqual(win.extraResources, [{ from: '.lead-node/win32-${arch}', to: 'lead-node', filter: ['node.exe', 'LICENSE'] }])
+  for (const entry of manifest.build.extraResources ?? []) {
+    assert.doesNotMatch(String(entry.from ?? entry), /native|lead-node/, 'macOS helpers belong to build.mac, not every platform')
+  }
+  assert.equal(manifest.build.nsis.perMachine, false)
+  assert.equal(manifest.build.nsis.oneClick, false)
+  assert.equal(manifest.build.nsis.deleteAppDataOnUninstall, false, 'uninstalling never deletes a person’s desk')
+  assert.equal(win.certificateFile, undefined)
+  assert.ok(win.files.includes('!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/**'))
+  assert.match(manifest.scripts['dist:win'], /--win nsis --x64 --publish never/)
+  const workflow = readFileSync(new URL('../../../.github/workflows/windows.yml', import.meta.url), 'utf8')
+  assert.match(workflow, /runs-on: windows-latest/)
+  assert.match(workflow, /pnpm run dist:win/)
+  assert.match(workflow, /node script\/smoke-windows-linux\.mjs release\/win-unpacked\/HarnessDesk\.exe/)
+  assert.match(workflow, /^permissions:\n  contents: read$/m)
+})
+
+/**
+ * The Linux app: an unsigned x64 .deb that installs under /opt with the Lead's
+ * own `bin/node`, registers the harnessdesk:// links, and carries none of the
+ * macOS helpers, built and smoked on a Linux runner for the same reason the
+ * Windows one is built on Windows. The deb's own install script sets up the
+ * Chromium sandbox (an AppArmor profile on Ubuntu 24.04 and later).
+ */
+test('the Linux build is an x64 .deb with the Lead Node, the link scheme and no macOS helpers', () => {
+  const linux = manifest.build.linux
+  assert.deepEqual(linux.target, [{ target: 'deb', arch: ['x64'] }])
+  assert.equal(linux.executableName, 'harnessdesk')
+  assert.match(linux.maintainer, /<[^@\s]+@harnessdesk\.app>$/, 'a .deb needs a maintainer address, and it is the project’s')
+  assert.deepEqual(linux.extraResources, [{ from: '.lead-node/linux-${arch}', to: 'lead-node', filter: ['bin/node', 'LICENSE'] }])
+  assert.deepEqual(linux.protocols, [{ name: 'HarnessDesk', schemes: ['harnessdesk'] }])
+  // Electron names the window's class after desktopName, and the entry's file and StartupWMClass follow it,
+  // so a dock puts the running window under the launcher's icon rather than beside it.
+  assert.equal(manifest.desktopName, `${linux.executableName}.desktop`)
+  assert.equal(linux.syncDesktopName, true)
+  assert.ok(linux.files.includes('!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/**'))
+  assert.ok(linux.files.includes('!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-*/**'))
+  assert.equal(manifest.build.deb.packageName, 'harnessdesk')
+  assert.match(manifest.scripts['pack:linux'], /--linux dir --x64 --publish never/)
+  assert.match(manifest.scripts['dist:linux'], /--linux deb --x64 --publish never/)
+  const workflow = readFileSync(new URL('../../../.github/workflows/linux.yml', import.meta.url), 'utf8')
+  assert.match(workflow, /runs-on: ubuntu-24\.04/)
+  assert.match(workflow, /pnpm run dist:linux/)
+  assert.match(workflow, /apt-get install -y xvfb \.\/packages\/desktop\/release\/\*\.deb/, 'the smoke runs the installed package, the copy a person gets')
+  assert.match(workflow, /xvfb-run -a node script\/smoke-windows-linux\.mjs \/opt\/HarnessDesk\/harnessdesk/)
+  assert.match(workflow, /^permissions:\n  contents: read$/m)
 })

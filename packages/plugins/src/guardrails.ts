@@ -98,7 +98,13 @@ export const guardrailsPlugin: HarnessPlugin = {
           }
 
           if (!invocation.toolName) return
-          const key = callSignature(invocation.toolName, invocation.arguments)
+          let key: string
+          try {
+            key = callSignature(invocation.toolName, invocation.arguments)
+          } catch {
+            // Arguments too deep to normalize still count toward the turn total.
+            return { decision: 'allow' }
+          }
           const seen = (state.counts.get(key) ?? 0) + 1
           state.counts.set(key, seen)
 

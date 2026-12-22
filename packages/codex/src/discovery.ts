@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { CodexError } from './errors.js'
+import { launchFor } from './launch.js'
 import { whichOnPath } from './which.js'
 
 const run = promisify(execFile)
@@ -143,7 +144,14 @@ const probe = async (path: string, options: DiscoveryOptions): Promise<CodexInst
   const limit = options.probeTimeoutMs ?? PROBE_TIMEOUT_MS
   const started = performance.now()
   try {
-    const { stdout } = await run(path, ['--version'], { timeout: limit, ...(options.env ? { env: options.env } : {}) })
+    // A `codex.cmd` on Windows is run through `cmd.exe`, as the app-server is (`launch.ts`).
+    const launch = launchFor(path, ['--version'], options.env ? { env: options.env } : {})
+    const { stdout } = await run(launch.command, [...launch.args], {
+      timeout: limit,
+      windowsHide: true,
+      ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      ...(options.env ? { env: options.env } : {}),
+    })
     // A blocked event loop can deliver a successful exit after execFile's
     // timeout was due. Judge elapsed time even when no spawn error arrived.
     if (performance.now() - started >= limit) {

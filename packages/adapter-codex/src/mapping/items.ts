@@ -11,6 +11,8 @@ import {
 } from '@harnessdesk/protocol'
 import type { CodexProtocol } from '@harnessdesk/codex'
 
+import { typedCommand } from './windows-command.js'
+
 /**
  * `ThreadItem` → `AgentItem`.
  *
@@ -236,8 +238,13 @@ const mapCommandAction = (action: CodexCommandAction): CommandAction => {
  * nothing, and inventing an action to stand in its place would say the parser
  * ran when it did not (#272).
  */
-const mapCommandActions = (actions: unknown): CommandAction[] =>
-  Array.isArray(actions) ? actions.map((action) => mapCommandAction(action as CodexCommandAction)) : []
+export const mapCommandActions = (actions: unknown, cwd: string | null | undefined): CommandAction[] =>
+  Array.isArray(actions)
+    ? actions.map((action) => {
+        const mapped = mapCommandAction(action as CodexCommandAction)
+        return { ...mapped, command: typedCommand(mapped.command, cwd) }
+      })
+    : []
 
 /**
  * A change's kind, where it can be read.
@@ -479,6 +486,7 @@ export const mapItem = (item: ThreadItem): AgentItem => {
         id,
         type: 'assistantMessage',
         text: agentMessageText(item),
+        ...(item.completedAtMs != null ? { completedAt: item.completedAtMs } : {}),
         // 0.167's `partial_answer` is answer text the turn may not finish:
         // shown as prose, but never marked final, so nothing that wants the
         // turn's terminal answer (a consult, a summary) takes it for one.
@@ -499,13 +507,14 @@ export const mapItem = (item: ThreadItem): AgentItem => {
       return {
         id,
         type: 'command',
-        command: item.command,
+        // On Windows, as a person would type it: each backslash once (#2699).
+        command: typedCommand(item.command, item.cwd),
         cwd: item.cwd,
         // `userShell` means the human typed it in an embedded terminal; the
         // three unified-exec sources are all agent-driven.
         origin: item.source === 'userShell' ? 'user' : 'agent',
         status: mapStatus(item.status),
-        actions: mapCommandActions(item.commandActions),
+        actions: mapCommandActions(item.commandActions, item.cwd),
         ...(item.aggregatedOutput !== null ? { output: item.aggregatedOutput } : {}),
         exitCode: item.exitCode,
         processId: item.processId,

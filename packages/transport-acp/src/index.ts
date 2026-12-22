@@ -1,6 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
+import { endTree, launchFor } from './launch.js'
+
+export * from './launch.js'
+
 /**
  * The Agent Client Protocol, from the client side.
  *
@@ -775,11 +779,19 @@ export interface AcpConnectionOptions {
  * Spawned `detached`, the child leads its own process group, and a negative
  * pid signals the whole group — the vendor CLI it launched and that CLI's own
  * MCP servers included. Falls back to signalling the child alone: the group
- * may already be gone (ESRCH), and Windows has no process groups to address.
+ * may already be gone (ESRCH). Windows has no process groups to address, so
+ * there the tree is ended by parent (`endTree`): a batch-file agent's child is
+ * `cmd.exe`, and ending that alone left the agent running.
  */
 const endGroup = (child: ChildProcess, signal: NodeJS.Signals): void => {
   const pid = child.pid
-  if (pid !== undefined && process.platform !== 'win32') {
+  if (pid !== undefined && process.platform === 'win32') {
+    void endTree(pid).then((ended) => {
+      if (!ended) killChild(child, signal)
+    })
+    return
+  }
+  if (pid !== undefined) {
     try {
       process.kill(-pid, signal)
       return
@@ -787,6 +799,10 @@ const endGroup = (child: ChildProcess, signal: NodeJS.Signals): void => {
       // Already gone, or never grouped. The direct signal below still applies.
     }
   }
+  killChild(child, signal)
+}
+
+const killChild = (child: ChildProcess, signal: NodeJS.Signals): void => {
   try {
     child.kill(signal)
   } catch {
@@ -912,15 +928,22 @@ const reapGroup = (
   ceiling = KILL_MS,
 ): Promise<boolean> => {
   const pid = child.pid
+  /* Windows ends the tree by parent and waits for the leader, which `taskkill
+     /t /f` has ended with everything under it by the time it answers. */
+  if (pid !== undefined && process.platform === 'win32') {
+    return endTree(pid).then((ended) => {
+      if (!ended) killChild(child, 'SIGTERM')
+      return leaderGone(child, ceiling)
+    })
+  }
   endGroup(child, 'SIGTERM')
   /* Never spawned — `spawn` failed and the `error` event is still on its way.
      There is no process and no group, so there is nothing to wait for, and
      waiting anyway would spend the whole ceiling and then report that a
      process group had ignored a SIGKILL that was never sent to anything. Not
-     the same case as Windows below, which has a real process and merely no
+     the same case as Windows above, which has a real process and merely no
      group to address; they shared a line once and it cost exactly this. */
   if (pid === undefined) return Promise.resolve(true)
-  if (process.platform === 'win32') return leaderGone(child, ceiling)
   /* `performance.now()` and not `Date.now()`: both budgets below now gate app
      quit, and a wall clock can step *backwards* — an NTP correction is the
      everyday cause. A step back during the grace makes the deadline stop
@@ -1059,8 +1082,17 @@ export class AcpConnection {
     // And that wait yields, so another `start()` may have got there first.
     if (this.alive) return true
     const launch = this.#launch ?? this.#options
-    const child = spawn(launch.command, [...(launch.args ?? [])], {
+    const env = {
+      ...(this.#options.baseEnv ? this.#options.baseEnv() : process.env),
+      ...(typeof this.#options.env === 'function' ? this.#options.env() : this.#options.env),
+      ...this.#extraEnv,
+    }
+    // `npx` and most agent CLIs are `.cmd` files on Windows, which Node will not spawn without `cmd.exe` (`launch.ts`).
+    const started = launchFor(launch.command, launch.args ?? [], { env })
+    const child = spawn(started.command, [...started.args], {
       stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      ...(started.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       /* Its own process group, so it can be ended as a family.
          A bridge is rarely a leaf: it spawns the vendor's CLI, which spawns
          that CLI's own MCP servers. Killing the bridge alone left the CLI and
@@ -1069,11 +1101,7 @@ export class AcpConnection {
          With a group of its own, one signal reaches all of them. */
       detached: process.platform !== 'win32',
       ...(launch.cwd ? { cwd: launch.cwd } : {}),
-      env: {
-        ...(this.#options.baseEnv ? this.#options.baseEnv() : process.env),
-        ...(typeof this.#options.env === 'function' ? this.#options.env() : this.#options.env),
-        ...this.#extraEnv,
-      },
+      env,
     })
     this.#child = child
 

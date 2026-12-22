@@ -51,7 +51,7 @@ const toggleVariants = cva(
   },
 )
 
-const ToggleGroupContext = createContext<VariantProps<typeof toggleVariants> & { type: 'single' | 'multiple' }>({
+const ToggleGroupContext = createContext<VariantProps<typeof toggleVariants> & { type: 'single' | 'multiple'; wrap?: boolean }>({
   size: 'default',
   variant: 'default',
   type: 'single',
@@ -120,7 +120,7 @@ const ToggleGroup = ({
     }}
     {...props}
   >
-    <ToggleGroupContext.Provider value={{ variant: variant ?? 'default', size: size ?? 'default', type }}>
+    <ToggleGroupContext.Provider value={{ variant: variant ?? 'default', size: size ?? 'default', type, wrap }}>
       {children}
     </ToggleGroupContext.Provider>
   </ToggleGroupPrimitive>
@@ -149,7 +149,9 @@ const ToggleGroupItem = ({
         // Intrinsic widths keep long labels inside their own segment. Equal
         // zero-basis cells overflow when the group's labels differ in length.
         'flex-none rounded-none shadow-none first:rounded-l-md last:rounded-r-md data-[variant=outline]:border-l-0 data-[variant=outline]:first:border-l',
-        context.variant === 'chips' && 'rounded-md first:rounded-md last:rounded-md',
+        // A wrapped line can begin or end at any item. Give every item's
+        // hover fill complete corners while preserving the group's pitch.
+        (context.variant === 'chips' || context.wrap) && 'rounded-md first:rounded-md last:rounded-md',
         className,
       )}
       render={(renderProps, state) => (

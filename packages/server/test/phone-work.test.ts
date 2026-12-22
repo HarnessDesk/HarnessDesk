@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import {
+  NO_MODELS_AVAILABLE, NoModelsAvailableError, wireCodeOf,
   deskContextContent, turnWorkCounts, HOST_APPROVALS_FOLDERS_PREFERENCE, HOST_APPROVALS_OPTION_ID, hostApprovalsOption, leadMessageEnvelope, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, type LeadInbox, type LeadWorkBoard, type LeadWorkCard, leadMessageKey, approvalId, itemId, runtimeId, sessionId, turnId, type Approval, type ApprovalOption, type PhoneWorkSnapshot, type Session, type SessionSummary, type Turn,
 } from '@harnessdesk/protocol'
 import { PhoneWork, deskPhoneProjectRoots, phoneProjectRoots, phonePermissionControls, phoneSessionValues, phoneStartDefaults, WorkspaceFeed, type PhoneWorkPorts } from '../src/phone-work.js'
@@ -71,6 +72,103 @@ test('an active seat permits a read and one decision, never a chat send or stand
   assert.equal(r.responded.length, 1)
   active = false
   await assert.rejects(r.work.threadRead({ id: key }), /not a session/)
+})
+
+test('a deny from the phone carries its reason to the agent as the next message, after the refusal (#2702)', async () => {
+  const order: string[] = []
+  const queued: any[] = []
+  const r = rig({
+    respond: async params => { order.push('respond'); r.responded.push(params); r.setPending([]) },
+    queue: async params => { order.push('queue'); queued.push(params); return { queuedId: null, sent: true } },
+  })
+  r.setPending([command('pnpm db:reset')])
+  const ask = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
+  assert.deepEqual(await r.work.approvalDecide({ id: ask.id, session: key, allow: false, reason: '  Use the staging database instead.  ' }), {})
+  assert.deepEqual(order, ['respond', 'queue'])
+  assert.equal(r.responded[0].decision.optionId, 'deny')
+  // Marked as a refusal's reason, so it goes next even past a hold its own refusal caused (#2746).
+  assert.deepEqual(queued, [{ runtime: RT, sessionId: SID, input: [{ type: 'text', text: 'I declined that: Use the staging database instead.' }], afterDeny: true }])
+  const receipt = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
+  assert.equal(receipt.type === 'approval' && receipt.state, 'denied')
+})
+
+test('the person’s phone reply releases held replies; the Lead’s message leaves that to them (#2746)', async () => {
+  const releases: (boolean | undefined)[] = []
+  const r = rig({ queue: async (_params, _admit, _started, _cwd, release) => { releases.push(release); return { queuedId: 'q-1', sent: false } } })
+  assert.deepEqual(await r.work.sessionSend({ id: key, text: 'Carry on' }), { queued: true })
+  assert.deepEqual(await r.work.sessionSend({ id: key, text: '' }, undefined, undefined, undefined, [{ type: 'text', text: 'From the Lead' }]), { queued: true })
+  assert.deepEqual(releases, [true, false])
+})
+
+test('a phone continues or discards waiting replies through the desk, and lists them as the strip does (#2746)', async () => {
+  const controls: any[] = []
+  const queue = {
+    status: 'paused' as const, reason: 'The turn was stopped.',
+    messages: [
+      { id: 'q-1', queuedAt: 1, state: 'queued' as const, input: [{ type: 'text' as const, text: 'Then run the tests with sk-abcdefghijklmnop' }] },
+      { id: 'q-2', queuedAt: 2, state: 'queued' as const, input: [{ type: 'image' as const, url: 'data:image/jpeg;base64,AAAA', name: 'Photo 1' }], sendAt: 5_000 },
+      { id: 'q-3', queuedAt: 3, state: 'sending' as const, input: [{ type: 'text' as const, text: 'Old time' }], sendAt: 500 },
+    ],
+  }
+  const r = rig({ live: () => ({ running: false, pending: [], cwd: CWD, queued: 3, queue }), queueControl: async params => { controls.push(params) } })
+  const thread = await r.work.threadRead({ id: key })
+  assert.equal(thread.queue?.held, 'The turn was stopped.')
+  assert.deepEqual(thread.queue?.replies.map(reply => [reply.id, reply.photos ?? 0, reply.sendAt ?? null, reply.sending ?? false]), [
+    ['q-1', 0, null, false], ['q-2', 1, 5_000, false], ['q-3', 0, null, true],
+  ])
+  assert.doesNotMatch(thread.queue!.replies[0]!.text, /sk-abcdefghijklmnop/, 'scrubbed as transcript text is')
+  assert.equal(thread.queue!.replies[1]!.text, 'A photo')
+  assert.equal((await r.work.snapshot()).capabilities.queue, true)
+
+  assert.deepEqual(await r.work.sessionQueue({ id: key, action: 'continue' }), {})
+  assert.deepEqual(await r.work.sessionQueue({ id: key, action: 'discard', reply: 'q-1' }), {})
+  assert.deepEqual(await r.work.sessionQueue({ id: key, action: 'discard' }), {})
+  await assert.rejects(r.work.sessionQueue({ id: key, action: 'continue', reply: 'q-1' }), /every waiting reply/)
+  assert.deepEqual(controls, [
+    { runtime: RT, sessionId: SID, action: 'continue' },
+    { runtime: RT, sessionId: SID, action: 'discard', reply: 'q-1' },
+    { runtime: RT, sessionId: SID, action: 'discard' },
+  ])
+  // A Team seat's queue is its Team's: not listed, and not the phone's to move.
+  const seat = rig({ isOwn: () => false, isSeat: () => true, live: () => ({ running: false, pending: [], cwd: CWD, queued: 3, queue }), queueControl: async params => { controls.push(params) } })
+  assert.equal((await seat.work.threadRead({ id: key })).queue, undefined)
+  await assert.rejects(seat.work.sessionQueue({ id: key, action: 'discard' }), /not a session/)
+  // A desk without the control says where to do it.
+  await assert.rejects(rig().work.sessionQueue({ id: key, action: 'discard' }), /on the desk/)
+  assert.equal(controls.length, 3)
+})
+
+test('a reason the desk could not send goes back to the phone, and the refusal stands (#2702)', async () => {
+  const r = rig({ queue: async () => { throw new Error('The queue for this conversation is full. Send or clear some of it first.') } })
+  r.setPending([command('pnpm db:reset')])
+  const ask = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
+  assert.deepEqual(await r.work.approvalDecide({ id: ask.id, session: key, allow: false, reason: 'Not on main.' }), { unsentReason: true })
+  assert.equal(r.responded.length, 1)
+  assert.equal(r.responded[0].decision.optionId, 'deny')
+  // A request that left before the answer refused nothing, so its reason is kept too.
+  const gone = rig({ respond: async () => ({ outcome: 'expired' }) as any, queue: async () => { throw new Error('never sent') } })
+  gone.setPending([command('pnpm db:reset')])
+  const late = (await gone.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
+  assert.deepEqual(await gone.work.approvalDecide({ id: late.id, session: key, allow: false, reason: 'Not on main.' }), { unsentReason: true })
+})
+
+test('a reason goes with a deny only, and never to a Team seat (#2702)', async () => {
+  const queued: any[] = []
+  const r = rig({ queue: async params => { queued.push(params); return { queuedId: null, sent: true } } })
+  r.setPending([command('pnpm test')])
+  const ask = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
+  await assert.rejects(r.work.approvalDecide({ id: ask.id, session: key, allow: true, reason: 'Go ahead.' }), /deny only/)
+  await assert.rejects(r.work.approvalDecide({ id: ask.id, session: key, allow: false, reason: '   ' }), /deny only/)
+  const seat = rig({ isOwn: () => false, isSeat: (runtime, id) => runtime === RT && id === SID, queue: async params => { queued.push(params); return { queuedId: null, sent: true } } })
+  seat.setPending([command('pnpm test')])
+  const seatAsk = (await seat.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
+  await assert.rejects(seat.work.approvalDecide({ id: seatAsk.id, session: key, allow: false, reason: 'Not yet.' }), /Team seat/)
+  assert.equal(r.responded.length + seat.responded.length, 0)
+  assert.deepEqual(queued, [])
+  // Without a reason a deny sends nothing after it.
+  await r.work.approvalDecide({ id: ask.id, session: key, allow: false })
+  assert.equal(r.responded.length, 1)
+  assert.deepEqual(queued, [])
 })
 
 test('a seat removed during a read cannot return its body', async () => {
@@ -416,7 +514,7 @@ test('the snapshot says what the desk honours, in micro-dollars, with usage left
   const empty = await rig().work.snapshot()
   assert.deepEqual(empty, {
     deskName: 'Studio Mac', items: [], projects: [], models: [], agents: [{ id: String(RT), name: 'Agent A', models: [], default: true }], flows: [], commands: [], threads: [],
-    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true },
+    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, searchContent: true },
   })
   assert.ok(!('usage' in empty))
   const usage = { spentToday: { micros: 1_250_000 } } as never
@@ -579,6 +677,13 @@ test('a thread read refuses what is not one of the person’s own conversations,
     await assert.rejects(r.work.threadRead({ id }), /not a session this desk can show/, id)
   }
   await assert.rejects(r.work.threadRead({ id: key }), (error: Error) => !/home|@/.test(error.message) && /ENOENT/.test(error.message))
+})
+
+test('a late phone decision never records an expired request as allowed', async () => {
+  const r = rig({ respond: async () => { r.setPending([]); return { outcome: 'expired' as const } } })
+  r.setPending([command('pnpm test')])
+  assert.deepEqual(await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true }), {})
+  assert.deepEqual((await r.work.threadRead({ id: key })).turns, [])
 })
 
 test('allowing once picks the approval’s plain allow, and the thread then shows it as allowed', async () => {
@@ -769,6 +874,31 @@ test('a failed first send returns the created session instead of losing its iden
   const result = await work.sessionStart({ text: 'Keep this draft' })
   assert.equal(result.id, `${RT}:${SID}`)
   assert.match((result as { problem?: string }).problem ?? '', /created.*first message|first message.*confirm/i)
+})
+
+test('an agent with no models available is refused on a phone with its code and its sentence, before and during a start', async () => {
+  const said = 'Agent A has no models available. Check its sign-in or plan, then try again.'
+  let created = 0
+  // Known before Start: the snapshot says why, and the start is refused with the code before anything is made.
+  const known = rig({ modelsUnavailable: () => said, agentProblem: () => said, create: async () => { created++; return session([]) } })
+  const snapshot = await known.work.snapshot()
+  assert.equal(snapshot.agents?.[0]?.unavailable, said)
+  await assert.rejects(known.work.sessionStart({ text: 'Fix the importer' }), (error: unknown) => {
+    assert.equal(wireCodeOf(error), NO_MODELS_AVAILABLE)
+    assert.equal((error as Error).message, said)
+    return true
+  })
+  assert.equal(created, 0)
+  // Found out on the way: the agent's typed refusal keeps its code through the phone's wrapper, never a bare failure.
+  const late = rig({ create: async () => { throw new NoModelsAvailableError('Agent A') } })
+  await assert.rejects(late.work.sessionStart({ text: 'Fix the importer' }), (error: unknown) => {
+    assert.equal(wireCodeOf(error), NO_MODELS_AVAILABLE)
+    assert.equal((error as Error).message, said)
+    return true
+  })
+  // Any other failure stays without a code of its own, which the link sends as `methodFailed`.
+  const other = rig({ create: async () => { throw Object.assign(new Error('Something else'), { wireCode: 'sessionBusy' }) } })
+  await assert.rejects(other.work.sessionStart({ text: 'Fix the importer' }), (error: unknown) => wireCodeOf(error) === null)
 })
 
 test('an invalidated workspace feed retries a failed build and republishes an identical snapshot', async t => {
@@ -1211,10 +1341,59 @@ test('the snapshot lists each ready agent with its own models, the default first
   assert.deepEqual(capped.agents?.map(agent => agent.id), [String(RT), ...many.slice(0, 7).map(String)], 'the default, then the first seven ready')
 })
 
-test('an agent whose model read fails is listed with no models, never invented ones', async () => {
+test('an agent whose model read fails is listed with no models, never invented ones, and says why before Start', async () => {
   const snapshot = await agentsRig({ knownModels: async () => { throw new Error('Synthetic model lookup failure') } }).work.snapshot()
-  assert.deepEqual(snapshot.agents?.map(agent => [agent.id, agent.models.map(one => one.id)]), [[String(RT), ['one']], [String(RT2), []]])
+  assert.deepEqual(snapshot.agents?.map(agent => [agent.id, agent.models.map(one => one.id), agent.unavailable]), [[String(RT), ['one'], undefined],
+    [String(RT2), [], 'Fake Agent\'s models could not be read. Check that Fake Agent opens and is signed in on this computer, then try again.']])
   assert.equal(snapshot.capabilities.chooseModel, true)
+  // The default agent's own failure says so too, and is asked again on the next snapshot: a fix at the desk shows at once.
+  let broken = true
+  const r = agentsRig({ models: async () => { if (broken) throw new Error('Synthetic catalogue failure'); return [model('one')] } })
+  assert.match((await r.work.snapshot()).agents?.[0]?.unavailable ?? '', /^Agent A's models could not be read\./)
+  broken = false
+  assert.deepEqual((await r.work.snapshot()).agents?.[0], { id: String(RT), name: 'Agent A', models: [choice('one')], default: true })
+  // A problem the desk already knows (sign-in, no models) is the sentence shown, not the read's.
+  const known = await agentsRig({ agentProblem: id => id === RT2 ? 'Fake Agent is not signed in.' : undefined, knownModels: async () => { throw new Error('Synthetic') } }).work.snapshot()
+  assert.equal(known.agents?.[1]?.unavailable, 'Fake Agent is not signed in.')
+})
+
+test('a cold default agent and a long usage scan never hold the snapshot: it comes at once marked loading, and fills in after', async () => {
+  let release: (models: ReturnType<typeof model>[]) => void = () => {}, usageDone: (value: undefined) => void = () => {}
+  let catalogueReads = 0, usageReads = 0
+  const r = agentsRig({
+    models: async () => { catalogueReads++; return new Promise(resolve => { release = resolve }) },
+    workspace: { workItems: async () => [], workUsage: () => { usageReads++; return new Promise(resolve => { usageDone = resolve }) }, workSessions: () => ({ items: [], nextCursor: null }) },
+  })
+  const started = Date.now()
+  const first = await r.work.snapshot()
+  assert.ok(Date.now() - started < 4_000, 'the wait is the short one, not the agent\'s start')
+  assert.deepEqual(first.agents?.[0], { id: String(RT), name: 'Agent A', models: [], loading: true, default: true })
+  assert.equal(first.usageLoading, true)
+  assert.deepEqual(first.models, [])
+  assert.equal(first.capabilities.chooseModel, true, 'the picker stays, to fill in')
+  const second = await r.work.snapshot()
+  assert.equal(second.agents?.[0]?.loading, true)
+  assert.deepEqual([catalogueReads, usageReads], [1, 1], 'the reads still running are shared, not asked again each poke')
+  release([model('one')]); usageDone(undefined)
+  await new Promise(resolve => setImmediate(resolve))
+  const third = await r.work.snapshot()
+  assert.deepEqual(third.agents?.[0], { id: String(RT), name: 'Agent A', models: [choice('one')], default: true })
+  assert.equal(third.usageLoading, undefined)
+})
+
+test('the workspace feed builds again while a snapshot says something is still loading', async t => {
+  let builds = 0
+  const published: PhoneWorkSnapshot[] = []
+  const base = { deskName: 'Same', items: [], projects: [], models: [], flows: [], commands: [], capabilities: {} as never, threads: [] }
+  const feed = new WorkspaceFeed({ delayMs: 5, listening: () => true, build: async () => {
+    builds++
+    return builds < 3 ? { ...base, agents: [{ id: 'a', name: 'Agent A', models: [], loading: true as const }] } : { ...base, agents: [{ id: 'a', name: 'Agent A', models: [] }] }
+  }, publish: value => { published.push(value) } })
+  t.after(() => feed.dispose())
+  feed.poke()
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(builds, 3, 'built again until nothing was loading, then stopped')
+  assert.deepEqual(published.map(one => one.agents?.[0]?.loading), [true, undefined])
 })
 
 test('another agent whose model read hangs or fails does not hold up the snapshot, and is not asked again at once', async () => {
@@ -1223,10 +1402,20 @@ test('another agent whose model read hangs or fails does not hold up the snapsho
   const started = Date.now()
   const first = await r.work.snapshot()
   assert.ok(Date.now() - started < 5_000)
-  assert.deepEqual(first.agents?.map(agent => [agent.id, agent.models.length]), [[String(RT), 1], [String(RT2), 0]])
+  assert.deepEqual(first.agents?.map(agent => [agent.id, agent.models.length, agent.loading]), [[String(RT), 1, undefined], [String(RT2), 0, true]])
   await r.work.snapshot()
   assert.equal(asked, 1, 'a read that hung is not repeated on the next poke')
   clock += 61_000
+  const given = await r.work.snapshot()
+  assert.deepEqual([given.agents?.[1]?.loading, given.agents?.[1]?.unavailable?.startsWith('Fake Agent\'s models could not be read')], [undefined, true], 'a read still hanging after a minute has failed')
+  assert.equal(asked, 1)
+  // Minutes on, the read still hangs: it is never joined by another, and the agent stays failed, not loading.
+  for (let minute = 0; minute < 5; minute++) {
+    clock += 61_000
+    const later = await r.work.snapshot()
+    assert.deepEqual([later.agents?.[1]?.loading, !!later.agents?.[1]?.unavailable], [undefined, true])
+  }
+  assert.equal(asked, 1, 'no new read while the hung one is pending')
   const failing = agentsRig({ now: () => clock, knownModels: async () => { asked++; throw new Error('Synthetic model lookup failure') } })
   asked = 0
   await failing.work.snapshot(); await failing.work.snapshot()
@@ -1234,6 +1423,41 @@ test('another agent whose model read hangs or fails does not hold up the snapsho
   clock += 61_000
   await failing.work.snapshot()
   assert.equal(asked, 2)
+})
+
+test('a default agent whose model read hangs is asked once, is loading for a minute and then failed, so the feed stops building again', async () => {
+  let asked = 0, clock = 1_000_000
+  let settle: (models: ReturnType<typeof model>[]) => void = () => {}
+  const r = agentsRig({ now: () => clock, models: async () => { asked++; return new Promise(resolve => { settle = resolve }) } })
+  const first = await r.work.snapshot()
+  assert.equal(first.agents?.[0]?.loading, true)
+  clock += 61_000
+  const hung = await r.work.snapshot()
+  assert.deepEqual([hung.agents?.[0]?.loading, hung.agents?.[0]?.unavailable?.startsWith('Agent A\'s models could not be read')], [undefined, true],
+    'failed, not loading: nothing is left that would make the feed build again')
+  // Ten minutes of pokes, a minute apart and in between: still the one read, and still failed, never loading again.
+  for (let step = 0; step < 20; step++) {
+    clock += 30_000
+    const later = await r.work.snapshot()
+    assert.deepEqual([later.agents?.[0]?.loading, !!later.agents?.[0]?.unavailable], [undefined, true])
+  }
+  assert.equal(asked, 1, 'a hung read of the default agent is never repeated while it is pending')
+  // It answers at last: the next snapshot once the failed mark has aged takes that answer, without asking again.
+  settle([model('one')])
+  await new Promise(resolve => setImmediate(resolve))
+  clock += 61_000
+  assert.deepEqual((await r.work.snapshot()).agents?.[0], { id: String(RT), name: 'Agent A', models: [choice('one')], default: true })
+  assert.equal(asked, 1)
+})
+
+test('a usage scan is shared only with scans of the same kind: a refresh is not answered by a plain read still running', async () => {
+  const asked: boolean[] = []
+  const r = agentsRig({
+    workspace: { workItems: async () => [], workUsage: (refresh: boolean) => { asked.push(refresh); return refresh ? Promise.resolve(undefined) : new Promise(() => {}) }, workSessions: () => ({ items: [], nextCursor: null }) },
+  })
+  assert.equal((await r.work.snapshot()).usageLoading, true)
+  assert.equal((await r.work.snapshot(true)).usageLoading, undefined)
+  assert.deepEqual(asked, [false, true])
 })
 
 test('a snapshot never starts an agent other than the default to read its models', async () => {
@@ -1593,6 +1817,13 @@ test('start defaults: one read shared by snapshots that arrive together, keyed b
     assert.equal(reads, 3)
     pending[2]!({ effort: 'medium' })
     assert.deepEqual((await changed).startDefaults, { effort: 'medium' })
+
+    // A refresh that hangs is never joined by another, minutes on.
+    clock += 20_000
+    await work.snapshot()
+    assert.equal(reads, 4)
+    for (let minute = 0; minute < 5; minute++) { clock += 61_000; await work.snapshot() }
+    assert.equal(reads, 4, 'no new read while the hung one is pending')
   } finally { mock.timers.reset() }
 })
 

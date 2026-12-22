@@ -202,6 +202,18 @@ describe('the review workspace', () => {
     } finally { request.mockImplementation(answer) }
   })
 
+  it('says Git is not installed when the working tree cannot run Git', async () => {
+    request.mockImplementation(async (method: string) => {
+      if (method === 'git/status') throw Object.assign(new Error('Git is not installed.'), { code: 'gitNotInstalled' })
+      return { diff: '' }
+    })
+    try {
+      mount(() => true)
+      await flush()
+      expect(container.textContent).toContain('Git is not installed')
+    } finally { request.mockImplementation(answer) }
+  })
+
   it('shows what the conversation committed on its branch when the tree is clean', async () => {
     // Blind test round 3, G4: the agent committed its edit and the review page said "No changes yet".
     const base = 'a'.repeat(40)

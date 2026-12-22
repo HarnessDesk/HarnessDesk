@@ -91,8 +91,8 @@ const UNREADABLE_REVIEW = 'This review could not be recorded in a form the ledge
  *    alone is judged by the rest. Required reviewers are the finished round's
  *    own Seats.
  *
- * Nothing here is woken by a message: a durable append to a Goal's facts is
- * what makes `FlowExecutions.wakeEvidence` read these again.
+ * A durable append wakes these guards. A run waiting on a pull request also
+ * re-reads them after its branch look, even when the facts did not change.
  */
 
 /** One candidate this guard judges: a writer's card, the round it belongs to, and the observed revision to judge it at. */
@@ -104,6 +104,8 @@ export interface FlowSubject {
   readonly reviewTarget?: ReviewTargetBinding
   /** Agent name that held the attempt, used by a person's candidate chooser. */
   readonly holder?: string
+  /** A named attempt branch offered while the shared checkout is on another branch. */
+  readonly offBranch?: true
 }
 
 /** What a finished round's rule sees: its subjects, the cards whose facts may speak for them, and those facts. */
@@ -112,7 +114,7 @@ export interface FlowEvidenceContext {
   readonly finished: FlowRoundState
   readonly subjects: readonly FlowSubject[]
   /** Writers in the closure with no clean head right now, and why: each one waits rather than being dropped. */
-  readonly unsettled: readonly { readonly card: number; readonly why: string; readonly checkout?: FlowSubject['checkout'] }[]
+  readonly unsettled: readonly { readonly card: number; readonly why: string; readonly checkout?: FlowSubject['checkout']; readonly dirty?: true }[]
   /** Every card of the dependency walk: the finished round's own, those between, and the subjects'. */
   readonly cards: readonly number[]
   /** The Seats whose reviews a `review` guard needs: the finished round's own. */
@@ -125,7 +127,7 @@ export type FlowGuardResult =
   | { readonly state: 'matched'; readonly evidence: readonly string[]; readonly subjects: readonly FlowSubject[] }
   /** `reason`, when there is one, says which fact contradicted the guard — for a run that ends on it. */
   | { readonly state: 'no-match'; readonly reason?: string }
-  | { readonly state: 'waiting'; readonly reason: string }
+  | { readonly state: 'waiting'; readonly reason: string; readonly pullRequest?: { readonly subject: FlowSubject; readonly state: 'open' | 'merged' } }
 
 export const MISSING_EVIDENCE = 'The evidence this card needs is missing or ambiguous. Observe it again.'
 export const AMBIGUOUS_REVIEWS = 'These reviews name different revisions. Ask for one revision before continuing.'
@@ -133,7 +135,6 @@ export const NO_SUBJECT = 'Nothing in this step’s history changed any files, s
 const WAITING_CHECK = 'Waiting for a passing check at this revision.'
 const WAITING_CI = 'Waiting for CI to go green at this revision.'
 const WAITING_REVIEW = 'Waiting for a structured review at this revision.'
-const WAITING_PR = 'Waiting for the pull request to reach that state.'
 const WAITING_DIFF = 'Waiting for an observed diff at this revision.'
 
 // ----------------------------------------------------------------- chooseFact
@@ -246,8 +247,18 @@ export function evidenceValues(records: readonly EvidenceRecord[]): Readonly<Rec
 
 // ---------------------------------------------------------------- the guard
 
-const waitingFor = (guard: FlowEvidenceGuard): string =>
-  'check' in guard ? WAITING_CHECK : 'ci' in guard ? WAITING_CI : 'review' in guard ? WAITING_REVIEW : 'pr' in guard ? WAITING_PR : WAITING_DIFF
+const waitingFor = (guard: FlowEvidenceGuard, subject: FlowSubject): Extract<FlowGuardResult, { state: 'waiting' }> => {
+  if ('pr' in guard) {
+    const { branch } = subject.checkout
+    const action = branch === null
+      ? `Card #${subject.card} finished on a detached revision. Start the run on a branch that can have a pull request.`
+      : guard.pr === 'open' ? `Push ${branch} and open a pull request for it.`
+        : `Merge the pull request for ${branch}. Push the branch and open one first if needed.`
+    return { state: 'waiting', pullRequest: { subject, state: guard.pr },
+      reason: branch === null ? action : `${action} The run continues when the desk sees it ${guard.pr} at this revision.` }
+  }
+  return { state: 'waiting', reason: 'check' in guard ? WAITING_CHECK : 'ci' in guard ? WAITING_CI : 'review' in guard ? WAITING_REVIEW : WAITING_DIFF }
+}
 
 /** What a fresh, explicit contradiction of one guard at one subject was, in words. */
 const failedFor = (guard: FlowEvidenceGuard, subject: FlowSubject): string =>
@@ -306,18 +317,36 @@ const judgeAt = (choices: readonly FactChoice[], subject: FlowSubject): { readon
 
 /** A non-review guard over every subject still standing (rule 5): all pass, or one fails, or it waits. */
 const everySubject = (guard: FlowEvidenceGuard, context: FlowEvidenceContext, subjects: readonly FlowSubject[]): FlowGuardResult => {
-  const choices = choicesFor(guard, context)
+  const observed = choicesFor(guard, context)
+  let choices = observed
+  if ('pr' in guard) {
+    // A pull request can move to another head. Its previous head no longer
+    // answers the question, even when that revision is still checked out here.
+    const latest = new Map<string, FactChoice>()
+    for (const choice of choices) latest.set(JSON.stringify([choice.question, choice.checkout]), choice)
+    choices = [...latest.values()]
+  }
   const evidence: string[] = []
   let failed: FlowSubject | null = null
-  let missing = false
+  let missing: FlowSubject | null = null
   for (const subject of subjects) {
     const verdict = judgeAt(choices, subject)
     if (verdict.state === 'pass') evidence.push(verdict.id!)
     else if (verdict.state === 'fail') failed ??= subject
-    else missing = true
+    else missing ??= subject
   }
   if (failed) return { state: 'no-match', reason: failedFor(guard, failed) }
-  if (missing) return { state: 'waiting', reason: waitingFor(guard) }
+  if (missing) {
+    const wait = waitingFor(guard, missing)
+    if ('pr' in guard) {
+      const { checkout: { cwd, branch }, at } = missing
+      const moved = observed.findLast(choice => choice.checkout?.cwd === cwd && choice.checkout.branch === branch)
+      if (branch !== null && moved && moved.at !== at) {
+        return { ...wait, reason: `Pull request #${moved.question.slice(3)} for ${branch} is at a different revision (${moved.at.slice(0, SHORT_SHA)}). The run needs it ${guard.pr} at ${missing.at.slice(0, SHORT_SHA)}.` }
+      }
+    }
+    return wait
+  }
   return { state: 'matched', evidence, subjects }
 }
 
@@ -457,6 +486,8 @@ export interface ReviewBinding {
   readonly unsettled?: readonly { readonly card: number; readonly why: string }[]
   /** A `review: true` person step's opening review records — the approvals its round was opened on — for `reviewGap`. */
   readonly reviewed?: readonly EvidenceRecord[]
+  readonly unchanged?: string
+  readonly recommended?: number
 }
 
 /** What appending one review record found already durable: a fresh write, an identical repeat, or a genuine conflict. */
@@ -522,6 +553,22 @@ export const reviewGap = (
   })
   return readSince ? null : { approved: last.fact.at }
 }
+
+/** A diff belongs to one attempt even when several attempts share a revision. */
+export const unchangedRefusal = (goal: string, subject: FlowSubject, facts: readonly EvidenceView[]): string | null => {
+  if (subject.offBranch) return 'Check out the attempt’s branch before accepting its answer.'
+  const view = facts.findLast(({ record }) => !record.restored && record.fact.kind === 'diff' &&
+    record.card?.board === goal && record.card.id === subject.card &&
+    record.checkout?.cwd === subject.checkout.cwd && record.checkout.branch === subject.checkout.branch)
+  if (view?.freshness.state !== 'fresh' || view.record.fact.kind !== 'diff' || view.record.fact.to !== subject.at) {
+    return 'The desk has not observed the attempt’s committed diff at this revision.'
+  }
+  return view.record.fact.files === 0 ? null : 'The attempt has committed changes since its card began.'
+}
+
+/** Accept and Merge are mutually exclusive for a confirmed unchanged attempt. */
+const attemptOutcomes = (binding: ReviewBinding, unchanged: boolean): readonly string[] =>
+  binding.answers.filter(outcome => unchanged ? outcome !== 'merged' : outcome !== binding.unchanged)
 
 const candidateEvidence = (facts: readonly EvidenceView[], subject: FlowSubject, includeChecks = false): readonly string[] =>
   facts
@@ -646,31 +693,52 @@ export class FlowReview implements FlowReviewPort {
     return out
   }
 
-  /** Candidates for an open person card whose outgoing rule requires a review fact. */
+  /** Candidates for an open person card that can choose an attempt. */
   async personCandidates(run: string, card: number): Promise<readonly ReviewCandidate[]> {
     this.#sweep()
+    const choices = await this.#personChoices(run, card)
+    return choices.map(({ bound, subject, choice }) => {
+      const id = mintId()
+      const candidate = { ...choice, id }
+      this.#candidates.set(id, {
+        candidate, checkout: subject.checkout, goal: bound.goal, card, round: bound.round, seat: bound.seat,
+        run, expires: this.#port.now() + CANDIDATE_TTL_MS,
+      })
+      return candidate
+    })
+  }
+
+  async personAttemptOutcomes(run: string, card: number) {
+    return (await this.#personChoices(run, card)).map(({ choice }) => ({
+      card: choice.card, outcomes: choice.outcomes ?? [], ...(choice.recommended ? { recommended: choice.recommended } : {}),
+    }))
+  }
+
+  async #personChoices(run: string, card: number) {
     const bound = await this.#port.personBindingFor?.(run, card)
     if (!bound) return []
     const facts = await this.#port.facts(bound.goal)
     const current = await this.#port.personBindingFor?.(run, card)
     if (!current || current.goal !== bound.goal || current.seat !== bound.seat || current.round !== bound.round) return []
-    const out: ReviewCandidate[] = []
-    for (const subject of bound.subjects) {
-      if (!current.subjects.some(one => one.card === subject.card && one.at === subject.at && sameReviewTarget(one.reviewTarget, subject.reviewTarget) && one.checkout.cwd === subject.checkout.cwd && one.checkout.branch === subject.checkout.branch)) continue
+    const out: { bound: ReviewBinding; subject: FlowSubject; choice: Omit<ReviewCandidate, 'id'> }[] = []
+    for (const offered of bound.subjects) {
+      const subject = current.subjects.find(one => one.card === offered.card && one.at === offered.at &&
+        sameReviewTarget(one.reviewTarget, offered.reviewTarget) &&
+        one.checkout.cwd === offered.checkout.cwd && one.checkout.branch === offered.checkout.branch)
+      if (!subject) continue
       const evidence = candidateEvidence(facts, subject, true)
       const gap = bound.reviewed ? reviewGap(subject, bound.reviewed, facts) : null
-      const id = mintId()
-      const candidate: ReviewCandidate = {
-        id, card: subject.card, at: subject.at, branch: subject.checkout.branch, evidence,
+      const unchanged = !!current.unchanged && !unchangedRefusal(current.goal, subject, facts)
+      const choice: Omit<ReviewCandidate, 'id'> = {
+        card: subject.card, at: subject.at, branch: subject.checkout.branch, evidence,
         ...(subject.reviewTarget ? { reviewTarget: subject.reviewTarget } : {}),
         ...(subject.holder ? { holder: subject.holder } : {}),
         ...(gap ? { unreviewed: gap } : {}),
+        ...(unchanged ? { unchanged: true } : {}),
+        ...(current.unchanged ? { outcomes: attemptOutcomes(current, unchanged) } : {}),
+        ...(subject.card === current.recommended ? { recommended: true } : {}),
       }
-      this.#candidates.set(id, {
-        candidate, checkout: subject.checkout, goal: bound.goal, card, round: bound.round, seat: bound.seat,
-        run, expires: this.#port.now() + CANDIDATE_TTL_MS,
-      })
-      out.push(candidate)
+      out.push({ bound, subject, choice })
     }
     return out
   }
@@ -742,6 +810,7 @@ export class FlowReview implements FlowReviewPort {
         !view.record.restored,
       )
       if (existing?.record.fact.kind === 'review' && existing.record.fact.at === held.candidate.at && existing.record.fact.verdict === verdict &&
+          existing.record.checkout?.cwd === held.checkout.cwd && existing.record.checkout?.branch === held.checkout.branch &&
           sameReviewTarget(existing.record.fact.reviewTarget, held.candidate.reviewTarget)) {
         if (held.candidate.reviewTarget) { const why = targetProblem(await this.#port.currentTarget?.(goal, held.candidate.reviewTarget)); if (why) throw new Error(why) }
         return existing.record
@@ -766,8 +835,14 @@ export class FlowReview implements FlowReviewPort {
       view.record.round === bound.round &&
       !view.record.restored,
     )
-    if (existing?.record.fact.kind === 'review' && (existing.record.fact.at !== held.candidate.at || existing.record.fact.verdict !== verdict || !sameReviewTarget(existing.record.fact.reviewTarget, held.candidate.reviewTarget))) {
+    if (existing?.record.fact.kind === 'review' && (existing.record.fact.at !== held.candidate.at || existing.record.fact.verdict !== verdict ||
+      existing.record.checkout?.cwd !== held.checkout.cwd || existing.record.checkout?.branch !== held.checkout.branch ||
+      !sameReviewTarget(existing.record.fact.reviewTarget, held.candidate.reviewTarget))) {
       throw new Error('A different verdict is already recorded for this card. Reopen it in a new round to change it.')
+    }
+    if (verdict === 'merged' && bound.unchanged) {
+      const subject = bound.subjects.find(one => stillOffered(one, held))!
+      if (!unchangedRefusal(goal, subject, facts)) throw new Error('This attempt made no changes. Accept its answer instead.')
     }
     if (beforeRecord) {
       await beforeRecord(held.candidate)
@@ -781,7 +856,12 @@ export class FlowReview implements FlowReviewPort {
     if (held.candidate.reviewTarget) { const why = targetProblem(await this.#port.currentTarget?.(goal, held.candidate.reviewTarget)); if (why) throw new Error(why) }
     const fresh = await this.#port.personBindingFor?.(run, card)
     if (!fresh || fresh.round !== bound.round) throw new Error('That candidate has moved on. Ask for review candidates again.')
-    if (!fresh.subjects.some(one => stillOffered(one, held))) throw new Error(movedCandidate(fresh, held))
+    const subject = fresh.subjects.find(one => stillOffered(one, held))
+    if (!subject) throw new Error(movedCandidate(fresh, held))
+    if (verdict === fresh.unchanged) {
+      const why = unchangedRefusal(goal, subject, facts)
+      if (why) throw new Error(why)
+    }
     if (existing?.record.fact.kind === 'review') return existing.record
     const record: EvidenceRecord = {
       id: mintId(),

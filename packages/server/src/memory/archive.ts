@@ -2,6 +2,7 @@ import { constants } from 'node:fs'
 import { lstat, mkdir, open, rename, unlink, readdir } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { syncDirectory } from '../directory-sync.js'
 
 /**
  * Durable, content-addressed citation snapshots.
@@ -56,12 +57,7 @@ export class CitationArchive {
         }
         try {
           await rename(temporary, target)
-          const directory = await open(this.folder, 'r')
-          try {
-            await directory.sync()
-          } finally {
-            await directory.close()
-          }
+          await syncDirectory(this.folder)
         } finally {
           await unlink(temporary).catch(() => undefined)
         }

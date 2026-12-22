@@ -1,6 +1,6 @@
 version: 2
 name: "Comparison with a person judge"
-description: "One task, two isolated agents; a check on each, then a person picks, then a person merges."
+description: "One task, two isolated agents; a check on each, then a person picks, then a person accepts the answer or merges the change."
 inputs:
   task:
     label: "Task"
@@ -24,8 +24,9 @@ roles:
     outcomes: [picked]
   referee:
     kind: person
-    outcomes: [merged]
-complete: { referee: [merged] }
+    outcomes: [merged, accepted]
+    unchanged: accepted
+complete: { referee: [merged, accepted] }
 seed: { role: competitor, title: "{{task}}" }
 rules:
   - id: to-verify

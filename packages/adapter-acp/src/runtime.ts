@@ -2,11 +2,15 @@ import { ResumeEventFence } from './resume-event-fence.js'
 import { recommendAcpOptions } from './recommendations.js'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { isIP } from 'node:net'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import {
+  networkDestination,
+  type NetworkAccess,
+  type ToolCallItem,
   approvalId,
   itemId,
   runtimeId,
@@ -49,6 +53,8 @@ import {
   type RuntimeResumeRelease,
   type CeilingLevel,
   NO_CAPABILITIES,
+  NoModelsAvailableError,
+  noModelsAvailableMessage,
   DESK_TOOL_CEILINGS,
   type InstallationCheck,
   type Session,
@@ -141,7 +147,7 @@ import {
 import { CliAccount, cliSignInMethods, type AcpAccountCommands, type AcpCommandSpec } from './account.js'
 import { attachmentsMeta, decodeAttachmentCapability, toAttachmentSupport, validateAttachmentReceipt } from './attachments.js'
 import { elicitationResponse, elicitedQuestions } from './elicitation.js'
-import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, isBillingRefusal, modelRefusalDetails, statedLimitReset } from './errors.js'
+import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isNoModelsRefusal, isRejectedApiKey, refusedUnifiedLoad, limitRefusalWords, isBillingRefusal, modelRefusalDetails, statedLimitReset } from './errors.js'
 import { AcpExtensions } from './extensions.js'
 import { executableEnvironment, resolveExecutable, versionAtLeast, type AcpExecutableSpec, type ResolvedExecutable } from './executable.js'
 import { acknowledgeEnvironment, environmentMeta, environmentSupported } from './lane-environment.js'
@@ -492,6 +498,12 @@ const TITLE_RETRY_MS = 3_000
 const CANCEL_SETTLE_MS = 5_000
 /** How long a stop's close and reopen may take before the conversation is given up as a dead agent's. */
 const REOPEN_DEADLINE_MS = 15_000
+/**
+ * How long an agent's "no models" refusal stands before it is no longer claimed: an account can gain a model at any
+ * time, and a surface that refuses up front on the claim (the phone's Start) must not refuse forever on an old one.
+ * Past it the next open or model read asks the agent again.
+ */
+export const NO_MODELS_FRESH_MS = 60_000
 
 /** What a stop's reopen is opening on, so a reopen given up on can end it. */
 interface ReopenTrack {
@@ -1550,6 +1562,7 @@ export class AcpRuntime implements AgentRuntime {
         ? { attachments: toAttachmentSupport(this.#attachmentCapability, this.#config.id, effectiveVersion ?? '', this.#name) }
         : {}),
       provider: this.#provider,
+      ...(this.#noModelsAt !== null && Date.now() - this.#noModelsAt < NO_MODELS_FRESH_MS ? { modelsUnavailable: noModelsAvailableMessage(this.#name) } : {}),
       presentation: {
         name: this.#name,
         ...(this.#name !== this.#config.name ? { alias: this.#config.name === 'Cursor Agent' ? 'Cursor' : this.#config.name } : {}),
@@ -1723,6 +1736,8 @@ export class AcpRuntime implements AgentRuntime {
     this.#draftDefaultRead.clear()
     this.#catalogKnown = false
     this.#catalogDefault = null
+    // A new process is asked again: its first open says whether the account has models now.
+    this.#noteNoModels(false)
     this.#commandsKnown = false
     this.#draftValues = {}
     // Read beside the start, never ahead of it; `providerAt` waits for it.
@@ -2029,6 +2044,8 @@ export class AcpRuntime implements AgentRuntime {
     // them gets to continue.
     this.#disposed = true
     for (const id of [...this.#titleRetries.keys()]) this.#dropTitleRetry(id)
+    if (this.#noModelsExpiry) clearTimeout(this.#noModelsExpiry)
+    this.#noModelsExpiry = null
     await this.#stopConnections()
     this.#forgetResumeOwners()
     this.#sessions.clear()
@@ -2464,6 +2481,7 @@ export class AcpRuntime implements AgentRuntime {
   #learnCatalog(result: AcpNewSessionResult, observesDefault = false): void {
     // A conversation opened, so the agent has said what it offers — nothing included.
     this.#catalogKnown = true
+    this.#noteNoModels(false)
     const configOptions = flatConfigOptions(result.configOptions)
     const modelOption = configOptions.find((option) => option.id === 'model' && option.type === 'select')
     const choices = modelOption?.options?.map((option) => ({
@@ -3978,6 +3996,15 @@ export class AcpRuntime implements AgentRuntime {
   #catalogKnown = false
   /** The model the agent chose for itself, before any draft pick moved it. */
   #catalogDefault: string | null = null
+  /**
+   * Whether the last conversation the agent was asked to open — a draft probe
+   * or a real one — was refused because it has no models to offer
+   * (`isNoModelsRefusal`), and when. Read out as `RuntimeInfo.modelsUnavailable`
+   * for `NO_MODELS_FRESH_MS`; cleared by the next open that succeeds and by a
+   * new process.
+   */
+  #noModelsAt: number | null = null
+  #noModelsExpiry: ReturnType<typeof setTimeout> | null = null
   /** Whether the catalogue has been handed out, which is what makes a later change news. */
   #catalogRead = false
   /** The commands the agent last declared — its skills, in ACP's vocabulary. */
@@ -4138,6 +4165,13 @@ export class AcpRuntime implements AgentRuntime {
         if (method === 'session/new' && error instanceof AcpError && error.code === -32601) {
           throw new AcpError(`${this.#name} is missing the ACP session/new method. Select an ACP agent version that can open conversations.`, error.code)
         }
+        // An empty or unready model catalogue is the account's state, said in product words with a code a
+        // surface can act on; the agent's own "Internal error" is read, never shown.
+        if (method === 'session/new' && isNoModelsRefusal(error)) {
+          this.#config.logger?.info?.('the agent has no models available', { agent: this.#config.id, error: describeAcp(error) })
+          this.#noteNoModels(true)
+          throw new NoModelsAvailableError(this.#name)
+        }
         throw error
       }
     }
@@ -4147,6 +4181,7 @@ export class AcpRuntime implements AgentRuntime {
     try {
       if (!canOpen()) throw new Error('The reopen was given up.')
       const result = await request(servers)
+      if (method === 'session/new') this.#noteNoModels(false)
       return claim(result)
     } catch (error) {
       // A retired open no longer owns capability or authentication observations,
@@ -4179,6 +4214,7 @@ export class AcpRuntime implements AgentRuntime {
       try {
         if (!canOpen()) throw new Error('The reopen was given up.')
         const result = await request([])
+        if (method === 'session/new') this.#noteNoModels(false)
         return claim(result, false)
       } catch (again) {
         if (!canOpen()) throw new Error('The reopen was given up.')
@@ -4207,6 +4243,25 @@ export class AcpRuntime implements AgentRuntime {
         await this.#stopWorker(connection)
       }
     }
+  }
+
+  /** Notes whether the agent has models to open a conversation on, telling the window when that changes. */
+  #noteNoModels(none: boolean): void {
+    if (this.#noModelsExpiry) clearTimeout(this.#noModelsExpiry)
+    this.#noModelsExpiry = null
+    const was = this.#noModelsAt !== null
+    this.#noModelsAt = none ? Date.now() : null
+    if (none) {
+      // The claim ages out on its own: the window hears when it stops, as it heard when it started.
+      this.#noModelsExpiry = setTimeout(() => {
+        this.#noModelsExpiry = null
+        this.#noModelsAt = null
+        for (const listener of this.#infoListeners) listener()
+      }, NO_MODELS_FRESH_MS)
+      this.#noModelsExpiry.unref?.()
+    }
+    if (was === none) return
+    for (const listener of this.#infoListeners) listener()
   }
 
   /** Record a session open when it can establish sign-in. */
@@ -5891,6 +5946,22 @@ export const permissionChoiceLabel = (option: { readonly name: string; readonly 
 export const refusalWantsReason = (option: { readonly name: string; readonly kind: string }): boolean =>
   (option.kind === 'reject_once' || option.kind === 'reject_always') && /\btell\b.*\b(?:differently|instead|why)\b/i.test(option.name)
 
+// A host in some other tool's input says nothing about the authority it needs.
+// Reject ambiguous destinations and extra inputs rather than hiding them.
+const sandboxSite = ({ title, kind, rawInput }: AcpToolCallUpdate): NetworkAccess | null => {
+  if (title !== 'SandboxNetworkAccess' && kind !== 'SandboxNetworkAccess') return null
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) return null
+  const input = rawInput as Record<string, unknown>
+  if (Object.keys(input).some(key => !['host', 'port', 'protocol'].includes(key))) return null
+  const { host, port, protocol } = input
+  if (typeof host !== 'string' || !host || host.length > 253 ||
+      (!isIP(host) && !host.replace(/\.$/, '').split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)))) return null
+  if (protocol !== undefined && (typeof protocol !== 'string' || !/^[a-z][a-z0-9+.-]*:?$/i.test(protocol))) return null
+  if (port === undefined) return { host }
+  const number = typeof port === 'string' && /^\d+$/.test(port) ? Number(port) : port
+  return typeof number === 'number' && Number.isInteger(number) && number > 0 && number <= 65535 ? { host, port: number } : null
+}
+
 /**
  * A skill's shell command, as the bridge's PreSkillShellCommand hook claims
  * it. Trusted only from a bridge HarnessDesk ships, which strips the same
@@ -6092,15 +6163,8 @@ class AcpSession implements AgentSession {
   >()
   /** The open approvals that are forms (`elicitation/create`), which a stop answers with a cancel at once. */
   readonly #pendingForms = new Set<ApprovalId>()
-  /**
-   * The open approvals that are permission requests (not questions), by the turn that asked. They close with their
-   * turn: a stop answers them `cancelled` at once, as ACP asks of a client after `session/cancel`, and a turn that
-   * ends any other way closes whatever it left open, so no card stays answerable on the desk or a phone. Questions
-   * (forms, and Claude Code's `AskUserQuestion`) are not here: a stopped turn's question stays the desk's.
-   */
-  readonly #pendingPermissionAsks = new Map<ApprovalId, string | undefined>()
-  /** Each open permission's tool call and its refusing options, so a refusal is remembered against the call. */
-  readonly #permissionCalls = new Map<ApprovalId, { readonly toolCallId: string; readonly refusals: ReadonlySet<string> }>()
+  /** The original call can ask twice, first for a command and then for a site. */
+  readonly #permissionCalls = new Map<ApprovalId, { approval: Approval; toolCallId?: string }>()
   /**
    * Tool calls the person refused. An agent answers a refusal with a failed tool call, the same as one that ran and
    * broke, and the turn then said "edited 1 file · 1 failed" for a file nobody wrote: a failure here is a decline.
@@ -6689,14 +6753,16 @@ class AcpSession implements AgentSession {
         this.#host.refusedForSignIn(error)
         const code = classifyAcpError(error)
         // A limit is said in the host's words; the agent's own (often a provider's JSON) is read, never shown.
+        const noModels = code === 'modelUnavailable' && isNoModelsRefusal(error)
         const message = code === 'credits' || code === 'rateLimit' ? limitRefusalWords(this.#host.agentName, code, error)
+          : noModels ? noModelsAvailableMessage(this.#host.agentName)
           : code === 'modelUnavailable' ? 'This model is not available to your account.' : describeAcp(error)
         const resetsAt = statedLimitReset(error, code)
         const billing = isBillingRefusal(code, error)
         this.#failTurn(turn, message, code, {
           ...(resetsAt !== undefined && !billing ? { resetsAt } : {}),
           ...(billing ? { billing: true } : {}),
-          ...(code === 'modelUnavailable' ? { providerReason: modelRefusalDetails(error) } : {}),
+          ...(code === 'modelUnavailable' && !noModels ? { providerReason: modelRefusalDetails(error) } : {}),
         })
         if (control) throw error
       })
@@ -6812,19 +6878,18 @@ class AcpSession implements AgentSession {
     if (this.busy && this.#currentTurn) this.#currentTurn.interruptRequested = true
     this.#host.connectionFor(this.id).notify('session/cancel', { sessionId: this.id })
     this.#cancelForms()
-    this.#closePermissionAsks(null, 'The turn was stopped before it was answered.')
+    this.#closePermissionAsks(null)
   }
 
-  /**
-   * Closes the permission requests one turn asked and left open (`null`, a stop: every one), answering each `cancelled` and telling
-   * every card it was abandoned. Questions are left alone (`#pendingPermissionAsks`).
-   */
-  #closePermissionAsks(turn: string | null, reason: string): void {
-    for (const [id, asked] of [...this.#pendingPermissionAsks]) {
-      // A turn's end closes only its own asks; one asked between turns waits for a stop or its answer.
-      if (turn !== null && asked !== turn) continue
-      this.#pendingPermissionAsks.delete(id)
+  /** A stopped question can still be answered on the desk. A finished operation cannot. */
+  #closePermissionAsks(turn: MutableTurn | null, toolCallId?: string): void {
+    for (const [id, ask] of this.#permissionCalls) {
+      if (turn && ask.approval.turnId !== turn.id) continue
+      if (toolCallId !== undefined && ask.toolCallId !== toolCallId) continue
+      const stopped = !turn || turn.interruptRequested
+      if (stopped && ask.approval.type === 'userInput') continue
       this.#permissionCalls.delete(id)
+      this.#pendingForms.delete(id)
       const resolve = this.#pendingPermissions.get(id)
       this.#pendingPermissions.delete(id)
       resolve?.(null)
@@ -6832,7 +6897,7 @@ class AcpSession implements AgentSession {
         type: 'approval/resolved',
         sessionId: this.id,
         approvalId: id,
-        resolution: { outcome: 'abandoned', reason },
+        resolution: stopped ? { outcome: 'abandoned', reason: 'The turn was stopped before it was answered.' } : { outcome: 'expired' },
       })
     }
   }
@@ -6915,10 +6980,10 @@ class AcpSession implements AgentSession {
     if (!resolve) return
     this.#pendingPermissions.delete(id)
     this.#pendingForms.delete(id)
-    this.#pendingPermissionAsks.delete(id)
     const asked = this.#permissionCalls.get(id)
     this.#permissionCalls.delete(id)
-    if (asked && decision.type === 'option' && asked.refusals.has(decision.optionId)) {
+    if (asked?.toolCallId && asked.approval.type === 'permission' && decision.type === 'option' &&
+        asked.approval.options.some(option => option.id === decision.optionId && option.intent === 'deny')) {
       this.#refusedCalls.add(asked.toolCallId)
       if (this.#currentTurn) this.#currentTurn.declined = true
     }
@@ -7061,6 +7126,10 @@ class AcpSession implements AgentSession {
       return
     }
     const turn = this.#currentTurn
+    if (turn && !this.#replaying && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
+        (update.status === 'completed' || update.status === 'failed')) {
+      this.#closePermissionAsks(turn, update.toolCallId)
+    }
     switch (update.sessionUpdate) {
       case 'user_message_chunk': {
         // Live, a user-role chunk is never the person — the person's words
@@ -7119,6 +7188,7 @@ class AcpSession implements AgentSession {
           ? {
               ...previous,
               tool: named,
+              ...(update.status === 'completed' || update.status === 'failed' ? { status: update.status } : {}),
               ...(update.rawInput !== undefined && emptyArgs(previous.args) ? { args: update.rawInput } : {}),
             }
           : {
@@ -7130,7 +7200,7 @@ class AcpSession implements AgentSession {
               args: update.rawInput ?? null,
               ...this.#observedItemStart(),
             }
-        const item = this.#projectTool(turn, update, call)
+        const item = this.#projectTool(turn, update, call, turn.items[index])
         if (index !== -1) turn.items[index] = item
         else turn.items.push(item)
         this.#emit({ type: 'item/started', sessionId: this.id, turnId: turn.id, item })
@@ -7213,7 +7283,7 @@ class AcpSession implements AgentSession {
             : {}),
           ...(status !== 'inProgress' && !this.#replaying ? { completedAt: Date.now() } : {}),
         }
-        const next = this.#projectTool(turn, update, call)
+        const next = this.#projectTool(turn, update, call, turn.items[index])
         if (index === -1) {
           turn.items.push(next)
           this.#emit({ type: 'item/started', sessionId: this.id, turnId: turn.id, item: next })
@@ -7329,7 +7399,7 @@ class AcpSession implements AgentSession {
     return this.#replaying ? {} : { startedAt: Date.now() }
   }
 
-  #projectTool(turn: MutableTurn, update: AcpToolCallUpdate, call: Extract<AgentItem, { type: 'toolCall' }>): ToolItemState['item'] {
+  #projectTool(turn: MutableTurn, update: AcpToolCallUpdate, call: ToolCallItem, prior: AgentItem | undefined): ToolItemState['item'] {
     turn.tools ??= new Map()
     const state = projectToolItem(call, update, turn.tools.get(update.toolCallId), this.#cwd)
     turn.tools.set(update.toolCallId, state)
@@ -7340,6 +7410,12 @@ class AcpSession implements AgentSession {
       if (folded) turn.permissionInputs!.set(update.toolCallId, folded)
       else turn.permissionInputs!.delete(update.toolCallId)
     }
+    // Later status-only updates must not put a wire name or raw fields back
+    // over the site row. A command with its own output keeps its own row.
+    if (prior?.type === 'toolCall' && prior.networkAccess && (prior.status !== 'inProgress' || call.status === 'inProgress')) return prior
+    const networkAccess = this.#host.trustsBridgeProvenance && state.item.type === 'toolCall'
+      ? sandboxSite({ ...update, title: state.title, kind: state.kind, rawInput: state.call.args }) : null
+    if (networkAccess) return { ...call, tool: `Access ${networkDestination(networkAccess)}`, args: null, networkAccess }
     const tools = this.#host.delegationTools
     if (!tools) return state.item
     const args = call.args && typeof call.args === 'object' && !Array.isArray(call.args)
@@ -7615,7 +7691,7 @@ class AcpSession implements AgentSession {
   requestPermission(request: AcpPermissionRequest): Promise<{ outcome: AcpPermissionOutcome }> {
     // A session a stop is closing and reopening has nobody to ask for.
     if (this.#reopenPhase) return Promise.resolve({ outcome: { outcome: 'cancelled' } })
-    const id = approvalId(`acp-${request.toolCall.toolCallId}-${Date.now().toString(36)}`)
+    const id = approvalId(`acp-${request.toolCall.toolCallId}-${randomUUID()}`)
     // What an earlier request on this call said, before this one is added to
     // it: a request can come before any tool notice, and a later one on the
     // same call may leave its input out.
@@ -7664,6 +7740,7 @@ class AcpSession implements AgentSession {
         ],
       }
       return new Promise((resolve) => {
+        this.#permissionCalls.set(id, { approval, toolCallId: request.toolCall.toolCallId })
         this.#pendingPermissions.set(id, (decision) => resolve({ outcome: permissionOutcome(decision) }))
         this.#host.emit({ type: 'approval/requested', approval })
       })
@@ -7671,29 +7748,37 @@ class AcpSession implements AgentSession {
     const flowBoardTool = this.#host.trustsBridgeProvenance ? flowBoardToolOf(request) : null
     const skillShell = this.#host.trustsBridgeProvenance ? skillShellOf(request) : null
     const pendingTool = this.#currentTurn?.tools?.get(request.toolCall.toolCallId)
-    const files = flowBoardTool || skillShell ? []
+    const networkAccess = this.#host.trustsBridgeProvenance && !flowBoardTool && !skillShell ? sandboxSite(request.toolCall) : null
+    const destination = networkAccess && networkDestination(networkAccess)
+    const files = flowBoardTool || skillShell || networkAccess ? []
       : permissionEditPaths(request.toolCall, pendingTool, this.#cwd)
     // A plain shell command is one thing to run, not a wider sandbox: the
     // card is titled as such, and shows the line as the agent sent it. It
     // carries no facts, so a Lead still reads it as a whole request, and
     // policy still reads the summary.
-    const command = !flowBoardTool && !skillShell && !files.length ? permissionCommand(request.toolCall, pendingTool, earlier) : null
+    const command = !networkAccess && !flowBoardTool && !skillShell && !files.length ? permissionCommand(request.toolCall, pendingTool, earlier) : null
     const rawCwd = (request.toolCall.rawInput as { cwd?: unknown } | undefined)?.cwd
     const cwd = command ? commandFolder(command.input, this.#cwd) : typeof rawCwd === 'string' ? rawCwd : this.#cwd
     // Leaving plan mode with the plan the agent wrote is a review of that
     // plan, not a grant of access (#2383): the card is titled as such.
-    const plan = !command && !flowBoardTool && !skillShell && !files.length && permissionSwitchesMode(request.toolCall, pendingTool)
-    const inputFacts = !command && !plan && !flowBoardTool && !skillShell && !files.length
+    const plan = !networkAccess && !command && !flowBoardTool && !skillShell && !files.length && permissionSwitchesMode(request.toolCall, pendingTool)
+    const inputFacts = !networkAccess && !command && !plan && !flowBoardTool && !skillShell && !files.length
       ? permissionInputFacts(request.toolCall.title ?? undefined, request.toolCall.rawInput ?? earlier?.rawInput)
       : []
+    const turn = this.#currentTurn
+    const toolCallId = request.toolCall.toolCallId
+    // Keep the command and its eventual output when the site shares its id.
+    const rowId = networkAccess && (earlier?.kind === 'execute' || pendingTool && (pendingTool.kind === 'execute' || pendingTool.item.type !== 'toolCall'))
+      ? itemId(`site-${id}`) : itemId(toolCallId)
     const approval: Approval = {
       id,
       sessionId: this.id,
-      ...(this.#currentTurn ? { turnId: this.#currentTurn.id } : {}),
-      itemId: itemId(request.toolCall.toolCallId),
+      ...(turn ? { turnId: turn.id } : {}),
+      itemId: rowId,
       requestedAt: Date.now(),
       type: 'permission',
-      summary: skillShell
+      ...(networkAccess && destination ? { networkAccess, network: [destination] } : {}),
+      summary: destination ? `Allow access to ${destination}?` : skillShell
         ? `Run a command for the skill \u201c${skillShell.skill}\u201d?`
         : request.toolCall.title ?? 'The agent asks permission to continue.',
       ...(flowBoardTool ? { flowBoardTool } : {}),
@@ -7708,7 +7793,7 @@ class AcpSession implements AgentSession {
       // DeepSeek Harness sends "escalate sandbox to danger-full-access: the
       // user asked me to write outside the workspace" and the dialog showed
       // `write`. A decision needs the sentence, not the verb.
-      ...(permissionReason(request.toolCall) ? { reason: permissionReason(request.toolCall) } : {}),
+      ...(!networkAccess && permissionReason(request.toolCall) ? { reason: permissionReason(request.toolCall) } : {}),
       ...(cwd !== undefined ? { cwd } : {}),
       options: request.options.map((option) => {
         const geminiGrant = this.#host.info.capabilities.perToolMcpApproval && option.kind === 'allow_always'
@@ -7733,13 +7818,28 @@ class AcpSession implements AgentSession {
         }
       }),
     }
-    this.#permissionCalls.set(id, {
-      toolCallId: request.toolCall.toolCallId,
-      refusals: new Set(request.options.filter(option => option.kind === 'reject_once' || option.kind === 'reject_always').map(option => option.optionId)),
-    })
+    const siteRow = (status: ItemStatus) => {
+      if (!networkAccess || !turn || turn !== this.#currentTurn) return
+      const item: ToolCallItem = { id: rowId, type: 'toolCall', tool: `Access ${destination}`, networkAccess,
+        source: { kind: 'builtin' }, status, args: null, startedAt: approval.requestedAt }
+      const index = turn.items.findIndex(entry => entry.id === rowId)
+      if (index === -1) turn.items.push(item)
+      else turn.items[index] = item
+      this.#emit({ type: status === 'inProgress' ? 'item/started' : 'item/completed', sessionId: this.id, turnId: turn.id, item })
+    }
+    siteRow('inProgress')
+    this.#permissionCalls.set(id, { approval, toolCallId })
     return new Promise((resolve) => {
-      this.#pendingPermissions.set(id, (decision) => resolve({ outcome: permissionOutcome(decision) }))
-      this.#pendingPermissionAsks.set(id, this.#currentTurn?.id === undefined ? undefined : String(this.#currentTurn.id))
+      this.#pendingPermissions.set(id, (decision) => {
+        const choice = decision?.type === 'option' && approval.options.find(option => option.id === decision.optionId)
+        // A request the person's Stop withdrew was cut by it, like the
+        // command it belongs to: the site row is recorded as stopped.
+        if (!decision && networkAccess && turn && turn === this.#currentTurn && turn.interruptRequested === true) {
+          (turn.stoppedSteps ??= new Set()).add(rowId)
+        }
+        siteRow(!decision ? 'failed' : choice && (choice.intent === 'approve' || choice.intent === 'approveAlways') ? 'completed' : 'declined')
+        resolve({ outcome: permissionOutcome(decision) })
+      })
       this.#host.emit({ type: 'approval/requested', approval })
     })
   }
@@ -7797,6 +7897,7 @@ class AcpSession implements AgentSession {
       this.#pendingPermissions.set(id, (decision) => resolve(
         decision?.type === 'answers' ? elicitationResponse(questions, decision.answers, decision.text) : { action: 'cancel' },
       ))
+      this.#permissionCalls.set(id, { approval, toolCallId: request.toolCallId })
       this.#pendingForms.add(id)
       this.#host.emit({ type: 'approval/requested', approval })
     })
@@ -7831,7 +7932,7 @@ class AcpSession implements AgentSession {
     }
     this.#pendingPermissions.clear()
     this.#pendingForms.clear()
-    this.#pendingPermissionAsks.clear()
+    this.#permissionCalls.clear()
   }
 
   /**
@@ -7888,7 +7989,7 @@ class AcpSession implements AgentSession {
   #finishTurn(turn: MutableTurn, stopReason?: AcpStopReason | string | null): void {
     if (this.#currentTurn?.id !== turn.id) return
     // Its open permission requests close before its end is told.
-    this.#closePermissionAsks(String(turn.id), 'The turn ended before it was answered.')
+    this.#closePermissionAsks(turn)
     const completedAt = Date.now()
     const reason = typeof stopReason === 'string' ? stopReason : stopReason == null ? 'end_turn' : String(stopReason)
     this.#finishToolDelegations(turn, reason)
@@ -7952,7 +8053,7 @@ class AcpSession implements AgentSession {
 
   #failTurn(turn: MutableTurn, message: string, code: AgentError['code'], context?: Pick<NonNullable<Turn['error']>, 'providerReason' | 'resetsAt' | 'billing'>): void {
     if (this.#currentTurn?.id !== turn.id) return
-    this.#closePermissionAsks(String(turn.id), 'The turn ended before it was answered.')
+    this.#closePermissionAsks(turn)
     const completedAt = Date.now()
     this.#finishToolDelegations(turn, 'failed')
     this.#currentTurn = null

@@ -1,11 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
+import { resolvedPx } from './frame-contract-helpers'
 
 /**
  * A settings row is one box, whichever element draws it.
  *
  * `Row` is a div, `RowButton` and `RowChoice` are the same row drawn on the
  * canonical `Button`. They sit side by side in one `Rows` card, so they have
- * to agree about the box: the inset, the gap, the corner, the divider. The
+ * to agree about the box: the inset, the gap and the divider. The
  * button's `content` size used to carry a `p-0` utility, and in this app a
  * utility wins its tie with a stylesheet class by order — so every row button
  * lost the card's inset and set its words against the card's edge (#866).
@@ -85,8 +86,11 @@ test('a row button and a row choice draw the same box as the plain row beside th
   // The guard on the guard: a plain row with no inset would make every
   // comparison below trivially true.
   expect(parseFloat(plain.padding.split(' ')[1] ?? plain.padding)).toBeGreaterThan(0)
-  expect(await box(page, '[data-testid="rowfx-button"]')).toEqual(plain)
-  expect(await box(page, '[aria-label="Row fixture"] [role="radio"]')).toEqual(plain)
+  // Interactive rows round their hover plate. The rest of the row box
+  // still follows the plain row.
+  const interactive = { ...plain, radius: `${await resolvedPx(page, '--hd-radius-sm')}px` }
+  expect(await box(page, '[data-testid="rowfx-button"]')).toEqual(interactive)
+  expect(await box(page, '[aria-label="Row fixture"] [role="radio"]')).toEqual(interactive)
 
   // The words start at the same inset in all three.
   const lefts = await page.evaluate(() => ['[data-testid="rowfx-plain"]', '[data-testid="rowfx-button"]', '[aria-label="Row fixture"] [role="radio"]']
