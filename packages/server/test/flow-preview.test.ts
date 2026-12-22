@@ -1389,3 +1389,34 @@ test('consent preview refuses a detail still to come against a job input that is
   assert.equal(preview.token, null)
   assert.match(JSON.stringify(preview.problems), /Consent detail “metadata” conflicts with the job input/)
 })
+
+test('a plugin Flow’s preview warns when a seat may not use the plugin’s tools, and still starts', async () => {
+  const installed = (id: string, name: string): PluginInstance => ({ ...plugin, instanceId: pluginInstanceId(`${id}-1`),
+    identity: { id, name, source: { kind: 'local', path: '/somewhere' } }, permissions: { ...NO_PERMISSIONS, shell: true } })
+  const paper = installed('release', 'Paper Exchange')
+  const other = installed('other', 'Other Kit')
+  const tools = [{ name: 'publish_paper', plugin: paper }, { name: 'render_page', plugin: other }, { name: 'search', plugin: installed('words', 'Words') }]
+  const state = rig()
+  state.port.installedTools = () => tools
+  const agentOnly = selectedTemplate()
+  const previews = new FlowPreviews({ ...state.port, flowSteps: agentOnly.flowSteps })
+  const ask = (text: string, pluginSource?: typeof agentOnly.pluginSource) => previews.preview(agentOnly.root, text, {}, undefined, undefined, pluginSource ? { pluginSource } : {})
+  const warnings = (preview: Awaited<ReturnType<typeof ask>>) => preview.problems.filter(one => one.level === 'warning').map(one => one.text)
+  const own = await ask(writerTemplate, agentOnly.pluginSource)
+  assert.ok(own.token, 'a warning, never a block')
+  assert.deepEqual(warnings(own), ['Paper Exchange can run programs on this computer, so a seat that may only edit cannot use it.'])
+  assert.deepEqual(warnings(await ask(writerTemplate)), [], 'a project Flow is not warned')
+
+  const naming = 'version: 2\nname: Write\nroles:\n  author: { kind: agent, uses: writer }\nseed: { role: author, title: "search the notes, then use render_page" }\nrules: []\n'
+  const named = selectedTemplate(naming)
+  const second = new FlowPreviews({ ...state.port, flowSteps: named.flowSteps })
+  assert.deepEqual(warnings(await second.preview(named.root, naming, {}, undefined, undefined, { pluginSource: named.pluginSource })), [
+    'Paper Exchange can run programs on this computer, so a seat that may only edit cannot use it.',
+    'Other Kit can run programs on this computer, so a seat that may only edit cannot use it.',
+  ])
+
+  state.port.previewAgent = async ({ id }) => ({ id, from: 'prefer', winner: 0, blocked: null, ceiling: { level: 'merge', hold: 'asked' },
+    candidates: [{ seat: { runtime: 'alpha' }, label: 'Alpha', runtimeName: 'Alpha', state: 'taken', reason: null, fix: null }] })
+  const third = new FlowPreviews({ ...state.port, flowSteps: agentOnly.flowSteps })
+  assert.deepEqual(warnings(await third.preview(agentOnly.root, writerTemplate, {}, undefined, undefined, { pluginSource: agentOnly.pluginSource })), [])
+})
