@@ -49,6 +49,7 @@ const MAIN = {
 const rig = (over: Partial<AppSnapshot> = {}, chooseFolder = false): AppStore => {
   const snapshot = { ...emptySnapshot(), status: 'open', workspace: MAIN, workspaces: [MAIN], ...over } as AppSnapshot
   const store = {
+    reachFor: () => {},
     subscribe: () => () => {},
     refreshWorkspaceGit: vi.fn(async () => {}),
     getSnapshot: () => snapshot,
@@ -217,6 +218,7 @@ it('points an armed draft back at the open folder', () => {
 it('hands the keyboard back to the message once a place is picked, so Enter sends', async () => {
   const snapshot = { ...emptySnapshot(), status: 'open', workspace: MAIN, workspaces: [MAIN] } as AppSnapshot
   const store = {
+    reachFor: () => {},
     subscribe: () => () => {},
     refreshWorkspaceGit: vi.fn(async () => {}),
     getSnapshot: () => snapshot,

@@ -348,7 +348,7 @@ const askFormat = async (root: string): Promise<ObjectFormat | null> => {
   throw new Error(`git named an object format this build does not know: "${format}".`)
 }
 
-const emptyTree = async (root: string): Promise<string> => {
+export const emptyTree = async (root: string): Promise<string> => {
   const repository = await repositoryAt(root)
   let format = formats.get(repository)
   if (format === undefined) {

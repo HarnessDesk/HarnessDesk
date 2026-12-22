@@ -336,6 +336,44 @@ export interface AcpDelegationChanged {
   readonly delegated?: AcpDelegationUsage | null
 }
 
+/**
+ * The own-turn extension, client side.
+ *
+ * ACP lets an agent send updates with no prompt open and has nothing that
+ * says why: work the agent went back to by itself (a background command it
+ * was waiting for ended) looks the same as the last words of the turn before.
+ * An agent that knows declares this in `initialize`'s `_meta` under
+ * `harnessdesk.ownTurns` and says when a turn it started itself begins and
+ * ends. Everything it sends between the two is that turn's; anything it sends
+ * with neither a prompt nor such a turn open is a late word of the last turn,
+ * and is never a new one. For an agent that does not declare it, the client
+ * has to tell the two apart itself.
+ *
+ * The names are duplicated in `@harnessdesk/claude-acp`, the agent half,
+ * which has no HarnessDesk dependency by design. Change one, change the other.
+ */
+export const ACP_OWN_TURN_NOTIFICATION = '_harnessdesk/turn/changed'
+/** The `_meta.harnessdesk` key an agent sets to declare it. */
+export const ACP_OWN_TURN_CAPABILITY = 'ownTurns'
+
+export type AcpOwnTurnChanged =
+  | {
+      readonly sessionId: string
+      readonly state: 'started'
+      /** What the agent went back to work for, one line each: what the turn opens with. */
+      readonly notices?: readonly string[]
+    }
+  | {
+      readonly sessionId: string
+      readonly state: 'ended'
+      readonly stopReason?: AcpStopReason
+      /** Set when the turn failed. `data` is read the way a refused prompt's is. */
+      readonly error?: { readonly message: string; readonly data?: unknown } | null
+      readonly usage?: AcpUsage | null
+      /** The same meaning as `harnessdesk.inputTokensAreUncached` on a prompt response. */
+      readonly inputTokensAreUncached?: boolean
+    }
+
 export interface AcpSessionMode {
   readonly id: string
   readonly name: string
@@ -1141,11 +1179,19 @@ export class AcpConnection {
     return true
   }
 
-  async request<T = unknown>(method: string, params: unknown, timeoutMs?: number): Promise<T> {
+  /**
+   * `onAnswered` runs the moment the answer is read, before the line after it:
+   * the promise settles only once the lines that came with it were handled, so
+   * it cannot say which of them followed the answer.
+   */
+  async request<T = unknown>(method: string, params: unknown, timeoutMs?: number, onAnswered?: () => void): Promise<T> {
     if (!this.alive) throw new AcpError('The agent is not running.')
     const id = ++this.#nextId
     const promise = new Promise<T>((resolve, reject) => {
-      this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
+      this.#pending.set(id, {
+        resolve: (value) => { onAnswered?.(); (resolve as (value: unknown) => void)(value) },
+        reject: (error) => { onAnswered?.(); reject(error) },
+      })
     })
     this.#child!.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
     let timeout: ReturnType<typeof setTimeout> | undefined

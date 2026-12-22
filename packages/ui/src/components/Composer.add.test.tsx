@@ -59,6 +59,7 @@ const mount = (): void => {
     activeSessionKey: KEY,
   }
   const store = {
+    reachFor: () => {},
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     transport: { request },

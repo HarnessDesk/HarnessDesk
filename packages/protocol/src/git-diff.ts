@@ -306,6 +306,14 @@ export interface FileDiff {
   readonly diff: string
 }
 
+/** The path a file's patch says it was renamed or copied from, as the file is named; null when it says neither. */
+export const movedFrom = (diff: string): string | null => {
+  const from = /^(?:rename|copy) from (.+)$/m.exec(diff)?.[1]
+  if (from === undefined) return null
+  const name = withoutCr(from)
+  return name.startsWith('"') ? readQuoted(name, 0)?.value ?? name : name
+}
+
 /**
  * What one file's patch did to it, in the words a Changes row uses: git's own
  * header says so (`new file mode`, `deleted file mode`, `rename from`), and a

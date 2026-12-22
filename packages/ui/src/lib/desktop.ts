@@ -66,7 +66,17 @@ export interface PromptLink {
   readonly flow: string | null
 }
 
-export interface AppUpdateFact { readonly label: string; readonly enabled: boolean }
+export type UpdateLine = 'stable' | 'beta'
+export interface AppUpdateFact {
+  readonly label: string
+  readonly enabled: boolean
+  /** The running version, the releases this install follows, and when a check last found nothing newer. */
+  readonly version?: string
+  readonly line?: UpdateLine
+  readonly checkedAt?: number | null
+  /** A version already downloaded, which installs at the next quit. */
+  readonly ready?: string | null
+}
 
 /**
  * A plugin's page, as the shell saw it: ready once its page said so,
@@ -86,6 +96,8 @@ export interface DesktopBridge {
   readAppUpdate?(): Promise<AppUpdateFact | null>
   onAppUpdate?(handler: (fact: AppUpdateFact | null) => void): () => void
   appUpdateAction?(): void
+  /** Follows the finished releases, or the betas as well. Answers with the facts as they are then. */
+  setUpdateLine?(line: UpdateLine): Promise<AppUpdateFact | null>
   readonly platform: string
   openExternal(url: string): void
   setTitle(title: string): void

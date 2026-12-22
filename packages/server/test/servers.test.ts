@@ -98,7 +98,7 @@ async function rig(t: TestContext, granted = true, runtime: FakeRuntime = new Fa
   return { host, state, kernel, gated, runtime, owner, open, cwd, invoke, starts, tasks }
 }
 
-async function answerServer(host: Host, owner: { runtime: RuntimeId; sessionId: SessionId }, optionId: 'allow' | 'refuse') {
+async function answerServer(host: Host, owner: { runtime: RuntimeId; sessionId: SessionId }, optionId: 'allow' | 'standing' | 'refuse') {
   const approvals = () => host.registry.get(owner.runtime, owner.sessionId)?.approvals
   await until(() => !!approvals()?.size, 1500, 'server permission')
   assert.equal(approvals()!.size, 1)
@@ -107,8 +107,9 @@ async function answerServer(host: Host, owner: { runtime: RuntimeId; sessionId: 
   assert.equal(approval.summary, 'Run this conversation’s servers outside its sandbox?')
   assert.match(approval.reason ?? '', /listen on a port and reach the network/)
   assert.deepEqual(approval.facts, [{ label: 'Command', value: serve }])
-  assert.deepEqual(approval.options.map(option => option.label), ['Allow for this conversation', 'Refuse'])
-  assert.equal(approval.options[0]?.grant, 'session-tool')
+  assert.deepEqual(approval.options.map(option => option.label), ['Allow once', 'Allow for this conversation', 'Refuse'])
+  assert.equal(approval.options[0]?.grant, undefined)
+  assert.equal(approval.options[1]?.grant, 'session-tool')
   await host.call('approval/respond', { ...owner, approvalId: approval.id, decision: { type: 'option', optionId } })
 }
 
@@ -116,7 +117,7 @@ test('server permission covers concurrent and later launches, survives restart a
   const first = await rig(t)
   first.runtime.processes.blocksListening = async () => true
   const launches = ['web', 'api'].map(name => first.invoke('start', { name, command: serve }))
-  await answerServer(first.host, first.owner, 'allow')
+  await answerServer(first.host, first.owner, 'standing')
   await Promise.all(launches)
   await first.invoke('start', { name: 'docs', command: serve })
   assert.equal(first.starts.length, 3)
@@ -147,6 +148,23 @@ test('server permission covers concurrent and later launches, survives restart a
   assert.equal(next.starts.length, 1)
 })
 
+test('allowing a server once is for the start on the card, and the next one asks again', async t => {
+  const { host, owner, runtime, starts, invoke } = await rig(t)
+  runtime.processes.blocksListening = async () => true
+  const web = invoke('start', { name: 'web', command: serve })
+  await until(() => host.registry.get(owner.runtime, owner.sessionId)!.approvals.size === 1)
+  const again = invoke('start', { name: 'web', command: serve })
+  const api = assert.rejects(invoke('start', { name: 'api', command: serve }), /Servers need permission/)
+  await answerServer(host, owner, 'allow')
+  assert.equal((await web).url, (await again).url)
+  assert.equal(starts.length, 1)
+  assert.equal(starts[0]?.outsideSandbox, true)
+  // The other start waited behind that card. It was not on it, so it asks for itself.
+  await answerServer(host, owner, 'refuse')
+  await api
+  assert.equal(starts.length, 1)
+})
+
 test('server permission refusal and expiry spawn nothing and the next start asks again', async t => {
   const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 400 })
   runtime.processes.blocksListening = async () => true
@@ -157,7 +175,7 @@ test('server permission refusal and expiry spawn nothing and the next start asks
   await denied()
   assert.equal(starts.length, 0)
   const retry = invoke('start', { command: serve })
-  await answerServer(host, owner, 'allow')
+  await answerServer(host, owner, 'standing')
   assert.equal((await retry).state, 'running')
   assert.equal(starts.length, 1)
 })
@@ -167,7 +185,7 @@ test('deletion forgets server permission even if a runtime reuses the conversati
   const { host, owner, invoke, open, starts } = await rig(t, true, agent)
   agent.processes.blocksListening = async () => true
   const launch = invoke('start', { command: serve })
-  await answerServer(host, owner, 'allow')
+  await answerServer(host, owner, 'standing')
   await launch
   await host.call('session/delete', owner)
   agent.reuseId = owner.sessionId
@@ -189,6 +207,23 @@ test('archiving while server permission is pending withdraws the question withou
   await denied
   assert.equal(approvals.size, 0)
   assert.equal(starts.length, 0)
+})
+
+test('Stop takes the server question away and starts nothing', async t => {
+  const { host, owner, invoke, runtime, starts } = await rig(t)
+  runtime.processes.blocksListening = async () => true
+  const denied = assert.rejects(invoke('start', { command: serve }), /Servers need permission/)
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  await until(() => approvals.size === 1)
+  t.mock.method(host.registry.get(owner.runtime, owner.sessionId)!.live!, 'interrupt', async () => {})
+  await host.call('turn/interrupt', owner)
+  await until(() => approvals.size === 0, 1500, 'the question to go')
+  await denied
+  assert.equal(starts.length, 0)
+  // The next start asks for itself: a stop before it is not an answer to it.
+  const retry = invoke('start', { command: serve })
+  await answerServer(host, owner, 'allow')
+  assert.equal((await retry).state, 'running')
 })
 
 test('server permission is unnecessary for full access and for a different process provider', async t => {
@@ -469,7 +504,7 @@ test('Test pins a moving branch, applies read controls and runs an independent s
   const original = await invoke('start', { command: serve })
   agent.processes.blocksListening = async id => id === at.sessionId
   const launch = invoke('start', { command: serve }, at)
-  await answerServer(host, at, 'allow')
+  await answerServer(host, at, 'standing')
   const server = await launch
   assert.ok(!('session' in starts.at(-1)!))
   assert.equal(starts.at(-1)?.cwd, session.cwd)
@@ -486,7 +521,7 @@ test('Test pins a moving branch, applies read controls and runs an independent s
   assert.deepEqual(restored.testCommit, session.testCommit)
   assert.equal(restored.cwd, session.cwd)
   const restart = invoke('start', { command: serve }, at)
-  await answerServer(host, at, 'allow')
+  await answerServer(host, at, 'standing')
   assert.equal((await restart).state, 'running')
 })
 
@@ -576,7 +611,7 @@ test('Test rechecks the pinned revision after waiting for server permission', as
   const launch = invoke('start', { command: serve }, at)
   await until(() => !!host.registry.get(runtime, session.id)?.approvals.size)
   git(session.cwd, 'commit', '--allow-empty', '-qm', 'Other revision')
-  await answerServer(host, at, 'allow')
+  await answerServer(host, at, 'standing')
   assert.match((await launch).error, /checkout changed/i)
   assert.equal(starts.length, 0)
 })
@@ -589,7 +624,7 @@ test('a read brief is blocked while server permission is held', async t => {
   const launch = invoke('start', { command: serve }, receipt)
   assert.equal((await waiting).outcome, 'blocked')
   assert.equal(starts.length, 0)
-  await answerServer(host, receipt, 'allow')
+  await answerServer(host, receipt, 'standing')
   assert.equal((await launch).state, 'running')
   assert.ok(!('session' in starts[0]!))
   assert.equal(agent.held.at(-1)?.sandbox, 'read-only')

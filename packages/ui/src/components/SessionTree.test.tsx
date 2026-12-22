@@ -214,7 +214,7 @@ it('keeps one tab stop and moves row focus with arrows, Home, End, and type-ahea
   act(() => (document.activeElement as HTMLButtonElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })))
   expect(document.activeElement).toBe(charlie)
   act(() => charlie.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
-  expect(openSession).toHaveBeenCalledWith('three', { runtime: runtime.id })
+  expect(openSession).toHaveBeenCalledWith('three', { runtime: runtime.id, browsing: true })
   act(() => rows[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })))
   expect(toggleCollapsed).toHaveBeenCalled()
 })
@@ -1430,7 +1430,7 @@ it('keeps the first live conversation at its opened alias in the existing non-gi
   const row = view.container.querySelector<HTMLButtonElement>('[data-region="session-row"] button')!
   expect(row.getAttribute('aria-current')).toBe('page')
   act(() => row.click())
-  expect(view.store.openSession).toHaveBeenCalledWith(conversation.id, { runtime: conversation.runtime })
+  expect(view.store.openSession).toHaveBeenCalledWith(conversation.id, { runtime: conversation.runtime, browsing: true })
 
   const saved = { ...conversation, title: 'Review the notes', cwd: real }
   view.update({ history: [saved], historyIdentity: [saved] })
@@ -3385,11 +3385,11 @@ it('a Team menu opens the canonical Run again question and retains saved-Flow er
   expect(view.store.openTeamRoom).not.toHaveBeenCalled()
 })
 
-it('a running Team menu stops only after the canonical confirmation, including without kept Seats', async () => {
+it.each(['running', 'stalled'] as const)('a %s Team menu stops only after the canonical confirmation, including without kept Seats', async state => {
   const board = room({ id: 'stop-menu', name: 'Build' })
   const stopFlowExecution = vi.fn(async () => ({}) as never)
   const view = treeWith([board], [], [], {}, undefined, null, new Map([[board.id, triggerGoalView(board)]]), { stopFlowExecution })
-  view.update({ flowExecutions: new Map([['running-run', { id: 'running-run', goal: board.id, state: 'running', rounds: [],
+  view.update({ flowExecutions: new Map([['running-run', { id: 'running-run', goal: board.id, state, rounds: [],
     document: { format: 'agents', flow: { version: 2, name: 'Build', roles: [], rules: [], inputs: [], seed: { role: 'builder', title: 'Build' }, messaging: 'board-only', wait: 240 } },
   } as unknown as FlowExecution]]) })
   act(() => roomRow(view.container, board.name).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
@@ -3489,7 +3489,7 @@ it('selects sessions with Cmd and Shift, shows bulk actions and clears with Esca
   act(() => button('one').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
   act(() => button('two').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
   act(() => button('three').click())
-  expect(store.openSession).toHaveBeenCalledWith(rows[2]!.id, { runtime: rows[2]!.runtime })
+  expect(store.openSession).toHaveBeenCalledWith(rows[2]!.id, { runtime: rows[2]!.runtime, browsing: true })
   expect(tree.querySelector('[aria-label="Manage selected conversations"]')).toBeNull()
 })
 

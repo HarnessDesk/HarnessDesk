@@ -102,6 +102,10 @@ export interface DeskOptions {
   /** The daily cap, in micros. */
   readonly capMicros?: () => number
   readonly lane?: () => 'available' | 'spent' | 'unknown'
+  /** Whether a runtime's plan pays for its work; not known to be billed by one by default. */
+  readonly plan?: (runtime: string) => 'covered' | 'unread' | 'past' | 'none'
+  /** When that was read; just now, and after whatever turn has ended, unless a test says otherwise. */
+  readonly planReadAt?: (runtime: string) => number | null
   readonly paused?: () => boolean
 }
 
@@ -398,6 +402,8 @@ export const desk = async (home: string, options: DeskOptions = {}) => {
     paused, now,
     capMicros: options.capMicros ?? (() => DEFAULT_DAILY_MICROS),
     lane: options.lane ?? (() => 'available'),
+    plan: options.plan ?? (() => 'none'),
+    planReadAt: options.planReadAt ?? (() => Number.MAX_SAFE_INTEGER),
     run: (goal) => flows.executionsFor(goal).find((run) => run.intake) ?? null,
   })
   const watch = new BudgetWatch(budgets, (goal) => flows.executionsFor(goal).find((run) => run.intake) ?? null, {

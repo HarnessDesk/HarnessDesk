@@ -77,6 +77,7 @@ let settle: (delivered: boolean) => void
 beforeEach(() => {
   currentSnapshot = snapshot
   store = {
+    reachFor: () => {},
     subscribe: () => () => {},
     refreshWorkspaceGit: vi.fn(async () => {}),
     getSnapshot: () => currentSnapshot,
@@ -905,5 +906,23 @@ it.each([
   const [, params] = request.mock.calls.find(([method]) => method === 'context/suggest')!
   expect(params).toEqual({
     id: 'reference-list', runtime: runtime.id, query: '', ...(workspaceRoot ? { workspaceRoot } : {}),
+  })
+})
+
+describe('reaching for the composer', () => {
+  it('says so when something in it is pressed, and when the person types', async () => {
+    const reachFor = vi.fn()
+    Object.assign(store, { reachFor })
+    await act(async () => { root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'p1', view: { kind: 'conversation', session: one }, sessionKey: one }}><Composer onChooseProject={() => {}} /></PaneProvider></StoreProvider>) })
+    expect(reachFor).not.toHaveBeenCalled()
+    const box = container.querySelector('textarea')!
+    act(() => { box.dispatchEvent(new Event('pointerdown', { bubbles: true })) })
+    expect(reachFor).toHaveBeenLastCalledWith(one)
+    reachFor.mockClear()
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'and the tests')
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(reachFor).toHaveBeenCalledWith(one)
   })
 })

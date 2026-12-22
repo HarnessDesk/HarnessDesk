@@ -293,13 +293,14 @@ test('session controls reject invalid text, hidden defaults, unbounded pages and
 test('the phone surface carries workspace controls at the tiers a phone needs, and the topic at read', () => {
   assert.equal(PHONE_POLICY.methods['workspace/read'], 'read')
   assert.equal(PHONE_POLICY.methods['workspace/thread/read'], 'read')
+  assert.equal(PHONE_POLICY.methods['workspace/session/changes'], 'read')
   assert.equal(PHONE_POLICY.methods['workspace/thread/photos'], 'read')
   assert.equal(PHONE_POLICY.methods['workspace/approval/decide'], 'answer')
   assert.equal(PHONE_POLICY.methods['workspace/team/start'], 'run')
   assert.equal(PHONE_POLICY.methods['workspace/team/wrap'], 'run')
   assert.equal(PHONE_POLICY.methods['workspace/session/queue'], 'run')
   assert.equal(PHONE_POLICY.topics.workspace, 'read')
-  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/question/answer', 'workspace/read', 'workspace/session/archive', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/option', 'workspace/session/pin', 'workspace/session/queue', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/start', 'workspace/team/wrap', 'workspace/thread/photos', 'workspace/thread/read'])
+  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/question/answer', 'workspace/read', 'workspace/session/archive', 'workspace/session/changes', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/option', 'workspace/session/pin', 'workspace/session/queue', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/start', 'workspace/team/wrap', 'workspace/thread/photos', 'workspace/thread/read'])
 })
 
 test('sent photos require a readable session and a visible message, never a URL or a file', async () => {
@@ -338,7 +339,7 @@ test('a phone that may read gets the snapshot and a conversation, and both scrub
     assert.equal((await phone.request('workspace/read', { refreshUsage: true })).ok, true)
     assert.equal(d.state.freshReads, 1)
     assert.deepEqual(snapshot.result.items.map((item: any) => item.id), [KEY])
-    assert.deepEqual(snapshot.result.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: true, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, searchContent: true })
+    assert.deepEqual(snapshot.result.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: true, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true })
     const thread = await phone.request('workspace/thread/read', { id: KEY })
     assert.equal(thread.ok, true, JSON.stringify(thread))
     assert.equal(thread.result.status, 'asksYou')

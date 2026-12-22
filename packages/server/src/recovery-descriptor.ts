@@ -24,7 +24,7 @@ const describeItem = (entry: AgentItem): DescriptorItem => {
     const text = entry.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
     const folded = splitContext(text)
     return { ...common, hasDeskContext: entry.content.some(part => part.type === 'text' && part.deskContext !== undefined),
-      rawTextHint: hint(text), candidateFoldedHint: hint([text, entry.context ?? []]),
+      rawTextHint: hint(text), candidateFoldedHint: hint([text.trim(), entry.context ?? []]),
       foldedTextHint: folded.injections.length ? hint([folded.text, folded.injections]) : null }
   }
   if (entry.type === 'notice') return { ...common, hasKind: Boolean(entry.kind), kindHint: hint(entry.kind ?? null), contentKeyHint: hint(entry.contentKey ?? null),

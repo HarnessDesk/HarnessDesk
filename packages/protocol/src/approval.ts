@@ -85,6 +85,11 @@ export interface PermissionApproval extends ApprovalBase {
    * what for. A `handoff` is drawn as a bar in the browser pane, never as this card.
    */
   readonly browser?: BrowserAsk
+  /**
+   * Set when the request is to change files: each file it names, with the change where the agent sent one and an
+   * empty `diff` where it did not. For display only, never a grant; the desk's own card names the files in `facts`.
+   */
+  readonly changes?: readonly FileChange[]
   readonly filesystem?: readonly string[]
   /** A trusted request to let the current command reach one site. */
   readonly networkAccess?: NetworkAccess

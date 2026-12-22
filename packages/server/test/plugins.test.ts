@@ -504,7 +504,8 @@ test('the browsers offered are ones that can actually be driven', async (t) => {
 
 test('context suggestions use the admitted scope and bound the response', async (t) => {
   const { pluginMethods } = await import('../src/methods/plugins.js')
-  const root = await mkdtemp(join(tmpdir(), 'hd-suggest-'))
+  // The host hands a plugin the folder's resolved spelling; `tmpdir()` is a link on macOS.
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'hd-suggest-')))
   const extensions = new ExtensionKernel()
   t.after(async () => { await extensions.dispose(); await rm(root, { recursive: true, force: true }) })
   extensions.setWorkspace({ root, branch: null })

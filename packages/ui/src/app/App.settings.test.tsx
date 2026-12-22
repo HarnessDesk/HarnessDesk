@@ -387,11 +387,11 @@ it('⌥⌘↓ and ⌘2 open conversations in the sidebar order, from wherever th
   const chord = (init: KeyboardEventInit) => { const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }); act(() => { field.dispatchEvent(event) }); return event }
   const next = chord({ key: 'ArrowDown', code: 'ArrowDown', metaKey: true, altKey: true })
   expect(next.defaultPrevented).toBe(true)
-  expect(open).toHaveBeenLastCalledWith('middle', { runtime: 'demo' })
+  expect(open).toHaveBeenLastCalledWith('middle', { runtime: 'demo', browsing: true })
   chord({ key: 'ArrowUp', code: 'ArrowUp', metaKey: true, altKey: true })
-  expect(open).toHaveBeenLastCalledWith('oldest', { runtime: 'demo' })
+  expect(open).toHaveBeenLastCalledWith('oldest', { runtime: 'demo', browsing: true })
   chord({ key: '3', code: 'Digit3', metaKey: true })
-  expect(open).toHaveBeenLastCalledWith('oldest', { runtime: 'demo' })
+  expect(open).toHaveBeenLastCalledWith('oldest', { runtime: 'demo', browsing: true })
   const before = open.mock.calls.length
   chord({ key: '9', code: 'Digit9', metaKey: true })
   expect(open.mock.calls.length).toBe(before)

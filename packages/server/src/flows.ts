@@ -607,6 +607,12 @@ export class Flows implements TeamFlows {
     return stopped
   }
 
+  /** A person stops one Seat of a Team, keeping its conversation. See `FlowExecutions.stopSeat`. */
+  async stopSeat(goal: string, seat: string): Promise<void> {
+    if (!this.#executions) throw new Error('Runs on Goals are not available on this desk.')
+    await this.#executions.stopSeat(goal, seat)
+  }
+
   freezeMentionRun(id: string): string | null {
     return this.#executions?.freezeMentionRun(id) ?? null
   }

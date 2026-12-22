@@ -1464,7 +1464,7 @@ it('can add the same agent back after Add and use and removal in one window', as
   expect(back).toBeDefined()
   await act(async () => back!.click())
   expect(request).toHaveBeenCalledWith('acp/register', { template: 'beta' })
-  expect(request).toHaveBeenCalledWith('session/resume', { runtime: info.id, sessionId: saved.id })
+  expect(request).toHaveBeenCalledWith('session/resume', { runtime: info.id, sessionId: saved.id, reading: true })
   expect(container.querySelector('textarea')).not.toBeNull()
   expect(container.querySelector('[data-live-transcript]')?.textContent).toContain('The layout fits.')
   expect(store.getSnapshot().notices).toEqual([])

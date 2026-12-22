@@ -91,22 +91,23 @@ export const createMachines = ({ directory, sshOptions, windowFor, changed }) =>
         notify()
         return null
       }
-      let latest
+      let latest, met = false
       const connection = await connectMachine(row.destination, sshOptions, event => {
         if (controller.signal.aborted) return
         latest = event
+        if (event.state === 'connected') met = true
         entry.window?.update(event)
         // Unreachable is the ordinary reason to still be retrying, so the row keeps saying so.
         status.set(id, event.state === 'connected' ? { state: 'connected' }
           : event.problem && event.problem.state !== 'not-connected' ? event.problem
-          : { ...event.problem, state: 'reconnecting' })
+          : { ...event.problem, state: met ? 'reconnecting' : 'connecting' })
         notify()
       }, found)
       if (controller.signal.aborted) { await connection.close(); return null }
       try {
         entry.window = windowFor({ name: row.name, origin: connection.origin, onClose: closeEntry })
         if (latest) entry.window.update(latest)
-        else status.set(id, { state: 'reconnecting' })
+        else status.set(id, { state: 'connecting' })
         notify()
         return connection
       } catch (error) {

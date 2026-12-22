@@ -365,7 +365,13 @@ sends at most 560,000 base64 characters in total. The work thread returns
 attachment names and may include the session token count. A phone with Read
 can request a visible message’s inline photos through `workspace/thread/photos`
 using the session and row IDs. The same JPEG count and size limits apply.
-The host never opens local files or fetches URLs for this request. Answer permits
+The host never opens local files or fetches URLs for this request. Read also
+lets it open a session's change (`workspace/session/changes`): the desk reads
+Git in that session's checkout, as Review does, and sends each file's project
+path, counts and lines, scrubbed and cut to the limits of a turn's change. A
+file that holds credentials (`.env`, a key, a token file) sends its path and
+counts only, and a hunk with a secret in it is left out.
+Answer permits
 a reply to a pending question through `workspace/question/answer`. The
 phone sends the session id, a card digest, selected indices and any requested
 free text. The host verifies the card and resolves indices to option ids
@@ -477,7 +483,10 @@ Lead requires Settings › Lead › Enable Lead (or the launch default
 and a runtime whose permission model blocks the network for its restricted
 child. The desktop app's bundled Node is downloaded from nodejs.org when the app
 is built or started from source, never by the installed app. Source startup
-uses the same pinned SHA-256 verification and continues if the fetch fails. Its host sends model requests containing
+uses the same pinned SHA-256 verification and continues if the fetch fails.
+Packing the macOS app for the architecture the build machine is not downloads
+that architecture's agent SDK package from the npm registry and checks it
+against `pnpm-lock.yaml`; the installed app downloads neither. Its host sends model requests containing
 the project root, system instructions, conversation, approved contract and tool
 results to the configured provider transport. When asked to manage project chats,
 these results can include their titles, state and redacted transcript projections.
@@ -828,7 +837,10 @@ last good copy, or nothing, in its place.
 - **App updates.** The packaged app asks its release feed — the project's
   GitHub releases — 30 seconds after launch, every four hours after that, and
   whenever you choose **Check for Updates…**. The request is for the feed
-  itself; an update it names is downloaded and installs when you quit.
+  itself; an update it names is downloaded and installs when you quit. With
+  **Beta** chosen in Settings › General, it reads the public list of releases
+  first and looks for the newest one's update file, from the same place. The
+  choice stays on this computer.
   `HARNESSDESK_NO_UPDATE_CHECK=1` in the app's environment turns this off
   entirely, and `HARNESSDESK_UPDATE_FEED` points it at another feed. A build
   from source never checks unless it is given a feed.

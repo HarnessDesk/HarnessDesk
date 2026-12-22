@@ -3215,7 +3215,7 @@ const SEATLIST_CATALOG_STATES = ['default', 'populated', 'disabled', 'long-title
 export const SeatListBoard = () => {
   const [inbound, setInbound] = useState<'accept' | 'hold' | 'refuse'>('accept')
   const base = { detail: 'Runtime · Review model · Read only', state: 'Idle', inbound, setInbound,
-    open: () => {}, watch: () => {}, message: () => {}, remove: () => {} }
+    open: () => {}, watch: () => {}, message: () => {}, stop: () => {}, remove: () => {} }
   return <div data-catalog-variants={SEATLIST_CATALOG_VARIANTS.join(' ')} data-catalog-sizes={SEATLIST_CATALOG_SIZES.join(' ')} data-catalog-states={SEATLIST_CATALOG_STATES.join(' ')}>
     <SeatList rows={[{ ...base, id: 'review', name: 'Checkout review · 長い席の名前' },
       { ...base, id: 'recorded', name: 'Recorded review Seat', refusal: 'The conversation was not kept in this record.' }]} />

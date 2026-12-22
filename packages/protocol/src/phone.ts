@@ -703,6 +703,8 @@ export interface PhoneWorkCapabilities {
    * desk that does neither, which refuses a reply while they are held.
    */
   readonly queue?: boolean
+  /** The desk answers `workspace/session/changes`: a session's change, however its files were written. */
+  readonly changes?: boolean
   /** The desk finds words inside the conversations the phone lists (`phone/sessions/search`). Absent on an older desk:
    * the phone searches titles only. */
   readonly searchContent?: boolean
@@ -893,6 +895,13 @@ export interface PhoneWorkFileChange {
   readonly hunks: readonly PhoneDiffHunk[]
 }
 
+/** A session's change as Review shows it at the desk: what is committed since it began, and what is not yet. */
+export interface PhoneSessionChanges {
+  readonly files: readonly PhoneWorkFileChange[]
+  /** Some of it is not here: a line, a hunk or a file past what a phone is sent. */
+  readonly truncated?: true
+}
+
 export type PhoneApprovalState = 'pending' | 'allowed' | 'allowedForSession' | 'denied' | 'answered'
 
 export type PhoneWorkTurn =
@@ -943,11 +952,16 @@ export type PhoneWorkTurn =
       readonly state: PhoneApprovalState
       /** The desk's own words for allowing until the session ends; present only where the approval offers that. */
       readonly sessionGrant?: string
+      /**
+       * No answer a phone may give allows this one: the desk's card has no Allow once, or the request is too long or
+       * too sensitive to show here. A deny still works. Left out otherwise, and by a desk older than this field.
+       */
+      readonly allowAtDesk?: true
       /** The desk's words for the refusal when it is not a plain deny ("Cancel turn"); absent for a plain deny. */
       readonly denyLabel?: string
       /**
        * A write's files, before it is allowed: path, whole counts, and the first lines of each (at most 3 files and 8
-       * lines a file). Absent for anything but a file change.
+       * lines a file). Absent for anything but a file change, and where a line may hold a secret.
        */
       readonly files?: readonly PhoneWorkFileChange[]
       /**

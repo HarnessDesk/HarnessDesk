@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('harnessdesk', {
     return () => ipcRenderer.removeListener('harnessdesk:app-update', receive)
   },
   appUpdateAction: () => ipcRenderer.send('harnessdesk:app-update-action'),
+  setUpdateLine: (line) => ipcRenderer.invoke('harnessdesk:app-update-line', line),
 
   openExternal: (url) => {
     // Re-validated in main. Checking here keeps obvious mistakes local.

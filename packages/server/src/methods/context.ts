@@ -213,7 +213,8 @@ export interface HostContext {
   readonly servers: import('../servers.js').DevelopmentServers
   /** Plugin jobs and the artifacts they made: the desk's record, the Jobs list, a panel's starts and reads. */
   readonly jobs: import('../plugin-jobs.js').PluginJobs
-  allowServersOutsideSandbox(runtime: RuntimeId, id: SessionId, command: string, signal: AbortSignal): Promise<boolean>
+  /** Asks to run servers outside the sandbox: `once` is for the start that asked, `always` for the conversation. */
+  allowServersOutsideSandbox(runtime: RuntimeId, id: SessionId, command: string, signal: AbortSignal): Promise<'always' | 'once' | false>
   readonly storage: import('../storage.js').Storage
   readonly sessionWorktrees: import('../session-worktrees.js').SessionWorktrees
   readonly worktrees: Worktrees
@@ -224,7 +225,7 @@ export interface HostContext {
   /** Redacted, phone-sized projections of sessions, Teams and spend; what a paired phone may read of the desk's work. */
   readonly phoneWorkspace: Pick<import('../phone-workspace.js').PhoneWorkspace, 'sessionsList' | 'teamsList' | 'dashboardRead'>
   /** The phone's projected work, ordinary session controls and approval answers. */
-  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
+  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
   /** Plugins' cards for the phone: the list, a card, a piece of its media, a press and an answer (`phone-cards.ts`). */
   readonly commands: Pick<import('../consent/commands.js').CommandConsent, 'run' | 'answer'>
   readonly phoneCards: Pick<import('../phone-cards.js').PhoneCards, 'list' | 'read' | 'media' | 'press' | 'answer'>
@@ -537,6 +538,8 @@ export interface HostContext {
     cannotReopen(runtime: AgentRuntime, error: unknown): string
     /** Lets go of a conversation's handle once nothing is happening in it, keeping its picks for the reopen. */
     releaseQuiet(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
+    /** Notes, before it opens, whether a conversation is opened only to be read. */
+    opening(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly reading: boolean }): void
     /** Closes a pane's current handle and lets later opens wait for its release. */
     closePane(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
     /**

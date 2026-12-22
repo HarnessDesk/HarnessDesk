@@ -324,6 +324,9 @@ jobs:
           tag_name: v${{ inputs.version }}
           name: HarnessDesk ${{ inputs.version }}
           generate_release_notes: true
+          # A beta goes only to those who asked for betas, and never becomes the latest release.
+          prerelease: ${{ contains(inputs.version, '-beta.') }}
+          make_latest: ${{ !contains(inputs.version, '-beta.') }}
           # `latest-mac.yml` is the file electron-updater actually fetches,
           # and the zip blockmaps are what let it download a delta instead of
           # 150MB. Uploading the DMGs and zips without them publishes a

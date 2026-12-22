@@ -223,6 +223,24 @@ test('repeated identical calls escalate to the user, once', async (t) => {
   assert.equal((await call()).decision, 'allow')
 })
 
+test('reading a status again after doing something else is not a loop until it happens many times', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  await kernel.load(guardrailsPlugin)
+  await settle()
+  const call = (toolName: string, args: unknown) => kernel.runHooks({ event: 'preToolUse', toolName, arguments: args, scope: {} })
+
+  for (let round = 1; round < 12; round += 1) {
+    assert.equal((await call('server_list', {})).decision, 'allow', `status read ${round}`)
+    assert.equal((await call('browser_open', { url: `/${round}` })).decision, 'allow')
+  }
+  const late = await call('server_list', {})
+  assert.equal(late.decision, 'ask')
+  assert.match(late.decision === 'ask' ? late.reason : '', /12 times in this turn/)
+  assert.equal((await call('browser_open', { url: '/last' })).decision, 'allow')
+  assert.equal((await call('server_list', {})).decision, 'allow', 'asked once, not at every read after')
+})
+
 test('different arguments are not a repeat', async (t) => {
   const kernel = new ExtensionKernel()
   t.after(() => kernel.dispose())

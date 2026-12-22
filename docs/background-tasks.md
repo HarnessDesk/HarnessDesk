@@ -49,6 +49,7 @@ outcomes here.
 | You open a conversation with a job already running | The list is read on open, not waited for ✓ |
 | A running task prints to its known output file | The same card updates within about a second, even between turns |
 | A task ends while you are doing nothing | The card moves to *Completed* when it ends, not when you next type, and its output appears beneath the command ✓ |
+| The agent goes back to work because a task ended | A new turn opens with the line that says what ended, and streams, asks, stops and notifies like any other ✓ |
 | The task printed more than 64 KB | The card shows the tail, and notes that it is showing the end of a longer log ✓ |
 | The output file lands a moment after completion | The card says *Fetching what it printed…*, then displays the text ✓ |
 | The output file never appears | After about sixteen seconds the card says *Its output was never found.*, and the runtime stops looking ✓ |

@@ -110,6 +110,7 @@ const mount = (contributions: readonly CapabilityContribution[]): void => {
     contributions: [...contributions],
   }
   store = {
+    reachFor: () => {},
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

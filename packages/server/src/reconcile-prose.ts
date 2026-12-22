@@ -66,6 +66,31 @@ export function conflictsWithRunningPrompt(read: Session, held: Pick<Session, 't
   return false
 }
 
+/**
+ * Whether the held copy has, inside a turn both name, work the replay gives a
+ * turn of its own that opens with what the agent went back to work for. Such
+ * a turn used to be replayed as more of the one before, and a copy saved then
+ * still holds it there: merged by turn id, both copies would be shown.
+ */
+function ownTurnsWereFolded(read: Session, held: Pick<Session, 'turns'>): boolean {
+  const heldIds = new Set(held.turns.map(turn => String(turn.id)))
+  const own = read.turns.filter(turn => turn.items[0]?.type === 'notice' && !turn.items.some(item => item.type === 'userMessage') && !heldIds.has(String(turn.id)))
+  if (!own.length) return false
+  const textOf = (item: AgentItem): string | null => item.type === 'assistantMessage' && item.text.trim() ? item.text : null
+  const ids = new Set(own.flatMap(turn => turn.items.map(item => String(item.id))))
+  const texts = new Set(own.flatMap(turn => turn.items.map(textOf)))
+  const freshById = new Map(read.turns.map(turn => [String(turn.id), turn]))
+  return held.turns.some(turn => {
+    const fresh = freshById.get(String(turn.id))
+    if (!fresh) return false
+    return turn.items.some(item => {
+      const text = textOf(item)
+      if (text === null) return ids.has(String(item.id))
+      return texts.has(text) && !fresh.items.some(one => textOf(one) === text)
+    })
+  })
+}
+
 export function reconcileProseReplay(read: Session, held: Pick<Session, 'turns'>): ProseReplay {
   if (!read.itemsLoaded || read.partialHistory || !read.turns.length || !held.turns.length) return { kind: 'ordinary' }
   // Runtime replay may peel desk context from an otherwise identical person
@@ -157,7 +182,7 @@ export function reconcileProseReplay(read: Session, held: Pick<Session, 'turns'>
     const prior = homes.get(k)
     return !!prior && (prior.multiple || prior.turn !== turn.id || prior.item !== item.id)
   }))
-  if (!conflict && !moved) return { kind: 'ordinary' }
+  if (!conflict && !moved && !ownTurnsWereFolded(read, held)) return { kind: 'ordinary' }
   if (invalidHostRow) return { kind: 'ambiguous' }
   const key = (item: AgentItem): string | null => {
     if (item.type === 'userMessage' || item.type === 'assistantMessage') {
