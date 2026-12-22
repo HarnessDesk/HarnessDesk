@@ -104,6 +104,23 @@ test('stopping a Seat of a run that waits for something else makes it wait for t
   assert.match(waiting.reason ?? '', /^You stopped reviewer-b /, 'the reason a reply would resume on is no longer the one recorded')
 })
 
+test('an answer kept for one Seat cannot put the run back to work while another card has nobody left', async t => {
+  const rig = await goalRig(t)
+  const run = await rig.start(TWO, TWO_AGENTS)
+  const [first, second] = run.rounds[0]!.seats as [string, string]
+  const card = run.rounds[0]!.cards[1]!
+  const saved = rig.executions.stored(run.id)!
+  await rig.files.save({ ...saved, state: 'stalled', reason: 'It is kept on this run.', keptAnswer: { at: 1, seat: second, card, question: 'Which?', answer: 'First', canContinue: true, refusal: null } })
+  await rig.restart()
+  assert.equal(rig.flows.executionOf(run.id)?.keptAnswer?.canContinue, true)
+  await rig.flows.stopSeat(run.goal, first)
+  const kept = rig.flows.executionOf(run.id)?.keptAnswer
+  assert.deepEqual([kept?.answer, kept?.canContinue], ['First', false])
+  assert.match(kept?.refusal ?? '', /^Card #\d+ has no Seat left to finish it/)
+  await assert.rejects(rig.flows.continueAnswer(run.id), /has no Seat left to finish it/)
+  assert.equal(rig.flows.executionOf(run.id)?.state, 'stalled')
+})
+
 test('stopping a Seat whose card is done leaves its run going', async t => {
   const rig = await goalRig(t)
   const run = await rig.start(TWO, TWO_AGENTS)

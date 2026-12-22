@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { runtimeId, type UsageBilling, type UsageLane, type UsageReport } from '@harnessdesk/protocol'
-import { planStandingOf } from '../src/usage/plan-standing.js'
+import { planReadAtOf, planStandingOf } from '../src/usage/plan-standing.js'
 
 const NOW = 1_800_000_000_000
 const lane = (over: Partial<UsageLane> = {}): UsageLane => ({ id: 'session', label: '5-hour', usedPercent: 40, windowMinutes: 300, resetsAt: NOW + 3_600_000, ...over })
@@ -41,4 +41,11 @@ test('an account not known to be billed by a plan is never read as one', () => {
   assert.equal(of(report(['metered'], [lane({ layer: 'plan' })])), 'none', 'a key’s own limit is not a plan')
   assert.equal(of(report(['windows'], [])), 'none')
   assert.equal(of(report(['windows'], [lane({ placeholder: true })])), 'none')
+})
+
+test('only a reading that says who pays is one work is judged on', () => {
+  assert.equal(planReadAtOf(report(['windows'], [lane()], { fetchedAt: NOW - 0.5 })), NOW, 'a whole number, as the journal keeps it')
+  assert.equal(planReadAtOf(report(['balance'], [])), NOW - 1000)
+  for (const [what, one] of [['nothing read', null], ['an agent that was not up', report(null, [])], ['no windows', report(['windows'], [])],
+    ['a failed read', report(['windows'], [lane()], { error: { message: 'Usage refresh failed.' } })]] as const) assert.equal(planReadAtOf(one), null, what)
 })

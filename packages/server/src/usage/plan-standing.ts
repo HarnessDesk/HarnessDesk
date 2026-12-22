@@ -22,10 +22,23 @@ export type PlanStanding = 'covered' | 'unread' | 'past' | 'none'
 /** Extra use bought on top of a plan, by the id every source gives its lane: money, never one of the plan's windows. */
 const EXTRA_USAGE = 'extra-usage'
 
+const paidByPlan = (report: UsageReport): boolean =>
+  report.billing?.kinds.some((kind) => kind === 'windows' || kind === 'allowance') === true
+
+const planWindows = (report: UsageReport): UsageReport['lanes'] =>
+  report.lanes.filter((lane) => lane.placeholder !== true && lane.beyondPlan !== true && lane.layer !== 'overage' && lane.id !== EXTRA_USAGE)
+
+/**
+ * When a reading that says who pays was made. Null for one that says nothing of it: none at all, a failed one, or one
+ * an agent that was not up answered with no billing or no windows. Work is never judged on those.
+ */
+export const planReadAtOf = (report: UsageReport | null): number | null =>
+  !report || report.error !== null || !report.billing?.kinds.length || (paidByPlan(report) && planWindows(report).length === 0)
+    ? null : Math.ceil(report.fetchedAt)
+
 export const planStandingOf = (report: UsageReport | null, now: number): PlanStanding => {
-  const kinds = report?.billing?.kinds ?? []
-  if (!report || !(kinds.includes('windows') || kinds.includes('allowance'))) return 'none'
-  const windows = report.lanes.filter((lane) => lane.placeholder !== true && lane.beyondPlan !== true && lane.layer !== 'overage' && lane.id !== EXTRA_USAGE)
+  if (!report || !paidByPlan(report)) return 'none'
+  const windows = planWindows(report)
   if (windows.length === 0) return 'none'
   if (report.reached !== null || windows.some((lane) => isLaneKnown(lane) && lane.usedPercent >= 100)) return 'past'
   if (report.error !== null) return 'unread'

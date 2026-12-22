@@ -283,7 +283,7 @@ import {
   type RemoteEventsSource,
 } from './ledger/index.js'
 import type { UsageMeter } from './usage/meter.js'
-import { planStandingOf } from './usage/plan-standing.js'
+import { planReadAtOf, planStandingOf } from './usage/plan-standing.js'
 import { UsageService } from './usage/service.js'
 import { PlanStore } from './usage/plan-store.js'
 import { suggestionFor } from './usage/plan-prices.js'
@@ -3286,10 +3286,7 @@ export class Host {
       interrupt: (goal) => this.#interruptGoal(goal),
       lane: (goal) => this.#allowanceOf(goal),
       plan: (runtime) => planStandingOf(this.#usageService.cached(runtimeId(runtime)), Date.now()),
-      planReadAt: (runtime) => {
-        const report = this.#usageService.cached(runtimeId(runtime))
-        return report && report.error === null ? report.fetchedAt : null
-      },
+      planReadAt: (runtime) => planReadAtOf(this.#usageService.cached(runtimeId(runtime))),
       refreshLanes: (goals, runtimes) => this.#refreshAllowances(goals, runtimes),
       republish: (goal) => this.#publications.settleForWrap(goal),
       usage: options.intake?.usage ?? ((project, from, to) => this.#usageOf(project, from, to)),

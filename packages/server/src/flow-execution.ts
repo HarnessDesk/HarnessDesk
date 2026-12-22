@@ -926,6 +926,7 @@ const cardDispatch = (value: string | null | undefined): CardDispatch | null => 
 }
 
 /** What a run records when its Seat's question on `card` went unanswered: one sentence, written and recognised here. */
+const unheldAnswer = (card: number): string => `Card #${card} has no Seat left to finish it, so this run cannot go on. Your answer is kept. Run it again.`
 const questionStall = (card: number, reason: string): string => `Card #${card}: its Seat ${reason}. Its answer so far is kept.`
 
 const now = (): number => Date.now()
@@ -1550,6 +1551,8 @@ export class FlowExecutions {
       const seat = this.#port.seatOf(kept.seat)
       if (!card || done(card)) throw new Error(cardFinishedAnswer(kept.card))
       if (!seat || seat.closed) throw new Error(missingAnswerSeat(kept.card, Boolean(seat)))
+      const unheld = this.#unheldCard(now, kept.card)
+      if (unheld !== null) throw new Error(unheldAnswer(unheld))
       if (this.#port.busy?.(seat)) throw new Error(busyAnswerSeat(kept.card))
       const lookedUp = this.#cardOf(now.goal, card.id)
       const found = lookedUp?.run.id === now.id ? lookedUp : null
@@ -3018,6 +3021,17 @@ export class FlowExecutions {
     }
   }
 
+  /** An unfinished card of a round still going, other than `but`, whose every Seat is closed: nobody can take it up again. */
+  #unheldCard(run: StoredFlowExecution, but: number): number | null {
+    const open = new Set(run.rounds.filter((round) => round.state !== 'closed').flatMap((round) => round.cards))
+    for (const card of this.#team.stateFor(run.goal).intents) {
+      if (card.id === but || !open.has(card.id) || done(card)) continue
+      const seats = run.operations.flatMap((one) => one.kind === 'seat' && one.card === card.id && one.seat ? [one.seat] : [])
+      if (seats.length > 0 && seats.every((id) => this.#port.seatOf(id)?.closed)) return card.id
+    }
+    return null
+  }
+
   /** Every card any round of this run has ever owned — the only cards a claim of its own Seats is ever allowed to name. */
   #cardsOf(runId: string): readonly number[] {
     return [...new Set((this.#runs.get(runId)?.rounds ?? []).flatMap((round) => round.cards))]
@@ -3211,9 +3225,11 @@ export class FlowExecutions {
     if (keptAnswer) {
       const card = this.#team.stateFor(run.goal).intents.find((one) => one.id === keptAnswer!.card)
       const seat = this.#port.seatOf(keptAnswer.seat)
+      const unheld = this.#unheldCard(run, keptAnswer.card)
       const refusal = this.#continued(run) ? 'A newer Run continues this one. Answer work on that Run instead.'
         : !card || done(card) ? cardFinishedAnswer(keptAnswer.card)
-        : !seat || seat.closed ? missingAnswerSeat(keptAnswer.card, Boolean(seat)) : null
+        : !seat || seat.closed ? missingAnswerSeat(keptAnswer.card, Boolean(seat))
+        : unheld !== null ? unheldAnswer(unheld) : null
       keptAnswer = { ...keptAnswer, canContinue: refusal === null, refusal }
     }
     const note = [...this.#pendingReleases.entries()]
