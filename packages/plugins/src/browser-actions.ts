@@ -74,7 +74,7 @@ const target = ({ ref, x, y }: Target): PointerTarget => {
 }
 
 export const aimNote = (factor: number): string =>
-  ` View only. Aim in full screenshot pixels (multiply x and y by ${Number(factor.toFixed(4))}).`
+  ` Scaled preview. Multiply x and y by ${Number(factor.toFixed(4))} for full screenshot coordinates.`
 
 const image = (url: string): ToolResultPart => ({ type: 'image', url, mimeType: 'image/png' })
 const line = (text: string): ToolResultPart => ({ type: 'text', text })
