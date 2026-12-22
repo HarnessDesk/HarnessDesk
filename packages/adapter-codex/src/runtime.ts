@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { copyToolArguments } from '@harnessdesk/protocol'
 import type { RuntimeLoadout, RuntimeLoadoutPart } from '@harnessdesk/protocol'
 import { realpathSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -2571,10 +2572,10 @@ export class CodexRuntime implements AgentRuntime {
     }
 
     try {
-      const args = registry.handlesToolHooks ? params.arguments : structuredClone(params.arguments)
+      const args = registry.handlesToolHooks ? params.arguments : copyToolArguments(params.arguments)
       // The desk registry checks hooks on dispatch. A standalone registry may still supply raw tools.
       if (!registry.handlesToolHooks) {
-        const verdict = await registry.runHooks({ event: 'preToolUse', toolName: params.tool, arguments: structuredClone(args), scope })
+        const verdict = await registry.runHooks({ event: 'preToolUse', toolName: params.tool, arguments: copyToolArguments(args), scope })
         if (verdict.decision !== 'allow') {
           const error = verdict.decision === 'deny' ? verdict.reason : `The person did not allow ${params.tool}.`
           respond({ ok: false, error })
@@ -2594,7 +2595,7 @@ export class CodexRuntime implements AgentRuntime {
         result = await registry.invokeTool(contribution, args, scope)
       }
       if (!registry.handlesToolHooks) {
-        void registry.runHooks({ event: 'postToolUse', toolName: params.tool, arguments: structuredClone(args), result, scope }).catch(() => {})
+        void registry.runHooks({ event: 'postToolUse', toolName: params.tool, arguments: copyToolArguments(args), result, scope }).catch(() => {})
       }
       respond(result)
     } catch (error) {

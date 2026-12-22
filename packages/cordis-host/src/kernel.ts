@@ -8,6 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { asActor } from './provenance.js'
 import { inShellWorkspace } from './shell-workspace.js'
 import {
+  copyToolArguments,
   NO_PERMISSIONS,
   pluginInstanceId,
   scopeApplies,
@@ -859,7 +860,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     const timeout = new CallbackTimeout(`timed out after ${hook.timeoutMs}ms`)
     try {
       const started = performance.now()
-      const result = handler({ ...invocation, arguments: structuredClone(invocation.arguments) })
+      const result = handler({ ...invocation, arguments: copyToolArguments(invocation.arguments) })
       const remaining = hook.timeoutMs - (performance.now() - started)
       // After synchronous preparation spends the budget, an already settled
       // result gets the first microtask. A pending result gets no extra time.

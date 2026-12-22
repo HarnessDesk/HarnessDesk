@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import {
-  allowsWrite, DESK_HOST_TOOL_OWNER, testRunTool,
+  allowsWrite, copyToolArguments, DESK_HOST_TOOL_OWNER, testRunTool,
   narrower,
   reaches,
   type CapabilityContribution,
@@ -389,7 +389,7 @@ export class GatedRegistry implements CapabilityRegistry {
   #invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery, delegated?: true): Promise<ToolResult> {
     return withToolCallSignal(this.approval?.signalFor(scope, delegated), async () => {
       try {
-        const snapshot = structuredClone(args)
+        const snapshot = copyToolArguments(args)
         return await this.#inWorkspace(scope, admitted => {
           const tool = this.inner.list('tool', admitted).find(entry => entry.id === id)
           if (!tool) return Promise.resolve({ ok: false as const, error: 'That tool is no longer available.' })
@@ -412,7 +412,7 @@ export class GatedRegistry implements CapabilityRegistry {
   invokeAttachedTool(
     name: string, server: string, args: unknown, scope: ScopeQuery, current: () => boolean, invoke: (args: unknown, scope: ScopeQuery) => Promise<unknown>,
   ): Promise<Reviewed<unknown>> {
-    const snapshot = structuredClone(args)
+    const snapshot = copyToolArguments(args)
     return this.#inWorkspace(scope, admitted => this.#review(
       { name, title: `${server}/${name}`, inputSchema: {} }, snapshot, admitted, current, () => invoke(snapshot, admitted),
     ))
@@ -438,7 +438,7 @@ export class GatedRegistry implements CapabilityRegistry {
     const owner = target ? { plugin: target.identity.id, pluginName: target.identity.name, actions: target.actions ?? [] } : deskTool
     const rejected = registration && await this.approval?.refusal?.(registration.id, scope)
     if (rejected) return { ok: false, reason: rejected }
-    const verdict = await this.inner.runHooks({ event: 'preToolUse', toolName: tool.name, arguments: structuredClone(args), scope })
+    const verdict = await this.inner.runHooks({ event: 'preToolUse', toolName: tool.name, arguments: copyToolArguments(args), scope })
     if (verdict.decision === 'deny') return { ok: false, reason: verdict.reason }
 
     const gated = toolIsGated(tool)
@@ -534,7 +534,7 @@ export class GatedRegistry implements CapabilityRegistry {
         () => !gate?.closedFor(scope) && this.inner.list('tool', scope).some(entry => sameRegistration(tool, entry)),
         () => this.inner.invokeTool(tool.id, args, scope), tool, access, delegated)
       if (!reviewed.ok) return { ok: false, error: reviewed.reason }
-      void this.inner.runHooks({ event: 'postToolUse', toolName: tool.name, arguments: structuredClone(args), result: reviewed.result, scope }).catch(() => {})
+      void this.inner.runHooks({ event: 'postToolUse', toolName: tool.name, arguments: copyToolArguments(args), result: reviewed.result, scope }).catch(() => {})
       return reviewed.result
     }
     if (!gate) return run()
