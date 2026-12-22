@@ -134,6 +134,8 @@ export interface IntentClaim {
  * intents that depended on this one.
  */
 export interface Intent {
+  /** Only the host may operate this Flow card. */
+  readonly hostStep?: 'job' | 'consent'
   /** Small and human: agents type these back (`claim_work(3)`). */
   readonly id: number
   readonly title: string

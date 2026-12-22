@@ -34,7 +34,7 @@ export const teamsInput = (snapshot: AppSnapshot, reports: ReadonlyMap<string,In
  // agent, a closed seat) says a card is stuck; an overdue lease alone may be thinking.
  const stranded=goal?.activity==='needs-you'?strandedCards(team.intents,now,{runtimes:snapshot.runtimes,readiness:ready,
   seats:[...goal.members,...(goal.pastMembers ?? [])]},null):[]
- return {team,goal,execution,overview:teamOverview(input),total:teamTotals(input),...(stranded.length?{stranded}:{}),
+ return {team,goal,execution,pendingConsent:held.pendingConsent,overview:teamOverview(input),total:teamTotals(input),...(stranded.length?{stranded}:{}),
   stopping: execution?.state === 'stopped' && runTimelineOf(held, execution, { sessions: snapshot.sessions }).rows.some(row => row.status === 'Stopping')}
  })
 }

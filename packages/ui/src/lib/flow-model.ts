@@ -15,7 +15,7 @@ import { readGraphPositions, type GraphPoint } from './shapes'
  */
 export type DrawnFlow = FlowPolicy | Flow
 
-export type StepKind = 'agent' | 'check' | 'person'
+export type StepKind = 'agent' | 'check' | 'person' | 'job' | 'consent'
 
 export interface FlowStep {
   readonly id: string
@@ -93,6 +93,7 @@ const widthOf = (listed: number, count: number | undefined): number => (listed >
 
 const stepOf = (role: DrawnFlow['roles'][number], options: FlowModelOptions): FlowStep => {
   const name = stepName(role.id)
+  if (role.kind === 'job' || role.kind === 'consent') return { id: role.id, kind: role.kind, name, count: 0, agents: [], line: role.kind === 'job' ? `${role.job.plugin} · ${role.job.kind}` : `${role.consent.plugin} · ${role.consent.action} → ${role.consent.for}` }
   if (role.kind === 'check') {
     const command = role.check?.run ?? ''
     return { id: role.id, kind: 'check', name, line: commandShown(command.trim(), options.home) || 'No command yet', title: command, count: 1, agents: [] }

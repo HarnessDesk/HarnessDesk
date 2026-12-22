@@ -25,7 +25,7 @@ import { parseAgentDefinition } from '../agent-def.js'
 import { AGENT_FILE_LIMIT } from '../agents.js'
 import { ConfinedTree, type TreeIdentity } from '../confined-tree.js'
 import { errnoOf, NOTHING_HERE } from '../errno.js'
-import { FLOW_FILE_LIMIT } from '../flow-catalog.js'
+import { FLOW_FILE_LIMIT, type FlowCatalog } from '../flow-catalog.js'
 import { parseFlowPolicy } from '../flow-policy.js'
 import { confinedWrites, StateJournal, type ConfinedLayout, type ConfinedWrites, type TreeQueue } from '../flow-update.js'
 import { parseTriggers, TRIGGER_FILE_LIMIT } from '../intake/definition.js'
@@ -81,6 +81,7 @@ export interface AuthoringPlaneOptions {
   readonly journal: string
   readonly builtinAgents: string
   readonly builtinFlows: string
+  readonly catalogue?: FlowCatalog
   /** Refuses a project folder that is not open here. */
   readonly confine: (root: string) => Promise<void>
   /** The Agent roster, as a flow in `root` would resolve it. */
@@ -262,6 +263,7 @@ export class AuthoringPlane {
 
   async #place(target: AuthoringTarget, expectedFolder?: WorkspaceFolderBinding): Promise<Place> {
     await verifyAgentProject(target.root, expectedFolder, topLevel)
+    if (target.origin === 'plugin') throw new Error('Copy this plugin Flow to your project or your own Flows before editing it.')
     const make = (scope: Scope, tree: ConfinedTree, project: string | null, layout: ConfinedLayout, rel: string): Place =>
       ({ scope, tree, project, layout, rel, writes: confinedWrites(tree, layout) })
     if (target.kind === 'triggers') {
@@ -328,6 +330,19 @@ export class AuthoringPlane {
   }
 
   async read(target: AuthoringTarget, expectedFolder?: WorkspaceFolderBinding): Promise<AuthoringDocument> {
+    if (target.origin === 'plugin') {
+      await verifyAgentProject(target.root, expectedFolder, topLevel)
+      const catalogue = this.#options.catalogue
+      if (!catalogue) throw new Error('Plugin Flows are unavailable.')
+      const { entry, source } = await catalogue.locate(await catalogue.project(target.root), target.id, 'plugin', 'copy')
+      await verifyWorkspaceSelection(expectedFolder)
+      const provider = entry.provider
+      if (!provider) throw new Error('This plugin Flow is unavailable.')
+      return { target, source, digest: digestOf(source), exists: true, writable: false, displayPath: entry.path,
+        pluginSource: { root: target.root, id: target.id, plugin: provider.id, contributionId: provider.contributionId, revision: provider.revision },
+        ...(entry.problem ? { runProblem: entry.problem } : {}),
+        issues: this.#documentIssues(target, 'builtin', source, true) }
+    }
     const place = await this.#place(target, expectedFolder)
     const limit = target.kind === 'agent' ? AGENT_FILE_LIMIT : target.kind === 'flow' ? FLOW_FILE_LIMIT : TRIGGER_FILE_LIMIT
     const source = await place.tree.read(place.rel, limit)
@@ -543,8 +558,22 @@ export class AuthoringPlane {
       }
     }
     const root = target.kind === 'agent' ? (target.root ?? place.project) : target.root
-    const check = async (): Promise<readonly AuthoringIssue[]> =>
-      target.kind === 'flow' && root ? this.#dependencyIssues(scope, place.project ?? root, input.source, created) : []
+    // This closure runs again under the save queue, before the first Agent or Flow is written.
+    const check = async (): Promise<readonly AuthoringIssue[]> => {
+      const pin = input.pluginSource
+      if (pin) {
+        const changed = [issue('file', 'The plugin Flow changed or is unavailable.', 'Open the Flow and preview the copy again.')]
+        const catalogue = this.#options.catalogue
+        if (!catalogue || target.kind !== 'flow' || target.root !== pin.root || input.expected !== null) return changed
+        try {
+          const current = await catalogue.locate(await catalogue.project(pin.root), pin.id, 'plugin', 'copy')
+          const provider = current.entry.provider
+          if (provider?.id !== pin.plugin || provider.contributionId !== pin.contributionId ||
+            provider.revision !== pin.revision || current.source !== input.source) return changed
+        } catch { return changed }
+      }
+      return target.kind === 'flow' && root ? this.#dependencyIssues(scope, place.project ?? root, input.source, created) : []
+    }
     issues.push(...(await check()))
     const edits: SaveEdit[] = [...agentEdits, { path: place.rel, before: current, after: input.source }]
     const display: FlowFileEdit[] = edits.map((edit) => ({ path: edit.path, before: edit.before, after: edit.after }))

@@ -19,8 +19,16 @@ import type { FlowFileEdit, FlowPreview, FlowUpdateResult } from './flow-policy.
 /** Which file a person means. `root` is the project it is read through; a user or built-in flow still resolves against one. */
 export type AuthoringTarget =
   | { readonly kind: 'agent'; readonly origin: 'project' | 'user' | 'builtin'; readonly id: string; readonly root?: string }
-  | { readonly kind: 'flow'; readonly origin: 'project' | 'user' | 'builtin'; readonly id: string; readonly root: string }
+  | { readonly kind: 'flow'; readonly origin: 'project' | 'user' | 'plugin' | 'builtin'; readonly id: string; readonly root: string }
   | { readonly kind: 'triggers'; readonly origin: 'project'; readonly root: string }
+
+export interface PluginFlowSource {
+  readonly root: string
+  readonly id: string
+  readonly plugin: string
+  readonly contributionId: string
+  readonly revision: number
+}
 
 /** One thing in the way of using a document or a shortcut in it: where, what, and what fixes it. */
 export interface AuthoringIssue {
@@ -36,6 +44,9 @@ export interface AuthoringIssue {
  * creates and never overwrites.
  */
 export interface AuthoringDocument {
+  readonly pluginSource?: PluginFlowSource
+  /** A plugin template available to copy whose original cannot run. */
+  readonly runProblem?: string
   readonly target: AuthoringTarget
   readonly source: string
   readonly digest: string
@@ -119,6 +130,8 @@ export type AuthoringSaveResult = FlowUpdateResult
  * folder is copied with `agent/copy` instead, so its other files come too.
  */
 export interface AuthoringSaveInput {
+  /** Echo the read document's provenance when copying a plugin Flow. */
+  readonly pluginSource?: PluginFlowSource
   readonly target: WritableAuthoringTarget
   readonly expected: string | null
   readonly source: string
@@ -157,6 +170,7 @@ export const AUTHORING_AGENT_LIMIT = 16
  * the revision the person saw. The host resolves the context itself.
  */
 export interface FrontDoorPreviewInput {
+  readonly pluginSource?: PluginFlowSource
   readonly context: StartContext
   readonly source: string
   readonly vars: Readonly<Record<string, string>>

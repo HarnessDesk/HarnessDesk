@@ -23,12 +23,13 @@ export const FlowsWindow = ({ onOpen, onNew, onChooseFolder }: {
   useEffect(() => { if (!active || !loading) setRetryingProblems(false) }, [active, loading])
   const [origin, setOrigin] = useState('all'), [query, setQuery] = useState(''), [newTeam, setNewTeam] = useState<string | null>(null)
   const [selection, setSelected] = useState<{ root: string; id: string; origin: FlowOrigin } | null>(null)
+  useEffect(() => { setSelected(null) }, [snapshot.flowCatalogEpoch])
   const selected = rows.find(row => row.root === selection?.root && row.entry.id === selection.id && row.entry.origin === selection.origin) ?? null
   useEffect(() => {
     if (loading) return
-    if (origin !== 'all' && origin !== 'builtin' && !roots.includes(origin)) { setOrigin('all'); setSelected(null) }
+    if (origin !== 'all' && origin !== 'builtin' && !(origin === 'plugin' && rows.some(row => row.entry.origin === 'plugin')) && !roots.includes(origin)) { setOrigin('all'); setSelected(null) }
     else if (selection && !selected) setSelected(null)
-  }, [loading, origin, roots, selection, selected])
+  }, [loading, origin, roots, selection, selected, rows])
   const detailRef = useRef<HTMLElement>(null)
   /** A Flow that reviews changes names its starts, and a whole project is not one of them. */
   const wholeProject = selected ? acceptsContext(selected.entry, 'project') : false
@@ -54,7 +55,7 @@ export const FlowsWindow = ({ onOpen, onNew, onChooseFolder }: {
   const startBlocked = (root: string): string | null => loading ? 'Reading project Flows…' : roots.includes(root) ? null : 'This project folder is unavailable. Return to Flows and try again.'
   const words = query.trim().toLocaleLowerCase()
   const visible = rows.filter(({ root, entry }) =>
-    (origin === 'all' || origin === 'builtin' ? origin === 'all' || entry.origin === 'builtin' : entry.origin === 'project' && root === origin)
+    (origin === 'all' || origin === 'builtin' || origin === 'plugin' ? origin === 'all' || entry.origin === origin : (entry.origin === 'project' || entry.origin === 'plugin') && root === origin)
     && `${entry.name} ${entry.summary ?? ''} ${entry.description ?? ''}`.toLocaleLowerCase().includes(words))
   const plain = (origin === 'all' || origin === 'builtin') && 'just a team'.includes(words)
   const projectName = (root: string) => snapshot.workspaces.find(workspace => workspace.path === root)?.name ?? root.split('/').filter(Boolean).at(-1) ?? root
@@ -63,7 +64,7 @@ export const FlowsWindow = ({ onOpen, onNew, onChooseFolder }: {
     <DestinationBar place="Flows" more={close => <MenuItem label="Manage triggers…" icon={<ClockIcon size={16} />} onSelect={() => { setTriggerRoot(selectedRoot); setTriggersOpen(true); close() }} />} />
     <Page width="wide">
       <PageOptions title="Flows" action={{ label: 'New Flow', disabled: loading ? 'Reading Flows…' : !selectedRoot && (problems.length ? 'No project folder could be read.' : 'Open a project folder to build a Flow.'), run: () => { if (selectedRoot) onNew(selectedRoot) } }}
-        choices={[{ id: 'origin', label: 'Flow origin', value: origin, items: [{ value: 'all', label: 'All origins' }, { value: 'builtin', label: 'Built in' }, ...roots.map(root => ({ value: root, label: projectName(root) }))], change: value => { setOrigin(value); setSelected(null) } }]}
+        choices={[{ id: 'origin', label: 'Flow origin', value: origin, items: [{ value: 'all', label: 'All origins' }, { value: 'builtin', label: 'Built in' }, ...(rows.some(row => row.entry.origin === 'plugin') ? [{ value: 'plugin', label: 'Plugin' }] : []), ...roots.map(root => ({ value: root, label: projectName(root) }))], change: value => { setOrigin(value); setSelected(null) } }]}
         search={{ label: 'Search Flows', value: query, change: value => { setQuery(value); setSelected(null) } }} />
       {(problems.length > 0 || (loading && retryingProblems)) && <Banner tone="warning" measure="container" layout="stack"
         title={loading ? 'Checking project folders…' : `Flows could not be read from ${problems.length} project ${problems.length === 1 ? 'folder' : 'folders'}.`}
@@ -76,8 +77,8 @@ export const FlowsWindow = ({ onOpen, onNew, onChooseFolder }: {
       </Note>}
       {selected && <section ref={detailRef} tabIndex={-1} aria-label={selected.entry.name}>
         <SectionHead name={selected.entry.name} action={<>
-            <Button variant="outline" size="sm" disabled={!selectedRoot || !!selected.entry.problem || (!wholeProject && !fromBranch)} title={wholeProject || fromBranch ? undefined : changeStart} onClick={() => { if (selected.entry.problem) return; setStartFlow({ root: selected.entry.origin === 'project' ? selected.root : selectedRoot ?? selected.root, entry: selected.entry }) }}>Start Team</Button>
-            <Button variant="outline" size="sm" title={selected.entry.origin === 'builtin' ? 'Built-in Flows stay as they are: saving makes your own copy.' : undefined} onClick={() => onOpen(selected.root, selected.entry.id, selected.entry.origin, selected.entry.name)}>{selected.entry.origin === 'builtin' ? 'Edit a copy' : 'Edit Flow'}</Button>
+            <Button variant="outline" size="sm" disabled={!selectedRoot || !!selected.entry.problem || (!wholeProject && !fromBranch)} title={wholeProject || fromBranch ? undefined : changeStart} onClick={() => { if (selected.entry.problem) return; setStartFlow({ root: selected.entry.origin === 'project' || selected.entry.origin === 'plugin' ? selected.root : selectedRoot ?? selected.root, entry: selected.entry }) }}>Start Team</Button>
+            <Button variant="outline" size="sm" title={selected.entry.origin === 'builtin' ? 'Built-in Flows stay as they are: saving makes your own copy.' : undefined} onClick={() => onOpen(selected.root, selected.entry.id, selected.entry.origin, selected.entry.name)}>{selected.entry.origin === 'plugin' ? 'View source' : selected.entry.origin === 'builtin' ? 'Edit a copy' : 'Edit Flow'}</Button>
             <Button variant="outline" size="sm" onClick={() => setSelected(null)}>Close</Button>
         </>} />
         {!selected.entry.problem && !wholeProject && (fromBranch ? <Note>This Flow reviews changes. Start Team asks which branch.</Note> : <Note>{changeStart}</Note>)}
@@ -86,15 +87,15 @@ export const FlowsWindow = ({ onOpen, onNew, onChooseFolder }: {
       <FlowCardGrid size="large">
         {plain && <FlowCard previewSize="large" name="Just a Team" origin="Built in" empty policy={null} summary="Work together without prescribed steps." runs={countKnown() ? [...snapshot.goals.values()].filter(goal => goal.goal.origin.kind === 'person' && ![...snapshot.flowExecutions.values()].some(run => run.goal === goal.goal.id)).length : null} disabled={!selectedRoot} onClick={() => { if (selectedRoot) setNewTeam(selectedRoot) }} />}
         {visible.map(({ root, entry }) => <FlowCard previewSize="large" key={JSON.stringify([root, entry.origin, entry.id])} name={entry.name}
-          origin={entry.origin === 'builtin' ? 'Built in' : entry.origin === 'user' ? 'Yours' : projectName(root)} policy={entry.policy}
-          summary={entry.problem ?? entry.summary ?? entry.description ?? 'The seed round runs, then the Team finishes.'}
+          origin={entry.origin === 'plugin' ? 'Plugin' : entry.origin === 'builtin' ? 'Built in' : entry.origin === 'user' ? 'Yours' : projectName(root)} policy={entry.policy}
+          summary={entry.problem ?? (entry.origin === 'plugin' ? [entry.provider?.name, projectName(root), entry.summary ?? entry.description].filter(Boolean).join(' · ') : null) ?? entry.summary ?? entry.description ?? 'The seed round runs, then the Team finishes.'}
           runs={countKnown(entry.origin === 'project' ? root : undefined) ? runsForPolicy(entry.policy, [...snapshot.flowExecutions.values()].filter(run => entry.origin !== 'project' || snapshot.goals.get(run.goal)?.goal.root === root)) : null}
-          disabled={!!entry.problem} selected={selected?.root === root && selected.entry.id === entry.id && selected.entry.origin === entry.origin} onClick={() => setSelected({ root, id: entry.id, origin: entry.origin })} />)}
+          disabled={!!entry.problem && !entry.copyable} selected={selected?.root === root && selected.entry.id === entry.id && selected.entry.origin === entry.origin} onClick={() => setSelected({ root, id: entry.id, origin: entry.origin })} />)}
       </FlowCardGrid>
       {!loading && visible.length === 0 && !plain && <EmptyState variant="inline" title="No matching Flows" />}
     </Page>
     {active && startFlow && !startFlow.branch && !acceptsContext(startFlow.entry, 'project') && <BranchReviewPicker key={startFlow.root} root={startFlow.root} flowName={startFlow.entry.name} onPick={branch => setStartFlow({ ...startFlow, branch })} onClose={() => setStartFlow(null)} />}
-    {active && startFlow && (startFlow.branch || acceptsContext(startFlow.entry, 'project')) && <FrontDoor context={startFlow.branch ? { kind: 'branch', root: startFlow.root, branch: startFlow.branch } : { kind: 'project', root: startFlow.root }} initial={{ id: startFlow.entry.id, origin: startFlow.entry.origin }} startBlocked={startBlocked(startFlow.root)} reopenInPlace onClose={() => setStartFlow(null)} onStarted={execution => { setStartFlow(null); store.openGoal(execution.goal) }} />}
+    {active && startFlow && (startFlow.branch || acceptsContext(startFlow.entry, 'project')) && <FrontDoor context={startFlow.branch ? { kind: 'branch', root: startFlow.root, branch: startFlow.branch } : { kind: 'project', root: startFlow.root }} initial={{ id: startFlow.entry.id, origin: startFlow.entry.origin, provider: startFlow.entry.provider }} startBlocked={startBlocked(startFlow.root)} reopenInPlace onClose={() => setStartFlow(null)} onStarted={execution => { setStartFlow(null); store.openGoal(execution.goal) }} />}
     {active && newTeam && <FrontDoor context={{ kind: 'project', root: newTeam }} initialPlain startBlocked={startBlocked(newTeam)} reopenInPlace onClose={() => setNewTeam(null)} onStarted={execution => { setNewTeam(null); store.openGoal(execution.goal) }} />}
     {active && triggersOpen && <Dialog title="Triggers" size="lg" onClose={() => setTriggersOpen(false)} footer={<Button variant="default" onClick={() => setTriggersOpen(false)}>Close</Button>}>
       {currentTriggerRoot && <>

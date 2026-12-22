@@ -4,7 +4,7 @@ import type { FlowStepState } from '../../../lib/flow-overlay'
 /** Presentation only. The caller owns the document, layout and persistence. */
 export interface FlowCanvasStep {
   readonly name: string
-  readonly kind: 'start' | 'agent' | 'check' | 'person' | 'note'
+  readonly kind: 'start' | 'agent' | 'check' | 'person' | 'job' | 'consent' | 'note'
   readonly roleLine?: string
   readonly seatLine?: string
 }

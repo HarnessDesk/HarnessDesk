@@ -695,3 +695,132 @@ test('the findings condition names only open', () => {
   assert.ok(errors(source('    kind: agent\n    uses: writer').replace('when: { every: done }', 'when: { every: done, findings: closed }'))
     .some((one) => /when\.findings: findings is "open"/.test(one)))
 })
+
+const pluginFlow = `version: 2
+budget: { rounds: 8, without-progress: 4 }
+inputs:
+  scheme: { label: Scheme, default: App }
+  build: Build
+  brief: { label: Brief, default: "" }
+roles:
+  archive: { kind: job, job: { plugin: release, kind: archive, input: { scheme: { $ref: inputs.scheme }, build: { $ref: inputs.build } } } }
+  approve_upload: { kind: consent, consent: { plugin: release, action: publish, for: upload, details: { build: { $ref: inputs.build } } } }
+  upload: { kind: job, job: { plugin: release, kind: upload, input: { archive: { $ref: steps.archive.result.archive }, build: { $ref: inputs.build } } } }
+  notes: { kind: agent, uses: writer }
+seed: { role: archive, title: Archive }
+rules:
+  - { on: archive, when: { every: [succeeded] }, then: { role: approve_upload, title: Approve } }
+  - { on: approve_upload, when: { every: [yes] }, then: { role: upload, title: Upload } }
+  - { on: upload, when: { every: [succeeded] }, then: { role: notes, title: Notes } }
+complete: { notes: [committed] }
+`
+
+test('plugin roles round-trip through YAML and the authoring wire without seats', async () => {
+  const parsed = parseFlowPolicy(pluginFlow)
+  assert.ok(parsed.document?.format === 'agents', JSON.stringify(parsed.problems))
+  const policy = parsed.document.flow
+  const [job, consent] = policy.roles
+  assert.ok(job?.kind === 'job' && consent?.kind === 'consent')
+  assert.equal(job.job.timeout, 3600)
+  assert.equal(consent.consent.timeout, 86400)
+  assert.deepEqual(parseFlowPolicy(serializeFlowPolicy(policy)).document, parsed.document)
+  const { parseClientMessage } = await import('@harnessdesk/protocol')
+  const render = (roles: unknown) => parseClientMessage({ id: 1, method: 'authoring/shape/render', params: { policy: { ...policy, roles } } })
+  assert.doesNotThrow(() => render(policy.roles))
+  assert.throws(() => render([{ ...job, seats: [] }]))
+})
+
+test('plugin role declarations, references and consent edges fail closed at their fields', () => {
+  for (const [before, after, at] of [
+    ['version: 2', 'version: 1', 'version'],
+    ['kind: job,', 'kind: job, seats: [],', 'roles.archive.seats'],
+    ['kind: archive,', 'kind: archive, timeout: 1209601,', 'roles.archive.job.timeout'],
+    ['inputs.scheme', 'inputs.missing', 'roles.archive.job.input.scheme'],
+    ['inputs.scheme', 'steps.upload.result.name', 'roles.archive.job.input.scheme'],
+    ['result.archive', 'result.constructor', 'roles.upload.job.input.archive'],
+    ['plugin: release, action', 'plugin: other, action', 'roles.approve_upload.consent.for'],
+    ['when: { every: [yes] }, ', '', 'rules[1].when'],
+    ['[yes]', '[no]', 'rules[1].when'],
+    ['[succeeded]', '[cancelled]', 'rules[0].when'],
+    ['role: notes, title: Notes', 'role: archive, title: Again', 'roles.upload.job.input.archive'],
+  ] as const) {
+    const parsed = parseFlowPolicy(pluginFlow.replace(before, after))
+    assert.equal(parsed.document, null, after)
+    assert.ok(parsed.problems.some(p => p.at === at), JSON.stringify(parsed.problems))
+  }
+})
+
+test('host step hard stops cannot follow a fallback rule or complete implicitly', async () => {
+  const { followOf } = await import('@harnessdesk/protocol')
+  const parsed = parseFlowPolicy(pluginFlow)
+  assert.ok(parsed.document?.format === 'agents')
+  const policy = parsed.document.flow
+  for (const [role, outcome] of [['approve_upload', 'no'], ['approve_upload', 'expired'], ['upload', 'cancelled']] as const) {
+    const rules = [{ id: 'fallback', on: role, then: policy.seed }]
+    assert.deepEqual(followOf({ ...policy, rules }, role, [outcome]), { kind: 'none', ruled: true })
+  }
+})
+
+test('omitted consent details default to an empty map', () => {
+  const parsed = parseFlowPolicy(pluginFlow.replace(', details: { build: { $ref: inputs.build } }', ''))
+  assert.ok(parsed.document?.format === 'agents', JSON.stringify(parsed.problems))
+  const consent = parsed.document.flow.roles[1]
+  assert.ok(consent?.kind === 'consent')
+  assert.deepEqual(consent.consent.details, {})
+})
+
+test('a job may route failure only to an Agent and interruption always stops', async () => {
+  const { followOf } = await import('@harnessdesk/protocol')
+  const parsed = parseFlowPolicy(pluginFlow.replace('on: upload, when: { every: [succeeded]', 'on: upload, when: { every: [failed]'))
+  assert.ok(parsed.document?.format === 'agents', JSON.stringify(parsed.problems))
+  assert.equal(followOf(parsed.document.flow, 'upload', ['failed']).kind, 'opens')
+  assert.deepEqual(followOf({ ...parsed.document.flow, rules: [{ id: 'fallback', on: 'upload', then: parsed.document.flow.seed }] },
+    'upload', ['interrupted']), { kind: 'none', ruled: true })
+  for (const outcome of ['failed', 'interrupted']) {
+    assert.equal(parseFlowPolicy(pluginFlow.replace('[succeeded]', `[${outcome}]`)).document, null)
+  }
+})
+
+test('a result reference requires a successful producer on all paths through later Agents', () => {
+  for (const outcomes of ['failed', 'succeeded, failed']) {
+    const source = pluginFlow.replace('  notes:', '  diagnose: { kind: agent, uses: writer }\n  notes:')
+      .replace('[succeeded] }, then: { role: approve_upload', `[${outcomes}] }, then: { role: diagnose, title: Diagnose } }
+  - { on: diagnose, then: { role: approve_upload`)
+    const parsed = parseFlowPolicy(source)
+    assert.equal(parsed.document, null)
+    assert.ok(parsed.problems.some(p => p.at === 'roles.upload.job.input.archive'), JSON.stringify(parsed.problems))
+  }
+})
+
+test('host JSON numbers and control strings retain their types and values through YAML', () => {
+  const parsed = parseFlowPolicy(pluginFlow)
+  assert.ok(parsed.document?.format === 'agents')
+  const policy = parsed.document.flow
+  const input = { values: [0.0000001, Number.MIN_VALUE, Number.MAX_VALUE, -1.5e40, '\b\f\u0000\u001f', '\\b\\u0000'] }
+  const roles = policy.roles.map(role => role.kind === 'job' && role.id === 'archive' ? { ...role, job: { ...role.job, input } } : role)
+  const again = parseFlowPolicy(serializeFlowPolicy({ ...policy, roles }))
+  assert.ok(again.document?.format === 'agents', JSON.stringify(again.problems))
+  assert.deepEqual(again.document.flow.roles, roles)
+})
+
+test('input names job and consent keep existing YAML string escapes', () => {
+  const parsed = parseFlowPolicy(pluginFlow.replace('  build: Build', String.raw`  build: Build
+  job: { default: "C:\build" }
+  consent: { default: "C:\files" }`))
+  assert.ok(parsed.document?.format === 'agents')
+  assert.equal(parsed.document.flow.inputs.find(input => input.id === 'job')?.default, 'C:\\build')
+  assert.equal(parsed.document.flow.inputs.find(input => input.id === 'consent')?.default, 'C:\\files')
+})
+
+test('inline and block job declarations read exponential values as numbers', () => {
+  for (const archive of [
+    '  archive: { kind: job, job: { plugin: release, kind: archive, input: 1e-7 } }',
+    '  archive:\n    kind: job\n    job:\n      plugin: release\n      kind: archive\n      input: 1e-7',
+  ]) {
+    const parsed = parseFlowPolicy(pluginFlow.replace(/^  archive: .*$/m, archive))
+    assert.ok(parsed.document?.format === 'agents', JSON.stringify(parsed.problems))
+    const role = parsed.document.flow.roles[0]
+    assert.ok(role?.kind === 'job')
+    assert.equal(role.job.input, 1e-7)
+  }
+})

@@ -7,6 +7,8 @@ import type { MethodsUnder } from './context.js'
  * it.
  */
 export const consentMethods = {
+  'consent/pending/read': (ctx, params) => ctx.pendingConsent.read(params.run),
+  'consent/pending/answer': (ctx, params) => ctx.pendingConsent.answer(params),
   'consent/policy/read': (ctx, params) => ctx.consent.view(params.project),
   'consent/policy/set': (ctx, params) => ctx.consent.set(params),
   'consent/policy/propose': (ctx, params) => ctx.consent.propose(params),

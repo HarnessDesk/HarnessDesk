@@ -14,7 +14,7 @@ import { phoneReach, PhonePushSender, type PushNoticeRequest } from './phone-pus
 import type { PhoneDone } from './phone-done.js'
 import { PhoneCardsFeed } from './phone-cards.js'
 import type { PhoneScreenLink } from './phone-screen.js'
-import { phoneAutonomy, WorkspaceFeed } from './phone-work.js'
+import { phoneAutonomy, phoneConsentCall, phoneInbox, WorkspaceFeed } from './phone-work.js'
 import { phoneAlertsOf } from '@harnessdesk/protocol'
 import type { Approval } from '@harnessdesk/protocol'
 
@@ -63,6 +63,8 @@ export const PHONE_POLICY: PhonePolicy = {
     'lead/context/use': 'read',
     // The inbox the desktop's bell lists: what waits on the person and the kept notices.
     'lead/inbox/read': 'read',
+    'consent/pending/read': 'read',
+    'consent/pending/answer': 'answer',
     // What changed while this phone was away, and what became of each question; dismissing marks this phone's copy only.
     'lead/presence/read': 'read',
     'lead/presence/dismiss': 'read',
@@ -250,7 +252,7 @@ export const changesPhoneUsage = (event: WireNotification): boolean =>
   (event.method === 'event' && event.params.event.type === 'account/changed') ||
   (event.method === 'usage/scanProgress' && !event.params.progress.running && event.params.progress.finishedAt !== null)
 
-const WORKSPACE_METHODS = new Set(['goal/changed', 'team/changed', 'session/removed', 'seat/activity', 'lead/work/changed', 'lead/memory/changed', 'lead/autonomy/changed'])
+const WORKSPACE_METHODS = new Set(['consent/pending/changed', 'goal/changed', 'team/changed', 'session/removed', 'seat/activity', 'lead/work/changed', 'lead/memory/changed', 'lead/autonomy/changed'])
 /** What may change what waits on the person, so the push sender reads the Inbox again: the workspace's own, and the Lead's. */
 const PUSH_METHODS = new Set([...WORKSPACE_METHODS, 'lead/changed', 'lead/presence/changed', 'session/indexChanged', 'lead/chats/controlChanged'])
 
@@ -259,6 +261,7 @@ const PUSH_METHODS = new Set([...WORKSPACE_METHODS, 'lead/changed', 'lead/presen
  * `lead/settings/decide` refuses a phone's Apply of a section's whole new words, which are read in full at the desk.
  */
 const PHONE_DEVICE_METHODS = new Set([
+  'consent/pending/answer',
   'lead/presence/read', 'lead/presence/dismiss', 'lead/thread/send', 'lead/settings/decide',
   // The screen session belongs to the phone that started it, so every screen call says which phone is asking.
   // Disconnect names the phone that asks, so a phone can never remove another.
@@ -290,6 +293,7 @@ const PHONE_RESULTS: Record<AutonomyViewMethod, (result: LeadAutonomyView) => Le
 }
 /** A host answer as the phone may have it. */
 export const phoneResult = (method: string, result: unknown): unknown => {
+  if (method === 'lead/inbox/read') return phoneInbox(result as HostResult<'lead/inbox/read'>)
   const projected = Object.hasOwn(PHONE_RESULTS, method) && result && typeof result === 'object' ? PHONE_RESULTS[method as AutonomyViewMethod](result as LeadAutonomyView) : result
   if (!method.startsWith('lead/') || !projected || typeof projected !== 'object' || Array.isArray(projected) || !Object.hasOwn(projected, 'recordedStepInFlight')) return projected
   const { recordedStepInFlight: _desktopOnly, ...phone } = projected as Record<string, unknown>
@@ -335,14 +339,28 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       if (params !== undefined && params !== null && (typeof params !== 'object' || Array.isArray(params)))
         throw new PhoneCallError(method.startsWith('screen/') ? 'badInput' : 'badRequest', 'The request is not valid.')
       // Removing a phone goes by the id the desk holds, never the shown one, which is cleaned and cut to fit.
-      params = { ...(params ?? {}), device: phoneDeviceRef(device), ...(PHONE_OWN_METHODS.has(method) ? { phone: device.id } : {}) }
+      if (method === 'consent/pending/answer') {
+        // Consent accepts only the person's choice on the wire. Attach
+        // authenticated attribution after both validation and tier checks.
+        const { device: _claimed, ...choice } = (params ?? {}) as Record<string, unknown>
+        params = choice
+      } else params = { ...(params ?? {}), device: phoneDeviceRef(device), ...(PHONE_OWN_METHODS.has(method) ? { phone: device.id } : {}) }
     }
     try { parsed = parseClientMessage({ id: 0, method, params: params ?? {} }) } catch (error) {
       // The screen's contract names its own refusal, and never echoes what was sent: input can carry a password.
       if (method.startsWith('screen/')) throw new PhoneCallError('badInput', 'The request is not valid.')
       throw new PhoneCallError('badRequest', error instanceof Error ? error.message : String(error))
     }
-    try { return phoneResult(method, await host.call(parsed.method as HostMethodName, parsed.params as never)) } catch (error) {
+    try {
+      if (method === 'consent/pending/read' || method === 'consent/pending/answer') {
+        return await phoneConsentCall({
+          read: run => host.call('consent/pending/read', run === undefined ? {} : { run }),
+          answer: choice => host.call('consent/pending/answer', { ...choice, device: phoneDeviceRef(device) }),
+        }, device.tiers, method, parsed.params)
+      }
+      return phoneResult(method, await host.call(parsed.method as HostMethodName, parsed.params as never))
+    } catch (error) {
+      if (error instanceof PhoneCallError) throw error
       // The log names the code the phone is sent: an error with no wire code of its own goes out as `methodFailed`, and
       // logging the bare read as null said the phone got no code at all.
       const code = wireCodeOf(error) ?? 'methodFailed'
@@ -419,7 +437,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   // Account-linked phones can hear what newly needs the person and when a Team finishes.
   const push = account ? new PhonePushSender({
     account, devices: () => service.devices(),
-    inbox: () => host.call('lead/inbox/read', {}),
+    inbox: async () => phoneInbox(await host.call('lead/inbox/read', {})),
     leadName: async () => leadDisplayName((await host.call('lead/thread/read', {})).settings?.name ?? 'dex'),
     log: (message, fields) => log.info(message, fields),
     ...(options.done ? { done: options.done } : {}),
@@ -481,6 +499,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     if (notification.method === 'extension') { cards.poke(); feed.poke() }
     // A plugin job started, moved or ended: the Live Activity's rows are in the workspace snapshot.
     if (notification.method === 'jobs/changed') feed.poke()
+    if (notification.method === 'consent/pending/changed') service.publish('presence', { v: 1 })
     if (notification.method === 'event' && THREAD_EVENTS.has(notification.params.event.type)) {
       const event = notification.params.event as { readonly sessionId?: unknown }
       if (typeof event.sessionId === 'string') threadMoved(notification.params.runtime, event.sessionId)

@@ -25,7 +25,7 @@ export function teamOverviewInputOf(snapshot: ClientSnapshot, team: GoalId, extr
     if (!held || record.closed == null || held.closed != null) records.set(key, record)
   }
   return {
-    team,
+    team, pendingConsent: snapshot.pendingConsent,
     seats: (extras.seats ?? [...records.values()].map((record): TeamOverviewSeat => ({
       record,
       name: board?.nicknames?.[sessionKey(record.session.runtime, record.session.sessionId)] ?? record.agent?.name ?? record.seatLabel ?? 'Agent',

@@ -333,3 +333,18 @@ test('what an Agent attaches is part of what an arm consents to: a skill whose c
   r.world.attachments = { reviewer: ['mcp:issues:bbbb:library', 'skill:lint-rules:aaaa:agent'] }
   assert.deepEqual(await r.consent.binding(r.world.project, 'review'), before)
 })
+
+test('a fork trigger refuses a job even when the flow has no commands or write-capable Agents', async () => {
+  const r = rig()
+  r.world.flows['review-pr'] = `version: 2
+name: Build
+roles:
+  build: { kind: job, job: { plugin: release, kind: archive, input: {} } }
+seed: { role: build, title: Build }
+rules: []
+complete: { build: [succeeded] }
+`
+  const preview = await r.consent.preview(r.world.project, 'forks')
+  assert.equal(preview.token, null)
+  assert.match(preview.problems.find(problem => problem.at === 'forks')?.text ?? '', /job/i)
+})

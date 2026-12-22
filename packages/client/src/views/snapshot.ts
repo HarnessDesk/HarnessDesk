@@ -2,6 +2,7 @@ import type { Approval, FindingRoundPublication, FlowExecution, GoalView, Runtim
 
 /** Whole held subscription state, copied without transport or internal map references. */
 export interface ClientSnapshot {
+  pendingConsent?: readonly import('./run-attention.js').LiveFlowConsent[] | null
   waiting?: ClientWaitingItem[]
   teams: GoalView[]
   runs: FlowExecution[]

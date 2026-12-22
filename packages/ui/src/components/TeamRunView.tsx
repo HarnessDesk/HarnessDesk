@@ -96,7 +96,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
   const stepRows = rowsForStep(execution, view.model.rows, selectedStep)
   const faceTints = new Map(seats.filter(hasConversation).map(seat => [seat.record.id, runtimeTint(snapshot.runtimes.find(info => info.id === seat.record.session.runtime))]))
   const flow = drawFlow ? <RunFlow inline={view.unified} execution={execution} root={goal?.goal.root ?? null} seats={goal?.members ?? []}
-    cards={cards} sessions={snapshot.sessions} waitingSeats={waitingSeats} attempts={attempts ? new Map([...attempts].map(([id, history]) => [id, { attempts: history, complete: attemptsRead !== 'failed' && !incompleteAttempts?.has(id) }])) : undefined} selectedStep={selectedStep} onSelectStep={id => {
+    cards={cards} pendingConsent={snapshot.pendingConsent} sessions={snapshot.sessions} waitingSeats={waitingSeats} attempts={attempts ? new Map([...attempts].map(([id, history]) => [id, { attempts: history, complete: attemptsRead !== 'failed' && !incompleteAttempts?.has(id) }])) : undefined} selectedStep={selectedStep} onSelectStep={id => {
       const rows = rowsForStep(execution, view.model.rows, id)
       const latest = [...rows].reverse().find(id => view.model.rows.find(row => row.id === id)?.kind === 'round')
       const person = [...rows].reverse().find(rowId => view.model.rows.find(row => row.id === rowId)?.kind === 'person')
@@ -111,7 +111,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
     faceTints,
     pullRequest: view.pullRequest,
     flowFile: <RunFlowFile root={goal?.goal.root ?? null} name={execution.document.flow.name} flow={execution.document.format === 'agents' ? execution.document.flow : undefined} compact />,
-    input: { execution, cards, origin, sessions: snapshot.sessions, waitingSeats,
+    input: { execution, cards, origin, pendingConsent: snapshot.pendingConsent, sessions: snapshot.sessions, waitingSeats,
       signals: (team?.channel ?? goal?.board.channel ?? []).filter((entry): entry is TeamSignal => entry.kind === 'signal'),
       evidence: snapshot.boardEvidence.get(execution.goal),
       findings: findingsList?.rows,

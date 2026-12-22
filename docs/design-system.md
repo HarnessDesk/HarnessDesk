@@ -2011,8 +2011,8 @@ find bar has taught people — so the pattern answers them and the screen only
 says what each one does to its own content. The browser pane and a
 conversation wear the same bar; what they look for is theirs.
 
-The count reads `n/total`, "No results" for a query nothing matches, and
-nothing at all before there is a query. It is a polite live region.
+The count reads `n/total` when the ordinal is known. A capped count gets a
+trailing plus sign. Empty queries and missing matches have their own states.
 
 ### `FixedShell`
 
@@ -2100,6 +2100,30 @@ The frozen Flow on the shared read-only canvas, with recorded state and an acces
 `packages/ui/src/design/patterns/FlowGraph.tsx`
 
 Editable seats inside a measured Flow node, with the same header and control edges for every role.
+
+### `FlowHostFacts`
+
+`packages/ui/src/design/patterns/FlowHostFacts.tsx`
+
+The host-owned part of a Task, including the job or decision and its result.
+
+### `FlowHostPreview`
+
+`packages/ui/src/design/patterns/FlowHostFacts.tsx`
+
+What the host will run and how the project's consent policy will apply.
+
+### `FlowConsentFacts`
+
+`packages/ui/src/design/patterns/FlowHostFacts.tsx`
+
+The recorded action and its target, with decisions offered only on a live question.
+
+### `FlowOutputFacts`
+
+`packages/ui/src/design/patterns/FlowHostFacts.tsx`
+
+The recorded outcome with result data and artifact availability.
 
 ### `words`
 

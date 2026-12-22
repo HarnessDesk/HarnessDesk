@@ -231,7 +231,9 @@ const searchText = (one: FlowEntry): string => {
   const agents = roles.filter(role => role.kind === 'agent')
   const reviews = agents.some(role => role.independentOf.length > 0 || role.uses.some(use => /review/i.test(use)))
   return [
-    one.name, one.summary ?? '', one.description ?? '',
+    one.name, one.summary ?? '', one.description ?? '', one.provider?.name ?? '',
+    ...roles.flatMap(role => role.kind === 'job' ? ['plugin job', role.job.plugin, role.job.kind]
+      : role.kind === 'consent' ? ['plugin consent', role.consent.plugin, role.consent.action] : []),
     ...agents.flatMap(role => [role.id, ...role.uses]),
     agents.length > 1 ? 'another agent second agent several agents' : '',
     reviews ? 'review reviewer reviews the work second opinion check' : '',

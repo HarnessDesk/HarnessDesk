@@ -1,4 +1,4 @@
-import type { Ref } from 'react'
+import type { KeyboardEvent, Ref } from 'react'
 
 import { ArrowLeftIcon, ArrowRightIcon, CrossIcon } from '../../components/Icons'
 import { Button } from '../ui/button'
@@ -16,8 +16,8 @@ import { Text } from './Settings'
  * says what each one does to its own content. The browser pane and a
  * conversation wear the same bar; what they look for is theirs.
  *
- * The count reads `n/total`, "No results" for a query nothing matches, and
- * nothing at all before there is a query. It is a polite live region.
+ * The count reads `n/total` when the ordinal is known. A capped count gets a
+ * trailing plus sign. Empty queries and missing matches have their own states.
  */
 export const FindBar = ({
   label,
@@ -25,23 +25,36 @@ export const FindBar = ({
   onQueryChange,
   position,
   total,
+  capped = false,
   onStep,
   onClose,
+  onKeyDownCapture,
   inputRef,
 }: {
   /** What is searched, as the field's name and placeholder: "Find in page". */
   label: string
   query: string
   onQueryChange: (query: string) => void
-  /** The current match, counted from one. */
-  position: number
+  /** The current match, counted from one, or null when its ordinal is unknown. */
+  position: number | null
   total: number
+  capped?: boolean
   /** Walk to the next (`true`) or the previous (`false`) match. */
   onStep: (forward: boolean) => void
   onClose: () => void
+  onKeyDownCapture?: (event: KeyboardEvent<HTMLDivElement>) => void
   inputRef?: Ref<HTMLInputElement>
 }) => (
-  <ToolPaneBar variant="find">
+  <ToolPaneBar
+    variant="find"
+    onKeyDownCapture={onKeyDownCapture}
+    onKeyDown={(event) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+    }}
+  >
     <Input
       ref={inputRef}
       variant="chrome"
@@ -53,18 +66,14 @@ export const FindBar = ({
       aria-label={label}
       onChange={(event) => onQueryChange(event.target.value)}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          event.stopPropagation()
-          onClose()
-        } else if (event.key === 'Enter') {
+        if (event.key === 'Enter') {
           event.preventDefault()
           onStep(!event.shiftKey)
         }
       }}
     />
     <Text role="muted" ink="muted" align="end" numeric className="min-w-16 flex-none" aria-live="polite" data-find-count>
-      {query === '' ? '' : total === 0 ? 'No results' : `${position}/${total}`}
+      {query === '' ? '' : total === 0 ? 'No results' : `${position === null ? '' : `${position}/`}${total}${capped ? '+' : ''}`}
     </Text>
     <Button variant="ghost" type="button" onClick={() => onStep(false)} disabled={total === 0} title="Previous match" aria-label="Previous match">
       <ArrowLeftIcon size={14} />

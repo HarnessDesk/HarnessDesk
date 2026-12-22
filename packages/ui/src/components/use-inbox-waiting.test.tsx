@@ -150,3 +150,10 @@ it('lists background failures as outcomes, independently of needs-you rows', asy
   rows[0]?.onOpen?.()
   expect(open).toHaveBeenCalledWith('agent', 'build')
 })
+
+it('opens a consent by pending ID, without treating it as a Team or conversation', () => {
+  const consent = vi.fn()
+  const [row] = inboxWaiting({ version: 1, needsYou: 1, items: [{ id: 'consent:req', kind: 'consent', title: 'Publish?', at: 1, needsYou: true, target: 'req' }] }, { consent, lead: vi.fn(), team: vi.fn(), chat: vi.fn() })
+  row!.onOpen?.()
+  expect(consent).toHaveBeenCalledWith('req')
+})

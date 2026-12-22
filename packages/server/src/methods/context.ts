@@ -85,7 +85,8 @@ import type { ProjectRoot } from '../project-repositories.js'
 import type { SeatedAs, SessionRecord, SessionRegistry } from '../registry.js'
 import type { StateStore } from '../state.js'
 import type { AuthoringPlane } from '../authoring/plane.js'
-import type { FlowPreviews } from '../flow-preview.js'
+import type { FlowPreviews, FlowStepValidation } from '../flow-preview.js'
+import type { PluginFlows } from '../plugin-flows.js'
 import type { FlowUpdates } from '../flow-update.js'
 import type { Flows } from '../flows.js'
 import type { GoalPlane } from '../goals/plane.js'
@@ -263,6 +264,7 @@ export interface HostContext {
   /** Seen marks, the away digest, the morning brief and the state of each ask; refuses while no Lead runs here. */
   readonly leadPresence: Pick<import('../lead/presence.js').LeadPresenceStore, 'read' | 'dismiss' | 'brief' | 'updateBrief'>
   /** Each project's table of modes for the steps installed plugins declare; a proposal changes no mode. */
+  readonly pendingConsent: Pick<import('../consent/pending.js').PendingConsent, 'read' | 'answer'>
   readonly consent: Pick<import('../consent/policy.js').ConsentPolicy, 'view' | 'set' | 'propose' | 'decline'>
   /** Autonomy modes, the three rule sections with their versions, and goal deadlines; refuses while no Lead runs here. */
   readonly leadAutonomy: Pick<import('../lead/autonomy.js').LeadAutonomyStore, 'view' | 'set' | 'rules' | 'updateRules' | 'setDeadline' | 'proposeMode' | 'proposeRules' | 'decide'>
@@ -305,6 +307,8 @@ export interface HostContext {
   leadContextCompact(): Promise<HostResult<'lead/context/compact'>>
   readonly leadStarts?: Pick<import('../lead/budgets.js').LeadBudgets, 'validateStart'>
   readonly flows: Flows
+  readonly pluginFlows: PluginFlows
+  readonly flowSteps: Pick<FlowStepValidation, 'preview' | 'validate'>
   /** Previews a flow, non-executing, and mints the one token `flow/start-goal` redeems. */
   readonly flowPreviews: FlowPreviews
   /** Previewed, journaled conversion of a legacy flow to the Agent format, or a customization into the project. */

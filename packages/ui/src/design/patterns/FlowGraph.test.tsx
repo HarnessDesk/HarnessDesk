@@ -601,3 +601,18 @@ it('labels a loop two rules share by the outcome that took it in a Run', async (
   const loop = container.querySelector('[data-flow-edge-id="review>write"]')!
   expect(loop.textContent).toBe('approve + findings left open ×1')
 })
+
+it('shows only authoritative pending consent and never checks off a refusal', async () => {
+  const { flowOverlay } = await import('../../lib/flow-overlay')
+  const model = flowModel(policy([{ id: 'ask', kind: 'consent', consent: { plugin: 'demo', action: 'print', for: 'job', details: {}, timeout: 30 } }], []))
+  const identity = { run: 'run', role: 'ask', card: 1, operation: 'op', kind: 'consent' as const }
+  const start = { ...identity, phase: 'started' as const, consentId: 'request' }
+  const execution = { ...runFixture('stopped').execution, id: 'run', state: 'running' as const, steps: [start], rounds: [{ n: 1, role: 'ask', cards: [1], state: 'running' as const, seats: [], evidence: [], cause: 'seed' }] }
+  const pendingConsent = [{ id: 'request', run: 'run', role: 'ask', card: 1 }]
+  const overlay = flowOverlay({ execution, model, cards: [], pendingConsent })
+  expect(overlay.steps.get('ask')?.state).toBe('waiting')
+  const refused = flowOverlay({ execution: { ...execution, steps: [start, { ...identity, phase: 'terminal', output: { ...identity, outcome: 'refused', endedAt: 100, artifacts: [] } }] }, model, cards: [], pendingConsent })
+  await act(async () => root.render(<FlowGraph model={model} overlay={refused} />))
+  expect(container.textContent).toContain('Refused')
+  expect(container.querySelector('[data-slot="flow-complete"]')).toBeNull()
+})

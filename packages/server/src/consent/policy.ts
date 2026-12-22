@@ -78,6 +78,7 @@ const stable = (value: unknown): string =>
  */
 export const consentBinding = (plugin: PluginInstance, action: PluginAction): ConsentBinding => {
   const source = plugin.identity.source
+  const jobs = plugin.contributions.flatMap(entry => entry.kind === 'job' && entry.flowAction === action.id ? [entry.name] : []).sort()
   const tools = plugin.contributions.flatMap((entry) => entry.kind === 'tool' && entry.action === action.id ? [entry.name] : []).sort()
   const commands = plugin.contributions.flatMap(entry => entry.kind === 'command' && entry.action === action.id ? [entry.name] : []).sort()
   return {
@@ -87,6 +88,7 @@ export const consentBinding = (plugin: PluginInstance, action: PluginAction): Co
       defaultMode: action.defaultMode, fromNowOn: action.fromNowOn,
       tools,
       ...(commands.length ? { commands } : {}),
+      ...(jobs.length ? { jobs } : {}),
       version: plugin.identity.version ?? null,
       ...(source.kind === 'npm' ? { installed: source.version ?? null, integrity: source.integrity ?? null } : {}),
     })).digest('base64url'),
@@ -129,6 +131,7 @@ export class ConsentPolicy {
           action,
           mode,
           chosen: picked !== undefined,
+          ...(mode === 'act' && typeof cell === 'object' && cell.at !== undefined ? { standingAt: cell.at } : {}),
           ...(proposed !== undefined && proposed !== mode ? { proposed } : {}),
         })
       }
@@ -155,10 +158,10 @@ export class ConsentPolicy {
   }
 
   /** The person's "from now on" on a card: Act for this row, tied to the plugin as it is now. */
-  async standing(project: string, plugin: string, action: PluginAction): Promise<void> {
+  async standing(project: string, plugin: string, action: PluginAction, recheck?: () => Promise<void>): Promise<void> {
     const instance = this.#plugins().find((candidate) => candidate.identity.id === plugin)
     if (!instance) throw new Error('The plugin that asked is not installed any more.')
-    await this.#store.set(project, plugin, action.id, 'act', consentBinding(instance, action))
+    await this.#store.set(project, plugin, action.id, 'act', consentBinding(instance, action), recheck)
   }
 
   /** A Lead's suggestion. It changes no mode: the row shows it until the person applies or declines it. */

@@ -1,5 +1,7 @@
-import { appendFile, copyFile, mkdir, readFile, rename, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { appendFile, copyFile, readFile, rename, stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { ensureDirectory, syncDirectory } from '../directory-sync.js'
 
 import { CONSENT_MODES, type ConsentMode, type ConsentRecordEntry } from '@harnessdesk/protocol'
 
@@ -19,6 +21,9 @@ import { readBoundedJsonResult, writeAtomicJson } from '../lead/bounded-json.js'
  * what the step says, has not been given that yes.
  */
 
+/** Rename was visible but its durability could not be confirmed. */
+export class StandingWriteUncertain extends Error {}
+
 const POLICY_MAX_BYTES = 1 << 20
 const RECORD_ROTATE_BYTES = 4 << 20
 
@@ -29,7 +34,7 @@ export interface ConsentBinding {
 }
 
 /** One row the person chose: a mode, or an Act with what it was given to. */
-export type ConsentCell = ConsentMode | ({ readonly mode: 'act' } & ConsentBinding)
+export type ConsentCell = ConsentMode | ({ readonly mode: 'act'; readonly at?: number } & ConsentBinding)
 type Rows<Cell = ConsentMode> = Record<string, Record<string, Cell>>
 interface PolicyFile {
   readonly version: 1
@@ -46,7 +51,9 @@ interface PolicyFile {
 const isMode = (value: unknown): value is ConsentMode => typeof value === 'string' && (CONSENT_MODES as readonly string[]).includes(value)
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isCell = (value: unknown): value is ConsentCell => isMode(value) || (isObject(value) && value.mode === 'act' &&
-  typeof value.source === 'string' && typeof value.digest === 'string' && Object.keys(value).length === 3)
+  typeof value.source === 'string' && typeof value.digest === 'string' &&
+  (Object.keys(value).length === 3 || (Object.keys(value).length === 4 && typeof value.at === 'number' &&
+    Number.isSafeInteger(value.at) && value.at >= 0 && value.at <= 8.64e15)))
 
 /** A table as written, or null when any part of it is not: one bad row makes the whole table unreadable, never absent. */
 const readRows = <Cell>(value: unknown, isCellOf: (cell: unknown) => cell is Cell): Record<string, Rows<Cell>> | null => {
@@ -177,15 +184,15 @@ export class ConsentPolicyStore {
    * default (or to Ask, after a table that could not be read). Settles any
    * proposal for that row.
    */
-  async set(project: string, plugin: string, action: string, mode: ConsentMode | null, binding?: ConsentBinding): Promise<void> {
+  async set(project: string, plugin: string, action: string, mode: ConsentMode | null, binding?: ConsentBinding, recheck?: () => Promise<void>): Promise<void> {
     // An Act is kept only with what it was given to; one with nothing to tie it to would read as Ask anyway.
     if (mode === 'act' && !binding) throw new Error('A lasting yes is kept only with the plugin it was given to.')
-    const cell: ConsentCell | null = mode === 'act' && binding ? { mode: 'act', source: binding.source, digest: binding.digest } : mode
+    const cell: ConsentCell | null = mode === 'act' && binding ? { mode: 'act', source: binding.source, digest: binding.digest, at: Date.now() } : mode
     await this.#change((data) => ({
       ...data,
       projects: setIn(data.projects, project, plugin, action, cell),
       proposals: setIn(data.proposals, project, plugin, action, null),
-    }), 'person')
+    }), 'person', recheck)
   }
 
   /** A mode someone proposes for a row, waiting for the person. Refused while the table cannot be read. */
@@ -198,7 +205,7 @@ export class ConsentPolicyStore {
     await this.#change((data) => ({ ...data, proposals: setIn(data.proposals, project, plugin, action, null) }), 'decline')
   }
 
-  async #change(next: (data: PolicyFile) => PolicyFile, by: 'person' | 'proposal' | 'decline'): Promise<void> {
+  async #change(next: (data: PolicyFile) => PolicyFile, by: 'person' | 'proposal' | 'decline', recheck?: () => Promise<void>): Promise<void> {
     const run = this.#writes.then(async () => {
       await this.#load()
       let base = this.#data
@@ -214,7 +221,24 @@ export class ConsentPolicyStore {
         base = { ...empty(), askUnchosen: true }
       }
       const value = next(base)
-      await this.#write(this.#file, value, async () => {})
+      try {
+        await this.#write(this.#file, value, recheck ?? (async () => {}))
+      } catch (error) {
+        if (!recheck) throw error
+        // A standing choice may already be installed when the rename's
+        // directory sync fails. Inspect the exact image under the write queue.
+        const read = await readBoundedJsonResult(this.#file, POLICY_MAX_BYTES)
+        if (read.kind === 'io') {
+          this.#damaged = true
+          throw new StandingWriteUncertain('Could not read back the standing choice.')
+        }
+        if (read.kind !== 'value' || !isDeepStrictEqual(readPolicy(read.value), value)) throw error
+        this.#data = value
+        this.#damaged = false
+        try { await syncDirectory(dirname(this.#file)) } catch {
+          throw new StandingWriteUncertain('The standing choice is visible but its durability could not be confirmed.')
+        }
+      }
       this.#damaged = false
       this.#data = value
     })
@@ -238,10 +262,12 @@ export class ConsentRecordLog {
 
   append(entry: ConsentRecordEntry): Promise<void> {
     const run = this.#writes.then(async () => {
-      await mkdir(join(this.#file, '..'), { recursive: true, mode: 0o700 })
+      const directory = dirname(this.#file)
+      await ensureDirectory(directory)
       const size = await stat(this.#file).then((info) => info.size, () => 0)
       if (size > RECORD_ROTATE_BYTES) await rename(this.#file, `${this.#file}.1`).catch(() => {})
-      await appendFile(this.#file, `${JSON.stringify(entry)}\n`, { mode: 0o600 })
+      await appendFile(this.#file, `${JSON.stringify(entry)}\n`, { mode: 0o600, flush: true })
+      await syncDirectory(directory)
     })
     this.#writes = run.catch(() => {})
     return run

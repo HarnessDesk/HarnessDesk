@@ -217,16 +217,21 @@ export class PhoneCards {
    * The desk's plugin jobs as Live Activity rows: those of plugins the phone may show, running before queued, the
    * oldest first, at most `PHONE_JOB_ROWS`, the rest counted. Null when none runs or waits.
    */
-  jobRows(jobs: readonly PluginJob[]): PhoneJobRows | null {
+  jobRows(jobs: readonly PluginJob[], teamOf?: (run: string) => string | undefined): PhoneJobRows | null {
     const shown = new Map(this.#ports.plugins().filter(showsOnPhone).map(plugin => [plugin.identity.id, plugin.identity.name]))
     const live = jobs.filter(job => (job.state === 'running' || job.state === 'queued') && shown.has(job.plugin))
       .sort((a, b) => (a.state === b.state ? 0 : a.state === 'running' ? -1 : 1) || (a.startedAt ?? a.createdAt) - (b.startedAt ?? b.createdAt))
     if (live.length === 0) return null
     const rows = live.slice(0, PHONE_JOB_ROWS).map((job): PhoneJobRow => {
+      const safe = (id: string | undefined) => id && /^[a-zA-Z0-9._:-]{1,128}$/.test(id)
+      const step = job.flow
+      const team = step && safe(step.run) ? teamOf?.(step.run) : undefined
+      const flow = step?.kind === 'job' && safe(step.run) && safe(step.role) && Number.isSafeInteger(step.card) && step.card > 0
+        ? { run: step.run, role: step.role, card: step.card, ...(safe(team) ? { team } : {}) } : undefined
       const fraction = job.progress?.fraction
       const message = job.progress?.message
       return defined({
-        plugin: job.plugin, name: scrub(shown.get(job.plugin)!, 60) || job.plugin, job: job.id,
+        flow, plugin: job.plugin, name: scrub(shown.get(job.plugin)!, 60) || job.plugin, job: job.id,
         title: scrub(job.title, 80) || 'Job', state: job.state as 'queued' | 'running',
         fraction: typeof fraction === 'number' && Number.isFinite(fraction) ? Math.round(Math.min(1, Math.max(0, fraction)) * 100) / 100 : null,
         value: message ? scrub(message, 40) || undefined : undefined,

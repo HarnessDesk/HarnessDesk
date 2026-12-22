@@ -1,7 +1,9 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
 
 import {
+  type ConsentPolicyView, checkFlowJson, fillActionSentence, flowReference, type PluginFlowSource,
+  type FlowHostRole, type FlowJson, type FlowPreviewHostStep, type FlowProviderPin,
   type HostParams,
   type AgentEntry,
   type CeilingLevel,
@@ -20,6 +22,9 @@ import {
   type StartContext,
 } from '@harnessdesk/protocol'
 
+import { checkFlowJobSchema, flowConsentValues } from './flow-step-inputs.js'
+import type { FlowCatalog } from './flow-catalog.js'
+import type { PluginFlows } from './plugin-flows.js'
 import type { SeatOptionsProblem } from './seat-options.js'
 import type { CheckRetry, FlowLeadBinding } from './flow-execution.js'
 import { sentenceOf } from './agent-seating.js'
@@ -46,6 +51,7 @@ import { checkGuardNames, compileFlowPolicy, mayCommit, parseFlowPolicy, reviews
 
 /** What the host reads to build one preview. */
 export interface FlowPreviewPort {
+  readonly flowSteps?: Pick<FlowStepValidation, 'preview'>
   /** Refuses the project unless it is a folder or repository already open. Asked before anything else is read. */
   confine(root: string): Promise<void>
   /** The Agent roster this preview resolves against, project-first. */
@@ -297,7 +303,7 @@ export class FlowPreviews {
     vars: Readonly<Record<string, string>> = {},
     retry?: { readonly run: string; readonly card: number },
     frontDoor?: FrontDoorBinding,
-    options: FlowRunOptions & { readonly continues?: string | null; readonly requireHeld?: true; readonly independent?: readonly string[] } = {},
+    options: FlowRunOptions & { readonly pluginSource?: PluginFlowSource; readonly continues?: string | null; readonly requireHeld?: true; readonly independent?: readonly string[] } = {},
   ): Promise<FlowPreview> {
     this.#sweep()
     options = structuredClone(options)
@@ -321,7 +327,7 @@ export class FlowPreviews {
       actualVars = saved.vars
       retryCompiled = saved.compiled
     }
-    if (retry && (frontDoor || options.attended !== undefined || Object.keys(options.seats ?? {}).length > 0)) return emptyPreview([{ level: 'error', at: 'run', text: CHANGED_PREVIEW }])
+    if (retry && (frontDoor || options.pluginSource || options.attended !== undefined || Object.keys(options.seats ?? {}).length > 0)) return emptyPreview([{ level: 'error', at: 'run', text: CHANGED_PREVIEW }])
     let retryCheck: CheckRetry | undefined
     if (retry && this.#port.previewCheck) {
       try {
@@ -332,7 +338,7 @@ export class FlowPreviews {
     }
     const built = retryCheck && retryCompiled?.document.format === 'agents'
       ? { compiled: retryCompiled, seats: [], commands: [retryCheck.command], guards: [], messaging: retryCompiled.document.flow.messaging, problems: [] }
-      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedRoles(options.independent))
+      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedRoles(options.independent), actualVars, options.pluginSource)
     if (built.compiled.document.format === 'agents' && built.compiled.document.flow.base &&
       frontDoor && (frontDoor.goal || frontDoor.target.resolved)) {
       return { ...built, token: null, problems: [...built.problems, { level: 'error', at: 'base', text: 'A Flow with a remote base starts a new Goal from the project. Remove base to review a target or reuse a Goal.' }] }
@@ -373,9 +379,9 @@ export class FlowPreviews {
    * one-shot token a person presses Start with is never minted for it, so
    * neither can be redeemed as the other.
    */
-  async freeze(root: string, source: string, options: { readonly unattended?: boolean; readonly againRole?: string | null } = {}): Promise<FlowPreview> {
+  async freeze(root: string, source: string, options: { readonly unattended?: boolean; readonly againRole?: string | null; readonly pluginSource?: PluginFlowSource } = {}): Promise<FlowPreview> {
     await this.#port.confine(root)
-    return { ...(await this.#build(root, source, options.unattended === true, false, options.againRole ?? null)), token: null }
+    return { ...(await this.#build(root, source, options.unattended === true, false, options.againRole ?? null, {}, root, null, {}, options.pluginSource)), token: null }
   }
 
   /**
@@ -405,7 +411,7 @@ export class FlowPreviews {
    * which keeps warning and leaves the decision to the step; a person's dry
    * run passes the roles they confirmed, and asks about every other one.
    */
-  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root, confirmed: ReadonlySet<string> | null = null): Promise<Omit<FlowPreview, 'token'>> {
+  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root, confirmed: ReadonlySet<string> | null = null, vars: Readonly<Record<string, string>> = {}, pluginSource?: PluginFlowSource): Promise<Omit<FlowPreview, 'token'>> {
     const problems: FlowProblem[] = []
     const parsed = parseFlowPolicy(source)
     problems.push(...parsed.problems)
@@ -413,9 +419,11 @@ export class FlowPreviews {
       const { token: _none, ...empty } = emptyPreview(problems)
       return empty
     }
-    const agents = await this.#port.agents(root)
+    const agents = parsed.document.format === 'agents' && !parsed.document.flow.roles.some(role => role.kind === 'agent')
+      ? [] : await this.#port.agents(root)
     const projectCheckRuns = await this.#unresolvedCheckRuns(root, parsed.document)
-    const compiled = compileFlowPolicy(parsed.document, agents, projectCheckRuns, overrides)
+    let compiled = compileFlowPolicy(parsed.document, agents, projectCheckRuns, overrides)
+    let hostSteps: FlowPreview['hostSteps']
     problems.push(...compiled.problems)
     // Only the Agent format starts a new Goal (`startGoal` refuses the old
     // one), so the old one is never handed a token that could only fail.
@@ -735,12 +743,32 @@ export class FlowPreviews {
         }
       }
     }
+    if (compiled.document.format === 'agents') {
+      const policy = compiled.document.flow
+      const roles = policy.roles.filter(role => role.kind === 'job' || role.kind === 'consent')
+      if (this.#port.flowSteps) {
+        const inputs = Object.fromEntries(policy.inputs.map(input => [input.id, vars[input.id] ?? input.default ?? '']))
+        try {
+          const result = await this.#port.flowSteps.preview(root, source, roles, inputs, pluginSource)
+          if (roles.length) {
+            hostSteps = result.hostSteps
+            compiled = { ...compiled, providers: result.providers }
+          }
+          if (pluginSource) compiled = { ...compiled, pluginSource, sourceProjectDigest: result.projectDigest }
+          problems.push(...result.problems)
+        } catch (error) {
+          problems.push({ level: 'error', at: 'roles', text: error instanceof Error ? error.message : String(error) })
+        }
+      } else if (roles.length || pluginSource) {
+        problems.push({ level: 'error', at: 'roles', text: 'Plugin steps are unavailable.' })
+      }
+    }
     const commands = commandsOf(cwd, compiled)
     const guards = guardsOf(compiled)
     const messaging = compiled.document.format === 'agents' ? compiled.document.flow.messaging : 'board-only'
     const shown = compiled.document.format === 'agents' ? Object.fromEntries(compiled.document.flow.roles.flatMap(role => role.kind === 'agent' && Object.hasOwn(overrides, role.id)
       ? [[role.id, { file: role.seats, run: overrides[role.id]! }]] : [])) : {}
-    return { compiled, seats, commands, guards, messaging, problems, ...(Object.keys(shown).length ? { overrides: shown } : {}) }
+    return { compiled, seats, commands, guards, messaging, problems, ...(hostSteps ? { hostSteps } : {}), ...(Object.keys(shown).length ? { overrides: shown } : {}) }
   }
 
   /** What the Lead's tool guard may know of a held preview: its source and expiry. Reading spends nothing. */
@@ -806,7 +834,7 @@ export class FlowPreviews {
         if (JSON.stringify(fresh) !== JSON.stringify(held.continuation)) return null
       } catch { return null }
     }
-    const fresh = await this.#build(root, source, !held.attended, held.frontDoor !== undefined || held.requireHeld === true, null, held.overrides, held.continuation?.cwd, held.independent === null ? null : new Set(held.independent))
+    const fresh = await this.#build(root, source, !held.attended, held.frontDoor !== undefined || held.requireHeld === true, null, held.overrides, held.continuation?.cwd, held.independent === null ? null : new Set(held.independent), held.vars, held.compiled.pluginSource)
     if (fresh.problems.some((one) => one.level === 'error')) return null
     if (fingerprint({ compiled: fresh.compiled, seats: fresh.seats, commands: fresh.commands }) !== fingerprint(held)) return null
     if (held.frontDoor) {
@@ -832,5 +860,164 @@ export class FlowPreviews {
   retryTarget(token: string): { readonly run: string; readonly card: number } | null {
     this.#sweep()
     return this.#tokens.get(token)?.retryOf ?? null
+  }
+}
+
+const digest = (text: string) => createHash('sha256').update(text).digest('hex')
+const declaration = (role: FlowHostRole) => role.kind === 'job' ? role.job : role.consent
+const name = (role: FlowHostRole) => role.kind === 'job' ? role.job.kind : role.consent.action
+const reason = (error: unknown) => error instanceof Error ? error.message : String(error)
+const fail = (path: string, message: string): never => { throw new Error(`${path}: ${message}`) }
+
+/** Only host-owned declarations and project identity reads. No execution capabilities. */
+export class FlowStepValidation {
+  constructor(
+    private readonly plugins: Pick<PluginFlows, 'provider'>,
+    private readonly admission: (project: string) => Promise<string>,
+    private readonly catalogue?: Pick<FlowCatalog, 'project' | 'locate'>,
+    private readonly consentPolicy?: (project: string) => Promise<ConsentPolicyView>,
+  ) {}
+
+  async #identity(project: string): Promise<string> {
+    return JSON.stringify([project, await this.admission(project)])
+  }
+
+  async #checkSource(project: string, sourceDigest: string, selection: PluginFlowSource): Promise<void> {
+    if (!this.catalogue || project !== selection.root) throw new Error(CHANGED_PREVIEW)
+    const current = await this.catalogue.locate(await this.catalogue.project(project), selection.id, 'plugin')
+    const provider = current.entry.provider
+    if (provider?.id !== selection.plugin || provider.contributionId !== selection.contributionId ||
+      provider.revision !== selection.revision || this.plugins.provider(selection.plugin)?.revision !== selection.revision ||
+      digest(current.source) !== sourceDigest) throw new Error(CHANGED_PREVIEW)
+  }
+
+  #read(role: FlowHostRole, identity: string, sourceDigest: string, pluginSource?: PluginFlowSource) {
+    const plugin = declaration(role).plugin
+    const provider = this.plugins.provider(plugin)
+    if (!provider) throw new Error(`Plugin “${plugin}” is unavailable.`)
+    const jobs = role.kind === 'job' ? provider.jobs.filter(one => one.name === role.job.kind) : []
+    const actions = role.kind === 'consent' ? provider.plugin.actions?.filter(one => one.id === role.consent.action) ?? [] : []
+    if (jobs.length + actions.length !== 1) throw new Error(`Plugin “${plugin}” does not provide a unique ${role.kind} “${name(role)}”.`)
+    const job = jobs[0], action = actions[0]
+    const version = provider.plugin.identity.version ?? ''
+    const pin: FlowProviderPin = {
+      plugin, version, sourceDigest, ...(pluginSource ? { pluginSource } : {}),
+      digest: digest(JSON.stringify([identity, sourceDigest, pluginSource, role, provider.revision, provider.fingerprint, job, action])),
+    }
+    return {
+      pin, action, flowAction: job?.flowAction, description: job?.description ?? job?.title ?? action!.sentence,
+      check(input: FlowJson, deferred?: Set<FlowJson>) {
+        if (job) {
+          if (!input || typeof input !== 'object' || Array.isArray(input)) fail(role.id, 'A job input must be an object.')
+          checkFlowJobSchema(job.inputSchema, input, deferred)
+        }
+      },
+    }
+  }
+
+  #checkGuard(role: FlowHostRole, roles: readonly FlowHostRole[], action?: string) {
+    if (role.kind !== 'job') return
+    const guard = roles.find(one => one.kind === 'consent' && one.consent.for === role.id)
+    if (guard?.kind === 'consent' && action === undefined) throw new Error(`Consent does not guard job “${role.job.kind}”.`)
+    if (action !== undefined && (guard?.kind !== 'consent' || guard.consent.plugin !== role.job.plugin || guard.consent.action !== action)) {
+      throw new Error(`Job “${role.job.kind}” requires consent for “${action}” immediately before it.`)
+    }
+  }
+
+  async preview(project: string, source: string, roles: readonly FlowHostRole[], inputs: Readonly<Record<string, string>>, pluginSource?: PluginFlowSource) {
+    const problems: FlowProblem[] = []
+    const hostSteps: FlowPreviewHostStep[] = []
+    const providers: Record<string, FlowProviderPin> = Object.create(null)
+    const identity = roles.length || pluginSource ? await this.#identity(project) : ''
+    const sourceDigest = digest(source)
+    if (pluginSource) await this.#checkSource(project, sourceDigest, pluginSource)
+    const policy = roles.some(role => role.kind === 'consent') ? await this.consentPolicy?.(project) : undefined
+    for (const role of roles) {
+      const { plugin, timeout } = declaration(role)
+      const unresolved: string[] = []
+      const deferred = new Set<FlowJson>()
+      let remaining = 65536
+      const substitute = (value: FlowJson): FlowJson => {
+        if (!value || typeof value !== 'object') return value
+        if (Array.isArray(value)) return value.map(substitute)
+        if (!Object.hasOwn(value, '$ref')) return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, substitute(child)]))
+        const ref = (value as { $ref: string }).$ref
+        const parts = flowReference(ref)!
+        if (parts[0] === 'inputs') {
+          const replacement = inputs[parts[1]!] ?? fail(ref, 'Missing input.')
+          if (replacement.length > remaining || (remaining -= Buffer.byteLength(JSON.stringify(replacement))) < 0) {
+            fail(ref, 'Resolved input exceeds 64 KiB.')
+          }
+          return replacement
+        }
+        deferred.add(value)
+        unresolved.push(ref)
+        return value
+      }
+      let input = role.kind === 'job' ? role.job.input : role.consent.details
+      let description = name(role)
+      let consent: Pick<FlowPreviewHostStep, 'mode' | 'standingAt'> = {}
+      let available = false
+      try {
+        const resolved = substitute(input)
+        checkFlowJson(resolved, role.id, role.kind === 'consent', fail, () => {})
+        input = resolved
+        const read = this.#read(role, identity, sourceDigest, pluginSource)
+        this.#checkGuard(role, roles, read.flowAction)
+        description = read.description
+        if (role.kind === 'consent') {
+          const target = roles.find(one => one.id === role.consent.for)
+          if (target?.kind !== 'job' || !read.action) throw new Error('The Flow question has no job to approve.')
+          remaining = 65536
+          const args = substitute(target.job.input)
+          input = flowConsentValues(description, input, args, deferred)
+          description = fillActionSentence(description, Object.fromEntries(Object.entries(input).filter(([, value]) => !deferred.has(value))))
+          const row = policy?.rows.find(one => one.plugin === plugin && one.action.id === role.consent.action)
+          if (policy && !row) throw new Error('The project’s consent policy changed. Preview again.')
+          consent = { mode: row?.mode ?? read.action.defaultMode, ...(row?.standingAt !== undefined ? { standingAt: row.standingAt } : {}) }
+        }
+        available = true
+        read.check(input, deferred)
+        providers[role.id] = read.pin
+      } catch (error) {
+        problems.push({ level: 'error', at: `roles.${role.id}.${role.kind}`, text: reason(error) })
+      }
+      hostSteps.push({ role: role.id, kind: role.kind, plugin, version: this.plugins.provider(plugin)?.plugin.identity.version ?? null,
+        description, available, input, timeout, unresolved: [...new Set(unresolved)], ...(role.kind === 'consent' ? { target: role.consent.for, ...consent } : {}) })
+    }
+    return { hostSteps, problems, providers, projectDigest: this.#sourceProjectDigest(identity, pluginSource) }
+  }
+
+  #sourceProjectDigest(identity: string, source?: PluginFlowSource): string {
+    return source ? digest(JSON.stringify([identity, this.plugins.provider(source.plugin)?.fingerprint])) : digest(identity)
+  }
+
+  /** A restored run retains its history, never authority from a previous plugin process. */
+  async validateRun(project: string, compiled: CompiledFlow, sourceDigest: string): Promise<void> {
+    const identity = await this.#identity(project)
+    if (compiled.pluginSource) {
+      await this.#checkSource(project, sourceDigest, compiled.pluginSource)
+      if (this.#sourceProjectDigest(identity, compiled.pluginSource) !== compiled.sourceProjectDigest) throw new Error(CHANGED_PREVIEW)
+    }
+    if (compiled.document.format !== 'agents') throw new Error(CHANGED_PREVIEW)
+    const roles = compiled.document.flow.roles.filter(role => role.kind === 'job' || role.kind === 'consent')
+    for (const role of roles) {
+      const { pin, flowAction } = this.#read(role, identity, sourceDigest, compiled.pluginSource)
+      this.#checkGuard(role, roles, flowAction)
+      if (pin.digest !== compiled.providers?.[role.id]?.digest) throw new Error(CHANGED_PREVIEW)
+    }
+  }
+
+  /** Re-read the host-owned operation's project and the role's declaration before dispatch and at dequeue. */
+  async validate(project: string, pins: CompiledFlow['providers'], role: FlowHostRole, resolvedInput: FlowJson): Promise<FlowProviderPin> {
+    const held = pins?.[role.id]
+    if (!held?.sourceDigest) throw new Error('Missing Flow provider pin.')
+    const identity = await this.#identity(project)
+    if (held.pluginSource) await this.#checkSource(project, held.sourceDigest, held.pluginSource)
+    const { pin, check } = this.#read(role, identity, held.sourceDigest, held.pluginSource)
+    if (held.digest !== pin.digest || held.plugin !== pin.plugin || held.version !== pin.version) throw new Error('Flow provider or project changed.')
+    checkFlowJson(resolvedInput, role.id, role.kind === 'consent', fail)
+    check(resolvedInput)
+    return pin
   }
 }

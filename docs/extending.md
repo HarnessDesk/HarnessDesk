@@ -1114,6 +1114,55 @@ one Live Activity on the phone: its title, how far along it is
 (`job.progress`), and its message. The phone shows two rows and counts the
 rest.
 
+### Contributing Flows
+
+Name `flows` in the manifest's `proposedApi` list. The desk must allow
+proposed APIs. Name `jobs` separately to define the jobs in the
+[release example](flows.md#a-release-with-a-job-and-a-decision).
+Declare the consent action in the manifest's `actions`. Set
+`flowAction: 'upload-testing'` on the upload job in `ctx.jobs.define` to
+require that action immediately before the job in any Flow. Supply the
+action sentence's placeholders as fields of the job input. The host handles
+this question without a call to `ctx.consent`. Changing which jobs an action
+guards requires a new standing answer.
+
+```ts
+const remove = ctx.flows.define('test-release', { source })
+// To withdraw this template while the plugin keeps running:
+remove()
+```
+
+Supply YAML text directly. An id starts with a lowercase ASCII letter or
+digit and contains 1–64 lowercase letters, digits, hyphens or underscores.
+Registration rejects a duplicate in the same plugin and source over 256 KiB.
+Each plugin may register 64 templates. Above 256 in total the plugin layer
+reports an error. Stopping the plugin disposes its registrations. A template
+may name only its own jobs and actions. Plugin templates cannot run commands.
+People can add a check to a saved project copy. A personal or project file can name
+several providers. Each one must pass preview and dispatch checks.
+
+For Flow jobs use an object input and return bounded JSON. Keep input and
+result within 64 KiB each and 16 levels of nesting. The details and protected
+input together must fit the 64 KiB consent display limit. Return artifact
+references and keep files through `job.artifacts.put`. A downstream Agent
+receives bounded dependency facts as untrusted data. Include the fields it
+needs in the result, since logs and file contents stay out of that handoff.
+
+Flow preview checks an inert subset of JSON Schema. It accepts boolean
+subschemas, `type` (including unions), `properties`, `required`,
+`additionalProperties`, `items`, `enum`, `const`, minimum and maximum
+bounds (inclusive and exclusive), and the min/max pairs for `Length`, `Items`
+and `Properties`. Metadata `title`, `description`, `default`, `examples` and
+`$schema` has no effect. Unsupported validation keywords, schemas over 64 KiB
+and excessive validation work fail preview. No code runs and no remote
+schema is fetched. Flow value references belong in the input template.
+
+Declare each durable job as a separate step. Calling `ctx.jobs.start`
+inside a Flow job is refused. While that invocation is live, including
+cancellation grace, the desk also refuses background starts from the same
+installed child that it cannot associate with an independent invocation.
+Identified ordinary calls can still start their own jobs.
+
 ### Jobs and artifacts
 
 Some work takes minutes and ends in a file: archiving an app build, rendering

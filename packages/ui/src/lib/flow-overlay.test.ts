@@ -201,3 +201,15 @@ it('uses a resumed retained claim’s current start when freezing its duration',
   expect(draw({ ...execution, state: 'running', currentEndedAt: null, rounds: [round(1, 'fix', 'seed', false)] }, [held]).steps.get('fix'))
     .toMatchObject({ state: 'working', durationMs: 0, since: held.claim.at })
 })
+
+it.each(['refused', 'no', 'withdrawn', 'expired', 'failed', 'interrupted', 'observed'] as const)('does not mark %s as a successful host step', outcome => {
+  const job = outcome === 'failed' || outcome === 'interrupted'
+  const kind = job ? 'job' as const : 'consent' as const
+  const role = job ? { id: 'ask', kind: 'job' as const, job: { plugin: 'demo', kind: 'send', input: {}, timeout: 10 } }
+    : { id: 'ask', kind: 'consent' as const, consent: { plugin: 'demo', action: 'send', for: 'job', details: {}, timeout: 10 } }
+  const identity = { kind, run: 'run', role: 'ask', card: 1, operation: 'op' }
+  const execution = run([round(1, 'ask', 'seed')], { steps: [{ ...identity, phase: 'terminal',
+    output: { ...identity, outcome: outcome === 'withdrawn' ? 'cancelled' : outcome, artifacts: [], endedAt: 100 } }] })
+  const model = flowModel({ ...execution.document.flow as import('@harnessdesk/protocol').FlowPolicy, roles: [role] })
+  expect(flowOverlay({ execution, model, cards: [] }).steps.get('ask')?.state).not.toBe('done')
+})

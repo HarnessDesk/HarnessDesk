@@ -1,3 +1,4 @@
+import { readFlowHostRole } from './flow-steps.js'
 import { signInSite } from './browser-access.js'
 import { PLUGIN_SECRET_NAME, readPluginSecretValue, type PluginSecretValue } from './plugin-secrets.js'
 import { validPhonePhotos } from './phone.js'
@@ -61,7 +62,7 @@ import { parseLeadAutonomyPropose, parseLeadRulesPropose, parseLeadSettingsDecid
 import { parseLeadBriefUpdate, parseLeadDeviceRef, parseLeadPresenceDismiss, parseLeadPresenceRead } from './lead-presence.js'
 import { SCREEN_LIMITS, type ScreenInput, type ScreenModifier, type ScreenOpen, type ScreenRegion, type ScreenStartParams, type ScreenViewport } from './screen.js'
 import { parseLeadMemoryChange, parseLeadMemoryProposal, parseLeadMemorySearch } from './lead-memory.js'
-import { parseConsentPolicyDecline, parseConsentPolicyPropose, parseConsentPolicyRead, parseConsentPolicySet } from './plugin-actions.js'
+import { parsePendingConsentRead, parsePendingConsentAnswer, parseConsentPolicyDecline, parseConsentPolicyPropose, parseConsentPolicyRead, parseConsentPolicySet } from './plugin-actions.js'
 import { parseRunRecordQuery, type RunRecordQuery } from './run-record.js'
 
 /**
@@ -773,10 +774,13 @@ const authoringFlowId: Validator<string> = (value, path = '') => {
   if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(text)) throw new ValidationError(path, 'expected a flow id: 1 to 64 lowercase letters, digits, - or _')
   return text
 }
+const pluginFlowSource = goalShape({
+  root: triggerRoot, id: authoringFlowId, plugin: atMost(256, isFilled), contributionId: atMost(256, isFilled), revision: goalInteger(1),
+})
 const authoringDigest = goalHex([64])
 const authoringTarget = (origins: readonly ('project' | 'user' | 'builtin')[]) => taggedUnion<AuthoringTarget, 'kind'>('kind', {
   agent: goalShape({ kind: literalUnion('agent'), origin: literalUnion(...origins), id: authoringAgentId, root: optional(triggerRoot) }) as Validator<AuthoringTarget>,
-  flow: goalShape({ kind: literalUnion('flow'), origin: literalUnion(...origins), id: authoringFlowId, root: triggerRoot }) as Validator<AuthoringTarget>,
+  flow: goalShape({ kind: literalUnion('flow'), origin: origins.includes('builtin') ? literalUnion(...origins, 'plugin') : literalUnion(...origins), id: authoringFlowId, root: triggerRoot }) as Validator<AuthoringTarget>,
   triggers: goalShape({ kind: literalUnion('triggers'), origin: literalUnion('project'), root: triggerRoot }) as Validator<AuthoringTarget>,
 })
 const anyAuthoringTarget = authoringTarget(['project', 'user', 'builtin'])
@@ -900,6 +904,12 @@ const flowPolicyRoleValidator: Validator<FlowPolicyRole> = (value, path = '') =>
   const record = isObject(value, path)
   const id = flowRoleId(record['id'], `${path}.id`)
   const kind = record['kind']
+  if (kind === 'job' || kind === 'consent') {
+    const { id: _id, ...fields } = record
+    const role = readFlowHostRole(id, kind, fields, path, (at, message) => { throw new ValidationError(at, message) })
+    if (!role) throw new ValidationError(path, 'invalid host step')
+    return role
+  }
   if (kind === 'agent') {
     const role = goalShape({
       id: flowRoleId,
@@ -925,7 +935,7 @@ const flowPolicyRoleValidator: Validator<FlowPolicyRole> = (value, path = '') =>
     if (unchanged !== undefined && !outcomes.includes(unchanged)) throw new ValidationError(`${path}.unchanged`, 'expected a declared outcome')
     return { id, kind: 'person', outcomes, ...(review === undefined ? {} : { review }), ...(unchanged === undefined ? {} : { unchanged }) }
   }
-  throw new ValidationError(`${path}.kind`, 'expected agent, check or person')
+  throw new ValidationError(`${path}.kind`, 'expected agent, check, person, job or consent')
 }
 /** A rule guard on the findings the round left: `open` is the only value a policy may name. */
 const flowFindingsGuardValidator: Validator<'open'> = (value, path = '') => {
@@ -1106,6 +1116,7 @@ const authoringValidators = {
   })),
   'authoring/save/preview': withWorkspaceFolder(goalShape({
     target: writableAuthoringTarget,
+    pluginSource: optional(pluginFlowSource),
     expected: ((value: unknown, path = '') => (value === null ? null : authoringDigest(value, path))) as Validator<string | null>,
     source: atMost(256 * 1024),
     agents: optional(authoringAgents),
@@ -1114,7 +1125,7 @@ const authoringValidators = {
   'authoring/save/pending': goalShape({}),
   'authoring/save/resume': goalShape({ id: goalHex([32]) }),
   'authoring/save/discard': goalShape({ id: goalHex([32]) }),
-  'authoring/start/preview': goalShape({ context: startContext, source: atMost(256 * 1024), vars: startVars, goal: optional(startGoal), independent: optional(confirmedRoles) }),
+  'authoring/start/preview': goalShape({ pluginSource: optional(pluginFlowSource), context: startContext, source: atMost(256 * 1024), vars: startVars, goal: optional(startGoal), independent: optional(confirmedRoles) }),
   'authoring/shape/render': goalShape({ policy: flowPolicyValidator, over: optional(atMost(256 * 1024)) }),
   'authoring/triggers/draft': goalShape({ id: triggerSlug, on: triggerSourceValidator, opens: triggerOpensValidator }),
   'authoring/triggers/render': goalShape({ definitions: triggerDefinitionsValidator }),
@@ -2006,10 +2017,11 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'flow/runs': shape({ room: isString }),
 
   'flow/catalog': goalShape({ root: isString }),
-  'flow/source': goalShape({ root: isString, id: isFilled, origin: optional(literalUnion('project', 'user', 'builtin')) }),
+  'flow/source': goalShape({ root: isString, id: isFilled, origin: optional(literalUnion('project', 'user', 'plugin', 'builtin')) }),
   // Attachment decisions belong to the result. goalShape rejects a caller's
   // attachments, just as it rejects caller-supplied ceilings and evidence.
   'flow/preview': goalShape({
+    pluginSource: optional(pluginFlowSource),
     continues: optional(isFilled),
     seats: optional(flowSeatOverrides),
     attended: optional(isBoolean),
@@ -2380,6 +2392,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'lead/autonomy/propose': parseLeadAutonomyPropose,
   'lead/rules/propose': parseLeadRulesPropose,
   'lead/settings/decide': parseLeadSettingsDecide,
+  'consent/pending/read': parsePendingConsentRead,
+  'consent/pending/answer': parsePendingConsentAnswer,
   'consent/policy/read': parseConsentPolicyRead,
   'consent/policy/set': parseConsentPolicySet,
   'consent/policy/propose': parseConsentPolicyPropose,

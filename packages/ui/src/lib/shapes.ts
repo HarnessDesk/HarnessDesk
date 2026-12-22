@@ -1,4 +1,5 @@
 import {
+  flowReference, type FlowJson, type FlowConsentDetails,
   SHAPE_BINDING_VALUES,
   SHAPE_LAYOUT_LIMIT,
   SHAPE_POSITION_LIMIT,
@@ -17,7 +18,7 @@ import {
 
 /** Every step kind, named in the plain word the editor shows for it. */
 export const ROLE_KIND_WORDS: Readonly<Record<FlowPolicyRole['kind'], string>> = {
-  agent: 'Agent', check: 'Check', person: 'Person',
+  job: 'Job', consent: 'Consent', agent: 'Agent', check: 'Check', person: 'Person',
 }
 export const ROLE_KINDS: readonly FlowPolicyRole['kind'][] = ['agent', 'check', 'person']
 
@@ -88,11 +89,23 @@ export const sourceFlowName = (source: string): string | null => {
  */
 export const renameRoleReferences = (policy: FlowPolicy, from: string, to: string): FlowPolicy => {
   if (from === to) return policy
+  const rename = (value: FlowJson): FlowJson => {
+    if (value === null || typeof value !== 'object') return value
+    if (Array.isArray(value)) return value.map(rename)
+    if ('$ref' in value && Object.keys(value).length === 1) {
+      const parts = flowReference(value.$ref)
+      if (parts?.[0] === 'steps' && parts[1] === from) return { $ref: ['steps', to, ...parts.slice(2)].join('.') }
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rename(item)]))
+  }
   return {
     ...policy,
     ...(policy.complete === undefined ? {} : { complete: Object.fromEntries(Object.entries(policy.complete).map(([role, words]) => [role === from ? to : role, words])) }),
     roles: policy.roles.map((role) => (
-      role.kind === 'agent' && role.independentOf.includes(from)
+      role.kind === 'job' ? { ...role, job: { ...role.job, input: rename(role.job.input) } }
+      : role.kind === 'consent' ? { ...role, consent: { ...role.consent, for: role.consent.for === from ? to : role.consent.for,
+          details: rename(role.consent.details) as FlowConsentDetails } }
+      : role.kind === 'agent' && role.independentOf.includes(from)
         ? { ...role, independentOf: role.independentOf.map((id) => (id === from ? to : id)) }
         : role
     )),
@@ -111,7 +124,8 @@ export const rulesReferencing = (policy: FlowPolicy, roleId: string): readonly F
 
 /** Whether removing this role is safe: nothing left still points at it, and it is not the seed. */
 export const roleRemovable = (policy: FlowPolicy, roleId: string): boolean =>
-  policy.seed.role !== roleId && rulesReferencing(policy, roleId).length === 0
+  policy.seed.role !== roleId && rulesReferencing(policy, roleId).length === 0 &&
+    !policy.roles.some(role => role.kind === 'consent' && role.consent.for === roleId)
 
 export const CEILINGS: readonly CeilingLevel[] = ['read', 'edit', 'publish', 'merge']
 
@@ -269,6 +283,7 @@ export const stepAsks = (policy: FlowPolicy, roleId: string): readonly StepAsk[]
  */
 export const stepSummary = (policy: FlowPolicy, role: FlowPolicyRole, agentNames: (id: string) => string): string => {
   const first = stepAsks(policy, role.id)[0]?.title
+  if (role.kind === 'job' || role.kind === 'consent') return role.kind === 'job' ? `${role.job.plugin} · ${role.job.kind}` : `${role.consent.plugin} · ${role.consent.action} → ${role.consent.for}`
   if (role.kind === 'check') return role.check.run.trim() ? `Runs ${role.check.run.trim()}` : 'No command yet'
   if (role.kind === 'person') return [first, role.outcomes.length ? `reports ${role.outcomes.join(', ')}` : null].filter(Boolean).join(' · ') || 'Your decision'
   const who = role.uses.map(agentNames).join(', ')
