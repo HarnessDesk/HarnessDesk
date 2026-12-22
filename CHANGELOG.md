@@ -5,8 +5,37 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
-## Unreleased
+## 0.8.0-beta.1 — 2026-12-24
 
+This is the first beta of 0.8.0. It is for people who want to try the new parts early; the finished 0.8.0 follows once they have had some use. If you are on 0.7.3 you are not offered this version: download it by hand, and later betas then arrive by themselves. To go back to finished releases only, choose Stable in Settings › General › Updates to get; the version you are running stays until a newer finished one is out.
+
+**There is no going back to an older HarnessDesk after this one.** It keeps your conversations in a newer form that 0.7.3 cannot open.
+
+**Not ready yet.** The phone app is not in the App Store, so Settings › Mobile is for people testing it. The Windows and Linux builds run from source and are not in this download.
+
+**What is new**
+
+- **Agents and conversations.** Switch to another agent in the same conversation. Start a conversation from an issue or a pull request. Quote words from a reply. Send a message later. Mark a conversation as unread, and jump to the next one that needs you with one key. Limit a conversation to the folders it may change. Looking through your conversations no longer starts an agent for each one.
+- **Reviewing changes.** Review can walk you through a change step by step. Add notes on the lines of a diff and send them to the agent together. Allow or deny an edit after seeing exactly what it writes, and say why when you deny it.
+- **Teams.** New Team lists who does each step before anything starts. Set each seat's agent and model yourself. Compare attempts side by side, pick one and merge it. Stop one seat without stopping the rest, and stop a run that is waiting for you.
+- **Browser, Mac apps and simulators.** With your approval for each app, agents can use Mac apps. Agents can start a named development server, use a page while it moves, and test on more phone sizes. Sign in to a site once and choose which agents may use it. Click the Simulator pane to tap the device.
+- **Plugins.** Install from git, update in one place, and roll back in one click. A plugin can have a screen of its own, show progress and charts, run long jobs and keep what they make. On a Mac an installed plugin runs inside the system's sandbox.
+- **Other machines.** Open a desk that runs on another computer, over SSH. HarnessDesk builds and runs on Windows 11 and on Linux.
+- **Dashboard.** Recent figures appear within seconds of a first scan, and every chart says whose use it counts.
+- **Updates.** Choose finished releases or betas. An update never goes back to an older version.
+
+Every change is listed below.
+
+- **Agents can use Mac apps, one app at a time.** Turn it on in Settings › Computer use; it starts off. The first time an agent touches an app, a card names the app and asks, for this conversation only. Browsers stay view only, and terminals and editors take clicks but no typing. It needs macOS 14 or later.
+- **Switch agents in the same conversation.** The conversation keeps its one row in the sidebar, and you can see exactly what was handed to the next agent before and after it takes over.
+- **Agents ask before they use a website.** The first visit asks once per site, and Settings › Browser › Sites lists the answers you gave for good. An agent can also hand you the page for a step only you should do, and wait until you return control.
+- **A conversation has one browser.** Codex and Claude Code no longer bring their own browser and computer use beside the one in HarnessDesk. Nothing in their own settings changes.
+- **Quitting over running agents asks first,** and a turn that quitting cut short says so.
+- **HarnessDesk starts faster when it restores large conversations.**
+- **Request independent review** starts a review by another agent from the conversation itself. A Team's Runs can be compared, and on the Lead page a pull request shows its checks, its review and each repair.
+- **Settings › Simulator** checks Xcode and the iOS runtimes, sets the default simulator and removes ones HarnessDesk made. Taps and drags reach the simulator sooner.
+- **Agents start with the environment variables they need, not all of yours.** An agent that relies on another variable can be given it by name; `docs/runtimes.md` says how. Agents that work with a provider you choose still get all of them.
+- **An agent's own turn ends.** When an agent went back to work by itself just after answering, a step that had already finished could look as if it were still running, and your next message waited behind it.
 - **The side panel is a tidy column again.** Every row is one line, counts and times end on the same edge, and a long server name no longer breaks into pieces. A running server is listed once. Its log, and a background task's, open when you press the row, and finished tasks share one line. Team and Lead panels use the same rows.
 - **How full the context is shows as a blue bar, beside the model and in the side panel.** It turns red from 90%. The ring it replaces looked like something loading. Hover over the bar for the exact figures.
 - **A phone can open everything a session changed.** The desk reads the change from the session's folder, so one an agent made with a script is there too. A request only the desk can allow now says so on the phone, with Deny still there.
