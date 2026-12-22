@@ -32,12 +32,15 @@ export function createProfileBrowserEngine({
   readyTimeoutMs = 10_000,
   screenshotTimeoutMs = 5_000,
   viewportTimeoutMs = 2_000,
+  paintTimeoutMs = 2_000,
 }) {
   const guests = new Map()
   const known = new Map()
   const waiters = new Map()
   const focused = new Map()
   const viewports = new Map()
+  const paints = new Map()
+  const captures = new WeakMap()
   const deviceMetrics = new WeakMap()
   const banked = new WeakMap()
   const lifetimes = new WeakMap()
@@ -164,6 +167,10 @@ export function createProfileBrowserEngine({
       entry.resolve({ width, height, scale })
     }
   })
+  ipc.on('harnessdesk:browser-painting', (event, reply) => {
+    if (!deskSender(event)) return
+    paints.get(reply?.request)?.resolve(null)
+  })
   const front = async (profile) => {
     const window = currentWindow()
     if (!window || window.isDestroyed()) throw new Error('The browser window is closed.')
@@ -213,35 +220,90 @@ export function createProfileBrowserEngine({
       attaching.delete(wc)
     }
   }
-  // A guest nobody is looking at draws no frame, and CDP's screenshot waits
-  // for one: an agent whose Browser tab sat behind another conversation timed
-  // out on every look and could not see its own page. Electron's capture marks
-  // the page as being captured, which makes it paint, so a screenshot CDP will
-  // not answer is taken that way. (CDP's `fromSurface: false` answers, but with
-  // the window around the guest, not the guest.)
-  const screenshot = async (wc, params) => {
-    try {
-      return await answered('Page.captureScreenshot', wc.debugger.sendCommand('Page.captureScreenshot', params), screenshotTimeoutMs)
-    } catch (error) {
-      if (!/did not answer/.test(error instanceof Error ? error.message : '')) throw error
-      const clip = params.clip
-      // A small viewport clip is in document coordinates. capturePage already
-      // starts at the scroll position and takes a guest-relative rectangle.
-      const rect = clip && clip.scale === 1 && !params.captureBeyondViewport
-        ? { x: Math.round(clip.x), y: Math.round(clip.y), width: Math.round(clip.width), height: Math.round(clip.height) }
-        : undefined
-      // Not `stayHidden`: that keeps the guest hidden, and a hidden guest draws no frame for this capture either —
-      // seen live, it timed out the same way. Counted as a capturer, the page paints for the capture alone; it is
-      // still not on screen, and nothing the person is looking at moves.
-      const image = await answered('a screenshot', wc.capturePage(rect), 10_000)
-      if (image.isEmpty()) throw error
-      if (clip?.scale < 1) {
-        const { width, height } = image.getSize()
-        const ratio = Math.min(1, 640 / Math.max(width, height))
-        return { data: image.resize({ width: Math.max(1, Math.round(width * ratio)) }).toPNG().toString('base64') }
-      }
-      return { data: image.toPNG().toString('base64') }
+  // A guest the window has parked out of sight — a conversation that is not on
+  // screen keeps its browser translated off the window or hidden — draws no
+  // frame at all. CDP's screenshot waits for one for ever, and while it waits
+  // it leaves its own clip scale applied to the page, which then shows as a
+  // small picture in the corner. So the pane is asked to lay the guest out
+  // where it can draw, unseen, for the length of the capture; and CDP is only
+  // asked once the page is known to paint.
+  const layOutForPaint = async (wc) => {
+    const window = currentWindow()
+    if (!window || window.isDestroyed()) return () => {}
+    const request = ++nextRequest
+    const ready = pending(paints, request, 'The browser pane did not answer the paint request.', paintTimeoutMs)
+    const tell = (on) => {
+      if (!window.isDestroyed()) window.webContents.send('harnessdesk:browser-paint', { request, webContentsId: wc.id, on })
     }
+    try {
+      tell(true)
+      await ready
+    } catch {
+      // A pane that does not answer is no reason not to try the capture.
+      paints.get(request)?.resolve(null)
+    }
+    return () => tell(false)
+  }
+  const drawsFrames = async (wc) => {
+    try {
+      await answered('a frame', wc.executeJavaScriptInIsolatedWorld(VIEWPORT_WORLD, [{ code: 'new Promise(done => requestAnimationFrame(() => done(true)))' }]), screenshotTimeoutMs)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const undrawable = (cause) => new Error(
+    'HarnessDesk could not draw this page, so there is no screenshot. Bring the HarnessDesk window on screen ' +
+      'and open this conversation’s browser, then take the screenshot again.',
+    { cause },
+  )
+  // A page that paints but does not answer CDP, or cannot paint for it (a
+  // minimised window), is drawn by Electron instead: its capture marks the
+  // page as being captured, which makes it paint. (CDP's `fromSurface: false`
+  // answers, but with the window around the guest, not the guest.)
+  const drawn = async (wc, params) => {
+    if (await drawsFrames(wc)) {
+      try {
+        return await answered('Page.captureScreenshot', wc.debugger.sendCommand('Page.captureScreenshot', params), screenshotTimeoutMs)
+      } catch (error) {
+        if (!/did not answer/.test(error instanceof Error ? error.message : '')) throw error
+      }
+    }
+    const clip = params.clip
+    // A small viewport clip is in document coordinates. capturePage already
+    // starts at the scroll position and takes a guest-relative rectangle.
+    const rect = clip && clip.scale === 1 && !params.captureBeyondViewport
+      ? { x: Math.round(clip.x), y: Math.round(clip.y), width: Math.round(clip.width), height: Math.round(clip.height) }
+      : undefined
+    // Not `stayHidden`: that keeps the guest hidden, and a hidden guest draws no frame for this capture either.
+    let image
+    try {
+      image = await answered('a screenshot', wc.capturePage(rect), 10_000)
+    } catch (error) {
+      throw undrawable(error)
+    }
+    if (image.isEmpty()) throw undrawable()
+    if (clip?.scale < 1) {
+      const { width, height } = image.getSize()
+      const ratio = Math.min(1, 640 / Math.max(width, height))
+      return { data: image.resize({ width: Math.max(1, Math.round(width * ratio)) }).toPNG().toString('base64') }
+    }
+    return { data: image.toPNG().toString('base64') }
+  }
+  // One capture of a guest at a time: two CDP captures with a clip each put the
+  // page's metrics back to what they found, and the second would find the first's.
+  const screenshot = (wc, params) => {
+    const take = async () => {
+      const done = await layOutForPaint(wc)
+      try {
+        return await drawn(wc, params)
+      } finally {
+        done()
+      }
+    }
+    const work = (captures.get(wc) ?? Promise.resolve()).then(take, take)
+    captures.set(wc, work.catch(() => {}))
+    return work
   }
   const measureViewport = (wc, timeoutMs) => {
     // A mobile page can lay out wider and shrink into its visible viewport.

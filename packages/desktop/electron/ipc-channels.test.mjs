@@ -54,6 +54,7 @@ test('the browser pane’s own channels are all present', () => {
     'harnessdesk:browser-ready',
     'harnessdesk:browser-gone',
     'harnessdesk:browser-focused',
+    'harnessdesk:browser-painting',
     'harnessdesk:browser-links',
   ]) {
     assert.ok(mainReceives.includes(channel), `${channel} is not handled in the shell`)
@@ -61,7 +62,7 @@ test('the browser pane’s own channels are all present', () => {
   for (const channel of ['harnessdesk:browser-save-screenshot', 'harnessdesk:browser-clear-data']) {
     assert.ok(main.includes(`ipcMain.handle('${channel}'`), `${channel} must answer, not just listen`)
   }
-  for (const channel of ['harnessdesk:browser-show', 'harnessdesk:browser-close', 'harnessdesk:browser-focus', 'harnessdesk:browser-open-tab', 'harnessdesk:browser-download']) {
+  for (const channel of ['harnessdesk:browser-show', 'harnessdesk:browser-close', 'harnessdesk:browser-focus', 'harnessdesk:browser-paint', 'harnessdesk:browser-open-tab', 'harnessdesk:browser-download']) {
     assert.ok(mainSends.includes(channel), `${channel} is never sent`)
   }
   // A page's download is caught, not dropped: the guest sessions are watched

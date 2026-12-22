@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Screenshots work in a conversation you are not looking at.** They timed out, and could leave the page drawn small in the corner of its browser.
 - Plugin panels fold and scroll in their own sidebar area, leaving Projects visible.
 - Sidebar conversations show the start of their titles unless nearby titles share the same opening.
 - Background jobs show their result and duration, with raw output behind Log.

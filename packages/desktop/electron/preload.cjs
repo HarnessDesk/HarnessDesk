@@ -198,6 +198,19 @@ contextBridge.exposeInMainWorld('harnessdesk', {
     return () => ipcRenderer.removeListener('harnessdesk:browser-viewport', listener)
   },
   browserViewportReady: (reply) => ipcRenderer.send('harnessdesk:browser-viewport-ready', reply),
+  // A screenshot of a tab parked out of sight needs it laid out where it can draw.
+  onBrowserPaint: (handler) => {
+    if (typeof handler !== 'function') return () => {}
+    const listener = (_event, request) =>
+      handler({ request: request?.request, webContentsId: request?.webContentsId, on: request?.on === true })
+    ipcRenderer.on('harnessdesk:browser-paint', listener)
+    return () => ipcRenderer.removeListener('harnessdesk:browser-paint', listener)
+  },
+  browserPainting: (request) => {
+    if (Number.isInteger(request)) {
+      ipcRenderer.send('harnessdesk:browser-painting', { request })
+    }
+  },
   onBrowserShow: (handler) => {
     if (typeof handler !== 'function') return () => {}
     const listener = (_event, request) =>
