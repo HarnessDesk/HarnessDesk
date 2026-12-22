@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { fetchAgentSdk } from './fetch-agent-sdk.mjs'
 import { beforePack as prepareLead, leadNodeCache, leadNodeVerified } from './fetch-lead-node.mjs'
 import { buildIosControl } from '../../../script/build-ios-control.mjs'
 import { buildMacControl } from '../../../script/build-mac-control.mjs'
@@ -74,6 +75,8 @@ export const beforePack = async (context) => {
   if (platform === 'darwin') {
     await buildIosControl({ arch, required: true })
     await buildMacControl({ arch, required: true })
+    // pnpm installed the build machine's agent SDK binary, which is not always the target's.
+    await fetchAgentSdk({ arch })
   }
   // Offline verification runs must never cause the existing Lead fetch hook to download a binary.
   if (process.env['HARNESSDESK_NO_DOWNLOADS'] === '1' && !leadNodeVerified(leadNodeCache({ platform, arch }))) {

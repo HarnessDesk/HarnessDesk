@@ -477,7 +477,10 @@ Lead requires Settings › Lead › Enable Lead (or the launch default
 and a runtime whose permission model blocks the network for its restricted
 child. The desktop app's bundled Node is downloaded from nodejs.org when the app
 is built or started from source, never by the installed app. Source startup
-uses the same pinned SHA-256 verification and continues if the fetch fails. Its host sends model requests containing
+uses the same pinned SHA-256 verification and continues if the fetch fails.
+Packing the macOS app for the architecture the build machine is not downloads
+that architecture's agent SDK package from the npm registry and checks it
+against `pnpm-lock.yaml`; the installed app downloads neither. Its host sends model requests containing
 the project root, system instructions, conversation, approved contract and tool
 results to the configured provider transport. When asked to manage project chats,
 these results can include their titles, state and redacted transcript projections.

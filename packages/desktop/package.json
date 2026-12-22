@@ -87,6 +87,9 @@
     ],
     "mac": {
       "category": "public.app-category.developer-tools",
+      "files": [
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk-{darwin,linux,win32}-*/**"
+      ],
       "icon": "build/icon.icns",
       "target": [
         {
@@ -105,6 +108,10 @@
         }
       ],
       "extraResources": [
+        {
+          "from": ".agent-sdk/darwin-${arch}",
+          "to": "app.asar.unpacked/node_modules/@anthropic-ai/claude-agent-sdk-darwin-${arch}"
+        },
         {
           "from": ".lead-node/${arch}",
           "to": "lead-node",
