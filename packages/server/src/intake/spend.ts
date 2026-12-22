@@ -61,8 +61,10 @@ export interface SessionMeter {
   readonly turnEndedAt: number | null
   /** Why this Seat's spend cannot be vouched for; null while it can. */
   readonly unknown: string | null
-  /** A turn of this Seat was read with its plan used up, so some of its work was paid on top of the plan. Never cleared. */
+  /** A turn of this Seat was read with its plan used up or not its payer, so some of its work was paid otherwise. Never cleared. */
   readonly pastPlan?: true
+  /** When a reading made after this Seat's last turn showed its plan still paying: what uses the plan up later is not this Seat. */
+  readonly planOkAt?: number
 }
 
 export const openMeter = (input: {
@@ -193,6 +195,10 @@ export const meterTurn = (meter: SessionMeter, turn: { readonly started?: number
 /** What one Seat's readings add up to so far: all it spent only when nothing about the meter is unknown. */
 const counted = (meter: SessionMeter): number =>
   meter.scope === 'call' ? meter.callMicros : (meter.lastMicros ?? 0) - (meter.baselineMicros ?? 0)
+
+/** Whether the plan was read since this Seat last worked and still paid for it. */
+export const planConfirmed = (meter: SessionMeter): boolean =>
+  !meterInTurn(meter) && (meter.turnEndedAt === null || (meter.planOkAt ?? -1) >= meter.turnEndedAt)
 
 /** Whether the Seat is inside a turn, as far as the desk saw. */
 export const meterInTurn = (meter: SessionMeter): boolean =>

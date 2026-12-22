@@ -496,9 +496,9 @@ test('a pause or a lowered cap holds work without a recorded stop, and lifting i
 })
 
 /** A Goal whose one Seat worked a turn nobody has a cost for, on a runtime whose plan stands as `plan` says. */
-const unpriced = async (plan: () => 'covered' | 'unread' | 'past' | 'none', lane: () => 'available' | 'spent' | 'unknown' = () => 'available') => {
+const unpriced = async (plan: () => 'covered' | 'unread' | 'past' | 'none', lane: () => 'available' | 'spent' | 'unknown' = () => 'available', planReadAt?: () => number | null) => {
   const clock = new Clock(DAY)
-  const d = await desk(tempDir('hd-intake-plan-'), { now: clock.now, plan, lane })
+  const d = await desk(tempDir('hd-intake-plan-'), { now: clock.now, plan, lane, ...(planReadAt ? { planReadAt } : {}) })
   const goal = (await d.admission.offer(d.arm, prFact(1, sha('a'), 'opened'))).goal!
   await d.settle()
   await d.budgets.turn(goal, Object.keys(d.store.read().budgets[goal]!.meters)[0]!, { started: DAY + 1, ended: DAY + 2 })
@@ -556,14 +556,36 @@ test('a covered Goal gives its reservation back at the end; one that stopped on 
     const one = await unpriced(() => standing)
     const seat = Object.keys(one.d.store.read().budgets[one.goal]!.meters)[0]!
     if (while_ === 'its turn') await one.d.budgets.turn(one.goal, seat, { started: DAY + 3 })
+    else await one.d.budgets.read(one.goal, [], [], { at: DAY + 3, complete: false })
     standing = 'past'
     await one.d.budgets.read(one.goal, [], [], { at: DAY + 4, complete: false })
     standing = 'covered'
     const verdict = one.d.budgets.check(one.run())
     if (settles) assert.equal(verdict.ok, true)
-    else assert.match(verdict.ok ? '' : verdict.reason, /^Spend is unknown.*billed on top of its plan while the plan was used up\.$/, 'the plan refilling does not let it go on')
+    else assert.match(verdict.ok ? '' : verdict.reason, /^Spend is unknown.*not paid by its plan\.$/, 'the plan refilling does not let it go on')
     assert.equal(await one.d.budgets.settle(one.goal), settles, `a plan used up by ${while_}`)
   }
+})
+
+test('the last turn is held against a plan reading made after it, not the one at hand when it ended', async () => {
+  let standing: 'covered' | 'past' = 'covered'
+  let readAt: number | null = DAY
+  const one = await unpriced(() => standing, undefined, () => readAt)
+  const read = (): Promise<void> => one.d.budgets.read(one.goal, [], [], { at: DAY + 9, complete: false })
+  assert.equal(await one.d.budgets.settle(one.goal), false, 'the reading is older than the turn')
+  readAt = null
+  await read()
+  assert.equal(await one.d.budgets.settle(one.goal), false, 'a failed reading confirms nothing')
+  standing = 'past'
+  readAt = DAY + 5
+  await read()
+  standing = 'covered'
+  readAt = DAY + 6
+  await read()
+  assert.equal(await one.d.budgets.settle(one.goal), false, 'the turn crossed the plan, and the plan refilling does not undo that')
+
+  const fine = await unpriced(() => 'covered', undefined, () => DAY + 5)
+  assert.equal(await fine.d.budgets.settle(fine.goal), true)
 })
 
 test('the fail-closed decision names the first bound, and unknown spend is a stop', () => {

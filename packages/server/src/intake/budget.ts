@@ -5,7 +5,7 @@ import { seatWindowOf } from '../insight/attribution.js'
 import type { UsageSample } from '../ledger/insight.js'
 import { usdMicros } from './definition.js'
 import type { PlanStanding } from '../usage/plan-standing.js'
-import { attributeSample, boundSpend, goalSpend, meterInTurn, meterSample, meterTotal, meterTurn, openMeter, settleConsult, type SessionMeter } from './spend.js'
+import { attributeSample, boundSpend, goalSpend, meterInTurn, meterSample, meterTotal, meterTurn, openMeter, planConfirmed, settleConsult, type SessionMeter } from './spend.js'
 import type { IntakeBudget, IntakeOperation, IntakeSnapshot } from './store.js'
 
 export { CONSULT_USAGE_UNKNOWN } from './spend.js'
@@ -80,7 +80,7 @@ const PLAN_WHY: Readonly<Partial<Record<PlanStanding, string>>> = {
   past: 'This Seat’s plan is used up, so its work is billed on top of the plan.',
 }
 
-const PAST_PLAN_WHY = 'Some of its work was billed on top of its plan while the plan was used up.'
+const PAST_PLAN_WHY = 'Some of its work was not paid by its plan.'
 
 /** Which of the stop reasons a refusal is. */
 export const stopReasonOf = (refusal: string): TriggerStopReason =>
@@ -148,6 +148,8 @@ export interface TriggerBudgetPort {
   lane(goal: string): 'available' | 'spent' | 'unknown'
   /** Whether this runtime's own plan pays for its work now, as the usage service last read it. */
   plan(runtime: string): PlanStanding
+  /** When that was read, or null with nothing read or the last read failed. */
+  planReadAt(runtime: string): number | null
   /** The trigger run on a Goal, for its round and progress counters. */
   run(goal: string): FlowExecution | null
   now(): number
@@ -205,7 +207,7 @@ export class TriggerBudgets {
     // A pause lifts on its own: it holds work, and a resume continues it — never a stop a resume would have to undo.
     if (refused === PAUSED_STOP) return { ok: false, reason: refused, transient: true }
     if (refused?.startsWith('Spend is unknown')) {
-      const why = spend.runtime === null ? 'What is left of the allowance could not be read.' : [spend.why, PLAN_WHY[this.#port.plan(spend.runtime)] ?? (spend.pastPlan && PAST_PLAN_WHY)].filter(Boolean).join(' ')
+      const why = spend.runtime === null ? 'What is left of the allowance could not be read.' : [spend.why, this.#planWhy(spend.runtime, spend.pastPlan === true)].filter(Boolean).join(' ')
       return { ok: false, reason: why ? `${refused} ${why}` : refused }
     }
     if (refused) return { ok: false, reason: refused }
@@ -237,6 +239,11 @@ export class TriggerBudgets {
     } catch {
       return []
     }
+  }
+
+  #planWhy(runtime: string, pastPlan: boolean): string | undefined {
+    const standing = this.#port.plan(runtime)
+    return PLAN_WHY[standing] ?? (pastPlan && standing === 'covered' ? PAST_PLAN_WHY : undefined)
   }
 
   /** The gate by Goal, for a dispatch outside a run's own queue (a publication, a check started elsewhere). */
@@ -349,10 +356,14 @@ export class TriggerBudgets {
           meters[id] = { ...meter, observedAt: Math.max(meter.observedAt ?? 0, read.at) }
         }
       }
-      // Seen while it works or as its turn ends: a plan other work used up later says nothing of this Seat.
+      // The reading at hand as a turn ends can be older than the turn, so its last turn is held against the first one
+      // made after it. Once that shows the plan paying, a plan other work used up later says nothing of this Seat.
       for (const [id, meter] of Object.entries(meters)) {
-        const working = meterInTurn(meter) || (turn?.seat === id && turn.ended !== undefined)
-        if (working && !meter.pastPlan && this.#port.plan(meter.runtime) === 'past') meters[id] = { ...meter, pastPlan: true }
+        const readAt = this.#port.planReadAt(meter.runtime)
+        if (meter.pastPlan || meter.turnStartedAt === null && meter.turnEndedAt === null || readAt === null || planConfirmed(meter)) continue
+        const standing = this.#port.plan(meter.runtime)
+        if (standing === 'past' || standing === 'none') meters[id] = { ...meter, pastPlan: true }
+        else if (standing === 'covered' && !meterInTurn(meter) && readAt >= (meter.turnEndedAt ?? 0)) meters[id] = { ...meter, planOkAt: readAt }
       }
       if (JSON.stringify(meters) === JSON.stringify(budget.meters)) return { next: null, value: undefined }
       const clock = Math.max(snapshot.clock, this.#port.now())
@@ -455,7 +466,7 @@ export class TriggerBudgets {
    * The Goal's final spend settles its reservation: only a known, complete
    * figure does, or — where the only figures missing are of Seats their plan
    * paid for — what was reported, since the plan's work costs no dollars
-   * against the cap. A Goal that worked past a used-up plan, or that stopped
+   * against the cap. Its plan has to have been read since its last turn. A Goal that worked past a used-up plan, or that stopped
    * because its spend was unknown, was not covered throughout, whatever its
    * plan reads now: it keeps its reservation until a figure comes.
    */
@@ -465,7 +476,8 @@ export class TriggerBudgets {
       if (!budget) return { next: null, value: false }
       const now = Math.max(snapshot.clock, this.#port.now())
       const meters = Object.values(budget.meters)
-      const throughout = budget.stop?.reason !== 'needs a person' && !meters.some((meter) => meter.pastPlan)
+      const throughout = budget.stop?.reason !== 'needs a person' && meters.every((meter) => !meter.pastPlan &&
+        (planConfirmed(meter) || (this.#port.planReadAt(meter.runtime) ?? -1) >= (meter.turnEndedAt ?? 0) || meterTotal(meter, now).micros !== null))
       const final = goalSpend(meters, now).spentMicros ?? (throughout ? this.#bound(budget, now).spentMicros : null)
       const next = settleDaily(snapshot, goal, final, now)
       return { next, value: next !== null }

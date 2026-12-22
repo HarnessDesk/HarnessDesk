@@ -92,6 +92,18 @@ test('stopping a Seat that blocked its own card stalls the run too, and never ha
   assert.deepEqual(after(rig.events, from), [`interrupt:${first}`, `release:${first}`])
 })
 
+test('stopping a Seat of a run that waits for something else makes it wait for this too', async t => {
+  const rig = await goalRig(t)
+  const run = await rig.start(TWO, TWO_AGENTS)
+  const [first, second] = run.rounds[0]!.seats as [string, string]
+  await rig.flows.stopSeat(run.goal, first)
+  assert.match(rig.flows.executionOf(run.id)?.reason ?? '', /^You stopped reviewer-a /)
+  await rig.flows.stopSeat(run.goal, second)
+  const waiting = rig.flows.executionOf(run.id)!
+  assert.equal(waiting.state, 'stalled')
+  assert.match(waiting.reason ?? '', /^You stopped reviewer-b /, 'the reason a reply would resume on is no longer the one recorded')
+})
+
 test('stopping a Seat whose card is done leaves its run going', async t => {
   const rig = await goalRig(t)
   const run = await rig.start(TWO, TWO_AGENTS)

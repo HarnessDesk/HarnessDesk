@@ -3286,6 +3286,10 @@ export class Host {
       interrupt: (goal) => this.#interruptGoal(goal),
       lane: (goal) => this.#allowanceOf(goal),
       plan: (runtime) => planStandingOf(this.#usageService.cached(runtimeId(runtime)), Date.now()),
+      planReadAt: (runtime) => {
+        const report = this.#usageService.cached(runtimeId(runtime))
+        return report && report.error === null ? report.fetchedAt : null
+      },
       refreshLanes: (goals, runtimes) => this.#refreshAllowances(goals, runtimes),
       republish: (goal) => this.#publications.settleForWrap(goal),
       usage: options.intake?.usage ?? ((project, from, to) => this.#usageOf(project, from, to)),
@@ -13988,7 +13992,10 @@ export class Host {
         try { admitLive?.dispatchAccepted?.(String(turn), live) } catch { /* A receipt must never change send semantics. */ }
         return turn
       }
-      return await (held ? send(held) : this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, send))
+      const turn = await (held ? send(held) : this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, send))
+      // A message that joined a turn already going gets no `turn/started` of its own to take the mark off.
+      if (record.running.has(turn) || record.session.turns.some((one) => one.id === turn && one.status !== 'inProgress')) release()
+      return turn
     } catch (error) {
       release()
       if (sendStarted) await admitLive?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))

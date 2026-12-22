@@ -5518,11 +5518,15 @@ export class FlowExecutions {
     if (!live) { await this.#release(goal, [id], true, runs.at(-1)?.id ?? goal, true); return }
     await this.#queue.within(live.id, async () => {
       // The card it was handed, too: one it blocked itself carries no claim, and is still this Seat's alone.
-      const handed = this.#get(live.id).operations.find((one) => one.kind === 'seat' && one.seat === id)?.card
-      const held = this.#claimOf(goal, seat, this.#cardsOf(live.id))?.card ?? handed
-      const card = this.#team.stateFor(goal).intents.find((one) => one.id === held)
-      if (card && !done(card)) {
-        await this.#stall(live.id, `You stopped ${seat.agent?.name ?? seat.seatLabel} while it held card #${card.id}, so this run waits for you. Stop the run, or run it again.`)
+      const handed = this.#get(live.id).operations.flatMap((one) => one.kind === 'seat' && one.seat === id && one.card !== null ? [one.card] : [])
+      const held = new Set([...handed, this.#claimOf(goal, seat, this.#cardsOf(live.id))?.card])
+      const card = this.#team.stateFor(goal).intents.find((one) => held.has(one.id) && !done(one))
+      if (card) {
+        const reason = `You stopped ${seat.agent?.name ?? seat.seatLabel} while it held card #${card.id}, so this run waits for you. Stop the run, or run it again.`
+        const run = this.#get(live.id)
+        // A run already waiting for something else could go on once that is answered, with nobody left on this card.
+        if (run.state === 'stalled') await this.#put({ ...run, reason, end: { kind: 'stalled' } })
+        else await this.#stall(live.id, reason)
       }
       await this.#release(goal, [id], true, live.id, true)
     })

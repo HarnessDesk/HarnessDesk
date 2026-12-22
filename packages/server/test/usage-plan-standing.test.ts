@@ -22,6 +22,8 @@ test('a plan covers work only while one of its windows is read, current and not 
 test('a window that is unread, out of date or known only for one model covers nothing', () => {
   assert.equal(of(report(['windows'], [lane({ usageKnown: false })])), 'unread')
   assert.equal(of(report(['windows'], [lane()], { fetchedAt: NOW - 60_001 })), 'unread')
+  assert.equal(of(report(['windows'], [lane()], { error: { message: 'Usage refresh failed.' } })), 'unread', 'figures kept from before a failed read')
+  assert.equal(of(report(['windows'], [lane({ usageKnown: false }), lane({ id: 'extra-usage', usedPercent: 5 })])), 'unread', 'extra use is money on top, not a window')
   assert.equal(of(report(['windows'], [lane({ usageKnown: false }), lane({ id: 'model', scope: 'Large' })])), 'unread')
 })
 

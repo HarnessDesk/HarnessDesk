@@ -1228,7 +1228,7 @@ export const TeamRoomPane = ({
     return <StopSeatDialog key={seatToStop.record.id} name={compactSeatName(seatToStop)}
       busy={roster.find(one => one.key === seatToStop.key)?.busy ?? false}
       interrupt={snapshot.runtimes.find(info => info.id === session?.runtime)?.capabilities.interrupt === true}
-      card={held && flowExecution?.state === 'running' && flowExecution.rounds.some(round => round.cards.includes(held.id)) ? held.id : null}
+      card={held && (flowExecution?.state === 'running' || flowExecution?.state === 'stalled') && flowExecution.rounds.some(round => round.cards.includes(held.id)) ? held.id : null}
       onStop={() => store.stopSeat(goal.goal.id, seatToStop.record.id)} onClose={() => setStoppingSeat(null)} />
   })()
   const restoreSeatRuntimes = seatRows.some(row => row.detail === RUNTIME_NOT_ADDED)

@@ -147,6 +147,8 @@ export interface IntakeHostPort {
   lane(goal: string): 'available' | 'spent' | 'unknown'
   /** Whether this runtime's own plan pays for its work now, from the same reading. */
   plan(runtime: string): PlanStanding
+  /** When that was read, or null with nothing read or the last read failed. */
+  planReadAt(runtime: string): number | null
   /** Drives a trigger Goal's postings again: what a pause or the cap held is sent once it lifts, never twice (`Publications.settleForWrap`). */
   republish?(goal: string): Promise<void>
   /** Asks the usage service again for the runtimes on these Goals, and for `runtimes`, so `lane` and `plan` read a fresh figure. */
@@ -304,6 +306,7 @@ export class IntakePlane {
       capMicros: () => usdMicros(this.#prefs.dailyUsd),
       lane: (goal) => port.lane(goal),
       plan: (runtime) => port.plan(runtime),
+      planReadAt: (runtime) => port.planReadAt(runtime),
       run: (goal) => this.#runOf(goal),
       now: () => port.now(),
     })
