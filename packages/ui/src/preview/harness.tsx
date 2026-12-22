@@ -1191,6 +1191,7 @@ class PreviewStore {
         pinnedSessions: [String(sessionKey(runtimeId('codex'), 's2' as SessionId))],
         collapsed: [],
         panelsCollapsed: [],
+        panelsExpanded: [],
         othersOpen: false,
       },
       teams: new Map([

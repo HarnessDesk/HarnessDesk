@@ -3,6 +3,12 @@
 .column:has([data-left-settings]) input { user-select: text; }
 .footer { flex: none; }
 .body { flex: 1; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
+.column:has(> .panels:not(:empty)) > .body {
+  /* Keep room for Projects, its first group and its gutters, and five conversation rows. */
+  min-height: min(calc(8 * var(--hd-sidebar-row-pitch)), 35%);
+}
+.panels { min-height: 0; max-height: 40%; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.panels:empty { display: none; }
 .body::-webkit-scrollbar { display: none; }
 .hidden { display: none; }
 .group { min-width: 0; padding: 0; }

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 import type { AgentEntry, AttachmentDeclaration, CeilingLevel, FlowSeat, SeatPlan, SeatReason } from '@harnessdesk/protocol'
 
-import { CHANGED_PREVIEW, FlowPreviews, LEGACY_START, agentOnSteps, independenceQuestion, stepNamesOf, stepsPhrase, type FlowPreviewPort } from '../src/flow-preview.js'
+import { CHANGED_PREVIEW, FlowPreviews, agentOnSteps, independenceQuestion, stepNamesOf, stepsPhrase, type FlowPreviewPort } from '../src/flow-preview.js'
 import { rig as consentRig } from './fixtures/intake-consent.js'
 import { AttachmentsPlane } from '../src/attachments/plane.js'
 import { bundleDigest } from '../src/attachments/catalog.js'
@@ -334,7 +334,8 @@ test('a remote base preview refuses a conflicting target or reused Goal before i
   ]) {
     const preview = await previews.preview('/repo', source, {}, undefined, binding)
     assert.equal(preview.token, null)
-    assert.ok(preview.problems.some((one) => one.level === 'error' && one.at === 'base'))
+    assert.equal(preview.problems.find((one) => one.level === 'error' && one.at === 'base')?.text,
+      'A Flow with a remote base starts a new Team from the project. Remove base to review a target or use an existing Team.')
   }
 })
 
@@ -594,7 +595,9 @@ test('an old-format flow mints no start token, and says to update it', async () 
   const preview = await previews.preview('/repo', 'name: Old\nroles:\n  w: { kind: agent, seat: alpha, order: Work, outcomes: [done] }\nseed: { role: w, title: W }\n', {})
   assert.equal(preview.compiled.document.format, 'legacy')
   assert.equal(preview.token, null, 'flow/start-goal starts only the Agent format, so nothing here may authorize it')
-  assert.deepEqual(preview.problems.filter((one) => one.level === 'error').map((one) => one.text), [LEGACY_START])
+  assert.deepEqual(preview.problems.filter((one) => one.level === 'error').map((one) => one.text), [
+    'This Flow uses the old format, so it cannot start a new Team. Update it from the project’s Flows list first.',
+  ])
 })
 
 // ------------------------------------------------------------ intake (phase 8)

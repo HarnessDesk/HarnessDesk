@@ -10,6 +10,7 @@ import type { AppSnapshot, AppStore } from '../state/store'
 import { previewStore, runtime as previewRuntime } from './harness'
 import { usagePreviewStore } from './usage-fixture'
 import { TEAM_START_POLICIES, TEAM_START_SOURCES } from './team-start-fixture'
+import { PREVIEW_FLOWS, PREVIEW_FLOW_SOURCE } from './flow-fixture'
 
 const TEAM_ROOT = '/work/storefront'
 
@@ -64,6 +65,12 @@ export const teamStartStore = (): AppStore => {
   const mutable = base as unknown as { patch: (partial: Partial<AppSnapshot>) => void }
   const workspace = { ...base.getSnapshot().workspace!, path: TEAM_ROOT, checkoutRoot: TEAM_ROOT, name: 'storefront' }
   const params = new URLSearchParams(location.search)
+  const addedFlows = params.has('added-flows')
+    ? [PREVIEW_FLOWS.find(entry => entry.id === 'old-fix')!, {
+      ...entries.find(entry => entry.id === 'fix-and-review')!,
+      id: 'plugin-checks', name: 'Release checks', origin: 'user' as const,
+    }]
+    : []
   const eligibility = params.get('race-entry') === 'eligibility'
   const held = { settings: [], how: 'Native guard' }
   const runtimes = [previewRuntime('codex', 'Runtime 1'), previewRuntime('claude-code', 'Runtime 2'), previewRuntime('windsurf', 'Runtime 3')].map((one, index) => ({
@@ -74,10 +81,12 @@ export const teamStartStore = (): AppStore => {
   return new Proxy(base, { get(target, key, receiver) {
     if (key === 'agentCatalog' && eligibility) return async () => [{ key: 'runtime-4', name: 'Runtime 4', available: true, registered: false, requires: { found: true } }]
     if (key === 'modelsFor' && params.has('manual-seat')) return async () => [{ id: 'compact', displayName: 'Compact model', supportsImages: false, reasoningLevels: [] }]
-    if (key === 'flowCatalog') return async () => entries
-    if (key === 'flowSource') return async (_root: string, id: string) => TEAM_START_SOURCES[id] ?? ''
+    if (key === 'flowCatalog') return async () => [...addedFlows, ...entries]
+    if (key === 'flowSource') return async (_root: string, id: string) => id === 'old-fix' ? PREVIEW_FLOW_SOURCE['old-fix']
+      : TEAM_START_SOURCES[id === 'plugin-checks' ? 'fix-and-review' : id] ?? ''
     if (key === 'renderShape') return async (policy: FlowPolicy) => ({ source: JSON.stringify(policy), issues: [] })
     if (key === 'previewFrontDoor') return async (input: FrontDoorPreviewInput, options: { readonly publish?: boolean } = {}) => {
+      if (input.source === PREVIEW_FLOW_SOURCE['old-fix']) return base.previewFrontDoor(input, options)
       const id = Object.entries(TEAM_START_SOURCES).find(([, source]) => source === input.source)?.[0]
       const policy: FlowPolicy = input.source.startsWith('{') ? JSON.parse(input.source) as FlowPolicy
         : TEAM_START_POLICIES[id as keyof typeof TEAM_START_POLICIES] ?? TEAM_START_POLICIES['fix-and-review']

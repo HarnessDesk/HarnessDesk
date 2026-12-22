@@ -743,7 +743,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       aria-label={entry.name} title={entry.description ?? entry.name}
       origin={entry.origin === 'project' ? project : entry.origin === 'builtin' ? 'Built in' : 'Personal'}
       policy={chosen?.kind === 'saved' && chosen.id === entry.id && chosen.origin === entry.origin && compiled?.format === 'agents' ? compiled.flow : entry.policy}
-      summary={entry.problem ?? shapeSummary(entry)} selected={chosen?.kind === 'saved' && chosen.id === entry.id && chosen.origin === entry.origin}
+      summary={entry.problem ?? (entry.format === 'legacy' ? 'Update this Flow before starting a Team.' : shapeSummary(entry))}
+      selected={chosen?.kind === 'saved' && chosen.id === entry.id && chosen.origin === entry.origin}
       disabled={starting || policyPending || readingAccounts || !!created} onClick={() => { selectionRequested.current = true; void choose(entry) }} />
   const plainCard = <FlowCard empty name="Just a Team" aria-label="Just a Team" origin="Built in" summary="A shared board for several agents; no fixed steps." selected={plainTeam} disabled={starting || !!created || policyPending || readingAccounts} onClick={() => { selectionRequested.current = true; choosePlainTeam() }} />
   const group = (name: string, list: readonly FlowEntry[]) => list.length > 0 && <section className={styles.section} aria-label={name}>
@@ -851,7 +852,11 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           </>} />
           <Search label="Search Flows" placeholder="Search Flows…" value={query} onChange={value => { setQuery(value); setActiveCard(0) }} />
           {completeCatalog && showPlain && <FlowCardGrid>{plainCard}</FlowCardGrid>}
-          {completeCatalog ? <>{group('This project', sections.project)}{group('Most used', sections.most)}{group('More Flows', sections.more)}</> : <FlowCardGrid>{showPlain && plainCard}{cards.map(flowCard)}</FlowCardGrid>}
+          {completeCatalog ? <>{group('This project', sections.project)}{group('Most used', sections.most)}{group('More Flows', sections.more)}</> : <FlowCardGrid>
+            {cards.filter(entry => entry.origin !== 'builtin').map(flowCard)}
+            {showPlain && plainCard}
+            {cards.filter(entry => entry.origin === 'builtin').map(flowCard)}
+          </FlowCardGrid>}
           {unlisted !== null && <Banner measure="container" tone="danger" title="These Flows could not be read" actions={recovery(unlisted)}>{said(unlisted)}</Banner>}
           {entries === null && !unlisted && <div aria-label="Loading Flows" aria-busy="true"><Rows><Row title="Reading Flows…" /><Row title="Reading project choices…" /></Rows></div>}
           {draftCard && <FlowCardGrid><FlowCard name={draftCard.name} aria-label={draftCard.name} origin="Draft" policy={compiled?.format === 'agents' ? compiled.flow : undefined} summary={compiled?.format === 'agents' ? compiled.flow.summary ?? compiled.flow.description ?? '' : ''} selected disabled={locked || policyPending || readingAccounts} onClick={() => {}} /></FlowCardGrid>}

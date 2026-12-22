@@ -90,6 +90,15 @@ const kept = new Map<string, ArtifactFacts>([
 
 const jobStore = previewStore({ home: '/preview', tasks: new Map([[PREVIEW_SESSION_KEY, tasks]]), pluginJobs: jobs, plugins: [plugin] })
 jobStore.refreshTasks = async () => 'loaded'
+jobStore.readJob = async (id) => {
+  const job = jobs.find(entry => entry.id === id)
+  if (!job) throw new Error('Job not found.')
+  const task = tasks.find(entry => entry.id === id)
+  return {
+    job, log: task?.output ?? '', logTruncated: task?.outputTruncated ?? false,
+    artifacts: job.artifacts.flatMap(reference => kept.get(reference) ?? []),
+  }
+}
 jobStore.readArtifact = async (_owner, reference, offset, length) => {
   const found = kept.get(reference)
   if (!found) throw new Error(`No artifact ${reference}.`)
@@ -102,10 +111,10 @@ jobStore.readArtifact = async (_owner, reference, offset, length) => {
 export const PluginJobFrames = () => (
   <>
     <Frame id="panel-job-card" title="Side panel — a plugin job among Background tasks">
-      <div className="h-[460px]">
+      <div className="w-[280px] max-w-full">
         <StoreProvider store={jobStore}>
           <PaneProvider scope={{ paneId: 'job-tasks' as never, view: { kind: 'conversation', session: PREVIEW_SESSION_KEY } as never, sessionKey: PREVIEW_SESSION_KEY }}>
-            <BackgroundTasksView />
+            <BackgroundTasksView card />
           </PaneProvider>
         </StoreProvider>
       </div>

@@ -22,6 +22,8 @@ import { useSessionKey, useSnapshot } from '../state/context'
 export interface SlotProps {
   /** Set when the occupant came from a plugin rather than a built-in feature. */
   readonly contribution?: CapabilityContribution
+  /** The default fold for an inline sidebar panel, before any saved choice. */
+  readonly sidebarPanelOpen?: boolean
 }
 
 export type SlotComponent = ComponentType<SlotProps>
@@ -152,7 +154,8 @@ export const Slot = ({
   return (
     <>
       {occupants.map(({ key, component: Component, contribution }) => (
-        <Component key={key} {...(contribution ? { contribution } : {})} />
+        <Component key={key} {...(contribution ? { contribution } : {})}
+          {...(name === 'sidebar.panel' ? { sidebarPanelOpen: occupants.length === 1 } : {})} />
       ))}
     </>
   )

@@ -11343,6 +11343,9 @@ export class AppStore {
         panelsCollapsed: Array.isArray(rawList?.panelsCollapsed)
           ? rawList.panelsCollapsed.filter((entry): entry is string => typeof entry === 'string')
           : [],
+        panelsExpanded: Array.isArray(rawList?.panelsExpanded)
+          ? rawList.panelsExpanded.filter((entry): entry is string => typeof entry === 'string')
+          : [],
         othersOpen: rawList?.othersOpen === true,
         forgottenFolders: Array.isArray(rawList?.forgottenFolders)
           ? rawList.forgottenFolders.filter((entry): entry is string => typeof entry === 'string')

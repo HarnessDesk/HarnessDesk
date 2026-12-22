@@ -53,7 +53,7 @@ import { TeamRecordFrames } from './frames-team-record'
 import { TeamWordsRepairPreview } from './team-words-repairs-fixture'
 import { TeamsPageFrames } from './frames-teams-page'
 import { CliInstallFrame } from './frames-cli-install'
-import { StrictMode, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { lazy, StrictMode, Suspense, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { GUIDES_MODES, useGuides, useGuidesMode } from '../design/explorer/guides'
 import { requestedSteps, runSceneSteps } from './scene-steps'
@@ -1382,6 +1382,8 @@ const RunPreview = () => {
   return <><RunViewFrames />{params.has('run-inspector') && <RunInspectorFrames />}</>
 }
 
+const PluginJobFrames = lazy(async () => ({ default: (await import('./plugin-jobs-fixture')).PluginJobFrames }))
+
 /** Focused browser contracts opt in; the complete catalogue remains the default. */
 const IsolatedPreview = () => {
   const params = new URLSearchParams(window.location.search)
@@ -1395,6 +1397,7 @@ const IsolatedPreview = () => {
   else if (params.has('run-inspector')) frames = <RunInspectorFrames />
   else if (params.has('side-by-side')) frames = <SideBySideFrames />
   else if (params.has('composer-slots')) frames = <ComposerSlotsFrames />
+  else if (params.has('plugin-jobs')) frames = <Suspense fallback={null}><PluginJobFrames /></Suspense>
   else throw new Error('Unknown isolated preview: name a supported fixture')
   return <div className="min-h-full bg-background p-4 text-foreground">
     <PreviewTheme />

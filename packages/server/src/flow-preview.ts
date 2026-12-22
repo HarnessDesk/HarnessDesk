@@ -173,7 +173,7 @@ const fingerprint = (input: { compiled: CompiledFlow; seats: readonly FlowPrevie
   })
 
 /** Why an old-format flow's preview carries no start token: the one thing that makes it startable here. */
-export const LEGACY_START = 'This flow uses the old format, so it cannot start a new Goal. Update it from the project’s Flows list first.'
+export const LEGACY_START = 'This Flow uses the old format, so it cannot start a new Team. Update it from the project’s Flows list first.'
 
 const emptyPreview = (problems: readonly FlowProblem[]): FlowPreview => ({
   token: null,
@@ -335,7 +335,7 @@ export class FlowPreviews {
       : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedRoles(options.independent))
     if (built.compiled.document.format === 'agents' && built.compiled.document.flow.base &&
       frontDoor && (frontDoor.goal || frontDoor.target.resolved)) {
-      return { ...built, token: null, problems: [...built.problems, { level: 'error', at: 'base', text: 'A Flow with a remote base starts a new Goal from the project. Remove base to review a target or reuse a Goal.' }] }
+      return { ...built, token: null, problems: [...built.problems, { level: 'error', at: 'base', text: 'A Flow with a remote base starts a new Team from the project. Remove base to review a target or use an existing Team.' }] }
     }
     const errors = built.problems.filter((one) => one.level === 'error')
     let token: string | null = null

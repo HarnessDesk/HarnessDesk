@@ -153,18 +153,15 @@ export const BackgroundTasksView = ({ card = false, jobs = true }: { card?: bool
             />
       )
     ) : (
-          <TaskStack>
-            {running.map((task) => (
+          <TaskStack key={key}>
+            {[...running, ...finished].map((task) => (
               <TaskCard
                 key={task.id}
                 task={task}
                 now={now}
                 card={card}
-                onStop={() => void store.stopTask(task.id, key ?? undefined)}
+                onStop={!isFinishedTask(task) ? () => void store.stopTask(task.id, key ?? undefined) : undefined}
               />
-            ))}
-            {finished.map((task) => (
-              <TaskCard key={task.id} task={task} now={now} card={card} />
             ))}
           </TaskStack>
     )}
@@ -220,6 +217,7 @@ const TaskCard = ({
   card?: boolean
 }) => {
   const key = useSessionKey()
+  const [logOpen, setLogOpen] = useState(false)
   const url = namedServerUrl(task)
   if (task.server) task = { ...task, label: sanitizeText(task.server.name), command: sanitizeText(task.command ?? ''), output: sanitizeText(task.output ?? '') }
   // A plugin's job: every word in it is the plugin's, and is read as such.
@@ -229,8 +227,10 @@ const TaskCard = ({
   const meta = [taskKindWord(task), taskStateWord(task), task.job && !done ? jobPercent(task.job.progress) : '', elapsed].filter(Boolean).join(' · ')
   // A finished job with nothing logged has nothing to fetch: no plate at all.
   const hasBlock = Boolean(task.command) || task.output !== undefined || (!done && !task.job) || (!done && task.job?.state === 'running')
+  const showLog = task.job && hasBlock
+  const canStop = onStop && task.stoppable
 
-  const plate = hasBlock ? (
+  const plate = hasBlock && (!task.job || logOpen) ? (
     <CodeBlock
       {...(task.command ? { command: task.command, copyLabel: `Copy the command for ${task.label}` } : {})}
       {...(task.output !== undefined ? { output: task.output.length > 0 ? task.output : '(no output)' } : {})}
@@ -264,8 +264,10 @@ const TaskCard = ({
         {...(task.job ? { ask: jobReason(task.job, done, task.summary), askLines: 'all' as const } : {})}
         meta={task.server ? undefined : meta}
         tooltip={task.server ? task.command : taskTooltip(task)}
-        trail={
-          onStop && task.stoppable ? (
+        trail={showLog || canStop ? <>
+          {showLog && <Button variant="ghost" size="xs" aria-label={`Log for ${task.label}`} aria-expanded={logOpen}
+            title={logOpen ? 'Hide the job log' : 'Show the job log'} onClick={() => setLogOpen(open => !open)}>Log</Button>}
+          {canStop && (
             <Button
               variant="destructive"
               size="xs"
@@ -275,8 +277,8 @@ const TaskCard = ({
             >
               <StopIcon size={11} />
             </Button>
-          ) : undefined
-        }
+          )}
+        </> : undefined}
       />
       {plate && (card ? <SectionBody spacing="inline">{plate}</SectionBody> : plate)}
     </TaskFrame>

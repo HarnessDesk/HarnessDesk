@@ -7,6 +7,11 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- Plugin panels fold and scroll in their own sidebar area, leaving Projects visible.
+- Sidebar conversations show the start of their titles unless nearby titles share the same opening.
+- Background jobs show their result and duration, with raw output behind Log.
+- New Team shows project and personal Flows before built-ins and tells you when a Flow needs updating.
+
 - **A plugin's own screen uses the desk's typeface.** It fell back to a serif face, because the desk's font setting never reached the page.
 - **⌘F finds text in a terminal.** With a terminal focused, ⌘F opens a find bar in that pane that highlights every match in its output and scrollback, says which match you are on or "No results", and steps with Enter and Shift-Enter. Escape closes it and gives the terminal the keyboard back; Control-F still goes to the shell.
 - **The phone's done-today and Dashboard finished counts no longer come out low.** An ongoing conversation could lower the count of finished work when its live update time differed from the activity time the desk had saved.

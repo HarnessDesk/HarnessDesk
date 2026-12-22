@@ -34,7 +34,7 @@ import {
 } from '../design'
 import { Suspense, useContext, useEffect, useMemo, useState, type ReactNode, type ComponentProps } from 'react'
 
-import { actionLabel, type PluginAction, type SessionKey, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
+import { actionLabel, pluginIdOfOwner, type PluginAction, type SessionKey, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
 
 import { commandScope, contributionsHere } from '../lib/contributions'
 import { useSnapshot, useStore } from '../state/context'
@@ -538,14 +538,8 @@ export const Block = ({ block }: { block: UiBlock }) => {
 }
 
 /**
- * The chrome around a panel in a fixed slot: a title that folds it away, and
- * a body that scrolls inside its own height.
- *
- * Both exist for the same reason. The sidebar is one column, and a panel with
- * nine tasks in it took half of that column away from the session list with
- * no scrollbar of its own and no way to put it down. A panel is now at most a
- * few rows tall before it scrolls, and its title is the control that folds
- * it — which is where a person reaches for one.
+ * The chrome around a panel in a fixed slot. Its title folds it away, and
+ * the sidebar allots a shared scroll area to all its inline panels.
  *
  * `id` is what the fold is remembered under, so it must be stable across the
  * panel's own updates: a plugin re-registers its panel to change the data,
@@ -555,29 +549,39 @@ export const Block = ({ block }: { block: UiBlock }) => {
 export const PanelSection = ({
   id,
   title,
+  sidebarPanelOpen,
+  legacyId,
   children,
 }: {
   id: string
   title: string | undefined
+  sidebarPanelOpen?: boolean
+  legacyId?: string
   children: ReactNode
 }) => {
   const inTool = useMount()?.area === 'right'
   const store = useStore()
-  const collapsed = useSnapshot().listPrefs.panelsCollapsed
-  const open = !collapsed.includes(id)
+  const { panelsCollapsed, panelsExpanded } = useSnapshot().listPrefs
+  const isCollapsed = (entry: string) => entry === id || entry === legacyId
+  const open = !panelsCollapsed.some(isCollapsed) && (panelsExpanded.includes(id) || (sidebarPanelOpen ?? true))
   const toggle = (): void => {
     store.setListPrefs({
-      panelsCollapsed: open ? [...collapsed, id] : collapsed.filter((entry) => entry !== id),
+      panelsCollapsed: open ? [...panelsCollapsed, id] : panelsCollapsed.filter(entry => !isCollapsed(entry)),
+      ...(sidebarPanelOpen !== undefined ? {
+        panelsExpanded: open ? panelsExpanded.filter(entry => entry !== id) : [...panelsExpanded, id],
+      } : {}),
     })
   }
 
   if (inTool) return <ToolSection label={title ?? 'Plugin'}>{children}</ToolSection>
   return (
-    <Section variant="panel" className={styles.section} aria-label={title}>
+    <Section variant="panel" className={styles.section} aria-label={title}
+      data-inline-folded={sidebarPanelOpen !== undefined && !open ? '' : undefined}>
       {title && (
-<Button
+        <Button
           type="button"
           variant="row" size="row" className={styles.sectionTitle}
+          aria-label={title}
           aria-expanded={open}
           title={open ? `Hide ${title}` : `Show ${title}`}
           onClick={toggle}
@@ -594,16 +598,18 @@ export const PanelSection = ({
   )
 }
 
-const Panel = ({ contribution }: SlotProps) => {
-  const data = contribution?.kind === 'ui' ? contribution.data : undefined
+const Panel = ({ contribution, sidebarPanelOpen }: SlotProps) => {
+  if (contribution?.kind !== 'ui') return null
+  const { data, label, owner } = contribution
   if (!isPanelData(data)) return null
+  const legacyId = `${owner}:${label}`
   return (
-    <PanelOwner.Provider value={contribution ? String(contribution.owner) : null}>
+    <PanelOwner.Provider value={String(owner)}>
       <PanelSection
-        /* The owner and the label, never the contribution id: the id is
-           reissued on every update the plugin makes. */
-        id={`${String(contribution?.owner ?? '')}:${contribution?.kind === 'ui' ? contribution.label : ''}`}
-        title={data.title}
+        id={sidebarPanelOpen === undefined ? legacyId : `${pluginIdOfOwner(String(owner))}:${label}`}
+        legacyId={legacyId}
+        title={data.title || (sidebarPanelOpen !== undefined ? label : undefined)}
+        sidebarPanelOpen={sidebarPanelOpen}
       >
         {data.blocks.map((block, index) => (
           <Block key={index} block={block} />

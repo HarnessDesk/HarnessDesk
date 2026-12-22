@@ -220,6 +220,7 @@ const SessionRow = memo(({
   virtualCount,
   repeat,
   tell,
+  keepLabelEnd = false,
 }: {
   summary: SessionSummary
   now: number
@@ -231,6 +232,7 @@ const SessionRow = memo(({
    * a clipped name cannot take it with it; the number is then not needed.
    */
   tell?: string
+  keepLabelEnd?: boolean
   multiSelected?: boolean
   onSelectionMenu?: (event: ReactMouseEvent) => void
   onPick?: (summary: SessionSummary, event: ReactMouseEvent<HTMLButtonElement>) => void
@@ -368,7 +370,7 @@ const SessionRow = memo(({
       onKeyDown={event => {
         if (event.key === 'Enter') commitRename()
         if (event.key === 'Escape') { event.preventDefault(); setRenaming(false) }
-      }} />} /> : <LeftColumnRow ref={rowRef} label={label} title={facts} keepLabelEnd selected={active && !suppressSelection} multiSelected={multiSelected}
+      }} />} /> : <LeftColumnRow ref={rowRef} label={label} title={facts} keepLabelEnd={keepLabelEnd} selected={active && !suppressSelection} multiSelected={multiSelected}
       onClick={event => { if (onPick) onPick(summary, event); else void store.openSession(summary.id, { runtime: summary.runtime }) }}
       {...(tell ? { badge: <Chip tone="neutral" variant="quiet" size="sm" label={tell} /> } : {})}
       icon={<SessionHoverCard session={currentSummary}><span aria-label={agentName}>{runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}</span></SessionHoverCard>}
@@ -1939,6 +1941,19 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       return true
     })
     const rows = expanded ? allRows : foldedRows
+    // Compare only the rows the project exposes, including those just outside the virtual viewport.
+    const prefixes = new Map<SessionSummary, string>()
+    const prefixCounts = new Map<string, number>()
+    if (open) for (const row of rows) {
+      if (row.kind !== 'session') continue
+      const { summary } = row
+      const key = sessionKey(summary.runtime, summary.id)
+      const live = snapshot.sessions.get(activeSegmentKey(snapshot.conversationLineages, key))
+      const label = indexedSessionLabel(summary, live ? { title: live.title, preview: live.preview ?? firstAsk(live) } : undefined, seatLabelsOf(snapshot).get(String(key)))
+      const prefix = Array.from(label.toLowerCase()).slice(0, 20).join('')
+      prefixes.set(summary, prefix)
+      prefixCounts.set(prefix, (prefixCounts.get(prefix) ?? 0) + 1)
+    }
     if (open) selectionOrder.push(...rows.flatMap(row => row.kind === 'session' ? [row.summary] : []))
     const activeRowIndex = rows.findIndex(row => row === allRows[selectedIndex])
     const hiddenQuiet = expanded ? 0 : quietRows.size
@@ -1979,7 +1994,8 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
                 })
               }} /> : undefined}
             renderRow={(row, index) => {
-              if (row.kind === 'session') return <SessionRow key={row.summary.id} summary={row.summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(row.summary.runtime, row.summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} virtualKey={`session:${row.summary.runtime}:${row.summary.id}`} virtualIndex={index} virtualCount={rows.length} repeat={repeats.get(String(sessionKey(row.summary.runtime, row.summary.id)))} tell={tells.get(String(sessionKey(row.summary.runtime, row.summary.id)))} />
+              if (row.kind === 'session') return <SessionRow key={row.summary.id} summary={row.summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(row.summary.runtime, row.summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} virtualKey={`session:${row.summary.runtime}:${row.summary.id}`} virtualIndex={index} virtualCount={rows.length} repeat={repeats.get(String(sessionKey(row.summary.runtime, row.summary.id)))} tell={tells.get(String(sessionKey(row.summary.runtime, row.summary.id)))}
+                keepLabelEnd={(prefixCounts.get(prefixes.get(row.summary) ?? '') ?? 0) > 1} />
               const selected = activeTeam?.id === row.room.id || panes(snapshot.layout.root).some(pane => pane.view.kind === 'room' && pane.view.room === row.room.id)
               const matchingMembers = searching || snapshot.listPrefs.agent !== null
                 ? roomMembers(row.room, group.sessions, snapshot, liftedKeys, historyByKey)

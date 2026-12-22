@@ -8,7 +8,7 @@ import { sessionKey, type CapabilityContribution, type RuntimeId, type SessionId
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { installPanelComponent } from './PanelBlocks'
-import { resolveComponent } from './registry'
+import { resolveComponent, Slot } from './registry'
 
 /**
  * The block vocabulary, through the DOM.
@@ -333,6 +333,43 @@ describe('the panel as a whole', () => {
 
 describe('the section around a panel', () => {
   const blocks: readonly UiBlock[] = [{ type: 'markdown', text: 'the body' }]
+
+  it('folds a stack to named headers and remembers a panel opened before a contribution update', () => {
+    const panel = (label: string, id: string, title?: string) => ({
+      kind: 'ui', slot: 'sidebar.panel', component: 'hd.panel', order: 0,
+      owner: 'demo.panels#1', pluginId: 'demo.panels', id, label, data: { title, blocks },
+    }) as unknown as CapabilityContribution
+    const builds = panel('Builds', 'builds-1', 'Builds · Running')
+    const reports = panel('Reports', 'reports-1')
+    let snapshot: AppSnapshot = { ...emptySnapshot(), contributions: [builds] }
+    const listeners = new Set<() => void>()
+    const patch = (change: Partial<AppSnapshot>) => {
+      snapshot = { ...snapshot, ...change }
+      for (const listener of listeners) listener()
+    }
+    const store = {
+      getSnapshot: () => snapshot,
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+      setListPrefs: (prefs: Partial<AppSnapshot['listPrefs']>) => patch({ listPrefs: { ...snapshot.listPrefs, ...prefs } }),
+    } as unknown as AppStore
+    act(() => root.render(<StoreProvider store={store}><Slot name="sidebar.panel" /></StoreProvider>))
+    const headers = () => [...container.querySelectorAll('button[aria-expanded]')]
+    expect(headers()[0]?.getAttribute('aria-expanded')).toBe('true')
+    act(() => patch({ contributions: [builds, reports] }))
+    expect(headers().map(button => [button.textContent, button.getAttribute('aria-expanded')])).toEqual([
+      ['Builds · Running', 'false'], ['Reports', 'false'],
+    ])
+    expect(text()).not.toContain('the body')
+    click(headers()[0]!)
+    act(() => patch({ contributions: [panel('Builds', 'builds-2', 'Builds · Done'), reports] }))
+    expect(headers().map(button => [button.textContent, button.getAttribute('aria-expanded')])).toEqual([
+      ['Builds · Done', 'true'], ['Reports', 'false'],
+    ])
+    expect(text()).toContain('the body')
+    click(headers()[0]!)
+    act(() => patch({ contributions: [builds] }))
+    expect(headers()[0]?.getAttribute('aria-expanded')).toBe('false')
+  })
 
   it('folds from its title, keyed on the plugin and the label', () => {
     // Never the contribution id: a plugin reissues that on every update it

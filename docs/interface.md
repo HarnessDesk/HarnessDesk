@@ -738,6 +738,14 @@ A conversation is named by its title or the first thing you asked, passing
 over an agent's summary of its compacted history. A Team's Seat with no words
 of yours to name it is called by its job and Team, such as
 **Implementer · Fix the retry bug**.
+Conversation rows show the beginning of long titles. Rows in the same project
+that share the first 20 characters, ignoring case, show the ending instead.
+The full title is available on hover.
+
+Inline plugin panels share a scroll area below Projects. It uses at most
+40 percent of the sidebar and leaves room for the project list. A single panel
+starts open. With several panels, each starts folded to its heading unless
+the person has opened it before. The desk remembers each panel’s fold.
 
 Trailing marks and actions share one inset rail. **Needs you** uses the orange
 dot; errors keep their failure mark. Activity, branch, worktree and pin facts
@@ -1392,9 +1400,11 @@ wherever you are. See [background-tasks.md](background-tasks.md).
 an agent or a panel button started — a build, a render, an export a plugin
 runs for minutes ([jobs and artifacts](extending.md#jobs-and-artifacts)) —
 is a card among its conversation's background tasks: *Job*, its state in
-words (Waiting, Running, Done, Failed, Stopped, Interrupted), how far along
-it is as a figure, what it is doing on the line under its name, its log, and
-Stop while it runs. Once it is done that line names the files it made; a job
+words (Waiting, Running, Done, Failed, Stopped, Interrupted), its duration,
+how far along it is as a figure, what it is doing on the line under its
+name, and Stop while it runs. **Log** opens its output on request and keeps
+showing new lines while open. Once the job is done the line under its name
+names the files it made. A job
 that did not succeed says why, whole. Activity heads its tasks with the
 desk's **Jobs** card: every job on the desk, whoever started it and from
 wherever, each with its plugin's name, Stop on the live ones and **Log**,
@@ -3191,8 +3201,11 @@ Agent, seat and evidence actually are.
 ### The front door
 
 **New Team…** (⌘⇧N) opens one dialog from every door. It starts with the task
-and a few Flow cards with mini graphs; search and **All Flows** reveal the
-complete catalogue. Search reads a sentence the same way ⌘K does, against
+and a few Flow cards with mini graphs. Readable project Flows come first,
+followed by personal Flows, including those added by plugins, and built-ins.
+An old-format Flow says it needs updating before it can start a Team.
+Search and **All Flows** reveal the complete catalogue. Search reads a
+sentence the same way ⌘K does, against
 each Flow's name, description and roles, and what they add up to — a Flow with
 two Agent roles brings another agent; one with an independent or reviewing role
 reviews the work — so *have another agent review the work* finds **Write and
