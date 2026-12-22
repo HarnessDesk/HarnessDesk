@@ -115,7 +115,7 @@ for (const theme of WALL_THEMES) {
     await expect(tools.locator('[data-composer-track="model"]')).not.toHaveAttribute('data-folded')
     const usage = tools.locator('[data-composer-track="context"] button')
     await expect(usage).toHaveAccessibleName('Usage')
-    await expect(usage).toHaveAttribute('title', 'Usage')
+    await expect(usage).toHaveAttribute('title', 'Context window 75% full — 96K of 128K tokens')
     await expect(usage.locator('[data-role="meta"]')).toHaveCount(0)
     const model = tools.locator('[data-composer-track="model"] button')
     await expect(model).toHaveAccessibleName(/GPT-6\.2-Sol.*medium/)
@@ -130,12 +130,7 @@ for (const theme of WALL_THEMES) {
       const usage = tools.locator('[data-composer-track="context"] button')
       await expect(usage).toHaveAccessibleName('Usage')
       await expect(usage).toHaveAttribute('title', 'Usage')
-      const folded = await tools.locator('[data-composer-track="context"]').getAttribute('data-folded')
-      if (folded === null) await expect(usage.locator('[data-slot="progress-ring"]')).toBeVisible()
-      else {
-        await expect(usage.locator('[data-slot="progress-ring"]')).toHaveCount(0)
-        await expect(usage.locator('svg')).toBeVisible()
-      }
+      await expect(usage.locator('[data-slot="progress"]')).toBeVisible()
       await expect(usage.locator('[data-role="meta"]')).toHaveCount(0)
       const overflow = await usage.evaluate(button => button.getBoundingClientRect().right - button.closest('[data-composer-track]')!.getBoundingClientRect().right)
       expect(overflow, `the usage button should fit its track at ${width}px`).toBeLessThanOrEqual(1)

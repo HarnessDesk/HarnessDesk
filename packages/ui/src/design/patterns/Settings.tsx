@@ -1,7 +1,7 @@
 import { UserIcon } from '../../components/Icons'
 import { FaceBadge } from '../ui/icon-tile'
 import { Button } from '../ui/button'
-import { Children, createContext, createElement, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type FocusEventHandler, type HTMLAttributes, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
+import { Children, Fragment, createContext, createElement, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type FocusEventHandler, type HTMLAttributes, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
 
 import { READINESS_LABEL, type Readiness } from '../../lib/readiness'
 import { type Tint as AccountTint } from '../../lib/accounts'
@@ -1556,8 +1556,9 @@ export const CodeText = ({
   block?: boolean
   /** A block's own plate; only a `block` takes one. */
   ground?: 'none' | 'muted'
-  /** Fold long lines; a bare pre keeps its enclosing body's inset. */
-  wrap?: boolean
+  /** Fold long lines; a bare pre keeps its enclosing body's inset. `words`, for a command on a narrow line, folds
+      between its words: a browser also breaks after a hyphen, which leaves `--` on one line and its flag on the next. */
+  wrap?: boolean | 'words'
   /** Space the characters, for a code read aloud and typed elsewhere — a one-time code. */
   spaced?: boolean
   children: ReactNode
@@ -1570,7 +1571,9 @@ export const CodeText = ({
   ...((block || as === 'pre') && wrap ? { 'data-wrap': '' } : {}),
   ...(spaced ? { 'data-spaced': '' } : {}),
   className: cx(styles.mono, size === 'inherit' && styles.monoInherit, block && styles.monoBlock, className),
-}, children)
+}, wrap === 'words' && typeof children === 'string'
+  ? children.split(' ').map((word, index) => <Fragment key={index}>{index > 0 && ' '}<span className="inline-block max-w-full">{word}</span></Fragment>)
+  : children)
 
 /** Initials inside a row's neutral mark. They identify the thing without becoming its name. */
 export const Monogram = ({ children, className }: { children: ReactNode; className?: string }) => (

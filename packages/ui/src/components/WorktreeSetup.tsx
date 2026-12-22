@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { ActionError, Button, CodeText, Row, Rows, SectionBody, Toolbar, ToolProse, ToolSection } from '../design'
+import { ActionError, Button, CodeText, FormStack, SectionBody, SummaryItem, SummaryList, Text, Toolbar, ToolProse, ToolSection } from '../design'
 import { sanitizeText } from '../lib/sanitize'
 import { projectNeedsOpening } from '../lib/workspace-recovery'
+import { TerminalIcon } from './Icons'
 import { useProjectCommands } from './ProjectCommands'
 
 /** What a setup command is for, and where it is kept, said once where none is saved yet. */
@@ -43,16 +44,16 @@ export const WorktreeSetup = ({ root, cwd }: { root: string; cwd: string | null 
   const none = !command
   return <ToolSection key={none ? 'none' : 'saved'} label="Worktree setup" fold={none} defaultOpen={!none}
     value={commands && none ? 'None saved' : undefined}
-    valueTitle={commands && none ? 'No setup command saved for this project. Open to see what one does and save one.' : undefined}><SectionBody spacing="inline">
-    {!commands ? <ToolProse>{problem ? setupProblem(problem) : 'Reading setup command…'}</ToolProse> : <Rows><Row
-      title={command ? <CodeText>{sanitizeText(command)}</CodeText> : 'No setup command saved'}
-      desc={command ? undefined : SETUP_PURPOSE}
-      control={command ? <Button variant="outline" size="sm" disabled={busy} onClick={() => void run()}>{busy ? 'Starting…' : 'Run setup'}</Button>
-        : suggested ? <Toolbar>
+    valueTitle={commands && none ? 'No setup command saved for this project. Open to see what one does and save one.' : undefined}>
+    {!commands ? <ToolProse>{problem ? setupProblem(problem) : 'Reading setup command…'}</ToolProse>
+      : command ? <SummaryList surface="panel" keys="icon"><SummaryItem label="Command" icon={<TerminalIcon />} title={sanitizeText(command)}
+        action={<Button variant="outline" size="sm" disabled={busy} onClick={() => void run()}>{busy ? 'Starting…' : 'Run setup'}</Button>}><CodeText wrap="words">{sanitizeText(command)}</CodeText></SummaryItem></SummaryList>
+      : <SectionBody spacing="inline"><FormStack><Text role="prose" ink="secondary">{SETUP_PURPOSE}</Text><Toolbar>
+        {suggested ? <>
           <Button variant="secondary" size="sm" disabled={busy} title="Save it as this project's setup command" onClick={() => void use(suggested)}>Use <CodeText>{sanitizeText(suggested)}</CodeText></Button>
           <Button variant="ghost" size="sm" disabled={busy} onClick={edit}>Other…</Button>
-        </Toolbar>
-        : <Button variant="secondary" size="sm" onClick={edit}>Save setup command</Button>} /></Rows>}
+        </> : <Button variant="secondary" size="sm" onClick={edit}>Save setup command</Button>}
+      </Toolbar></FormStack></SectionBody>}
     {error && <ActionError>{error}</ActionError>}
-  </SectionBody></ToolSection>
+  </ToolSection>
 }

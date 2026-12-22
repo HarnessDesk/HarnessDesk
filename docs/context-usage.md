@@ -1,10 +1,10 @@
-# Context usage: the ring beside the model
+# Context usage: the bar beside the model
 
-*Designed and built 2026-08-22.*
+*Designed and built 2026-08-22 as a ring; a bar since 2026-12-22.*
 
 ## What it is
 
-A small ring in the composer toolbar, left of the model name, that fills as
+A small bar in the composer toolbar, left of the model name, that fills as
 the conversation fills the model's context window. Its accessible label says
 how full; clicking it opens a card with the numbers behind it — what is in context,
 what the last turn cost, what the session has spent, and (for metered agents)
@@ -17,12 +17,11 @@ that happens, the agent can start behaving differently — losing track of
 earlier constraints, forgetting details from twenty turns ago, or speaking
 in broader strokes.
 
-The ring is your early warning:
-- **Accent** (under 70%): context is healthy.
-- **Warning** (70% to 90%): the window is mostly spent. Context compaction
-  or history trimming will happen soon.
-- **Danger** (above 90%): compaction, truncation, or turn refusal is
-  imminent. When an agent compacts the conversation, the ring visibly drops
+The bar is your early warning:
+- **Blue** (under 90%): there is room. How much is the length of the bar, and
+  the figure is on hover and in the side panel's **Context** row.
+- **Red** (90% and above): compaction, truncation, or turn refusal is
+  imminent. When an agent compacts the conversation, the bar visibly drops
   back down on the next turn because earlier turns were compressed into a
   shorter summary.
 
@@ -33,12 +32,12 @@ only what that agent actually reported.
 
 ## Why it is built this way
 
-### The question the ring answers is "how full", not "how much"
+### The question the bar answers is "how full", not "how much"
 
 Token totals are a bill; context fill is a warning. A session that has spent
 2M tokens across forty turns may have 30K in context; one that pasted a log
 file may be at 90% after a single turn. What you need to know before sending
-the next message is the second number, so that is what the ring shows. The
+the next message is the second number, so that is what the bar shows. The
 totals are still there, a click away.
 
 ### The runtime does the arithmetic, not the renderer
@@ -61,15 +60,15 @@ It reads `contextUsed / contextWindow` and draws.
 
 ### Nothing is estimated
 
-An agent that does not report a window size gets a ring with a dashed track
+An agent that does not report a window size gets a bar with a dashed track
 and no fill, and the panel says so in the agent's name. Counting characters
 and dividing by four would give every agent a number, and the number would be
 wrong exactly when it mattered — near the limit, where tokenisers disagree
-most. The turn tail has always followed this rule; the ring does too.
+most. The turn tail has always followed this rule; the bar does too.
 
 ### The composition is reported, never derived
 
-The ring says *how full*. A second question follows immediately — *full of
+The bar says *how full*. A second question follows immediately — *full of
 what* — and only the process that assembled the request can answer it. The
 model returns four aggregates; the wire carries one total. Anything a client
 computed here (characters over four, message text it happens to have seen)
@@ -83,7 +82,7 @@ anything, it read a projection the harness already publishes.
 | Agent | Source | What it reports |
 | --- | --- | --- |
 | DeepSeek Harness | `contextBreakdown` projection from `@deepseek-ai/dsh-token-meter` | system prompt, tool schemas, messages — plus the exact tool-schema count off `request/header` |
-| Claude Code | `Query.getContextUsage({ detail: 'summary' })` on the SDK control channel | per-item loadout read at conversation start, with estimated sizes; it does not fill the ring's composition |
+| Claude Code | `Query.getContextUsage({ detail: 'summary' })` on the SDK control channel | per-item loadout read at conversation start, with estimated sizes; it does not fill the bar's composition |
 | Codex | — | its protocol reports token *kinds* (cached, reasoning), never prompt segments |
 | Cursor | — | reports neither a window nor a composition |
 
@@ -94,7 +93,7 @@ segments summed to 11,561 against an anchored 10,842. The harness says so
 itself; the flag carries that statement to the renderer instead of dropping
 it, and the renderer honours it three ways:
 
-- the segments are **their own bar**, never slices of the ring;
+- the segments are **their own bar**, never slices of the context bar;
 - each share is of the *segments*, not of the window — against a 1M window
   every part rounds to 0%, and "most of this is tool schemas" is true whichever
   estimator priced them;
@@ -117,7 +116,7 @@ ACP 0.14 has an unstable but schema'd `session/update` of kind `usage_update`
 response (`{totalTokens, inputTokens, outputTokens, cachedReadTokens?,
 cachedWriteTokens?, thoughtTokens?}`). HarnessDesk's adapter consumes both;
 HarnessDesk's two bridges emit them. Any ACP agent that adopts the same
-unstable fields gets the ring with no HarnessDesk change.
+unstable fields gets the bar with no HarnessDesk change.
 
 ACP has no slot for the *composition*, so that travels in `_meta` —
 `usage_update._meta.harnessdesk.contextBreakdown`, namespaced per ACP's own
@@ -136,13 +135,15 @@ cumulative.
 
 ## The control
 
-**Trigger.** The composer’s *Usage* button shows a 16px `ProgressRing` while
-the toolbar has room. The folded toolbar uses a static gauge icon. The ring
-uses brand colour to 70%, warning to 90% and danger above. The card's title
+**Trigger.** The composer's *Usage* button shows a small `Progress` bar
+(`ContextBar`), at every width: it is no wider than the glyphs beside it, so a
+folded toolbar keeps it. The bar is the accent blue, and danger from 90%. The
+side panel's **Context** row draws the same bar with its percentage. Hovering
+the button gives the reading in words, and so does the card. The card's title
 gives the reading: "Context window 66% full — 171K of 258K
 tokens" when the window is known; when it is not (Cursor), "1.3K tokens this
 session — Cursor Agent does not report its context window". The control is
-always drawn: before the session has any usage the ring is empty and the card
+always drawn: before the session has any usage the bar is empty and the card
 has one row, *Status — No usage yet*.
 
 **Card** (an `InfoCard`, opening above and aligned to the end, like the
@@ -204,7 +205,7 @@ pictures show the older panel ("Context window unknown" is now the row
 
 **Codex** — the only agent with plan usage, and the only one reporting
 thinking tokens separately. No composition: it cannot say what the context is
-made of, and the ring shows raw used/size rather than Codex's own
+made of, and the bar shows raw used/size rather than Codex's own
 baseline-adjusted percentage.
 
 ![The Codex context panel: 20% full, 55.2K of 272K tokens, last turn 54K in at 74% cached, 1.8K out, 600 thinking, 55.8K this session, and 5-hour and Weekly plan usage bars](images/ring-codex.png)
@@ -214,16 +215,16 @@ Harness prices only when its meter does; among the agents added since,
 OpenCode reports session cost too — [usage-dashboard.md](usage-dashboard.md)),
 and the highest cache share. Its per-item loadout is read at conversation start with summary
 detail and estimated sizes, without model token-count calls. That record does
-not feed the ring's composition.
+not feed the bar's composition.
 
 ![The Claude Code context panel: 12% full, 23K of 200K tokens, last turn 23K in at 87% cached, 40 out, 23.1K this session, cost $0.012](images/ring-claude-code.png)
 
-**Cursor** — the dashed ring. It sends turn tokens and never a window, so the
+**Cursor** — the dashed bar. It sends turn tokens and never a window, so the
 panel says so in a sentence and still shows the rows it does have. Nothing is
 guessed to fill the gap. (cursor-agent 2026.08.31 added cache read and write
 splits to turn usage, allowing the cache chip to populate when reported).
 
-![The Cursor Agent context panel: a dashed ring, "Context window unknown", the sentence "Cursor Agent does not report its context window size", last turn 1.2K in at 75% cached and 80 out, 1.3K this session](images/ring-cursor.png)
+![The Cursor Agent context panel: a dashed bar, "Context window unknown", the sentence "Cursor Agent does not report its context window size", last turn 1.2K in at 75% cached and 80 out, 1.3K this session](images/ring-cursor.png)
 
 **DeepSeek Harness** — the composition, on its own bar. The shares are of the
 segments (14 + 86 = 100), the footnote names who priced them and says plainly
@@ -237,16 +238,16 @@ different answers to "how full is it", and not one of them is a number the
 renderer could have computed: Codex nets out reasoning tokens against a window
 it names per model, Claude Code adds three cache figures together, DSH's meter
 reports a figure compaction moves, and Cursor declines the question entirely.
-The only honest way to draw one ring over all four is to let each runtime do
+The only honest way to draw one bar over all four is to let each runtime do
 its own arithmetic and render whatever comes back — which is why the fill is
 `contextUsed / contextWindow` and nothing else, and why Cursor gets a dashed
-ring and a sentence instead of a guess.
+bar and a sentence instead of a guess.
 
 Three things the survey settled that the code had only asserted:
 
-- **Cursor's dashed ring is the feature working.** "Context window unknown"
+- **Cursor's dashed bar is the feature working.** "Context window unknown"
   (today's card: "Window size unknown") plus a plain sentence naming the agent, with the token rows it *does* send
-  still shown below. An agent that says less loses the ring, not the panel.
+  still shown below. An agent that says less loses the bar, not the panel.
 - **DSH's composition obeys its own rules under real rendering.** The panel
   drew `System prompt 700 · 14%` and `Tool schemas (15) 4.3K · 86%` — shares
   of the segments, summing to 100, on their own bar, with the footnote saying
@@ -260,7 +261,7 @@ Three things the survey settled that the code had only asserted:
 
 ### Gemini CLI and Antigravity (2026-09-09)
 
-Both arrived with no ring at all, for two different reasons, and neither was
+Both arrived with no bar at all, for two different reasons, and neither was
 the renderer's.
 
 | | **Gemini CLI 0.59** | **Antigravity** (ACP server 1.1.1) |
@@ -276,7 +277,7 @@ the renderer's.
 with the totals under `_meta.quota` (`token_count.input_tokens`,
 `output_tokens`, then the same per model), leaving ACP's `usage` empty. The
 adapter reads that block by its shape when `usage` is absent. There is no
-cache or thinking split in it and no window, so the ring is the dashed one and
+cache or thinking split in it and no window, so the bar is the dashed one and
 no cache chip is drawn. Live, a one-word reply was 13,051 in and 1 out.
 
 **Antigravity**'s local harness reports usage to its ACP server, and the
@@ -305,13 +306,13 @@ store is opened read-only and only while the server holds it open: without the
 server's `-shm`, a read-only open would create one in the agent's folder, so
 such a store is left unread and the turn shows nothing rather than a guess.
 
-Neither agent says how big its window is. A model table could fill the ring,
+Neither agent says how big its window is. A model table could fill the bar,
 and the rule this document keeps is why it does not.
 
 ### The gap this survey found, and closed
 
 **Codex usage did not survive re-opening a conversation.** Switch to another
-session and back, and the ring disappeared until the next turn; the other
+session and back, and the bar disappeared until the next turn; the other
 three came back intact. It was not the store — it was that nothing ever kept
 the number. `AcpSession` returns `usage: this.#usage` from its read path
 (`packages/adapter-acp/src/runtime.ts`), so any read of an ACP session carries
@@ -334,7 +335,7 @@ Fixing Codex exposed that the survey had only measured half the question. Every
 adapter holds its usage on the **live session handle** — `AcpSession.#usage`,
 and now `CodexSession.#usage` — and a handle is exactly what a restart takes
 away. Re-opening a pane was fine for three agents because the handle was still
-there. Quit the app and come back, and *all four* returned a blank ring, because
+there. Quit the app and come back, and *all four* returned a blank bar, because
 no backend answers a read with the tokens it reported earlier: `thread/read`
 carries no token fields at all, ACP has no such request, and a `session/load`
 replays messages, not meters.
@@ -356,7 +357,7 @@ Two rules keep that honest.
   back ending on that same turn. Carry a conversation on in Codex Desktop or
   the Claude CLI and the read ends somewhere else — the number then describes
   a context that no longer exists, and it is dropped rather than drawn. This
-  is the dashed-ring rule again: a wrong number near the limit is worse than
+  is the dashed-bar rule again: a wrong number near the limit is worse than
   no number.
 
 `mergeRead` gets the same treatment for the in-process case, where an agent
@@ -365,7 +366,7 @@ upgrade — and announces it with no tokens on it. A read that says nothing abou
 tokens is silent, not empty, so what was already heard stands.
 
 What is still lost is only what was never knowable. A conversation this host has
-never watched has no record here and no tokens from the backend, so its ring
+never watched has no record here and no tokens from the backend, so its bar
 stays out until its next turn. And Cursor keeps nothing to restore *to*: its
 bridge cannot replay Cursor's history, so a restarted Cursor conversation comes
 back with an empty transcript, and a token panel floating above no messages
@@ -383,10 +384,10 @@ the app entirely and re-open each conversation cold.
 | After a full restart | 55.2K / 272K | 23K / 200K | *conversation empty* | 4.4K / 32K |
 
 Codex re-opening intact is the first fix; the restart column is the second.
-Cursor's cell is the bridge, not the ring: `cursor-acp`'s `session/load`
+Cursor's cell is the bridge, not the bar: `cursor-acp`'s `session/load`
 re-opens the chat id and replays nothing, so the pane comes back with no turns
 at all — and with no last turn to match, the guard above declines. An empty
-transcript and no ring is the consistent pair; a ring over an empty pane would
+transcript and no bar is the consistent pair; a bar over an empty pane would
 not be.
 
 ## Cache health, and why a hit ratio is not one
@@ -503,7 +504,7 @@ when it ends while a delegated child never does. The interface softens those to
   write count as zero — makes every such agent look permanently warm, which is
   the same failure as the baseline below, in the other direction.
 - **No baseline subtraction.** Codex's TUI subtracts a 12K "baseline" so a
-  fresh session reads 100% free. The ring shows raw used/size; the numbers
+  fresh session reads 100% free. The bar shows raw used/size; the numbers
   beside it are the ones the runtime sent, and the two should agree.
 - **The old `UsageMeter` in the conversation header is gone.** It divided
   the session *total* by the window — a figure that passes 100% after a long

@@ -74,7 +74,7 @@ export const ToolSection = ({ label, children, action, value, valueTitle, fold, 
   }, [fold])
   const summary = value !== undefined && value !== null
     ? <span id={`${bodyId}-summary`} data-slot="tool-section-value" title={valueTitle ?? (typeof value === 'string' ? value : undefined)}
-      className="ms-auto min-w-0 max-w-1/2 flex-1 truncate text-right tabular-nums"><Text role="muted" ink="secondary" truncate className="block"><ChipLook.Provider value="quiet">{value}</ChipLook.Provider></Text></span> : null
+      className="ms-auto min-w-0 max-w-1/2 flex-1 truncate text-right tabular-nums"><Text role="muted" ink="secondary" align="end" truncate className="block"><ChipLook.Provider value="quiet">{value}</ChipLook.Provider></Text></span> : null
   const showHeading = !hideHeading || fold || action != null || summary != null
   return <section ref={card} data-slot="tool-section" data-folded={shown ? undefined : ''} aria-label={label}
     className={cn(styles.section, "min-w-0 rounded-(--hd-panel-card-radius) border border-(--hd-panel-card-border) bg-(--hd-panel-card-fill) py-(--hd-panel-card-pad-y) [[data-slot=tool-section]+&]:shadow-[inset_0_1px_0_var(--hd-panel-card-rule)]")}>
@@ -107,6 +107,54 @@ export const ToolFold = ({ label, title, icon, value, inset = 'row', children }:
       </Button>
     </div>
     <div id={bodyId} hidden={!open}>{open && children}</div>
+  </div>
+}
+
+/**
+ * One thing in a card, on one line: its mark, its name, a short reading and an
+ * action, with whatever else there is to read behind the row.
+ *
+ * It is `ToolFold`'s row with a place for an action. The whole row opens it,
+ * and the chevron, the reading and the action keep the card's trailing edge, so
+ * the rows of every card end in the same columns. The name gives way first:
+ * it truncates, is whole on hover, and is whole on the row once that is open.
+ * `detail` is an earned second line, on the name's edge.
+ */
+export const ToolRow = ({ mark, name, title, quiet = false, reading, action, reserveAction = false, detail, foldLabel, nest = false, children, ...props }: {
+  mark: ReactNode
+  name: ReactNode
+  /** The whole of what the row shortens, on hover. */
+  title?: string | undefined
+  /** Over and done with: the name takes secondary ink. */
+  quiet?: boolean
+  reading?: ReactNode
+  /** One small control, beside the fold and never inside it. */
+  action?: ReactNode
+  /** Keep the action's place empty, so readings line up with the rows that have one. */
+  reserveAction?: boolean
+  detail?: ReactNode
+  /** What pressing the row opens, for a reader who cannot see the row. */
+  foldLabel?: string
+  /** What opens is more rows of the same list: they stand in under this row's name. */
+  nest?: boolean
+  children?: ReactNode
+} & Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style' | 'title'>) => {
+  const [open, setOpen] = useState(false)
+  const bodyId = useId()
+  // A row that is open keeps its fold even if what it held goes away, so the focus on it is not lost.
+  const folds = (children !== undefined && children !== null) || open
+  return <div data-slot="tool-row" {...props}>
+    <div data-tool-row-line="" className="relative flex min-h-(--hd-panel-row-h) min-w-0 items-center gap-(--hd-space-2) px-(--hd-inset-row)" title={folds ? undefined : title}>
+      {folds && <Button variant="ghost" size="content-min" bordered={false} data-disclosure="" title={title} aria-label={foldLabel} aria-expanded={open} aria-controls={bodyId}
+        className="hd-no-drag absolute inset-x-(--hd-space-1) inset-y-0 aria-expanded:bg-transparent aria-expanded:hover:bg-(--hd-hover)" onClick={() => setOpen(value => !value)} />}
+      <span data-slot="tool-row-mark" className="pointer-events-none relative grid size-4 shrink-0 place-items-center text-(--hd-secondary-foreground) [&_svg]:max-h-4 [&_svg]:max-w-4">{mark}</span>
+      <Text data-tool-row-name="" role="prose" ink={quiet ? 'secondary' : 'primary'} truncate={!open} className={cn('pointer-events-none relative min-w-0 flex-1', open && 'py-(--hd-space-1) [overflow-wrap:anywhere]')}>{name}</Text>
+      {reading !== undefined && reading !== null && <Text role="muted" ink="secondary" numeric data-tool-row-reading="" className="pointer-events-none relative shrink-0">{reading}</Text>}
+      {(action != null || reserveAction) && <span data-slot="tool-row-action" className="relative -mx-(--hd-space-1) flex min-w-(--hd-target-min) shrink-0 items-center justify-end">{action}</span>}
+      {folds && <span aria-hidden="true" className="pointer-events-none relative flex shrink-0 items-center"><DisclosureChevron open={open} size="sm" placement="trailing" /></span>}
+    </div>
+    {detail != null && <div data-slot="tool-row-detail" className="-mt-(--hd-space-1) min-w-0 wrap-anywhere pe-(--hd-inset-row) pb-(--hd-space-1) ps-[calc(var(--hd-inset-row)_+_var(--hd-space-6))]">{detail}</div>}
+    <div id={bodyId} hidden={!open} data-slot="tool-row-body" className={nest ? 'ps-(--hd-space-6)' : undefined}>{open && children}</div>
   </div>
 }
 

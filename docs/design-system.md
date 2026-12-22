@@ -3330,6 +3330,19 @@ note (`ToolProse`), buttons (`ToolBodyControls`). A bare `Button`, `Text` or
 
 The rest of a card behind one quiet line: "All facts", "Show all".
 
+### `ToolRow`
+
+`packages/ui/src/design/patterns/ToolBody.tsx`
+
+One thing in a card, on one line: its mark, its name, a short reading and an
+action, with whatever else there is to read behind the row.
+
+It is `ToolFold`'s row with a place for an action. The whole row opens it,
+and the chevron, the reading and the action keep the card's trailing edge, so
+the rows of every card end in the same columns. The name gives way first:
+it truncates, is whole on hover, and is whole on the row once that is open.
+`detail` is an earned second line, on the name's edge.
+
 ### `ToolGroup`
 
 `packages/ui/src/design/patterns/ToolBody.tsx`
@@ -3451,7 +3464,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1900 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1898 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
