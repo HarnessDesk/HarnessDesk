@@ -130,14 +130,6 @@ try {
   let about
   let relaunchError
   try {
-  // `launchDesk` returns as soon as the renderer store exists. Preferences are
-  // loaded immediately afterwards, so wait for hydration instead of sampling
-  // the store's construction-time `system` default.
-  for (let attempt = 0; attempt < 120; attempt += 1) {
-    const theme = await desk.cdp.eval(`${STORE}.getSnapshot().theme`)
-    if (theme === chosenTheme) break
-    await sleep(250)
-  }
   const readRelaunch = () => desk.cdp.json(`(() => ({
     theme: ${STORE}.getSnapshot().theme,
     dark: document.body.hasAttribute('data-hd-dark-theme'),
@@ -153,7 +145,17 @@ try {
     corners: document.body.dataset.hdCorners ?? '',
     interface: document.body.dataset.hdInterface ?? '',
   }))()`)
-  relaunch = await readRelaunch()
+  // `launchDesk` returns as soon as the renderer store exists. Preferences load
+  // after that, and the body attributes are set by effects that run after the
+  // render that follows the store change. Wait for what the assertions below
+  // read, not for the store alone; a persistent mismatch fails them.
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    relaunch = await readRelaunch()
+    if (relaunch.theme === chosenTheme && relaunch.dark === (chosenTheme === 'dark')
+      && relaunch.palette === 'editorial' && relaunch.accent === 'violet'
+      && relaunch.corners === 'round' && relaunch.interface === 'studio') break
+    await sleep(250)
+  }
   assert.equal(relaunch.theme, chosenTheme, 'appearance did not persist through a real app relaunch')
   assert.equal(relaunch.dark, chosenTheme === 'dark', 'the persisted theme was not applied to the native renderer root')
   assert.ok(relaunch.dragRegions > 0, 'the native window has no draggable chrome')
