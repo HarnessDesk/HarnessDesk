@@ -4,6 +4,7 @@ import { Button, CopyButton, InlineParts, Row, Rows, ToolSection, Toolbar } from
 import { commandLine } from '../lib/command-line'
 import { conversationServers } from '../lib/conversation-servers'
 import { sanitizeText } from '../lib/sanitize'
+import { withTranscriptOutput } from '../lib/tasks'
 import { useSessionKey, useSnapshot, useStore } from '../state/context'
 import { useNow } from './SubagentFlow'
 import { TaskRow } from './TaskRow'
@@ -62,13 +63,13 @@ export const ConversationServers = ({ sessionKey: explicit, cwd, compact = false
   onOpen?: (url: string) => void
   otherwise?: ReactNode
 }) => {
-  const store = useStore()
+  const store = useStore(), { sessions } = useSnapshot()
   const servers = useConversationServers(explicit, cwd)
   const now = useNow(!compact && servers.length > 0)
   if (!servers.length) return <>{otherwise}</>
   const copyFailed = () => store.notice('warning', 'The URL could not be copied.')
   if (!compact) return <ToolSection label="Servers" fold value={servers.length}>{servers.map(({ task, urls, key }) => <TaskRow key={JSON.stringify([key, task.id])}
-    task={task} now={now} name={sanitizeText(task.server?.name ?? shellCommandLineOf(task.command!))} onStop={() => { void store.stopTask(task.id, key) }}
+    task={withTranscriptOutput(task, sessions.get(key))} now={now} name={sanitizeText(task.server?.name ?? shellCommandLineOf(task.command!))} onStop={() => { void store.stopTask(task.id, key) }}
     detail={urls.length > 0 ? urls.map(url => <InlineParts key={url} wrap={false}>
       <ServerAddress owner={key} url={url} onOpen={onOpen} short /><CopyButton text={url} label={`Copy ${url}`} onError={copyFailed} />
     </InlineParts>) : undefined} />)}</ToolSection>

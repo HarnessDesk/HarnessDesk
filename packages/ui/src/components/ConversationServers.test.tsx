@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { sessionBrowserProfile, sessionKey, type BackgroundTask } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, sessionKey, type BackgroundTask, type Session } from '@harnessdesk/protocol'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { StoreProvider } from '../state/context'
 import { ConversationServers } from './ConversationServers'
@@ -51,6 +51,24 @@ it('opens a running server where it is asked to, and offers the fallback only wh
     expect(store.openBrowser).not.toHaveBeenCalled()
     snapshot.tasks = new Map([[owner, [{ ...task, state: 'completed' }]]]); paint()
     expect(host.textContent).toBe('Run the project')
+  } finally { act(() => root.unmount()); host.remove() }
+})
+
+it('keeps the startup output a reopened conversation still holds for its recovered server', () => {
+  const owner = sessionKey('alpha', 'owned')
+  // Recovered by its process handle, with no output carried: only the transcript has what it printed.
+  const task: BackgroundTask = { id: 'serve-process', label: 'Dev', kind: 'command', state: 'running', command: 'pnpm dev', stoppable: true }
+  const transcript = { id: 'owned', turns: [{ id: 'turn', status: 'completed', items: [
+    { id: 'other', type: 'command', processId: 'other-process', command: 'pnpm dev', output: 'unrelated output' },
+    { id: 'startup', type: 'command', processId: 'serve-process', command: 'pnpm dev', output: 'Preview ready' },
+  ] }] } as unknown as Session
+  const snapshot = { ...emptySnapshot(), runtimes: [{ id: 'alpha', capabilities: { backgroundTasks: true } }], tasks: new Map([[owner, [task]]]), sessions: new Map([[owner, transcript]]) }
+  const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, refreshTasks: vi.fn(), stopTask: vi.fn(), openBrowser: vi.fn() } as unknown as AppStore
+  const host = document.createElement('div'), root = createRoot(host); document.body.append(host)
+  try {
+    act(() => root.render(<StoreProvider store={store}><ConversationServers sessionKey={owner} /></StoreProvider>))
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Log for pnpm dev"]')!.click())
+    expect(host.querySelector('[data-slot="code-block-body"]')?.textContent).toBe('Preview ready')
   } finally { act(() => root.unmount()); host.remove() }
 })
 

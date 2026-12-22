@@ -5,7 +5,7 @@ import { isFinishedTask, type BackgroundTask } from '@harnessdesk/protocol'
 
 import { conversationServers, namedServerUrl } from '../lib/conversation-servers'
 import { ActionError, Button, Chip, EmptyState, SectionBody, Text, ToolRow, ToolSection } from '../design'
-import { attentionTitle, jobPercent, jobReason, jobSub, needsAttention, splitTasks, taskElapsed, taskKindWord, tasksCount, taskStateWord, taskTooltip } from '../lib/tasks'
+import { attentionTitle, jobPercent, jobReason, jobSub, needsAttention, splitTasks, taskElapsed, taskKindWord, tasksCount, taskStateWord, taskTooltip, withTranscriptOutput } from '../lib/tasks'
 import { useActiveSession, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { ServerAddress } from './ConversationServers'
 import { BackgroundIcon, CheckIcon } from './Icons'
@@ -69,23 +69,7 @@ export const BackgroundTasksView = ({ card = false, jobs = true, servers = true 
     const listed = new Set(conversationServers(kept.filter((task) => keepsTasks || task.server)).map(({ task }) => task.id))
     return kept.filter((task) => !listed.has(task.id))
   }, [heldTasks, jobs, servers, keepsTasks])
-  const tasks = useMemo(() => {
-    if (!session || !registeredTasks.some(task => task.kind === 'command' && task.output === undefined)) return registeredTasks
-    const byItem = new Map<string, string>()
-    const byProcess = new Map<string, string>()
-    for (const turn of session.turns) for (const item of turn.items) {
-      if (item.type !== 'command' || !item.output) continue
-      byItem.set(item.id, item.output)
-      if (item.processId) byProcess.set(item.processId, item.output)
-    }
-    return registeredTasks.map(task => {
-      if (task.kind !== 'command' || task.output !== undefined) return task
-      // A recovered task may only have its process handle. Never match by
-      // command text: multiple tasks can start the same command.
-      const output = task.itemId ? byItem.get(task.itemId) : byProcess.get(task.id)
-      return output ? { ...task, output } : task
-    })
-  }, [registeredTasks, session])
+  const tasks = useMemo(() => registeredTasks.map((task) => withTranscriptOutput(task, session)), [registeredTasks, session])
   const [now, setNow] = useState(() => Date.now())
   const [read, setRead] = useState<{ key: typeof key; state: 'reading' | 'loaded' | 'unsupported' | 'failed' }>({ key, state: 'reading' })
   const [readAgain, setReadAgain] = useState(0)
