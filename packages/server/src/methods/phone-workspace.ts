@@ -33,7 +33,7 @@ export const phoneWorkspaceMethods = {
   },
   // The desk strip's own answers for waiting replies: continue a held queue, take one back, or discard them all.
   'workspace/session/queue': (ctx, params) => ctx.phoneWork.sessionQueue(params),
-  'workspace/session/changes': (ctx, params) => ctx.phoneWork.sessionChanges(params, address => sessionChanges(ctx, address)),
+  'workspace/session/changes': (ctx, params) => ctx.phoneWork.sessionChanges(params, (address, session) => sessionChanges(ctx, address, session)),
   'workspace/thread/photos': (ctx, params) => ctx.phoneWork.threadPhotos(params),
   'workspace/thread/read': (ctx, params) => ctx.phoneWork.threadReadForPhone(params),
   'workspace/question/answer': (ctx, params) => ctx.phoneWork.questionAnswer(params),

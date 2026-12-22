@@ -17,6 +17,7 @@ move is real work and is not news to a person weighing an upgrade.
 - Merging an attempt names the attempt and a short commit.
 - New Team waits for an agent that cannot list its models once, not twice each time it opens.
 - Each attempt in a comparison is named by the model it ran on, also when its seat was left on the agent's own model.
+- A conversation that was sent notes on its changes no longer warns, after a restart, that its activity could not be saved.
 - A machine you open for the first time says Connecting, not Reconnecting.
 - **A phone can answer when an agent wants to start a server.** Its Allow once was refused, so the agent waited until somebody reached the desk. The question now has an Allow once for that start, and the phone shows the command.
 - **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.

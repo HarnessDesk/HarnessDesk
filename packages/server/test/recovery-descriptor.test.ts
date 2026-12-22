@@ -57,9 +57,9 @@ test('descriptor user matching hints follow the reducer raw and folded normaliza
   const { wrapContext } = await import('@harnessdesk/protocol')
   const session: Session = { runtime: runtimeId('fake'), id: sessionId('s'), cwd: '/x', createdAt: 1, updatedAt: 2,
     status: { type: 'idle' }, itemsLoaded: true, turns: [{ id: turnId('t'), status: 'completed', items: [{ id: itemId('u'), type: 'userMessage',
-      content: [{ type: 'text', text: `${wrapContext('Other', 'typed words')}\n\nKeep it`, deskContext: { prefixLength: 0 } }] }] }] }
+      content: [{ type: 'text', text: `${wrapContext('Other', 'typed words')}\n\nKeep it\n`, deskContext: { prefixLength: 0 } }] }] }] }
   const replay: Session = { ...session, turns: [{ ...session.turns[0]!, items: [{ id: itemId('u'), type: 'userMessage',
-    content: [{ type: 'text', text: 'Keep it' }], context: [{ label: 'Other', text: 'typed words' }] }] }] }
+    content: [{ type: 'text', text: 'Keep it\n' }], context: [{ label: 'Other', text: 'typed words' }] }] }] }
   const a = api.recoveryDescriptor!(session).turns[0]!.items[0] as unknown as { rawTextHint: string; foldedTextHint: string }
   const b = api.recoveryDescriptor!(replay).turns[0]!.items[0] as unknown as { rawTextHint: string; candidateFoldedHint?: string }
   assert.notEqual(a.rawTextHint, b.rawTextHint)

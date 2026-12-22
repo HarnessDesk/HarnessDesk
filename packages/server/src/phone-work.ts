@@ -806,13 +806,15 @@ export class PhoneWork {
   }
 
   /** The session's change, read by the desk from its checkout: an agent that wrote its files with a script reports none. */
-  async sessionChanges(params: HostParams<'workspace/session/changes'>, read: (address: { runtime: RuntimeId; sessionId: SessionId }) => Promise<readonly { path: string; diff: string }[] | null>): Promise<HostResult<'workspace/session/changes'>> {
+  async sessionChanges(params: HostParams<'workspace/session/changes'>, read: (address: { runtime: RuntimeId; sessionId: SessionId }, session: Session) => Promise<readonly { path: string; diff: string }[] | null>): Promise<HostResult<'workspace/session/changes'>> {
     const { runtime, session } = this.#target(params.id, true, true)
-    const files = await guarded(() => read({ runtime, sessionId: session }))
+    // The desk may not have opened it since it started; what it keeps says which folder.
+    const kept = await guarded(() => this.#ports.read(runtime, session))
+    const files = await guarded(() => read({ runtime, sessionId: session }, kept))
     // What this phone may see can have changed while Git was read.
     this.#target(params.id, true, true)
     if (files === null) return refuse('This session has no change a phone can show. Open Review on the desk.')
-    return checkoutChanges(files, this.#ports.live(runtime, session).cwd ?? '', this.#ports.hasSecret)
+    return checkoutChanges(files, kept.cwd, this.#ports.hasSecret)
   }
 
   async threadRead(params: { id: string }, admit?: DispatchAdmission<string>): Promise<PhoneWorkThread> {

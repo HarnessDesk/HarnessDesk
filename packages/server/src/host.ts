@@ -8276,7 +8276,8 @@ export class Host {
         const stopped = this.#turnSignals.stopSignalFor(runtime, id)
         const signal = AbortSignal.any([asked, ...(stopped.aborted ? [] : [stopped])])
         const record = this.registry.get(runtime, id)
-        if (!record?.live || this.#disposed || signal.aborted) return false
+        // A Stop already pressed on the turn still running answers the start it caught.
+        if (!record?.live || this.#disposed || signal.aborted || (stopped.aborted && record.running.size > 0)) return false
         if (this.#sessionIndex.serversAllowed(runtime, id)) return 'always'
         const answer = await this.#askHeld(runtime, id, {
           gateway: true,

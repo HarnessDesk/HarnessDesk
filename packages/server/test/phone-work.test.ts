@@ -764,12 +764,12 @@ test('the session grant is refused for a high risk request, for a deny, and wher
 test('a phone opens a session’s change from its checkout, scrubbed, bounded and only for a session it may read', async () => {
   const r = rig()
   const asked: unknown[] = []
-  const read = (files: { path: string; diff: string }[] | null) => async (address: unknown) => { asked.push(address); return files }
+  const read = (files: { path: string; diff: string }[] | null) => async (address: unknown, session: { cwd: string }) => { asked.push(address, session.cwd); return files }
   const changes = await r.work.sessionChanges({ id: key }, read([
-    { path: 'web/app.js', diff: `--- a/web/app.js\n+++ b/web/app.js\n@@ -1,2 +1,3 @@\n keep\n-const at = '${CWD}/x'\n+const token = 'sk-abcdefghijklmnop'\n+const at = 2\n` },
+    { path: 'web/app.js', diff: `--- a/web/app.js\n+++ b/web/app.js\n@@ -1,2 +1,3 @@\n keep\n-const at = '${CWD}/x'\n+const token = read()\n+const at = 2\n` },
     { path: 'logo.png', diff: 'Binary files a/logo.png and b/logo.png differ\n' },
   ]))
-  assert.deepEqual(asked, [{ runtime: RT, sessionId: SID }])
+  assert.deepEqual(asked, [{ runtime: RT, sessionId: SID }, CWD], 'the folder comes from what the desk keeps, so a conversation nobody opened is read too')
   assert.deepEqual(changes.files.map(file => [file.path, file.added, file.removed, file.hunks.length]), [['web/app.js', 2, 1, 1], ['logo.png', 0, 0, 0]])
   assert.deepEqual(changes.files[0]!.hunks[0]!.lines.map(line => [line.kind, line.number]), [['context', 1], ['remove', 2], ['add', 2], ['add', 3]])
   assert.doesNotMatch(JSON.stringify(changes), /sk-abcdef|\/home\/|\/Users\//)
@@ -789,12 +789,14 @@ test('a session’s change names every file and sends no line of one that holds 
   const changes = await r.work.sessionChanges({ id: key }, async () => [
     added('.env.local', 'DB_PW=correct-horse'),
     added('deploy/server.pem', 'correct-horse'),
+    added('docker/prod.env', 'DB_PW=correct-horse'),
+    { path: 'notes.txt', diff: '@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+key sk-abcdefghijklmnop correct-horse\n' },
     { path: 'settings.txt', diff: 'similarity index 90%\nrename from .env\nrename to settings.txt\n--- a/.env\n+++ b/settings.txt\n@@ -1 +1 @@\n-DB_PW=correct-horse\n+DB_PW=battery\n' },
     added('packages/server/test/phone-workspace-host.test.ts', 'one'),
     added('packages/server/test/phone-workspace-thread.test.ts', 'two', 'three'),
   ])
   assert.deepEqual(changes.files.map(file => [file.path, file.added, file.hunks.length]), [
-    ['.env.local', 1, 0], ['deploy/server.pem', 1, 0], ['settings.txt', 1, 0],
+    ['.env.local', 1, 0], ['deploy/server.pem', 1, 0], ['docker/prod.env', 1, 0], ['notes.txt', 2, 1], ['settings.txt', 1, 0],
     ['packages/server/test/phone-workspace-host.test.ts', 1, 1], ['packages/server/test/phone-workspace-thread.test.ts', 2, 1],
   ])
   assert.doesNotMatch(JSON.stringify(changes), /correct-horse|battery/)
