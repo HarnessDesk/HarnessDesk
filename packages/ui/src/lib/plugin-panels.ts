@@ -1,4 +1,6 @@
-import { splitSessionKey, type CapabilityContribution, type PluginInstance, type PluginJob, type Session, type SessionKey, type UiPanelData } from '@harnessdesk/protocol'
+import { splitSessionKey, type AgentItem, type CapabilityContribution, type PluginInstance, type PluginJob, type Session, type SessionKey, type UiPanelData } from '@harnessdesk/protocol'
+
+import { deskToolTitled } from './board-tool-note'
 
 type Panel = Extract<CapabilityContribution, { kind: 'ui' }>
 
@@ -38,12 +40,26 @@ export const sidebarPanels = (panels: readonly Panel[], plugins: readonly Plugin
   return groups
 }
 
+/**
+ * The desk's tool a call reached. Codex hands over the desk's tools under
+ * their own names; other agents reach them through the desk's server and put
+ * its name on them. A bare name from anywhere else is another tool that
+ * happens to share it.
+ */
+const deskToolOf = (item: Extract<AgentItem, { type: 'toolCall' }>): string | null =>
+  deskToolTitled(item.tool) ??
+  (item.source.kind === 'dynamic' || (item.source.kind === 'mcp' && item.source.server === 'harnessdesk') ? item.tool : null)
+
 export interface ConversationPlugin {
   readonly plugin: PluginInstance
   readonly panels: readonly Panel[]
 }
 
-/** The plugins with a screen that this conversation used, with the panels they show. */
+/**
+ * The plugins with a screen that this conversation used, with the panels they
+ * show. `contributions` are the ones that apply in this conversation
+ * (`offeredHere`): a panel scoped to another one is not this one's to show.
+ */
 export const conversationPlugins = (
   contributions: readonly CapabilityContribution[],
   plugins: readonly PluginInstance[],
@@ -55,15 +71,16 @@ export const conversationPlugins = (
   if (screens.length === 0) return []
   const called = new Set<string>()
   for (const turn of session.turns) {
-    for (const item of turn.items) if (item.type === 'toolCall' && item.source.kind !== 'builtin') called.add(item.tool)
+    for (const item of turn.items) {
+      const tool = item.type === 'toolCall' ? deskToolOf(item) : null
+      if (tool) called.add(tool)
+    }
   }
   const { runtime, id } = splitSessionKey(key)
   const started = new Set((jobs ?? []).filter(job => job.conversation?.runtime === String(runtime) && job.conversation.sessionId === String(id)).map(job => job.plugin))
-  // A bridge may put the server's name before the tool's.
-  const used = (name: string): boolean => called.has(name) || [...called].some(one => one.endsWith(`__${name}`))
   return screens.flatMap(plugin => {
     const own = contributions.filter(entry => entry.owner === plugin.instanceId)
-    if (!started.has(plugin.identity.id) && !own.some(entry => entry.kind === 'tool' && used(entry.name))) return []
+    if (!started.has(plugin.identity.id) && !own.some(entry => entry.kind === 'tool' && called.has(entry.name))) return []
     const panels = own.filter((entry): entry is Panel => entry.kind === 'ui' && entry.slot === 'sidebar.panel' &&
       entry.component === 'hd.panel' && isPanelData(entry.data) && !entry.mounts?.length)
     return panels.length ? [{ plugin, panels }] : []

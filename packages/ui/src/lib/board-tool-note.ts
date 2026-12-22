@@ -12,6 +12,10 @@ const DESK_TOOL_TITLES = [
   /^([a-z0-9_]+) \(harnessdesk MCP Server\)$/,
 ]
 
+/** The desk's tool a call is titled with, or null when the title names no tool of the desk's. */
+export const deskToolTitled = (title: string): string | null =>
+  DESK_TOOL_TITLES.map((spelling) => spelling.exec(title)?.[1]).find((name) => name !== undefined) ?? null
+
 /** The same spellings for any server's tool. Two underscores part the server from the tool; one does not. */
 const SERVER_TOOL_TITLES = [
   /^(?:mcp__)?(?<server>[A-Za-z0-9][A-Za-z0-9.-]*(?:_[A-Za-z0-9.-]+)*?)__(?<tool>[A-Za-z0-9][A-Za-z0-9_-]*)$/,

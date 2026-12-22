@@ -11,7 +11,8 @@ const panel = (id: string, label: string, over: Partial<Panel> = {}): Panel => (
 const tool = (id: string, name: string) => ({ kind: 'tool', id: contributionId(`${id}:${name}`), owner: owner(id), name }) as unknown as CapabilityContribution
 const studio = plugin('studio', 'Studio', true), exchange = plugin('exchange', 'Exchange')
 const key = sessionKey(runtimeId('agent'), sessionId('one'))
-const session = (...tools: string[]) => ({ runtime: runtimeId('agent'), id: sessionId('one'), turns: [{ items: tools.map(name => ({ type: 'toolCall', tool: name, source: { kind: 'dynamic' } })) }] }) as unknown as Session
+const called = (source: object, ...tools: string[]) => ({ runtime: runtimeId('agent'), id: sessionId('one'), turns: [{ items: tools.map(name => ({ type: 'toolCall', tool: name, source })) }] }) as unknown as Session
+const session = (...tools: string[]) => called({ kind: 'dynamic' }, ...tools)
 
 it('keeps the panels of a plugin with its own screen out of the sidebar', () => {
   const note = panel('exchange', 'Limits')
@@ -28,7 +29,10 @@ it('shows a plugin beside a conversation only when that conversation used it', (
   const shown = (one: Session, jobs: readonly PluginJob[] | null = null) => conversationPlugins(all, [studio, exchange], one, key, jobs).map(entry => entry.plugin.identity.id)
   expect(shown(session())).toEqual([])
   expect(shown(session('video_render', 'limits'))).toEqual(['studio'])
-  expect(shown(session('mcp__desk__video_render'))).toEqual(['studio'])
+  // Claude Code and Cursor name the desk's server; their own tool of that name is not the plugin's, nor is another server's.
+  for (const name of ['mcp__harnessdesk__video_render', 'video_render (harnessdesk MCP Server)']) expect(shown(called({ kind: 'builtin' }, name)), name).toEqual(['studio'])
+  expect(shown(called({ kind: 'mcp', server: 'harnessdesk' }, 'video_render'))).toEqual(['studio'])
+  for (const other of [called({ kind: 'builtin' }, 'video_render'), called({ kind: 'builtin' }, 'mcp__films__video_render'), called({ kind: 'mcp', server: 'films' }, 'video_render')]) expect(shown(other)).toEqual([])
   const job = (id: string) => [{ plugin: 'studio', conversation: { runtime: 'agent', sessionId: id } } as unknown as PluginJob]
   expect(shown(session(), job('one'))).toEqual(['studio'])
   expect(shown(session(), job('other'))).toEqual([])
