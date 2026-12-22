@@ -39,6 +39,18 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(dialog).toBeHidden()
   })
 
+  for (const scene of ['seat', 'seat-card'] as const) test(`the ${scene} stop question says what the Seat keeps and holds in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme })
+    await page.goto(`/preview.html?stop-run-dialog=${scene}&theme=${theme}`)
+    await page.evaluate(() => document.fonts.ready)
+    const dialog = page.getByRole('alertdialog', { name: 'Stop Alpha?', exact: true })
+    await expect(dialog).toContainText('Its turn ends now and the seat closes. Its conversation is kept.')
+    await expect(dialog.getByText('It holds card #3', { exact: false })).toHaveCount(scene === 'seat-card' ? 1 : 0)
+    await capture(dialog, `preview-${scene}-${theme}.png`)
+    await dialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: 'Stop seat', exact: true }).click()
+    await expect(dialog).toBeHidden()
+  })
+
   test(`a resumed Run clocks live work and a second stop freezes at its own end in ${theme}`, async ({ page }) => {
     await page.clock.install()
     let frame = await open(page, theme, 'resumed')

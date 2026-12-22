@@ -3385,11 +3385,11 @@ it('a Team menu opens the canonical Run again question and retains saved-Flow er
   expect(view.store.openTeamRoom).not.toHaveBeenCalled()
 })
 
-it('a running Team menu stops only after the canonical confirmation, including without kept Seats', async () => {
+it.each(['running', 'stalled'] as const)('a %s Team menu stops only after the canonical confirmation, including without kept Seats', async state => {
   const board = room({ id: 'stop-menu', name: 'Build' })
   const stopFlowExecution = vi.fn(async () => ({}) as never)
   const view = treeWith([board], [], [], {}, undefined, null, new Map([[board.id, triggerGoalView(board)]]), { stopFlowExecution })
-  view.update({ flowExecutions: new Map([['running-run', { id: 'running-run', goal: board.id, state: 'running', rounds: [],
+  view.update({ flowExecutions: new Map([['running-run', { id: 'running-run', goal: board.id, state, rounds: [],
     document: { format: 'agents', flow: { version: 2, name: 'Build', roles: [], rules: [], inputs: [], seed: { role: 'builder', title: 'Build' }, messaging: 'board-only', wait: 240 } },
   } as unknown as FlowExecution]]) })
   act(() => roomRow(view.container, board.name).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))

@@ -279,6 +279,13 @@ export interface TriggerArmPreview {
   readonly problems: readonly TriggerProblem[]
   /** Money is an observed stop threshold: a turn in flight may spend past it before it stops. */
   readonly moneyPolicy: 'observed-stop'
+  /**
+   * The seats this would open that a plan pays for, by their runtime's name:
+   * their cost may never be known in dollars, so the dollar limit stops them
+   * only on a cost they report. `every` when no other seat is opened. Absent
+   * when none is known to be, and from an older desk.
+   */
+  readonly planBilled?: { readonly names: readonly string[]; readonly every: boolean }
   /** The forge repository an arm binds, `owner/name`, when the trigger reads the forge and it was read. */
   readonly repository?: string | null
 }
@@ -488,6 +495,8 @@ export interface TriggerBudgetState {
   readonly spentMicros: number | null
   readonly reservedMicros: number
   readonly provenance: 'vendorMetered' | 'listPrice' | 'mixed' | 'unknown'
+  /** `spentMicros` is null only for Seats their own plan pays for, so the run goes on under its other limits. */
+  readonly planBilled?: true
   readonly closedRounds: readonly number[]
   readonly idleRounds: number
   readonly stop: { readonly reason: TriggerStopReason; readonly detail: string; readonly at: number } | null

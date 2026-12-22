@@ -4,7 +4,8 @@ import { DEFAULT_TRIGGER_DAILY_USD } from '@harnessdesk/protocol'
 import { seatWindowOf } from '../insight/attribution.js'
 import type { UsageSample } from '../ledger/insight.js'
 import { usdMicros } from './definition.js'
-import { attributeSample, goalSpend, meterSample, meterTurn, openMeter, settleConsult, type SessionMeter } from './spend.js'
+import type { PlanStanding } from '../usage/plan-standing.js'
+import { attributeSample, boundSpend, goalSpend, meterInTurn, meterSample, meterTotal, meterTurn, openMeter, settleConsult, type SessionMeter } from './spend.js'
 import type { IntakeBudget, IntakeOperation, IntakeSnapshot } from './store.js'
 
 export { CONSULT_USAGE_UNKNOWN } from './spend.js'
@@ -20,12 +21,17 @@ export { CONSULT_USAGE_UNKNOWN } from './spend.js'
  * - **Money is observed, not charged.** Spend is each Seat's attributed,
  *   source-qualified cost (`spend.ts`); unknown spend refuses further
  *   unattended dispatch, even with rounds and hours left, and never reads as
- *   zero. A turn in flight may spend past a limit before its meter reports
- *   and its interruption lands — the stop is on the observed figure.
+ *   zero. A Seat its own plan pays for is the one exception: with the plan's
+ *   window read and not used up, a missing dollar figure stops nothing, and
+ *   the allowance, rounds, hours and progress bound it (`boundSpend`). With
+ *   neither the window nor a figure known, it stops. A turn in flight may
+ *   spend past a limit before its meter reports and its interruption lands —
+ *   the stop is on the observed figure.
  * - **A daily cap on reservations.** Opening a Goal reserves its whole USD
  *   budget against today's UTC cap, in the same save as its firing; the
  *   reservation is carried past midnight and released only when the Goal's
- *   final, completely attributed spend settles — unknown keeps it. The day is
+ *   final, completely attributed spend settles — unknown keeps it, unless the
+ *   Seats it is unknown for were paid by their plans throughout. The day is
  *   read from the journal's forward-only clock, so a clock rolled back never
  *   picks an earlier day.
  * - **Stopping keeps the work.** A reached limit is recorded first — which
@@ -67,6 +73,14 @@ export function budgetRefusal(input: BudgetCheck): string | null {
   if (input.spentMicros >= input.limitMicros) return 'Out of budget: this Goal reached its spend limit.'
   return null
 }
+
+/** What a person needs to know beside "Spend is unknown", when the Seat is one a plan pays for. */
+const PLAN_WHY: Readonly<Partial<Record<PlanStanding, string>>> = {
+  unread: 'This Seat is billed by its plan, and what is left of the plan could not be read.',
+  past: 'This Seat’s plan is used up, so its work is billed on top of the plan.',
+}
+
+const PAST_PLAN_WHY = 'Some of its work was billed on top of its plan while the plan was used up.'
 
 /** Which of the stop reasons a refusal is. */
 export const stopReasonOf = (refusal: string): TriggerStopReason =>
@@ -132,6 +146,8 @@ export interface TriggerBudgetPort {
   capMicros(): number
   /** Whether the plan the Goal's Seats spend from has allowance left, as the usage service last read it; unknown refuses. */
   lane(goal: string): 'available' | 'spent' | 'unknown'
+  /** Whether this runtime's own plan pays for its work now, as the usage service last read it. */
+  plan(runtime: string): PlanStanding
   /** The trigger run on a Goal, for its round and progress counters. */
   run(goal: string): FlowExecution | null
   now(): number
@@ -178,7 +194,7 @@ export class TriggerBudgets {
     if (!budget) return { ok: false, reason: 'This Goal has no recorded trigger budget, so nothing more runs unattended.' }
     if (budget.stop) return { ok: false, reason: budget.stop.detail }
     const now = Math.max(this.#port.now(), snapshot.clock)
-    const spend = goalSpend(Object.values(budget.meters), now)
+    const spend = this.#bound(budget, now)
     const findings = run.findings
     const refused = budgetRefusal({
       now, deadline: budget.deadline,
@@ -188,11 +204,39 @@ export class TriggerBudgets {
     })
     // A pause lifts on its own: it holds work, and a resume continues it — never a stop a resume would have to undo.
     if (refused === PAUSED_STOP) return { ok: false, reason: refused, transient: true }
-    if (refused) return { ok: false, reason: spend.spentMicros === null && refused.startsWith('Spend is unknown') && spend.why ? `${refused} ${spend.why}` : refused }
+    if (refused?.startsWith('Spend is unknown')) {
+      const why = spend.runtime === null ? 'What is left of the allowance could not be read.' : [spend.why, PLAN_WHY[this.#port.plan(spend.runtime)] ?? (spend.pastPlan && PAST_PLAN_WHY)].filter(Boolean).join(' ')
+      return { ok: false, reason: why ? `${refused} ${why}` : refused }
+    }
+    if (refused) return { ok: false, reason: refused }
     if (committedToday(snapshot, utcDay(now)) > this.#port.capMicros()) return { ok: false, reason: CAP_HOLD, transient: true }
     const pendingHold = this.#holdReason(budget, run)
     if (pendingHold) return { ok: false, reason: 'This Goal waits while its interrupted work is cleaned up.', transient: true, pending: true }
     return { ok: true }
+  }
+
+  /**
+   * The spend the dollar limit is held against: a Seat its plan pays for counts for what it reported. One that worked
+   * past its plan spent money nobody has a figure for, and the plan refilling since does not say how much.
+   */
+  #bound(budget: IntakeBudget, now: number): ReturnType<typeof boundSpend> {
+    return boundSpend(Object.values(budget.meters), now, (meter) => !meter.pastPlan && this.#port.plan(meter.runtime) === 'covered')
+  }
+
+  /**
+   * The runtimes whose spend on these Goals has no figure now: what the gate
+   * lets on only while their plan pays for it, so that plan has to be read
+   * again even once their Seats have closed.
+   */
+  unreported(goals: readonly string[]): readonly string[] {
+    const now = this.#port.now()
+    try {
+      const { budgets } = this.#read()
+      return [...new Set(goals.flatMap((goal) => Object.values(budgets[goal]?.meters ?? {}))
+        .filter((meter) => meterTotal(meter, now).micros === null).map((meter) => meter.runtime))]
+    } catch {
+      return []
+    }
   }
 
   /** The gate by Goal, for a dispatch outside a run's own queue (a publication, a check started elsewhere). */
@@ -305,6 +349,11 @@ export class TriggerBudgets {
           meters[id] = { ...meter, observedAt: Math.max(meter.observedAt ?? 0, read.at) }
         }
       }
+      // Seen while it works or as its turn ends: a plan other work used up later says nothing of this Seat.
+      for (const [id, meter] of Object.entries(meters)) {
+        const working = meterInTurn(meter) || (turn?.seat === id && turn.ended !== undefined)
+        if (working && !meter.pastPlan && this.#port.plan(meter.runtime) === 'past') meters[id] = { ...meter, pastPlan: true }
+      }
       if (JSON.stringify(meters) === JSON.stringify(budget.meters)) return { next: null, value: undefined }
       const clock = Math.max(snapshot.clock, this.#port.now())
       return { next: { ...snapshot, clock, budgets: { ...snapshot.budgets, [goal]: { ...budget, meters } } }, value: undefined }
@@ -402,13 +451,23 @@ export class TriggerBudgets {
     })
   }
 
-  /** The Goal's final spend settles its reservation: only a known, complete figure does. */
+  /**
+   * The Goal's final spend settles its reservation: only a known, complete
+   * figure does, or — where the only figures missing are of Seats their plan
+   * paid for — what was reported, since the plan's work costs no dollars
+   * against the cap. A Goal that worked past a used-up plan, or that stopped
+   * because its spend was unknown, was not covered throughout, whatever its
+   * plan reads now: it keeps its reservation until a figure comes.
+   */
   settle(goal: string): Promise<boolean> {
     return this.#transact((snapshot) => {
       const budget = snapshot.budgets[goal]
       if (!budget) return { next: null, value: false }
       const now = Math.max(snapshot.clock, this.#port.now())
-      const next = settleDaily(snapshot, goal, goalSpend(Object.values(budget.meters), now).spentMicros, now)
+      const meters = Object.values(budget.meters)
+      const throughout = budget.stop?.reason !== 'needs a person' && !meters.some((meter) => meter.pastPlan)
+      const final = goalSpend(meters, now).spentMicros ?? (throughout ? this.#bound(budget, now).spentMicros : null)
+      const next = settleDaily(snapshot, goal, final, now)
       return { next, value: next !== null }
     })
   }
@@ -424,11 +483,13 @@ export class TriggerBudgets {
     const budget = snapshot.budgets[goal]
     if (!budget) return null
     const run = this.#port.run(goal)
-    const spend = goalSpend(Object.values(budget.meters), Math.max(this.#port.now(), snapshot.clock))
+    const now = Math.max(this.#port.now(), snapshot.clock)
+    const spend = goalSpend(Object.values(budget.meters), now)
     return {
       goal, startedAt: budget.startedAt, deadline: budget.deadline,
       budget: { usd: budget.usdMicros / 1_000_000, rounds: budget.rounds, hours: (budget.deadline - budget.startedAt) / 3_600_000, withoutProgress: budget.withoutProgress },
       spentMicros: spend.spentMicros, reservedMicros: budget.reservedMicros, provenance: spend.provenance,
+      ...(spend.spentMicros === null && this.#bound(budget, now).spentMicros !== null ? { planBilled: true as const } : {}),
       closedRounds: run?.findings?.closedRounds ?? [], idleRounds: run?.findings?.idleRounds ?? 0, stop: budget.stop,
     }
   }

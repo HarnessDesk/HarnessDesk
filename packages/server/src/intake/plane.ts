@@ -18,6 +18,7 @@ import type { GhApiRunner } from '../findings/forge.js'
 import { Serial } from '../goals/assignments.js'
 import { atomicJson } from '../goals/store.js'
 import type { UsageSample } from '../ledger/insight.js'
+import type { PlanStanding } from '../usage/plan-standing.js'
 import { Admission, AGAIN_MISSING, PAUSED, SKIP_CHANGED, type AdmissionOptions, type GoalLifecycle, type OfferAnswer } from './admission.js'
 import { IntakeEffects, type IntakeObservationPort, type TriggerExecutionPort, type TriggerGoalPort } from './apply.js'
 import { AttentionOutbox, type AttentionInput } from './attention.js'
@@ -144,10 +145,12 @@ export interface IntakeHostPort {
   interrupt(goal: string): Promise<void>
   /** Whether the plan the Goal's Seats spend from has allowance left, as the usage service last read it. */
   lane(goal: string): 'available' | 'spent' | 'unknown'
+  /** Whether this runtime's own plan pays for its work now, from the same reading. */
+  plan(runtime: string): PlanStanding
   /** Drives a trigger Goal's postings again: what a pause or the cap held is sent once it lifts, never twice (`Publications.settleForWrap`). */
   republish?(goal: string): Promise<void>
-  /** Asks the usage service again for the runtimes on these Goals, so `lane` reads a fresh figure. */
-  refreshLanes?(goals: readonly string[]): Promise<void>
+  /** Asks the usage service again for the runtimes on these Goals, and for `runtimes`, so `lane` and `plan` read a fresh figure. */
+  refreshLanes?(goals: readonly string[], runtimes?: readonly string[]): Promise<void>
   /** Every usage sample recorded for a project in a window, and whether the read covered everything. */
   usage(project: string, from: number, to: number): Promise<{ readonly samples: readonly UsageSample[]; readonly complete: boolean }>
   /** What the host itself holds on a Goal for a person: messages, approvals, questions, person steps, members, postings. */
@@ -300,6 +303,7 @@ export class IntakePlane {
       paused: () => this.#prefs.paused,
       capMicros: () => usdMicros(this.#prefs.dailyUsd),
       lane: (goal) => port.lane(goal),
+      plan: (runtime) => port.plan(runtime),
       run: (goal) => this.#runOf(goal),
       now: () => port.now(),
     })
@@ -955,8 +959,17 @@ export class IntakePlane {
     return { ...view, triggers, ...await this.#mentions.retainedStops(project, currentMentionIds) }
   }
 
-  preview(root: string, id: string): Promise<TriggerArmPreview> {
-    return this.#consent.preview(root, id)
+  /**
+   * The arming review, naming the seats a plan pays for: the dollar limit cannot be promised for those. Weighing the
+   * seats has just read every allowance, so this asks nobody again.
+   */
+  async preview(root: string, id: string): Promise<TriggerArmPreview> {
+    const preview = await this.#consent.preview(root, id)
+    const taken = (preview.flow?.seats ?? []).flatMap((seat) => seat.plan.winner === null ? [] : [seat.plan.candidates[seat.plan.winner]!])
+    if (taken.length === 0) return preview
+    const billed = taken.filter((one) => this.#port.plan(one.seat.runtime) !== 'none')
+    return billed.length === 0 ? preview
+      : { ...preview, planBilled: { names: [...new Set(billed.map((one) => one.runtimeName))], every: billed.length === taken.length } }
   }
 
   async arm(root: string, id: string, token: string): Promise<TriggerView> {
@@ -1435,6 +1448,8 @@ export class IntakePlane {
     this.#wrapped.add(goal)
     void this.#track((async () => {
       await this.#meterGoal(goal)
+      const unreported = this.#budgets.unreported([goal])
+      if (unreported.length > 0) await this.#port.refreshLanes?.([], unreported).catch(() => {})
       await this.#budgets.settle(goal)
       await this.#syncTimers()
       this.#schedule()
@@ -1480,7 +1495,7 @@ export class IntakePlane {
     this.#metering ??= (async () => {
       const live = this.#budgets.live()
       if (this.#closed) return
-      if (live.length > 0) await this.#port.refreshLanes?.(live).catch(() => {})
+      if (live.length > 0) await this.#port.refreshLanes?.(live, this.#budgets.unreported(live)).catch(() => {})
       for (const goal of live) {
         if (this.#closed) return
         await this.#meterGoal(goal).catch((error: unknown) => this.#port.log('a trigger Goal could not be metered', { error: String(error) }))
@@ -1491,7 +1506,7 @@ export class IntakePlane {
         const currentLive = new Set(this.#budgets.live())
         const newlyLive = [...currentLive].filter(goal => !meteredLive.has(goal))
         if (newlyLive.length > 0) {
-          await this.#port.refreshLanes?.(newlyLive).catch(() => {})
+          await this.#port.refreshLanes?.(newlyLive, this.#budgets.unreported(newlyLive)).catch(() => {})
           for (const goal of newlyLive) {
             if (this.#closed) return
             meteredLive.add(goal)

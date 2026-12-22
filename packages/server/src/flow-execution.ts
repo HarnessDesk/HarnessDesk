@@ -3005,7 +3005,7 @@ export class FlowExecutions {
       const record = this.#port.seatOf(id)
       const claim = record ? this.#claimOf(goal, record, cards) : null
       if (interrupt && record) {
-        try { await this.#port.settleApprovals?.(record, this.#get(runId).state === 'stopped' ? 'Run stopped' : 'Seat released') } catch (error) {
+        try { await this.#port.settleApprovals?.(record, this.#runs.get(runId)?.state === 'stopped' ? 'Run stopped' : 'Seat released') } catch (error) {
           this.#port.log('a flow Seat’s approvals could not be settled', { goal, seat: id, error: error instanceof Error ? error.message : String(error) })
           if (strict) throw error
         }
@@ -5492,6 +5492,40 @@ export class FlowExecutions {
         })
       }
     }
+  }
+
+  /**
+   * A person stops one Seat: what it asked is withdrawn, its turn is ended
+   * and it leaves by the release every Seat leaves by — a turn that cannot be
+   * interrupted finishes first, and its conversation is kept.
+   *
+   * A Seat that still holds a card of a running run cannot be let go quietly:
+   * that card is that Seat's alone (`#reArm`), so the run is stalled for the
+   * person first, durably. Recorded before the interrupt, it also means the
+   * turn this ends finds a run that hands its card back to nobody. Only that
+   * case waits for the run's own queue; a Seat whose round is over has nothing
+   * of the run's to settle, so it never waits behind a check the run is on.
+   */
+  async stopSeat(goal: string, id: string): Promise<void> {
+    const seat = this.#port.seatOf(id)
+    if (!seat || seat.board !== goal || seat.restored) throw new Error('That Seat is not kept on this Team.')
+    // Already closed: the release itself finishes whatever an earlier one left undone.
+    if (seat.closed) { await this.#port.release(goal, id); return }
+    const runs = [...this.#runs.values()].filter((run) => run.goal === goal && run.rounds.some((round) => round.seats.includes(id)))
+    const live = runs.find((run) => (run.state === 'running' || run.state === 'stalled') &&
+      run.rounds.some((round) => round.state !== 'closed' && round.seats.includes(id)))
+    // A Seat no run opened has no run to wait on, so its Team stands in for one: it owns no card of any round.
+    if (!live) { await this.#release(goal, [id], true, runs.at(-1)?.id ?? goal, true); return }
+    await this.#queue.within(live.id, async () => {
+      // The card it was handed, too: one it blocked itself carries no claim, and is still this Seat's alone.
+      const handed = this.#get(live.id).operations.find((one) => one.kind === 'seat' && one.seat === id)?.card
+      const held = this.#claimOf(goal, seat, this.#cardsOf(live.id))?.card ?? handed
+      const card = this.#team.stateFor(goal).intents.find((one) => one.id === held)
+      if (card && !done(card)) {
+        await this.#stall(live.id, `You stopped ${seat.agent?.name ?? seat.seatLabel} while it held card #${card.id}, so this run waits for you. Stop the run, or run it again.`)
+      }
+      await this.#release(goal, [id], true, live.id, true)
+    })
   }
 
   /** Capture an exact trigger-owned run generation without changing it. */

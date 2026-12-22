@@ -28,6 +28,9 @@ move is real work and is not news to a person weighing an upgrade.
 - **A file's Changes view in the Editor highlights the changed words inside a line, as Review does.** A one-character change in a long line showed only as a whole line removed and a whole line added. Highlight changed words, in a diff's view options, turns it off in both.
 - **Archiving a conversation removes its separate copy of the project when HarnessDesk’s data folder is reached through a link.** The copy was left on disk.
 - **Claude Code starts on an Intel Mac that has no copy of its own.** The Intel app carried the Apple silicon build of the bundled Claude Code, so it could not run it.
+- **Scheduled runs work on a seat billed by a plan.** They stopped at the first step with “Spend is unknown”, because a plan's work often has no cost in dollars. The run now goes on while the plan has allowance left, and still stops at its rounds, its hours or no progress. If the desk cannot read the plan, it stops as before and says so. Arming a trigger names the seats billed by a plan instead of promising a dollar limit.
+- **You can stop a Team run that is waiting for you.** Stop run… was off with “This Run is not running” while the run said Needs you, so Wrap… was the only way out.
+- **Stop one seat of a Team without stopping the rest.** A seat's menu has **Stop this seat…**, which ends its turn, closes the seat and keeps its conversation. If the seat held a card, the run waits for you and says why.
 - **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.
 - **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
 - A refused plugin tool now names the plugin and the power it has, instead of saying a merge was refused.

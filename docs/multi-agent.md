@@ -196,7 +196,9 @@ this, not whether there is an active handle.*
 A member leaves a room in only two ways:
 
 1. You remove it explicitly from the Seat's actions menu (*Remove from Team*),
-   returning the conversation to the project's loose list.
+   returning the conversation to the project's loose list. A Seat inside a turn
+   is refused here: *Stop this seat…* in the same menu ends the turn, then
+   closes the Seat and keeps its conversation.
 2. Its runtime explicitly confirms the conversation no longer exists: the agent
    cannot resume, its ID is unknown, or its directory was deleted. Alternatively,
    the host lets a member go after two consecutive failed reopen deliveries.
@@ -917,7 +919,9 @@ every candidate passed over with why, each trusted command verbatim with its
 folder and timeout, the grouping and again behavior, whether forks are
 allowed (read-only, no command ever runs against one), the total budget, and
 what arming reserves against the machine's daily cap, and the forge
-repository it binds. The review seats each role exactly as an unattended Goal
+repository it binds. Seats billed by a plan are named under **Plan allowance**,
+which says what stops a run on them; when every seat is one, the budget line
+leaves the dollar amount out. The review seats each role exactly as an unattended Goal
 would be seated, so a runtime that can only ask its ceiling shows as refused
 there under the default policy, and nothing is armed that every firing would
 refuse. That review's token is one-time and bound to the exact file bytes,
@@ -960,7 +964,19 @@ reserves its whole USD budget against the machine's daily cap the moment it
 opens; the cap is set under "Triggers on this Mac" in Flows › Manage
 triggers…, in UTC days, alongside what is reserved and charged today — an unreadable
 charge reads as unknown, never zero, and unknown or stale spend refuses
-further unattended dispatch rather than guessing. "Pause every trigger" stops
+further unattended dispatch rather than guessing. A Seat billed by a plan is
+the exception, because its work may never have a dollar figure. While one of
+the plan's own windows is read, current and not used up, a missing figure stops
+nothing: the plan's allowance, the rounds, the hours and the no-progress limit
+do. A cost the Seat does report still counts against the dollar budget. When
+the plan cannot be read, or is used up and the Seat runs on paid extra use, a
+missing figure stops the Goal, and the reason says which. An account paid from
+a balance or by a metered key is never read as a plan. One Seat's plan covers
+only that Seat, so another Seat's missing figure still stops the Goal. When
+such a Goal is wrapped, its reservation is replaced by what was reported, and
+later scheduled runs have that room under the daily cap again. A Goal that
+stopped because its spend was unknown, or that worked on past a used-up plan,
+keeps its reservation. "Pause every trigger" stops
 watching every source and holds the work triggers started — its turns and
 checks interrupted, nothing recorded as a stop, nothing new posted — and
 resuming continues it: a held Seat is handed its card again and what arrived
