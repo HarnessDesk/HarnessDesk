@@ -516,8 +516,8 @@ export const App = () => {
     const offPaint = bridge?.onBrowserPaint?.(({ request, webContentsId, on }) => {
       const moved = painter.hold(webContentsId, on)
       if (!on) return
-      if (moved) afterPaint(() => bridge.browserPainting?.(request))
-      else bridge.browserPainting?.(request)
+      if (moved) afterPaint(() => bridge.browserPainting?.(request, true))
+      else bridge.browserPainting?.(request, false)
     }) ?? (() => {})
     // A download a page started lands in the Downloads folder; the notice
     // says so, and offers the file. Listened for here rather than in the

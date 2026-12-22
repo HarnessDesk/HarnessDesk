@@ -206,9 +206,9 @@ contextBridge.exposeInMainWorld('harnessdesk', {
     ipcRenderer.on('harnessdesk:browser-paint', listener)
     return () => ipcRenderer.removeListener('harnessdesk:browser-paint', listener)
   },
-  browserPainting: (request) => {
+  browserPainting: (request, moved) => {
     if (Number.isInteger(request)) {
-      ipcRenderer.send('harnessdesk:browser-painting', { request })
+      ipcRenderer.send('harnessdesk:browser-painting', { request, moved: moved === true })
     }
   },
   onBrowserShow: (handler) => {

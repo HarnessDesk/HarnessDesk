@@ -169,7 +169,7 @@ export function createProfileBrowserEngine({
   })
   ipc.on('harnessdesk:browser-painting', (event, reply) => {
     if (!deskSender(event)) return
-    paints.get(reply?.request)?.resolve(null)
+    paints.get(reply?.request)?.resolve(reply.moved === true)
   })
   const front = async (profile) => {
     const window = currentWindow()
@@ -220,6 +220,11 @@ export function createProfileBrowserEngine({
       attaching.delete(wc)
     }
   }
+  // A mobile page can lay out wider and shrink into its visible viewport.
+  // Measure the surface before that page scale, in a world the page cannot modify.
+  const viewportCode = (wc) => deviceMetrics.get(wc)?.mobile
+    ? '(() => { const v = visualViewport; return { width: Math.round(v.width * v.scale), height: Math.round(v.height * v.scale) }; })()'
+    : '({ width: innerWidth, height: innerHeight })'
   // A guest the window has parked out of sight — a conversation that is not on
   // screen keeps its browser translated off the window or hidden — draws no
   // frame at all. CDP's screenshot waits for one for ever, and while it waits
@@ -229,27 +234,31 @@ export function createProfileBrowserEngine({
   // asked once the page is known to paint.
   const layOutForPaint = async (wc) => {
     const window = currentWindow()
-    if (!window || window.isDestroyed()) return () => {}
+    if (!window || window.isDestroyed()) return { moved: false, done: () => {} }
     const request = ++nextRequest
+    // Read now: a guest closed during its capture can no longer be asked, and its hold still has to be let go.
+    const webContentsId = wc.id
     const ready = pending(paints, request, 'The browser pane did not answer the paint request.', paintTimeoutMs)
     const tell = (on) => {
-      if (!window.isDestroyed()) window.webContents.send('harnessdesk:browser-paint', { request, webContentsId: wc.id, on })
+      if (!window.isDestroyed()) window.webContents.send('harnessdesk:browser-paint', { request, webContentsId, on })
     }
+    let moved = false
     try {
       tell(true)
-      await ready
+      moved = await ready
     } catch {
       // A pane that does not answer is no reason not to try the capture.
-      paints.get(request)?.resolve(null)
+      paints.get(request)?.resolve(false)
     }
-    return () => tell(false)
+    return { moved, done: () => tell(false) }
   }
-  const drawsFrames = async (wc) => {
+  // The page's size and pixel ratio, read once it has drawn a frame; null when it draws none.
+  const frameOf = async (wc) => {
+    const code = `new Promise(done => requestAnimationFrame(() => done({ ...${viewportCode(wc)}, ratio: devicePixelRatio })))`
     try {
-      await answered('a frame', wc.executeJavaScriptInIsolatedWorld(VIEWPORT_WORLD, [{ code: 'new Promise(done => requestAnimationFrame(() => done(true)))' }]), screenshotTimeoutMs)
-      return true
+      return await answered('a frame', wc.executeJavaScriptInIsolatedWorld(VIEWPORT_WORLD, [{ code }]), screenshotTimeoutMs)
     } catch {
-      return false
+      return null
     }
   }
   const undrawable = (cause) => new Error(
@@ -260,9 +269,13 @@ export function createProfileBrowserEngine({
   // A page that paints but does not answer CDP, or cannot paint for it (a
   // minimised window), is drawn by Electron instead: its capture marks the
   // page as being captured, which makes it paint. (CDP's `fromSurface: false`
-  // answers, but with the window around the guest, not the guest.)
-  const drawn = async (wc, params) => {
-    if (await drawsFrames(wc)) {
+  // answers, but with the window around the guest, not the guest.) So is the
+  // viewport of a tab that had to be moved to draw: CDP takes seconds over one
+  // just brought back, longer than it is given when two are, and Electron's
+  // capture puts no scale on the page. Only CDP reaches beyond the viewport.
+  const drawn = async (wc, params, moved) => {
+    const frame = await frameOf(wc)
+    if (frame && (!moved || params.captureBeyondViewport)) {
       try {
         return await answered('Page.captureScreenshot', wc.debugger.sendCommand('Page.captureScreenshot', params), screenshotTimeoutMs)
       } catch (error) {
@@ -283,20 +296,24 @@ export function createProfileBrowserEngine({
       throw undrawable(error)
     }
     if (image.isEmpty()) throw undrawable()
-    if (clip?.scale < 1) {
-      const { width, height } = image.getSize()
-      const ratio = Math.min(1, 640 / Math.max(width, height))
-      return { data: image.resize({ width: Math.max(1, Math.round(width * ratio)) }).toPNG().toString('base64') }
-    }
-    return { data: image.toPNG().toString('base64') }
+    // Electron's pixels are the display's. A click is aimed in the page's, as
+    // CDP would have pictured it, which an emulated pixel ratio sets apart.
+    const size = frame ? null : image.getSize()
+    const width = frame
+      ? ((params.captureBeyondViewport ? null : clip?.width) ?? frame.width) * frame.ratio * (clip?.scale ?? 1)
+      : clip?.scale < 1 ? size.width * Math.min(1, 640 / Math.max(size.width, size.height)) : null
+    const sized = width && Math.round(width) !== image.getSize().width
+      ? image.resize({ width: Math.max(1, Math.round(width)) })
+      : image
+    return { data: sized.toPNG().toString('base64') }
   }
   // One capture of a guest at a time: two CDP captures with a clip each put the
   // page's metrics back to what they found, and the second would find the first's.
   const screenshot = (wc, params) => {
     const take = async () => {
-      const done = await layOutForPaint(wc)
+      const { moved, done } = await layOutForPaint(wc)
       try {
-        return await drawn(wc, params)
+        return await drawn(wc, params, moved)
       } finally {
         done()
       }
@@ -305,14 +322,8 @@ export function createProfileBrowserEngine({
     captures.set(wc, work.catch(() => {}))
     return work
   }
-  const measureViewport = (wc, timeoutMs) => {
-    // A mobile page can lay out wider and shrink into its visible viewport.
-    // Measure the surface before that page scale, in a world the page cannot modify.
-    const code = deviceMetrics.get(wc)?.mobile
-      ? '(() => { const v = visualViewport; return { width: Math.round(v.width * v.scale), height: Math.round(v.height * v.scale) }; })()'
-      : '({ width: innerWidth, height: innerHeight })'
-    return answered('its viewport', wc.executeJavaScriptInIsolatedWorld(VIEWPORT_WORLD, [{ code }]), timeoutMs)
-  }
+  const measureViewport = (wc, timeoutMs) =>
+    answered('its viewport', wc.executeJavaScriptInIsolatedWorld(VIEWPORT_WORLD, [{ code: viewportCode(wc) }]), timeoutMs)
   const paneViewport = async (profile, wc, { width, height, reset, mobile, deviceScaleFactor } = {}) => {
     assertGuest(profile, wc)
     const key = profileKey(profile)

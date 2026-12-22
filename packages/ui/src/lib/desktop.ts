@@ -144,10 +144,10 @@ export interface DesktopBridge {
   /**
    * The shell asking for one tab to be laid out where it can draw, around a
    * screenshot (`on`), and to be put back after it. `browserPainting` answers
-   * once it has been painted there.
+   * once it has been painted there, and says whether the tab had to move.
    */
   onBrowserPaint?(handler: (request: { request: number; webContentsId: number; on: boolean }) => void): () => void
-  browserPainting?(request: number): void
+  browserPainting?(request: number, moved: boolean): void
   onBrowserShow?(handler: (request: { profile: string | null; url: string }) => void): () => void
   onBrowserClose?(handler: (request: { profile: string | null }) => void): () => void
   /**
