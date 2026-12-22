@@ -3023,7 +3023,7 @@ export class FlowExecutions {
 
   /** An unfinished card of a round still going, other than `but`, whose every Seat is closed: nobody can take it up again. */
   #unheldCard(run: StoredFlowExecution, but: number): number | null {
-    const open = new Set(run.rounds.filter((round) => round.state !== 'closed').flatMap((round) => round.cards))
+    const open = new Set(run.rounds.filter((round) => round.state !== 'closed' && round.n > (run.intake?.supersededThrough ?? 0)).flatMap((round) => round.cards))
     for (const card of this.#team.stateFor(run.goal).intents) {
       if (card.id === but || !open.has(card.id) || done(card)) continue
       const seats = run.operations.flatMap((one) => one.kind === 'seat' && one.card === card.id && one.seat ? [one.seat] : [])
@@ -5534,9 +5534,11 @@ export class FlowExecutions {
     if (!live) { await this.#release(goal, [id], true, runs.at(-1)?.id ?? goal, true); return }
     await this.#queue.within(live.id, async () => {
       // The card it was handed, too: one it blocked itself carries no claim, and is still this Seat's alone.
-      const handed = this.#get(live.id).operations.flatMap((one) => one.kind === 'seat' && one.seat === id && one.card !== null ? [one.card] : [])
+      const now = this.#get(live.id)
+      const past = new Set(now.rounds.filter((round) => round.n <= (now.intake?.supersededThrough ?? 0)).flatMap((round) => round.cards))
+      const handed = now.operations.flatMap((one) => one.kind === 'seat' && one.seat === id && one.card !== null ? [one.card] : [])
       const held = new Set([...handed, this.#claimOf(goal, seat, this.#cardsOf(live.id))?.card])
-      const card = this.#team.stateFor(goal).intents.find((one) => held.has(one.id) && !done(one))
+      const card = this.#team.stateFor(goal).intents.find((one) => held.has(one.id) && !past.has(one.id) && !done(one))
       if (card) {
         const reason = `You stopped ${seat.agent?.name ?? seat.seatLabel} while it held card #${card.id}, so this run waits for you. Stop the run, or run it again.`
         const run = this.#get(live.id)
