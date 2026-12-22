@@ -38,7 +38,7 @@ function rig(keep = true, storedPartitions = []) {
           const wc = contents.get(payload.webContentsId)
           wc.laidOut = payload.on
           paints.push([payload.webContentsId, payload.on])
-          if (payload.on) ipc.emit('harnessdesk:browser-painting', { sender: window.webContents }, { request: payload.request })
+          if (payload.on) ipc.emit('harnessdesk:browser-painting', { sender: window.webContents }, { request: payload.request, moved: Boolean(wc.parked) })
         }
         if (channel === 'harnessdesk:browser-focus') {
           visible = payload.profile
@@ -104,7 +104,9 @@ function rig(keep = true, storedPartitions = []) {
       focus() {},
       async executeJavaScriptInIsolatedWorld(_world, [{ code }]) {
         // A frame comes only to a page that draws: one not parked, or one laid out for its picture.
-        if (code.includes('requestAnimationFrame')) return !wc.blank && (!wc.parked || wc.laidOut) ? true : new Promise(() => {})
+        if (code.includes('requestAnimationFrame')) {
+          return !wc.blank && (!wc.parked || wc.laidOut) ? { ...wc.size, ratio: wc.ratio ?? 2 } : new Promise(() => {})
+        }
         assert.match(code, /innerWidth|visualViewport/)
         reads.push(wc.id)
         if (wc.actualSize && !resizes.some(request => request.webContentsId === wc.id)) return wc.actualSize
@@ -365,7 +367,7 @@ test('a screenshot the hidden page never answers is drawn by Electron instead', 
   const asked = []
   wc.capturePage = async (rect, options) => {
     asked.push([rect, options])
-    return { isEmpty: () => false, toPNG: () => Buffer.from('drawn') }
+    return { isEmpty: () => false, getSize: () => ({ width: 800, height: 1200 }), toPNG: () => Buffer.from('drawn') }
   }
   const shot = await engine.capture(wc.id)
   assert.equal(shot.toString(), 'drawn')
@@ -475,30 +477,92 @@ const parkedGuest = async (t) => {
     asked.push(Boolean(wc.laidOut))
     return wc.laidOut || !wc.parked ? Promise.resolve({ data: 'AAAA' }) : new Promise(() => {})
   }
-  wc.capturePage = async () => { throw new Error('UnknownVizError') }
+  wc.capturePage = async () => {
+    if (!wc.laidOut && wc.parked) throw new Error('UnknownVizError')
+    return { isEmpty: () => false, getSize: () => ({ width: 800, height: 1200 }), toPNG: () => Buffer.from('drawn') }
+  }
   const sender = await made.engine.ensure(identity('lane-a'), { inPlace: true })
   return { ...made, wc, sender, asked }
 }
 
+const drawn = { data: Buffer.from('drawn').toString('base64') }
+
 test('a screenshot of a parked page is taken while the pane has it laid out, and it is put back after', async (t) => {
   const { sender, wc, asked, paints } = await parkedGuest(t)
-  assert.deepEqual(await sender.send('Page.captureScreenshot', { format: 'png' }), { data: 'AAAA' })
-  assert.deepEqual(asked, [true])
+  assert.deepEqual(await sender.send('Page.captureScreenshot', { format: 'png' }), drawn)
+  // Not through CDP, which is slow over a tab just brought back and leaves its scale on one it gives up on.
+  assert.deepEqual(asked, [])
   assert.deepEqual(paints, [[wc.id, true], [wc.id, false]])
+})
+
+test('a picture beyond the viewport of a parked page is CDP\'s, taken while it is laid out', async (t) => {
+  const { sender, asked } = await parkedGuest(t)
+  assert.deepEqual(await sender.send('Page.captureScreenshot', { captureBeyondViewport: true }), { data: 'AAAA' })
+  assert.deepEqual(asked, [true])
 })
 
 test('a page that draws no frame is never left holding a CDP capture, and the next request works', async (t) => {
   const { sender, wc, asked, paints } = await parkedGuest(t)
   wc.blank = true
-  await assert.rejects(sender.send('Page.captureScreenshot'), /could not draw this page.*take the screenshot again/)
+  wc.capturePage = async () => { throw new Error('UnknownVizError') }
+  await assert.rejects(sender.send('Page.captureScreenshot', { captureBeyondViewport: true }), /could not draw this page.*take the screenshot again/)
   assert.deepEqual(asked, [])
   assert.deepEqual(paints.at(-1), [wc.id, false])
   wc.blank = false
-  assert.deepEqual(await sender.send('Page.captureScreenshot'), { data: 'AAAA' })
+  assert.deepEqual(await sender.send('Page.captureScreenshot', { captureBeyondViewport: true }), { data: 'AAAA' })
 })
 
 test('captures of one page are taken one at a time', async (t) => {
-  const { sender, wc, paints } = await parkedGuest(t)
+  const { sender, paints } = await parkedGuest(t)
   await Promise.all([sender.send('Page.captureScreenshot'), sender.send('Page.captureScreenshot')])
   assert.deepEqual(paints.map(([, on]) => on), [true, false, true, false])
+})
+
+test('a slow page holds up no other page\'s screenshot', async (t) => {
+  const { engine, contents, sender, paints } = await parkedGuest(t)
+  await engine.ensure(identity('lane-b'))
+  const other = contents.get(2)
+  other.parked = true
+  other.capturePage = async () => ({ isEmpty: () => false, getSize: () => ({ width: 800, height: 1200 }), toPNG: () => Buffer.from('drawn') })
+  const slow = Promise.withResolvers()
+  contents.get(1).capturePage = () => slow.promise
+  const first = sender.send('Page.captureScreenshot')
+  const second = await engine.ensure(identity('lane-b'), { inPlace: true })
+  assert.deepEqual(await second.send('Page.captureScreenshot'), drawn)
+  assert.deepEqual(paints.filter(([id]) => id === 1), [[1, true]])
+  slow.resolve({ isEmpty: () => false, getSize: () => ({ width: 800, height: 1200 }), toPNG: () => Buffer.from('drawn') })
+  await first
+})
+
+test('a capture that times out, or whose tab closed under it, still lets its hold go', async (t) => {
+  const { sender, wc, paints } = await parkedGuest(t)
+  const id = wc.id
+  wc.capturePage = async () => {
+    Object.defineProperty(wc, 'id', { get() { throw new Error('Object has been destroyed') } })
+    throw new Error('closed')
+  }
+  await assert.rejects(sender.send('Page.captureScreenshot'))
+  assert.deepEqual(paints, [[id, true], [id, false]])
+})
+
+// Electron's picture is in the display's pixels; a click is aimed in the page's, which emulation sets for itself.
+test('a parked page is pictured in its own pixels, whole and small', async (t) => {
+  const { sender, wc } = await parkedGuest(t)
+  const widths = []
+  const image = (width) => ({
+    isEmpty: () => false,
+    getSize: () => ({ width, height: width * 1.5 }),
+    resize: (to) => { widths.push(to.width); return image(to.width) },
+    toPNG: () => Buffer.from(String(width)),
+  })
+  wc.capturePage = async () => image(800)
+  const width = async (params) => Buffer.from((await sender.send('Page.captureScreenshot', params)).data, 'base64').toString()
+  wc.ratio = 1
+  assert.equal(await width({}), '400')
+  assert.equal(await width({ captureBeyondViewport: false, clip: { x: 0, y: 0, width: 400, height: 600, scale: 0.5 } }), '200')
+  wc.ratio = 3
+  assert.equal(await width({}), '1200')
+  wc.ratio = 2
+  assert.equal(await width({}), '800')
+  assert.deepEqual(widths, [400, 200, 1200])
 })

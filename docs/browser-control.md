@@ -351,12 +351,13 @@ mark to its neighbour; there is always exactly one.
 A browser that belongs to a conversation you are not reading is mounted but
 parked out of sight, where Chromium draws nothing. For the length of a
 screenshot the pane lays that tab out in the window, transparent and out of the
-pointer's reach, and puts it back afterwards. The shell asks for the picture
-through CDP only once the page has drawn a frame: a capture left waiting on a
-page that draws none keeps its own scale on that page. If the page still cannot
-be drawn (the window is minimised, say), Electron's capture is tried, and
-failing that the tool says to bring the window and that conversation's browser
-on screen and ask again.
+pointer's reach, and puts it back afterwards. The picture of its viewport is Electron's
+capture, sized to the page's own pixels: CDP takes seconds over a tab just
+brought back. CDP is asked only for what lies beyond the viewport, and only
+once the page has drawn a frame, since a capture left waiting on a page that
+draws none keeps its own scale on that page. If the page still cannot be drawn
+(the window is minimised, say), the tool says to bring the window and that
+conversation's browser on screen and ask again.
 
 The alternative — driving whichever tab happens to be active — was rejected: it
 makes an agent's turn depend on where your attention was three seconds ago.
