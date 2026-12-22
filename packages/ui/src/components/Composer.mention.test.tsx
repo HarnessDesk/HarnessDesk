@@ -66,6 +66,7 @@ const mount = (): AppStore => {
     activeSessionKey: KEY,
   }
   const store = {
+    reachFor: () => {},
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     transport: { request },

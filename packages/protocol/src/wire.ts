@@ -2008,11 +2008,18 @@ export interface HostMethods {
     params: { readonly mode?: 'test'; readonly commit?: string; readonly runtime: RuntimeId; readonly options: Omit<SessionOptions, 'cwd'> & { readonly cwd?: string }; readonly expectedFolder?: WorkspaceFolderBinding }
     result: Session
   }
+  /**
+   * `reading` says the conversation is opened to be read and nothing is asked
+   * of its agent yet: a handle opened only for that is let go soon (`Host`'s
+   * `readRestMs`), and the next thing that needs it opens it again. A resume
+   * without it is somebody about to work there.
+   */
   'session/resume': {
     params: {
       readonly runtime: RuntimeId
       readonly sessionId: SessionId
       readonly options?: Partial<SessionOptions>
+      readonly reading?: true
     }
     result: Session & Pick<SessionSummary, 'folderGone'>
   }

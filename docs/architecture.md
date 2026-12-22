@@ -577,6 +577,10 @@ sample.
   approvals, queued input, running tasks and a conversation the agent has taken
   no prompt in (a first prompt it rejected, or only a warning, is none), and
   archiving a quiet resumable conversation releases its handle the same way.
+  One opened only to be read (`session/resume` with `reading`) rests after a
+  minute, and only the three latest are held at once. A turn in it, or a
+  resume without `reading`, makes it one somebody works in
+  ([decision](decisions.md#going-through-conversations-does-not-start-their-agents--2026-12-22)).
   All use the same host close-and-resume seam
   ([ACP release lifecycle](decisions.md#acp-sessions-release-what-they-opened)).
   The host persists display observations in `runtime-cache.json` beside `state.json`,

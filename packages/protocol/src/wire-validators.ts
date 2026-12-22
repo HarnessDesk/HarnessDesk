@@ -1762,7 +1762,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   },
   'session/read': shape({ runtime: isString, sessionId: isString }),
   'session/create': shape({ mode: optional(literalUnion('test')), commit: optional(atMost(512, isFilled)), runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),
-  'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
+  'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)), reading: optional(onlyTrue) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),
   'session/restoreWorktree': shape({ runtime: isString, sessionId: isString }),

@@ -84,6 +84,7 @@ const mount = (labels: readonly string[], edits: { from: string; to: string }[])
     planEdits: edits.length > 0 ? { [KEY]: edits } : {},
   }
   const store = {
+    reachFor: () => {},
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     transport: { request: vi.fn() },

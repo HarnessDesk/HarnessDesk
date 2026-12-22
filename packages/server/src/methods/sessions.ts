@@ -354,6 +354,7 @@ export const sessionMethods = {
     assertAbsoluteCwd(params.options)
     const runtime = ctx.runtimes.get(params.runtime)
     if (!runtime) throw new Error('This agent was removed from HarnessDesk.')
+    ctx.sessions.opening({ runtime: params.runtime, sessionId: makeSessionId(params.sessionId), reading: params.reading === true })
     const coordinatedId = makeSessionId(params.sessionId)
     if (runtime.resumeOwner && runtime.beginResumeAttempt) {
       // Laid over what the reopen returns, here, so that one it shares with another caller is read as the host holds it now.

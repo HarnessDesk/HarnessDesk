@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Looking through your conversations no longer starts an agent for each one.** Clicking down a sidebar of 25 conversations could start 25 agents and use 19 GB until they were let go ten minutes later, and it made switching slow. A conversation now shows at once, and its agent starts when you stay on it, press something in the message box or type. An agent started for a conversation you only read is let go after a minute, and at most three are kept. A conversation that is working, asking or running something in the background is attached at once, as before.
 - **Work an agent goes back to by itself shows in the conversation.** When a command it left in the background ended, an agent such as Claude Code went on working out of sight, and its replies and final summary never arrived. Each time is now a turn of its own that opens with what ended. The conversation reads as working, Stop and approvals work, a message you send reaches it, and you are told when it finishes. It is still there once after a restart.
 - **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.
 - **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
