@@ -1419,7 +1419,7 @@ plugin could already do.
 
 **The kit** lends the desk's look, versioned with the plugin API's major
 (`/kit/1/`). `kit.css` sets the desk's tokens (`--hd-*`, kept current as the
-person changes theme) and eight controls by class: `hd-button` (with
+person changes theme) and its typeface, and eight controls by class: `hd-button` (with
 `data-variant="primary"` or `"ghost"`), `hd-input`, `hd-select`, `hd-switch`
 (on a checkbox), `hd-chip`, `hd-row`, `hd-tabs` and `hd-progress`. It has no
 dialogs or overlays: asking the person anything consequential is the desk's,

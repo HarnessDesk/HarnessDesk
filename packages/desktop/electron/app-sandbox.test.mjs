@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,6 +20,7 @@ import {
   guardAppGuest,
   hardenAppSession,
   hiddenFromPage,
+  kitFontIn,
   readTokens,
   serveAppRequest,
   tokensCss,
@@ -148,6 +149,37 @@ test('the scheme answers its own plugin, under the content policy, and refuses t
   assert.equal(refused.status, 403)
   assert.equal(await refused.text(), 'It is turned off.')
   assert.equal(refused.headers.get('content-security-policy'), APP_CSP)
+})
+
+test('the kit serves the faces its sheet names, from the interface\'s build', async t => {
+  const { page } = await folder(t)
+  const assets = await mkdtemp(join(tmpdir(), 'hd-kit-fonts-'))
+  t.after(() => rm(assets, { recursive: true, force: true }))
+  await writeFile(join(assets, 'geist-latin-ext-Dr5IBr7O.woff2'), 'extended')
+  await writeFile(join(assets, 'geist-latin-BGnTDqni.woff2'), 'latin')
+  const serve = fonts => request => serveAppRequest(new Request(`harnessdesk-app://studio${APP_KIT_PATH}${request}`), {
+    pluginId: 'studio', page: async () => ({ ok: true, root: page, entry: 'index.html' }), kitDirectory, fonts, tokens: () => ({}),
+  })
+  const sheet = await (await serve(kitFontIn(assets))('kit.css')).text()
+  const named = [...sheet.matchAll(/url\('(geist[^']+)'\)/g)].map(match => match[1])
+  assert.deepEqual(named.toSorted(), ['geist-latin-ext.woff2', 'geist-latin.woff2'])
+  for (const [name, body] of [['geist-latin.woff2', 'latin'], ['geist-latin-ext.woff2', 'extended']]) {
+    const face = await serve(kitFontIn(assets))(name)
+    assert.equal(face.status, 200)
+    assert.equal(face.headers.get('content-type'), 'font/woff2')
+    assert.equal(await face.text(), body)
+  }
+  assert.equal((await serve(kitFontIn(join(assets, 'missing')))('geist-latin.woff2')).status, 404)
+  assert.equal((await serve(undefined)('geist-latin.woff2')).status, 404)
+})
+
+test('the desk\'s whole font family reaches a page', async () => {
+  const sheet = await readFile(join(dirname(fileURLToPath(import.meta.url)), '../../ui/src/design/foundation/tokens.css'), 'utf8')
+  const value = name => sheet.match(new RegExp(`${name}:([^;]+);`))[1].replace(/\s+/g, ' ').trim()
+  const resolve = text => text.replace(/var\((--hd-font-[a-z-]+)\)/g, (_, name) => resolve(value(name)))
+  const family = resolve(value('--hd-font-family'))
+  assert.match(family, /^'Geist'/)
+  assert.equal(readTokens({ '--hd-font-family': family })['--hd-font-family'], family)
 })
 
 test('tokens lent to a page are plain values under the desk prefix', () => {

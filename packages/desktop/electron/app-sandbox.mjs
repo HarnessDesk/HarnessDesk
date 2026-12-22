@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { extname, isAbsolute, join, relative } from 'node:path'
 import { Readable } from 'node:stream'
 
@@ -147,7 +147,8 @@ export const appFileFor = async (root, pathname, entry, directory = root) => {
 
 /** A token's value, as the desk lends it: plain CSS, nothing that loads, nothing that escapes its declaration. */
 const TOKEN_NAME = /^--hd-[a-z0-9-]{1,64}$/
-const TOKEN_VALUE = /^[\w\s#%(),.+\-/'"*!]{0,240}$/
+// The font family names a face for each script it falls back to, over 300 characters in all.
+const TOKEN_VALUE = /^[\w\s#%(),.+\-/'"*!]{0,1000}$/
 export const readTokens = (raw) => {
   const tokens = {}
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return tokens
@@ -163,6 +164,20 @@ export const readTokens = (raw) => {
 export const tokensCss = (tokens) =>
   `:root {\n${Object.entries(readTokens(tokens)).map(([name, value]) => `  ${name}: ${value};`).join('\n')}\n}\n`
 
+/** The faces `kit.css` names. */
+const KIT_FONTS = ['geist-latin.woff2', 'geist-latin-ext.woff2']
+
+/**
+ * Where the interface's build put a face the kit names: it carries a content
+ * hash there, and the plain name in the source tree.
+ */
+export const kitFontIn = assets => async name => {
+  const stem = name.slice(0, -'.woff2'.length)
+  const built = (await readdir(assets).catch(() => [])).find(file =>
+    file.startsWith(`${stem}-`) && file.endsWith('.woff2') && !file.slice(stem.length + 1, -'.woff2'.length).startsWith('ext-'))
+  return built ? join(assets, built) : null
+}
+
 /**
  * Answers one request on a plugin's origin.
  *
@@ -170,7 +185,7 @@ export const tokensCss = (tokens) =>
  * as it is now, not as it was when the page first loaded. The kit's folder
  * is the desk's and cannot be shadowed by a file of the plugin's.
  */
-export const serveAppRequest = async (request, { pluginId, page, kitDirectory, tokens }) => {
+export const serveAppRequest = async (request, { pluginId, page, kitDirectory, fonts, tokens }) => {
   if (request.method !== 'GET' && request.method !== 'HEAD') return answer(405, 'Not allowed.')
   let url
   try { url = new URL(request.url) } catch { return answer(400, 'Not a page address.') }
@@ -178,6 +193,10 @@ export const serveAppRequest = async (request, { pluginId, page, kitDirectory, t
   if (url.pathname.startsWith(APP_KIT_PATH)) {
     const name = url.pathname.slice(APP_KIT_PATH.length)
     if (name === 'tokens.css') return answer(200, tokensCss(tokens()), TYPES['.css'])
+    if (KIT_FONTS.includes(name)) {
+      const font = await fonts?.(name)
+      return font ? answer(200, await readFile(font), TYPES['.woff2']) : answer(404, 'Not found.')
+    }
     if (name !== 'kit.css' && name !== 'kit.js') return answer(404, 'Not found.')
     return answer(200, await readFile(join(kitDirectory, name)), TYPES[extname(name)])
   }
