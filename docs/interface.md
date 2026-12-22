@@ -240,13 +240,18 @@ mode; returning restores its editor state.
 Editor mode replaces the Sessions list with an **Explorer** rooted at the
 open conversation's folder, including its worktree. **All / Changed** filters
 the tree; Changed starts selected when files differ. Git letters and colours
-identify changes, and **Go to file ⌘P** searches that folder. A single click
+identify changes, and **Go to file ⌘P** searches that folder. The
+highlighted match opens on Return. Use the arrow keys to change the match.
+With the sidebar hidden and no tabs open, **Open file** brings up the search.
+A single click
 opens an italic preview tab that the next single click replaces. Editing or
 double-clicking keeps it. Tabs, selected views and the Explorer's filter are
 kept per conversation; unsaved text stays in the running window.
 
 Main shows the active file. Markdown opens in **Preview**, with **Edit**
-leading to **Source**; text files start in Source. **Changes** appears only
+leading to **Source**. CSV and TSV files open in a table with a fixed header
+and row numbers. Scroll sideways to see more columns or switch to **Source**
+to edit. Other plain text files start in Source. **Changes** appears only
 for a file that differs from HEAD and shows editable added and removed lines.
 The file bar offers **Unsaved · Save ⌘S** only while dirty. Saving is explicit
 and checks the read hash. A change on disk reloads a clean file quietly; an

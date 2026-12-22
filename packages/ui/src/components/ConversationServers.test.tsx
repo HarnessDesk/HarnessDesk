@@ -83,3 +83,27 @@ it('keeps a named server and its Stop control even without native tasks or the o
     expect(store.stopTask).toHaveBeenCalledWith('server:1', owner)
   } finally { act(() => root.unmount()) }
 })
+
+it('pairs each Browser address with its copy action and offers one Stop for the server', () => {
+  const owner = sessionKey('alpha', 'owned')
+  const urls = ['http://localhost:4178/', 'http://localhost:4179/']
+  const task: BackgroundTask = { id: 'both', label: 'Serve', kind: 'command', state: 'running', command: 'pnpm dev', output: urls.join('\n'), stoppable: true }
+  const snapshot = { ...emptySnapshot(), runtimes: [{ id: 'alpha', capabilities: { backgroundTasks: true } }], tasks: new Map([[owner, [task]]]) }
+  const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, refreshTasks: vi.fn(), stopTask: vi.fn() } as unknown as AppStore
+  const writeText = vi.fn(async (_url: string) => {})
+  const host = document.createElement('div'), root = createRoot(host); document.body.append(host)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  try {
+    act(() => root.render(<StoreProvider store={store}><ConversationServers sessionKey={owner} compact /></StoreProvider>))
+    for (const url of urls) {
+      const copy = host.querySelector<HTMLButtonElement>(`[aria-label="Copy ${url}"]`)!
+      expect(copy.parentElement?.textContent).toContain(url)
+      act(() => copy.click())
+      expect(writeText).toHaveBeenLastCalledWith(url)
+    }
+    const stops = host.querySelectorAll<HTMLButtonElement>('[aria-label^="Stop "]')
+    expect(stops).toHaveLength(1)
+    act(() => stops[0]!.click())
+    expect(store.stopTask).toHaveBeenCalledWith('both', owner)
+  } finally { vi.unstubAllGlobals(); act(() => root.unmount()); host.remove() }
+})

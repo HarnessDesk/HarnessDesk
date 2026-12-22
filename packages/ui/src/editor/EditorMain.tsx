@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RuntimeId } from '@harnessdesk/protocol'
-import { ConfirmDialog, ToolPane, ToolPaneMessage } from '../design'
+import { FileIcon } from '../components/Icons'
+import { Button, ConfirmDialog, EmptyState } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { sanitizeText } from '../lib/sanitize'
 import { FileView, type FileSaveHandle } from './FileView'
@@ -49,7 +50,13 @@ export const EditorMain = ({ subject, runtime, root }: { readonly subject: strin
       onLiveDocumentChange={document => store.setEditorLiveDocument(subject, tab.path, document)}
       lineTarget={snapshot.editorLineTargets.get(subject)?.get(tab.path)}
       onLineTargetReached={request => store.clearEditorLineTarget(subject, tab.path, request)} />
-      : <ToolPane variant="integrated"><ToolPaneMessage>No file open. Pick one in the Explorer, or press ⌘P.</ToolPaneMessage></ToolPane>}
+      : <EmptyState fill icon={<FileIcon />} title="No file open"
+          description={root ? 'Choose a file in Explorer or search this folder.' : "This conversation's folder is not available yet."}>
+          {root && <Button variant="outline" size="sm" aria-label="Open file" aria-keyshortcuts="Meta+P"
+            onClick={() => window.dispatchEvent(new CustomEvent('harnessdesk:go-to-file', { cancelable: true }))}>
+            Open file ⌘P
+          </Button>}
+        </EmptyState>}
     {question && <ConfirmDialog title={`Save changes to ${sanitizeText(question.path.split('/').pop() ?? question.path)}?`}
       confirmLabel="Save" busy={busy} busyLabel="Saving…" cancelLabel="Cancel"
       onConfirm={() => { void saveAndClose() }} onCancel={() => { if (!busy) setClosing(null) }}

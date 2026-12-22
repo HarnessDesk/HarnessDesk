@@ -3,6 +3,13 @@ for (const theme of ['light', 'dark']) test(`conversation servers open in the ow
   await page.goto(`/preview.html?frame-wall=conversation&frame-servers=1&theme=${theme}`)
   const url = page.getByRole('button', { name: 'http://localhost:5733/', exact: true })
   await expect(url.first()).toBeVisible()
+  const address = page.locator('[data-frame-region="main"]').getByRole('button', { name: 'http://localhost:5733/', exact: true })
+  await address.hover()
+  await expect(address).toHaveCSS('text-decoration-line', 'underline')
+  expect(await address.evaluate(button => {
+    const box = button.getBoundingClientRect()
+    return box.height >= 24 && button.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 2))
+  })).toBe(true)
   await expect(page.getByRole('button', { name: 'Stop storefront', exact: true }).first()).toBeVisible()
   await page.screenshot({ path: `output/conversation-servers/details-${theme}.png` })
   await page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'Browser', exact: true }).click()

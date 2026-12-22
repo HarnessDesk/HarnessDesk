@@ -1,0 +1,140 @@
+import { expect, test } from '@playwright/test'
+import { openFrame } from './frame-contract-helpers'
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`Explorer keeps file endings and Go to file shows what Return opens in ${theme}`, async ({ page }) => {
+    await openFrame(page, 'frame-wall=conversation&frame-editor-mode=ledger', theme, 1280)
+    await page.getByRole('radio', { name: 'All', exact: true }).click()
+    for (const end of ['client', 'server']) {
+      const name = `Storefront-release-candidate-${end}`
+      const row = page.getByRole('button', { name, exact: true })
+      await expect(row).toHaveAttribute('title', `/work/storefront-branch/${name}`)
+      const suffix = row.locator('[data-part="tail"]')
+      await expect(suffix).toContainText(end)
+      expect(await suffix.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+    }
+    const file = page.getByRole('button', { name: 'checkout.ts', exact: true })
+    const head = file.locator('[data-part="head"]')
+    expect(await head.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true)
+    await page.getByRole('button', { name: 'Hide sidebar', exact: true }).click()
+    await page.getByRole('button', { name: 'Open file', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Go to file' })
+    const field = dialog.getByRole('searchbox')
+    await field.fill('.ts')
+    await expect(dialog.locator('button[aria-current]')).toHaveAccessibleName('src/auth.ts')
+    await field.press('ArrowDown')
+    await expect(dialog.locator('button[aria-current]')).toHaveAccessibleName('src/checkout.ts')
+    await field.press('Enter')
+    await expect(page.getByRole('tab', { name: 'checkout.ts', exact: true })).toBeVisible()
+  })
+
+  test(`delimited files scroll within Preview without fragmenting identifiers in ${theme}`, async ({ page }) => {
+    await openFrame(page, 'frame-wall=conversation&frame-editor-mode=ledger', theme, 1024)
+    await page.keyboard.press('Meta+p')
+    const field = page.getByRole('searchbox', { name: 'Find a file' })
+    await field.fill('ledger')
+    await expect(page.getByRole('dialog').getByText('ledger.tsv')).toBeVisible()
+    await field.press('Enter')
+    const main = page.locator('[data-slot="editor-main"]')
+    const table = main.getByRole('table')
+    await expect(table).toBeVisible()
+    for (const width of [1024, 1280, 1512]) {
+      await page.setViewportSize({ width, height: 800 })
+      const bounds = await table.evaluate(node => {
+        const box = node.parentElement!
+        const row = node.querySelector('tbody tr')!
+        const lines = [...row.querySelectorAll('td')].map(cell => {
+          const range = new Range()
+          range.selectNodeContents(cell.querySelector('span') ?? cell)
+          return new Set([...range.getClientRects()].map(box => Math.round(box.top))).size
+        })
+        return { lines, scroll: box.scrollWidth > box.clientWidth, overflow: document.documentElement.scrollWidth - innerWidth }
+      })
+      expect(bounds.overflow).toBe(0)
+      expect(bounds.scroll).toBe(true)
+      for (const column of [0, 2, 3, 4, 5]) expect(bounds.lines[column]).toBe(1)
+    }
+    await expect(main.locator('[data-slot="table-container"]')).toHaveAttribute('data-scroll-affordance', '')
+    const last = table.getByRole('rowheader', { name: '40', exact: true })
+    const edge = await last.evaluate(node => node.getBoundingClientRect().left)
+    await table.evaluate(node => node.parentElement!.scrollTo(node.scrollWidth, node.scrollHeight))
+    await expect(last).toBeInViewport()
+    expect(await last.evaluate(node => node.getBoundingClientRect().left)).toBeCloseTo(edge, 0)
+    await expect(table.getByRole('columnheader', { name: 'detail' })).toBeInViewport()
+    await expect(table.locator('tbody tr:last-child td:last-child')).toBeInViewport()
+    await main.getByText('Source', { exact: true }).click()
+    await expect(main.locator('.cm-content')).toContainText('#2713 MERGED')
+  })
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`Quick Open reveals the file behind a narrow Conversation and retains its draft in ${theme}`, async ({ page }) => {
+    await openFrame(page, 'frame-wall=conversation&frame-editor-mode=ledger', theme, 720)
+    await page.setViewportSize({ width: 720, height: 520 })
+    const composer = page.locator('[data-frame-region="right"] textarea:visible')
+    await composer.fill('Review row 40')
+    await page.keyboard.press('Meta+p')
+    const search = page.getByRole('searchbox', { name: 'Find a file' })
+    await search.fill('ledger')
+    await expect(page.getByRole('dialog').getByText('ledger.tsv')).toBeVisible()
+    await search.press('Enter')
+    await expect(page.getByRole('table', { name: 'File contents as a table' })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'ledger.tsv', exact: true })).toBeFocused()
+    await page.locator('[data-slot="editor-main"]').getByText('Source', { exact: true }).click({ trial: true })
+    await page.locator('[data-work-tool="conversation"]:visible').click()
+    await expect(composer).toHaveValue('Review row 40')
+    await page.getByRole('button', { name: 'Back to editor', exact: true }).click()
+    await expect(page.getByRole('table', { name: 'File contents as a table' })).toBeVisible()
+  })
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`a short conversation stays at the top until Jump to latest in ${theme}`, async ({ page }) => {
+    await openFrame(page, 'frame-wall=conversation&frame-editor-mode=ledger', theme, 720)
+    await page.setViewportSize({ width: 720, height: 520 })
+    const transcript = page.locator('[data-live-transcript]:visible')
+    await expect(transcript).toBeVisible()
+    await expect.poll(() => transcript.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
+    const range = await transcript.evaluate(node => node.scrollHeight - node.clientHeight)
+    expect(range).toBeLessThan(120)
+    await transcript.hover()
+    await page.mouse.wheel(0, -500)
+    const jump = page.getByRole('button', { name: 'Jump to latest' })
+    await expect(jump).toBeVisible({ timeout: 3000 })
+    await expect.poll(() => transcript.evaluate(node => node.scrollTop)).toBeLessThanOrEqual(1)
+    await jump.click()
+    await expect(jump).toBeHidden()
+    await expect.poll(() => transcript.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThanOrEqual(1)
+  })
+}
+
+for (const width of [1280, 1800]) {
+  test(`Go to file clears only floating Details at ${width}px`, async ({ page }) => {
+    const duplicateKeys: string[] = []
+    page.on('console', message => {
+      if (message.type() === 'error' && message.text().includes('two children with the same key')) duplicateKeys.push(message.text())
+    })
+    await openFrame(page, 'frame-wall=conversation&frame-editor-mode=ledger', 'light', width)
+    const floating = width === 1280
+    const shell = page.locator('[data-rail-open][data-rail-floats]')
+    await expect(shell).toHaveAttribute('data-rail-open', 'true')
+    await expect(shell).toHaveAttribute('data-rail-floats', String(floating))
+    await page.keyboard.press('Meta+p')
+    const field = page.getByRole('searchbox', { name: 'Find a file' })
+    await field.fill('ledger')
+    await expect(page.getByRole('dialog').getByText('ledger.tsv')).toBeVisible()
+    await field.press('Enter')
+    await expect(page.getByRole('table', { name: 'File contents as a table' })).toBeVisible()
+    await expect(shell).toHaveAttribute('data-rail-open', String(!floating), { timeout: 2000 })
+    await expect(page.locator('[data-frame-region="right"] textarea:visible')).toBeVisible()
+    expect(duplicateKeys).toEqual([])
+    const selected = page.getByRole('tab', { name: 'ledger.tsv', exact: true })
+    await expect(selected).toBeFocused()
+    expect(await selected.evaluate(tab => {
+      const style = getComputedStyle(tab)
+      return parseFloat(style.outlineWidth) > 0 && parseFloat(style.outlineOffset) <= -parseFloat(style.outlineWidth)
+    })).toBe(true)
+    await page.keyboard.press('Enter')
+    await expect(selected).toBeVisible()
+  })
+}

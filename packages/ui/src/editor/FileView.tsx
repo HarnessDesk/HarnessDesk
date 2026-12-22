@@ -11,7 +11,7 @@ import styles from './FileView.module.css'
 import { linesOf, quoteChangedLines, quoteSelection, previewSelection } from './quote'
 import { askInChat, canAskInChat } from './ask'
 import type { EditorSelection } from './CodeView'
-import type { EditorLineTarget } from './state'
+import { defaultFileView, type EditorLineTarget } from './state'
 
 type NoteSpan = { readonly side: 'old' | 'new'; readonly first: number; readonly last: number }
 import { sameFileDocument } from './document'
@@ -97,7 +97,7 @@ const withDocument = (before: FileState, document: FileLiveDocumentState): FileS
 })
 const IMAGE_TYPES: Readonly<Record<string, string>> = { avif: 'image/avif', gif: 'image/gif', jpeg: 'image/jpeg', jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }
 const initialMode = (path: string, markdownView: 'preview' | 'source'): FileViewMode =>
-  /\.(md|markdown)$/i.test(path) ? markdownView : /\.(html?|pdf|csv|tsv)$/i.test(path) ? 'preview' : 'source'
+  /\.(md|markdown)$/i.test(path) ? markdownView : defaultFileView(path)
 const MAX_EDITABLE = 512 * 1024
 
 const reconcileRead = (before: FileState, file: WorkspaceReadFileResult, mediaType?: string): FileState => {

@@ -1337,6 +1337,18 @@ export const sidebarPlacement = (state: {
         ? 'away'
         : 'column'
 
+/** Use the same width when laying out Details and when revealing a file behind it. */
+export const railLayout = (state: Parameters<typeof sidebarPlacement>[0] & { readonly windowWidth: number }, paneActive = true) => {
+  const { workbench, windowWidth } = state
+  const placement = sidebarPlacement(state)
+  const standingSidebar = placement === 'column' ? workbench.sidebar.size : 0
+  const rightWidth = paneActive ? effectiveRightWidth(workbench, windowWidth, standingSidebar) : 0
+  const railColumn = windowWidth - (rightPanelOverlays(workbench, windowWidth) ? 0 : rightWidth)
+  // A floating sidebar still covers the reading column under a Details sheet.
+  const drawnSidebar = placement === 'away' ? 0 : workbench.sidebar.size
+  return { standingSidebar, rightWidth, railColumn, floats: railFloatsBeside(windowWidth, railColumn - drawnSidebar) }
+}
+
 // ------------------------------------------------------------- persistence
 
 /**
