@@ -1,10 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 
 import {
   artifactIdOf,
+  contributionId,
   GLOBAL_SCOPE,
   isFinishedJobState,
   isJobKindName,
@@ -12,6 +14,7 @@ import {
   type ArtifactFacts,
   type ArtifactKind,
   type ArtifactRetention,
+  type ContributionId,
   type JsonSchema,
   type PluginJob,
   type PluginJobProgress,
@@ -167,6 +170,8 @@ export interface PluginWork {
 export interface JobRunRequest {
   readonly plugin: string
   readonly kind: string
+  /** The registration the host admitted, when a caller has already selected one. */
+  readonly registrationId?: ContributionId
   readonly jobId: string
   readonly input: unknown
   readonly scope: ScopeQuery
@@ -230,6 +235,7 @@ export class PluginWorkHost implements PluginWork {
   }
 
   async startJob(plugin: PluginRef, request: JobStartRequest): Promise<PluginJob> {
+    if (request.startedBy === 'flow') throw new Error('Only the host can reserve a Flow job.')
     if (!isJobKindName(request.kind)) throw new Error('A job kind is a lowercase name of letters, digits and underscores.')
     const kind = this.options.describeKind(plugin.id, request.kind)
     if (!kind) throw new Error(`This plugin defines no job kind ${request.kind}.`)
@@ -405,6 +411,8 @@ export interface JobHandle {
 }
 
 export interface JobKindSpec {
+  /** A declared action that a Flow must ask the host to decide before this job. */
+  readonly flowAction?: string
   readonly title: string
   readonly description?: string
   /** The input's JSON Schema; the agent's start tool takes it as its own. */
@@ -420,6 +428,7 @@ export interface JobKindSpec {
 }
 
 interface DefinedKind {
+  readonly id: ContributionId
   readonly owner: RegisteredPlugin
   readonly spec: JobKindSpec
 }
@@ -430,7 +439,7 @@ interface DefinedKind {
  * project. The scope is the one the host admitted for the run, never one the
  * plugin named.
  */
-const currentJob = new AsyncLocalStorage<{ readonly id: string; readonly plugin: string; readonly scope: ScopeQuery }>()
+const currentJob = new AsyncLocalStorage<{ readonly startedBy: PluginJobStarter; readonly id: string; readonly plugin: string; readonly scope: ScopeQuery }>()
 
 /** Each kernel's wiring, by the runtime its proposals are given. */
 const wirings = new WeakMap<HostRuntime, JobWiring>()
@@ -494,7 +503,8 @@ export class JobWiring {
    * to there.
    */
   async run(request: JobRunRequest, signal: AbortSignal, enter: <T>(root: string | undefined, body: (reads: string | undefined) => T) => Promise<T>): Promise<unknown> {
-    const defined = this.kinds.get(JobWiring.key(request.plugin, request.kind))
+    const key = JobWiring.key(request.plugin, request.kind)
+    const defined = this.kinds.get(key)
     if (!defined) throw new Error(`The plugin no longer defines the job kind ${request.kind}.`)
     const ref = refOf(defined.owner)
     const work = this.host()
@@ -515,8 +525,13 @@ export class JobWiring {
     })
     const input = (typeof request.input === 'object' && request.input !== null ? request.input : {}) as Record<string, unknown>
     if (signal.aborted) throw new Error('Stopped before it started.')
-    const running = { id: request.jobId, plugin: request.plugin, scope: request.scope }
-    return enter(project ?? undefined, (reads) => currentJob.run(running, () => inJobSignal(signal, () => defined.spec.run(input, handleFor(reads)))))
+    const running = { startedBy: request.startedBy, id: request.jobId, plugin: request.plugin, scope: request.scope }
+    return enter(project ?? undefined, (reads) => {
+      if (this.kinds.get(key) !== defined || (request.registrationId !== undefined && request.registrationId !== defined.id)) {
+        throw new Error(`The job "${request.kind}" registration changed before it could run.`)
+      }
+      return currentJob.run(running, () => inJobSignal(signal, () => defined.spec.run(input, handleFor(reads))))
+    })
   }
 }
 
@@ -728,17 +743,26 @@ export class JobsService implements JobsApi {
     if (spec.waitMs !== undefined && (typeof spec.waitMs !== 'number' || !Number.isFinite(spec.waitMs) || spec.waitMs < 0 || spec.waitMs > JOB_WAIT_LIMIT_MS)) {
       throw new Error(`A job kind waits from 0 to ${JOB_WAIT_LIMIT_MS} milliseconds.`)
     }
+    const flowAction = spec.flowAction
+    if (flowAction !== undefined && !owner.actionIds.has(flowAction)) {
+      throw new Error('A job’s flowAction must name an action in the plugin manifest.')
+    }
     const waitMs = jobWaitMs(spec.waitMs)
     const inputSchema: JsonSchema = spec.inputSchema ?? { type: 'object', properties: {} }
     const ref = refOf(owner)
     const wiring = this.wiring
-    this.wiring.kinds.set(key, { owner, spec })
+    // A replacement (including in a restarted process) gets a fresh id even for an identical spec.
+    const id = contributionId(`job:${randomUUID()}`)
+    const defined = { id, owner, spec }
+    wiring.kinds.set(key, defined)
     const contribution = this.runtime.store.add({
       kind: 'job',
+      id,
       owner: owner.instanceId,
       scope: GLOBAL_SCOPE,
       name: kind,
       title: spec.title.trim().slice(0, 120),
+      ...(flowAction ? { flowAction } : {}),
       ...(spec.description ? { description: spec.description } : {}),
       inputSchema,
     })
@@ -778,7 +802,7 @@ export class JobsService implements JobsApi {
     const releaseTools = this.wiring.retainStatusTools(this.runtime, owner)
     const withdraw = (): void => {
       if (!this.#defined.delete(withdraw)) return
-      if (wiring.kinds.get(key)?.spec === spec) wiring.kinds.delete(key)
+      if (wiring.kinds.get(key) === defined) wiring.kinds.delete(key)
       contribution.dispose()
       start.dispose()
       releaseTools()
@@ -788,6 +812,8 @@ export class JobsService implements JobsApi {
   }
 
   start(kind: string, input: Record<string, unknown> = {}): Promise<PluginJob> {
+    const running = currentJob.getStore()
+    if (running?.startedBy === 'flow') return Promise.reject(new Error('Flow jobs must use declared Flow steps to start other jobs.'))
     const ref = refOf(this.owner)
     const host = this.wiring.host()
     const startedBy = starterNow()
@@ -795,7 +821,6 @@ export class JobsService implements JobsApi {
       host.startJob(ref, { kind, input, ...(scope ? { scope } : {}), startedBy })
     // A call's own scope first; inside this plugin's running job, whose call has ended, the job's;
     // outside both (its page's call, its own background work), the open project and no conversation.
-    const running = currentJob.getStore()
     const scope = liveInvocationScope(String(this.owner.instanceId)) ?? (running?.plugin === ref.id ? running.scope : undefined)
     return scope ? started(scope) : this.wiring.openProject().then(started)
   }

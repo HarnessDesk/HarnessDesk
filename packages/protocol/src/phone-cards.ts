@@ -453,6 +453,7 @@ export interface PhoneCardNotes {
  * the job has not said), and the plugin's own short figure or message.
  */
 export interface PhoneJobRow {
+  readonly flow?: { readonly run: string; readonly team?: string; readonly role: string; readonly card: number }
   readonly plugin: string
   readonly name: string
   readonly job: string

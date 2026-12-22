@@ -10,6 +10,7 @@ export type { PreparedSignIn } from './browser-sign-in.js'
 export type { PictureEngine, Comparison } from './pictures.js'
 export type { ServerEngine, ServerRequest } from './servers.js'
 export { ArtifactStore, artifactKindOf, artifactMimeType, readRetention, type ArtifactPutRequest } from './artifact-store.js'
+export { FLOWS_PROPOSAL, PLUGIN_FLOW_LIMIT, isPluginFlowId, isPluginFlowSource, type FlowsApi } from './flows.js'
 export { JobBoard, RESTARTED_WHILE_QUEUED, RESTARTED_WHILE_RUNNING, SHUT_DOWN_WHILE_RUNNING, type JobRun, type JobRunner, type JobStart, type JobStopper, type LogRead, type ReaderLogRead } from './job-board.js'
 export {
   ARTIFACT_BYTES_LIMIT,

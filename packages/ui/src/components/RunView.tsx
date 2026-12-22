@@ -7,7 +7,7 @@ import { type RunTimelineInput, type RunTimelineRow, type runTimeline } from '..
 import { runReasonWords } from '../lib/run-reason'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
 import { doingLine, type DoingLine } from '../lib/team-overview'
-import { AgentIcon, BlindIcon, CheckIcon, ReviewIcon } from './Icons'
+import { PluginIcon, ShieldIcon, AgentIcon, BlindIcon, CheckIcon, ReviewIcon } from './Icons'
 import { RetryCheck } from './RetryCheck'
 import { RunRoundCards, type SeatName } from './RunRoundCards'
 import { mayBeDocument } from '../state/committed-document'
@@ -123,7 +123,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   }
   const stepState = (row: typeof model.rows[number], records: typeof model.rows): TimelineState => {
     if (row.kind === 'ahead') return 'pending'
-    if (records.some(one => one.kind !== 'attempt' && ['fail', 'failed', 'timed out', 'did not finish'].includes(one.status?.toLowerCase() ?? ''))) return 'danger'
+    if (records.some(one => one.kind !== 'attempt' && ['fail', 'failed', 'timed out', 'did not finish', 'refused', 'withdrawn', 'expired', 'cancelled', 'interrupted'].includes(one.status?.toLowerCase() ?? ''))) return 'danger'
     if (row.attention || records.some(one => one.attention) || (header.state === 'stalled' && row.kind === 'round' && row.round === round)) return 'warning'
     const recorded = execution?.rounds.find(one => one.n === row.round)
     if (header.state === 'running' && recorded?.state === 'waiting-evidence') return needsYou ? 'warning' : 'active'
@@ -193,7 +193,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
                   onClick={event => { if (!event.currentTarget.contains(event.target as Node)) return; if (!(event.target as Element).closest('[data-slot="list-row-trail"]') && (!again || !(event.target as Element).closest('button'))) onSelect(row.id) }} title={again ? <Button stretched hoverFill={false} variant="row" size="content-min" bordered={false} onClick={() => onSelect(row.id)}>{title}</Button> : title}
                   trail={again ? <Button variant="link" size="xs" onClick={() => setRetry({ run: header.run, card: row.card! })}>Run again…</Button> : undefined}
                   className={again ? 'relative isolate min-w-0' : 'min-w-0'}
-                  lead={row.kind === 'card' ? <IconTile shape="face" size="sm">{row.seat ? faces?.get(row.seat) ?? <AgentIcon /> : <AgentIcon />}</IconTile>
+                  lead={row.kind === 'job' ? <IconTile size="sm"><PluginIcon /></IconTile> : row.kind === 'consent' ? <IconTile size="sm"><ShieldIcon /></IconTile> : row.kind === 'card' ? <IconTile shape="face" size="sm">{row.seat ? faces?.get(row.seat) ?? <AgentIcon /> : <AgentIcon />}</IconTile>
                     : row.kind === 'check' ? <IconTile size="sm"><CheckIcon /></IconTile>
                     : row.kind === 'findings' ? <IconTile size="sm"><ReviewIcon /></IconTile> : undefined}
                   subtitle={(row.detail || (row.working && line.line)) ? <span data-slot="run-detail" className="whitespace-pre-line">{words(row.detail ?? line.line ?? '')}</span> : undefined}

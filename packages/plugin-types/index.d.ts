@@ -1282,11 +1282,26 @@ export interface ConsentSpendRequest {
 export type ConsentVerdict = "no" | "observe" | "yes"
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface FlowStepIdentity {
+  readonly card: number
+  readonly kind: "consent" | "job"
+  readonly operation: string
+  readonly role: string
+  readonly run: string
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface FlowsApi {
+  define: (id: string, spec: { readonly source: string }) => () => void
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface ProposedApis {
   readonly app: AppApi
   readonly artifacts: ArtifactsApi
   readonly config: ConfigApi
   readonly consent: ConsentApi
+  readonly flows: FlowsApi
   readonly jobs: JobsApi
   readonly notify: NotifyApi
   readonly runRecord: RunRecordApi
@@ -1309,6 +1324,7 @@ export interface JobHandle {
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface JobKindSpec {
   readonly description?: string
+  readonly flowAction?: string
   readonly inputSchema?: Readonly<Record<string, unknown>>
   run: (input: Record<string, unknown>, job: JobHandle) => unknown
   readonly title: string
@@ -1337,6 +1353,7 @@ export interface PluginJob {
   readonly createdAt: number
   readonly endedAt?: number
   readonly error?: string
+  readonly flow?: FlowStepIdentity
   readonly id: string
   readonly kind: string
   readonly plugin: string

@@ -3,7 +3,7 @@ import type { FlowPolicy } from '@harnessdesk/protocol'
 
 import { FLOW_CARD_H, FLOW_CARD_W, FLOW_GAP, flowLayout } from '../../lib/flow-layout'
 import { flowModel } from '../../lib/flow-model'
-import { AgentIcon, TerminalIcon, UserIcon } from '../../components/Icons'
+import { PluginIcon, ShieldIcon, AgentIcon, TerminalIcon, UserIcon } from '../../components/Icons'
 import { Button } from '../ui/button'
 import { Chip, Text } from './Settings'
 import styles from './FlowCards.module.css'
@@ -148,7 +148,7 @@ export const FlowMiniGraph = ({ policy, empty = false, previewSize = 'compact' }
   </svg>
 }
 
-const miniMarks = { agent: AgentIcon, person: UserIcon, check: TerminalIcon }
+const miniMarks = { job: PluginIcon, consent: ShieldIcon, agent: AgentIcon, person: UserIcon, check: TerminalIcon }
 
 /** The thumbnail's fixed geometry, in its own 320 × 72 viewport. */
 const MINI = { width: 320, height: 72, inset: 4, stepW: 84, minW: 40, stepH: 24, gap: 24, minGap: 14, rowGap: 16, lift: 12, head: 4, selfOut: 10,

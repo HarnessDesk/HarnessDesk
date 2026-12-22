@@ -3,7 +3,7 @@ import { appendFile, copyFile, mkdir, open, readdir, readFile, rename, rm, stat,
 import { basename, join } from 'node:path'
 
 import {
-  isFinishedJobState,
+  isFinishedJobState, isPluginJobId, validFlowJob,
   type PluginJob,
   type PluginJobProgress,
   type PluginJobStarter,
@@ -70,6 +70,7 @@ export interface JobBoardOptions {
   /** Finished jobs kept in the record; older ones, and their logs, are forgotten. */
   readonly keepFinished?: number
   readonly now?: () => number
+  readonly syncDirectory?: (directory: string) => Promise<void>
   readonly onChange?: (job: PluginJob) => void
   /** A running job wrote to its log. Its record did not change, so `onChange` is not told. */
   readonly onLog?: (job: PluginJob) => void
@@ -126,7 +127,11 @@ interface Live {
   released: boolean
 }
 
+type FlowReservation = { readonly job: PluginJob; launch(): void }
+
 export class JobBoard {
+  readonly #pinned = new Map<string, string>()
+  readonly #reservations = new Map<string, Promise<FlowReservation>>()
   readonly #options: JobBoardOptions
   readonly #jobs = new Map<string, PluginJob>()
   readonly #inputs = new Map<string, { input: unknown; scope: ScopeQuery }>()
@@ -143,6 +148,8 @@ export class JobBoard {
   #writing: Promise<void> = Promise.resolve()
   #dirty: ReturnType<typeof setTimeout> | null = null
   #loaded = false
+  #associationsTrusted = false
+  get associationsTrusted(): boolean { return this.#associationsTrusted }
   #disposed = false
 
   constructor(options: JobBoardOptions) {
@@ -181,7 +188,14 @@ export class JobBoard {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') damaged = error
     }
     const jobs = (stored as { jobs?: unknown } | null)?.jobs
-    const read = Array.isArray(jobs) ? jobs.map(readStoredJob) : []
+    const rows = Array.isArray(jobs) ? jobs.map(readStoredJob) : []
+    const ids = new Set<string>()
+    const duplicates = new Set<string>()
+    for (const row of rows) if (row) {
+      if (ids.has(row.id)) duplicates.add(row.id)
+      ids.add(row.id)
+    }
+    const read = rows.map(row => row && duplicates.has(row.id) ? null : row)
     // A job in it that cannot be read is damage too: the record is kept as it was, and so are the logs.
     const unread = read.filter((job) => job === null).length
     if (damaged === null && unread > 0) damaged = new Error(`${unread} of its jobs could not be read.`)
@@ -198,6 +212,7 @@ export class JobBoard {
     let changed = unread > 0 && keptAsIs
     for (const job of read) {
       if (!job || this.#jobs.has(job.id)) continue
+      if (job.flow) this.#pinned.set(job.id, job.flow.run)
       if (!isFinishedJobState(job.state)) {
         changed = true
         const ended: PluginJob = {
@@ -219,7 +234,7 @@ export class JobBoard {
     await rm(join(this.#options.directory, 'work'), { recursive: true, force: true }).catch(() => undefined)
     // A log no job names is one a forgotten job left behind — unless a record
     // that could not be read was kept aside, whose jobs may be the ones named.
-    const keptAside = (await readdir(this.#options.directory).catch(() => [] as string[]))
+    const keptAside = (await readdir(this.#options.directory))
       .some((name) => name.startsWith(`${basename(this.#file)}.damaged-`))
     if (damaged === null && !keptAside) {
       for (const name of await readdir(join(this.#options.directory, 'logs')).catch(() => [] as string[])) {
@@ -228,10 +243,72 @@ export class JobBoard {
       }
     }
     if (changed) await this.flush(true)
+    this.#associationsTrusted = damaged === null && !keptAside
   }
 
-  /** Starts a job, or queues it behind the plugin's running ones. Answers with the record at once. */
+  pinned(id: string): boolean { return this.#pinned.has(id) }
+
+  /** A Flow association also protects artifacts when a job record is missing. */
+  retainFlow(run: string, jobId: string): void {
+    if (!this.#pinned.has(jobId)) this.#pinned.set(jobId, run)
+  }
+
+  async lookupFlow(operation: string): Promise<PluginJob | null> {
+    const matches = [...this.#jobs.values()].filter(job => job.flow?.operation === operation)
+    const job = matches.length === 1 ? matches[0] : undefined
+    if (!job || !isFinishedJobState(job.state)) return null
+    return this.durableTerminal(job.id)
+  }
+
+  releaseFlow(run: string): void {
+    for (const [id, owner] of this.#pinned) if (owner === run) this.#pinned.delete(id)
+    for (const job of this.#jobs.values()) if (job.flow?.run === run) {
+      this.#reservations.delete(job.flow.operation)
+    }
+  }
+
+  /** Reserve without entering the runnable queue. The caller saves its own association before launch. */
+  reserveFlow(request: JobStart & { startedBy: 'flow'; flow: NonNullable<PluginJob['flow']> }): Promise<FlowReservation> {
+    const key = request.flow.operation
+    const pending = this.#reservations.get(key)
+    if (pending) return pending
+    const prior = [...this.#jobs.values()].find(job => job.flow?.operation === key)
+    if (prior) return Promise.resolve({ job: prior, launch() {} })
+    const job = this.#create(request, request.flow)
+    this.#pinned.set(job.id, request.flow.run)
+    let launched = false
+    const reservation = this.#writeNow().then(() => ({
+      job,
+      launch: () => {
+        if (launched || this.#disposed || this.#jobs.get(job.id)?.state !== 'queued') return
+        launched = true
+        this.#queue.push(job.id)
+        this.#pump(job.plugin)
+      },
+    }), (error: unknown) => {
+      this.stop(job.id, 'The Flow reservation could not be saved.', 'desk')
+      throw error
+    })
+    this.#reservations.set(key, reservation)
+    return reservation
+  }
+
+  async durableTerminal(id: string): Promise<PluginJob> {
+    const job = await this.settled(id)
+    if (job.startedBy === 'flow' && !validFlowJob(job)) throw new Error('The Flow job result could not be verified.')
+    await this.#writeNow()
+    return job
+  }
+
   start(request: JobStart): PluginJob {
+    if (request.startedBy === 'flow') throw new Error('Flow jobs require a host reservation.')
+    const job = this.#create(request)
+    this.#queue.push(job.id)
+    this.#pump(job.plugin)
+    return this.#jobs.get(job.id)!
+  }
+
+  #create(request: JobStart, flow?: PluginJob['flow']): PluginJob {
     if (this.#disposed) throw new Error('The desk is shutting down.')
     const input = request.input === undefined ? {} : request.input
     let encoded: string
@@ -241,7 +318,7 @@ export class JobBoard {
       throw new Error('A job’s input must be JSON.')
     }
     if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('A job’s input must be a JSON object.')
-    if (encoded.length > INPUT_LIMIT) throw new Error('A job’s input must be at most 64 KB of JSON.')
+    if (Buffer.byteLength(encoded) > INPUT_LIMIT) throw new Error('A job’s input must be at most 64 KB of JSON.')
     const scope = request.scope ?? {}
     const conversation = typeof scope.runtime === 'string' && typeof scope.sessionId === 'string'
       ? { runtime: String(scope.runtime), sessionId: String(scope.sessionId) }
@@ -255,15 +332,14 @@ export class JobBoard {
       ...(scope.workspaceRoot ? { project: scope.workspaceRoot } : {}),
       ...(conversation ? { conversation } : {}),
       startedBy: request.startedBy,
+      ...(flow ? { flow } : {}),
       createdAt: this.#now,
       artifacts: [],
     }
     this.#jobs.set(job.id, job)
     this.#inputs.set(job.id, { input: JSON.parse(encoded), scope })
-    this.#queue.push(job.id)
     this.#changed(job)
-    this.#pump(job.plugin)
-    return this.#jobs.get(job.id)!
+    return job
   }
 
   /** How many jobs' inputs the board holds: one for each job that has not run yet. */
@@ -317,7 +393,7 @@ export class JobBoard {
     const gone: PluginJob[] = []
     for (const id of ids) {
       const job = this.#jobs.get(id)
-      if (!job || !isFinishedJobState(job.state)) continue
+      if (!job || this.pinned(id) || !isFinishedJobState(job.state)) continue
       this.#jobs.delete(id)
       this.#dropLog(id)
       gone.push(job)
@@ -613,10 +689,12 @@ export class JobBoard {
    * rejects: a write that fails (a full disk, a folder it may not write) is
    * reported, and the next change writes the whole record again.
    */
-  #writeNow(): void {
-    this.#writing = this.#writing.then(() => this.#write()).catch((error: unknown) => {
+  #writeNow(): Promise<void> {
+    const write = this.#writing.then(() => this.#write())
+    this.#writing = write.catch((error: unknown) => {
       this.#report('the jobs record could not be written; the next change writes it again', error)
     })
+    return write
   }
 
   #report(message: string, error: unknown): void {
@@ -638,7 +716,7 @@ export class JobBoard {
 
   #forgetOld(): void {
     const keep = Math.max(1, this.#options.keepFinished ?? 200)
-    const finished = [...this.#jobs.values()].filter((job) => isFinishedJobState(job.state))
+    const finished = [...this.#jobs.values()].filter((job) => !this.pinned(job.id) && isFinishedJobState(job.state))
       .sort((left, right) => (right.endedAt ?? 0) - (left.endedAt ?? 0))
     const old = finished.slice(keep)
     for (const job of old) {
@@ -678,8 +756,9 @@ export class JobBoard {
   async #write(): Promise<void> {
     await mkdir(this.#options.directory, { recursive: true })
     const temporary = `${this.#file}.${process.pid}.tmp`
-    await writeFile(temporary, JSON.stringify({ version: FILE_VERSION, jobs: [...this.#jobs.values()], untold: [...this.#untold] }))
+    await writeFile(temporary, JSON.stringify({ version: FILE_VERSION, jobs: [...this.#jobs.values()], untold: [...this.#untold] }), { flush: true })
     await rename(temporary, this.#file)
+    await this.#options.syncDirectory?.(this.#options.directory)
   }
 }
 
@@ -696,7 +775,7 @@ const keptResult = (value: unknown): { result?: unknown; error?: string } => {
     encoded = undefined
   }
   if (encoded === undefined) return { error: 'The job’s result was not JSON, so it was not kept.' }
-  if (encoded.length > RESULT_LIMIT) return { error: 'The job’s result was larger than 64 KB, so it was not kept. Put large output in an artifact.' }
+  if (Buffer.byteLength(encoded) > RESULT_LIMIT) return { error: 'The job’s result was larger than 64 KB, so it was not kept. Put large output in an artifact.' }
   return { result: JSON.parse(encoded) as unknown }
 }
 
@@ -707,7 +786,8 @@ const STARTERS: ReadonlySet<string> = new Set(['agent', 'person', 'plugin', 'flo
 const readStoredJob = (raw: unknown): PluginJob | null => {
   if (typeof raw !== 'object' || raw === null) return null
   const job = raw as Record<string, unknown>
-  if (typeof job['id'] !== 'string' || !/^job_[a-f0-9]{8,32}$/.test(job['id'])) return null
+  if (!isPluginJobId(job['id'])) return null
+  if ((job['startedBy'] === 'flow' || job['flow'] !== undefined) && !validFlowJob(job as unknown as PluginJob)) return null
   if (typeof job['plugin'] !== 'string' || typeof job['kind'] !== 'string' || typeof job['title'] !== 'string') return null
   if (typeof job['state'] !== 'string' || !STATES.has(job['state'])) return null
   if (typeof job['startedBy'] !== 'string' || !STARTERS.has(job['startedBy'])) return null

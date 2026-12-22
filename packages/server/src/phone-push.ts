@@ -10,8 +10,8 @@ import type { PhoneDone } from './phone-done.js'
 
 /**
  * The sealed body the phone's notification extension opens.
- * `title` is the conversation, Team or Lead it is about; `body` one line about the request or ending; `deep` the Inbox's own
- * id for the item (`ask:<id>`, `lead`, `chat:<runtime:session>`, `team:<goal>`). The account service and the phone's
+ * `title` is the conversation, Team or Lead it is about; `body` one line about the request or ending; `deep` the phone destination
+ * for the item (`ask:<id>`, `lead`, `chat:<runtime:session>`, `team:<goal>`). The account service and the phone's
  * push service only ever carry it sealed.
  */
 export type PhonePushBody = PushPlaintext & { readonly kind: 'needs-you' | 'done' | 'message'; readonly deep: string }
@@ -121,14 +121,14 @@ export const approvalLine = (approval: Approval): string => {
  */
 export const pushBody = (ref: string, title: string, body: string, ts: number, waiting?: number,
   request?: { readonly card: string; readonly risk: 'low' | 'high' },
-  ending?: { readonly run: string; readonly at: number }): PhonePushBody | null => {
-  if (!ref || ref.length > PUSH_REF_CHARS) return null
+  ending?: { readonly run: string; readonly at: number }, deep = ref): PhonePushBody | null => {
+  if (!ref || ref.length > PUSH_REF_CHARS || !deep || deep.length > PUSH_REF_CHARS) return null
   let line = pushLine(body, PUSH_BODY_CHARS)
   const heading = pushLine(title, PUSH_TITLE_CHARS) || 'HarnessDesk'
   const id = createHash('sha256').update(ending ? `${ref}\0${ending.run}\0${ending.at}` : `${ref}\0${ts}`).digest('base64url').slice(0, 22)
   for (;;) {
     // How many things wait now, for the app's icon: a count, capped where the contract caps it.
-    const value: PhonePushBody = { v: 1, id, ts, kind: ending ? 'done' : 'needs-you', title: heading, body: line, deep: ref,
+    const value: PhonePushBody = { v: 1, id, ts, kind: ending ? 'done' : 'needs-you', title: heading, body: line, deep,
       ...(waiting === undefined || !Number.isFinite(waiting) ? {} : { waiting: Math.min(9999, Math.max(0, Math.floor(waiting))) }),
       ...(request && !ending ? { card: request.card, risk: request.risk } : {}) }
     if (PushPlaintext.safeParse(value).success) return value
@@ -343,7 +343,7 @@ export class PhonePushSender {
     if (targets.length === 0) {
       // Nothing already waiting or finished is backfilled when a phone becomes reachable.
       this.#waiting = null
-      await this.#complete(targets, new Set())
+      await this.#complete(targets, new Set(), 0)
       return
     }
     let inbox: LeadInbox
@@ -368,15 +368,15 @@ export class PhonePushSender {
       // Counted as pushed before anything is sent, so a failure is never retried into a second push for one item.
       this.#pushedAt.set(item.id, now)
       if (item.kind === 'lead' || item.kind === 'ask') leadName ??= await this.#options.leadName().catch(() => null)
-      const body = this.#body(item, leadName ?? null, Math.floor(now / 1000), items.length)
+      const body = this.#body(item, leadName ?? null, Math.floor(now / 1000), inbox.needsYou)
       if (!body) { this.#options.log('phone push skipped: too large', { kind: item.kind }); continue }
-      const collapse = pushCollapse(body.deep)
+      const collapse = pushCollapse(item.id)
       for (const device of targets) await this.#send(device, body, collapse)
     }
-    await this.#complete(targets, this.#waiting)
+    await this.#complete(targets, this.#waiting, inbox.needsYou)
   }
 
-  async #complete(targets: readonly Device[], waiting: ReadonlySet<string>): Promise<void> {
+  async #complete(targets: readonly Device[], waiting: ReadonlySet<string>, needsYou: number): Promise<void> {
     const done = this.#options.done
     if (!done || this.#disposed) return
     const now = this.#now()
@@ -384,7 +384,7 @@ export class PhonePushSender {
     this.#wakeDone(now + PUSH_PAUSE_MS)
     const nextAt = await done.round(now, waiting, () => !this.#disposed, async item => {
       if (targets.length === 0) return
-      const body = pushBody(item.ref, item.title, item.line, Math.floor(this.#now() / 1000), waiting.size, undefined, item)
+      const body = pushBody(item.ref, item.title, item.line, Math.floor(this.#now() / 1000), needsYou, undefined, item)
       if (!body) { this.#options.log('phone push skipped: too large', { kind: 'done' }); return }
       const collapse = pushCollapse(body.deep)
       for (const device of targets) await this.#send(device, body, collapse)
@@ -419,7 +419,12 @@ export class PhonePushSender {
         return body
       }
       // A Team says what it waits on (a card's own ask) where the Inbox knows it.
-      default: return pushBody(item.id, item.title, item.detail || 'Waiting on you', ts, waiting)
+      case 'team': {
+        // Two questions for one Team share a destination, but each needs its own push id and collapse key.
+        const deep = item.id.startsWith('consent:') ? (item.target ? `team:${item.target}` : null) : item.id
+        return deep ? pushBody(item.id, item.title, item.detail || 'Waiting on you', ts, waiting, undefined, undefined, deep) : null
+      }
+      default: return null
     }
   }
 

@@ -102,6 +102,13 @@ Clear forgets its record but keeps what it made. Every job on the desk,
 whichever conversation or panel started it, is also on Activity's **Jobs**
 card ([extending.md](extending.md#jobs-and-artifacts)).
 
+A Flow can also start a plugin job without a conversation. Its Team card
+and Activity show the same job, progress, log and Stop control. Stopping
+the job prevents the next step. The Run keeps the job id, outcome and
+artifact facts. Live Runs protect the records they depend on. After release,
+normal cleanup can remove the files, and history can show an unavailable
+artifact. Check the destination of an interrupted job before trying again.
+
 ## What each agent actually does
 
 ### Claude Code

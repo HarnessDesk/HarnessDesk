@@ -2160,6 +2160,8 @@ export class AppStore {
             void this.loadAccounts({ background: true })
           }
         }
+        if (notification.method === 'flow/catalog/changed') this.#invalidateFlowCatalog()
+        if (notification.method === 'consent/pending/changed') void this.refreshPendingConsent()
         if (notification.method === 'jobs/changed') {
           // The whole list, as `jobs/list` answers it: replaced, never merged.
           this.#patch({ pluginJobs: notification.params.jobs })
@@ -2493,6 +2495,8 @@ export class AppStore {
           this.#transcriptAuthority.clear()
           this.#transcriptCursors.clear()
           this.#transcriptReceipts.clear()
+          this.#pendingRead++
+          this.#patch({ pendingConsent: null })
           this.#chatConnectionGeneration += 1
           if (this.#snapshot.adjacentSession) this.#patch({ adjacentSession: { ...this.#snapshot.adjacentSession, loading: false, error: 'Connection lost. Reconnecting…' } })
           this.#chatRootsVersion = null
@@ -2509,6 +2513,7 @@ export class AppStore {
         } else {
           this.#patch({ status })
           if (previous === 'reconnecting') {
+            this.#invalidateFlowCatalog()
             void this.#negotiateClock()
             const adjacent = this.#snapshot.adjacentSession
             if (adjacent) { const { runtime, id } = splitSessionKey(adjacent.key); void this.openAdjacentSession(id, runtime) }
@@ -2524,6 +2529,8 @@ export class AppStore {
           if (previous !== 'open') void this.loadCaptureHealth().catch(() => {})
           // Chat and seat questions alike: a seat already waiting on a person, or one a dropped link took away, comes back.
           if (previous !== 'open') void this.loadCarryOn()
+          // A Flow's approval answered or withdrawn while the link was down.
+          if (previous !== 'open') void this.refreshPendingConsent()
           if (previous === 'reconnecting' && this.#harnessDeskAccountRequested) void this.loadHarnessDeskAccount()
           // A job that ended while the link was down sent its `jobs/changed` to no one, and a restarted desk has
           // marked what it left running as interrupted: a Jobs list already read is read again.
@@ -9020,6 +9027,40 @@ export class AppStore {
    * nothing in the snapshot itself, the same as `agentsIn`/`plansIn` — so
    * the binding is the caller's, not this store's.
    */
+  #pendingRead = 0
+  #answering = new Set<string>()
+
+  #invalidateFlowCatalog(): void {
+    this.#flowGeneration++
+    this.#frontDoorGen++
+    const front = this.#snapshot.frontDoor
+    this.#patch({ flowCatalogEpoch: this.#snapshot.flowCatalogEpoch + 1,
+      ...(front ? { frontDoor: { ...front, preview: null } } : {}) })
+  }
+
+  async refreshPendingConsent(): Promise<void> {
+    const mine = ++this.#pendingRead
+    try {
+      const rows = await this.transport.request('consent/pending/read', {})
+      if (mine === this.#pendingRead) this.#patch({ pendingConsent: rows })
+    } catch {
+      if (mine === this.#pendingRead) this.#patch({ pendingConsent: null })
+    }
+  }
+
+  async answerPendingConsent(input: import('@harnessdesk/protocol').PendingConsentAnswer): Promise<void> {
+    const row = this.#snapshot.pendingConsent?.find(item => item.id === input.id)
+    if (!row || row.revision !== input.expectedRevision || (input.fromNowOn && !row.fromNowOn) || this.#answering.has(input.id)) {
+      throw new Error('This request has changed. Review it again.')
+    }
+    this.#answering.add(input.id)
+    try { await this.transport.request('consent/pending/answer', input) }
+    finally {
+      await this.refreshPendingConsent()
+      this.#answering.delete(input.id)
+    }
+  }
+
   flowGeneration(): number {
     return this.#flowGeneration
   }
@@ -9039,7 +9080,7 @@ export class AppStore {
    * guards and its commands verbatim. `flow/start-goal` redeems the token
    * this mints, for exactly the inputs and seating it was taken of.
    */
-  async previewFlow(root: string, source: string, vars: Readonly<Record<string, string>> = {}, options?: FlowRunOptions & { readonly continues?: string; readonly independent?: readonly string[] }): Promise<FlowPreview> {
+  async previewFlow(root: string, source: string, vars: Readonly<Record<string, string>> = {}, options?: FlowRunOptions & { readonly pluginSource?: import('@harnessdesk/protocol').PluginFlowSource; readonly continues?: string; readonly independent?: readonly string[] }): Promise<FlowPreview> {
     return this.transport.request('flow/preview', { root, source, vars, ...options })
   }
 

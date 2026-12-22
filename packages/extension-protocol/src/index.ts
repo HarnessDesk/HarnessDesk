@@ -5,6 +5,7 @@ import type { ArtifactFacts, ArtifactKind, ArtifactRetention, PluginJob, PluginJ
 import type { RunRecordQuery, RunRecordView } from '@harnessdesk/protocol'
 import type {
   CapabilityContribution,
+  ContributionId,
   ContextSuggestion,
   DecideFindingInput,
   PluginPermissions,
@@ -163,7 +164,12 @@ import type {
 //    manifest digest —, `plugin/updates` — `{ plugins, index }` — and
 //    `plugin/index/fetch` — `{ url }` — are new. A git source is fetched
 //    there, as npm is.
-export const EXTENSION_PROTOCOL_VERSION = 32
+// 33 adds Flow contributions to snapshots and contribution events. The parent
+//    checks the flows proposal, ownership, ids and source bounds on receipt.
+// 34 carries each job kind's flowAction. A peer that drops it would turn a
+//    guarded Flow job into a job that runs without a decision.
+// 35 binds job/run to the specific registration admitted by the parent.
+export const EXTENSION_PROTOCOL_VERSION = 35
 
 const MAX_HOOK_FAILURE_LENGTH = 2_000
 
@@ -410,6 +416,7 @@ export interface PluginHostMethods {
     params: {
       readonly capabilityLease?: string
       readonly kind: string
+      readonly registrationId: ContributionId
       readonly jobId: string
       readonly input: unknown
       readonly scope: ScopeQuery

@@ -546,6 +546,8 @@ export interface AppSnapshot {
    * Every plugin job on the desk, running and queued ones first. Null until
    * the Jobs list first asks; `jobs/changed` keeps it current after that.
    */
+  readonly flowCatalogEpoch: number
+  readonly pendingConsent: readonly import('@harnessdesk/protocol').PendingConsentView[] | null
   readonly pluginJobs: readonly PluginJob[] | null
 
   readonly approvals: readonly PendingApproval[]
@@ -1151,6 +1153,8 @@ const EMPTY: AppSnapshot = {
   queues: new Map(),
   recoverableDrafts: new Map(),
   tasks: new Map(),
+  flowCatalogEpoch: 0,
+  pendingConsent: null,
   pluginJobs: null,
   historyImports: {},
   historyRevision: 0,

@@ -56,7 +56,8 @@ export const ShapeStep = ({ role, agents, runtimes, onChange, embedded = false, 
           </Field>
           <Field label="Kind">
             {(control) => (
-              <NativeSelect {...control} aria-label={`Kind for ${role.id}`} value={role.kind} onChange={(event) => setKind(event.target.value as FlowPolicyRole['kind'])}>
+              <NativeSelect {...control} disabled={role.kind === 'job' || role.kind === 'consent'} aria-label={`Kind for ${role.id}`} value={role.kind} onChange={(event) => setKind(event.target.value as FlowPolicyRole['kind'])}>
+                {(role.kind === 'job' || role.kind === 'consent') && <option value={role.kind}>{ROLE_KIND_WORDS[role.kind]}</option>}
                 {ROLE_KINDS.map((kind) => <option key={kind} value={kind}>{ROLE_KIND_WORDS[kind]}</option>)}
               </NativeSelect>
             )}

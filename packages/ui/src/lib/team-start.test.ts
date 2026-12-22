@@ -22,6 +22,11 @@ it('bounds quick Flow choices to three project, recent and common options withou
   expect(pickerSections(entries, {}, '').more).toHaveLength(shapes.length)
 })
 
+it('puts a plugin’s Flows after the project’s and before personal ones', () => {
+  const entries = [...shapes, entry('a-personal', { origin: 'user' }), entry('z-plugin', { origin: 'plugin' }), entry('local', { origin: 'project' })]
+  expect(quickFlowChoices(entries, {}).map(one => one.id)).toEqual(['local', 'z-plugin', 'a-personal'])
+})
+
 it('puts readable project Flows before personal and built-in Flows, including project Flows that need updating', () => {
   const broken = entry('broken', { origin: 'project', problem: 'Unknown Agent', format: null })
   const legacy = entry('old-fix', { origin: 'project', format: 'legacy' })

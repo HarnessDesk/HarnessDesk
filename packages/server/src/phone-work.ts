@@ -1,4 +1,10 @@
 import { createHash } from 'node:crypto'
+import {
+  actionSentenceText, parsePendingConsentAnswer, parsePendingConsentRead, PLUGIN_ACTION_LIMITS,
+  type FlowJson, type LeadInboxItem, type PendingConsentAnswer, type PendingConsentView,
+  type PhonePendingConsent, type PhoneTier,
+} from '@harnessdesk/protocol'
+import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { brandKeyField, declinedWithReason, NO_MODELS_AVAILABLE, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneSessionPermission, PhoneStartDefaults, SessionQueue } from '@harnessdesk/protocol'
@@ -9,12 +15,74 @@ import {
 } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
-import { folderName, phoneAppliesAtDesk, phoneProposalLine, scrub, scrubAnswer, scrubText } from './phone-redact.js'
+import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
 import type { StateStore } from './state.js'
 import type { PhoneWorkspace } from './phone-workspace.js'
 import type { TranscriptStore } from './transcripts.js'
+
+const identifier = (value: string | undefined): value is string => !!value && /^[a-zA-Z0-9._:-]{1,128}$/.test(value)
+
+/** Even an older phone can open the Team. Never interpret a request id as a Team or conversation. */
+export const phoneInbox = (inbox: LeadInbox): LeadInbox => ({
+  ...inbox,
+  items: inbox.items.map((item): LeadInboxItem => {
+    if (item.kind !== 'consent') return item
+    const base = { id: item.id, at: item.at, needsYou: true, title: 'Review a Flow step', detail: 'Continue on desktop' }
+    return identifier(item.team)
+      ? { ...base, kind: 'team', target: item.team, ...(item.target ? { consentId: item.target } : {}) }
+      : { ...base, kind: 'notice', read: false }
+  }),
+})
+
+const clean = (text: string, limit = 200) => !/[\/\\…\p{Cc}\p{Cf}]/u.test(text) && scrub(text, limit) === text
+const safeKey = (key: string) => clean(key, 80) && !phoneSecretName(key) && !/(artifact|bytes|logs?\b)/i.test(key)
+const faithful = (input: FlowJson, depth = 0): boolean => {
+  if (depth > 8) return false
+  if (typeof input === 'string') return clean(input)
+  if (typeof input === 'number') return Number.isFinite(input) && (!Number.isInteger(input) || Number.isSafeInteger(input))
+  if (input === null || typeof input === 'boolean') return true
+  if (typeof input !== 'object') return false
+  const entries = Object.entries(input)
+  return entries.length <= PLUGIN_ACTION_LIMITS.details && entries.every(([key, value]) => safeKey(key) && faithful(value, depth + 1))
+}
+
+/** A lossy read is a pointer to the desktop. Never send a partially scrubbed action with an Allow button. */
+export function phoneConsent(row: PendingConsentView): PhonePendingConsent {
+  const { id, revision, team, run, card, role, target, job, input, plugin, pluginName, action, sentence, undoable, fromNowOn, createdAt, deadlineAt } = row
+  const fallback = { id, revision, deskOnly: true, message: 'Continue on desktop' } as const
+  if (!identifier(team) || ![run, role, target, job, plugin, action].every(identifier) ||
+    !Number.isSafeInteger(card) || card < 1 || !Number.isSafeInteger(deadlineAt) || deadlineAt <= Date.now() ||
+    !clean(pluginName, 60) || !clean(sentence, 360) || !sentence || sentence !== actionSentenceText(row.parts) ||
+    row.parts.some(part => 'text' in part ? !clean(part.text.trim()) : part.missing ||
+      !safeKey(part.name) || !clean(part.value, PLUGIN_ACTION_LIMITS.placeholderChars) ||
+      !row.details.some(detail => detail.key === part.name && detail.value === part.value)) ||
+    row.details.length > PLUGIN_ACTION_LIMITS.details || row.details.some(detail => !detail.key || detail.full !== undefined ||
+      !safeKey(detail.key) || !clean(detail.label, PLUGIN_ACTION_LIMITS.detailLabelChars) || !clean(detail.value, PLUGIN_ACTION_LIMITS.detailValueChars)) ||
+    !faithful(input) || JSON.stringify(input).length > 4000) return fallback
+  const parts = row.parts.map(part => 'text' in part ? { text: part.text } : { name: part.name, value: part.value })
+  const details = row.details.map(({ key, label, value }) => ({ key, label, value }))
+  return { deskOnly: false, id, revision, team, run, card, role, target, job, input, plugin, pluginName, action, sentence, parts, details,
+    undoable, fromNowOn, createdAt, deadlineAt }
+}
+
+interface PendingPort {
+  read(run?: string): Promise<readonly PendingConsentView[]>
+  answer(choice: PendingConsentAnswer): Promise<{ readonly recorded: true }>
+}
+
+/** The same live service settles both surfaces. The phone never supplies facts or a display-completeness flag. */
+export async function phoneConsentCall(port: PendingPort, tiers: readonly PhoneTier[], method: 'consent/pending/read' | 'consent/pending/answer', params: unknown) {
+  if (!tiers.includes(method === 'consent/pending/read' ? 'read' : 'answer')) throw new PhoneCallError('tierNotGranted', 'This phone cannot do that.')
+  if (method === 'consent/pending/read') return (await port.read(parsePendingConsentRead(params).run)).map(phoneConsent)
+  const answer = parsePendingConsentAnswer(params)
+  const matches = (await port.read()).filter(row => row.id === answer.id)
+  const view = matches.length === 1 ? phoneConsent(matches[0]!) : null
+  if (!view || view.deskOnly || view.revision !== answer.expectedRevision || (answer.fromNowOn && !view.fromNowOn))
+    throw new PhoneCallError('consentUnavailable', 'This question closed or changed. Continue on desktop.')
+  return port.answer(answer)
+}
 
 /**
  * The phone's view of the desk and its ordinary session controls. It composes the projections in
@@ -643,7 +711,7 @@ export class PhoneWork {
       this.#ports.leadMemory?.().catch(() => null) ?? null, this.#ports.leadInbox?.().catch(() => null) ?? null,
       this.#ports.leadTeams?.().catch(() => []) ?? [], this.#startDefaultsOf(runtime)])
     // The Inbox's needs-you Teams and chats no work item holds, so the phone's Work list counts what its Inbox counts.
-    const waiting = work ? leadWorkWaiting(work, inbox, leadTeamKey(teams)) : []
+    const waiting = work ? leadWorkWaiting(work, inbox && phoneInbox(inbox), leadTeamKey(teams)) : []
     const choices = new Map(reads.map((one, index) => [one, catalogues[index]!]))
     const models = runtime ? choices.get(runtime)!.models : []
     const usage = 'value' in usageRead ? usageRead.value : undefined

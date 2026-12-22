@@ -306,3 +306,49 @@ describe('source provenance and the built-in Flows', () => {
     expect(policyOf(writeShape(documentPolicy(renamed)))).toEqual(documentPolicy(renamed))
   })
 })
+
+it('round-trips consent and job nodes while keeping nested input and comments', () => {
+  const source = `version: 2
+name: Release
+roles:
+  # Release controls
+  ask: { kind: consent, consent: { plugin: release, action: publish, for: upload, details: { build: 42 } } }
+  upload: { kind: job, job: { plugin: release, kind: upload, input: { build: 42, flag: true } } }
+seed: { role: ask, title: Approve }
+rules:
+  - { on: ask, when: { every: [yes] }, then: { role: upload, title: Upload } }
+complete: { upload: [succeeded] }
+`
+  const policy = policyOf(source)
+  const doc = createDocument(policy, source)
+  const graph = documentGraph(doc)
+  expect(graph.nodes.map(node => node.data.kind === 'step' && node.data.view.kind)).toEqual(['consent', 'job'])
+  expect(sourceRequest(graphDocument(doc, graph))).toEqual({ kind: 'source', source })
+  const moved = graphDocument(doc, { ...graph, nodes: graph.nodes.map(node => ({ ...node, position: { ...node.position, x: node.position.x + 12 } })) })
+  expect(policyOf(writeShape(documentPolicy(moved), source)).roles).toEqual(policy.roles)
+})
+
+it('renames whole result references in both graph and ordered form without changing literal text', async () => {
+  const { renameRoleReferences } = await import('../shapes')
+  const source = `version: 2
+name: Release
+roles:
+  build: { kind: job, job: { plugin: release, kind: build, input: {} } }
+  ask: { kind: consent, consent: { plugin: release, action: publish, for: upload, details: { build: { $ref: steps.build.result.id } } } }
+  upload: { kind: job, job: { plugin: release, kind: upload, input: { nested: [{ $ref: steps.build.result.id }], literal: steps.build.result.id } } }
+seed: { role: build, title: Build }
+rules:
+  - { on: build, when: { every: [succeeded] }, then: { role: ask, title: Approve } }
+  - { on: ask, when: { every: [yes] }, then: { role: upload, title: Upload } }
+complete: { upload: [succeeded] }
+`
+  const policy = policyOf(source)
+  const doc = createDocument(policy, source)
+  const graph = renameStep(doc, doc.steps[0]!.id, 'compile').policy
+  const form = renameRoleReferences({ ...policy, roles: policy.roles.map(role => role.id === 'build' ? { ...role, id: 'compile' } : role) }, 'build', 'compile')
+  for (const next of [graph, form]) {
+    expect(next.roles[1]).toMatchObject({ consent: { details: { build: { $ref: 'steps.compile.result.id' } } } })
+    expect(next.roles[2]).toMatchObject({ job: { input: { nested: [{ $ref: 'steps.compile.result.id' }], literal: 'steps.build.result.id' } } })
+    expect(policyOf(writeShape(next, source)).roles).toEqual(next.roles)
+  }
+})

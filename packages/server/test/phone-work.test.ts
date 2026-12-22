@@ -1907,3 +1907,11 @@ test('a failed account check prevents allocation and a stale photo selection is 
   assert.match((await work.sessionStart({ text: 'Hello', images: ['test'] })).problem!, /does not accept photos/)
   assert.equal(created, false)
 })
+
+test('Flow consent is listed under its Team in Work without a conversation', async () => {
+  const board = { version: 1 as const, more: 0, items: [] }
+  const inbox = { version: 1 as const, needsYou: 1, items: [{ id: 'consent:a', kind: 'consent' as const, title: 'Upload', at: 8, needsYou: true, target: 'a', team: 'release' }] }
+  const snapshot = await rig({ leadWork: async () => board, leadInbox: async () => inbox }).work.snapshot()
+  assert.equal(snapshot.workWaiting?.[0]?.id, 'release')
+  assert.equal(snapshot.workWaiting?.[0]?.kind, 'team')
+})

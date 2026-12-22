@@ -1,3 +1,4 @@
+import { pendingFlowCards } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
 import { cutTurn } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
@@ -40,6 +41,7 @@ import { leadChatHandlesPort } from './lead/chat-handles.js'
 import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork } from './lead/work.js'
 import { LeadAutonomyStore } from './lead/autonomy.js'
 import { TurnSignals } from './consent/call-signal.js'
+import { PendingConsent } from './consent/pending.js'
 import { ConsentGate } from './consent/gate.js'
 import { PhoneCards } from './phone-cards.js'
 import { PhoneNotes } from './phone-notes.js'
@@ -227,6 +229,7 @@ import { noteLeftOnFailure, runningOf, type SeatRunning } from './agent-seating.
 import { AgentFileRoots } from './agent-file-roots.js'
 import { AgentWatch } from './agent-watch.js'
 import { Agents } from './agents.js'
+import { PluginFlows } from './plugin-flows.js'
 import { FlowCatalog } from './flow-catalog.js'
 import { LeadAdmission, leadPredecessorReadiness } from './lead/admission.js'
 import { LeadBudgets } from './lead/budgets.js'
@@ -242,7 +245,7 @@ import { LeadPlanner, leadQuietAt, leadDueTask } from './lead/planner.js'
 import type { FlowExecution, LeadProject } from '@harnessdesk/protocol'
 import { ExecutionFiles, FlowExecutions, sourceDigest, type SeatReplacement } from './flow-execution.js'
 import { FlowReview, PERSON_REVIEWER_ID } from './flow-evidence.js'
-import { FlowPreviews } from './flow-preview.js'
+import { FlowPreviews, FlowStepValidation } from './flow-preview.js'
 import { seatDefaultLabel, seatOptionsProblem } from './seat-options.js'
 import { sameCanonicalPath } from './path-identity.js'
 import { FlowUpdates, TreeQueue } from './flow-update.js'
@@ -1164,6 +1167,7 @@ export class Host {
   /** The person's say over plugin steps: each project's table, the record, and the gate that reads them (`consent/`). */
   #consentPolicy!: ConsentPolicy
   #consentGate!: ConsentGate
+  readonly #pendingConsent: PendingConsent
   #consentRecord!: ConsentRecordLog
   /** Each conversation's live turn, as a signal its agent's tool calls carry (`consent/call-signal.ts`). */
   readonly #turnSignals: TurnSignals
@@ -1265,6 +1269,8 @@ export class Host {
    * and is the only thing on this plane that spends anything.
    */
   readonly #flows: Flows
+  readonly #pluginFlows = new PluginFlows()
+  readonly #flowSteps: FlowStepValidation
   readonly #flowPreviews: FlowPreviews
   readonly #flowUpdates: FlowUpdates
   /** The one queue of configuration writes per tree: flow updates and authoring saves take it alike. */
@@ -2147,6 +2153,29 @@ export class Host {
       },
       now: () => Date.now(),
     })
+    const flowCatalogue = new FlowCatalog({
+      plugins: this.#pluginFlows,
+      userRoot: join(this.#state.directory, 'flows'),
+      builtinRoot: options.builtinFlows ?? builtinFlowRoot(),
+      confine: (root) => this.#confineRoom(root),
+    })
+    this.#flowSteps = new FlowStepValidation(this.#pluginFlows, async root => {
+      const folder = await readWorkspaceFolder(root)
+      const identity = await this.#teamProjectIdentity(root)
+      await readWorkspaceFolder(root, folder)
+      return JSON.stringify([folder, identity])
+    }, flowCatalogue, project => this.#consentPolicy.view(project))
+    this.#pendingConsent = new PendingConsent({
+      directory: join(this.#state.directory, 'consent', 'flows'),
+      gate: this.#consentGate,
+      validate: (...args) => this.#flowSteps.validate(...args),
+      provider: (plugin, id) => {
+        const provider = this.#pluginFlows.provider(plugin)
+        const action = provider?.plugin.actions?.find(one => one.id === id)
+        return provider && action ? { name: provider.plugin.identity.name, revision: provider.revision, action } : undefined
+      },
+      changed: run => this.#push({ method: 'consent/pending/changed', params: { run } }),
+    })
     this.#flows = new Flows(join(this.#state.directory, 'flows'), this.#team, {
       mergePersonAttempt: async (goal, revision, expectedBranch, prepare) => {
         const state = this.#goalState(goal)
@@ -2203,11 +2232,7 @@ export class Host {
         },
         seats: (room) => this.#evidence.seats.all().filter((seat) => seat.board === room),
       },
-    }, new FlowCatalog({
-      userRoot: join(this.#state.directory, 'flows'),
-      builtinRoot: options.builtinFlows ?? builtinFlowRoot(),
-      confine: (root) => this.#confineRoom(root),
-    }), new FlowExecutions(new ExecutionFiles(join(this.#state.directory, 'flows-v2')), this.#team, {
+    }, flowCatalogue, new FlowExecutions(new ExecutionFiles(join(this.#state.directory, 'flows-v2')), this.#team, {
       hasGitHubRemote,
       lookForPullRequest: (goal, subject, current) => this.#evidence.lookForPullRequest(goal, subject, current),
       reviewTarget: async (goal, card, number, checkout) => {
@@ -2364,6 +2389,17 @@ export class Host {
        * order, each judged against git now, never the board's folded display
        * projection. The engine builds the subjects and judges them itself.
        */
+      hostSteps: {
+        consent: this.#pendingConsent,
+        validateRun: (...args) => this.#flowSteps.validateRun(...args),
+        validate: (...args) => this.#flowSteps.validate(...args),
+        reserve: request => this.#jobs.reserveFlow(request),
+        artifactFacts: job => this.#jobs.flowArtifactFacts(job),
+        available: fact => this.#jobs.flowArtifactAvailable(fact),
+        lookup: identity => this.#jobs.board.lookupFlow(identity.operation),
+        retain: (run, jobId) => this.#jobs.board.retainFlow(run, jobId),
+        release: run => this.#jobs.board.releaseFlow(run),
+      },
       lead: this.#leadBudgets,
       phoneDoneEnabled: () => this.#phoneDoneEnabled(),
       facts: async (goal) => {
@@ -2621,6 +2657,7 @@ export class Host {
       ? await managedWorktreePath(root, this.#state.directory, 'lane-preview').catch(() => root)
       : root
     this.#flowPreviews = new FlowPreviews({
+      flowSteps: this.#flowSteps,
       hasGitHubRemote,
       readyRuntimes: () => [...this.#runtimes.values()].filter(runtime => runtime.health().state === 'ready').map(runtime => String(runtime.info.id)),
       catalog: root => this.#flows.catalog(root),
@@ -2696,19 +2733,9 @@ export class Host {
       projectChecks: async (root) => (await this.#evidence.projectChecks(root)).checks.map((check) => check.run),
       now: () => Date.now(),
     })
-    // The catalogue a trigger's closure resolves its flow through: the same layers and rules as a person's.
-    const intakeCatalog = new FlowCatalog({
-      userRoot: join(this.#state.directory, 'flows'),
-      builtinRoot: options.builtinFlows ?? builtinFlowRoot(),
-      confine: (root) => this.#confineRoom(root),
-    })
     this.#flowUpdates = new FlowUpdates({
       stateDir: join(this.#state.directory, 'flow-updates'),
-      catalogue: new FlowCatalog({
-        userRoot: join(this.#state.directory, 'flows'),
-        builtinRoot: options.builtinFlows ?? builtinFlowRoot(),
-        confine: (root) => this.#confineRoom(root),
-      }),
+      catalogue: flowCatalogue,
       queue: this.#configQueue,
     })
     // The same `gh` the evidence plane reads pull requests with, so a rig's fake forge answers both.
@@ -2718,6 +2745,7 @@ export class Host {
        folder — the same roots the roster and the catalogue above read — so a
        save lands exactly where the next listing looks. */
     this.#authoring = new AuthoringPlane({
+      catalogue: flowCatalogue,
       home: this.#state.directory,
       journal: join(this.#state.directory, 'authoring'),
       builtinAgents: options.builtinAgents ?? builtinAgentRoot(),
@@ -3006,6 +3034,7 @@ export class Host {
       },
     })
     this.#extensions = options.extensions ?? null
+    this.#refreshPluginFlows()
     this.#proposedApi = options.proposedApi ?? new ProposedApiSwitch({
       preferences: () => this.#state.state.preferences,
       save: (patch) => this.#state.setPreferences(patch),
@@ -3149,9 +3178,9 @@ export class Host {
       },
       cipher: options.credentialCipher ?? plainCipher,
       confine: (root) => this.#confineGitRoot(root),
-      flowSource: (root, id) => intakeCatalog.resolve(root, id),
+      flowSource: (root, id) => flowCatalogue.resolve(root, id),
       // A trigger's closure is read as its Goal will be seated: unattended.
-      preview: (root, source, againRole) => this.#flowPreviews.freeze(root, source, { unattended: true, againRole }),
+      preview: (root, source, againRole, pluginSource) => this.#flowPreviews.freeze(root, source, { unattended: true, againRole, pluginSource }),
       // And what each Agent attaches, by content: an arm consents to the bytes a Seat would load.
       attachments: async (root, agent) => {
         const entry = await this.#agents.read(agent, root)
@@ -4023,7 +4052,7 @@ export class Host {
        start" and quits — the way one silent runtime once held the whole app
        shut. The engine keeps the reason and refuses to start a flow with it,
        which is where somebody meets it; this line is the record. */
-    await this.#flows.load().catch((error: unknown) => {
+    await this.#flows.load().then(() => { if (this.#flows.cleanupReady()) this.#jobs.startCleanup() }).catch((error: unknown) => {
       this.#logger.error('the flow runs this desk keeps could not be read', {
         error: error instanceof Error ? error.message : String(error),
       })
@@ -4834,6 +4863,8 @@ export class Host {
     this.#jobNotices.dispose()
     if (this.#pluginToolsLook) clearTimeout(this.#pluginToolsLook)
     this.#pluginToolsLook = null
+    // Fence dispatch and withdraw questions before cancelling their jobs.
+    this.#flows.dispose()
     const jobsGone = this.#jobs.dispose()
     this.#phoneNotes.close()
     this.options.computer?.engine.dispose()
@@ -4871,9 +4902,6 @@ export class Host {
     this.#mcpConnectionTests?.dispose()
     this.#catalogs.stop()
     this.#agentWatch?.dispose()
-    // Cancels every v2 release still waiting on a Seat's turn to end: no
-    // timer of this class's own outlives the process (#1027).
-    this.#flows.dispose()
     // No carry-on retry or reset fallback fires into a closing desk.
     this.#carryOn.close()
     // No save preview survives the host: an apply from here on refuses, and one in flight finishes on its queue.
@@ -6875,6 +6903,8 @@ export class Host {
   }
 
   async #shellWorkspace(scope: ScopeQuery): Promise<WorkspaceAdmission | undefined> {
+    const flow = this.#jobs?.flowWorkspace(scope)
+    if (flow) return { root: await flow, enterCheckout: true }
     const record = scope.runtime && scope.sessionId ? this.registry.get(scope.runtime, scope.sessionId) : undefined
     const test = record && this.#sessionIndex.testCheckout(record.runtime, record.session.id)
     if (test) await this.#sessionWorktrees.verifyTest(test, record.session.cwd)
@@ -8217,6 +8247,8 @@ export class Host {
       storage: this.#storage,
       team: this.#team,
       flows: this.#flows,
+      pluginFlows: this.#pluginFlows,
+      flowSteps: this.#flowSteps,
       flowPreviews: this.#flowPreviews,
       // These closures deliberately repeat the service's availability guard.
       features: this.#features,
@@ -8245,6 +8277,7 @@ export class Host {
       leadAutonomy: { view: () => this.leadAutonomy.view(), set: set => this.leadAutonomy.set(set), rules: () => this.leadAutonomy.rules(),
         updateRules: update => this.leadAutonomy.updateRules(update), setDeadline: set => this.leadAutonomy.setDeadline(set),
         proposeMode: params => this.leadAutonomy.proposeMode(params), proposeRules: params => this.leadAutonomy.proposeRules(params), decide: params => this.leadAutonomy.decide(params) },
+      pendingConsent: { read: run => this.#pendingFlowConsent(run), answer: choice => this.#pendingConsent.answer(choice) },
       consent: { view: project => this.#consentPolicy.view(project), set: input => this.#consentPolicy.set(input),
         propose: input => this.#consentPolicy.propose(input), decline: input => this.#consentPolicy.decline(input) },
       leadPresence: { read: (device, options) => this.leadPresence.read(device, options), dismiss: (device, digest) => this.leadPresence.dismiss(device, digest),
@@ -9894,11 +9927,20 @@ export class Host {
     return this.#extensions
   }
 
+  #refreshPluginFlows(): boolean {
+    const extensions = this.#extensions
+    return !!extensions && this.#pluginFlows.refresh(extensions.plugins(), extensions.list('flow'), extensions.list('job'), id => {
+      void this.#flows.providerLost(id).catch((error: unknown) =>
+        this.#logger.error('a Flow could not record its provider stop', { error: String(error) }))
+    })
+  }
+
   #onExtensionEvent(event: ExtensionEvent): void {
     this.#push({ method: 'extension', params: { event } })
     // A plugin that stops or goes takes its notes with it.
     this.#phoneNotes.settle()
     if (event.type === 'plugin/added' || event.type === 'plugin/updated' || event.type === 'plugin/removed' || event.type === 'contributions/changed') {
+      if (this.#refreshPluginFlows()) this.#push({ method: 'flow/catalog/changed', params: { revision: this.#pluginFlows.revision } })
       this.#lookForUnofferedTools()
     }
     // Restore settings for kernel plugins that arrive after boot. Installed
@@ -17431,6 +17473,13 @@ export class Host {
       Array.isArray(off) ? off.filter((id): id is RuntimeId => typeof id === 'string') : [], Date.now(), id => this.#usageService.asked(id))
   }
 
+  #pendingFlowConsent(run?: string) {
+    return this.#pendingConsent.read(run).map(row => {
+      const execution = this.#flows.executionOf(row.run)
+      return execution && pendingFlowCards(execution, [row]).has(row.card) ? { ...row, team: execution.goal } : row
+    })
+  }
+
   async #leadDeskSummary(params: HostParams<'lead/desk/summary'>, includeLead = true): Promise<LeadDeskSummary> {
     const summary = await this.#phoneWorkspaceView().deskSummary(params)
     const inbox = await this.#leadInboxRead(summary, includeLead).catch(() => null)
@@ -17440,6 +17489,7 @@ export class Host {
   /** One inbox for the bell, the phone and the Work list: the Lead's window, the desk's needs-you work, the kept notices. */
   async #leadInboxRead(summary?: LeadDeskSummary, includeLead = true): Promise<LeadInbox> {
     return leadInbox({
+      consent: this.#pendingFlowConsent(),
       window: includeLead && this.#leadEnabled && this.#leadReady && !this.#disposed && !this.#features.read().problem
         ? await this.#leadWindow().then(window => window.readThread()).catch(() => null) : null,
       desk: summary ?? await this.#phoneWorkspaceView().deskSummary({ limit: 20 }).catch(() => null),
@@ -17638,6 +17688,7 @@ export class Host {
         return { name: leadDisplayName(state.name), ids, retrying: new Set([...ids].filter(id => this.#leadChats?.incidents?.waiting(id))), teams: leadOwnedTeams(state),
           get relayed() { return relayed ??= relays() }, wrapsOnDesk: (team: string) => this.#publications.unsettled(team) }
       },
+      flowConsentTeams: () => new Set(this.#pendingFlowConsent().flatMap(row => row.team ? [row.team] : [])),
       teams: async () => (await this.#goals.list()).map((view) => {
         const latest = this.#flows.executionSummaries({ team: view.goal.id, active: false })[0]
         const costs = [...view.members, ...(view.pastMembers ?? [])].map((seat) => {
@@ -17937,7 +17988,7 @@ export class Host {
       leadWork: () => readLead(async () => this.#leadWork ? await this.#leadWork.board() : null),
       leadInbox: () => readLead(async () => this.#leadWork ? await this.#leadInboxRead() : null),
       leadTeams: async () => (await this.#goals.list()).map(view => ({ goal: view.goal.id as string, room: view.board?.id ?? null })),
-      pluginJobs: () => this.#phoneCards.jobRows(this.#jobs.list()),
+      pluginJobs: () => this.#phoneCards.jobRows(this.#jobs.list(), run => this.#flows.executionOf(run)?.goal),
       leadAutonomy: () => readLead(async () => this.#leadAutonomy ? await this.#leadAutonomy.view() : null),
       leadMemory: () => readLead(async () => {
         if (!this.#leadWork) return null

@@ -31,6 +31,7 @@ import type {
   AuthoringTarget,
   FrontDoorPreview,
   FrontDoorPreviewInput,
+  PluginFlowSource,
   WritableAuthoringTarget,
 } from './authoring.js'
 import type {
@@ -2838,6 +2839,7 @@ export interface HostMethods {
    */
   'flow/preview': {
     params: {
+      readonly pluginSource?: PluginFlowSource
       /** Run again binds consent to this Run's Team and retained checkout. */
       readonly continues?: string
       readonly seats?: Readonly<Record<string, readonly FlowSeat[]>>
@@ -2955,6 +2957,7 @@ export interface HostMethods {
    * it grants no start or save authority, and writes nothing on its own.
    * `over` is the text being edited: its order, quoting and comments stay
    * wherever the policy still says the same thing.
+   * Host steps carry bounded input templates. The host resolves references at dispatch.
    */
   'authoring/shape/render': { params: { readonly policy: FlowPolicy; readonly over?: string }; result: { readonly source: string; readonly issues: readonly AuthoringIssue[] } }
   /**
@@ -3901,6 +3904,9 @@ export interface HostMethods {
   'consent/policy/set': { params: import('./plugin-actions.js').ConsentPolicySet; result: import('./plugin-actions.js').ConsentPolicyView }
   /** The Lead proposes a mode for one row. The row shows it; nothing changes until the person applies it. */
   'consent/policy/propose': { params: import('./plugin-actions.js').ConsentPolicyPropose; result: import('./plugin-actions.js').ConsentProposeResult }
+  /** Host-owned Flow questions for the person. */
+  'consent/pending/read': { params: { readonly run?: string }; result: readonly import('./plugin-actions.js').PendingConsentView[] }
+  'consent/pending/answer': { params: import('./plugin-actions.js').PendingConsentAnswer; result: { readonly recorded: true } }
   /** The person's No to a proposed mode. */
   'consent/policy/decline': { params: import('./plugin-actions.js').ConsentPolicyDecline; result: import('./plugin-actions.js').ConsentPolicyView }
 }
@@ -4082,6 +4088,7 @@ export type WireNotification =
       readonly method: 'runtime/healthChanged'
       readonly params: { readonly runtime: RuntimeId; readonly health: RuntimeHealth }
     }
+  | { readonly method: 'consent/pending/changed'; readonly params: { readonly run: string } }
   | {
       /** The desk's plugin jobs changed: the whole list, as `jobs/list` answers it. */
       readonly method: 'jobs/changed'
@@ -4220,6 +4227,10 @@ export type WireNotification =
        */
       readonly method: 'flow/changed'
       readonly params: { readonly room: string; readonly runs: readonly FlowRun[] }
+    }
+  | {
+      readonly method: 'flow/catalog/changed'
+      readonly params: { readonly revision: number }
     }
   | {
       /** One v2 run's execution state, whole, for the same reason `flow/changed` sends its runs whole. */

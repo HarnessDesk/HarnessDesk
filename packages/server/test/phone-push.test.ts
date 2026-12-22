@@ -155,7 +155,8 @@ test('a Team completion waits for a nested helper and its reported background ta
   rig.helpers.set(main, ['helper'])
   rig.helpers.set('helper', ['nested'])
   rig.sessions.set('nested', quiet({ working: true, tasks: [runningTask] }))
-  const inbox = inboxOf(waiting('chat:fake:other', 'chat', 'Another conversation'))
+  const inbox = inboxOf(waiting('chat:fake:other', 'chat', 'Another conversation'),
+    waiting('consent:unknown', 'notice', 'Continue on desktop'))
   await rig.round(inbox)
   const before = rig.account.sent.length
   await rig.finish(run)
@@ -167,7 +168,7 @@ test('a Team completion waits for a nested helper and its reported background ta
   rig.sessions.set('nested', quiet({ tasks: [{ ...runningTask, state: 'completed' }] }))
   await rig.round()
   assert.deepEqual((await rig.read()).slice(before), [{ v: 1, kind: 'done', title: 'Finish the change', body: 'The run finished and is ready to wrap.', deep: `team:${run.goal}` }])
-  assert.equal(await waitingOf(rig.linked, rig.account.sent.at(-1)!.push), 1)
+  assert.equal(await waitingOf(rig.linked, rig.account.sent.at(-1)!.push), 2, 'completion includes desktop-only questions in the Inbox count')
   assert.equal(rig.account.sent.at(-1)!.push.collapse, pushCollapse(`team:${run.goal}`))
 })
 
@@ -970,4 +971,26 @@ test('a push about a Team says what it waits on when the Inbox knows it', async 
   assert.deepEqual(await open(linked, account.sent[0]!.push),
     { v: 1, title: 'Tally the lines', body: 'Card #2 is waiting for you: Need the release note text.', kind: 'needs-you', deep: 'team:g2' })
   sender.dispose()
+})
+
+test('Flow consent pushes open the Team and deduplicate each question independently', async () => {
+  const { phoneInbox } = await import('../src/phone-work.js')
+  const linked = device('Linked phone')
+  const { sender, account, round } = rig([linked], [linked])
+  try {
+    await round(inboxOf())
+    const question = (id: string, team?: string) => waiting(`consent:${id}`, 'consent', 'Upload', { target: id, ...(team ? { team } : {}) })
+    const inbox = phoneInbox(inboxOf(question('a', 'release'), question('b', 'release'), question('c')))
+    await round(inbox)
+    await round(inbox)
+    assert.equal(account.sent.length, 2)
+    const pushes = await Promise.all(account.sent.map(async ({ push }) =>
+      PushPlaintext.parse(await openPushJson(fromB64u(linked.pushKey), push.deviceId, push))))
+    assert.deepEqual(pushes.map(push => push.deep), ['team:release', 'team:release'])
+    assert.deepEqual(pushes.map(push => push.waiting), [3, 3], 'the non-navigating notice still counts')
+    assert.equal(new Set(pushes.map(push => push.id)).size, 2)
+    assert.deepEqual(account.sent.map(({ push }) => push.collapse), [pushCollapse('consent:a'), pushCollapse('consent:b')])
+    assert.equal(inbox.items[2]?.kind, 'notice')
+    assert.equal(inbox.items[2]?.target, undefined)
+  } finally { sender.dispose() }
 })

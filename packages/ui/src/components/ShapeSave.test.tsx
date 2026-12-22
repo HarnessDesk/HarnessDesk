@@ -154,3 +154,13 @@ it('a copy asks for its own name first, renders it into the source and lets the 
   await settle()
   expect(onSaved).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'mine-for-docs' }), 'version: 2\nname: Mine for docs\n')
 })
+
+it('keeps the exact plugin source and provenance across copy scopes', async () => {
+  const pluginSource = { plugin: 'demo', root: '/repo', id: 'my-shape', contributionId: 'print', revision: 2 }
+  const { store, spy } = requestSpy({ 'authoring/save/preview': () => ({ token: 'copy', edits: [], issues: [], resuming: false }) })
+  render(store, { ...INPUT, pluginSource })
+  await settle()
+  expect(spy).toHaveBeenCalledWith('authoring/save/preview', expect.objectContaining({ ...INPUT, pluginSource }))
+  await act(async () => rowFor('For you').click())
+  expect(spy).toHaveBeenLastCalledWith('authoring/save/preview', expect.objectContaining({ pluginSource, expected: null, source: INPUT.source, target: { ...INPUT.target, origin: 'user' } }))
+})

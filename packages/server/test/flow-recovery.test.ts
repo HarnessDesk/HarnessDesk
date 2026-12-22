@@ -631,3 +631,45 @@ test('closed round replay neither double-counts nor redispatches', async (t) => 
   assert.equal(f.cards('reviewer').length, 2, 'and never opened twice')
   assert.equal(stored.rounds.length, 2)
 })
+
+test('a restored host operation is bound to its frozen input, provider and artifact references', async t => {
+  const source = 'version: 2\nname: Build\nroles:\n  build: { kind: job, job: { plugin: release, kind: archive, input: { id: 1 } } }\nseed: { role: build, title: Build }\nrules: []\ncomplete: { build: [succeeded] }\n'
+  const pin = { plugin: 'release', version: '1', digest: sourceDigest('provider'), sourceDigest: sourceDigest(source) }
+  const rig = await goalRig(t, { executionOptions: { hostSteps: {
+    validate: async () => pin, release() {},
+    reserve: async () => ({ jobId: 'job_abcdef12', launch() {}, cancel() {}, terminal: Promise.resolve({
+      id: 'job_abcdef12', plugin: 'release', kind: 'archive', state: 'succeeded', artifacts: ['artifact:art_archive'], endedAt: 2,
+    }) }),
+  } } })
+  const run = await rig.flows.startGoal({ root: '/repo', source, sentence: 'Build', sourcePath: null,
+    compiled: { ...rig.compile(source, []), providers: { build: pin } },
+    authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 } })
+  await rig.executions.idle()
+  const saved = rig.executions.stored(run.id)!
+  assert.equal(executionOf(saved).state, 'settled')
+  assert.throws(() => executionOf({ ...saved, compiled: { ...saved.compiled, providers: undefined } }), /host step/)
+  const events = saved.steps!
+  for (const steps of [
+    events.map(event => event.phase === 'prepared' ? { ...event, inputDigest: sourceDigest('other') } : event),
+    events.map(event => event.phase === 'prepared' ? { ...event, provider: { ...pin, version: '2' } } : event),
+    events.map(event => event.phase === 'terminal' ? { ...event, output: { ...event.output, artifacts: ['not-a-reference'] } } : event),
+    events.map(event => event.phase === 'terminal' ? { ...event, output: { ...event.output, jobId: 'job_another' } } : event),
+    JSON.parse(JSON.stringify(events).replaceAll('job_abcdef12', 'bogus')),
+    events.slice(0, 2),
+  ]) assert.throws(() => executionOf({ ...saved, steps }), /host step/)
+})
+
+test('a changed trigger with a missing provider reloads only as a stopped refusal before any round', async t => {
+  const rig = await goalRig(t)
+  const source = 'version: 2\nname: Build\nroles:\n  build: { kind: job, job: { plugin: release, kind: archive, input: {} } }\nseed: { role: build, title: Build }\nrules: []\ncomplete: { build: [succeeded] }\n'
+  const compile = rig.compile
+  rig.compile = (text, agents) => ({ ...compile(text, agents), providers: {} })
+  const run = await rig.startTriggered(source, [], { changed: true })
+  const saved = rig.executions.stored(run.id)!
+  assert.equal(saved.state, 'stopped')
+  assert.equal(saved.rounds.length, 0)
+  assert.throws(() => executionOf({ ...saved, state: 'running', reason: null }), /host step/)
+  const next = await rig.restart()
+  assert.equal(next.executions.stored(run.id)?.reason, saved.reason)
+  assert.equal(next.flows.cleanupReady(), true)
+})
