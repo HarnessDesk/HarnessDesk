@@ -586,6 +586,20 @@ export const PanelSection = ({
   )
 }
 
+/**
+ * What was being typed in a conversation's plugin cards, for as long as the
+ * window is open: going to another conversation takes the card off the
+ * screen, and must neither lose the text nor show it there.
+ */
+const draftsByStore = new WeakMap<object, Map<string, ReadonlyMap<string, string>>>()
+const keptDrafts = (store: object): Map<string, ReadonlyMap<string, string>> => {
+  const known = draftsByStore.get(store)
+  if (known) return known
+  const drafts = new Map<string, ReadonlyMap<string, string>>()
+  draftsByStore.set(store, drafts)
+  return drafts
+}
+
 type UiPanel = Extract<CapabilityContribution, { kind: 'ui' }>
 
 /**
@@ -594,8 +608,14 @@ type UiPanel = Extract<CapabilityContribution, { kind: 'ui' }>
  * second panel arriving, or a panel reissued with new data, must not take
  * what the person was typing in the first.
  */
-const usePanelBlocks = (panels: readonly UiPanel[]): { readonly body: ReactNode; readonly hasUnsavedEdit: boolean } => {
-  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map())
+const usePanelBlocks = (panels: readonly UiPanel[], kept?: string): { readonly body: ReactNode; readonly hasUnsavedEdit: boolean } => {
+  const store = useStore()
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => (kept === undefined ? undefined : keptDrafts(store).get(kept)) ?? new Map())
+  useEffect(() => {
+    if (kept === undefined) return
+    if (drafts.size > 0) keptDrafts(store).set(kept, drafts)
+    else keptDrafts(store).delete(kept)
+  }, [drafts, kept, store])
   const shown = useMemo(() => {
     const identity = (panel: UiPanel) => JSON.stringify([panel.owner, panel.label, panel.scope])
     const seen = new Map<string, number>()
@@ -649,8 +669,8 @@ const PanelOwnerProvider = ({ owner, children }: { readonly owner: string; reado
   <PanelOwner.Provider value={owner}>{children}</PanelOwner.Provider>
 
 /** A plugin's panels in a card of Details: on the card's row edge, acting as that plugin. */
-export const PanelCard = ({ owner, panels }: { readonly owner: string; readonly panels: readonly UiPanel[] }) => {
-  const { body } = usePanelBlocks(panels)
+export const PanelCard = ({ owner, panels, conversation }: { readonly owner: string; readonly panels: readonly UiPanel[]; readonly conversation: SessionKey }) => {
+  const { body } = usePanelBlocks(panels, `${conversation}\n${owner}`)
   return <ToolSurface.Provider value><PanelOwnerProvider owner={owner}>{body}</PanelOwnerProvider></ToolSurface.Provider>
 }
 
