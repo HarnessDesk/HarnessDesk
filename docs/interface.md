@@ -4008,7 +4008,7 @@ Queued phone replies are acknowledged as waiting. If Stop or a failed turn pause
 
 Details › Servers and an empty Browser pane offer the conversation agent’s running server tasks. Each shows its command; printed loopback URLs open in that conversation’s Browser pane and can be copied. Stop is offered only when the runtime says the task is stoppable. Servers are never discovered by scanning the machine or other processes in the folder.
 
-If the sandbox prevents listening on a port, the first start shows the command and asks to run servers outside the sandbox. **Allow for this conversation** applies to future server starts until you archive or delete the conversation. **Refuse** leaves the server stopped and lets you decide again next time.
+If the sandbox prevents listening on a port, the first start shows the command and asks to run servers outside the sandbox. **Allow once** starts that one, and the next asks again. **Allow for this conversation** applies to future server starts until you archive or delete the conversation. **Refuse** leaves the server stopped and lets you decide again next time.
 
 ### Saved project run command
 

@@ -8274,20 +8274,22 @@ export class Host {
       allowServersOutsideSandbox: async (runtime, id, command, signal) => {
         const record = this.registry.get(runtime, id)
         if (!record?.live || this.#disposed || signal.aborted) return false
-        if (this.#sessionIndex.serversAllowed(runtime, id)) return true
+        if (this.#sessionIndex.serversAllowed(runtime, id)) return 'always'
         const answer = await this.#askHeld(runtime, id, {
           gateway: true,
           summary: 'Run this conversation’s servers outside its sandbox?',
-          reason: 'Server commands can change files, listen on a port and reach the network. This applies to all servers in this conversation.',
+          reason: 'Server commands can change files, listen on a port and reach the network. Allow once is for this start only.',
           facts: [{ label: 'Command', value: command }],
           options: [
-            { id: HELD_ALLOW, label: 'Allow for this conversation', intent: 'approveAlways', grant: 'session-tool' },
+            { id: HELD_ALLOW, label: 'Allow once', intent: 'approve' },
+            { id: 'standing', label: 'Allow for this conversation', intent: 'approveAlways', grant: 'session-tool' },
             { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' },
           ],
         }, this.options.heldWaitMs ?? 10 * 60_000, signal)
-        if (answer !== 'allowed' || signal.aborted || this.#disposed || !record.live || this.registry.get(runtime, id) !== record) return false
+        if ((answer !== 'allowed' && answer !== 'standing') || signal.aborted || this.#disposed || !record.live || this.registry.get(runtime, id) !== record) return false
+        if (answer === 'allowed') return 'once'
         this.#flushSessionIndex(runtime, id)
-        return this.#sessionIndex.allowServers(runtime, id)
+        return this.#sessionIndex.allowServers(runtime, id) && 'always'
       },
       worktrees: this.#worktrees,
       sessionWorktrees: this.#sessionWorktrees,

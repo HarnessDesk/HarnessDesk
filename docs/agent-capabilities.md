@@ -164,10 +164,11 @@ provider for starting work. They work independently of native
 background task support.
 
 If the conversation’s sandbox prevents listening on a port, the first start
-asks to run its servers outside the sandbox. **Allow for this conversation**
+asks to run its servers outside the sandbox. **Allow once** is for the start
+on the card, and the next one asks again. **Allow for this conversation**
 lets server commands change files, listen on a port and reach the network.
-The choice survives a restart and ends when you archive or delete the
-conversation. If you refuse or leave the question unanswered, no server
+That choice survives a restart and ends when you archive or delete the
+conversation. A paired phone shows the command and can allow it once. If you refuse or leave the question unanswered, no server
 starts and the next attempt asks again. Reusing a running server needs no
 additional permission.
 

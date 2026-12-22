@@ -663,15 +663,17 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     // A permission request that is one shell line (`asks: 'command'`) is titled as the desk's dialog asks it,
     // "Run this command?"; only a request that widens what the agent may do is a change of what it may do.
     title = approval.asks === 'command' ? 'Run a command' : approval.asks === 'action' ? 'Approve a step' : 'Change what the agent may do'
-    // A plugin's step carries its facts — what is uploaded, where — under the sentence, as the desk's card shows them.
-    command = approval.asks === 'action' && approval.facts?.length
-      ? scrubText([scrub(approval.summary, 200), ...approval.facts.map(fact => scrub(`${fact.label}: ${fact.value}`, 120))].join('\n'), 600)
+    // A plugin's step carries its facts — what is uploaded, where — under the sentence, as the desk's card shows them;
+    // so does a question about a command the desk would run, whose sentence does not name it.
+    const facts = approval.asks === 'action' || approval.facts?.some(fact => fact.label === 'Command') ? approval.facts ?? [] : []
+    command = facts.length
+      ? scrubText([scrub(approval.summary, 200), ...facts.map(fact => scrub(`${fact.label}: ${fact.value}`, 120))].join('\n'), 600)
       : scrub(approval.summary, 300)
     // Every character of a step's values is seen before it is allowed: one the desk's card cut short, or one this
     // card would shorten or hide, is decided on the desk, where the whole of it can be opened.
-    if (approval.asks === 'action' && approval.facts?.length) {
-      const lines = approval.facts.map(fact => `${fact.label}: ${fact.value}`)
-      const whole = approval.facts.every(fact => fact.full === undefined) && lines.every(line => scrub(line, 120) === line) &&
+    if (facts.length) {
+      const lines = facts.map(fact => `${fact.label}: ${fact.value}`)
+      const whole = facts.every(fact => fact.full === undefined) && lines.every(line => scrub(line, 120) === line) &&
         scrubText(lines.join('\n'), 600) === lines.join('\n')
       if (!whole) {
         readable = false

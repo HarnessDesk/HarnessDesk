@@ -761,6 +761,32 @@ test('the session grant is refused for a high risk request, for a deny, and wher
   }
 })
 
+test('a phone reads the command a conversation would serve, and can allow that one start', async () => {
+  const server = (value: string): Approval => ({
+    id: approvalId('ap-1'), sessionId: SID, requestedAt: 1, type: 'permission', gateway: true,
+    summary: 'Run this conversation’s servers outside its sandbox?', reason: 'Server commands can change files.',
+    facts: [{ label: 'Command', value }],
+    options: [
+      { id: 'allow', label: 'Allow once', intent: 'approve' },
+      { id: 'standing', label: 'Allow for this conversation', intent: 'approveAlways', grant: 'session-tool' },
+      { id: 'refuse', label: 'Refuse', intent: 'deny' },
+    ],
+  })
+  const r = rig()
+  r.setPending([server('npm run dev')])
+  const turn = (await r.work.threadRead({ id: key })).turns[0] as any
+  assert.match(turn.command, /Command: npm run dev/)
+  assert.equal(turn.sessionGrant, undefined, 'the wider answer stays at the desk')
+  await r.work.approvalDecide({ id: 'ap-1', session: key, allow: true })
+  assert.equal(r.responded[0]?.decision.optionId, 'allow')
+
+  // A command the card would cut short is not allowed unread.
+  const long = rig()
+  long.setPending([server(`npm run dev -- ${'--flag '.repeat(40)}`)])
+  await assert.rejects(long.work.approvalDecide({ id: 'ap-1', session: key, allow: true }), /too long or too sensitive/)
+  assert.deepEqual(long.responded, [])
+})
+
 test('a high risk request can be allowed once and an unreadable one cannot be allowed at all, but either can be declined', async () => {
   const risky = rig()
   risky.setPending([command('rm -rf build')])
