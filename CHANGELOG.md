@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **You can stop a Team run that is waiting for you.** Stop run… was off with “This Run is not running” while the run said Needs you, so Wrap… was the only way out.
+- **Stop one seat of a Team without stopping the rest.** A seat's menu has **Stop this seat…**, which ends its turn, closes the seat and keeps its conversation. If the seat held a card, the run waits for you and says why.
 - **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.
 - **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
 - A refused plugin tool now names the plugin and the power it has, instead of saying a merge was refused.

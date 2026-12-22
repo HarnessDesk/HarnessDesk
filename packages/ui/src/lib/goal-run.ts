@@ -38,6 +38,14 @@ const RUN_STATE_WORDS: Readonly<Record<FlowExecution['state'], string>> = {
 export const goalRunLabel = (run: FlowExecution, index: number, total: number): string =>
   `Run ${index + 1} of ${total} · ${RUN_STATE_WORDS[run.state]}`
 
+/**
+ * Whether a person may stop this Run. One that waits for them still holds its
+ * Seats and their claims, so it is as stoppable as one that is going on; one
+ * that ended is not, unless the host says its cleanup is unfinished.
+ */
+export const runStoppable = (run: Pick<FlowExecution, 'state' | 'canStop'>): boolean =>
+  run.state === 'running' || run.state === 'stalled' || run.canStop === true
+
 export const goalRunOf = (
   goal: string,
   view: GoalView | null | undefined,

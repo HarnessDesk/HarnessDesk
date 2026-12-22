@@ -45,7 +45,7 @@ export class StagedRun {
     this.#seed = this.#base.getSnapshot()
     this.store = new Proxy(this.#base, { get: (target, key) => {
       if (key === 'teamIntent') return this.#answerStep
-      if (key === 'stopFlowExecution') return async () => {
+      if (key === 'stopFlowExecution' || key === 'stopSeat') return async () => {
         throw new Error('Stopping is not available in this staged Run.')
       }
       if (key === 'readGoalInsight') return async () => {

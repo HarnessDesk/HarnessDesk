@@ -4,7 +4,7 @@ import { ListRows } from '../ui/list-row'
 import { Chip, Text } from './Settings'
 import { Menu, MenuGroup, MenuItem, MenuToggle, MenuSeparator } from './Menu'
 import { Popover } from './Popover'
-import { CheckAllIcon, ClockIcon, CommentIcon, MoreIcon, MessageOffIcon, SessionIcon, SideBySideIcon, TrashIcon } from '../../components/Icons'
+import { CheckAllIcon, ClockIcon, CommentIcon, MoreIcon, MessageOffIcon, SessionIcon, SideBySideIcon, StopIcon, TrashIcon } from '../../components/Icons'
 export interface SeatListRow {
   readonly id: string
   readonly selected?: boolean
@@ -20,6 +20,8 @@ export interface SeatListRow {
   readonly message: () => void
   readonly inbound: 'accept' | 'hold' | 'refuse'
   readonly setInbound: (mode: 'accept' | 'hold' | 'refuse') => void
+  /** Asks to end the Seat's turn and close it; its conversation stays. */
+  readonly stop: () => void
   readonly remove: () => void
   /** Refuses every action, opening the conversation too; the menu says it once. */
   readonly refusal?: string
@@ -32,7 +34,7 @@ export interface SeatListRow {
   readonly watchRefusal?: string
   /** A reason of Message's own, shown on its row. */
   readonly messageRefusal?: string
-  /** A reason of Remove from Team's own, shown on its row. */
+  /** Why this Seat can be neither stopped nor removed, said once above the two rows. */
   readonly removeRefusal?: string
 }
 export const SeatList = ({ rows }: { rows: readonly SeatListRow[] }) => <ListRows surface="panel">{rows.map(one => <ListRow
@@ -51,7 +53,11 @@ export const SeatList = ({ rows }: { rows: readonly SeatListRow[] }) => <ListRow
             icon={mode === 'accept' ? <CheckAllIcon size={16} /> : mode === 'hold' ? <ClockIcon size={16} /> : <MessageOffIcon size={16} />}
             label={{ accept: 'Accept messages', hold: 'Hold messages', refuse: 'Refuse messages' }[mode]}
             checked={one.inbound === mode} onChange={() => { one.setInbound(mode); close() }} />)}
-          <MenuSeparator /><MenuItem icon={<TrashIcon size={16} />} label="Remove from Team" danger disabled={one.removeRefusal} onSelect={() => { one.remove(); close() }} />
+          <MenuSeparator />
+          <MenuGroup refusal={one.removeRefusal}>
+            <MenuItem icon={<StopIcon size={16} />} label="Stop this seat…" onSelect={() => { one.stop(); close() }} />
+            <MenuItem icon={<TrashIcon size={16} />} label="Remove from Team" danger onSelect={() => { one.remove(); close() }} />
+          </MenuGroup>
         </MenuGroup>
       </MenuGroup>
     </Menu>}

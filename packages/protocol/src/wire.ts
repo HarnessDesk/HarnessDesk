@@ -1321,6 +1321,8 @@ export interface HostMethods {
   'goal/seat': { params: GoalSeatRequest; result: SeatRecord }
   'goal/assign': { params: { goal: GoalId; card: number; session: SessionPointer }; result: SeatRecord }
   'goal/release': { params: { goal: GoalId; seat: SeatId }; result: null }
+  /** Ends the Seat's turn, then lets it go the way `goal/release` does. `goal/release` alone refuses a Seat inside a turn. */
+  'goal/seat/stop': { params: { goal: GoalId; seat: SeatId }; result: null }
   'goal/preview': { params: { goal: GoalId; choices: WrapChoices }; result: WrapPreview }
   'goal/wrap': { params: { goal: GoalId; stamp: string; choices: WrapChoices }; result: GoalReceipt }
   'goal/receipt': { params: { goal: GoalId }; result: GoalReceipt | null }

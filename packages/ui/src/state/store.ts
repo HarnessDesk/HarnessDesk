@@ -8741,6 +8741,18 @@ export class AppStore {
     await this.#refreshGoal(goal, 'The member was released.')
   }
 
+  /** Ends a Seat's turn and closes it, keeping its conversation. A run whose card it held waits for the person. */
+  async stopSeat(goal: GoalId, seat: string): Promise<void> {
+    try {
+      await this.transport.request('goal/seat/stop', { goal, seat })
+    } catch (error) {
+      // As in `releaseGoal`: the Seat can already be closed when what it held fails to let go.
+      await this.#refreshGoal(goal, 'The stop could not finish.')
+      throw error
+    }
+    await this.#refreshGoal(goal, 'The Seat was stopped.')
+  }
+
   async previewGoalWrap(goal: GoalId, choices: WrapChoices): Promise<WrapPreview> {
     return this.transport.request('goal/preview', { goal, choices })
   }

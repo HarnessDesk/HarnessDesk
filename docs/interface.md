@@ -3678,7 +3678,9 @@ host reports that the card is missing, its explanation replaces the question
 and its abandonment action. The question belongs to that Run and card, closes
 when the card finishes, and offers **Stop the run instead** while the Run is running.
 
-**Stop run…** appears in Work's action row and the Team's title actions when eligible.
+**Stop run…** appears in Work's action row and the Team's title actions. It works
+while the Run is going on and while it waits for you (**Needs you**), because a
+waiting Run still holds its Seats. A Run that has ended refuses it.
 The question says first that the Run stops now and no further step starts,
 then lists its open Seats: an Agent that can be interrupted stops now; one
 that cannot stops when its current turn ends. Interruption is best effort;
@@ -3696,6 +3698,14 @@ Run in the Team pane, with **Retry stop…**, even after you close the question
 or leave and reopen the pane. The retry keeps your note and clears the failure
 only when cleanup succeeds; a Run that already ended offers **Close**, rather
 than **Keep running**.
+
+**Stop this seat…** in a Seat's actions menu stops one Seat and leaves the
+others' turns alone. After its question the host withdraws what the Seat asked, ends its
+turn and closes it; an Agent that cannot be interrupted finishes its turn first.
+The conversation is kept, and the Seat reads **Stopped**. If the Seat held an
+unfinished card, no other Seat can take that card, so the Run waits for you and
+its reason names the Seat and the card. The question says so beforehand.
+**Remove from Team** is separate, and refuses a Seat that is inside a turn.
 
 The Run is laid over that frozen Flow as it moves: completed steps have a filled
 check and their recorded time; the route already taken is bold in the accent;

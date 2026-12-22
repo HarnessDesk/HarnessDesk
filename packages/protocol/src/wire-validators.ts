@@ -592,6 +592,7 @@ const goalValidators = {
     session: goalShape({ runtime: goalIdentifier, sessionId: goalIdentifier }),
   }),
   'goal/release': goalShape({ goal: goalId, seat: goalIdentifier }),
+  'goal/seat/stop': goalShape({ goal: goalId, seat: goalIdentifier }),
   'goal/preview': goalShape({ goal: goalId, choices: wrapChoices }),
   'goal/wrap': goalShape({ goal: goalId, stamp: goalHex([64]), choices: wrapChoices }),
   'goal/receipt': goalShape({ goal: goalId }),

@@ -50,6 +50,7 @@ import { useShell } from '../panels/views'
 import { TeamRunView } from './TeamRunView'
 import { TeamRuns, teamTriggerLabel, useTeamTrigger } from './TeamRuns'
 import { StopRunFailure } from './StopRunDialog'
+import { StopSeatDialog } from './StopSeatDialog'
 import { useTeamActions } from './TeamActions'
 import { useCheckAttempts } from '../state/check-attempts'
 import { runTimelineOf } from '@harnessdesk/client/views'
@@ -397,7 +398,7 @@ export const TeamRoomPane = ({
     roomView?.framePage === 'room' ? grid.tiles.length : 0])
   const [chosenRun, setChosenRun] = useState<string | null>(null)
   const [retryCheck, setRetryCheck] = useState<{ run: string; card: number } | null>(null)
-  useEffect(() => { setRetryCheck(null); setChosenRun(null); setAddressedSeat(null) }, [room])
+  useEffect(() => { setRetryCheck(null); setChosenRun(null); setAddressedSeat(null); setStoppingSeat(null) }, [room])
   const [selectedRunRows, setSelectedRunRows] = useState<ReadonlyMap<string, string>>(new Map())
   const runs = useMemo(() => [...snapshot.flowExecutions.values()].filter(one => one.goal === room)
     .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0)), [snapshot.flowExecutions, room])
@@ -471,6 +472,7 @@ export const TeamRoomPane = ({
    * control the reader is not looking at.
    */
   const [railTrouble, setRailTrouble] = useState<{ room: string; message: string } | null>(null)
+  const [stoppingSeat, setStoppingSeat] = useState<string | null>(null)
 
   const show = (next: TeamFramePage | 'side-by-side' | SessionKey): void => {
     const tool = store.getSnapshot().workbench.frameTools[`team:${room}`]
@@ -1209,7 +1211,7 @@ export const TeamRoomPane = ({
       open: () => { if (key) show(key) }, watch: () => { if (key) watch(key) },
       message: () => { if (key) { show('room'); setAddressedSeat(key) } },
       inbound: member?.peer.inbound ?? 'accept', setInbound: mode => { if (key) setInbound(key, mode) },
-      remove: () => { if (key) leave(key) }, refusal,
+      stop: () => setStoppingSeat(seat.record.id), remove: () => { if (key) leave(key) }, refusal,
       // A stopped Seat or a wrapped Team refuses every action but reading, for one reason the menu says once.
       actionsRefusal: stoppedReason ?? (record ? RECORD_REASON : undefined),
       watchRefusal: key && !canPlace(grid, key) ? 'No tile is free; unpin one first' : undefined,
@@ -1217,6 +1219,18 @@ export const TeamRoomPane = ({
       removeRefusal: !goal ? 'This compatibility room is read-only' : undefined,
     }
   })
+  // Asked of one open Seat; it leaves the question on its own once the Seat is closed or the Team is wrapped.
+  const seatToStop = record ? undefined : seatsInOrder.find(seat => seat.record.id === stoppingSeat && seat.record.closed == null)
+  const stopSeatQuestion = goal && seatToStop && (() => {
+    const session = seatToStop.record.session
+    const held = intents.find(card => card.state !== 'done' && card.state !== 'abandoned' &&
+      session && card.claim?.runtime === session.runtime && card.claim.sessionId === session.sessionId)
+    return <StopSeatDialog key={seatToStop.record.id} name={compactSeatName(seatToStop)}
+      busy={roster.find(one => one.key === seatToStop.key)?.busy ?? false}
+      interrupt={snapshot.runtimes.find(info => info.id === session?.runtime)?.capabilities.interrupt === true}
+      card={held && flowExecution?.state === 'running' && flowExecution.rounds.some(round => round.cards.includes(held.id)) ? held.id : null}
+      onStop={() => store.stopSeat(goal.goal.id, seatToStop.record.id)} onClose={() => setStoppingSeat(null)} />
+  })()
   const restoreSeatRuntimes = seatRows.some(row => row.detail === RUNTIME_NOT_ADDED)
     ? <Button variant="link" size="inline-link" onClick={openAddRuntime ?? openRuntimes}>Add a runtime</Button> : null
   const filteredSeats = seatRows.filter(one => !needle || `${one.name} ${one.detail} ${one.context ?? ''}`.toLowerCase().includes(needle))
@@ -1350,6 +1364,7 @@ export const TeamRoomPane = ({
   return (
     <PaneSurface className={`${styles.pane} h-full`} data-slot="team-room">
       {actions.dialogs}
+      {stopSeatQuestion}
       <PaneTabsRow title={title ? sanitizeText(title) : undefined} controls={<>
         {(open === 'board' || open === 'findings') && <span data-slot="task-navigation"><Button variant="ghost" size="sm"
           disabled={!goal} aria-label={`Findings${findingCount ? ` ${findingCount}` : ''}`} aria-pressed={open === 'findings'}

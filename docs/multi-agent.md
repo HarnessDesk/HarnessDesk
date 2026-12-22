@@ -196,7 +196,9 @@ this, not whether there is an active handle.*
 A member leaves a room in only two ways:
 
 1. You remove it explicitly from the Seat's actions menu (*Remove from Team*),
-   returning the conversation to the project's loose list.
+   returning the conversation to the project's loose list. A Seat inside a turn
+   is refused here: *Stop this seat…* in the same menu ends the turn, then
+   closes the Seat and keeps its conversation.
 2. Its runtime explicitly confirms the conversation no longer exists: the agent
    cannot resume, its ID is unknown, or its directory was deleted. Alternatively,
    the host lets a member go after two consecutive failed reopen deliveries.

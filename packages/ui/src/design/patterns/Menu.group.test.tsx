@@ -86,7 +86,7 @@ it('a group inside a refusing one adds no second note; the outer reason holds', 
 
 const seat = (extra: Partial<SeatListRow>): SeatListRow => ({
   id: 'seat', name: 'Alpha', detail: 'Review model', state: 'Stopped', inbound: 'accept',
-  open: () => {}, watch: () => {}, message: () => {}, setInbound: () => {}, remove: () => {}, ...extra,
+  open: () => {}, watch: () => {}, message: () => {}, setInbound: () => {}, stop: () => {}, remove: () => {}, ...extra,
 })
 const openSeatMenu = () => {
   const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Actions for Alpha"]')!
@@ -99,7 +99,7 @@ it("a stopped Seat's menu says so once, under its conversation, and its other ac
   openSeatMenu()
   expect(notes().map(note => note.textContent)).toEqual([stopped])
   expect(row('Open conversation').hasAttribute('data-disabled')).toBe(false)
-  for (const label of ['Watch beside', 'Message', 'Accept messages', 'Hold messages', 'Refuse messages', 'Remove from Team']) {
+  for (const label of ['Watch beside', 'Message', 'Accept messages', 'Hold messages', 'Refuse messages', 'Stop this seat…', 'Remove from Team']) {
     expect(row(label).querySelector('[data-menu-hint]'), label).toBeNull()
     expect(row(label).title, label).toBe(stopped)
   }
