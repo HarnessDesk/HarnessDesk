@@ -1,8 +1,13 @@
+import { isBeta } from './update-lines.mjs'
+
 /** The same download destination the project's installer instructions name. */
 export const DOWNLOAD_PAGE = 'https://github.com/HarnessDesk/HarnessDesk/releases/latest'
+/** Where this version's own copy is. The latest release is older than a beta, and could not open its conversations. */
+export const downloadPage = (version) => isBeta(version) ? `https://github.com/HarnessDesk/HarnessDesk/releases/tag/v${version}` : DOWNLOAD_PAGE
 
 /** Keep a packaged app with no interface open until the person leaves or installs an update. */
-export const repairMissingInterface = async ({ updates, showDialog, openExternal, quit, stopped = () => false, status = () => null, onCheck = () => {} }) => {
+export const repairMissingInterface = async ({ updates, showDialog, openExternal, quit, stopped = () => false, status = () => null, onCheck = () => {}, version = '' }) => {
+  const page = downloadPage(version)
   while (!stopped()) {
     const menu = updates.menu()
     const action = menu?.action === 'install' ? 'install' : menu?.enabled ? 'check' : menu ? 'status' : null
@@ -15,8 +20,8 @@ export const repairMissingInterface = async ({ updates, showDialog, openExternal
     })
     if (stopped()) return 'stopped'
     if (choice === 0) {
-      try { await openExternal(DOWNLOAD_PAGE) }
-      catch { if (!stopped()) await showDialog({ type: 'error', message: 'Could not open Downloads.', detail: `Open ${DOWNLOAD_PAGE} in your browser and install a fresh copy.`, buttons: ['OK'] }) }
+      try { await openExternal(page) }
+      catch { if (!stopped()) await showDialog({ type: 'error', message: 'Could not open Downloads.', detail: `Open ${page} in your browser and install a fresh copy.`, buttons: ['OK'] }) }
     } else if (action && choice === 1) {
       if (action === 'install') { menu.click(); return 'install' }
       if (action === 'check') {

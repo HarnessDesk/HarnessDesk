@@ -53,6 +53,12 @@ it('leaves the beta at once, and says the beta stays until a newer finished rele
   expect(host.textContent).toContain('You keep this beta until a newer finished release comes out.')
 })
 
+it('says that a beta already downloaded still installs after leaving', async () => {
+  await mount({ ...FACT, label: 'Restart to Update (0.8.0-beta.2)', version: '0.8.0-beta.1', line: 'beta', ready: '0.8.0-beta.2' })
+  await choose('Stable')
+  expect(host.textContent).toContain('0.8.0-beta.2 is downloaded and installs when you quit.')
+})
+
 it('says when it was up to date, offers the update, and keeps a choice that was not saved', async () => {
   const { appUpdateAction } = await mount({ ...FACT, line: 'beta', checkedAt: Date.now() - 5 * 60_000 }, async () => { throw new Error('disk') })
   expect(host.textContent).toContain('Up to date when checked 5')

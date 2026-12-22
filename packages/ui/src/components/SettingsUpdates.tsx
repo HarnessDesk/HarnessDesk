@@ -23,8 +23,10 @@ export const UpdatesSection = () => {
   const [joining, setJoining] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const { version, line, checkedAt } = update ?? {}
+  const { version, line, checkedAt, ready } = update ?? {}
   if (!update || !version || !line) return null
+  // What is downloaded cannot be taken back, so a person who has just left the beta hears that it still arrives.
+  const about = ready ? `${ready} is downloaded and installs when you quit.` : checkedAt ? `Up to date when checked ${formatAge(checkedAt, Date.now())}.` : null
   const follow = async (next: UpdateLine) => {
     setBusy(true)
     setProblem(null)
@@ -42,7 +44,7 @@ export const UpdatesSection = () => {
         <Row title="Updates to get" desc={lineWords(line, version)}
           control={<PageOptions choices={[{ id: 'update-line', label: 'Updates to get', mode: 'menu', value: line, items: LINES,
             change: next => { if (next === 'beta' && line !== 'beta') setJoining(true); else if (next === 'stable' && line !== 'stable') void follow('stable') } }]} />} />
-        <Row title={`HarnessDesk ${version}`} {...(checkedAt ? { desc: `Up to date when checked ${formatAge(checkedAt, Date.now())}.` } : {})}
+        <Row title={`HarnessDesk ${version}`} {...(about ? { desc: about } : {})}
           control={<Button variant="outline" size="sm" disabled={!update.enabled} onClick={() => desktop()?.appUpdateAction?.()}>{update.label}</Button>} />
       </Rows>
       {problem && <ActionError>{problem}</ActionError>}

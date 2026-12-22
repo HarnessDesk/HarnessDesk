@@ -10,7 +10,7 @@
  * waiting for it. The highest version is what a person means by the newest.
  */
 import { readFileSync } from 'node:fs'
-import { rename, writeFile } from 'node:fs/promises'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 export const UPDATE_LINES = ['stable', 'beta']
@@ -50,7 +50,10 @@ export const betaFeed = async ({ current, fetch }) => {
   if (!read.ok) throw new Error(`The release list answered ${read.status}.`)
   for (const version of newerVersions(await read.text(), current)) {
     const url = `${RELEASES}/download/v${version}`
-    if ((await fetch(`${url}/latest-mac.yml`, { method: 'HEAD' })).ok) return { provider: 'generic', url }
+    const file = await fetch(`${url}/latest-mac.yml`, { method: 'HEAD' })
+    // GitHub's downloads refuse a request for several ranges at once, which the generic feed would otherwise send.
+    if (file.ok) return { provider: 'generic', url, useMultipleRangeRequest: false }
+    if (file.status !== 404) throw new Error(`The update file of ${version} answered ${file.status}.`)
   }
   return null
 }
@@ -66,20 +69,29 @@ export const STABLE_FEED = { provider: 'github', owner: 'HarnessDesk', repo: 'Ha
 export const createUpdateLine = ({ directory, version, log = () => {} }) => {
   const path = join(directory, 'update-line.json')
   let line = isBeta(version) ? 'beta' : 'stable'
+  let kept = false
   try {
     const saved = JSON.parse(readFileSync(path, 'utf8'))?.line
-    if (UPDATE_LINES.includes(saved)) line = saved
+    if (UPDATE_LINES.includes(saved)) { line = saved; kept = true }
   } catch (error) {
     if (error?.code !== 'ENOENT') log('update line could not be read', { error: String(error?.message ?? error) })
   }
+  const set = async (next) => {
+    if (!UPDATE_LINES.includes(next)) throw new Error('That is not an update line.')
+    const partial = `${path}.${process.pid}.partial`
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    await writeFile(partial, `${JSON.stringify({ line: next })}\n`, { mode: 0o600 })
+    await rename(partial, path)
+    line = next
+    kept = true
+  }
   return {
     get: () => line,
-    set: async (next) => {
-      if (!UPDATE_LINES.includes(next)) throw new Error('That is not an update line.')
-      const partial = `${path}.${process.pid}.partial`
-      await writeFile(partial, `${JSON.stringify({ line: next })}\n`, { mode: 0o600 })
-      await rename(partial, path)
-      line = next
+    set,
+    /** Installing a beta is the choice: written down, so the finished release that follows it does not undo it. */
+    keep: async () => {
+      if (kept || line !== 'beta') return
+      try { await set(line) } catch (error) { log('update line could not be kept', { error: String(error?.message ?? error) }) }
     },
   }
 }

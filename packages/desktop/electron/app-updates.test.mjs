@@ -194,15 +194,15 @@ test('an update only goes forward, installs on quit, feed overridable', () => {
 })
 
 /** An updater on a line that can change, with a release list to read. */
-const lineRig = (first, versions, current = '0.8.0-beta.1') => {
+const lineRig = (first, versions, current = '0.8.0-beta.1', hold) => {
   const updater = fakeUpdater(), dialogs = [], menus = []
   let line = first
   const flow = attachAppUpdates({ updater, env: {}, packaged: true, version: current, line: () => line,
     onMenu: (item) => menus.push(item?.label), showDialog: async (request) => { dialogs.push(request.message); return 1 },
     fetch: async (url) => url.endsWith('.atom')
-      ? { ok: versions !== null, status: 500, text: async () => (versions ?? []).map((version) => `/releases/tag/v${version}"`).join('\n') }
+      ? (await hold, { ok: versions !== null, status: 500, text: async () => (versions ?? []).map((version) => `/releases/tag/v${version}"`).join('\n') })
       : { ok: true } })
-  const settle = () => new Promise((resolve) => setImmediate(resolve))
+  const settle = async () => { for (let turn = 0; turn < 8; turn += 1) await new Promise((resolve) => setImmediate(resolve)) }
   return { updater, dialogs, menus, flow, settle, follow: (next) => { line = next } }
 }
 
@@ -212,8 +212,8 @@ test('the beta line takes the highest version, and going back to finished releas
   rig.flow.check(true)
   rig.flow.check(true)
   assert.equal(rig.menus.at(-1), 'Checking for Updates…')
-  for (let turn = 0; turn < 6; turn += 1) await rig.settle()
-  assert.deepEqual(rig.updater.calls.feeds, [{ provider: 'generic', url: 'https://github.com/HarnessDesk/HarnessDesk/releases/download/v0.8.0-beta.2' }])
+  await rig.settle()
+  assert.deepEqual(rig.updater.calls.feeds, [{ provider: 'generic', url: 'https://github.com/HarnessDesk/HarnessDesk/releases/download/v0.8.0-beta.2', useMultipleRangeRequest: false }])
   assert.equal(rig.updater.calls.checks, 1, 'a second check waits for the one reading the list')
   rig.updater.emit('update-not-available')
   rig.follow('stable')
@@ -223,18 +223,87 @@ test('the beta line takes the highest version, and going back to finished releas
   rig.flow.dispose()
 })
 
+test('leaving the beta while its list is read asks the finished line instead', async () => {
+  let release
+  const rig = lineRig('beta', ['0.8.0-beta.2'], '0.8.0-beta.1', new Promise((resolve) => { release = resolve }))
+  rig.flow.check(true)
+  rig.follow('stable')
+  rig.flow.follow()
+  release()
+  await rig.settle()
+  assert.deepEqual(rig.updater.calls.feeds, [], 'the beta that was found is dropped')
+  assert.equal(rig.updater.calls.checks, 1)
+  rig.updater.emit('update-not-available')
+  await rig.settle()
+  assert.deepEqual(rig.dialogs, ['You’re up to date'], 'the person who asked is still answered')
+  rig.flow.dispose()
+})
+
+test('joining the beta during a check asks its list as soon as that check ends', async () => {
+  const rig = lineRig('stable', ['0.8.0-beta.2'])
+  rig.flow.check(false)
+  rig.updater.emit('checking-for-update')
+  rig.follow('beta')
+  rig.flow.follow()
+  assert.deepEqual(rig.updater.calls.feeds, [])
+  rig.updater.emit('update-not-available')
+  await rig.settle()
+  assert.equal(rig.updater.calls.feeds.length, 1)
+  assert.equal(rig.updater.calls.checks, 2)
+  rig.flow.dispose()
+})
+
+test('leaving the beta stops its download, and one already down is named', async () => {
+  const rig = lineRig('beta', ['0.8.0-beta.2'])
+  let fail, cancels = 0
+  rig.updater.checkForUpdates = () => {
+    rig.updater.calls.checks += 1
+    return Promise.resolve(rig.updater.calls.checks > 1 ? null : { cancellationToken: { cancel: () => { cancels += 1; fail(new Error('cancelled')) } },
+      downloadPromise: new Promise((_resolve, reject) => { fail = reject }) })
+  }
+  rig.flow.check(false)
+  await rig.settle()
+  rig.updater.emit('update-available', { version: '0.8.0-beta.2' })
+  rig.flow.follow()
+  assert.equal(cancels, 0, 'still on the beta line')
+  rig.follow('stable')
+  rig.flow.follow()
+  await rig.settle()
+  assert.equal(cancels, 1)
+  assert.equal(rig.updater.calls.checks, 2, 'the finished line is asked once the download has let go')
+  assert.equal(rig.flow.ready(), null)
+  rig.updater.emit('update-downloaded', { version: '0.8.0' })
+  assert.equal(rig.flow.ready(), '0.8.0')
+  rig.flow.dispose()
+})
+
+test('a beta served as the latest release is refused on the finished line', () => {
+  const rig = lineRig('stable', [])
+  assert.equal(rig.updater.isUpdateSupported({ version: '0.8.0-beta.1' }), false)
+  assert.equal(rig.updater.isUpdateSupported({ version: '0.8.0' }), true)
+  rig.follow('beta')
+  assert.equal(rig.updater.isUpdateSupported({ version: '0.8.0-beta.1' }), true)
+  rig.flow.dispose()
+  // electron-updater's own test, such as the lowest system version, still counts.
+  const updater = fakeUpdater()
+  updater.isUpdateSupported = () => false
+  const flow = attachAppUpdates({ updater, env: {}, packaged: true, version: '0.8.0', onMenu: () => {}, showDialog: async () => 0 })
+  assert.equal(updater.isUpdateSupported({ version: '0.8.1' }), false)
+  flow.dispose()
+})
+
 test('the beta line says when it is up to date or could not look, and can look again', async () => {
   const current = lineRig('beta', ['0.7.4'])
   assert.equal(current.flow.checkedAt(), null)
   current.flow.check(true)
-  for (let turn = 0; turn < 6; turn += 1) await current.settle()
+  await current.settle()
   assert.deepEqual(current.dialogs, ['You’re up to date'])
   assert.equal(current.updater.calls.checks, 0)
   assert.ok(current.flow.checkedAt() > 0)
   current.flow.dispose()
   const down = lineRig('beta', null)
   down.flow.check(true)
-  for (let turn = 0; turn < 6; turn += 1) await down.settle()
+  await down.settle()
   assert.deepEqual(down.dialogs, ['The update check failed'])
   assert.equal(down.menus.at(-1), 'Check for Updates…')
   down.flow.dispose()

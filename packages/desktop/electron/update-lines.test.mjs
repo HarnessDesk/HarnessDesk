@@ -8,12 +8,13 @@ import { betaFeed, compareVersions, createUpdateLine, newerVersions } from './up
 
 const feed = (...versions) => versions.map((version) => `<entry><link rel="alternate" href="https://github.com/HarnessDesk/HarnessDesk/releases/tag/v${version}"/></entry>`).join('')
 /** A release list, and the versions that have an update file. */
-const github = (versions, published = versions, status = 200) => {
+const github = (versions, published = versions, status = 200, missing = 404) => {
   const asked = []
   return { asked, fetch: async (url, options) => {
     asked.push([options?.method ?? 'GET', url])
     if (url.endsWith('.atom')) return { ok: status === 200, status, text: async () => feed(...versions) }
-    return { ok: published.some((version) => url.includes(`/v${version}/`)) }
+    const there = published.some((version) => url.includes(`/v${version}/`))
+    return { ok: there, status: there ? 200 : missing }
   } }
 }
 
@@ -32,10 +33,24 @@ test('the newest is the highest version, not the last one published', () => {
 test('the beta line points at one release, passes over one with nothing to install, and says when there is none', async () => {
   const both = github(['0.8.0-beta.3', '0.8.0-beta.2'], ['0.8.0-beta.2'])
   assert.deepEqual(await betaFeed({ current: '0.8.0-beta.1', fetch: both.fetch }),
-    { provider: 'generic', url: 'https://github.com/HarnessDesk/HarnessDesk/releases/download/v0.8.0-beta.2' })
+    { provider: 'generic', url: 'https://github.com/HarnessDesk/HarnessDesk/releases/download/v0.8.0-beta.2', useMultipleRangeRequest: false })
   assert.deepEqual(both.asked.map(([method]) => method), ['GET', 'HEAD', 'HEAD'])
   assert.equal(await betaFeed({ current: '0.8.0-beta.3', fetch: both.fetch }), null)
   await assert.rejects(betaFeed({ current: '0.7.3', fetch: github([], [], 503).fetch }), /answered 503/)
+  await assert.rejects(betaFeed({ current: '0.7.3', fetch: github(['0.8.0-beta.1'], [], 200, 429).fetch }), /answered 429/, 'a refusal is not an absent file')
+})
+
+test('installing a beta is a choice that the finished release after it does not undo', async (t) => {
+  const directory = join(await mkdtemp(join(tmpdir(), 'hd-update-line-')), 'not-made-yet')
+  t.after(() => rm(join(directory, '..'), { recursive: true, force: true }))
+  await createUpdateLine({ directory, version: '0.8.0' }).keep()
+  await assert.rejects(readFile(join(directory, 'update-line.json')), { code: 'ENOENT' })
+  await createUpdateLine({ directory, version: '0.8.0-beta.1' }).keep()
+  assert.equal(createUpdateLine({ directory, version: '0.8.0' }).get(), 'beta')
+  const left = createUpdateLine({ directory, version: '0.8.0-beta.1' })
+  await left.set('stable')
+  await left.keep()
+  assert.equal(createUpdateLine({ directory, version: '0.8.0-beta.1' }).get(), 'stable')
 })
 
 test('the choice is kept on this computer; without one a beta follows the betas and everything else the finished releases', async (t) => {

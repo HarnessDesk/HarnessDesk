@@ -32,7 +32,7 @@ import { leadEnabled } from './lead-feature.mjs'
 import { syntheticScreen } from './synthetic-screen.mjs'
 import { leadRuntimes } from './lead-runtime.mjs'
 import { createComputerControl } from './computer-control.mjs'
-import { MessageChannelMain, protocol, utilityProcess } from 'electron'
+import { MessageChannelMain, net, protocol, utilityProcess } from 'electron'
 import { createAppPages } from './app-pages.mjs'
 import { appSchemePrivileges, kitFontIn } from './app-sandbox.mjs'
 
@@ -169,8 +169,8 @@ let repairCheckStatus = null
 let appUpdates = null
 const updateLine = createUpdateLine({ directory: stateDir, version: app.getVersion(), log: (message, data) => logger?.warn(message, data) })
 const appUpdateBridge = attachAppUpdateBridge({ ipcMain, currentWindow: () => mainWindow, currentMenu: () => updateMenuItem,
-  facts: () => ({ version: app.getVersion(), line: updateLine.get(), checkedAt: appUpdates?.checkedAt() ?? null }),
-  setLine: async line => { await updateLine.set(line); appUpdates?.check(false) } })
+  facts: () => ({ version: app.getVersion(), line: updateLine.get(), checkedAt: appUpdates?.checkedAt() ?? null, ready: appUpdates?.ready() ?? null }),
+  setLine: async line => { await updateLine.set(line); appUpdates?.follow() } })
 
 /** A prompt link waits here until the app window's renderer takes it, once. */
 const promptLinks = createPromptLinkInbox({ currentWindow: () => mainWindow })
@@ -762,6 +762,7 @@ const startAppUpdates = () => {
     error: (message) => logger?.warn('app updater', { message: String(message) }),
     debug: (message) => logger?.debug('app updater', { message: String(message) }),
   }
+  void updateLine.keep()
   appUpdates = attachAppUpdates({
     updater: electronUpdater.autoUpdater,
     env: process.env,
@@ -769,6 +770,8 @@ const startAppUpdates = () => {
     platform: process.platform,
     version: app.getVersion(),
     line: updateLine.get,
+    // Chromium's network, as the updater uses: it follows the system's proxy, which Node's does not.
+    fetch: (url, options) => net.fetch(url, { ...options, signal: AbortSignal.timeout(20_000) }),
     onMenu: (item) => {
       updateMenuItem = item
       if (!repairMode) { buildMenu(); appUpdateBridge.publish() }
@@ -791,7 +794,7 @@ const openInstallationRepair = async () => {
   let completed = false
   try {
     const updates = startAppUpdates()
-    await repairMissingInterface({ updates, showDialog: showMessage, openExternal: url => shell.openExternal(url),
+    await repairMissingInterface({ updates, version: app.getVersion(), showDialog: showMessage, openExternal: url => shell.openExternal(url),
       quit: () => { repairStopping = true; app.quit() }, stopped: () => repairStopping,
       status: () => repairCheckStatus, onCheck: () => { repairCheckStatus = null } })
     completed = true

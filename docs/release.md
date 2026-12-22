@@ -416,8 +416,14 @@ anything else, is to take the release out of that path:
 gh release edit v<version> --prerelease --latest=false
 ```
 
-That stops auto-update from offering it at once, and every download link
-keeps working, so a page or a post that points at it does not break.
+That stops auto-update from offering it on the finished line at once, and every
+download link keeps working, so a page or a post that points at it does not
+break. An install on the beta line reads the list of releases instead, so take
+the update file away as well; the re-upload below puts it back:
+
+```
+gh release delete-asset v<version> latest-mac.yml --yes
+```
 
 It does nothing for anyone who already installed the broken build, and
 neither does anything that follows: auto-update never moves an install back to

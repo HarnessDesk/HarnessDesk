@@ -74,6 +74,8 @@ export interface AppUpdateFact {
   readonly version?: string
   readonly line?: UpdateLine
   readonly checkedAt?: number | null
+  /** A version already downloaded, which installs at the next quit. */
+  readonly ready?: string | null
 }
 
 /**

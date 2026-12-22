@@ -28,7 +28,7 @@
  *   (`update-lines.mjs`); the choice is read at every check.
  */
 
-import { STABLE_FEED, betaFeed } from './update-lines.mjs'
+import { STABLE_FEED, betaFeed, isBeta } from './update-lines.mjs'
 
 /** A first check soon after launch, but never in the way of it. */
 export const FIRST_CHECK_AFTER_MS = 30_000
@@ -101,7 +101,7 @@ export const attachAppUpdates = ({
 }) => {
   if (!updatesAllowed({ packaged, env, platform })) {
     onMenu(null)
-    return { check: () => {}, menu: () => null, installing: () => false, checkedAt: () => null, dispose: () => {} }
+    return { check: () => {}, menu: () => null, follow: () => {}, installing: () => false, checkedAt: () => null, ready: () => null, dispose: () => {} }
   }
 
   // Downloads start on their own; a downloaded update installs on quit even
@@ -117,6 +117,10 @@ export const attachAppUpdates = ({
     // An unpackaged build has no app-update.yml; the override is its config.
     if (!packaged) updater.forceDevUpdateConfig = true
     updater.setFeedURL({ provider: 'generic', url: override })
+  } else {
+    // A beta marked as the latest release by mistake still goes only to those who asked for betas.
+    const supported = updater.isUpdateSupported
+    updater.isUpdateSupported = (info) => (line() === 'beta' || !isBeta(info?.version ?? '')) && (supported ? supported(info) : true)
   }
 
   let phase = 'idle'
@@ -132,6 +136,14 @@ export const attachAppUpdates = ({
   let checkedAt = null
   // Whether the last check asked the beta line, so the next one on the finished line points the updater back.
   let onBetaFeed = false
+  // The release list is being read for the beta line: nothing is asked of the updater yet.
+  let reading = false
+  // The line changed while the updater was checking the other one, so it is asked again when that ends.
+  let again = false
+  // The version found, and what stops its download.
+  let found = null
+  let download = null
+  let cancelled = false
   let checkGeneration = 0
   let reportedGeneration = -1
 
@@ -212,6 +224,7 @@ export const attachAppUpdates = ({
     onCheckResult('failed')
     log('app update check failed', { error: String(error?.message ?? error) })
     publish()
+    if (again) { again = false; check(interactive); return }
     if (interactive) {
       interactive = false
       ask({
@@ -246,7 +259,17 @@ export const attachAppUpdates = ({
        download did it, including the native updater refusing an app run from
        its read-only disk image. The event is the report; the rethrow is
        absorbed here. */
-    const absorbDownload = (result) => { result?.downloadPromise?.catch?.(() => {}) }
+    const absorbDownload = (result) => {
+      download = result?.cancellationToken ?? null
+      result?.downloadPromise?.catch?.(() => {}).then(() => {
+        if (!cancelled) return
+        cancelled = false
+        // It can have finished before the cancel reached it, and is then one that installs.
+        if (phase !== 'downloading') return
+        phase = 'idle'
+        check(false)
+      })
+    }
     const poll = () => {
       try { updater.checkForUpdates()?.then?.(absorbDownload, failed) }
       catch (error) { failed(error) }
@@ -258,15 +281,35 @@ export const attachAppUpdates = ({
     }
     // Held as a check from here, so a second one cannot start while the list is read.
     phase = 'checking'
+    reading = true
     onCheckResult('checking')
     publish()
     void betaFeed({ current: version, fetch }).then((feed) => {
       if (generation !== checkGeneration) return
+      reading = false
       if (!feed) { upToDate(); return }
       onBetaFeed = true
       updater.setFeedURL(feed)
       poll()
-    }).catch(failed)
+    }).catch((error) => {
+      if (generation === checkGeneration) reading = false
+      failed(error)
+    })
+  }
+
+  /** The person chose the other line: what was under way for the first one stops, and theirs is asked. */
+  const follow = () => {
+    if (reading) {
+      checkGeneration += 1
+      reading = false
+      phase = 'idle'
+      check(interactive)
+    } else if (phase === 'checking') again = true
+    else if (phase === 'downloading') {
+      if (line() === 'beta' || !isBeta(found ?? '') || !download) return
+      cancelled = true
+      download.cancel()
+    } else check(false)
   }
 
   updater.on('checking-for-update', () => {
@@ -277,6 +320,9 @@ export const attachAppUpdates = ({
 
   updater.on('update-available', (info) => {
     phase = 'downloading'
+    found = info?.version ?? null
+    checkedAt = null
+    again = false
     log('app update found', { version: info?.version })
     publish()
   })
@@ -287,6 +333,7 @@ export const attachAppUpdates = ({
     onCheckResult('up-to-date')
     phase = 'idle'
     publish()
+    if (again) { again = false; check(interactive); return }
     if (interactive) {
       interactive = false
       ask({
@@ -330,11 +377,14 @@ export const attachAppUpdates = ({
 
   return {
     check,
+    follow,
     menu,
     /** An install was asked for: the quit that follows is not the person's to cancel. */
     installing: () => installing,
     /** When a check last found nothing newer; null before one has. */
     checkedAt: () => checkedAt,
+    /** The version downloaded and waiting for the next quit; null when there is none. */
+    ready: () => (phase === 'ready' ? readyVersion : null),
     dispose: () => {
       clearTimeout(first)
       clearInterval(every)
