@@ -55,6 +55,15 @@ test('added lines that are blank are not listed as left out, except inside a run
   assert.deepEqual(view.uncovered.map(({ side, start, end }) => [side, start, end]), [['after', 7, 9]])
 })
 
+test('a repository with no commit yet and longer object names has a change too', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-session-change-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  execFileSync('git', ['init', '-q', '--object-format=sha256'], { cwd: root })
+  await writeFile(join(root, 'a.txt'), 'one\n')
+  execFileSync('git', ['add', '-A'], { cwd: root })
+  assert.deepEqual((await captureSessionChange(root, async () => null)).files.map(file => file.path), ['a.txt'])
+})
+
 test('a session’s change is one comparison a file, with what is staged in it', async t => {
   const root = await mkdtemp(join(tmpdir(), 'hd-session-change-'))
   t.after(() => rm(root, { recursive: true, force: true }))

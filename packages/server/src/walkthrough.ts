@@ -9,6 +9,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { diffRange, isAncestor } from './git-actions.js'
+import { emptyTree } from './git-history.js'
 import { diff, status } from './git.js'
 import { atomicJson } from './goals/store.js'
 
@@ -53,16 +54,13 @@ export async function captureWalkthrough(root: string, staged: boolean,
   return { change: files.length > 0 ? hash([git.root, head, base, files]) : null, files, repository: git.root }
 }
 
-/** A repository with no commit yet is compared with nothing. */
-const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
-
 /** Everything a session changed, as one comparison a file: from where it began to the working tree, staged or not. */
 export async function captureSessionChange(root: string, start: () => Promise<string | null>): Promise<{ readonly files: readonly { readonly path: string; readonly diff: string }[]; readonly repository: string | null }> {
   const git = await status(root, undefined, true)
   if (!git) return { files: [], repository: null }
   const head = git.headSha ?? null
   const base = head ? await start() : null
-  const from = base && head && base !== head && await isAncestor(git.root, base, head) ? base : head ?? EMPTY_TREE
+  const from = base && head && base !== head && await isAncestor(git.root, base, head) ? base : head ?? await emptyTree(git.root)
   return { files: splitByFile(await diff(git.root, { from, strict: true })).filter(file => file.path), repository: git.root }
 }
 
