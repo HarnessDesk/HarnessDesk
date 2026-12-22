@@ -8,8 +8,9 @@ import { elapsedSince } from '../lib/clock'
 import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
 import { AlertIcon, CheckIcon, ClockIcon, StopIcon } from './Icons'
-import { TaskFrame, TaskLogNote, TaskStack } from './BackgroundTasks'
+import { TaskFrame, TaskStack } from './BackgroundTasks'
 import { PanelRow } from './Panel'
+import { StopTask, TaskLogNote } from './TaskRow'
 
 /**
  * Plugin jobs: minutes of work a plugin runs in the background — a build, a
@@ -66,11 +67,7 @@ export const JobRow = ({ job, now }: { job: PluginJob; now: number }) => {
         tooltip={[title, job.error].filter(Boolean).join('\n')}
         trail={<>
           <Button variant="ghost" size="xs" aria-expanded={log.state === 'open'} title="Show what this job logged" onClick={toggleLog}>Log</Button>
-          {!done && (
-            <Button variant="destructive" size="xs" aria-label={`Stop ${title}`} title="Stop this job" onClick={() => void store.stopJob(job.id)}>
-              <StopIcon size={11} />
-            </Button>
-          )}
+          {!done && <StopTask name={title} title="Stop this job" onStop={() => void store.stopJob(job.id)} />}
         </>}
       />
       {log.state === 'reading' && <SectionBody spacing="inline"><Text role="meta">Reading the log…</Text></SectionBody>}

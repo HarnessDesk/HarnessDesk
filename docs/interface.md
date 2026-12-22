@@ -1082,7 +1082,7 @@ changes what ⌘N and a draft's runtime chip start with, and nothing else: the
 conversation on screen stays (it belongs to its runtime, and its own composer
 says so), the session list stays where you scrolled it, and only an empty
 draft takes on the new runtime. The rule behind every surface: one *inside* a
-pane speaks for the pane's runtime — the header strip, the context ring, the
+pane speaks for the pane's runtime — the header strip, the context bar, the
 composer; one *outside* every pane speaks for the default — the seat, the
 status banner, the palette's *Start with* (which opens a draft, because it
 promised a conversation).
@@ -1278,7 +1278,7 @@ branch and plan readings on one chip ground. Hover or keyboard focus names every
 reading in one card, including words folded away in a narrow pane. Working and
 other agents’ limits stay neutral; an approval, failure or this conversation’s
 low or spent allowance takes a tone while it needs attention. Working has a
-square light that stays distinct when reduced motion stops its pulse. The context ring
+square light that stays distinct when reduced motion stops its pulse. The context bar
 stays beside the model in the composer, with its own usage card.
 
 - The **git control** is the branch chip and the menu behind it: Changes with the
@@ -1400,7 +1400,10 @@ header wears a chip beside the status ("1 running in the background"), and a
 quiet count once everything has ended. Pressing it opens the Background tasks
 panel: one card per task with the sentence the runtime named it with, the kind and
 state in words, a clock, a stop control while it runs, and then the command under
-a prompt mark and what it printed, scrollable. A known output file is read
+a prompt mark and what it printed, scrollable. The side panel's own **Background
+tasks** card gives each task one line: its name, how long, and Stop. Press the
+line for the command and its output. Tasks that finished share one line, such as
+"3 finished"; one that failed or was stopped keeps its own. A known output file is read
 while the task runs as well as when it ends, so the same card shows new log
 lines between turns. While something is running, every
 door to the panel wears an indicator dot — the ⋯ menu item, the panel's tab, and
@@ -1447,12 +1450,13 @@ window reads it from the desk on that plugin's behalf; a picture opens larger
 on a click, a video plays in place with the platform's controls, and one past
 16 MB waits for **Show the video** rather than loading unasked.
 
-An agent’s named development server appears under **Servers** with its name,
-loopback address, **Copy URL** and **Stop**. The address opens in the Browser
-pane. **Background tasks** and the row below a finished turn show the server
-name with its ready address underneath. Select the address to open it in that
-conversation’s Browser pane. Hover over the name to see the command. The card
-keeps recent output even after a reload.
+An agent’s named development server appears once in the side panel, under
+**Servers**, with its name, how long it has run, its loopback address, a copy
+button and **Stop**. Press the row for its command and recent output, which it
+keeps even after a reload. The row below a finished turn shows the server name
+with its ready address underneath. Select an address to open it in that
+conversation’s Browser pane. Hover over the name to see the command. A server
+that has ended moves to **Background tasks**.
 
 **Stop** ends the server and its child processes. The card says **Stopped**
 and the sidebar shows no failure mark for that server. A server that fails on
@@ -1910,7 +1914,7 @@ Escape, Tab or a click outside leave it on the picker.
   this same control, not a second one.
 - **Model, effort, permissions and mode** are controls, not chips: they shape
   *how* the message is read, not what it says. Beside the model sits the
-  context ring — how full the window is for whichever runtime this pane talks to
+  context bar — how full the window is for whichever runtime this pane talks to
   ([context-usage.md](context-usage.md)). When a runtime enables a model setting
   itself, its reported state appears in the model control’s hover text and as
   a chip beside the model name in its menu. This status comes only from the
@@ -2630,7 +2634,7 @@ do not read either catalogue.
 The runtime page also draws the controls the runtime declares for new sessions.
 Codex includes an optional CLI profile there: choosing one reads its bounded
 model and context settings when the conversation starts, while **None** sends
-no profile overrides. The live conversation and context ring then show only
+no profile overrides. The live conversation and context bar then show only
 the settings and window Codex reports back, not the values the draft expected.
 
 Which pages actually carry anything varies by runtime, and the audit of that —
@@ -4017,7 +4021,7 @@ Project settings › Commands saves one run command on this computer, shared by 
 
 ### Worktree setup
 
-Details › Worktree setup offers the project’s saved setup command for a new or existing worktree. Run setup is an explicit action: on an armed draft it makes the checkout now and runs in the sandboxed terminal before the first agent turn. Nothing runs on save or creation. With no command saved, the row says in one line what setup is for. Where the
+Details › Worktree setup offers the project’s saved setup command for a new or existing worktree. Run setup is an explicit action: on an armed draft it makes the checkout now and runs in the sandboxed terminal before the first agent turn. Nothing runs on save or creation. With no command saved, the card is one line, **None saved**, that opens to say what setup is for. Where the
 project's manifest and lockfiles imply one (`pnpm install`, `npm ci`, `yarn
 install`, `bun install`, `uv sync` and the like), **Use `npm ci`** saves it as
 the project's setup command, as project settings › Commands would, without

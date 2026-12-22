@@ -216,7 +216,7 @@ const tightGlyphsMeetTarget = (page: Page, width: '360' | '320', layout: 'draft'
 const contextMarksUnclipped = (page: Page) => page.evaluate(() => {
   const tracks = [...document.querySelectorAll<HTMLElement>('[data-composer-track="context"]')]
   return tracks.length > 0 && tracks.every((track) => {
-    const mark = track.querySelector(track.hasAttribute('data-folded') ? 'svg' : '[data-slot="progress-ring"]')
+    const mark = track.querySelector('[data-slot="progress"]')
     if (!mark) return false
     const bounds = track.getBoundingClientRect()
     const rect = mark.getBoundingClientRect()
@@ -427,10 +427,9 @@ test('composer slots keep their order and fit across agent shapes', async ({ pag
   const emptyUsage = emptySlots.locator('[data-composer-track="context"] button')
   await expect(emptyUsage).toHaveAttribute('aria-label', 'Usage')
   await expect(emptyUsage).toHaveAttribute('title', 'Usage')
-  await expect(emptyUsage.locator('[data-slot="progress-ring"]')).toHaveCount(0)
   const emptyCase = page.locator('[data-empty-more-case]')
   await emptyCase.evaluate(node => { node.style.width = 'var(--hd-column)' })
-  await expect(emptyUsage.locator('[data-slot="progress-ring"]')).toHaveAttribute('aria-label', 'No usage yet')
+  await expect(emptyUsage.locator('[data-slot="progress"]')).toHaveAttribute('aria-label', 'No usage yet')
   await emptyCase.evaluate(node => { node.style.removeProperty('width') })
   await expect(page.locator('[data-extension-width-case] h3')).toContainText('Extension — empty and populated')
   expect(await labelsUntruncated(page, 'composer', 'live'), 'live labels at the real composer width').toBe(true)

@@ -27,7 +27,17 @@
 }
 .activity [data-slot='summary-card'][data-keys='icon'] [data-slot='summary-item'] {
   border: 0;
-  padding-block: var(--hd-space-1);
-  min-height: var(--hd-space-8);
   align-content: center;
+  min-height: var(--hd-panel-row-h);
+  padding-block: calc((var(--hd-panel-row-h) - var(--hd-line-sm)) / 2);
+}
+
+.activity [data-slot='summary-card'][data-keys='icon'] [data-slot='summary-item']:has([data-slot='summary-action']) {
+  padding-block: 0;
+}
+
+/* A card's list keeps the rail's one row height, not the 8px of air a panel list has in a dialog. */
+.activity [data-slot='list-rows'][data-surface='panel'] > [data-slot='list-row'] {
+  min-height: var(--hd-panel-row-h);
+  padding-block: calc((var(--hd-panel-row-h) - var(--hd-line-sm)) / 2);
 }

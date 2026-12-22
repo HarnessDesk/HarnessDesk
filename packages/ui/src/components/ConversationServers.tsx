@@ -1,10 +1,12 @@
 import { useEffect, type ReactNode } from 'react'
 import { sessionBrowserProfile, sessionKey, shellCommandLineOf, splitSessionKey, type SessionKey } from '@harnessdesk/protocol'
-import { Button, Row, Rows, SectionBody, ToolSection, Toolbar } from '../design'
+import { Button, CopyButton, InlineParts, Row, Rows, ToolSection, Toolbar } from '../design'
 import { commandLine } from '../lib/command-line'
 import { conversationServers } from '../lib/conversation-servers'
 import { sanitizeText } from '../lib/sanitize'
 import { useSessionKey, useSnapshot, useStore } from '../state/context'
+import { useNow } from './SubagentFlow'
+import { TaskRow } from './TaskRow'
 
 /** The conversation's running servers, refreshed while something shows them. */
 const useConversationServers = (explicit?: SessionKey | null, cwd?: string) => {
@@ -30,8 +32,10 @@ const useConversationServers = (explicit?: SessionKey | null, cwd?: string) => {
   return servers.sort((a, b) => Number(b.urls.length > 0) - Number(a.urls.length > 0))
 }
 
-export const ServerAddress = ({ url, owner, onOpen }: {
+export const ServerAddress = ({ url, owner, onOpen, short = false }: {
   url: string
+  /** `127.0.0.1:5173`, where the column is a rail's: a local address needs no scheme to be known by. */
+  short?: boolean
   owner: SessionKey
   onOpen?: ((url: string) => void) | undefined
 }) => {
@@ -41,7 +45,7 @@ export const ServerAddress = ({ url, owner, onOpen }: {
     const { runtime, id } = splitSessionKey(owner)
     store.openBrowser(url, { profile: sessionBrowserProfile(runtime, id) })
   }
-  return <Button variant="link" size="inline-link" title={onOpen ? 'Open in this tab' : 'Open in Browser pane'} onClick={open}>{url}</Button>
+  return <Button variant="link" size="inline-link" title={onOpen ? 'Open in this tab' : 'Open in Browser pane'} {...(short ? { 'aria-label': url } : {})} onClick={open}>{short ? url.replace(/^http:\/\//, '').replace(/\/$/, '') : url}</Button>
 }
 
 /**
@@ -60,13 +64,19 @@ export const ConversationServers = ({ sessionKey: explicit, cwd, compact = false
 }) => {
   const store = useStore()
   const servers = useConversationServers(explicit, cwd)
+  const now = useNow(!compact && servers.length > 0)
   if (!servers.length) return <>{otherwise}</>
+  const copyFailed = () => store.notice('warning', 'The URL could not be copied.')
+  if (!compact) return <ToolSection label="Servers" fold value={servers.length}>{servers.map(({ task, urls, key }) => <TaskRow key={JSON.stringify([key, task.id])}
+    task={task} now={now} name={sanitizeText(task.server?.name ?? shellCommandLineOf(task.command!))} onStop={() => { void store.stopTask(task.id, key) }}
+    detail={urls.length > 0 ? urls.map(url => <InlineParts key={url} wrap={false}>
+      <ServerAddress owner={key} url={url} onOpen={onOpen} short /><CopyButton text={url} label={`Copy ${url}`} onError={copyFailed} />
+    </InlineParts>) : undefined} />)}</ToolSection>
   // The command as the agent meant it, without the login shell it was run through (`/bin/zsh -lc '…'`), and
   // wrapped between its words rather than inside an option (UX round 12-15). The whole of it is on hover.
-  const rows = <Rows aria-label="Conversation servers">{servers.map(({ task, urls, key }) => <Row key={JSON.stringify([key, task.id])} tooltip={sanitizeText(task.command!)} title={task.server ? sanitizeText(task.server.name) : commandLine(sanitizeText(shellCommandLineOf(task.command!)))} control={<Toolbar>
+  return <Rows aria-label="Conversation servers">{servers.map(({ task, urls, key }) => <Row key={JSON.stringify([key, task.id])} tooltip={sanitizeText(task.command!)} title={task.server ? sanitizeText(task.server.name) : commandLine(sanitizeText(shellCommandLineOf(task.command!)))} control={<Toolbar>
     {urls.map(url => <ServerAddress key={url} owner={key} url={url} onOpen={onOpen} />)}
-    {urls.map(url => <Button key={`copy:${url}`} variant="ghost" size="xs" aria-label={`Copy ${url}`} onClick={() => { void navigator.clipboard.writeText(url).catch(() => store.notice('warning', 'The URL could not be copied.')) }}>Copy URL</Button>)}
+    {urls.map(url => <Button key={`copy:${url}`} variant="ghost" size="xs" aria-label={`Copy ${url}`} onClick={() => { void navigator.clipboard.writeText(url).catch(copyFailed) }}>Copy URL</Button>)}
     {task.stoppable && <Button variant="destructive" size="xs" aria-label={`Stop ${sanitizeText(task.server?.name ?? task.command!)}`} onClick={() => { void store.stopTask(task.id, key) }}>Stop</Button>}
   </Toolbar>} />)}</Rows>
-  return compact ? rows : <ToolSection label="Servers" fold defaultOpen value={servers.length}><SectionBody spacing="inline">{rows}</SectionBody></ToolSection>
 }

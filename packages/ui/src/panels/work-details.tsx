@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { currentTurn, sessionKey, type Session } from '@harnessdesk/protocol'
 import {
   BoardMenuButton, Button, ChangeStats, Checklist, ChecklistItem, Chip, DropdownMenu, DropdownMenuContent,
-  DropdownMenuItem, DropdownMenuTrigger, ListRow, ListRows, Progress, SectionBody, SummaryItem, SummaryList, Text,
+  DropdownMenuItem, DropdownMenuTrigger, ListRow, ListRows, SummaryItem, SummaryList, Text,
   ToolBody, ToolBodySections, ToolFold, ToolFooterSuppressed, ToolProse, ToolSection,
 } from '../design'
 import { AgentIcon, BranchIcon, CheckIcon, CommitIcon, DiffIcon, FolderIcon, PlanIcon, ShieldIcon, TeamIcon, UsageIcon } from '../components/Icons'
@@ -25,6 +25,7 @@ import { useChildren } from '../components/SubagentFlow'
 import { SeatRecordBlock } from '../components/SeatRecordBlock'
 import { downloadMarkdown, exportFilename, sessionToMarkdown } from '../lib/export-session'
 import { ConversationServers } from '../components/ConversationServers'
+import { ContextBar } from '../components/ContextUsage'
 import { WorktreeSetup } from '../components/WorktreeSetup'
 import { ConversationRunCommand } from '../components/ProjectCommands'
 import { BackgroundTasksView } from '../components/BackgroundTasks'
@@ -112,14 +113,12 @@ export const ConversationDetails = ({ session, placeAction }: {
     const count = files.length > 0 && files.every(file => file.path) ? new Set(files.map(file => file.path)).size : null
     return { count, ...countChanges(diff) }
   }, [diff])
-  const contextValue = context?.fill ? `${context.fill.percent}% used` : context?.total ? `${formatTokensWithFloor(context.total)} tokens` : undefined
-  const contextDetails = context?.fill ? <>
-    <SectionBody spacing="inline">
-      <Progress size="sm" value={context.fill.percent} label={false} aria-label="Context window used"
-        tone={context.fill.tone === 'bad' ? 'danger' : context.fill.tone === 'warn' ? 'warning' : 'neutral'} />
-    </SectionBody>
-    <ToolProse>{`${formatTokens(context.fill.used)} of ${formatTokens(context.fill.size)} tokens`}</ToolProse>
-  </> : context ? <ToolProse>{context.title}</ToolProse> : null
+  const contextValue = context?.total ? `${formatTokensWithFloor(context.total)} tokens` : undefined
+  /* The bar carries the reading on the row itself, so what opens under it is only the figures behind the bar. */
+  const contextReading = context?.fill ? <ContextBar fill={context.fill} reading={`${context.fill.percent}%`} /> : contextValue
+  const contextDetails = context?.fill
+    ? <ToolProse>{`${formatTokens(context.fill.used)} of ${formatTokens(context.fill.size)} tokens`}</ToolProse>
+    : context ? <ToolProse>{context.title}</ToolProse> : null
 
   return <ToolBody><ToolBodySections><ToolFooterSuppressed>
     {session && changes && <ToolSection label="Changes" value={changes.count === null ? 'Latest turn' : `Latest turn · ${changes.count} ${changes.count === 1 ? 'file' : 'files'}`}>
@@ -139,7 +138,7 @@ export const ConversationDetails = ({ session, placeAction }: {
     {agents.length > 0 && <ToolSection label="Sub-agents" value={agents.length}>
       <ToolFold icon={<TeamIcon />} label={rollupWords(rollupOf(agents)).join(' · ')}><AgentsView includeSeat={false} /></ToolFold>
     </ToolSection>}
-    {context?.fill?.tone === 'bad' && <ToolSection label="Context" value={contextValue}>{contextDetails}</ToolSection>}
+    {context?.fill?.tone === 'bad' && <ToolSection label="Context" value={contextReading}>{contextDetails}</ToolSection>}
     <ToolSection label={session ? 'Workspace' : 'Starts in'} fold>
       <SummaryList surface="panel" keys="icon" aria-label="Workspace facts">
         {/* A draft with no folder says so and offers nothing more here: the
@@ -179,9 +178,9 @@ export const ConversationDetails = ({ session, placeAction }: {
         <ToolProse>{ceilingDetail}</ToolProse>
       </ToolFold>}
       {session && <AccessFold session={session} runtime={reportedRuntime} />}
-      {context && context.fill?.tone !== 'bad' && <ToolFold icon={<UsageIcon />} label="Context" value={contextValue}>{contextDetails}</ToolFold>}
+      {context && context.fill?.tone !== 'bad' && <ToolFold icon={<UsageIcon />} label="Context" value={contextReading}>{contextDetails}</ToolFold>}
       <Slot name="session.header" />
     </ToolSection>
-    {session && <><SeatRecordBlock besideConversation /><ConversationServers /><ConversationRunCommand session={session} /><BackgroundTasksView card /><ConversationPlugins session={session} /><TrajectoryCard hideEmpty embedded /></>}
+    {session && <><SeatRecordBlock besideConversation /><ConversationServers /><ConversationRunCommand session={session} /><BackgroundTasksView card servers={false} /><ConversationPlugins session={session} /><TrajectoryCard hideEmpty embedded /></>}
   </ToolFooterSuppressed></ToolBodySections></ToolBody>
 }

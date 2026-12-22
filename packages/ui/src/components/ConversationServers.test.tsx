@@ -17,7 +17,11 @@ it('opens and stops only the explicit owning conversation and gates on its capab
     paint()
     expect(host.textContent).toContain('pnpm dev')
     expect(host.textContent).not.toContain('unrelated command')
-    act(() => [...host.querySelectorAll('button')].find(one => one.textContent === 'http://localhost:5733/')!.click())
+    // The rail says the address without its scheme, and copies it whole.
+    expect(host.textContent).toContain('localhost:5733')
+    expect(host.textContent).not.toContain('http://')
+    expect(host.querySelector('[aria-label="Copy http://localhost:5733/"]')).not.toBeNull()
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="http://localhost:5733/"]')!.click())
     expect(store.openBrowser).toHaveBeenCalledWith('http://localhost:5733/', { profile: sessionBrowserProfile('alpha', 'owned') })
     act(() => host.querySelector<HTMLButtonElement>('[aria-label="Stop pnpm dev"]')!.click())
     expect(store.stopTask).toHaveBeenCalledWith('task', owner)

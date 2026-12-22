@@ -3,14 +3,14 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { isFinishedTask, type BackgroundTask } from '@harnessdesk/protocol'
 
-import { namedServerUrl } from '../lib/conversation-servers'
-import { sanitizeText } from '../lib/sanitize'
-import { ActionError, Button, Chip, CodeBlock, EmptyState, SectionBody, Spinner, Text, ToolSection } from '../design'
-import { attentionTitle, jobPercent, jobReason, jobSub, splitTasks, taskElapsed, taskKindWord, tasksCount, taskStateWord, taskTooltip } from '../lib/tasks'
+import { conversationServers, namedServerUrl } from '../lib/conversation-servers'
+import { ActionError, Button, Chip, EmptyState, SectionBody, Text, ToolRow, ToolSection } from '../design'
+import { attentionTitle, jobPercent, jobReason, jobSub, needsAttention, splitTasks, taskElapsed, taskKindWord, tasksCount, taskStateWord, taskTooltip } from '../lib/tasks'
 import { useActiveSession, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { ServerAddress } from './ConversationServers'
-import { AlertIcon, BackgroundIcon, CheckIcon, StopIcon } from './Icons'
+import { BackgroundIcon, CheckIcon } from './Icons'
 import { PanelBody, PanelFrame, PanelRow } from './Panel'
+import { shownTask, StopTask, taskHasLog, TaskLog, TaskMark, TaskRow } from './TaskRow'
 
 /**
  * What the agent has running in the background — as a panel.
@@ -44,14 +44,13 @@ export const TaskFrame = ({ slot, state, children }: { readonly slot: string; re
   <article data-slot={slot} data-state={state} className="flex flex-col gap-1">{children}</article>
 )
 
-/** A line about a log rather than in it, such as that only its end is shown. */
-export const TaskLogNote = ({ children }: { readonly children: ReactNode }) => <Text role="meta" className="mt-2 block">{children}</Text>
-
 /**
  * `jobs={false}` leaves plugin jobs out, for a view that lists them already:
- * Activity has the desk's Jobs card above the conversations' tasks.
+ * Activity has the desk's Jobs card above the conversations' tasks. In the same
+ * way `servers={false}` leaves out what the rail's Servers card lists, so one
+ * running server is never two rows of the same rail.
  */
-export const BackgroundTasksView = ({ card = false, jobs = true }: { card?: boolean; jobs?: boolean }) => {
+export const BackgroundTasksView = ({ card = false, jobs = true, servers = true }: { card?: boolean; jobs?: boolean; servers?: boolean }) => {
   const store = useStore()
   const key = useSessionKey()
   const session = useActiveSession()
@@ -62,7 +61,14 @@ export const BackgroundTasksView = ({ card = false, jobs = true }: { card?: bool
   // is being drafted for another agent.
   const runtime = snapshot.runtimes.find((entry) => entry.id === session?.runtime) ?? active
   const heldTasks = key ? (snapshot.tasks.get(key) ?? EMPTY) : EMPTY
-  const registeredTasks = useMemo(() => jobs ? heldTasks : heldTasks.filter((task) => !task.job), [heldTasks, jobs])
+  const keepsTasks = runtime.capabilities.backgroundTasks === true
+  const registeredTasks = useMemo(() => {
+    const kept = jobs ? heldTasks : heldTasks.filter((task) => !task.job)
+    if (servers) return kept
+    // Asked the way the Servers card asks: what it does not list stays here.
+    const listed = new Set(conversationServers(kept.filter((task) => keepsTasks || task.server)).map(({ task }) => task.id))
+    return kept.filter((task) => !listed.has(task.id))
+  }, [heldTasks, jobs, servers, keepsTasks])
   const tasks = useMemo(() => {
     if (!session || !registeredTasks.some(task => task.kind === 'command' && task.output === undefined)) return registeredTasks
     const byItem = new Map<string, string>()
@@ -87,9 +93,9 @@ export const BackgroundTasksView = ({ card = false, jobs = true }: { card?: bool
   const split = useMemo(() => splitTasks(tasks), [tasks])
   const { running, finished } = split
   const failed = finished.filter(task => task.state === 'failed').length
-  const stopped = finished.filter(task => task.state === 'stopped' && !task.server).length
+  const stopped = finished.filter(needsAttention).length - failed
   const attention = failed > 0 || stopped > 0
-  const summary = attention ? [failed ? `${failed} failed` : null, stopped ? `${stopped} stopped` : null, running.length ? `${running.length} running` : null].filter(Boolean).join(' · ') : tasksCount(split)
+  const news = [failed ? `${failed} failed` : null, stopped ? `${stopped} stopped` : null].filter(Boolean).join(' · ')
 
   // Opening the panel is the moment the held list is most likely to be out
   // of date: a job running since before this window opened has had no reason
@@ -152,14 +158,13 @@ export const BackgroundTasksView = ({ card = false, jobs = true }: { card?: bool
               description={`When ${agent} starts work that keeps going after a turn — a watcher, a long test run — it is listed here with its output.`}
             />
       )
-    ) : (
+    ) : card ? <TaskRows key={key} running={running} finished={finished} now={now} onStop={(task) => void store.stopTask(task.id, key ?? undefined)} /> : (
           <TaskStack key={key}>
             {[...running, ...finished].map((task) => (
               <TaskCard
                 key={task.id}
                 task={task}
                 now={now}
-                card={card}
                 onStop={!isFinishedTask(task) ? () => void store.stopTask(task.id, key ?? undefined) : undefined}
               />
             ))}
@@ -171,25 +176,42 @@ export const BackgroundTasksView = ({ card = false, jobs = true }: { card?: bool
   // A state line has no edge of its own: in the card it stands on the card's row edge.
   const cardBody = tasks.length > 0 ? body : readState === 'reading' ? <ToolProse variant="note">Reading background tasks…</ToolProse>
     : <SectionBody spacing="inline"><ActionError>Background tasks could not be read. <Button variant="link" size="inline-link" onClick={() => setReadAgain(value => value + 1)}>Try again</Button></ActionError></SectionBody>
-  return card ? <ToolSection label="Background tasks" fold defaultOpen={running.length > 0 || tasks.length === 0 || attention} value={tasks.length > 0 ? attention ? <Chip tone="warning" title={attentionTitle(finished)}>{summary}</Chip> : summary : readState === 'reading' ? 'Reading…' : 'Read failed'} action={clear}>{cardBody}</ToolSection>
+  return card ? <ToolSection label="Background tasks" fold defaultOpen={running.length > 0 || tasks.length === 0 || attention} value={tasks.length > 0 ? attention ? <Chip tone="warning" title={attentionTitle(finished)}>{news}</Chip> : tasks.length : readState === 'reading' ? 'Reading…' : 'Read failed'}
+    {...(tasks.length > 0 && !attention ? { valueTitle: tasksCount(split) } : {})} action={clear}>{cardBody}</ToolSection>
     : <PanelFrame testId="background-tasks-panel"><ToolBodyControls>
       <Text role="meta" truncate className="min-w-0 flex-1">{tasks.length > 0 ? tasksCount(split) : 'Background tasks'}</Text>{clear}
     </ToolBodyControls><PanelBody>{body}</PanelBody></PanelFrame>
 }
 
-/** The mark that says how a task is going: turning, done, or news. */
-const StateMark = ({ task }: { task: BackgroundTask }) => {
-  if (!isFinishedTask(task)) return <Spinner size="sm" tone="success" aria-hidden />
-  // Done is the row's own quiet ink; the inspector row's mark slot owns it.
-  if (task.state === 'completed') return <CheckIcon size={13} />
-  if (task.server && task.state === 'stopped') return <StopIcon size={13} />
-  // Amber, not red: a task that failed or was stopped is news, not an error
-  // in the app.
-  return (
-    <Text role="meta" tone="warning">
-      <AlertIcon size={13} />
-    </Text>
-  )
+/** Fewer finished tasks than this are their own rows; a fold for one would hide a row behind a row. */
+const FOLD_FINISHED_FROM = 2
+
+/**
+ * The rail card's rows: what runs, then what went wrong, then the rest behind
+ * one line. A long conversation finishes dozens of tasks, and none of them is
+ * worth a row each beside the one still running; a failure is, so it is never
+ * counted away.
+ */
+const TaskRows = ({ running, finished, now, onStop }: {
+  running: readonly BackgroundTask[]
+  finished: readonly BackgroundTask[]
+  now: number
+  onStop: (task: BackgroundTask) => void
+}) => {
+  const key = useSessionKey()
+  const news = finished.filter(needsAttention), over = finished.filter((task) => !needsAttention(task))
+  const reserveStop = running.some((task) => task.stoppable)
+  const row = (task: BackgroundTask) => {
+    const url = namedServerUrl(task)
+    return <TaskRow key={task.id} task={task} now={now} reserveStop={reserveStop} onStop={() => onStop(task)}
+      detail={url && key ? <ServerAddress owner={key} url={url} short /> : undefined} />
+  }
+  return <>
+    {running.map(row)}
+    {news.map(row)}
+    {over.length < FOLD_FINISHED_FROM ? over.map(row)
+      : <ToolRow mark={<CheckIcon size={13} />} name={`${over.length} finished`} quiet foldLabel={`${over.length} finished tasks`} reserveAction={reserveStop} nest>{over.map(row)}</ToolRow>}
+  </>
 }
 
 /**
@@ -205,83 +227,46 @@ const StateMark = ({ task }: { task: BackgroundTask }) => {
  * has not arrived is said in the plate, a step quieter than output.
  */
 const TaskCard = ({
-  task,
+  task: given,
   now,
   onStop,
-  card = false,
 }: {
   task: BackgroundTask
   now: number
   onStop?: () => void
-  /** In a Details card, the plate takes the card's row edge, as its rows do. */
-  card?: boolean
 }) => {
   const key = useSessionKey()
   // Once requested, keep the control even if the finished job never wrote a log.
   const [logOpen, setLogOpen] = useState<boolean | null>(null)
-  const url = namedServerUrl(task)
-  if (task.server) task = { ...task, label: sanitizeText(task.server.name), command: sanitizeText(task.command ?? ''), output: sanitizeText(task.output ?? '') }
-  // A plugin's job: every word in it is the plugin's, and is read as such.
-  if (task.job) task = { ...task, label: sanitizeText(task.label), ...(task.output !== undefined ? { output: sanitizeText(task.output) } : {}) }
+  const url = namedServerUrl(given), task = shownTask(given)
   const elapsed = taskElapsed(task, now)
   const done = isFinishedTask(task)
   const meta = [taskKindWord(task), taskStateWord(task), task.job && !done ? jobPercent(task.job.progress) : '', elapsed].filter(Boolean).join(' · ')
-  const hasBlock = Boolean(task.command) || task.output !== undefined || (!done && !task.job) || (!done && task.job?.state === 'running')
+  const hasBlock = taskHasLog(task)
   const showLog = task.job && (hasBlock || logOpen !== null)
   const canStop = onStop && task.stoppable
-  const noOutput = task.output === undefined || (task.job && task.output === '')
 
-  const plate = (task.job ? logOpen === true : hasBlock) ? (
-    <CodeBlock
-      {...(task.command ? { command: task.command, copyLabel: `Copy the command for ${task.label}` } : {})}
-      {...(!noOutput ? { output: task.output || '(no output)' } : {})}
-    >
-      {noOutput && (
-        /* Three things "no output" can mean, and the plate says which:
-           still running, with no output received; over, and the runtime is still
-           fetching what it printed; over, and the runtime looked and the
-           file was never there. The middle one used to read like the
-           last, which left a person unable to tell a race from a loss. */
-        <Text role="meta">
-          {task.job ? (done ? 'Nothing was logged.' : 'Nothing logged yet.')
-            : !done ? 'No output received from the task yet.'
-            : task.outputMissing
-              ? 'Its output was never found.'
-              : 'Fetching what it printed…'}
-        </Text>
-      )}
-      {task.outputTruncated && <TaskLogNote>Showing the end of a longer log.</TaskLogNote>}
-    </CodeBlock>
-  ) : null
+  const plate = (task.job ? logOpen === true : hasBlock) ? <TaskLog task={task} /> : null
 
   return (
     <TaskFrame slot="task-card" state={task.state}>
       <PanelRow
-        mark={<StateMark task={task} />}
+        mark={<TaskMark task={task} />}
         wrapTitle
         title={<Text role="row" title={task.server ? task.command : task.label} {...(done ? { ink: 'secondary' as const } : {})}>{task.label}</Text>}
-        chip={task.server ? <Text role="meta" numeric>{meta}</Text> : undefined}
         sub={url && key ? <ServerAddress owner={key} url={url} /> : task.job ? jobSub(task.job, done) : undefined}
         {...(task.job ? { ask: jobReason(task.job, done, task.summary), askLines: 'all' as const } : {})}
-        meta={task.server ? undefined : meta}
+        meta={meta}
         tooltip={task.server ? task.command : taskTooltip(task)}
         trail={showLog || canStop ? <>
           {showLog && <Button variant="ghost" size="xs" aria-label={`Log for ${task.label}`} aria-expanded={logOpen === true}
             title={logOpen ? 'Hide the job log' : 'Show the job log'} onClick={() => setLogOpen(open => !open)}>Log</Button>}
           {canStop && (
-            <Button
-              variant="destructive"
-              size="xs"
-              aria-label={`Stop ${task.label}`}
-              title="Stop this task"
-              onClick={onStop}
-            >
-              <StopIcon size={11} />
-            </Button>
+            <StopTask name={task.label} onStop={onStop} />
           )}
         </> : undefined}
       />
-      {plate && (card ? <SectionBody spacing="inline">{plate}</SectionBody> : plate)}
+      {plate}
     </TaskFrame>
   )
 }

@@ -138,6 +138,9 @@ export const taskElapsed = (task: BackgroundTask, now: number): string => {
   return formatSpan(elapsedSince(task.startedAt, end))
 }
 
+/** The largest unit of a duration, "14h" for "14h 45m": enough for a glance down a column, with the whole on hover. */
+export const shortElapsed = (elapsed: string): string => elapsed.split(' ')[0] ?? elapsed
+
 /** What the second line says, when there is one worth saying. */
 export const taskDetail = (task: BackgroundTask): string | null => {
   const detail = task.command ?? task.summary ?? null
@@ -161,6 +164,10 @@ export const taskTooltip = (task: BackgroundTask): string =>
     .filter((line): line is string => Boolean(line))
     .join('\n')
 
+/** News, not a record: it failed, or was stopped, and nobody asked a server to stop. */
+export const needsAttention = (task: BackgroundTask): boolean =>
+  task.state === 'failed' || (task.state === 'stopped' && !task.server)
+
 /**
  * What a "1 failed" summary is about, for its hover: each task that failed or
  * was stopped, by name, with how it ended where the runtime said. A count
@@ -168,7 +175,7 @@ export const taskTooltip = (task: BackgroundTask): string =>
  */
 export const attentionTitle = (tasks: readonly BackgroundTask[]): string =>
   tasks
-    .filter((task) => task.state === 'failed' || (task.state === 'stopped' && !task.server))
+    .filter(needsAttention)
     .map((task) => {
       const how = task.state === 'stopped' ? 'stopped'
         : typeof task.exitCode === 'number' ? `failed, exit ${task.exitCode}` : 'failed'

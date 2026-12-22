@@ -147,7 +147,7 @@ import {
   MarkerContent,
   MarkerIcon,
   Progress,
-  ProgressRing,
+  ProgressMark,
   ProgressStack,
   RadioGroup,
   RadioGroupItem,
@@ -905,9 +905,9 @@ const KeyValueBoard = () => (
           <Progress value={12} measure="remaining" label="12% left" />
         </div>
       </Case>
-      <Case label="ring and composed reading">
+      <Case label="mark and composed reading">
         <div className="flex w-full items-start gap-4">
-          <ProgressRing value={74} size={28} tone="warning" label="Context window" />
+          <ProgressMark value={74} tone="brand" width="row" reading="74%" />
           <ProgressStack
             className="min-w-48 flex-1"
             label="What is in context"
