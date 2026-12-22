@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { AuthoringDocument, FlowEntry, FlowOrigin } from '@harnessdesk/protocol'
 
 import { Button, Chip, GroupLine, ListRow, ListRows, Note, Section } from '../design'
-import { useStore } from '../state/context'
+import { useSnapshot, useStore } from '../state/context'
 import { FlowUpdate } from './FlowUpdate'
 import { ShapeEditor } from './ShapeEditor'
 
@@ -22,6 +22,7 @@ export interface ProjectFlowsProps {
 const LAYERS: readonly { readonly origin: FlowOrigin; readonly label: string }[] = [
   { origin: 'project', label: 'In this project' },
   { origin: 'user', label: 'Yours' },
+  { origin: 'plugin', label: 'Plugin' },
   { origin: 'builtin', label: 'Built in' },
 ]
 
@@ -39,11 +40,12 @@ const LAYERS: readonly { readonly origin: FlowOrigin; readonly label: string }[]
  */
 export const ProjectFlows = ({ root, current }: ProjectFlowsProps) => {
   const destinationActive = useDestinationActive()
+  const { flowCatalogEpoch } = useSnapshot()
 
   const activeRead=useRef(destinationActive)
   activeRead.current=destinationActive
   const epoch = useRef(0)
-  useEffect(() => { epoch.current++; return () => { epoch.current++ } }, [destinationActive, root])
+  useEffect(() => { epoch.current++; return () => { epoch.current++ } }, [destinationActive, root, flowCatalogEpoch])
   const store = useStore()
   const [entries, setEntries] = useState<readonly FlowEntry[] | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
@@ -67,7 +69,7 @@ export const ProjectFlows = ({ root, current }: ProjectFlowsProps) => {
     return () => {
       live = false
     }
-  }, [destinationActive, store, root])
+  }, [destinationActive, store, root, flowCatalogEpoch])
 
   const reload = (): void => {
     if (!activeRead.current) return
@@ -153,7 +155,7 @@ const FlowRow = ({
   const legacy = entry.format === 'legacy'
   const broken = entry.problem !== null
   const shadowPlace = (origin: FlowOrigin): string =>
-    origin === 'project' ? 'in the project' : origin === 'user' ? 'on your Mac' : 'that ships with HarnessDesk'
+    origin === 'plugin' ? 'from a plugin' : origin === 'project' ? 'in the project' : origin === 'user' ? 'on your Mac' : 'that ships with HarnessDesk'
   const shadowNote = entry.shadows.length > 0
     ? `It shadows a flow ${entry.shadows.map((one) => shadowPlace(one.origin)).join(' and ')}.`
     : null
@@ -169,13 +171,15 @@ const FlowRow = ({
   // edited through Customize into the project, never in place.
   const editable = !broken && !legacy && entry.origin === 'project' && entry.format === 'agents'
 
-  const action = broken
-    ? <Chip state="broken" label="Will not run" />
-    : legacy && entry.origin === 'project'
-      ? <Button size="sm" variant="outline" onClick={() => onOpen('update')}>Update…</Button>
-      : entry.origin === 'project'
-        ? <Button size="sm" variant="outline" onClick={() => store.openFile(`${root}/${entry.path}`)}>Open file</Button>
-        : <Button size="sm" variant="outline" onClick={() => onOpen('customize')}>Customize…</Button>
+  const action = entry.origin === 'plugin' && (!broken || entry.copyable)
+    ? <Button size="sm" variant="outline" onClick={() => store.openDestination({ kind: 'flows', root, id: entry.id, origin: 'plugin', name: entry.name })}>Customize…</Button>
+    : broken
+      ? null
+      : legacy && entry.origin === 'project'
+        ? <Button size="sm" variant="outline" onClick={() => onOpen('update')}>Update…</Button>
+        : entry.origin === 'project'
+          ? <Button size="sm" variant="outline" onClick={() => store.openFile(`${root}/${entry.path}`)}>Open file</Button>
+          : <Button size="sm" variant="outline" onClick={() => onOpen('customize')}>Customize…</Button>
 
   return (
     <ListRow
@@ -185,6 +189,7 @@ const FlowRow = ({
       trail={(
         <span className="inline-flex items-center gap-(--hd-space-2)">
           {editable && <Button size="sm" variant="outline" onClick={onEdit}>Edit shape…</Button>}
+          {broken && <Chip state="broken" label="Will not run" />}
           {action}
         </span>
       )}

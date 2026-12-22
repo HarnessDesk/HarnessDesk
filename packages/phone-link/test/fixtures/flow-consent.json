@@ -1,0 +1,102 @@
+{
+  "inbox": {
+    "version": 1,
+    "needsYou": 1,
+    "items": [
+      {
+        "id": "consent:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "kind": "team",
+        "target": "release",
+        "consentId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "title": "Review a Flow step",
+        "detail": "Continue on desktop",
+        "at": 100,
+        "needsYou": true
+      }
+    ]
+  },
+  "read": {
+    "run": "flow-1"
+  },
+  "complete": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 2,
+      "run": "flow-1",
+      "team": "release",
+      "card": 1,
+      "role": "ask",
+      "target": "upload",
+      "job": "upload",
+      "input": {
+        "build": 42,
+        "flag": true
+      },
+      "plugin": "release",
+      "pluginName": "Release",
+      "action": "publish",
+      "sentence": "Upload “42”",
+      "parts": [
+        {
+          "text": "Upload "
+        },
+        {
+          "name": "build",
+          "value": "42"
+        }
+      ],
+      "details": [
+        {
+          "key": "build",
+          "label": "Build",
+          "value": "42"
+        }
+      ],
+      "undoable": true,
+      "fromNowOn": false,
+      "createdAt": 100,
+      "deadlineAt": 4102444800000,
+      "deskOnly": false
+    }
+  ],
+  "incomplete": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 2,
+      "deskOnly": true,
+      "message": "Continue on desktop"
+    }
+  ],
+  "allow": {
+    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expectedRevision": 2,
+    "answer": "allow"
+  },
+  "refuse": {
+    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expectedRevision": 2,
+    "answer": "refuse"
+  },
+  "recorded": {
+    "recorded": true
+  },
+  "jobRows": {
+    "rows": [
+      {
+        "plugin": "acme-arena",
+        "name": "Arena",
+        "job": "job_render",
+        "title": "Export",
+        "state": "running",
+        "fraction": null,
+        "flow": {
+          "run": "flow-1",
+          "team": "team-1",
+          "role": "render",
+          "card": 2
+        }
+      }
+    ],
+    "more": 0
+  }
+}

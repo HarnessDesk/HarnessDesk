@@ -73,10 +73,21 @@ const indentOf = (raw: string): number => {
   return n
 }
 
+/** A map can select child fields whose whole subtree uses JSON scalar spelling. */
+type JsonScope = true | ((key: string) => JsonScope | undefined)
+const childScope = (scope: JsonScope | undefined, key: string): JsonScope | undefined =>
+  scope === true ? true : scope?.(key)
+
 /** `"a b"`, `'a b'`, `true`, `3`, or the text as it stands. */
-const scalar = (text: string, line: number): unknown => {
+const scalar = (text: string, line: number, scope?: JsonScope): unknown => {
   const value = text.trim()
   if (value === '') return ''
+  if (scope === true) {
+    if (/^-?\d+(?:\.\d+)?[eE][+-]?\d+$/.test(value)) return Number(value)
+    if (value.startsWith('"')) {
+      try { return JSON.parse(value) as unknown } catch { /* fall through to YAML quoting */ }
+    }
+  }
   if (value.startsWith('"')) {
     if (!value.endsWith('"') || value.length < 2) {
       throw new YamlError('a double-quoted string is not closed', line)
@@ -145,11 +156,11 @@ export function setYamlEntry(map: Record<string, unknown>, key: string, value: u
 }
 
 /** `[a, b]` and `{a: b, c: d}` on one line, nested. Everything else is a scalar. */
-const flowValue = (text: string, line: number): unknown => {
+const flowValue = (text: string, line: number, scope?: JsonScope): unknown => {
   const value = text.trim()
-  if (!value.startsWith('[') && !value.startsWith('{')) return scalar(value, line)
+  if (!value.startsWith('[') && !value.startsWith('{')) return scalar(value, line, scope)
   let at = 0
-  const read = (): unknown => {
+  const read = (current?: JsonScope): unknown => {
     skip()
     const ch = value[at]
     if (ch === '[') {
@@ -161,7 +172,7 @@ const flowValue = (text: string, line: number): unknown => {
         return list
       }
       for (;;) {
-        list.push(read())
+        list.push(read(current))
         skip()
         if (value[at] === ',') {
           at += 1
@@ -184,11 +195,11 @@ const flowValue = (text: string, line: number): unknown => {
       }
       for (;;) {
         skip()
-        const key = keyOf(String(readPlain(':')), line)
+        const key = keyOf(String(readPlain(':', current)), line)
         skip()
         if (value[at] !== ':') throw new YamlError('a {map} entry is missing its colon', line)
         at += 1
-        setYamlEntry(map, key, read(), line)
+        setYamlEntry(map, key, read(childScope(current, key)), line)
         skip()
         if (value[at] === ',') {
           at += 1
@@ -201,12 +212,12 @@ const flowValue = (text: string, line: number): unknown => {
         throw new YamlError('a {map} is missing a comma or its closing brace', line)
       }
     }
-    return readPlain(',]}')
+    return readPlain(',]}', current)
   }
   const skip = (): void => {
     while (value[at] === ' ' || value[at] === '\t') at += 1
   }
-  const readPlain = (stop: string): unknown => {
+  const readPlain = (stop: string, current?: JsonScope): unknown => {
     skip()
     const quote = value[at]
     if (quote === '"' || quote === "'") {
@@ -215,13 +226,13 @@ const flowValue = (text: string, line: number): unknown => {
       if (value[end] !== quote) throw new YamlError('a quoted string is not closed', line)
       const raw = value.slice(at, end + 1)
       at = end + 1
-      return scalar(raw, line)
+      return scalar(raw, line, current)
     }
     const start = at
     while (at < value.length && !stop.includes(value[at] as string)) at += 1
-    return scalar(value.slice(start, at), line)
+    return scalar(value.slice(start, at), line, current)
   }
-  const parsed = read()
+  const parsed = read(scope)
   skip()
   if (at !== value.length) {
     throw new YamlError(`there is text after the end of the value: "${value.slice(at)}"`, line)
@@ -255,7 +266,7 @@ const splitKey = (text: string): { key: string; rest: string } | null => {
  * Reads a subset of YAML into plain data, or throws a `YamlError` naming the
  * line and what is wrong with it.
  */
-export const parseYaml = (source: string): unknown => {
+export const parseYaml = (source: string, jsonScope?: JsonScope): unknown => {
   const rows = source.split(/\r?\n/)
   const lines: Line[] = rows.map((raw, index) => {
     if (/^\s*\t/.test(raw)) {
@@ -317,17 +328,17 @@ export const parseYaml = (source: string): unknown => {
     return { value, at }
   }
 
-  const parseNode = (from: number, indent: number): { value: unknown; at: number } => {
+  const parseNode = (from: number, indent: number, scope?: JsonScope): { value: unknown; at: number } => {
     const start = next(from)
     if (start >= lines.length) return { value: null, at: start }
     const first = lines[start] as Line
     if (first.indent < indent) return { value: null, at: start }
     return first.text.trim() === '-' || first.text.trim().startsWith('- ')
-      ? parseSeq(start, first.indent)
-      : parseMap(start, first.indent)
+      ? parseSeq(start, first.indent, scope)
+      : parseMap(start, first.indent, scope)
   }
 
-  const parseSeq = (from: number, indent: number): { value: unknown; at: number } => {
+  const parseSeq = (from: number, indent: number, scope?: JsonScope): { value: unknown; at: number } => {
     const list: unknown[] = []
     let at = from
     for (;;) {
@@ -343,7 +354,7 @@ export const parseYaml = (source: string): unknown => {
       const rest = body === '-' ? '' : body.slice(2).trim()
       at += 1
       if (rest === '') {
-        const nested = parseNode(at, indent + 1)
+        const nested = parseNode(at, indent + 1, scope)
         list.push(nested.value)
         at = nested.at
         continue
@@ -356,10 +367,10 @@ export const parseYaml = (source: string): unknown => {
         const inner = line.text.indexOf(rest)
         const map: Record<string, unknown> = {}
         const key = keyOf(pair.key, line.n)
-        const value = readValue(pair.rest, at, inner, line.n)
+        const value = readValue(pair.rest, at, inner, line.n, childScope(scope, key))
         map[key] = value.value
         at = value.at
-        const more = parseMapInto(map, at, inner)
+        const more = parseMapInto(map, at, inner, scope)
         list.push(map)
         at = more
         continue
@@ -370,7 +381,7 @@ export const parseYaml = (source: string): unknown => {
         at = block.at
         continue
       }
-      list.push(flowValue(rest, line.n))
+      list.push(flowValue(rest, line.n, scope))
     }
     return { value: list, at }
   }
@@ -381,13 +392,14 @@ export const parseYaml = (source: string): unknown => {
     from: number,
     indent: number,
     line: number,
+    scope?: JsonScope,
   ): { value: unknown; at: number } => {
     if (rest === '') {
-      const nested = parseNode(from, indent + 1)
+      const nested = parseNode(from, indent + 1, scope)
       return nested.at === from && nested.value === null ? { value: null, at: from } : nested
     }
     if (/^[|>][-+]?\d*$/.test(rest)) return mapBlock(blockScalar(rest, from, indent, line))
-    return { value: flowValue(rest, line), at: from }
+    return { value: flowValue(rest, line, scope), at: from }
   }
 
   const mapBlock = (block: { value: string; at: number }): { value: unknown; at: number } => ({
@@ -395,7 +407,7 @@ export const parseYaml = (source: string): unknown => {
     at: block.at,
   })
 
-  const parseMapInto = (map: Record<string, unknown>, from: number, indent: number): number => {
+  const parseMapInto = (map: Record<string, unknown>, from: number, indent: number, scope?: JsonScope): number => {
     let at = from
     for (;;) {
       at = next(at)
@@ -412,26 +424,26 @@ export const parseYaml = (source: string): unknown => {
         throw new YamlError(`"${body}" is not "key: value" — a map entry needs a colon`, line.n)
       }
       if (pair.key === '') throw new YamlError('a map entry has no key before its colon', line.n)
-      const key = keyOf(String(scalar(pair.key, line.n)), line.n)
+      const key = keyOf(String(scalar(pair.key, line.n, scope)), line.n)
       if (Object.prototype.hasOwnProperty.call(map, key)) {
         throw new YamlError(`"${key}" is set twice in the same block`, line.n)
       }
       at += 1
-      const value = readValue(pair.rest, at, indent, line.n)
+      const value = readValue(pair.rest, at, indent, line.n, childScope(scope, key))
       map[key] = value.value
       at = value.at
     }
   }
 
-  const parseMap = (from: number, indent: number): { value: unknown; at: number } => {
+  const parseMap = (from: number, indent: number, scope?: JsonScope): { value: unknown; at: number } => {
     const map: Record<string, unknown> = {}
-    const at = parseMapInto(map, from, indent)
+    const at = parseMapInto(map, from, indent, scope)
     return { value: map, at }
   }
 
   const head = next(0)
   if (head >= lines.length) return null
-  const document = parseNode(head, (lines[head] as Line).indent)
+  const document = parseNode(head, (lines[head] as Line).indent, jsonScope)
   const trailing = next(document.at)
   if (trailing < lines.length) {
     throw new YamlError(

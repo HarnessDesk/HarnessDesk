@@ -2,7 +2,7 @@ import { RunComparison } from './RunComparison'
 import { CommittedDocumentBlock } from './RunRoundCards'
 import { mayBeDocument } from '../state/committed-document'
 import { ToolProse, ToolSection, ToolFold, ToolBodyPinnedFoot, SectionHead, ListRows, ListRow } from '../design'
-import { AgentIcon, CheckIcon, UserIcon } from './Icons'
+import { PluginIcon, ShieldIcon, AgentIcon, CheckIcon, UserIcon } from './Icons'
 import { openExternal } from '../lib/desktop'
 import { checkoutWait, type FindingRoundPublication, type FlowCheckAttempt, type GoalState } from '@harnessdesk/protocol'
 import { attemptWords, runTimeline, type RunTimelineInput } from '../lib/run-timeline'
@@ -50,7 +50,7 @@ export interface RunInspectorProps {
   attemptsRead?: 'reading' | 'failed'
 }
 
-import { Button, SummaryList, SummaryItem, Chip, CodeText, MiddleTruncate, FormStack, ChangeStats, PanelBody, SectionBody, PanelFooter, PanelFrame, PanelRow, ToolBodyControls, Progress, RunStateChip, stateTone, Text, type Tint } from '../design'
+import { FlowConsentFacts, FlowOutputFacts, Button, SummaryList, SummaryItem, Chip, CodeText, MiddleTruncate, FormStack, ChangeStats, PanelBody, SectionBody, PanelFooter, PanelFrame, PanelRow, ToolBodyControls, Progress, RunStateChip, stateTone, Text, type Tint } from '../design'
 import { commandShown } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { wordOf } from '../lib/agents'
@@ -117,7 +117,7 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, s
   // Keep a selected future step attached to its first/newest recorded card as
   // the Run advances, without changing the person's retained step selection.
   const selected = model.rows.find(row => row.id === selectedRow)
-    ?? (latestStepRound ? model.rows.find(row => row.round === latestStepRound.n && ['card', 'check', 'person'].includes(row.kind)) : undefined)
+    ?? (latestStepRound ? model.rows.find(row => row.round === latestStepRound.n && ['card', 'check', 'person', 'job', 'consent'].includes(row.kind)) : undefined)
   const round = execution.rounds.find(one => one.n === selected?.round)
   const card = cards.find(one => one.id === selected?.card)
   const duration = selected?.durationMs ?? (selected?.working && selected.since !== null ? Math.max(0, Date.now() - selected.since) : null)
@@ -153,7 +153,13 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, s
     </div>
   }
   let body: ReactNode
-  if (selected?.kind === 'check' && card && role?.kind === 'check' && role.check) {
+  if (selected?.kind === 'job' || selected?.kind === 'consent') {
+    body = <Section title={selected.kind === 'job' ? 'Job' : 'Consent'}>
+      {execution.steps?.filter(event => event.card === selected.card).map(event =>
+        event.phase === 'terminal' ? <FlowOutputFacts key={event.operation} output={event.output} />
+          : event.phase === 'started' && event.consent ? <FlowConsentFacts key={event.operation + '-facts'} fact={event.consent} /> : null)}
+    </Section>
+  } else if (selected?.kind === 'check' && card && role?.kind === 'check' && role.check) {
     const check = role.check
     const results = input.attempts?.get(card.id)
     const incomplete = input.incompleteAttempts?.has(card.id) ?? false
@@ -239,16 +245,16 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, s
       {card && selected?.status && selected.status.length > HEAD_STATUS && <ToolProse>{sanitizeText(selected.status)}</ToolProse>}
       {round && <Section title={roundWords(execution, round.n)}><Words>{model.rows.find(row => row.kind === 'round' && row.round === round.n)?.detail ?? 'Progress not recorded'}</Words></Section>}
       {round && onSelect && round.cards.length > 1 && <Section title="Recorded cards"><ListRows>
-        {model.rows.filter(row => row.round === round.n && ['card', 'check', 'person'].includes(row.kind)).map(row => <ListRow key={row.id}
+        {model.rows.filter(row => row.round === round.n && ['card', 'check', 'person', 'job', 'consent'].includes(row.kind)).map(row => <ListRow key={row.id}
           as="button" size="sm" density="compact" interactive selected={row.id === selected?.id} onClick={() => onSelect(row.id)}
-          lead={row.kind === 'person' ? <UserIcon /> : row.kind === 'check' ? <CheckIcon /> : row.seat ? faces?.get(row.seat) ?? <AgentIcon /> : <AgentIcon />}
+          lead={row.kind === 'job' ? <PluginIcon /> : row.kind === 'consent' ? <ShieldIcon /> : row.kind === 'person' ? <UserIcon /> : row.kind === 'check' ? <CheckIcon /> : row.seat ? faces?.get(row.seat) ?? <AgentIcon /> : <AgentIcon />}
           title={sanitizeText(row.attempt ?? row.title)} wrapTitle
           subtitle={row.on ? `on ${sanitizeText(row.on)}` : row.change ? <CodeText>{sanitizeText(row.change.revision.slice(0, 12))}</CodeText> : undefined} wrapSubtitle
           trail={<>{row.keep && <Chip tone={row.keep === 'kept' ? 'success' : 'neutral'}>{row.keep === 'kept' ? 'Picked' : 'Not kept'}</Chip>}{row.status && <RunStateChip state={sanitizeText(row.status)} />}</>} />)}
       </ListRows></Section>}
       {selected?.pick && <Section title="Compared attempts"><ListRows>
         {selected.pick.attempts.map(attempt => {
-          const candidate = model.rows.find(row => row.card === attempt.card && ['card', 'check', 'person'].includes(row.kind))
+          const candidate = model.rows.find(row => row.card === attempt.card && ['card', 'check', 'person', 'job', 'consent'].includes(row.kind))
           const choose = onSelect && candidate ? () => onSelect(candidate.id) : undefined
           return <ListRow key={attempt.card} as={choose ? 'button' : 'div'} size="sm" density="compact" interactive={Boolean(choose)} onClick={choose}
             lead={candidate?.seat ? faces?.get(candidate.seat) ?? <AgentIcon /> : <AgentIcon />}

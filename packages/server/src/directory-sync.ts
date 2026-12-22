@@ -1,5 +1,21 @@
 import { closeSync, fsyncSync, openSync } from 'node:fs'
-import { open } from 'node:fs/promises'
+import { mkdir, open } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
+
+// Flush the links made by recursive mkdir, including links another writer may
+// have just made under the host state directory. The file writer flushes the leaf.
+export async function ensureDirectory(directory: string, levels = 1): Promise<void> {
+  const leaf = resolve(directory)
+  const first = await mkdir(leaf, { recursive: true, mode: 0o700 })
+  let boundary = first && dirname(first)
+  let current = leaf
+  while (dirname(current) !== current && (levels > 0 || boundary)) {
+    current = dirname(current)
+    await syncDirectory(current)
+    if (current === boundary) boundary = undefined
+    levels--
+  }
+}
 
 /**
  * Whether this platform can flush a folder. On macOS and Linux a rename, a

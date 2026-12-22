@@ -82,7 +82,7 @@ export const flowMethods = {
    * makes, and the token this mints authorizes only the exact text and
    * inputs it was taken of.
    */
-  'flow/preview': (ctx, params) => ctx.flowPreviews.preview(params.root, params.source, params.vars, params.retry, undefined, { seats: params.seats, attended: params.attended, continues: params.continues, ...(params.independent ? { independent: params.independent } : {}) }),
+  'flow/preview': (ctx, params) => ctx.flowPreviews.preview(params.root, params.source, params.vars, params.retry, undefined, { ...(params.pluginSource ? { pluginSource: params.pluginSource } : {}), seats: params.seats, attended: params.attended, continues: params.continues, ...(params.independent ? { independent: params.independent } : {}) }),
 
   /** The only v2 call that spends anything: `startGoal`, below. */
   'flow/start-goal': (ctx, params) => startGoal(ctx, params),

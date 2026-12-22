@@ -1,5 +1,8 @@
 import type { FlowPolicy, FlowPolicyRule } from './flow-policy.js'
 
+export const canRouteFlowStep = (kind: 'job' | 'consent', outcome: string): boolean =>
+  kind === 'consent' ? outcome === 'yes' : outcome === 'succeeded' || outcome === 'failed'
+
 /**
  * What a finished round of one role goes on to do, read from a Flow's own
  * rules.
@@ -42,15 +45,19 @@ const answers = (rule: FlowPolicyRule, outcomes: readonly (string | null)[]): bo
  * reply to either says nothing of it.
  */
 export const followOf = (
-  flow: Pick<FlowPolicy, 'rules' | 'complete'>,
+  flow: Pick<FlowPolicy, 'rules' | 'complete'> & Partial<Pick<FlowPolicy, 'roles'>>,
   role: string,
   outcomes: readonly (string | null)[],
 ): FlowFollow => {
+  const kind = flow.roles?.find(step => step.id === role)?.kind
+  if ((kind === 'consent' || kind === 'job') && (outcomes.length !== 1 || !canRouteFlowStep(kind, outcomes[0] ?? ''))) {
+    return { kind: 'none', ruled: true }
+  }
   const own = flow.rules.filter((rule) => rule.on === role)
   const found = own.find((rule) => answers(rule, outcomes))
   return found
     ? { kind: 'opens', rule: found.id, role: found.then.role, guarded: (found.when?.evidence?.length ?? 0) > 0 }
-    : { kind: 'none', ruled: Object.hasOwn(flow.complete ?? {}, role) ? !completesRound(flow, role, outcomes) : own.length > 0 }
+    : { kind: 'none', ruled: Object.hasOwn(flow.complete ?? {}, role) ? !completesRound(flow, role, outcomes) : own.length > 0 || (kind === 'job' && outcomes[0] !== 'succeeded') }
 }
 
 /** Explicit success needs an answer from every card; an abandoned card cannot complete a Run. */

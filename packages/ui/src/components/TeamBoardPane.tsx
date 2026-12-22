@@ -1,3 +1,5 @@
+import { pendingFlowCards } from '@harnessdesk/client/views'
+import { FlowHostWork } from './FlowHostWork'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
@@ -484,6 +486,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
   }, [executions])
   const placed = useMemo(() => {
     const out = new Map<number, Placement>()
+    const pending = new Set(executions.flatMap(run => [...pendingFlowCards(run, snapshot.pendingConsent)]))
     for (const intent of intents) {
       // A completed card's column is an evidence verdict. Until the first
       // read succeeds, omitting it is honest; “nothing checked” is not.
@@ -491,7 +494,11 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
       const role = flowStepOf(intent, flowRun, executions)
       out.set(
         intent.id,
-        placeCard({
+        role?.kind === 'consent' && pending.has(intent.id)
+          ? { column: 'needs', why: 'needs your answer' }
+          : role?.kind === 'job' && role.live && !role.stopped && intent.state === 'open'
+          ? { column: 'working', why: null }
+          : placeCard({
           intent,
           evidence: evidenceForCard(intent, intents, evidence, flowRun, executions),
           flowStep: role,
@@ -506,7 +513,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
       )
     }
     return out
-  }, [intents, evidence, now, attached, waiting, flowRun, executions])
+  }, [intents, evidence, now, attached, waiting, flowRun, executions, snapshot.pendingConsent])
   // Selection can arrive before evidence places a finished task, or before
   // a narrow pane switches from columns to the list. Focus each rendered
   // destination once so background evidence refreshes leave the keyboard alone.
@@ -927,6 +934,10 @@ const IntentCard = ({
     [intent, room, snapshot.flowRuns, snapshot.flowExecutions],
   )
 
+  const hostRun = [...snapshot.flowExecutions.values()].find(run => run.goal === room && run.rounds.some(round => round.role === intent.role && round.cards.includes(intent.id)))
+  const host = role?.kind === 'job' || role?.kind === 'consent'
+  const restricted = host || Boolean(hostRun?.providers && (hostRun.state === 'stopped' || hostRun.state === 'stalled'))
+  const hostWork = host && hostRun ? <FlowHostWork execution={hostRun} card={intent.id} /> : null
   const cardTitle = attempt ?? intent.title
   const checkOperation = role?.kind === 'check' && role.run
     ? snapshot.flowExecutions.get(role.run)?.operations.find((one) => one.kind === 'check' && one.card === intent.id)
@@ -959,7 +970,7 @@ const IntentCard = ({
     outcome?: string
     review?: true
     answer?: true
-  }[] = [
+  }[] = restricted ? [] : [
     /* A card a flow addressed to *the person* is a step, not an absence: the
        round opened, the loop is waiting, and what they answer is what the next
        rule branches on. So the menu offers the words the role declared rather
@@ -1040,7 +1051,7 @@ const IntentCard = ({
       : strandedWords ? verbs.find(one => one.verb === 'release')
       : undefined
   const menuVerbs = verbs.filter(one => !listColumns || record || one !== primary)
-  const actions = (
+  const actions = restricted ? null : (
         menuVerbs.length > 0 || checkItems.length > 0 || onAssign ? (
           <Popover label={<MoreIcon size={14} />} title={`What to do with #${intent.id}`} align="right" icons="none">
             {(close) => (
@@ -1094,7 +1105,7 @@ const IntentCard = ({
     : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
   const reason = (listColumns ? strandedWords?.listed : strandedWords?.tag) ?? (placement?.column === 'needs' ? placement.why : null)
   const visibleOutcome = intent.state === 'done' && !reason ? intent.outcome : null
-  const needsOwner = !assignee && (intent.state === 'open' || intent.state === 'blocked')
+  const needsOwner = !host && !assignee && (intent.state === 'open' || intent.state === 'blocked')
   const forPerson = role?.kind === 'person' && role.live
   const attribution = assignee && intent.state === 'done' ? 'Completed by'
     : assignee && intent.state === 'blocked' && intent.blockedBy === 'hand' ? 'Stopped by' : null
@@ -1119,10 +1130,11 @@ const IntentCard = ({
       <TableRow interactive tabIndex={-1} data-task-target={intent.id} data-job={intent.id}>
         <TableCell className="whitespace-normal min-w-0 max-w-0">
           <span><Text role="meta">#{intent.id}</Text>{' '}<Text role="row" className="break-words [overflow-wrap:anywhere]" title={intent.title}>{cardTitle}</Text>{intent.role && !attempt && <> <Chip tone="neutral">{intent.role}</Chip></>}</span>
+          {hostWork}
           {attempt && <Text as="div" role="muted" truncate title={intent.title}>{intent.title}</Text>}
           {note && note !== intent.title && <Text role="meta" className="whitespace-normal line-clamp-2 break-words [overflow-wrap:anywhere]" title={note}>{note}</Text>}
           {intent.files.length > 0 && <Text role="meta" className="block min-w-0 truncate" title={`Owns ${intent.files.join(', ')} while claimed`}>{intent.files.join(', ')}</Text>}
-          {listColumns.has('assignee') && <span className="@[720px]/board:hidden">
+          {!host && listColumns.has('assignee') && <span className="@[720px]/board:hidden">
             {assignee ? <Button variant="ghost" size="inline" onClick={() => void store.openSession(assignee.sessionId as SessionId, { runtime: assignee.runtime })}
               title={`Open ${holderName}'s conversation`} aria-label={`Open ${holderName}'s conversation`} className="max-w-full gap-1.5">
               {face}{holderName !== intent.title && <Text role="meta" className="min-w-0 truncate">{holderName}</Text>}
@@ -1132,7 +1144,7 @@ const IntentCard = ({
           {listColumns.has('state') && <span className="@[520px]/board:hidden"><Text role="meta">{stateWords}{reason ? ` · ${reason}` : visibleOutcome ? ` · ${visibleOutcome}` : ''}</Text></span>}
         </TableCell>
         {listColumns.has('assignee') && <TableCell className={`${JOB_COLUMN_CLASS.assignee} w-40 max-w-40`}>
-          {assignee ? <Button variant="ghost" size="inline" onClick={() => void store.openSession(assignee.sessionId as SessionId, { runtime: assignee.runtime })} title={`Open ${holderName}'s conversation`} className="max-w-full gap-2">{face}{holderName !== intent.title && <span className="min-w-0 truncate" title={holderName}>{holderName}</span>}</Button>
+          {host ? <Text role="meta">Plugin</Text> : assignee ? <Button variant="ghost" size="inline" onClick={() => void store.openSession(assignee.sessionId as SessionId, { runtime: assignee.runtime })} title={`Open ${holderName}'s conversation`} className="max-w-full gap-2">{face}{holderName !== intent.title && <span className="min-w-0 truncate" title={holderName}>{holderName}</span>}</Button>
             : <span className="inline-flex max-w-full items-center gap-2">{holderName !== '—' && face}<Text role="meta" className="min-w-0 truncate" title={holderName}>{holderName}</Text></span>}
         </TableCell>}
         {listColumns.has('state') && <TableCell className={`${JOB_COLUMN_CLASS.state} whitespace-normal`}>
@@ -1169,7 +1181,7 @@ const IntentCard = ({
         </>
       }
       note={strandedWords?.sentence ?? (attempt ? note ?? intent.title : note !== intent.title ? note : null)}
-      owner={
+      owner={hostWork ?? (
         assignee ? (
           <Button variant="subtle" size="row"
             type="button"
@@ -1252,7 +1264,7 @@ const IntentCard = ({
             </SessionHoverCard>
           </Button>
         ) : needsOwner && forPerson ? <Text role="meta">Assigned to you</Text> : undefined
-      }
+      )}
       assignees={needsOwner && !forPerson ? [] : undefined}
       /* The paths a claim owns. Shown because they are what makes parallel
          edits safe, and the reason a second claim gets refused. */

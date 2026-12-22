@@ -179,7 +179,8 @@ test('a desk that restarts while a job runs records it as interrupted, with the 
   const stateDir = tempDir('hd-jobs-restart-')
   const first = await rig(t, stateDir)
   const id = await first.startByAgent()
-  await until(() => first.tasks().some((task) => task.id === id && task.job?.state === 'running'), 15_000, 'running')
+  await until(() => first.tasks().some((task) => task.id === id && task.job?.state === 'running'
+    && task.job.artifacts?.length === 1 && task.output?.includes('encoding') === true), 15_000, 'the running job to log and archive')
   // A desk that dies does not get to say so: its record still says running.
   await new Promise((resolve) => setTimeout(resolve, 400))
   const record = join(stateDir, 'jobs', 'jobs.json')

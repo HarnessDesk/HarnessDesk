@@ -173,7 +173,7 @@ export const readDestination = (raw: unknown, leadAvailable = false): Destinatio
     case 'teams': return oneOf(data.filter, ['active', 'needs-you', 'settled']) ? { kind: 'teams', filter: data.filter } : null
     case 'flows': {
       if (!(nullable(data.root) && nullable(data.id)
-      && (data.origin === null || oneOf(data.origin, ['project', 'user', 'builtin']))
+      && (data.origin === null || oneOf(data.origin, ['project', 'user', 'plugin', 'builtin']))
       && (data.id === null ? data.origin === null : data.root !== null && data.origin !== null))) return null
       const start = data.start === undefined ? undefined : flowPageStart(data.start, data.root)
       if (start === null) return null

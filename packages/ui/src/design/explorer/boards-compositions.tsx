@@ -27,7 +27,7 @@ import { BoardCardExample } from './board-card-example'
 import { TeamOverviewBoard } from '../../preview/frames-team-overview'
 import { TeamBarBoard } from '../../preview/frames-team-frame'
 import { MainDestination, DestinationBody, Page, TopBar, TopBarToolButton } from '..'
-import { FlowExample, FlowCard, FlowCardGrid, SelectedFlow, FlowCanvas, FlowCanvasToolbar, FlowCanvasWorkspace, FlowCanvasSurface, FlowCanvasContent } from '..'
+import { FlowHostFacts, FlowHostPreview, FlowConsentFacts, FlowOutputFacts, FlowExample, FlowCard, FlowCardGrid, SelectedFlow, FlowCanvas, FlowCanvasToolbar, FlowCanvasWorkspace, FlowCanvasSurface, FlowCanvasContent } from '..'
 import { GlobeIcon, SquareMenuIcon, FilePlusIcon, PencilIcon, StopIcon, ExpandIcon, ResetIcon } from '../../components/Icons'
 
 const MAINDESTINATION_CATALOG_VARIANTS = ['light', 'dark'] as const
@@ -47,6 +47,7 @@ import {
   runtimeId,
   type FindingRunView,
   type FlowPolicy,
+  type PendingConsentAnswer,
   type LedgerDay,
   type LedgerReport,
   type LedgerRow,
@@ -3312,7 +3313,58 @@ const FlowCanvasWorkspaceBoard = () => {
   </div>
 }
 
+const FLOWHOSTFACTS_CATALOG_VARIANTS = ['default'] as const
+const FLOWHOSTFACTS_CATALOG_SIZES = ['default'] as const
+const FLOWHOSTFACTS_CATALOG_STATES = ['default', 'needs-you', 'success'] as const
+
+const FlowHostFactsBoard = () => {
+  const plugin = 'acme-release', input = { build: 42 }, action = 'upload-testing'
+  const flow: FlowPolicy = {
+    ...FLOW_CARD_EXAMPLE_POLICY, name: 'Test release', seed: { role: 'ask', title: 'Approve upload' },
+    roles: [
+      { id: 'ask', kind: 'consent', consent: { plugin, action, for: 'upload', details: input, timeout: 86400 } },
+      { id: 'upload', kind: 'job', job: { plugin, kind: 'upload', input, timeout: 3600 } },
+    ],
+    rules: [{ id: 'upload', on: 'ask', when: { every: ['yes'] }, then: { role: 'upload', title: 'Upload' } }],
+  }
+  const common = { plugin, input, version: '1.0', available: true, unresolved: [] }
+  const sentence = 'Upload build “42” for testing'
+  const pending = {
+    plugin, action, target: 'upload', job: 'upload', input, sentence, parts: [{ text: sentence }],
+    details: [], undoable: true, deadlineAt: Date.UTC(2027, 0, 10, 12), createdAt: Date.UTC(2027, 0, 10, 10),
+    id: 'a'.repeat(64), revision: 2, run: 'release', role: 'ask', card: 1, pluginName: 'Acme Release', fromNowOn: true,
+  }
+  const [choice, answer] = useState<PendingConsentAnswer>()
+  return <div data-catalog-variants={FLOWHOSTFACTS_CATALOG_VARIANTS.join(' ')} data-catalog-sizes={FLOWHOSTFACTS_CATALOG_SIZES.join(' ')} data-catalog-states={FLOWHOSTFACTS_CATALOG_STATES.join(' ')}>
+    <Specimen measure="wide" caption="Preview the job and the project’s policy">
+      <FlowHostPreview preview={{ token: null, compiled: { document: { format: 'agents', flow }, bindings: [], problems: [] },
+        seats: [], commands: [], guards: [], problems: [], messaging: 'board-only', hostSteps: [
+          { ...common, role: 'ask', kind: 'consent', target: 'upload', description: sentence, timeout: 86400, mode: 'ask' },
+          { ...common, role: 'upload', kind: 'job', description: 'Upload for testing', timeout: 3600 },
+        ] }} />
+    </Specimen>
+    <Specimen measure="wide" caption="Try a decision">
+      <FlowHostFacts>
+        <FlowConsentFacts fact={pending} pending={choice ? undefined : pending} answer={answer} />
+        {choice && <>
+          <FlowOutputFacts output={{ run: pending.run, role: pending.role, card: pending.card, operation: 'ask', kind: 'consent',
+            outcome: choice.answer === 'allow' ? 'yes' : 'no', fromNowOn: choice.answer === 'allow' ? !!choice.fromNowOn : undefined,
+            artifacts: [], endedAt: Date.UTC(2027, 0, 10, 11) }} />
+          <Button onClick={() => answer(undefined)}>Reset example</Button>
+        </>}
+      </FlowHostFacts>
+    </Specimen>
+    <Specimen measure="wide" caption="A completed job and its receipt">
+      <FlowHostFacts>
+        <FlowOutputFacts output={{ run: 'release', role: 'upload', card: 2, operation: 'upload', kind: 'job',
+          outcome: 'succeeded', artifacts: [], result: { receipt: 'testing-42' }, endedAt: Date.UTC(2027, 0, 10, 11) }} />
+      </FlowHostFacts>
+    </Specimen>
+  </div>
+}
+
 export const COMPOSITION_BOARDS: BoardSpec[] = [
+  { id: 'flow-host-facts', title: 'Flow job and consent', about: 'The project policy, the action it guards and the finished job.', render: () => <FlowHostFactsBoard /> },
   { id: 'flow-canvas-workspace', title: 'Flow canvas workspace', about: 'The shared canvas and its responsive card rail, below the shell bar.', render: () => <FlowCanvasWorkspaceBoard /> },
   { id: 'agent-flow', title: 'Agent flow', about: 'Sub-agents a conversation started: the transcript card with each phase, the fan-in line, and lanes on one clock.', render: () => <AgentFlowBoard /> },
   { id: 'flow-example', title: 'Flow example', about: 'Local finite playback of declared routes; no host work starts.', render: () => <Specimen measure="wide" caption="A repair loop and person handoff, with manual or automatic stepping"><FlowExample model={flowModel(FLOW_CARD_EXAMPLE_POLICY)} rounds={7} /></Specimen> },

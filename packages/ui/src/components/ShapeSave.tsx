@@ -76,12 +76,13 @@ export const ShapeSave = ({ input, onSaved, onClose, copy }: ShapeSaveProps) => 
         target,
         expected: sameTarget ? input.expected : null,
         source: text,
+        ...(input.pluginSource ? { pluginSource: input.pluginSource } : {}),
         ...(input.agents ? { agents: input.agents } : {}),
       }).then((next) => { if (mine === sequence.current) setPreview(next) })
     }).catch(
       (error: unknown) => { if (mine === sequence.current) setProblem(error instanceof Error ? error.message : String(error)) },
     )
-  }, [copy, input.agents, input.expected, input.source, name, original, root, store])
+  }, [copy, input.pluginSource, input.agents, input.expected, input.source, name, original, root, store])
 
   useEffect(() => {
     runPreview(scope, id)

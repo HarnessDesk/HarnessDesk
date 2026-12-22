@@ -5,9 +5,12 @@
  */
 
 /** Where an item comes from. `lead` is the Lead itself waiting; `ask` is a question it asked with options. */
-export type LeadInboxKind = 'lead' | 'ask' | 'chat' | 'team' | 'notice'
+export type LeadInboxKind = 'lead' | 'ask' | 'chat' | 'team' | 'consent' | 'notice'
 
 export interface LeadInboxItem {
+  /** A consent targets its request. Its Team opens on clients with no consent view. */
+  readonly team?: string
+  readonly consentId?: string
   /** Stable across reads: `lead`, `ask:<message>`, `chat:<runtime:session>`, `team:<goal>`, `notice:<kept id>`. */
   readonly id: string
   readonly kind: LeadInboxKind

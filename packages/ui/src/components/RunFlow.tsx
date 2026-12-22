@@ -1,3 +1,4 @@
+import { readPluginFlow } from '../lib/plugin-flow'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import type { FlowEntry, FlowExecution, FlowOrigin, FlowPolicy, SeatRecord, Session, SessionKey } from '@harnessdesk/protocol'
@@ -12,6 +13,7 @@ import { FileIcon } from './Icons'
 import { useSnapshot, useStore } from '../state/context'
 
 const PLACE: Readonly<Record<FlowOrigin, string>> = {
+  plugin: 'Plugin',
   project: 'In the project',
   user: 'On your Mac',
   builtin: 'Ships with HarnessDesk',
@@ -46,9 +48,9 @@ export const runFlowEntries = (entries: readonly FlowEntry[], name: string, flow
  * is said where the file opens. Editing stays where it was, in the catalogue,
  * for the next Run.
  */
-export const RunFlow = ({ inline = false, execution, root, seats, cards = [], attempts, waitingSeats, selectedStep, onSelectStep, faces, faceTints, doing, sessions }: {
+export const RunFlow = ({ inline = false, execution, root, seats, cards = [], attempts, pendingConsent, waitingSeats, selectedStep, onSelectStep, faces, faceTints, doing, sessions }: {
   inline?: boolean
-  execution: Pick<FlowExecution, 'document' | 'revision' | 'rounds'> & Partial<Pick<FlowExecution, 'operations' | 'state' | 'currentEndedAt'>>
+  execution: Pick<FlowExecution, 'document' | 'revision' | 'rounds'> & Partial<Pick<FlowExecution, 'id' | 'steps' | 'operations' | 'state' | 'currentEndedAt'>>
   /** The project the Run belongs to, where its Flow's file is looked for; null when it is not known. */
   root: string | null
   /** The Seats the Run opened, for the ceiling each step's seats ran under and whether it was held or only asked. */
@@ -56,6 +58,7 @@ export const RunFlow = ({ inline = false, execution, root, seats, cards = [], at
   sessions?: ReadonlyMap<SessionKey, Session>
   cards?: readonly Intent[]
   attempts?: ReadonlyMap<number, OverlayCheckHistory>
+  pendingConsent?: readonly import('@harnessdesk/client/views').LiveFlowConsent[] | null
   waitingSeats?: ReadonlySet<string>
   selectedStep?: string | null
   onSelectStep?: (step: string) => void
@@ -66,7 +69,7 @@ export const RunFlow = ({ inline = false, execution, root, seats, cards = [], at
   const { home } = useSnapshot()
   const flow = execution.document.flow
   const model = useMemo(() => flowModel(flow, { home, ceilings: ceilingsOfRun(execution.rounds, seats) }), [flow, execution.rounds, seats, home])
-  const overlay = useMemo(() => execution.state === undefined ? undefined : flowOverlay({ execution: { ...execution, state: execution.state, operations: execution.operations ?? [] }, model, cards, attempts, sessions, waitingSeats }), [execution, model, cards, attempts, sessions, waitingSeats])
+  const overlay = useMemo(() => execution.state === undefined ? undefined : flowOverlay({ execution: { ...execution, state: execution.state, operations: execution.operations ?? [] }, model, cards, attempts, sessions, pendingConsent, waitingSeats }), [execution, model, cards, attempts, sessions, pendingConsent, waitingSeats])
   const [now, setNow] = useState(Date.now)
   const held = useRef(new Map<string, DoingLine>())
   useEffect(() => {
@@ -119,7 +122,8 @@ export const RunFlowFile = ({ root, name, flow, compact = false, icon = false, o
         reportProblem(`More than one flow in the catalogue is called “${name}”, so which file this Run started from cannot be told here.`)
         return
       }
-      setOpened({ entry, text: await store.flowSource(root, entry.id, entry.origin) })
+      setOpened({ entry, text: entry.origin === 'plugin' ? (await readPluginFlow(store, root, entry)).source
+        : await store.flowSource(root, entry.id, entry.origin) })
     } catch (error) {
       reportProblem(`The file could not be read: ${error instanceof Error ? error.message : String(error)}`)
     } finally {

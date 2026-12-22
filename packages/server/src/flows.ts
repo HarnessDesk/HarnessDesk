@@ -282,6 +282,12 @@ export class Flows implements TeamFlows {
     this.#review = review ?? null
   }
 
+  providerLost(plugin: string): Promise<void> {
+    return this.#executions?.providerLost(plugin) ?? Promise.resolve()
+  }
+
+  cleanupReady(): boolean { return this.#executions?.cleanupReady() ?? false }
+
   /** Waits out the write chain — a disposer's courtesy, and the tests'. */
   async flush(): Promise<void> {
     for (const timer of this.#watching.values()) clearTimeout(timer)

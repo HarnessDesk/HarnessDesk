@@ -385,3 +385,28 @@ it('uses the baseline Team publication preference without changing the round or 
   const extras = { findings: [publicationFinding], findingRun: publicationRun() }
   assert.deepEqual(runTimelineOf(snapshot, execution, extras), runTimeline({ execution, cards: [card()], signals: [], origin: 'Started by you', ...extras, publicationOn: false }))
 })
+
+it('retains a refused consent as a host decision even when its board card closed', () => {
+  const identity = { kind: 'consent' as const, run: 'run', operation: 'op', card: 1, role: 'writer' }
+  const execution = run({ steps: [{ ...identity, phase: 'terminal', output: { ...identity, outcome: 'refused', artifacts: [], endedAt: 300 } }] })
+  const model = runTimeline({ execution, cards: [card({ state: 'done', claim: null })] })
+  assert.partialDeepStrictEqual(model.rows.find(one => one.card === 1), { kind: 'consent', status: 'Refused', seat: null, working: false })
+})
+
+it('only a live matching consent request gives a seatless Team and timeline Needs you', () => {
+  const event = { run: 'run', role: 'ask', card: 1, kind: 'consent' as const, operation: 'op', phase: 'started' as const, consentId: 'request' }
+  const execution = run({ steps: [event], rounds: [{ ...run().rounds[0]!, role: 'ask', seats: [] }] })
+  const cards = [card({ role: 'ask', state: 'open', claim: null })]
+  const row = { run: 'run', role: 'ask', card: 1, id: 'request' }
+  for (const pendingConsent of [[], [{ ...row, run: 'other' }], [{ ...row, role: 'other' }], [{ ...row, card: 2 }], [{ ...row, id: 'other' }], [row]]) {
+    const input = { execution, cards, pendingConsent, team: 'team', run: { execution, startedAt: null }, seats: [], report: null }
+    const waiting = pendingConsent[0] === row
+    const overview = teamOverview(input)
+    const timeline = runTimeline(input)
+    assert.equal(overview.needsYou.length, waiting ? 1 : 0)
+    assert.equal(overview.run?.needsYou, waiting)
+    assert.equal(timeline.header.needsYou, waiting)
+    if (waiting) assert.equal(timeline.rows.find(one => one.kind === 'round')?.working, false)
+    assert.partialDeepStrictEqual(timeline.rows.find(one => one.kind === 'consent'), { attention: waiting, working: !waiting, status: waiting ? 'Needs you' : 'Working' })
+  }
+})

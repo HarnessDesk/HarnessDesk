@@ -11,6 +11,7 @@ import { teamRunStory } from './run-story'
 export interface TeamListInput {
  readonly team: TeamState
  readonly goal: GoalView | null
+ readonly pendingConsent?: readonly import('@harnessdesk/client/views').LiveFlowConsent[] | null
  readonly execution: FlowExecution | null
  readonly overview: ReturnType<typeof teamOverview>
  /** The ended Run still owns a live original turn, as the timeline reads it. */

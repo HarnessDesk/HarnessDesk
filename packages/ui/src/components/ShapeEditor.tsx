@@ -490,7 +490,7 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
             target: duplicate || builtin
               ? { kind: 'flow', origin: builtin && !duplicate ? 'user' : 'project', id: uniqueId(copyName, new Set(), 'shape'), root }
               : document?.target.kind === 'flow'
-                ? { kind: 'flow', origin: document.target.origin === 'builtin' ? 'user' : document.target.origin, id: document.target.id, root }
+                ? { kind: 'flow', origin: (document.target.origin === 'builtin' || document.target.origin === 'plugin') ? 'user' : document.target.origin, id: document.target.id, root }
                 : { kind: 'flow', origin: 'project', id: uniqueId(policy.name, new Set(), 'shape'), root },
             expected: !duplicate && document?.target.kind === 'flow' && document.target.origin !== 'builtin' && document.exists ? document.digest : null,
             source,
@@ -641,7 +641,7 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
           {tab === 'source' && <FlowCanvasContent><Field label="Source" hint="The exact file this would write. Unrecognized syntax stays here.">{control => <Textarea {...control} variant="code" rows={24} value={source} onChange={event => editSource(event.target.value)} />}</Field></FlowCanvasContent>}
           {errors.length > 0 && <Banner tone="danger" title="This will not run yet"><NoteList>{errors.map(error => <li key={`${error.at}:${error.text}`}>{error.at} — {error.text}</li>)}</NoteList></Banner>}
         </>} rail={rail ? <ToolBody>
-          <ToolSection label={role ? `Step · ${role.id}` : 'Selected step'} fold value={role?.kind === 'person' ? 'Your turn' : role?.kind === 'check' ? 'Check' : role ? 'Agent' : undefined} action={role && <DropdownMenu icons="all">
+          <ToolSection label={role ? `Step · ${role.id}` : 'Selected step'} fold value={role?.kind === 'person' ? 'Your turn' : role ? ROLE_KIND_WORDS[role.kind] : undefined} action={role && <DropdownMenu icons="all">
             <DropdownMenuTrigger render={<BoardMenuButton aria-label={`Actions for step ${role.id}`} />} />
             <DropdownMenuContent align="end">
               <DropdownMenuItem label="Move up" icon={<MoveUpIcon size={14} />} disabled={selectedIndex === 0} onClick={() => moveRole(selectedIndex, -1)} />
@@ -683,7 +683,7 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
         </ToolBody> : undefined} />
       {active && rename && policy && <Dialog title="Rename Flow" onClose={() => setRename(false)} footer={<><Button disabled={!name.trim()} onClick={() => { void editPolicy({ ...policy, name: name.trim() }); setRename(false) }}>Rename</Button><Button variant="secondary" onClick={() => setRename(false)}>Cancel</Button></>}><Field label="Name">{control => <Input {...control} value={name} onChange={event => setName(event.target.value)} />}</Field></Dialog>}
       {active && deleting && document?.target.kind === 'flow' && document.target.origin !== 'builtin' && <ConfirmDialog title="Delete Flow?" confirmLabel="Delete" tone="destructive" busy={starting} onCancel={() => setDeleting(false)} onConfirm={() => {
-        if (document.target.kind !== 'flow' || document.target.origin === 'builtin' || starting) return
+        if (document.target.kind !== 'flow' || document.target.origin === 'plugin' || document.target.origin === 'builtin' || starting) return
         setStarting(true); setStartProblem(null)
         void store.removeFlow(root, document.target.id, document.target.origin, document.digest).then(onClose, error => { setStarting(false); setStartProblem(error instanceof Error ? error.message : 'This Flow could not be deleted.') })
       }}><p>This moves {document.displayPath} to the Trash. Recorded Runs keep the Flow they started with.</p>{startProblem && <ActionError>{startProblem}</ActionError>}</ConfirmDialog>}
@@ -768,7 +768,7 @@ export const ShapeEditor = ({ root, context, goal, document: initialDocument, in
                     <div key={role.id}>
                       <Row
                         title={`${index + 1}. ${role.id}`}
-                        desc={role.kind === 'agent' ? 'Agent' : role.kind === 'check' ? 'Check' : 'Person'}
+                        desc={ROLE_KIND_WORDS[role.kind]}
                         control={(
                           <DropdownMenu icons="none">
                             <DropdownMenuTrigger disabled={!policy} render={<BoardMenuButton aria-label={`${role.id} actions`} />} />

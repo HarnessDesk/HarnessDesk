@@ -65,6 +65,7 @@ export interface PhoneTeamMember {
 }
 
 export interface PhoneTeamInput {
+  readonly flowConsent?: boolean
   readonly view: GoalView
   /** The Team's open seats. Left out by a caller that only needs the row. */
   readonly members?: readonly PhoneTeamMember[]
@@ -103,6 +104,7 @@ export interface PhoneWorkspacePorts {
   readonly canDelete?: (runtime: RuntimeId) => boolean
   /** Whether this runtime's `createdAt` is a measured start (`capabilities.startTimes`); absent means it is not. */
   readonly knowsStart?: (runtime: RuntimeId) => boolean
+  readonly flowConsentTeams?: () => ReadonlySet<string>
   readonly teams: () => Promise<readonly PhoneTeamInput[]>
   /** Why a Team needs its person, in one sentence (who is asking, or why its run stopped); null when nothing says. */
   readonly teamWaiting?: (goal: string, nameOf?: (runtime: string, sessionId: string) => string | undefined) => string | null
@@ -139,6 +141,8 @@ export const phoneSubject = (row: SessionSummary, named: boolean): SessionSummar
 const workTeamStage = (input: PhoneTeamInput, lead: LeadChats | null) => {
   const state = input.view.stage === undefined
     ? teamLeadStage(input.view, input.execution) : { stage: input.view.stage, reason: input.view.stageReason ?? 'idle' }
+  if (input.flowConsent && (!isWaitingOnYou(state.stage) || state.stage === 'you-review'))
+    return { stage: 'you-answer' as const, reason: 'flow-consent', inactive: false }
   const emptyPlan = state.reason === 'running' && !input.view.members.length && !input.view.board.intents.length
   const parked = input.members?.length ? input.members.every(member => member.activity === 'idle') : emptyPlan
   const inactive = !input.execution && parked
@@ -187,6 +191,12 @@ export class PhoneWorkspace {
   readonly #ports: PhoneWorkspacePorts
 
   constructor(ports: PhoneWorkspacePorts) { this.#ports = ports }
+
+  async #teams(): Promise<readonly PhoneTeamInput[]> {
+    const teams = await this.#ports.teams()
+    const waiting = this.#ports.flowConsentTeams?.()
+    return waiting?.size ? teams.map(team => waiting.has(team.view.goal.id) ? { ...team, flowConsent: true } : team) : teams
+  }
 
   #projectOf(summary: SessionSummary): string | null {
     if (summary.repo) return folderName(summary.repo.root)
@@ -314,7 +324,7 @@ export class PhoneWorkspace {
   /** The same own-session index and host stages as Sessions, with no preview/message fallback. */
   async deskSummary(params: { limit?: number }): Promise<LeadDeskSummary> {
     const limit = clamp(params.limit, 8, 20)
-    const inputs = await this.#ports.teams()
+    const inputs = await this.#teams()
     const lead = this.#ports.leadChats?.() ?? null
     const liveSessions = this.#ports.live().filter(one => this.#ports.sessions.isOwn(one.runtime, one.id))
     const live = new Map(liveSessions.map(one => [keyOf(one.runtime, one.id), one]))
@@ -340,7 +350,7 @@ export class PhoneWorkspace {
       // and the inbox lists what waits on the person by that same account.
       const state = stage === 'you-review' ? 'idle' : stateOf(stage)
       // Why it waits, as the phone's Team row says it: a seat asking first, else a card waiting on the person.
-      const detail = state === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id) ?? cardAsk(input.view) ?? '', 160) : ''
+      const detail = reason === 'flow-consent' ? 'Review a Flow step. Continue on desktop.' : state === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id) ?? cardAsk(input.view) ?? '', 160) : ''
       items.push({ id: input.view.goal.id, title: scrub(input.view.goal.sentence) || 'Untitled',
         project: folderName(input.view.goal.root), kind: 'team', updatedAt: teamChangedAt(input.view),
         state, ...(state === 'needs-you' ? { reason } : {}), ...(detail ? { detail } : {}) })
@@ -361,14 +371,16 @@ export class PhoneWorkspace {
     totals.chats.idle = Math.max(0, active - totals.chats.running - totals.chats.needsYou)
     items.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
     const running = items.filter(item => item.state === 'running').slice(0, 20)
-    const needsYou = items.filter(item => item.state === 'needs-you').slice(0, 20)
+    const attention = items.filter(item => item.state === 'needs-you')
+    const needsYou = attention.slice(0, 20)
+    const flowConsentMore = attention.slice(20).filter(item => item.reason === 'flow-consent').length
     const projectRows = [...projects].map(([project, counts]) => ({ project, ...counts }))
       .sort((a, b) => (a.project ?? '').localeCompare(b.project ?? ''))
     const recent = items.slice(0, limit)
     return { totals, countsPartial: scan.partial, sessionsScanned: scan.rows.length,
       projects: projectRows.slice(0, 20), projectsMore: Math.max(0, projectRows.length - 20), recent,
       running, runningMore: Math.max(0, totals.chats.running + totals.teams.running - running.length),
-      needsYou, needsYouMore: Math.max(0, totals.chats.needsYou + totals.teams.needsYou - needsYou.length),
+      needsYou, ...(flowConsentMore ? { flowConsentMore } : {}), needsYouMore: Math.max(0, totals.chats.needsYou + totals.teams.needsYou - needsYou.length),
       olderCount: Math.max(0, active + inputs.length - recent.length) }
   }
 
@@ -472,12 +484,12 @@ export class PhoneWorkspace {
 
   async teamsList(params: { limit?: number }): Promise<PhoneTeamsList> {
     const limit = clamp(params.limit, 30, 100)
-    const inputs = await this.#ports.teams()
+    const inputs = await this.#teams()
     const rows = inputs.map(input => this.#teamRow(input)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit)
     return { rows }
   }
 
-  #teamRow({ view, execution, costs }: PhoneTeamInput): PhoneTeamRow {
+  #teamRow({ view, execution, costs, flowConsent }: PhoneTeamInput): PhoneTeamRow {
     const cards = view.board.intents
     const priced = costs.filter((cost): cost is number => cost !== null)
     return {
@@ -488,7 +500,7 @@ export class PhoneWorkspace {
       progress: { done: cards.filter(card => card.state === 'done').length, total: cards.filter(card => card.state !== 'abandoned').length },
       workers: { count: view.members.length, initials: view.members.slice(0, 3).map(member => initialsOf(member.agent?.name ?? member.role ?? member.seatLabel)) },
       cost: priced.length === 0 ? null : money(priced.reduce((sum, cost) => sum + cost, 0)),
-      status: statusOf(view, execution),
+      status: flowConsent ? 'needs-you' : statusOf(view, execution),
       updatedAt: view.goal.updatedAt,
     }
   }
@@ -507,7 +519,7 @@ export class PhoneWorkspace {
       this.#ports.ledger({ days, groupBy: 'project' }),
       this.#ports.ledger({ days: days * 2, groupBy: 'runtime' }),
       this.#ports.ledger({ days: new Date(now).getDate(), groupBy: 'runtime' }),
-      this.#ports.teams(),
+      this.#teams(),
     ])
 
     const daily = Array.from({ length: 7 }, (_, index) => {
@@ -605,14 +617,14 @@ export class PhoneWorkspace {
   /** The conversation of each Team seat the phone may open, keyed as `keyOf` keys it, to the id of the Team it lists. */
   async teamSeats(): Promise<ReadonlyMap<string, string>> {
     const seats = new Map<string, string>()
-    for (const input of await this.#ports.teams())
+    for (const input of await this.#teams())
       for (const member of input.members ?? []) if (member.readable !== false) seats.set(keyOf(member.session.runtime, member.session.id), input.view.goal.id)
     return seats
   }
 
   /** Open sessions and Teams as the phone lists them, newest first. */
   async workItems(limit = WORK_ITEMS): Promise<PhoneWorkItem[]> {
-    const [{ rows: sessions }, inputs] = [this.sessionsList({ limit }), await this.#ports.teams()]
+    const [{ rows: sessions }, inputs] = [this.sessionsList({ limit }), await this.#teams()]
     const live = new Map(this.#ports.live().map(one => [keyOf(one.runtime, one.id), one]))
     // Read once: the Lead's view walks its seats and approvals, and every Team row consults it.
     const lead = this.#ports.leadChats?.() ?? null
@@ -667,7 +679,7 @@ export class PhoneWorkspace {
     // The seat asking is named as its row names it ("Fixer 1" when the Team seated two fixers).
     const nameOf = (runtime: string, sessionId: string): string | undefined =>
       members.find(member => member.session.runtime === runtime && member.session.id === sessionId)?.name
-    const waiting = row.status === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id, nameOf) ?? cardAsk(input.view) ?? '', 160) : ''
+    const waiting = stageReason === 'flow-consent' ? 'Review a Flow step. Continue on desktop.' : row.status === 'needs-you' ? scrub(this.#ports.teamWaiting?.(input.view.goal.id, nameOf) ?? cardAsk(input.view) ?? '', 160) : ''
     return {
       stage, stageReason, id: row.id, kind: 'team', title: row.title, ...(row.project ? { project: row.project } : {}), phase, line,
       ...(inactive ? { phase: 'done' as const, line: 'Idle' } : {}),
@@ -711,7 +723,7 @@ export class PhoneWorkspace {
     const ask = (days: number, groupBy: LedgerQuery['groupBy']): Promise<LedgerReport> => this.#ports.ledger({ days, groupBy })
     const [reports, byRuntime7, byProject7, total14, byRuntime30, byProject30, total60, teams, today] = await Promise.all([
       this.#ports.reports(), ask(7, 'runtime'), ask(7, 'project'), ask(14, 'runtime'), ask(30, 'runtime'), ask(30, 'project'), ask(60, 'runtime'),
-      this.#ports.teams(),
+      this.#teams(),
       // Today's own window, so the words say how today's figure was priced, not the week's.
       ask(1, 'runtime'),
     ])

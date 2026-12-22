@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Start a plugin Flow in New Team.** Preview the jobs and approval steps, follow progress in Tasks or Activity, and answer live requests from the board or Inbox. You can customize a personal copy. After an interruption, check the recorded result before starting again. The desk never repeats an upload automatically.
+
 - **⌘F finds text in a terminal.** With a terminal focused, ⌘F opens a find bar in that pane that highlights every match in its output and scrollback, says which match you are on or "No results", and steps with Enter and Shift-Enter. Escape closes it and gives the terminal the keyboard back; Control-F still goes to the shell.
 - **The phone's done-today and Dashboard finished counts no longer come out low.** An ongoing conversation could lower the count of finished work when its live update time differed from the activity time the desk had saved.
 - **The phone shows when a background job ends.** An agent's reply could appear without the job that prompted it. When no turn started, the desk's note about why was missing from the phone.

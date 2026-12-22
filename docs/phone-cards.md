@@ -175,6 +175,15 @@ A phone that does not know `card:` or `plugin:` opens its home. A phone that kno
 
 ## Plugin jobs in the Live Activity
 
+A job row can carry `flow: { run, role, card, team? }` for navigation. It
+counts toward the same two-row limit. Flow consent is a host question,
+independent of plugin card actions. A compatible client must fetch the
+complete live view and have Answer access before offering a choice.
+Older clients and incomplete views keep **Continue on desktop** visible.
+The [host contract and fixtures](../packages/phone-link/lead.md#flow-questions-and-jobs)
+describe this exchange. Native client support requires separate verification.
+Starting arbitrary plugin Flows from a phone is outside this contract.
+
 A plugin's job is a row in the desk's one Live Activity, never an activity of its own. The workspace snapshot (`workspace/read`, and the `workspace` topic) carries the rows as `pluginJobs`, left out when no plugin job runs or waits:
 
 ```json

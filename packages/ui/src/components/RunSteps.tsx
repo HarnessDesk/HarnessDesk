@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
-import { FlowStepRow, GroupLine, ListRows, TimelineItem, type Tint } from '../design'
+import { FlowOutputFacts, FlowConsentFacts, FlowStepRow, GroupLine, ListRows, TimelineItem, type Tint } from '../design'
 import { flowModel } from '../lib/flow-model'
 import { flowOverlay, stepForRow } from '../lib/flow-overlay'
 import { runTimeline, type RunTimelineInput } from '../lib/run-timeline'
@@ -39,7 +39,7 @@ export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, a
   }, [execution.state])
   const normalized = rounds.map(round => {
     const run = flowOverlay({ execution: { ...execution, rounds: [round] }, model, cards: input.cards, sessions: input.sessions,
-      waitingSeats: input.waitingSeats,
+      pendingConsent: input.pendingConsent, waitingSeats: input.waitingSeats,
       attempts: input.attempts ? new Map([...input.attempts].map(([id, attempts]) => [id, {
         attempts, complete: !attemptsRead && !input.incompleteAttempts?.has(id),
       }])) : undefined }).steps.get(round.role)
@@ -51,7 +51,7 @@ export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, a
       .filter(one => !one.record.restored && one.record.round === round.n && one.record.fact.kind === 'check'
         && one.record.fact.name === round.role && one.record.fact.run === checkCommand)
       .sort((a, b) => b.record.observedAt - a.record.observedAt)[0])
-    const unsafe = records.some(one => one.attention || one.publication?.needsYou || one.working || /fail|refused|blocked|unknown|unavailable|request[- ]changes/i.test(one.status ?? ''))
+    const unsafe = role?.kind === 'job' || role?.kind === 'consent' || records.some(one => one.attention || one.publication?.needsYou || one.working || /fail|refused|blocked|unknown|unavailable|request[- ]changes/i.test(one.status ?? ''))
       || Boolean(input.evidence?.unreadable)
       || round.cards.some(id => input.incompleteAttempts?.has(id)
         || input.attempts?.get(id)?.some(one => one.exit === null || one.exit !== 0 || one.timedOut))
@@ -70,13 +70,13 @@ export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, a
       results: results.map(one => one?.record.fact.kind === 'check' ? { exit: one.record.fact.exit, timedOut: one.record.fact.timedOut,
         dirty: one.record.fact.dirty, at: one.record.fact.at, tail: one.record.fact.tail, checkout: one.record.checkout ?? null } : null),
     })
-    const record = records.find(one => ['card', 'check', 'person'].includes(one.kind))
+    const record = records.find(one => ['card', 'check', 'person', 'job', 'consent'].includes(one.kind))
     const fallback = { state: record?.status === 'Stopping' ? 'stopping' as const : record?.status === 'Stopped' ? 'stopped' as const : record?.working ? 'working' as const : record?.attention ? 'blocked' as const : round.state === 'closed' ? 'done' as const : 'blocked' as const,
       runs: 1, durationMs: record?.durationMs ?? null, since: record?.since ?? null, line: record?.status ?? null, seats: round.seats }
     return { round, run: run ?? fallback, step: round.role, state: round.state === 'closed' && !unsafe && records.length > 0
       && rows.find(one => one.kind === 'round' && one.round === round.n)?.complete === true && run?.state === 'done' ? 'done' : 'blocked', signature }
   })
-  const primary = (one: typeof normalized[number]) => rows.find(row => row.round === one.round.n && ['card', 'check', 'person'].includes(row.kind))
+  const primary = (one: typeof normalized[number]) => rows.find(row => row.round === one.round.n && ['card', 'check', 'person', 'job', 'consent'].includes(row.kind))
   const runOf = (one: typeof normalized[number]) => {
     const row = primary(one)
     if (row?.kind === 'check' && row.attention) return { ...one.run, line: row.status ?? one.run.line }
@@ -107,7 +107,11 @@ export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, a
   if (recent) return <ListRows>{normalized.slice(-recent).map(one => <Fragment key={one.round.n}>{renderOne(one)}</Fragment>)}</ListRows>
   const taken = groupRunSteps(recent ? normalized.slice(-recent) : normalized).map(group => {
     const first = group[0]!
-    if (group.length === 1) return <Fragment key={first.round.n}>{renderOne(first)}</Fragment>
+    if (group.length === 1) return <Fragment key={first.round.n}>{renderOne(first)}
+      {execution.steps?.filter(event => first.round.cards.includes(event.card)).map(event =>
+        event.phase === 'terminal' ? <FlowOutputFacts key={event.operation} output={event.output} />
+          : event.phase === 'started' && event.consent ? <FlowConsentFacts key={event.operation + '-facts'} fact={event.consent} /> : null)}
+    </Fragment>
     const open = expanded.has(first.round.n) || group.some(one => one.round.n === chosen)
     const toggle = () => setExpanded(was => {
       const next = new Set(was)

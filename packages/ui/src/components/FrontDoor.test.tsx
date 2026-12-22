@@ -2316,3 +2316,47 @@ it('confirms every unreadable role separately and keeps those answers on a start
   expect(requests).toHaveBeenLastCalledWith('flow/start-goal', expect.objectContaining({ token: 'token-2' }))
   expect(onStarted).toHaveBeenCalledWith(EXECUTION)
 })
+
+it('previews a plugin selection with the exact project pin and no agent seats', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const provider = { id: 'demo', name: 'Demo', contributionId: 'print', version: '1', revision: 4 }
+  const pluginSource = { root: '/repo', id: 'print', plugin: 'demo', contributionId: 'print', revision: 4 }
+  const flow = emptyFlow('token')
+  const policy = { ...flow.compiled.document.flow as import('@harnessdesk/protocol').FlowPolicy,
+    seed: { role: 'print', title: 'Print report' }, roles: [{ id: 'print', kind: 'job' as const, job: { plugin: 'demo', kind: 'print', input: {}, timeout: 30 } }] }
+  const entry = ENTRY('print', 'Print', { origin: 'plugin', provider, policy })
+  const request = requestSpy(store, {
+    'flow/catalog': () => [entry], 'agent/list': () => [],
+    'authoring/read': () => ({ pluginSource, source: 'exact source' }),
+    'authoring/start/preview': () => previewOf({ ...flow, compiled: { ...flow.compiled, document: { format: 'agents', flow: policy } },
+      hostSteps: [{ role: 'print', kind: 'job', plugin: 'demo', version: '1', available: true, description: 'Print report', input: {}, timeout: 30, unresolved: [] }] }, { source: 'exact source' }),
+  })
+  render(store, undefined, { id: entry.id, origin: 'plugin' })
+  await settle()
+  expect(request).toHaveBeenCalledWith('authoring/start/preview', expect.objectContaining({ source: 'exact source', pluginSource }))
+  expect(document.body.textContent).toContain('Plugin · Demo')
+  expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe('token')
+  expect(document.body.textContent).toContain('Print report')
+  expect(button('Start Team').disabled).toBe(false)
+  const transport = store.transport as unknown as { handlers: { onNotification(notification: import('@harnessdesk/protocol').WireNotification): void } }
+  await act(async () => transport.handlers.onNotification({ method: 'flow/catalog/changed', params: { revision: 5 } }))
+  expect(store.getSnapshot().frontDoor?.preview).toBeNull()
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  expect(document.body.textContent).toContain('Choose the Flow again')
+  expect(request.mock.calls.filter(([method]) => method === 'authoring/read')).toHaveLength(1)
+})
+
+it('preserves an unrelated project draft across plugin catalogue changes', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const entry = ENTRY('print', 'Project Print')
+  requestSpy(store, {
+    'flow/catalog': () => [entry], 'agent/list': () => [], 'flow/source': () => 'my local draft',
+    'authoring/start/preview': () => previewOf(emptyFlow('token'), { source: 'my local draft' }),
+  })
+  render(store, undefined, { id: entry.id, origin: 'project' })
+  await settle()
+  const transport = store.transport as unknown as { handlers: { onNotification(notification: import('@harnessdesk/protocol').WireNotification): void } }
+  await act(async () => { transport.handlers.onNotification({ method: 'flow/catalog/changed', params: { revision: 8 } }); await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  expect(document.body.textContent).not.toContain('Choose the Flow again')
+  expect(store.getSnapshot().frontDoor?.preview?.source).toBe('my local draft')
+})

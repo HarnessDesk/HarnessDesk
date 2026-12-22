@@ -101,10 +101,10 @@ test('the plugin host handshake refuses protocol 31 and accepts protocol 32', { 
     return JSON.parse(String(line))
   }
 
-  const old = await hello(31)
-  assert.equal(old.id, 31)
+  const old = await hello(34)
+  assert.equal(old.id, 34)
   assert.ok(old.error, 'a mixed build must be refused')
-  assert.deepEqual(await hello(32), { id: 32, result: { protocolVersion: 32, pid: child.pid } })
+  assert.deepEqual(await hello(35), { id: 35, result: { protocolVersion: 35, pid: child.pid } })
 })
 
 test('a plugin runtime that disappears before spawn leaves the host usable', async t => {

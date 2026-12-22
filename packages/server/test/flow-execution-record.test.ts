@@ -477,3 +477,15 @@ test('attendance and overrides are frozen before dispatch and survive recovery',
   assert.equal(fields(await read(rig, run.id)).attended, true)
   assert.equal(fields(await read(rig, run.id)).overrides, undefined)
 })
+
+test('a selected person-only template keeps its provider in execution history after withdrawal', async t => {
+  const rig = await goalRig(t)
+  const pluginSource = { root: '/repo', id: 'write', plugin: 'release', contributionId: 'write', revision: 1 }
+  const run = await start(rig, FINAL, { compiled: { ...rig.compile(FINAL, []), pluginSource, sourceProjectDigest: sourceDigest('root') } })
+  await rig.flows.providerLost('release')
+  await rig.restart()
+  const saved = await read(rig, run.id)
+  assert.equal(saved.state, 'stopped')
+  assert.deepEqual(saved.pluginSource, pluginSource)
+  assert.equal(rig.executions.stored(run.id)?.source, FINAL)
+})

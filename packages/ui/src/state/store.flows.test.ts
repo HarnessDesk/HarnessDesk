@@ -337,3 +337,17 @@ it('limits history list and ended Run reads to eight requests at a time', async 
   expect(store.getSnapshot().flowExecutions.size).toBe(25)
   expect(patches).toHaveBeenCalledOnce()
 })
+
+it('retires stale consent reads and refuses a replaced revision before answering', async () => {
+  let resolve!: (rows: unknown[]) => void
+  const request = vi.spyOn(store.transport, 'request').mockImplementationOnce(() => new Promise(done => { resolve = done }) as never)
+    .mockResolvedValueOnce([{ id: 'request', revision: 3 }] as never)
+  const old = store.refreshPendingConsent()
+  push({ method: 'consent/pending/changed', params: { run: 'run' } })
+  await Promise.resolve()
+  resolve([{ id: 'request', revision: 2 }])
+  await old
+  expect(store.getSnapshot().pendingConsent?.[0]?.revision).toBe(3)
+  await expect(store.answerPendingConsent({ id: 'request', expectedRevision: 2, answer: 'allow' })).rejects.toThrow('changed')
+  expect(request).toHaveBeenCalledTimes(2)
+})

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -573,4 +573,18 @@ test('over the link: a plugin change is said on the cards topic once, naming the
     await assert.rejects(phone.next(m => m.t === 'evt' && m.topic === 'cards', 200))
     phone.close()
   } finally { await d.done() }
+})
+
+test('Flow job rows carry only bounded Team and run attribution', async () => {
+  const { cards } = fake()
+  const job = { id: 'job_render', plugin: 'acme-arena', state: 'running', title: 'Export', createdAt: 1,
+    project: '/home/dev/acme', artifacts: ['private bytes'], logs: ['private logs'],
+    flow: { kind: 'job', operation: 'private operation', run: 'flow-1', role: 'render', card: 2 } }
+  const rows = cards.jobRows([job as never], () => 'team-1')
+  assert.deepEqual(rows?.rows[0]?.flow, { run: 'flow-1', team: 'team-1', role: 'render', card: 2 })
+  const fixtures = JSON.parse(await readFile(new URL('../../../phone-link/test/fixtures/flow-consent.json', import.meta.url), 'utf8'))
+  assert.deepEqual(rows, fixtures.jobRows)
+  assert.doesNotMatch(JSON.stringify(rows), /home|private/)
+  job.flow.run = '/home/dev/acme'
+  assert.equal(cards.jobRows([job as never])?.rows[0]?.flow, undefined)
 })
