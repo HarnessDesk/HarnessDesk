@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { attachAppUpdates, feedOverride, updatesAllowed } from './app-updates.mjs'
@@ -8,8 +9,7 @@ import { attachAppUpdates, feedOverride, updatesAllowed } from './app-updates.mj
  * The updater's decisions, exercised against a fake electron-updater. What is
  * pinned here is the behaviour the shell promises: background checks that
  * never interrupt, dialogs only for checks the person asked for, one menu
- * item whose words follow the phase, and downgrade left open as the rollback
- * path.
+ * item whose words follow the phase, and never an older version.
  */
 
 /** An electron-updater-shaped fake: the same events, recorded calls. */
@@ -178,12 +178,12 @@ test('an error after download keeps the downloaded update', () => {
   flow.dispose()
 })
 
-test('rollback stays open: downgrade allowed, installs on quit, feed overridable', () => {
+test('an update only goes forward, installs on quit, feed overridable', () => {
   const { updater, flow } = rig({
     env: { HARNESSDESK_UPDATE_FEED: 'http://127.0.0.1:9000/feed' },
     packaged: false,
   })
-  assert.equal(updater.allowDowngrade, true)
+  assert.equal(updater.allowDowngrade, false)
   assert.equal(updater.autoInstallOnAppQuit, true)
   assert.equal(updater.autoDownload, true)
   assert.equal(updater.forceDevUpdateConfig, true)
@@ -191,6 +191,13 @@ test('rollback stays open: downgrade allowed, installs on quit, feed overridable
     { provider: 'generic', url: 'http://127.0.0.1:9000/feed' },
   ])
   flow.dispose()
+})
+
+test('a beta is published under the feed name every install reads', () => {
+  // electron-builder would write beta-mac.yml for a beta: the staple step repairs and the recipe uploads latest-mac.yml,
+  // which electron-updater falls back to.
+  const { build } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(build.detectUpdateChannel, false)
 })
 
 test('no double-check while one is running', () => {

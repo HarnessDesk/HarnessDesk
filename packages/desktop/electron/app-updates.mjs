@@ -21,8 +21,12 @@
  * - `HARNESSDESK_UPDATE_FEED` points the updater somewhere else — a staging
  *   feed, or a local one in the verification rig — and is also the one door
  *   into checking from an unpackaged build.
- * - Downgrades are allowed on purpose: pulling a bad release means republishing
- *   the previous version as latest, and installs walk themselves back.
+ * - An update only goes forward. An older build refuses a newer build's session
+ *   database, so walking back would shut a person out of their conversations:
+ *   a bad release is answered with a higher version (docs/release.md).
+ * - A beta (`x.y.z-beta.n`) is offered later betas and the finished release;
+ *   a finished release is never offered a beta. electron-updater decides that
+ *   from the running version.
  */
 
 /** A first check soon after launch, but never in the way of it. */
@@ -97,10 +101,10 @@ export const attachAppUpdates = ({
   }
 
   // Downloads start on their own; a downloaded update installs on quit even
-  // if the restart offer was declined. Downgrade is the rollback path.
+  // if the restart offer was declined. Never an older version.
   updater.autoDownload = true
   updater.autoInstallOnAppQuit = true
-  updater.allowDowngrade = true
+  updater.allowDowngrade = false
 
   const override = feedOverride(env)
   if (override) {

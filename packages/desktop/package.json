@@ -50,6 +50,7 @@
       "owner": "HarnessDesk",
       "repo": "HarnessDesk"
     },
+    "detectUpdateChannel": false,
     "directories": {
       "output": "release"
     },

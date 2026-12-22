@@ -375,6 +375,22 @@ gh api repos/HarnessDesk/HarnessDesk/releases/latest --jq .tag_name
 The second command must print `v<version>`: that endpoint is what installed
 apps update from.
 
+### A beta
+
+A beta is versioned `X.Y.Z-beta.N` (`node script/release.mjs bump 0.8.0-beta.1`)
+and goes through every step above, with the same gates. Only the last command
+differs: publish it as a prerelease, and leave the latest release where it is.
+
+```
+gh release edit v<version> --draft=false --prerelease --latest=false
+gh api repos/HarnessDesk/HarnessDesk/releases/latest --jq .tag_name
+```
+
+The second command must still print the last finished release. Nobody running
+a finished release is offered a beta. Someone running a beta is offered each
+later one, and then the finished `X.Y.Z`. The site's download links stay on the
+finished release.
+
 **Never paste the raw `dist:notarized` build log anywhere public.** It
 prints the signing identity's organization name in the `electron-builder`
 "signing" line, and that name should not appear in a PR, an issue, or a
@@ -394,7 +410,8 @@ That stops auto-update from offering it at once, and every download link
 keeps working, so a page or a post that points at it does not break.
 
 It does nothing for anyone who already installed the broken build, and
-neither does anything that follows: auto-update cannot reach them. A build
+neither does anything that follows: auto-update never moves an install back to
+an older version, whose build would refuse the newer session database. A build
 like 0.7.1 quits at the missing-interface check in
 `packages/desktop/electron/main.mjs` before `attachAppUpdates` ever runs, and
 even an app that does run its updater would not be offered the same version

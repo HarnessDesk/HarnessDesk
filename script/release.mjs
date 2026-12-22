@@ -58,7 +58,7 @@ import { verifyAppContents } from './verify-app-contents.mjs'
 import { verifyIosArtifact } from './verify-ios-artifact.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const SEMVER = /^\d+\.\d+\.\d+$/
+const SEMVER = /^\d+\.\d+\.\d+(-beta\.\d+)?$/
 
 const fail = message => {
   console.error(message)
@@ -113,7 +113,7 @@ const applyFieldBump = ({ path, text, next }) => {
 }
 
 const bump = version => {
-  if (!SEMVER.test(version)) fail(`"${version}" doesn't look like X.Y.Z`)
+  if (!SEMVER.test(version)) fail(`"${version}" doesn't look like X.Y.Z or X.Y.Z-beta.N`)
 
   const versionField = /^(\s*"version":\s*")[^"]+(")/m
   const bumpVersion = match => `${match[1]}${version}${match[2]}`
