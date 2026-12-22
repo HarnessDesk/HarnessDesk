@@ -2011,8 +2011,8 @@ find bar has taught people — so the pattern answers them and the screen only
 says what each one does to its own content. The browser pane and a
 conversation wear the same bar; what they look for is theirs.
 
-The count reads `n/total`, "No results" for a query nothing matches, and
-nothing at all before there is a query. It is a polite live region.
+The count reads `n/total` when the ordinal is known. A capped count gets a
+trailing plus sign. Empty queries and missing matches have their own states.
 
 ### `FixedShell`
 
