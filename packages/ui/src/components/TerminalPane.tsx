@@ -94,7 +94,12 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
   const host = useRef<HTMLDivElement>(null)
   const term = useRef<Terminal | null>(null)
   const search = useRef<SearchAddon | null>(null)
+  /** Output parsed since the addon last searched. */
+  const searchWatch = useRef<{ dispose: () => void } | null>(null)
+  const searchStale = useRef(false)
   const matchedText = useRef('')
+  /** The selection is the search's own, until the person selects with the pointer. */
+  const searchOwned = useRef(false)
   const findBox = useRef<HTMLInputElement>(null)
   /** The find bar: open with a query, or shut. The counts come from xterm's search. */
   const [find, setFind] = useState<{ query: string; position: number | null; total: number } | null>(null)
@@ -110,16 +115,24 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
   const restart = useRef<HTMLButtonElement>(null)
   const ended = exitCode !== null || error !== null
 
-  const clearFind = useCallback(() => {
-    // Disposing also cancels the addon's queued refresh after output or resize.
+  /** Disposing also cancels the addon's queued refresh after output or resize. */
+  const dropSearch = useCallback(() => {
     search.current?.dispose()
     search.current = null
+    searchWatch.current?.dispose()
+    searchWatch.current = null
+    searchStale.current = false
+  }, [])
+
+  const clearFind = useCallback(() => {
+    dropSearch()
     const terminal = term.current
-    if (matchedText.current && terminal?.getSelection().toLowerCase() === matchedText.current) {
+    if (searchOwned.current && matchedText.current && terminal?.getSelection().toLowerCase() === matchedText.current) {
       terminal.clearSelection()
     }
     matchedText.current = ''
-  }, [])
+    searchOwned.current = false
+  }, [dropSearch])
 
   /** Look for `query`, forward or back; an empty one clears what was painted. */
   const runFind = useCallback((query: string, forward: boolean, incremental: boolean) => {
@@ -130,13 +143,19 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
       clearFind()
       return
     }
+    // The addon keeps the lines it read until the cursor moves, so output that
+    // rewrites rows and puts the cursor back would be searched as it was. A
+    // fresh addon reads the buffer again and starts from the selection.
+    if (searchStale.current) dropSearch()
     let addon = search.current
     if (!addon) {
       addon = new SearchAddon({ highlightLimit: terminalFindLimit })
       terminal.loadAddon(addon)
       search.current = addon
+      searchWatch.current = terminal.onWriteParsed(() => { searchStale.current = true })
       addon.onDidChangeResults(({ resultIndex, resultCount }) => {
         matchedText.current = terminal.getSelection().toLowerCase()
+        searchOwned.current = true
         setFind((was) => was && { ...was, position: resultIndex >= 0 ? resultIndex + 1 : null, total: resultCount })
       })
     }
@@ -148,7 +167,7 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
       // selection on failure, so the retry starts from the end of the buffer.
       addon.findPrevious(query, options)
     }
-  }, [clearFind])
+  }, [clearFind, dropSearch])
 
   const focusFind = useCallback(() => {
     findBox.current?.focus()
@@ -323,6 +342,7 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
       terminal.dispose()
       term.current = null
       search.current = null
+      searchWatch.current = null
     }
   }, [store, terminalHintId, terminalId])
 
@@ -386,7 +406,7 @@ const TerminalScreen = ({ view }: { view: TerminalView }) => {
         <span id={terminalHintId} className="sr-only">
           Press Escape, then Tab within 1.5 seconds to focus the panel controls. A single Escape is sent to the shell immediately. Command-J goes back to the message box.
         </span>
-        <div className={styles.terminalHost} ref={host} onKeyDownCapture={onKeyDownCapture} />
+        <div className={styles.terminalHost} ref={host} onKeyDownCapture={onKeyDownCapture} onMouseDownCapture={() => { searchOwned.current = false }} />
       </ToolPaneBody>
       {view.command && exitCode === null && !error && <ToolPaneNotice placement="bottom">
         <Text role="meta" truncate title={typeof view.command === 'string' ? view.command : view.command.at(-1)}>{typeof view.command === 'string' ? view.command : view.command.at(-1)}</Text>

@@ -402,6 +402,34 @@ it('leaves unrelated selected text alone even at the old match coordinates', asy
   expect(fake.selection).toEqual(selection)
 })
 
+it('Enter after output that rewrites rows without moving the cursor searches the new text', async () => {
+  fake.rows = ['needle one', 'NEEDLE two']
+  await render()
+  openFind()
+  type('needle')
+  expect(count()).toBe('1/2')
+  // Saved cursor, both rows overwritten, cursor restored: no cursor move.
+  fake.rows = ['absent one', 'ABSENT two']
+  act(() => { fake.writeParsed.forEach((listener) => listener()) })
+  key(box()!, { key: 'Enter' })
+  expect(fake.selection?.start.y).not.toBe(1)
+  expect(count()).toBe('No results')
+})
+
+it('closing find leaves a selection the person made with the pointer', async () => {
+  fake.rows = ['needle', 'NEEDLE']
+  await render()
+  openFind()
+  type('needle')
+  expect(fake.selection?.start).toEqual({ x: 0, y: 0 })
+  const host = textarea().parentElement!
+  act(() => { host.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })) })
+  const mine = { start: { x: 0, y: 1 }, end: { x: 6, y: 1 } }
+  fake.selection = mine
+  key(box()!, { key: 'Escape' })
+  expect(fake.selection).toEqual(mine)
+})
+
 it('displays the overlapping matches counted by the addon', async () => {
   fake.rows = ['banana', 'banana']
   await render()

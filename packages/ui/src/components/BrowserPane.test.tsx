@@ -1503,6 +1503,23 @@ describe('BrowserPane find', () => {
     composer.remove()
   })
 
+  it('⌘F typed in a terminal beside the browser is left for that terminal', () => {
+    openWithGuest()
+    const pane = document.body.appendChild(document.createElement('div'))
+    pane.setAttribute('data-slot', 'tool-pane')
+    pane.setAttribute('data-terminal-id', 'term-1')
+    const shell = pane.appendChild(document.createElement('textarea'))
+    shell.focus()
+    let event!: KeyboardEvent
+    act(() => {
+      event = new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true })
+      shell.dispatchEvent(event)
+    })
+    expect(findField()).toBeNull()
+    expect(event.defaultPrevented).toBe(false)
+    pane.remove()
+  })
+
   it('⌘F opens the bar, typing asks the guest, and the count comes back', () => {
     const { guest, calls } = openWithGuest()
     expect(findField()).toBeNull()
