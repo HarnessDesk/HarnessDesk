@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A Team’s Split view no longer hides the bottom of a browser behind the message box.** Each browser tile ends above it, so controls in its bottom corners can be seen and clicked.
 - **A small browser screenshot no longer says “View only”.** It gives the factor for full screenshot coordinates, so an agent does not take it to mean clicking is refused.
 - **Screenshots work in a conversation you are not looking at.** They timed out, and could leave the page drawn small in the corner of its browser.
 - Plugin panels fold and scroll in their own sidebar area, leaving Projects visible.

@@ -588,8 +588,8 @@ it('keeps full-height panels and reserves content clearance under the ordinary-w
   expect(sheet).toMatch(/\.dock\s*\{[^}]*position:\s*absolute/)
 })
 
-it('keeps browser bodies full-height behind the shared composer', () => {
-  expect(sheet).not.toMatch(/margin-bottom:\s*var\(--shared-composer-h/)
+it('ends browser bodies above the shared composer', () => {
+  expect(sheet).toMatch(/\.body\[data-clear-composer\]\[data-mode='browser'\]\s*\{[^}]*margin-bottom:\s*var\(--browser-clear-h/)
 })
 
 it('uses a bare shared dock and leaves pointer handling to its cards', () => {

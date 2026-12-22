@@ -748,3 +748,43 @@ test('a long model name in the shared composer shortens before Send leaves the b
     expect(edges.shown).toBeGreaterThan(0)
   }
 })
+
+// #2806: a browser tile ends above the shared composer, so what a page fixes to
+// its bottom corners is seen and pressed there.
+for (const theme of ['light', 'dark'] as const) {
+  for (const [scene, count] of [['side-by-side-browsers', 2], ['side-by-side-browsers-empty', 4]] as const) {
+    test(`both bottom corners of every browser tile are reachable, ${count} tiles, ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 1000 })
+      await page.emulateMedia({ colorScheme: theme })
+      await page.goto('/preview.html?tile-browsers')
+      const target = page.locator(`[data-frame-id="${scene}"]`)
+      await target.scrollIntoViewIfNeeded()
+      await expect(target.locator('[data-slot="side-by-side-tile"]:not([data-hidden])')).toHaveCount(count)
+      await expect(target.locator('[data-shared-composer]')).toBeVisible()
+      await expect(target.locator('iframe')).toHaveCount(2)
+      const corners = () => target.locator('[data-slot="side-by-side-grid"]').evaluate(grid => {
+        const dockTop = grid.querySelector('[data-shared-composer]')!.getBoundingClientRect().top
+        const bodies = [...grid.querySelectorAll('[data-mode="browser"]')]
+        return bodies.map(body => {
+          // The page itself where one is open, else the tile's whole browser.
+          const surface = body.querySelector('iframe') ?? body
+          const box = surface.getBoundingClientRect()
+          const hit = (x: number) => surface.contains(document.elementFromPoint(x, box.bottom - 2))
+          return {
+            left: hit(box.left + 2),
+            right: hit(box.right - 2),
+            aboveDock: body.getBoundingClientRect().bottom <= dockTop + 1,
+          }
+        })
+      })
+      await expect.poll(corners).toEqual(Array.from({ length: count }, () => ({ left: true, right: true, aboveDock: true })))
+      // Two rows share what the dock leaves: their browsers come out alike.
+      if (count === 4) {
+        const heights = await target.locator('[data-mode="browser"]').evaluateAll(bodies => bodies.map(body => body.getBoundingClientRect().height))
+        expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(2)
+        // The floor the grid keeps under an address bar, or it falls back to tabs.
+        for (const open of await target.locator('iframe').all()) expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(80)
+      }
+    })
+  }
+}
