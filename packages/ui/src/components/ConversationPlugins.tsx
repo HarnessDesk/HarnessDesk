@@ -3,7 +3,7 @@ import { sessionKey, type PluginInstance, type Session } from '@harnessdesk/prot
 import { Button, ToolSection } from '../design'
 import { conversationPlugins, type ConversationPlugin } from '../lib/plugin-panels'
 import { sanitizeText } from '../lib/sanitize'
-import { PanelOwnerProvider, usePanelBlocks } from '../slots/PanelBlocks'
+import { PanelCard } from '../slots/PanelBlocks'
 import { useSnapshot, useStore } from '../state/context'
 
 /**
@@ -20,11 +20,8 @@ export const ConversationPlugins = ({ session }: { readonly session: Session }) 
 
 const PluginBesideConversation = ({ plugin, panels }: { readonly plugin: PluginInstance; readonly panels: ConversationPlugin['panels'] }) => {
   const store = useStore()
-  const { body } = usePanelBlocks(panels)
   const name = sanitizeText(plugin.identity.name)
-  return <PanelOwnerProvider owner={String(plugin.instanceId)}>
-    <ToolSection label={name} fold action={
-      <Button variant="quiet" size="sm" aria-label={`Open ${name}`} onClick={() => store.openDestination({ kind: 'app', id: plugin.identity.id })}>Open</Button>
-    }>{body}</ToolSection>
-  </PanelOwnerProvider>
+  return <ToolSection label={name} fold action={
+    <Button variant="quiet" size="sm" aria-label={`Open ${name}`} onClick={() => store.openDestination({ kind: 'app', id: plugin.identity.id })}>Open</Button>
+  }><PanelCard owner={String(plugin.instanceId)} panels={panels} /></ToolSection>
 }

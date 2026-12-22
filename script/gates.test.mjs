@@ -1668,15 +1668,13 @@ test('single-area exemptions (data geometry, native boundaries) name only the li
     ['design/ui/chart.tsx', ['ChartTip', 'ChartTipRow']],
     ['design/ui/heat-grid.tsx', ['HeatGrid', 'HeatLegend']],
     ['design/adapters/terminal.ts', ['terminalAppearance']],
-    // A plugin panel's chart block draws its series with the spark kit.
-    ['design/ui/spark.tsx', ['Bars', 'Sparkline']],
   ])
-  assert.equal(SINGLE_AREA_PRIMITIVE_EXEMPTIONS.reduce((count, entry) => count + entry.exports.length, 0), 7)
+  assert.equal(SINGLE_AREA_PRIMITIVE_EXEMPTIONS.reduce((count, entry) => count + entry.exports.length, 0), 5)
   assert.deepEqual(new Map(SINGLE_AREA_PRIMITIVE_EXEMPTIONS.map(({ module, exports: names }) => [module, names])), expected)
   for (const entry of SINGLE_AREA_PRIMITIVE_EXEMPTIONS) {
     if (entry.kind === 'data-geometry') {
       assert.match(entry.module, /^design\/ui\//)
-      const areas = { 'design/ui/flow-step.tsx': 'room', 'design/ui/timeline.tsx': 'room', 'design/ui/timeline-cards.tsx': 'room', 'design/ui/spark.tsx': 'taskpanel' }
+      const areas = { 'design/ui/flow-step.tsx': 'room', 'design/ui/timeline.tsx': 'room', 'design/ui/timeline-cards.tsx': 'room' }
       assert.equal(entry.area, areas[entry.module] ?? 'usage')
     } else {
       assert.equal(entry.kind, 'native-boundary', `${entry.module} is one of the two recorded kinds`)

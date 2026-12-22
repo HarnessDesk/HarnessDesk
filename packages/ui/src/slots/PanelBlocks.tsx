@@ -31,7 +31,7 @@ import {
   Text,
   TextMark,
 } from '../design'
-import { Fragment, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from 'react'
+import { createContext, Fragment, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps } from 'react'
 
 import { pluginIdOfOwner, type CapabilityContribution, type PhoneCardAsk, type SessionKey, type UiBlock, type UiPanelData, type UiTreeNode } from '@harnessdesk/protocol'
 
@@ -161,12 +161,19 @@ const ActionsBlock = ({ block }: { block: Extract<UiBlock, { type: 'actions' }> 
 // --------------------------------------------------------------------- code
 
 const FlatBlock = ({ children, ...props }: ComponentProps<typeof Card>) => {
-  const inTool = useMount()?.area === 'right'
+  const inTool = useInTool()
   return inTool ? <RowEdge>{children}</RowEdge> : <Card {...props}>{children}</Card>
 }
 
 /** In a rail card a block with no edge of its own stands on the card's row edge, as the card's rows do. */
-const RowEdge = ({ children }: { children: ReactNode }) => useMount()?.area === 'right' ? <SectionBody spacing="inline" className="min-w-0">{children}</SectionBody> : <>{children}</>
+/** Set where blocks stand in a card of Details, which is a tool surface without being a dock. */
+const ToolSurface = createContext(false)
+const useInTool = (): boolean => {
+  const card = useContext(ToolSurface)
+  return useMount()?.area === 'right' || card
+}
+
+const RowEdge = ({ children }: { children: ReactNode }) => useInTool() ? <SectionBody spacing="inline" className="min-w-0">{children}</SectionBody> : <>{children}</>
 
 /** A finite number, or null for anything a plugin sent that is not one. */
 const finite = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null)
@@ -380,7 +387,7 @@ const TreeNode = ({ node }: { node: UiTreeNode }) => {
 // -------------------------------------------------------------------- block
 
 export const Block = ({ block, draft }: { block: UiBlock; draft?: CodeDraft }) => {
-  const inTool = useMount()?.area === 'right'
+  const inTool = useInTool()
   switch (block.type) {
     case 'markdown':
       if (inTool) return <ToolProse><Markdown text={block.text} /></ToolProse>
@@ -532,7 +539,7 @@ export const PanelSection = ({
   hasUnsavedEdit?: boolean
   children: ReactNode
 }) => {
-  const inTool = useMount()?.area === 'right'
+  const inTool = useInTool()
   const store = useStore()
   const [bodyFocused, setBodyFocused] = useState(false)
   const { panelsCollapsed, panelsExpanded } = useSnapshot().listPrefs
@@ -587,7 +594,7 @@ type UiPanel = Extract<CapabilityContribution, { kind: 'ui' }>
  * second panel arriving, or a panel reissued with new data, must not take
  * what the person was typing in the first.
  */
-export const usePanelBlocks = (panels: readonly UiPanel[]): { readonly body: ReactNode; readonly hasUnsavedEdit: boolean } => {
+const usePanelBlocks = (panels: readonly UiPanel[]): { readonly body: ReactNode; readonly hasUnsavedEdit: boolean } => {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map())
   const shown = useMemo(() => {
     const identity = (panel: UiPanel) => JSON.stringify([panel.owner, panel.label, panel.scope])
@@ -638,8 +645,14 @@ export const usePanelBlocks = (panels: readonly UiPanel[]): { readonly body: Rea
 }
 
 /** What a panel's own actions run as: the plugin that contributed it. */
-export const PanelOwnerProvider = ({ owner, children }: { readonly owner: string; readonly children: ReactNode }) =>
+const PanelOwnerProvider = ({ owner, children }: { readonly owner: string; readonly children: ReactNode }) =>
   <PanelOwner.Provider value={owner}>{children}</PanelOwner.Provider>
+
+/** A plugin's panels in a card of Details: on the card's row edge, acting as that plugin. */
+export const PanelCard = ({ owner, panels }: { readonly owner: string; readonly panels: readonly UiPanel[] }) => {
+  const { body } = usePanelBlocks(panels)
+  return <ToolSurface.Provider value><PanelOwnerProvider owner={owner}>{body}</PanelOwnerProvider></ToolSurface.Provider>
+}
 
 const Panel = ({ contribution, contributions, sidebarPanelOpen }: SlotProps) => {
   const plugins = useSnapshot().plugins

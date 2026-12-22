@@ -111,6 +111,9 @@ test('a plugin with a screen keeps out of the sidebar, and shows beside the conv
   await expect(details.getByRole('button', { name: 'Open Clip Maker', exact: true })).toBeVisible()
   await expect(details.getByText('Rendering', { exact: true })).toBeVisible()
   await expect(details.getByText('Last build')).toHaveCount(0)
+  // Its text stands on the card's edge, with the card's own title.
+  const left = (text: string) => details.getByText(text, { exact: true }).evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); return Math.round(range.getBoundingClientRect().left) })
+  for (const text of ['Three title cards, four seconds each.', 'Length', 'Rendering']) expect(await left(text), text).toBe(await left('Clip Maker'))
 })
 
 test('the sidebar footer stays in the window beside plugin panels and a notice', async ({ page }) => {

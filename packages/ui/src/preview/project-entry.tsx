@@ -7,7 +7,6 @@ import { ConversationPlugins } from '../components/ConversationPlugins'
 import { FrontDoor } from '../components/FrontDoor'
 import { Sidebar } from '../components/Sidebar'
 import { Button, Dialog, PaneColumn, Row, Text, ToolBody, ToolBodySections } from '../design'
-import { MountProvider } from '../panels/mount'
 import { PaneProvider } from '../state/context'
 import type { AppSnapshot } from '../state/store'
 import { useTheme } from '../state/theme'
@@ -49,6 +48,7 @@ const placed = (plugin: string, label: string, blocks: readonly UiBlock[]): UiCo
 const placedPanels = [
   placed('demo.clips', 'Launch clip', [
     { type: 'keyValue', entries: [{ label: 'Length', value: '12 s' }, { label: 'Size', value: '1080p' }] },
+    { type: 'markdown', text: 'Three title cards, **four seconds** each.' },
     { type: 'progress', label: 'Rendering', fraction: 0.42, value: '42%' },
   ]),
   placed('demo.builds', 'Last build', [{ type: 'keyValue', entries: [{ label: 'Result', value: 'Passed' }] }]),
@@ -94,9 +94,7 @@ const Preview = () => {
           <PaneProvider scope={{ paneId: 'entry', view: { kind: 'conversation', session: null }, sessionKey: null }}><Composer onChooseProject={chooseProject} /></PaneProvider></>}
     </main>
     {places && <aside aria-label="Details" className="h-full w-96 shrink-0 border-l border-border">
-      <MountProvider scope={{ area: 'right', id: 'details', view: { kind: 'details' } } as never}>
-        <ToolBody><ToolBodySections><ConversationPlugins session={usedIt} /></ToolBodySections></ToolBody>
-      </MountProvider>
+      <ToolBody><ToolBodySections><ConversationPlugins session={usedIt} /></ToolBodySections></ToolBody>
     </aside>}
   </div>{picker && <Dialog title="Open a project folder" onClose={() => setPicker(false)}><Text>Choose a project folder.</Text></Dialog>}</Mount>
 }
