@@ -99,7 +99,7 @@ test('the actual repair startup attaches the existing updater and does not reach
   const text = source.slice(helper, start) + source.slice(start, bootstrap) + "\nreturn 'host-reached'\n}\nreturn start()"
   const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor
   const run = new AsyncFunction('attachAppUpdates', 'repairMissingInterface', 'electronUpdater', 'app', 'existsSync', 'uiRoot', 'showMessage', 'shell', 'process', 'buildMenu', 'appUpdateBridge',
-    'let appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + text)
+    'let updateLine={get:()=>"stable"}, appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + text)
   const updater = new EventEmitter(); let checks = 0, quits = 0, hostMenu = 0
   updater.checkForUpdates = () => { checks++; return Promise.resolve(null) }
   updater.quitAndInstall = () => {}; updater.setFeedURL = () => {}
@@ -142,7 +142,7 @@ test('the actual startup resumes repair after a failed install without overlappi
   const text = source.slice(helper, start) + source.slice(start, bootstrap) + "\nreturn 'host-reached'\n}\nreturn start()"
   const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor
   const run = new AsyncFunction('attachAppUpdates', 'repairMissingInterface', 'electronUpdater', 'app', 'existsSync', 'uiRoot', 'showMessage', 'shell', 'process', 'buildMenu', 'appUpdateBridge',
-    'let appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + text)
+    'let updateLine={get:()=>"stable"}, appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + text)
   const updater = new EventEmitter(); let quits = 0, active = 0, maxActive = 0
   updater.checkForUpdates = () => Promise.resolve(null)
   updater.quitAndInstall = () => { throw new Error('synthetic') }; updater.setFeedURL = () => {}
@@ -184,7 +184,7 @@ for (const shutdown of [false, true]) test(`resumed repair owns a dialog rejecti
   const text = source.slice(helper, start) + source.slice(start, bootstrap) + "\nreturn 'host-reached'\n}\nreturn { start, stop: () => { repairStopping = true } }"
   const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor
   const make = new AsyncFunction('attachAppUpdates', 'repairMissingInterface', 'electronUpdater', 'app', 'existsSync', 'uiRoot', 'showMessage', 'shell', 'process', 'buildMenu', 'appUpdateBridge',
-    'let appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + text)
+    'let updateLine={get:()=>"stable"}, appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + text)
   const updater = new EventEmitter(); let quits = 0, dialogs = 0, rejectResumed
   updater.checkForUpdates = () => Promise.resolve(null)
   updater.quitAndInstall = () => { throw new Error('synthetic install') }; updater.setFeedURL = () => {}
@@ -213,7 +213,7 @@ test('a rejected active repair does not restart a queued resume', async () => {
   assert.ok(helper >= 0 && start > helper)
   const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor
   const make = new AsyncFunction('attachAppUpdates', 'repairMissingInterface', 'electronUpdater', 'app', 'showMessage', 'shell', 'process',
-    'let appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + source.slice(helper, start) + '\nreturn openInstallationRepair')
+    'let updateLine={get:()=>"stable"}, appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + source.slice(helper, start) + '\nreturn openInstallationRepair')
   let failed, calls = 0
   const open = await make(options => { failed = options.onInstallFailed; return {} }, async () => {
     calls++; failed(); throw new Error('synthetic active dialog rejection')

@@ -828,7 +828,10 @@ last good copy, or nothing, in its place.
 - **App updates.** The packaged app asks its release feed — the project's
   GitHub releases — 30 seconds after launch, every four hours after that, and
   whenever you choose **Check for Updates…**. The request is for the feed
-  itself; an update it names is downloaded and installs when you quit.
+  itself; an update it names is downloaded and installs when you quit. With
+  **Beta** chosen in Settings › General, it reads the public list of releases
+  first and looks for the newest one's update file, from the same place. The
+  choice stays on this computer.
   `HARNESSDESK_NO_UPDATE_CHECK=1` in the app's environment turns this off
   entirely, and `HARNESSDESK_UPDATE_FEED` points it at another feed. A build
   from source never checks unless it is given a feed.

@@ -193,6 +193,53 @@ test('an update only goes forward, installs on quit, feed overridable', () => {
   flow.dispose()
 })
 
+/** An updater on a line that can change, with a release list to read. */
+const lineRig = (first, versions, current = '0.8.0-beta.1') => {
+  const updater = fakeUpdater(), dialogs = [], menus = []
+  let line = first
+  const flow = attachAppUpdates({ updater, env: {}, packaged: true, version: current, line: () => line,
+    onMenu: (item) => menus.push(item?.label), showDialog: async (request) => { dialogs.push(request.message); return 1 },
+    fetch: async (url) => url.endsWith('.atom')
+      ? { ok: versions !== null, status: 500, text: async () => (versions ?? []).map((version) => `/releases/tag/v${version}"`).join('\n') }
+      : { ok: true } })
+  const settle = () => new Promise((resolve) => setImmediate(resolve))
+  return { updater, dialogs, menus, flow, settle, follow: (next) => { line = next } }
+}
+
+test('the beta line takes the highest version, and going back to finished releases points the updater home', async () => {
+  const rig = lineRig('beta', ['0.7.4', '0.8.0-beta.2'])
+  assert.equal(rig.updater.allowPrerelease, false)
+  rig.flow.check(true)
+  rig.flow.check(true)
+  assert.equal(rig.menus.at(-1), 'Checking for Updates…')
+  for (let turn = 0; turn < 6; turn += 1) await rig.settle()
+  assert.deepEqual(rig.updater.calls.feeds, [{ provider: 'generic', url: 'https://github.com/HarnessDesk/HarnessDesk/releases/download/v0.8.0-beta.2' }])
+  assert.equal(rig.updater.calls.checks, 1, 'a second check waits for the one reading the list')
+  rig.updater.emit('update-not-available')
+  rig.follow('stable')
+  rig.flow.check(false)
+  assert.deepEqual(rig.updater.calls.feeds.at(-1), { provider: 'github', owner: 'HarnessDesk', repo: 'HarnessDesk' })
+  assert.equal(rig.updater.calls.checks, 2)
+  rig.flow.dispose()
+})
+
+test('the beta line says when it is up to date or could not look, and can look again', async () => {
+  const current = lineRig('beta', ['0.7.4'])
+  assert.equal(current.flow.checkedAt(), null)
+  current.flow.check(true)
+  for (let turn = 0; turn < 6; turn += 1) await current.settle()
+  assert.deepEqual(current.dialogs, ['You’re up to date'])
+  assert.equal(current.updater.calls.checks, 0)
+  assert.ok(current.flow.checkedAt() > 0)
+  current.flow.dispose()
+  const down = lineRig('beta', null)
+  down.flow.check(true)
+  for (let turn = 0; turn < 6; turn += 1) await down.settle()
+  assert.deepEqual(down.dialogs, ['The update check failed'])
+  assert.equal(down.menus.at(-1), 'Check for Updates…')
+  down.flow.dispose()
+})
+
 test('a beta is published under the feed name every install reads', () => {
   // electron-builder would write beta-mac.yml for a beta: the staple step repairs and the recipe uploads latest-mac.yml,
   // which electron-updater falls back to.
@@ -384,15 +431,16 @@ test('an install that fails the way electron-updater fails is said, from the men
 
 const bridgeRig = async () => {
   const { attachAppUpdateBridge } = await import('./app-updates.mjs')
+  const lines = []
   assert.equal(typeof attachAppUpdateBridge, 'function')
   const handlers = new Map(), actions = new Map(), sent = []
   let item = null
   let window = { isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) } }
   const bridge = attachAppUpdateBridge({
     ipcMain: { handle: (name, run) => handlers.set(name, run), on: (name, run) => actions.set(name, run) },
-    currentWindow: () => window, currentMenu: () => item,
+    currentWindow: () => window, currentMenu: () => item, setLine: async line => { lines.push(line) },
   })
-  return { bridge, sent, read: sender => handlers.get('harnessdesk:app-update-read')({ sender }),
+  return { bridge, sent, lines, setLine: (sender, line) => handlers.get('harnessdesk:app-update-line')({ sender }, line), read: sender => handlers.get('harnessdesk:app-update-read')({ sender }),
     action: sender => actions.get('harnessdesk:app-update-action')({ sender }),
     window: () => window, setWindow: value => { window = value }, setMenu: value => { item = value } }
 }
@@ -425,6 +473,15 @@ test('the registered update bridge skips absent/destroyed windows and publishes 
   assert.throws(() => rig.read(rig.window().webContents), /Only the app window/)
   rig.setWindow(null); rig.bridge.publish()
   assert.throws(() => rig.read(undefined), /Only the app window/)
+})
+
+test('only the app window chooses which updates to get, and hears the facts after', async () => {
+  const rig = await bridgeRig(), sender = rig.window().webContents
+  rig.setMenu({ label: 'Check for Updates…', enabled: true, click: () => {}, action: 'check' })
+  await assert.rejects(rig.setLine({}, 'beta'), /Only the app window/)
+  assert.deepEqual(await rig.setLine(sender, 'beta'), { label: 'Check for Updates…', enabled: true })
+  assert.deepEqual(rig.lines, ['beta'])
+  assert.equal(rig.sent.length, 1)
 })
 
 test('the registered update action invokes the existing updater check and ready restart policy', async () => {

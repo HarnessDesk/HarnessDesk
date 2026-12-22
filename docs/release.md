@@ -386,10 +386,20 @@ gh release edit v<version> --draft=false --prerelease --latest=false
 gh api repos/HarnessDesk/HarnessDesk/releases/latest --jq .tag_name
 ```
 
-The second command must still print the last finished release. Nobody running
-a finished release is offered a beta. Someone running a beta is offered each
-later one, and then the finished `X.Y.Z`. The site's download links stay on the
+The second command must still print the last finished release. A beta reaches
+only an install whose **Settings › General › Updates to get** is Beta, or that
+was installed from a beta (`packages/desktop/electron/update-lines.mjs`). It is
+offered the highest version published, beta or finished, so a repair to the
+finished line does not hide a beta. The site's download links stay on the
 finished release.
+
+A beta is cut from the commit of `development` whose full CI run passed, not
+from a merge into `main`; `--target` names that commit. Every merge into `main`
+is still a finished release. A repair to the finished line is made on a branch
+from its tag, merged into `main`, released, and then merged into `development`.
+
+To withdraw a beta, delete its `latest-mac.yml` from the release and publish the
+next one: installs skip a version with no update file.
 
 **Never paste the raw `dist:notarized` build log anywhere public.** It
 prints the signing identity's organization name in the `electron-builder`

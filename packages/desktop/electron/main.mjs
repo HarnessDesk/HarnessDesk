@@ -16,6 +16,7 @@ import { attachQuitSignals } from './quit-signals.mjs'
 import { attachQuitConfirmation } from './quit-confirm.mjs'
 import { createFinisher, createQuitController, finishingMenuTemplate, finishingSummary, keepsAgentsRunning, quitPlan, windowsToClose } from './keep-running.mjs'
 import { attachAppUpdates, attachAppUpdateBridge } from './app-updates.mjs'
+import { createUpdateLine } from './update-lines.mjs'
 import { repairMissingInterface } from './installation-repair.mjs'
 import { attachAppProtocol, loadMainWindow } from './main-window.mjs'
 import { createPromptLinkInbox } from './prompt-link.mjs'
@@ -166,7 +167,10 @@ let repairActive = false
 let repairResume = false
 let repairCheckStatus = null
 let appUpdates = null
-const appUpdateBridge = attachAppUpdateBridge({ ipcMain, currentWindow: () => mainWindow, currentMenu: () => updateMenuItem })
+const updateLine = createUpdateLine({ directory: stateDir, version: app.getVersion(), log: (message, data) => logger?.warn(message, data) })
+const appUpdateBridge = attachAppUpdateBridge({ ipcMain, currentWindow: () => mainWindow, currentMenu: () => updateMenuItem,
+  facts: () => ({ version: app.getVersion(), line: updateLine.get(), checkedAt: appUpdates?.checkedAt() ?? null }),
+  setLine: async line => { await updateLine.set(line); appUpdates?.check(false) } })
 
 /** A prompt link waits here until the app window's renderer takes it, once. */
 const promptLinks = createPromptLinkInbox({ currentWindow: () => mainWindow })
@@ -764,6 +768,7 @@ const startAppUpdates = () => {
     packaged: app.isPackaged,
     platform: process.platform,
     version: app.getVersion(),
+    line: updateLine.get,
     onMenu: (item) => {
       updateMenuItem = item
       if (!repairMode) { buildMenu(); appUpdateBridge.publish() }
