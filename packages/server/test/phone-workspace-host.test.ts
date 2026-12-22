@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile, rename } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -1112,4 +1112,14 @@ test('the phone opens a change an agent made with a script, read from the sessio
   assert.deepEqual(changes.files.map(file => [file.path, file.added, file.removed]), [['style.css', 1, 0]])
   assert.deepEqual(changes.files[0]!.hunks[0]!.lines.at(-1), { kind: 'add', number: 2, text: 'b {}' })
   assert.ok(!JSON.stringify(changes).includes(root))
+
+  // One the desk has not opened since it started is read too, but never from another folder put in its place.
+  const { folderBinding: _binding, ...kept } = host.registry.get(runtime.info.id, session.id)!.session
+  runtime.readSession = async () => ({ ...kept, itemsLoaded: true })
+  host.registry.delete(runtime.info.id, session.id)
+  assert.equal((await host.call('workspace/session/changes', { id })).files.length, 1)
+  await rename(repo, join(root, 'moved'))
+  await mkdir(repo)
+  git('init', '-q'); await writeFile(join(repo, 'private.txt'), 'other\n')
+  await assert.rejects(host.call('workspace/session/changes', { id }), error => !String(error).includes('private.txt'))
 })

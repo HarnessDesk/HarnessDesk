@@ -199,6 +199,8 @@ export interface PhoneWorkPorts {
   readonly leadHolds?: (runtime: RuntimeId, id: SessionId) => boolean
   /** Whether a piece of text could hold a secret. */
   readonly hasSecret: (text: string) => boolean
+  /** The folder the desk's index ties a conversation to: a kept transcript may not carry it. */
+  readonly folder?: (runtime: RuntimeId, id: SessionId) => Pick<Session, 'cwd' | 'folderBinding'> | null
   readonly now: () => number
   /**
    * The request a push's notification was about (`PhonePushSender.noticeRequest`): runtime, session and the approval's
@@ -809,7 +811,7 @@ export class PhoneWork {
   async sessionChanges(params: HostParams<'workspace/session/changes'>, read: (address: { runtime: RuntimeId; sessionId: SessionId }, session: Session) => Promise<readonly { path: string; diff: string }[] | null>): Promise<HostResult<'workspace/session/changes'>> {
     const { runtime, session } = this.#target(params.id, true, true)
     // The desk may not have opened it since it started; what it keeps says which folder.
-    const kept = await guarded(() => this.#ports.read(runtime, session))
+    const kept = { ...await guarded(() => this.#ports.read(runtime, session)), ...this.#ports.folder?.(runtime, session) }
     const files = await guarded(() => read({ runtime, sessionId: session }, kept))
     // What this phone may see can have changed while Git was read.
     this.#target(params.id, true, true)

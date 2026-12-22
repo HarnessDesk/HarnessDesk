@@ -18296,6 +18296,10 @@ export class Host {
         await this.#interruptLive(params.runtime, live)
       },
       hasSecret: (text) => leadContainsSecret(text),
+      folder: (runtime, id) => {
+        const row = this.#sessionIndex.get(runtime, id)
+        return row ? { cwd: row.cwd, ...(row.folderBinding !== undefined ? { folderBinding: row.folderBinding } : {}) } : null
+      },
       now: () => Date.now(),
     })
   }
