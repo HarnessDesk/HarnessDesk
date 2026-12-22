@@ -134,6 +134,7 @@ export const WalkthroughPanel = ({ view, active, busy, error, write, cancel, ret
         </>}>
           <PageStack spacing="compact">
             {notes}
+            {stop && !location && <Note>The lines this step explains have changed since it was written.</Note>}
             {file && location && <div ref={diffArea}>{renderFile(file, location, reveal)}</div>}
           </PageStack>
         </PageColumns>

@@ -1032,6 +1032,7 @@ describe('a walkthrough of the original conversation’s change', () => {
     expect(button('Try again')).toBeDefined()
     expect(button(stops[0]!.title)).toBeUndefined()
     await setup({ ...idle, result: { stops: [{ ...stops[0], places: [{ ...place, available: false }] }], omitted: 0, outOfDate: true } })
+    expect(document.body.textContent).toContain('The lines this step explains have changed since it was written.')
     expect(container.textContent).toContain('Out of date')
     expect(container.textContent).toContain('src/a.ts')
     expect(button('Write it again')).toBeDefined()
