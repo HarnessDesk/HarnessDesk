@@ -110,7 +110,7 @@ export const MergeDialog = ({
             const label = choice === fixedRef ? fixedLabel ?? revisionLabel(choice) : sessions.label(choice)
             // The ref goes on hover only when a conversation's title stands in for it.
             return (
-              <option key={choice} value={choice} {...(label === choice ? {} : { title: choice })}>
+              <option key={choice} value={choice} {...(label === choice ? {} : { title: choice === fixedRef ? `Commit ${choice}` : choice })}>
                 {label}
               </option>
             )

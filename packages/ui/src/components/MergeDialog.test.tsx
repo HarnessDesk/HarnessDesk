@@ -66,6 +66,7 @@ it('names a fixed commit by what it is to the person, never by forty characters'
   expect((await mount(null, REFS, { fixedRef: sha })).selectedOptions[0]!.textContent).toBe('b8ffb24')
   const select = await mount(null, REFS, { fixedRef: sha, fixedLabel: 'Attempt A · b8ffb24' })
   expect(select.selectedOptions[0]!.textContent).toBe('Attempt A · b8ffb24')
+  expect(select.selectedOptions[0]!.title).toBe(`Commit ${sha}`)
   expect(select.value).toBe(sha)
   expect(document.body.textContent).toContain('Changes lists the files to settle')
 })
