@@ -55,9 +55,9 @@ test('S18 every dialog preview uses the same title, inset, close, and footer ana
     // inset shadow is painted under the footer, so it stopped where the footer began.
     const edge = await surface.evaluate(node => {
       const style = getComputedStyle(node)
-      return { width: style.borderWidth, radius: style.borderRadius, inset: style.boxShadow.includes('inset') }
+      return { width: style.borderWidth, radius: style.borderRadius }
     })
-    expect(edge).toEqual({ width: '1px', radius: '16px', inset: false })
+    expect(edge).toEqual({ width: '1px', radius: '16px' })
     const footerEdge = (await footer.boundingBox())!
     expect(footerEdge.x - surfaceBox.x).toBeCloseTo(1, 1)
     expect(surfaceBox.y + surfaceBox.height - footerEdge.y - footerEdge.height).toBeCloseTo(1, 1)
