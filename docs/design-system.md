@@ -186,7 +186,7 @@ Measured from the app rather than invented: a 4px base with half-steps, which is
 
 ### Shape
 
-Four radii carry the whole interface, and a fifth name says "pill". `sm` is a small mark — a chip, a tag, a swatch. `md` is a control: a button, an input, a segmented cell. The base is a container: a card or a panel. `lg` is a surface that floats over others, and `xl` is a menu, the small one you opened over whatever was there. `2xl` is the soft shape of a person's own words: the composer they are written in and the message bubble they become. Its corner is the send button's half plus the toolbar's inset, so the button sits in the corner on the same centre. A rung is named for what a thing IS, never for the one component that wears it: a rung named after a component is a second answer to a question the ladder already answers, which is the failure this file exists to prevent. So the transcript's bubble and the composer share `2xl` by being the same thing, and the corners dial moves the rung, not either of them. The ladder is deliberately the shadcn one, a step at a time: `sm` is its `rounded-md`, `md` its `rounded-lg` minus two, the base is `rounded-lg` rounded up by two, and `lg` is its `rounded-xl` plus two. A component picks its rung by what it *is* — a mark, a control, a container, a floating surface — which is what makes a screen read as one system. A page that reaches for `rounded-xl` on a button and `rounded-md` on the card beside it does not. `md` is the rung the ladder was missing, and without it a button and the chip beside it are the same shape. A button is 8px and a tag is 6: one rung apart, which is what stops a row of controls reading as a row of labels. Everything that was on `sm` and is a *control* moves up a rung; everything that is a mark stays.
+Four radii carry the whole interface, and a fifth name says "pill". `sm` is a small mark — a chip, a tag, a swatch. `md` is a control: a button, an input, a segmented cell. The base is a row that is picked from a list. `lg` is a container: a card, a panel, a framed table. `xl` floats over the page: a menu or a dialog. `2xl` is the soft shape of a person's own words: the composer they are written in and the message bubble they become. Its corner is the send button's half plus the toolbar's inset, so the button sits in the corner on the same centre. A rung is named for what a thing IS, never for the one component that wears it: a rung named after a component is a second answer to a question the ladder already answers, which is the failure this file exists to prevent. So the transcript's bubble and the composer share `2xl` by being the same thing, and the corners dial moves the rung, not either of them. The ladder is deliberately the shadcn one, a step at a time: `sm` is its `rounded-md`, `md` its `rounded-lg`, the base sits between, and `lg` is its `rounded-xl`. A component picks its rung by what it *is* — a mark, a control, a row, a container, a floating surface — which is what makes a screen read as one system. A page that reaches for `rounded-xl` on a button and `rounded-md` on the card beside it does not. `md` is the rung the ladder was missing, and without it a button and the chip beside it are the same shape. A button is 8px and a tag is 6: one rung apart, which is what stops a row of controls reading as a row of labels. Everything that was on `sm` and is a *control* moves up a rung; everything that is a mark stays.
 
 | token | value |
 | --- | --- |
@@ -195,11 +195,11 @@ Four radii carry the whole interface, and a fifth name says "pill". `sm` is a sm
 | `--hd-radius-sm` | `6px` |
 | `--hd-radius-md` | `8px` |
 | `--hd-radius` | `10px` |
-| `--hd-radius-lg` | `14px` |
+| `--hd-radius-lg` | `12px` |
 | `--hd-radius-xl` | `16px` |
 | `--hd-radius-2xl` | `22px` |
 | `--hd-radius-full` | `9999px` |
-| `--hd-radius-matted` | `calc(14px - 2px)` |
+| `--hd-radius-matted` | `calc(12px - 2px)` |
 | `--hd-face-radius` | `9999px` |
 | `--hd-face-radius-lg` | `9999px` |
 | `--hd-border-width` | `1px` |
@@ -518,7 +518,8 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-card-fill` | `rgb(255, 255, 255)` |
 | `--hd-card-border` | `rgba(9, 12, 17, 0.12)` |
 | `--hd-card-divider` | `rgba(9, 12, 17, 0.05)` |
-| `--hd-card-radius` | `10px` |
+| `--hd-plate-radius` | `12px` |
+| `--hd-card-radius` | `12px` |
 | `--hd-inset-dense` | `8px` |
 | `--hd-inset-row` | `12px` |
 | `--hd-inset-card` | `16px` |
@@ -590,7 +591,7 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-card-fill` | `rgb(255, 255, 255)` |
 | `--hd-card-border` | `rgba(9, 12, 17, 0.12)` |
 | `--hd-card-divider` | `rgba(9, 12, 17, 0.05)` |
-| `--hd-card-radius` | `10px` |
+| `--hd-card-radius` | `12px` |
 | `--hd-composer-ring` | `` |
 | `--hd-control-h-lg` | `<cycle>` |
 | `--hd-seg-trim` | `calc(2px * 2)` |
@@ -645,7 +646,7 @@ The right panel is a stack of cards on the left column's ground: a piece of work
 | `--hd-panel-card-gap` | `8px` |
 | `--hd-panel-card-pad-y` | `10px` |
 | `--hd-panel-card-pad-x` | `12px` |
-| `--hd-panel-card-radius` | `10px` |
+| `--hd-panel-card-radius` | `12px` |
 | `--hd-panel-card-fill` | `rgb(255, 255, 255)` |
 | `--hd-panel-card-border` | `rgba(9, 12, 17, 0.12)` |
 | `--hd-panel-card-rule` | `transparent` |

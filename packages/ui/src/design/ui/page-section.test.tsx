@@ -131,7 +131,7 @@ it('SummaryList is one card whose items share a key, a value and an action colum
   expect(list?.getAttribute('aria-label')).toBe('Facts')
   // One card, drawn from the same tokens a `Rows` card reads.
   expect(list?.className).toContain('bg-[var(--hd-card-fill,var(--hd-card))]')
-  expect(list?.className).toContain('rounded-[var(--hd-card-radius,var(--hd-radius-lg))]')
+  expect(list?.className).toContain('rounded-[var(--hd-card-radius,var(--hd-plate-radius))]')
   expect(list?.className).toContain('grid-cols-[auto_minmax(0,1fr)_auto]')
   const items = [...(list?.querySelectorAll('[data-slot="summary-item"]') ?? [])]
   expect(items).toHaveLength(3)

@@ -196,7 +196,7 @@ const ChoiceRow = ({
     type="button"
     data-slot="choice-row"
     className={cn(
-      'flex w-full items-start gap-3 rounded-(--hd-radius) border border-(--hd-border) bg-(--hd-card) px-3 py-2.5 text-left',
+      'flex w-full items-start gap-3 rounded-(--hd-plate-radius) border border-(--hd-border) bg-(--hd-card) px-3 py-2.5 text-left',
       'hover:border-(--hd-border-strong) hover:bg-(--hd-hover)',
       className,
     )}

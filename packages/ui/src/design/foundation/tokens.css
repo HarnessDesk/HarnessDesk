@@ -266,9 +266,9 @@ body {
   /* --- shape ---------------------------------------------------------------
      Four radii carry the whole interface, and a fifth name says "pill". `sm`
      is a small mark — a chip, a tag, a swatch. `md` is a control: a button,
-     an input, a segmented cell. The base is a container: a card or a
-     panel. `lg` is a surface that floats over others, and `xl` is a menu, the
-     small one you opened over whatever was there. `2xl` is the soft shape of
+     an input, a segmented cell. The base is a row that is picked
+     from a list. `lg` is a container: a card, a panel, a framed table. `xl`
+     floats over the page: a menu or a dialog. `2xl` is the soft shape of
      a person's own words: the composer they are written in and the message
      bubble they become. Its corner is the send button's half plus the
      toolbar's inset, so the button sits in the corner on the same centre.
@@ -280,10 +280,10 @@ body {
      the same thing, and the corners dial moves the rung, not either of them.
 
      The ladder is deliberately the shadcn one, a step at a time: `sm` is its
-     `rounded-md`, `md` its `rounded-lg` minus two, the base is `rounded-lg`
-     rounded up by two, and `lg` is its `rounded-xl` plus two. A component
-     picks its rung by what it *is* — a mark, a control, a container, a
-     floating surface — which is what makes a screen read as one system.
+     `rounded-md`, `md` its `rounded-lg`, the base sits between, and `lg` is
+     its `rounded-xl`. A component
+     picks its rung by what it *is* — a mark, a control, a row, a
+     container, a floating surface — which is what makes a screen read as one system.
      A page that reaches for `rounded-xl` on a button and `rounded-md` on the
      card beside it does not.
 
@@ -297,7 +297,7 @@ body {
   --hd-radius-sm: 6px;
   --hd-radius-md: 8px;
   --hd-radius: 10px;
-  --hd-radius-lg: 14px;
+  --hd-radius-lg: 12px; /* desk: 14px → 12px, one step above a row, so a card and the row inside it read as one family */
   --hd-radius-xl: 16px;
   --hd-radius-2xl: 22px;
   --hd-radius-full: 9999px;
@@ -1315,14 +1315,17 @@ body {
    * this shape in six places and no two agreed (a filled `bg-layer-1` card at
    * 14px in Settings, the main ground at 10px in the panel). The owner chose
    * the panel's answer for all of them (2026-11-01, board B of the app-frame
-   * canvas): the main ground, the strong hairline, 10px corners. Studio
+   * canvas): the main ground, the strong hairline, one corner (`--hd-plate-radius`,
+   * which every bordered container reads: a board card, a framed table, a
+   * chart, a Flow step). Studio
    * still varies the fill; the Sheet foundation (`tokens.sheet.css`) takes
    * the box away entirely.
    */
   --hd-card-fill: var(--hd-background);
   --hd-card-border: var(--hd-border-strong);
   --hd-card-divider: var(--hd-border);
-  --hd-card-radius: var(--hd-radius);
+  --hd-plate-radius: var(--hd-radius-lg);
+  --hd-card-radius: var(--hd-plate-radius); /* desk: 10px → 12px, every card takes the plate's corner */
   /* The inset tiers: one padding per density, used whole on every slot of a
      surface — header, body, footer, divider gutter all read the same tier,
      the way shadcn's Card keeps one `px-6` for every slot rather than a
@@ -1729,7 +1732,7 @@ body {
   --hd-panel-card-gap: var(--hd-space-2);
   --hd-panel-card-pad-y: var(--hd-space-2-5);
   --hd-panel-card-pad-x: var(--hd-space-3);
-  --hd-panel-card-radius: var(--hd-radius);
+  --hd-panel-card-radius: var(--hd-plate-radius); /* desk: 10px → 12px, with every other card */
   /* The card's ground and edge, named so the Sheet foundation can lay the
      panel flat without restyling the component. */
   --hd-panel-card-fill: var(--hd-background);

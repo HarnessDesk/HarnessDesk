@@ -1203,7 +1203,7 @@ foundation, so every screen gets both without a screen naming either.
 
 **Cards** is the default (`tokens.css`). A group of settings rows, a section of
 the right panel and an object on a page (an account, a plan, a Seat) are each
-one card: the main ground, the strong hairline, the 10px corner. Labels in the
+one card: the main ground, the strong hairline, the 12px corner. Labels in the
 main column and in Settings sit on the same 40px edge. The left column keeps
 its plate; its search field is framed, not filled.
 

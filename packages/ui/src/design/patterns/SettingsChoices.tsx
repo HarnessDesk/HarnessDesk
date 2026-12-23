@@ -15,7 +15,7 @@ export const PictureChoices = ({ value, items, describedBy, change }: {
 }) => {
   const buttons = useRef<(HTMLButtonElement | null)[]>([])
   const current = items.findIndex(item => item.id === (value ?? null)), stop = current < 0 ? 0 : current
-  return <Card spacing="compact" radius="lg"><div data-slot="picture-choices" className={styles.pictures} role="radiogroup" aria-label="Picture" aria-describedby={describedBy}>
+  return <Card spacing="compact"><div data-slot="picture-choices" className={styles.pictures} role="radiogroup" aria-label="Picture" aria-describedby={describedBy}>
     {items.map((item, index) => <Button key={item.id ?? 'default'} ref={node => { buttons.current[index] = node }}
       type="button" role="radio" aria-checked={index === current} aria-label={item.label} title={`${item.label} — ${item.about}`}
       tabIndex={index === stop ? 0 : -1} variant="ghost" size="inline" className={styles.picture} data-swatch

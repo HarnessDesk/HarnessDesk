@@ -42,12 +42,12 @@ const sectionVariants = cva('flex flex-col', {
   variants: {
     variant: {
       /* The default: an object on the page, with an edge of its own. */
-      card: 'rounded-(--hd-radius) border border-(--hd-border) bg-(--hd-card)',
+      card: 'rounded-(--hd-plate-radius) border border-(--hd-border) bg-(--hd-card)',
       /* No edge. For a region inside a surface that already has one — a card
          within a card is a box someone forgot to delete. */
       plain: '',
       /* A quiet inset panel: an aside, a summary block, a note. */
-      quiet: 'rounded-(--hd-radius) bg-(--hd-muted)',
+      quiet: 'rounded-(--hd-plate-radius) bg-(--hd-muted)',
       /* A collapsible plugin panel inside a column: one separating rule and
          the compact inset the block vocabulary has always used. It stands no
          taller than the column allots its panels (`--panel-max`, which the
