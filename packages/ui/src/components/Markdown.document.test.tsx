@@ -131,6 +131,23 @@ it.each([
   expect(document.activeElement).toBe(links[1])
 })
 
+it.each([
+  '<!-- <a href="/example">Example</a> -->',
+  '<script><a href="/example">Example</a></script>',
+])('ignores hidden anchors when restoring focus after resolving a reference in a list (%s)', hidden => {
+  const start = '- See [Guide][ref], then [Guide](/guide "Open guide").'
+  render(<Markdown text={start} streaming />)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+  container.querySelector<HTMLAnchorElement>('a')!.focus()
+  const more = '\n\n- [Next](/next)\n\n[ref]: /guide\n\n' + hidden
+  render(<Markdown text={start + more} streaming />)
+  const links = container.querySelectorAll('a')
+  expect(links).toHaveLength(3)
+  expect(links[1]?.title).toBe('Open guide')
+  expect(container.innerHTML).not.toContain('<!--link-')
+  expect(document.activeElement).toBe(links[1])
+})
+
 it('does not transfer keyboard focus to a replacement destination with the same label', () => {
   render(<Markdown text="- [Guide](https://example.com/guide)" streaming />)
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))

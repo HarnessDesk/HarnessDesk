@@ -299,8 +299,8 @@ const renderCodeBlocks = (html: string, dark: boolean, marker?: string) => {
   return { html: template.innerHTML, diagrams }
 }
 
-/** Gives each table a plate with one copy control, the way a code block has. */
-const renderTables = (html: string): string => {
+/** Add the table copy controls and collect link identities in final DOM order. */
+const finishMarkup = (html: string, linkSources: ReadonlyMap<string, string>) => {
   const template = document.createElement('template')
   template.innerHTML = html
   for (const table of template.content.querySelectorAll('table')) {
@@ -331,7 +331,17 @@ const renderTables = (html: string): string => {
     scroll.append(table)
     plate.append(header, scroll)
   }
-  return template.innerHTML
+  // Only surviving anchors count. An HTML link has no Markdown source,
+  // and text in a comment or a discarded subtree has no anchor at all.
+  const links = Array.from(template.content.querySelectorAll('a'), anchor => {
+    const marker = anchor.previousSibling
+    if (marker?.nodeType !== Node.COMMENT_NODE) return ''
+    const source = linkSources.get(marker.nodeValue ?? '')
+    if (source === undefined) return ''
+    marker.remove()
+    return source
+  })
+  return { markup: template.innerHTML, links }
 }
 
 /**
@@ -366,7 +376,6 @@ const markdownFocusTarget = (
 ): (() => HTMLElement | undefined) | undefined => {
   let selector: string
   let matches: (candidate: HTMLElement) => boolean
-  let sourceLink: { raw: string; occurrence: number } | undefined
   if (focused.matches('a[href]')) {
     selector = 'a[href]'
     const href = focused.getAttribute('href')
@@ -378,7 +387,14 @@ const markdownFocusTarget = (
     const anchors = Array.from(host.querySelectorAll('a'))
     const index = anchors.findIndex(anchor => anchor === focused)
     const raw = anchors.length === beforeLinks.length ? beforeLinks[index] : undefined
-    if (raw !== undefined) sourceLink = { raw, occurrence: beforeLinks.slice(0, index).filter(link => link === raw).length }
+    if (raw !== undefined) {
+      const occurrence = beforeLinks.slice(0, index).filter(link => link === raw).length
+      return () => {
+        const links = host.querySelectorAll('a')
+        const target = Array.from(links).filter((_, i) => afterLinks[i] === raw)[occurrence]
+        return target && matches(target) ? target : undefined
+      }
+    }
   } else if (focused.matches('button[data-copy-code]')) {
     selector = 'button[data-copy-code]'
     const source = (button: Element) => button.closest('[data-code-block]')?.querySelector('pre code')?.textContent
@@ -399,16 +415,6 @@ const markdownFocusTarget = (
     .filter(control => control.closest('li') === scope.closest('li') && matches(control))
   const index = controls(item && host.contains(item) ? item : host).findIndex(control => control === focused)
   return () => {
-    // Sanitization and HTML parsing can remove or add anchors. Only use
-    // source order when it agrees with both DOMs, otherwise use the item.
-    if (sourceLink) {
-      const links = host.querySelectorAll('a')
-      if (links.length === afterLinks.length) {
-        const { raw, occurrence } = sourceLink
-        const target = Array.from(links).filter((_, i) => afterLinks[i] === raw)[occurrence]
-        return target && matches(target) ? target : undefined
-      }
-    }
     const scope = itemIndex < 0 ? host : host.querySelectorAll('li')[itemIndex]
     return scope && controls(scope)[index]
   }
@@ -502,16 +508,17 @@ export const Markdown = ({
   const { markup, diagrams, links } = useMemo(() => {
     let marker: string | undefined
     const renderer = new Renderer()
-    const links: string[] = []
+    const linkSources = new Map<string, string>()
+    let linkPrefix: string | undefined
     renderer.link = function (token) {
-      links.push(token.raw)
-      return Renderer.prototype.link.call(this, token)
-    }
-    // HTML anchors occupy positions in the rendered sequence too. Leave
-    // their slots empty so they never stand in for a Markdown link.
-    renderer.html = function (token) {
-      for (const _ of token.raw.matchAll(/<a(?=[\s>])/gi)) links.push('')
-      return Renderer.prototype.html.call(this, token)
+      // Carry an opaque key through sanitization, never the source text.
+      // Remove it before comparing or mounting the finished markup.
+      const link = Renderer.prototype.link.call(this, token)
+      if (!link.startsWith('<a ')) return link
+      linkPrefix ??= `link-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`
+      const key = `${linkPrefix}-${linkSources.size}`
+      linkSources.set(key, token.raw)
+      return `<!--${key}-->${link}`
     }
     if (!streaming && /mermaid/i.test(text)) {
       // Only the parser can mark a completed fence. Raw reply HTML cannot
@@ -526,7 +533,7 @@ export const Markdown = ({
     }
     const parsed = (document ? markedDocument : marked).parse(separateListReferences(text), { async: false, renderer }) as string
     const rendered = renderCodeBlocks(sanitizeHtml(parsed), theme === 'dark', marker)
-    return { markup: renderTables(rendered.html), diagrams: rendered.diagrams, links }
+    return { ...finishMarkup(rendered.html, linkSources), diagrams: rendered.diagrams }
     /* `grammars` is read by nothing here, and it is the point: a grammar that
        lands after the first paint has to rebuild this HTML, or a finished
        message — whose text never changes again — keeps its code plain. */

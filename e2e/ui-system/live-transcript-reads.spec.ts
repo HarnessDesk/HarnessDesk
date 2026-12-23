@@ -29,7 +29,10 @@ test('Tab continues from the same link when a streamed reference resolves before
   await expect(guides).toHaveCount(1)
   await page.keyboard.press('Tab')
   await guides.first().focus()
-  await reply(start + '\n\n- More details\n\n[ref]: https://example.com/guide\n\n<a href="https://example.com/next">Next</a>')
+  await reply([
+    start, '- More details', '[ref]: https://example.com/guide',
+    '<!-- <a href="/example">Example</a> -->', '<a href="https://example.com/next">Next</a>',
+  ].join('\n\n'))
   await expect(guides).toHaveCount(2)
   await expect(guides.nth(1)).toBeFocused()
   await page.keyboard.press('Tab')
