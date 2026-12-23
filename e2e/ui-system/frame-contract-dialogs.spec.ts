@@ -51,6 +51,17 @@ test('S18 every dialog preview uses the same title, inset, close, and footer ana
     expect(Math.abs(footerMetrics.height - footerMetrics.expected)).toBeLessThanOrEqual(1)
     footers.push(footerMetrics.height)
 
+    // One edge, whole all the way round: a border the filled footer sits inside. A ring drawn as an
+    // inset shadow is painted under the footer, so it stopped where the footer began.
+    const edge = await surface.evaluate(node => {
+      const style = getComputedStyle(node)
+      return { width: style.borderWidth, radius: style.borderRadius, inset: style.boxShadow.includes('inset') }
+    })
+    expect(edge).toEqual({ width: '1px', radius: '16px', inset: false })
+    const footerEdge = (await footer.boundingBox())!
+    expect(footerEdge.x - surfaceBox.x).toBeCloseTo(1, 1)
+    expect(surfaceBox.y + surfaceBox.height - footerEdge.y - footerEdge.height).toBeCloseTo(1, 1)
+
     const actions = footer.locator('[data-slot="dialog-footer-actions"]')
     if (await actions.count()) {
       const [footerBox, actionsBox] = await Promise.all([footer.boundingBox(), actions.boundingBox()])

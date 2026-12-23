@@ -71,6 +71,7 @@ const DIALS = [
     also: (value: string) => ({
       '--hd-radius-sm': value === '0px' ? '0px' : value === '14px' ? '10px' : '6px',
       '--hd-radius-lg': value === '0px' ? '0px' : value === '14px' ? '18px' : '14px',
+      '--hd-radius-xl': value === '0px' ? '0px' : value === '14px' ? '20px' : '16px',
     }),
     options: [
       { value: '0px', label: 'square' },

@@ -708,10 +708,10 @@ body {
      over the whole window and earns a deeper shadow because it has taken the
      window's attention.
 
-     The dialog's is counted rather than chosen: every one of the app's six
-     dialogs already drew the same `0 24px 60px / 0.3`. The menu's is wider
-     and lighter than the `0 6px 24px / 0.16` the menus once clustered on, so
-     the edge it draws stays soft around a rounder corner. */
+     Both are lighter than the values the app once clustered on
+     (`0 24px 60px / 0.3` for its six dialogs, `0 6px 24px / 0.16` for its
+     menus): the scrim and the edge already separate the surface, so the
+     shadow only has to say that it floats. */
   /* The rung below `sm`: not "this floats" but "this is a thing you can
      press or type into". The reference puts it on every input and every
      secondary button, and it is the difference between a control that sits
@@ -733,7 +733,7 @@ body {
      arrived while you were looking elsewhere, and a shadow that insists is
      the wrong manners for the second. */
   --hd-shadow-notice: 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 30px rgba(0, 0, 0, 0.08);
-  --hd-shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.3);
+  --hd-shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.2); /* desk: 0 24px 60px at .3 → 0 16px 48px at .2, the scrim already sets a dialog apart */
 
   /* --- focus ---------------------------------------------------------------
    * The values below are Desk's, and they are the app's own: a hard 2px ring
@@ -1394,10 +1394,12 @@ body {
   --hd-toggle-height-sm: 18px;
   --hd-board-column-width: 280px;
 
-  /* The floating surface every dialog, menu and popover is cut from. */
+  /* The surface every dialog is cut from. Its edge is a border on the
+     surface, not a ring in this shadow: an inset ring is painted under what
+     the surface holds, so a filled footer covered it along the bottom. */
   --hd-surface-fill: var(--hd-popover);
-  --hd-surface-radius: var(--hd-radius-lg);
-  --hd-surface-shadow: var(--hd-shadow-lg), var(--hd-hairline);
+  --hd-surface-radius: var(--hd-radius-xl); /* desk: 14px → 16px, the corner a menu has */
+  --hd-surface-shadow: var(--hd-shadow-lg); /* desk: the inset hairline went → the surface draws its own border */
   --hd-scrim: var(--hdp-alias-bg-mask-1);
   --hd-scrim-strong: color-mix(in srgb, var(--hd-scrim), black 30%);
   --hd-palette-height: 480px;
