@@ -360,7 +360,7 @@ test('a Flow that is not saved, or was edited since the phone listed it, is refu
       ['a check told to run in a folder of the project', SOURCE.replace('timeout: 900 }', 'timeout: 900, cwd: packages/app }')],
       ['a first step that is not in a checkout of its own', SOURCE.replace('seed: { role: writer,', 'seed: { role: reviewer,')],
       ['a command that names a home folder', SOURCE.replace('pnpm test', '/home/jane/bin/verify')],
-      ['a command that carries a key', SOURCE.replace('pnpm test', 'API_TOKEN=sk-abcdefghijklmnopqrstuvwx pnpm test')],
+      ['a command that carries a key', SOURCE.replace('pnpm test', 'API_TOKEN=sk-abcdefghijklmnop pnpm test')],
     ] as const) {
       d.state.source = source
       assert.deepEqual((await phone.request('workspace/team/flows', { project: PROJECT })).result, { flows: [] }, what)
@@ -681,4 +681,22 @@ test('stop keys are a phone’s own few, and never push out the key of a Run', a
     await starts.stopped('device-2', 'stop-key-later', 'goal-1', 'not-running')
     assert.equal(await starts.record('device-1', key(1)), null)
   } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('a start the desk refuses after admitting it is failed for good, whatever the cause', async () => {
+  const d = await door()
+  try {
+    await d.allowStarts()
+    const phone = await d.pair()
+    await phone.request('workspace/team/preview', look(1))
+    // The window's own start refuses a token whose Flow or seating moved since the look was taken.
+    d.state.failStart = Object.assign(new Error('This flow or its seating changed. Review the dry run again before starting.'), { wireCode: 'refused' })
+    const answer = (await phone.request('workspace/team/start', go(1))).result
+    assert.deepEqual([answer.id, answer.code], ['', 'failed'], 'never a code that says to look again under a key that is spent')
+    assert.match(answer.problem, /new request/)
+    assert.deepEqual((await phone.request('workspace/team/receipt', { key: key(1) })).result, { state: 'failed', problem: answer.problem, code: 'failed' })
+    assert.equal((await phone.request('workspace/team/preview', look(1))).result.code, 'keyUsed')
+    assert.equal(await d.started(), 0)
+    phone.close()
+  } finally { await d.done() }
 })

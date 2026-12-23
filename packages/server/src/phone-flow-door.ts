@@ -337,9 +337,11 @@ export class PhoneFlowDoor {
       // Journaled and still running with no Team yet: the desk may finish making it, now or after a restart. The key
       // stays as starting, so nothing can be started in its place, and a receipt says what it became.
       if (made?.running) return { id: '', ...refused('failed', STILL_FINISHING) }
-      const answer = wireCodeOf(error) === 'refused'
-        ? refused('previewGone', PREVIEW_GONE)
-        : refused('failed', error instanceof Error ? error.message : '')
+      // An admitted key is used for good, so its failure is `failed` whatever caused it: the phone starts again as a
+      // new request, never by previewing under this key.
+      const answer = refused('failed', wireCodeOf(error) === 'refused'
+        ? 'This Flow or its seating changed while it was starting. Look at it again and start it as a new request.'
+        : error instanceof Error ? error.message : '')
       await this.#ports.starts.settle(device.id, key, answer, claim.ticket).catch(() => {})
       return { id: '', ...answer }
     }
