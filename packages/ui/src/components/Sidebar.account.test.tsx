@@ -109,6 +109,7 @@ const mount = (overrides: Partial<AppSnapshot> = {}, clock: { lowerMs: number; u
   const openHarnessDeskSignIn = vi.fn(async () => {})
   const cancelHarnessDeskSignIn = vi.fn(async () => {})
   const signOutOfHarnessDesk = vi.fn(async () => {})
+  const dismissStanding = vi.fn()
   const claudeAccount = signedIn('olivia@acme.dev')
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
@@ -131,7 +132,7 @@ const mount = (overrides: Partial<AppSnapshot> = {}, clock: { lowerMs: number; u
     selectRuntime,
     // A seat's press chooses the default through the store's own verb.
     chooseDefaultRuntime: selectRuntime,
-    signOutAgent, signInToHarnessDesk, openHarnessDeskSignIn, cancelHarnessDeskSignIn, signOutOfHarnessDesk,
+    signOutAgent, signInToHarnessDesk, openHarnessDeskSignIn, cancelHarnessDeskSignIn, signOutOfHarnessDesk, dismissStanding,
   } as unknown as AppStore
   act(() => {
     root.render(
@@ -140,8 +141,32 @@ const mount = (overrides: Partial<AppSnapshot> = {}, clock: { lowerMs: number; u
       </StoreProvider>,
     )
   })
-  return { selectRuntime, signOutAgent, onOpenSettings, onOpenUsage, onSignIn, signInToHarnessDesk, openHarnessDeskSignIn, cancelHarnessDeskSignIn, signOutOfHarnessDesk, loadUsage }
+  return { selectRuntime, signOutAgent, onOpenSettings, onOpenUsage, onSignIn, signInToHarnessDesk, openHarnessDeskSignIn, cancelHarnessDeskSignIn, signOutOfHarnessDesk, dismissStanding, loadUsage }
 }
+
+it('lets the notice about an account that cannot be opened be closed, and remembers it (#2834)', () => {
+  const error = 'Your encrypted account could not be opened, and the saved file was kept.'
+  const desk = { status: 'signedOut', desk: { name: 'Studio' }, error } as unknown as AppSnapshot['harnessDeskAccount']
+  const { dismissStanding } = mount({ harnessDeskAccount: desk })
+  expect(container.textContent).toContain(error)
+  click(container.querySelector('[aria-label="Dismiss"]')!)
+  expect(container.textContent).not.toContain(error)
+  const identity = dismissStanding.mock.calls[0]![0]
+  act(() => root.unmount()); root = createRoot(container)
+  mount({ harnessDeskAccount: desk, noticePolicy: afterDismiss(emptyNoticePolicy(), identity, Date.now()) })
+  expect(container.textContent, 'still away after a restart').not.toContain(error)
+})
+
+it('says again that the account cannot be reached when it happens again', () => {
+  const desk = (error?: string) => ({ status: 'signedIn', desk: { name: 'Studio' }, account: { name: 'Jane Doe' }, desks: [], devices: [], phones: [], ...(error ? { error } : {}) }) as unknown as AppSnapshot['harnessDeskAccount']
+  const error = 'Your account is unavailable. Retrying when connected.'
+  mount({ harnessDeskAccount: desk(error) })
+  click(container.querySelector('[aria-label="Dismiss"]')!)
+  expect(container.textContent).not.toContain(error)
+  mount({ harnessDeskAccount: desk() })
+  mount({ harnessDeskAccount: desk(error) })
+  expect(container.textContent).toContain(error)
+})
 
 it('marks old quota as historical and only asks for readings when Usage opens', () => {
   const old = { ...usageReport(CLAUDE, [lane({ id: 'weekly', usedPercent: 0 })]), fetchedAt: Date.now() - 10 * 86_400_000 }

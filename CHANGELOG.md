@@ -54,6 +54,13 @@ Every change is listed below.
 - A machine you open for the first time says Connecting, not Reconnecting.
 - A conversation its agent refused to open, because it is archived there or open in another window, can be opened again as soon as that is put right, and an archived one offers Unarchive. It used to say it was still finishing an earlier open until the agent restarted.
 - Pressing Forward straight after Back is no longer ignored.
+- Approval buttons stay still while they are clicked.
+- When you deny a request with a reason, an agent that takes messages during a turn gets the reason right away.
+- New Team no longer picks a reviewer that is not installed.
+- Open conversation on a stopped seat opens that seat's conversation.
+- Long folder, branch, Agent and Flow names stay on one line in the side panel and show whole on hover.
+- The notice about an account that could not be opened can be closed.
+- On Linux, a one-line commit from an agent keeps its co-author credit apart from its subject, and code uses a monospace font that is installed.
 - Opening a plugin, a skill, an agent or a flow from far down its list starts at the top of its page, and going back finds the list where you left it.
 - **A phone can answer when an agent wants to start a server.** Its Allow once was refused, so the agent waited until somebody reached the desk. The question now has an Allow once for that start, and the phone shows the command.
 - Settings › Mobile says that the phone app is still in testing.
