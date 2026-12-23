@@ -269,12 +269,12 @@ export class PhoneSignIns {
     if (known.unavailable) throw new Refused('agentUnavailable', `${name} is not available on this computer.`)
     if (!known.tracked || !known.drivable) throw new Refused('notFromPhone', `${name} cannot be signed in from a phone.`)
     await stopped
-    const status = await this.#status(known, true).catch(() => null)
+    // A resting agent answers from memory, and it may have been signed in at a terminal since.
+    const status = await within(this.ports.ensureStarted(known.runtime).then(() => this.ports.account(known.runtime)), CHECK_DEADLINE_MS).catch(() => null)
     if (!this.#stillOpen(attempt)) return
     // An agent that cannot say may hold a sign-in that works, and a new one would replace it.
-    const asksForOne = this.ports.needsSignIn(known.runtime)
-    if (!status || (status.unchecked && !asksForOne)) throw new Refused('agentUnavailable', `${name} did not say whether it is signed in. Try again.`)
-    if (status.accounts.length > 0 && !asksForOne) throw new Refused('signedIn', `${name} is signed in already.`)
+    if (!status || status.unchecked) throw new Refused('agentUnavailable', `${name} did not say whether it is signed in. Try again.`)
+    if (status.accounts.length > 0 && !this.ports.needsSignIn(known.runtime)) throw new Refused('signedIn', `${name} is signed in already.`)
     const way = status.signInMethods.find(method => method.id === attempt.way)
     if (!way || !finishesOnPhone(way)) throw new Refused('notFromPhone', `${name} cannot be signed in this way from a phone.`)
     this.ports.log('phone sign-in started', { id: attempt.id, device: attempt.phone, runtime: attempt.runtime, way: attempt.way })

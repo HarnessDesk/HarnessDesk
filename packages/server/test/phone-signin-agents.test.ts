@@ -23,5 +23,7 @@ test('the agents the docs say a phone can sign in are the ones that declare a wa
     assert.ok(name, `${agent.id} is not in the table in docs/phone-sign-in.md`)
     const can = cliSignInMethods(agent.auth?.login).some(finishesOnPhone)
     assert.equal(inDocs(name), can ? 'Yes' : 'No', name)
+    // A phone's start is refused while an agent cannot say whether it is signed in, so one it can sign in must be able to.
+    if (can) assert.ok(agent.auth?.status, `${name} has no command that says whether it is signed in`)
   }
 })

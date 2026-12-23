@@ -105,13 +105,22 @@ test('the list says who needs a sign-in and never whose account an agent holds',
   assert.deepEqual([unread.state, unread.note], ['unknown', undefined])
 })
 
-test('an agent that cannot say whether it is signed in is not signed in again, unless it asked to be', async () => {
+test('an agent that cannot say whether it is signed in is not signed in again', async () => {
   const { s, row, start } = rig({ status: { ...signedOut(DEVICE), unchecked: true } })
   assert.equal((await row()).state, 'unknown')
   assert.equal(refusal(await start()), 'agentUnavailable')
   assert.deepEqual(s.logins, [])
   s.needs = true
-  assert.equal(attemptOf(await start()).step, 'open')
+  assert.equal(refusal(await start()), 'agentUnavailable', 'what the host learned earlier does not say what holds now')
+  assert.deepEqual(s.logins, [])
+})
+
+test('a resting agent is woken before it is signed in, so a sign-in made at a terminal since is not replaced', async () => {
+  const { s, row, start } = rig({ agents: [agent({ resting: true })] })
+  s.account = async () => s.started ? { accounts: [{ kind: 'agent', label: 'Signed in' }], signInMethods: [DEVICE] } : s.status
+  assert.equal((await row()).state, 'needed')
+  assert.equal(refusal(await start()), 'signedIn')
+  assert.deepEqual([s.started, s.logins], [1, []])
 })
 
 test('an agent that has not run is started only when it is asked about alone', async () => {
