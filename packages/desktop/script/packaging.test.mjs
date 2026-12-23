@@ -388,3 +388,12 @@ test("a macOS app's agent binary is the staged one for its architecture, never w
   assert.match(readFileSync(new URL('../../../.gitignore', import.meta.url), 'utf8'), /^packages\/desktop\/\.agent-sdk\/$/m)
   assert.ok(smoke.includes('verifyAgentSdk(appPath'), 'the packaged smoke checks the architecture')
 })
+
+test("a platform's own files list starts from package.json, so electron-builder never packs the whole folder", () => {
+  // The two lists are matched apart, and one that only excludes is read as "everything but these".
+  for (const platform of ['mac', 'win', 'linux']) {
+    const files = manifest.build[platform].files ?? []
+    if (files.length === 0) continue
+    assert.deepEqual(files.filter((glob) => !glob.startsWith('!')), ['package.json'], `build.${platform}.files`)
+  }
+})

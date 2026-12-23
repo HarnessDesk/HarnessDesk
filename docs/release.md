@@ -283,7 +283,11 @@ independent check a person clicking the DMG will actually run. It then mounts
 each DMG read-only and requires the app inside to carry
 `Contents/Resources/ui/index.html` and to say, in its `Info.plist`'s
 `CFBundleShortVersionString`, the version `packages/desktop/package.json`
-says, before the iOS helper checks below.
+says, before the iOS helper checks below. The app's `app.asar` may hold only
+`electron`, `node_modules` and `package.json`: anything else means
+electron-builder packed the folder rather than the app, which is how the first
+0.8.0-beta.1 build grew by 250 MB. Compare the download sizes with the last
+release's too.
 
 `verify-artifacts` proves the artifacts are signed and notarized, not that the
 app runs: 0.7.1 passed every one of those checks. `smoke-artifacts` is the

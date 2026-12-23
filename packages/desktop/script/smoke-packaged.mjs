@@ -41,7 +41,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { Cdp } from '../../../script/lib/desk.mjs'
 import { stopProcessesUnder } from '../../../script/mounted-processes.mjs'
 import { binaryArchs, runsTranslated } from '../../../script/smoke-artifacts.mjs'
-import { verifyAgentSdk, verifyAppInterface } from '../../../script/verify-app-contents.mjs'
+import { verifyAgentSdk, verifyAppArchive, verifyAppInterface } from '../../../script/verify-app-contents.mjs'
 import { verifyIosHelperUniqueness } from '../../../script/verify-ios-artifact.mjs'
 import { LEAD_NODE, LEAD_NODE_RESOURCE } from '../electron/lead-runtime.mjs'
 
@@ -100,6 +100,9 @@ let iosHelper
 try { iosHelper = verifyIosHelperUniqueness(appPath) }
 catch (error) { fail(error.message); process.exit(1) }
 console.log('smoke: bundled iOS input helper is unique')
+try { verifyAppArchive(join(appPath, 'Contents/Resources/app.asar')) }
+catch (error) { fail(error.message); process.exit(1) }
+console.log('smoke: the archive holds the app and nothing else')
 try { console.log(`smoke: the bundled agent binary is the app's own architecture (${verifyAgentSdk(appPath, { archsOf: binaryArchs })})`) }
 catch (error) { fail(error.message); process.exit(1) }
 try { warmIfTranslated(iosHelper, ['--version'], 'iOS input helper') }

@@ -89,6 +89,7 @@
     "mac": {
       "category": "public.app-category.developer-tools",
       "files": [
+        "package.json",
         "!**/node_modules/@anthropic-ai/claude-agent-sdk-{darwin,linux,win32}-*/**"
       ],
       "icon": "build/icon.icns",
@@ -184,6 +185,7 @@
       ],
       "artifactName": "${productName}-${version}-${arch}-setup.${ext}",
       "files": [
+        "package.json",
         "!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/**",
         "!**/node_modules/@anthropic-ai/claude-agent-sdk-linux-*/**"
       ],
@@ -223,6 +225,7 @@
         }
       ],
       "files": [
+        "package.json",
         "!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/**",
         "!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-*/**"
       ],
