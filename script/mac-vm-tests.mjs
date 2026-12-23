@@ -37,11 +37,11 @@ export const installScript = (sha, template = readFileSync(new URL('./mac-vm-tes
 
 /**
  * The last verdict in a log. The script's own text never matches: it holds variables.
- * Only a finished line counts, because a page of the log can end inside one and
- * a cut list of failed steps would read as fewer failures.
+ * It must carry its closing word: a log can end inside the line, and a cut list
+ * of failed steps would read as fewer failures.
  */
 export const verdict = (log) => {
-  const found = [...log.matchAll(/HDRESULT (pass|fail) sha=([0-9a-f]{40}) steps=([a-z,-]+)[ \t\r]*\n/g)].at(-1)
+  const found = [...log.matchAll(/HDRESULT (pass|fail) sha=([0-9a-f]{40}) steps=([a-z,-]+) end\b/g)].at(-1)
   return found ? { passed: found[1] === 'pass', sha: found[2], steps: found[3] } : null
 }
 
@@ -147,7 +147,7 @@ export async function runOnMac({ sha, environment, minutes = 45, key, api = API,
       log += page.text
       if (page.text) print(page.text.trimEnd())
       cursor = page.nextCursor
-      const result = verdict(page.complete ? `${log}\n` : log)
+      const result = verdict(log)
       // The disk is saved after the verdict; nothing here needs to wait for it.
       if (result) return result
       if (page.complete) return null

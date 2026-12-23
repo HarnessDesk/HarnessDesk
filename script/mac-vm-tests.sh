@@ -57,6 +57,6 @@ case ",$FAILED," in
   *) VERDICT=unproven ;;
 esac
 [ -z "$SKIPPED" ] || echo "$SKIPPED"
-echo "HDRESULT $VERDICT sha=$COMMIT steps=${FAILED:-none}"
+echo "HDRESULT $VERDICT sha=$COMMIT steps=${FAILED:-none} end"
 cd "$HOME" && rm -rf "$WORK" "$LOGS"
 [ -z "$FAILED" ]
