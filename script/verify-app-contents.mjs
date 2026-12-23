@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readSync, readdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
 /**
@@ -30,9 +30,47 @@ export function verifyAppVersion(app, expected, { readVersion = plistVersion } =
   }
 }
 
-/** The release check: the interface is there and the bundle is the version being published. */
+/** Everything `app.asar` may hold at its top level; what else the app needs is a resource beside it. */
+const ARCHIVE_ENTRIES = new Set(['electron', 'node_modules', 'package.json'])
+
+/** The file tree at the head of an asar: three length words, the JSON's own length, then the JSON. */
+const archiveTree = (archive) => {
+  const file = openSync(archive, 'r')
+  try {
+    const sizes = Buffer.alloc(16)
+    readSync(file, sizes, 0, 16, 0)
+    const header = Buffer.alloc(sizes.readUInt32LE(12))
+    readSync(file, header, 0, header.length, 16)
+    return JSON.parse(header.toString('utf8')).files
+  } finally { closeSync(file) }
+}
+
+/**
+ * The archive holds the app and nothing from the folder it was built in.
+ *
+ * electron-builder packs the whole folder when a platform's own `files` holds
+ * only exclusions, whatever `build.files` lists. The first 0.8.0-beta.1 build
+ * carried the staged agent binaries of both architectures that way, along with
+ * the tests: 250 MB more in the x64 download, and nothing else noticed.
+ */
+export function verifyAppArchive(archive) {
+  let files
+  try { files = archiveTree(archive) }
+  catch (error) { throw new Error(`the app's archive could not be read: ${archive}`, { cause: error }) }
+  const missing = [...ARCHIVE_ENTRIES].filter((name) => !(name in files))
+  if (missing.length > 0) throw new Error(`the app's archive is missing ${missing.join(', ')}.`)
+  const tests = Object.keys(files.electron.files ?? {}).filter((name) => name.endsWith('.test.mjs')).map((name) => `electron/${name}`)
+  const extra = [...Object.keys(files).filter((name) => !ARCHIVE_ENTRIES.has(name)), ...tests]
+  if (extra.length > 0) {
+    const shown = extra.length > 6 ? [...extra.slice(0, 6), `${extra.length - 6} more`] : extra
+    throw new Error(`the app's archive carries files that are not part of the app: ${shown.join(', ')}. Check each platform's \`files\` in packages/desktop/package.json.`)
+  }
+}
+
+/** The release check: the interface is there, nothing extra is, and the bundle is the version being published. */
 export function verifyAppContents(app, expected, options = {}) {
   verifyAppInterface(app, options)
+  verifyAppArchive(join(app, 'Contents/Resources/app.asar'))
   verifyAppVersion(app, expected, options)
 }
 
