@@ -887,6 +887,11 @@ export const Conversation = ({
             ref={scroll}
             onScroll={onScroll}
             onScrollEnd={clearScrollIntent}
+            onFocusCapture={event => {
+              // Tabbing from the composer can scroll an earlier control into view
+              // without a wheel or scroll key. Only actual movement releases follow.
+              if (event.target !== event.currentTarget && event.currentTarget.contains(event.target)) markScrollIntent()
+            }}
             onWheelCapture={markScrollIntent}
             onTouchMoveCapture={markScrollIntent}
             onPointerDownCapture={event => { if (event.target === event.currentTarget) markScrollIntent() }}

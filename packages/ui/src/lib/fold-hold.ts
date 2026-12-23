@@ -11,12 +11,7 @@ import { useLayoutEffect, useState, type RefObject } from 'react'
  */
 export const beingRead = (node: HTMLElement | null): boolean => {
   const scroller = node?.closest<HTMLElement>('[data-live-transcript]')
-  if (!node || !scroller) return false
-  // Focus navigation can move the viewport without a tracked gesture.
-  // Retain the distance fallback for that case. A reader who explicitly
-  // released follow gets the hold even a few pixels from the end.
-  if (scroller.hasAttribute('data-following-end') &&
-    scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120) return false
+  if (!node || !scroller || scroller.hasAttribute('data-following-end')) return false
   const box = node.getBoundingClientRect(), view = scroller.getBoundingClientRect()
   return box.bottom > view.top && box.top < view.bottom
 }

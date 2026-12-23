@@ -119,15 +119,17 @@ it('opens a group with a failed step on a fresh read, as when it was watched', (
 it.each([
   { distance: 20, read: true },
   { distance: 2200, read: true },
-  { distance: 2200, read: false }, // Focus navigation can scroll without a wheel or a pointer.
-])('holds a visible group at $distance px from the end with tracked reading $read', ({ distance, read }) => {
+  { distance: 200, read: false },
+])('settles a visible group at $distance px from the end with tracked reading $read', ({ distance, read }) => {
   draw([command('a', 'inProgress', null)], true, read)
   const scroller = container.querySelector<HTMLElement>('[data-live-transcript]')!
-  // Scrolled back from the end, with the group in view.
-  Object.defineProperties(scroller, { scrollHeight: { value: 800 + distance + 20 }, scrollTop: { value: 20 }, clientHeight: { value: 800 } })
+  // While following, the final reply can grow before the parent scrolls to its new end.
+  let height = read ? 820 + distance : 820
+  Object.defineProperties(scroller, { scrollHeight: { get: () => height }, scrollTop: { value: 20 }, clientHeight: { value: 800 } })
   scroller.getBoundingClientRect = () => ({ top: 0, bottom: 800, left: 0, right: 600, width: 600, height: 800, x: 0, y: 0, toJSON: () => ({}) })
   const group = scroller.querySelector<HTMLElement>('[data-slot="turn-item"] > div')!
   group.getBoundingClientRect = () => ({ top: 300, bottom: 500, left: 0, right: 600, width: 600, height: 200, x: 0, y: 300, toJSON: () => ({}) })
+  height = 820 + distance
   draw([command('a', 'completed', 0)], false, read)
-  expect(isOpen()).toBe(true)
+  expect(isOpen()).toBe(read)
 })

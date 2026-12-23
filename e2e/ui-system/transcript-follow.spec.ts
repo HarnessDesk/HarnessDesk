@@ -12,12 +12,28 @@ import { expect, test } from '@playwright/test'
  * the way a live agent's items arrive, chunk by chunk, on a real interval.
  */
 
-const stream = (page: import('@playwright/test').Page, chunks: number, intervalMs: number): void => {
-  void page.evaluate(
+const stream = (page: import('@playwright/test').Page, chunks: number, intervalMs: number): Promise<void> =>
+  page.evaluate(
     ([c, i]) => (window as unknown as { __hdStreamPreview: (chunks: number, intervalMs: number) => Promise<void> }).__hdStreamPreview(c, i),
     [chunks, intervalMs],
   )
-}
+
+test('focusing an earlier transcript control keeps it in view after the browser finishes scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 620 })
+  await page.goto('/preview.html')
+  const scroller = page.locator('[data-live-transcript]')
+  await expect(scroller).toBeVisible()
+  await page.evaluate(async () => { await document.fonts.ready })
+  await stream(page, 24, 20)
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(400)
+
+  const earlier = scroller.getByRole('button', { name: 'Copy this message', exact: true }).first()
+  await expect(earlier).not.toBeInViewport()
+  await earlier.focus()
+  await expect(page.getByRole('button', { name: 'Jump to latest' })).toBeVisible()
+  await expect(earlier).toBeFocused()
+  await expect(earlier).toBeInViewport()
+})
 
 test('a selection made mid-stream keeps its scroll position, not just its pinned flag, across several frames', async ({ page }) => {
   await page.goto('/preview.html')
@@ -30,7 +46,7 @@ test('a selection made mid-stream keeps its scroll position, not just its pinned
   // Start at the bottom — the state auto-follow keeps while nothing has
   // released it — then start the stream.
   await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight })
-  stream(page, 24, 50)
+  void stream(page, 24, 50)
 
   // Let a few chunks land, so there is real growth to auto-scroll behind.
   await page.waitForTimeout(220)

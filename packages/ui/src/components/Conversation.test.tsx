@@ -1808,6 +1808,30 @@ const startAtEnd = (scroll: HTMLElement, range = 1200) => {
   scroll.dispatchEvent(new Event('scroll'))
 }
 
+it.each(['scrollend', 'timeout'])('keeps a control scrolled into view by focus after %s and a reply update', async end => {
+  vi.useFakeTimers()
+  try {
+    render(rig(transcriptSession()).store)
+    const scroll = container.querySelector<HTMLElement>('[data-live-transcript]')!
+    startAtEnd(scroll)
+    const control = document.createElement('button')
+    scroll.appendChild(control)
+    act(() => {
+      control.focus()
+      scroll.scrollTop = 600
+      scroll.dispatchEvent(new Event('scroll'))
+      if (end === 'scrollend') scroll.dispatchEvent(new Event('scrollend'))
+      else vi.advanceTimersByTime(151)
+    })
+    expect(scroll.scrollTop).toBe(600)
+    expect(jumpToLatest()).toBeDefined()
+    render(rig(transcriptSession()).store)
+    expect(scroll.scrollTop).toBe(600)
+    expect(document.activeElement).toBe(control)
+    await act(async () => {})
+  } finally { vi.useRealTimers() }
+})
+
 it.each(['scrollend', 'timeout'])('keeps following during downward momentum as content grows until %s', async end => {
   vi.useFakeTimers()
   try {
