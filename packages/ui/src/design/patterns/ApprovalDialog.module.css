@@ -119,7 +119,9 @@
 .dialog .action { min-height: var(--hd-btn-h); }
 
 .docked [data-part='decision-evidence'] svg { display: inline-block; vertical-align: middle; }
-.docked:not(:focus-within) .shortcut { display: none; }
+/* The number keys work once the card holds the focus, and a press gives it the
+   focus: hidden, they keep their room, so no answer moves under the pointer. */
+.docked:not(:focus-within) .shortcut { visibility: hidden; }
 
 .queue {
   flex: none;

@@ -2215,8 +2215,10 @@ export interface HostMethods {
    * idle conversation; from then it goes when the conversation can take it.
    *
    * `afterDeny` marks the reason for a refusal the person just gave
-   * (`declinedWithReason`): it goes ahead of anything waiting, and past the
-   * hold a turn that the refusal itself ended would put on the queue. A stop
+   * (`declinedWithReason`): it joins the running turn where the runtime can be
+   * steered, and is then `sent` with no `queuedId`. Otherwise it goes ahead of
+   * anything waiting, and past the hold a turn that the refusal itself ended
+   * would put on the queue. It never ends the turn. A stop
    * the person presses afterwards still holds it. Not with `sendAt`.
    */
   'turn/queue': {

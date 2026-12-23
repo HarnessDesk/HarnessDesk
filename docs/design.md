@@ -1117,6 +1117,8 @@ never a guess and never "Not recorded" in a value column; a Run's timeline
 still says "Time not recorded" for a step it did not time. A fact that needs
 its name at all ("Requested ceiling", "No progress") stays in a keyed list —
 the Run's record details keep their keys.
+A value that is a name — a folder, a branch, an Agent, a Flow — is an
+`InlineName`: one line, cut at its end, whole on hover.
 
 **A rail's running things are one line each.** `ToolRow` is the row: a mark, a
 name, one short reading, one small action, and whatever else there is to read

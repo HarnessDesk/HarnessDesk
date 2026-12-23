@@ -45,7 +45,7 @@ real keystrokes and mouse clicks.
 | The turn is **stopped** | The queue **holds**. Nothing sent, nothing lost ✓ |
 | The turn **fails** — a limit, a crash | The same hold, carrying the backend's own reason |
 | The agent goes down | Held, not dropped |
-| You **deny** a request **with a reason** | The reason goes next, ahead of what was already waiting and past any hold — even when the agent takes the refusal as the end of its turn. A Stop you press after it still holds, with the reason first ✓ |
+| You **deny** a request **with a reason** | Where the agent can steer, the reason joins the running turn at once and nothing waits. Otherwise, and when the turn would not take it, it goes next, ahead of what was already waiting and past any hold — even when the agent takes the refusal as the end of its turn. A Stop you press before it is delivered still holds, with the reason first ✓ |
 
 ### While it waits
 
@@ -282,7 +282,8 @@ and editing never changes the composer or its draft.
   `turn/queue/flush`, `turn/queue/now`, `turn/queue/clear`.
 - `packages/server/src/host.ts` — `#drain`, `#queueBusy`, `#sendNow`,
   `#sendQueuedNow` (and the one stop it lets through without holding, which a
-  refusal's reason also takes through `queue.goesNext`, and a person's Stop
+  refusal's reason also takes through `queue.goesNext` once it cannot join the
+  running turn, `#refusalReasonNext`, and a person's Stop
   clears through `queue.stopHolds`), holding on uncompleted turns, and holding
   on runtime detach.
 - `packages/server/src/phone-thread.ts` — `phoneQueue`, the queue as a phone
@@ -309,8 +310,9 @@ and editing never changes the composer or its draft.
   and a send where it cannot. A stop pressed on its own still holds the queue;
   only the stop this button makes is followed by the message it made room for.
 - **A refusal's reason never waits behind a hold.** It is the answer to the
-  agent's own request, so it goes next even when the refusal ended the turn;
-  only a Stop the person presses holds it. See `docs/decisions.md`.
+  agent's own request, so it joins the turn that asked where the agent can
+  steer, and otherwise goes next even when the refusal ended the turn; only a
+  Stop the person presses holds it. See `docs/decisions.md`.
 - **A held queue is releasable wherever the person is.** The phone shows the
   hold and its reason and can continue or discard; a reply typed there
   releases the queue behind what was waiting.

@@ -189,3 +189,59 @@ test.describe('the approval dialog', () => {
     }
   })
 })
+
+/**
+ * A docked card shows its number keys once it holds the focus, and a press is
+ * what gives it the focus. The keys used to take their room at that moment, so
+ * the answers moved between the press and the release and the click landed on
+ * another one, or on none. Their room is kept from the start.
+ */
+test.describe('a docked approval keeps its answers still', () => {
+  /* The layout box, so the one pixel a pressed button sinks by is not a move. */
+  const boxesOf = (answers: Locator) => answers.evaluateAll(nodes => nodes.map(node => {
+    const { offsetLeft: x, offsetTop: y, offsetWidth: width, offsetHeight: height } = node as HTMLElement
+    return { label: node.getAttribute('aria-label'), x, y, width, height }
+  }))
+
+  async function pressLeavesAnswersInPlace(page: Page, card: Locator) {
+    const answers = card.locator('[data-slot="approval-choices"] button')
+    const keys = card.locator('[data-slot="approval-choices"] kbd')
+    await card.scrollIntoViewIfNeeded()
+    await page.evaluate(() => document.fonts.ready)
+    await expect(keys.first()).toBeHidden()
+    const before = await boxesOf(answers)
+    expect(before.length).toBeGreaterThan(1)
+    for (let at = 0; at < before.length; at += 1) {
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await expect(keys.first()).toBeHidden()
+      const { x, y } = await struckAtCentre(answers.nth(at))
+      const resting = await boxesOf(answers)
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await expect(keys.first()).toBeVisible()
+      expect(await boxesOf(answers)).toEqual(resting)
+      const stillUnder = await answers.nth(at).evaluate((node, point) => node.contains(document.elementFromPoint(point.x, point.y)), { x, y })
+      expect(stillUnder, `the pointer is still on "${before[at]!.label}"`).toBe(true)
+      // Released away from every answer, so none of them is given.
+      await page.mouse.move(1, 1)
+      await page.mouse.up()
+    }
+  }
+
+  test('in a conversation', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/preview.html?board-tool-approvals')
+    const card = page.locator('[data-frame-id="board-tool-approval-always"] [data-slot="approval-card"]')
+    // As wide as a conversation: a card under 560px never shows the keys.
+    await card.evaluate(node => { (node as HTMLElement).style.width = '720px' })
+    await pressLeavesAnswersInPlace(page, card)
+  })
+
+  test('in a Team’s Chat', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/preview.html?team-frame=needs-you&theme=light')
+    const team = page.locator('[data-frame-id="team-frame"]')
+    await team.locator('[data-slot="team-overview"]').getByRole('button', { name: 'Open Chat', exact: true }).click()
+    await pressLeavesAnswersInPlace(page, team.locator('[data-slot="approval-card"]'))
+  })
+})

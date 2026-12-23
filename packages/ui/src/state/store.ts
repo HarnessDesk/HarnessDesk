@@ -11127,10 +11127,12 @@ export class AppStore {
   }
 
   /**
-   * The reason for a refusal the person just gave, as their next message. It
-   * goes next — ahead of anything waiting, and past the hold a turn that the
-   * refusal itself ended would put on the queue — because it is the answer to
-   * what the agent asked. False when it did not get anywhere, as `queue`.
+   * The reason for a refusal the person just gave, in their own words. The
+   * host adds it to the running turn where the agent takes a message during
+   * one; otherwise it goes next — ahead of anything waiting, and past the hold
+   * a turn that the refusal itself ended would put on the queue — because it
+   * is the answer to what the agent asked. False when it did not get anywhere,
+   * as `queue`.
    */
   async queueDeclineReason(input: readonly UserContent[], key: SessionKey): Promise<boolean> {
     return this.#queue(input, key, undefined, undefined, true)

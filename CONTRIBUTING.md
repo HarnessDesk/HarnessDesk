@@ -17,6 +17,16 @@ pnpm app        # the Electron shell
 pnpm serve      # or headless, against a browser
 ```
 
+On Ubuntu 24.04, `pnpm app` can stop at Electron's sandbox helper ("The SUID
+sandbox helper binary was found, but is not configured correctly"): the system
+restricts unprivileged user namespaces, and a helper pnpm installs is not owned
+by root. Give it to root once, and again after an Electron update:
+
+```bash
+f=$(ls -d node_modules/.pnpm/electron@*/node_modules/electron/dist/chrome-sandbox)
+sudo chown root:root $f && sudo chmod 4755 $f
+```
+
 [docs/getting-started.md](docs/getting-started.md) covers signing in,
 registering ACP agents, and troubleshooting.
 
