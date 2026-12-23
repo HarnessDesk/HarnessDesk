@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import type { ContributionId, ExtensionEvent, SessionId } from '@harnessdesk/protocol'
 
 import { hookFailureReason, mergePermissions, PLUGIN_API_VERSION, type IosCapability } from '@harnessdesk/cordis-host'
+import { EXTENSION_PROTOCOL_VERSION } from '@harnessdesk/extension-protocol'
 
 import { PluginHostProcess, type SupervisedExtensionHost, type SupervisedExtensionHostOptions } from '../src/index.js'
 import { childrenGone, childrenUp, Hosts } from './hosts.js'
@@ -90,7 +91,7 @@ const until = async (predicate: () => boolean, timeoutMs = 10_000): Promise<void
   }
 }
 
-test('the plugin host handshake refuses protocol 35 and accepts protocol 36', { timeout: 5000 }, async (t) => {
+test('the plugin host handshake refuses an older protocol and accepts its own', { timeout: 5000 }, async (t) => {
   const child = spawn(process.execPath, [fileURLToPath(new URL('../src/child.js', import.meta.url))], { stdio: ['pipe', 'pipe', 'ignore'] })
   const lines = createInterface({ input: child.stdout })
   t.after(() => { lines.close(); child.kill() })
@@ -101,10 +102,11 @@ test('the plugin host handshake refuses protocol 35 and accepts protocol 36', { 
     return JSON.parse(String(line))
   }
 
-  const old = await hello(35)
-  assert.equal(old.id, 35)
+  const old = await hello(EXTENSION_PROTOCOL_VERSION - 1)
+  assert.equal(old.id, EXTENSION_PROTOCOL_VERSION - 1)
   assert.ok(old.error, 'a mixed build must be refused')
-  assert.deepEqual(await hello(36), { id: 36, result: { protocolVersion: 36, pid: child.pid } })
+  const own = EXTENSION_PROTOCOL_VERSION
+  assert.deepEqual(await hello(own), { id: own, result: { protocolVersion: own, pid: child.pid } })
 })
 
 test('a plugin runtime that disappears before spawn leaves the host usable', async t => {
