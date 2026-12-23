@@ -278,6 +278,8 @@ const boxedVariants = cva(
        which one won depended on load order. The indent moved to the `row`
        size for the same reason — it is the box's inset, not a state. */
     compoundVariants: [
+      // A standalone address can be wider than the panel that owns the link.
+      { variant: 'link', size: 'content-min', class: 'max-w-full [overflow-wrap:anywhere]' },
       /* Inline actions keep `content`'s sentence layout, but their clickable
          box takes the same padding and pull-back as `inline-link`. The
          target floor belongs to the primitive, not each sentence's caller. */

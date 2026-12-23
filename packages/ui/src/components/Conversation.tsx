@@ -636,8 +636,11 @@ export const Conversation = ({
     if (!scrollIntent.current) return
     markScrollIntent()
     delete element.dataset.autoscrolling
-    const distance = element.scrollHeight - element.scrollTop - element.clientHeight
-    setPinned(distance < NEAR_BOTTOM_PX)
+    // A short thread can overflow by less than the usual follow distance.
+    // Leave its upper half available for reading, even after scrollend.
+    const range = element.scrollHeight - element.clientHeight
+    const distance = range - element.scrollTop
+    setPinned(distance <= 1 || distance < Math.min(NEAR_BOTTOM_PX, range / 2))
   }, [markScrollIntent])
 
   // A reader who is selecting a word out of a streaming answer must not have
@@ -853,7 +856,7 @@ export const Conversation = ({
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void renameSubject() } }} />}</Field></FormStack>
         {renameError && <ActionError>{renameError}</ActionError>}
       </Dialog>}
-      {(header || teamMenuOwner) && session && <ConversationMenu key={key} owner={teamMenuOwner} folderActions={teamMenuOwner
+      {(header || teamMenuOwner) && session && <ConversationMenu key={`menu:${key}`} owner={teamMenuOwner} folderActions={teamMenuOwner
         ? close => pane && <PaneProvider scope={pane}><GitControl menu menuClose={close} onCreateBranch={setCreatingBranchRoot} onRemoveWorktree={() => setRemovingWorktree(true)} onBringHome={() => setBringingHome(true)} /></PaneProvider> : undefined} />}
 
       {mainContent ?? <>

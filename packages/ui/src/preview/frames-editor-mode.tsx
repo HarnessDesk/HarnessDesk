@@ -4,7 +4,7 @@ import { wholeTextDiff } from '../editor'
 import { useStore } from '../state/context'
 import type { AppStore } from '../state/store'
 
-export type EditorModeScene = 'conversation' | 'source' | 'changes' | 'preview' | 'ask' | 'conflict' | 'panel' | 'minimap' | 'deleted' | 'alias'
+export type EditorModeScene = 'conversation' | 'source' | 'changes' | 'preview' | 'ask' | 'conflict' | 'panel' | 'minimap' | 'deleted' | 'alias' | 'ledger'
 const fixtures = new WeakMap<AppStore, ReturnType<typeof installEditorModeFixture>>()
 export const editorModeFixture = (store: AppStore) => fixtures.get(store)
 
@@ -39,6 +39,13 @@ export function installEditorModeFixture(store: AppStore, scene: EditorModeScene
     [root]: [{ name: 'src', kind: 'directory' }, { name: 'docs', kind: 'directory' }, { name: 'README.md', kind: 'file' }, { name: 'unchanged.ts', kind: 'file' }],
     [`${root}/src`]: [{ name: 'auth.ts', kind: 'file' }, { name: 'checkout.ts', kind: 'file' }],
     [`${root}/docs`]: [{ name: 'retry.md', kind: 'file' }],
+  }
+  if (scene === 'ledger') {
+    const row = ['recorded', '/work/' + 'workspace/'.repeat(20), 'storefront-desktop', 'release/payment-retry/verify', 'a87d3ea589ba34b1cd89'.repeat(2), '#2713 MERGED', 'Verify the previous payment before retrying.'].join('\t')
+    const content = ['phase\tpath\trepo\tbranch\thead\tpr\tdetail', ...Array<string>(40).fill(row)].join('\n')
+    files.set(`${root}/ledger.tsv`, { content, hash: 'ledger', modifiedAt: 1 })
+    listings[root] = [...listings[root]!, { name: 'ledger.tsv', kind: 'file' },
+      { name: 'Storefront-release-candidate-client', kind: 'directory' }, { name: 'Storefront-release-candidate-server', kind: 'directory' }]
   }
   const request = store.transport.request.bind(store.transport)
   store.transport.request = (async (method: HostMethodName, params: HostParams<HostMethodName>) => {
@@ -98,10 +105,12 @@ export function installEditorModeFixture(store: AppStore, scene: EditorModeScene
     ],
   }] }), workspace: { ...snapshot.workspace!, path: '/work/storefront', name: 'storefront' } })
   if (scene === 'deleted') files.delete(path)
-  store.openEditorFile(subject, path, { keep: true, view: scene === 'changes' || scene === 'deleted' ? 'changes' : 'source' })
-  if (scene !== 'deleted') store.setEditorLiveDocument(subject, path, { base: { content: auth, hash: 'fixture-auth', truncated: false }, content: draft, pendingCreation: false })
-  store.openEditorFile(subject, readme)
-  store.selectEditorFile(subject, scene === 'preview' ? readme : path)
+  if (scene !== 'ledger') {
+    store.openEditorFile(subject, path, { keep: true, view: scene === 'changes' || scene === 'deleted' ? 'changes' : 'source' })
+    if (scene !== 'deleted') store.setEditorLiveDocument(subject, path, { base: { content: auth, hash: 'fixture-auth', truncated: false }, content: draft, pendingCreation: false })
+    store.openEditorFile(subject, readme)
+    store.selectEditorFile(subject, scene === 'preview' ? readme : path)
+  }
   store.setEditorExpandedFolders(subject, [`${root}/src`, `${root}/docs`])
   store.setWindowMode(scene === 'conversation' || scene === 'panel' ? 'conversation' : 'editor')
   if (scene === 'ask') {

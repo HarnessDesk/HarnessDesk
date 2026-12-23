@@ -63,11 +63,15 @@ const mountPane = async (path: string, content = '') => {
 }
 
 it('previews CSV and TSV files as tables with a Source switch', async () => {
+  const values = (selector: string) => [...container.querySelectorAll(selector)].map(one => one.textContent)
   await mountPane('/work/data.csv', 'a,b\n1,2\n')
-  expect([...container.querySelectorAll('th')].map(one => one.textContent)).toEqual(['a', 'b'])
-  expect([...container.querySelectorAll('button')].map(one => one.textContent)).toEqual(expect.arrayContaining(['Preview', 'Source']))
+  expect(values('thead th')).toEqual(['#', 'a', 'b'])
+  expect(values('th[scope=row]')).toEqual(['1'])
+  expect(values('button')).toEqual(expect.arrayContaining(['Preview', 'Source']))
   await mountPane('/work/data.tsv', 'x\ty\n1\t2\n')
-  expect(container.querySelectorAll('th')).toHaveLength(2)
+  expect(values('thead th')).toEqual(['#', 'x', 'y'])
+  expect(values('th[scope=row]')).toEqual(['1'])
+  expect(values('tbody td')).toEqual(['1', '2'])
 })
 
 it('says what has a preview for other files', async () => {

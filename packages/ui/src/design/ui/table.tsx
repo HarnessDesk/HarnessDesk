@@ -13,10 +13,14 @@ const Table = ({
   inset,
   density = variant === 'panel' || variant === 'settings' ? 'compact' : 'comfortable',
   rows = 'default',
+  numbered = false,
   ...props
 }: React.ComponentProps<'table'> & {
   density?: 'comfortable' | 'compact'
   rows?: 'default' | 'bare'
+  /** A numbered grid has a leading row header. Keep it and the column
+   * headings in view while either axis scrolls, including their intersection. */
+  numbered?: boolean
   containerClassName?: string
   /** Bounded page scroll owner, including its ref, events and data attributes. */
   viewport?: React.ComponentProps<'div'> & { [attribute: `data-${string}`]: unknown }
@@ -27,9 +31,11 @@ const Table = ({
   <div
     {...viewport}
     data-slot="table-container"
+    {...(numbered ? { 'data-scroll-affordance': '' } : {})}
     data-variant={variant}
     className={cn(
       'relative w-full overflow-x-auto',
+      numbered && '@container',
       viewport && 'max-h-(--hd-table-page-max-height) overflow-auto',
       variant === 'framed' && 'rounded-(--hd-radius) border border-(--hd-border-strong)',
       variant === 'panel' && 'rounded-(--hd-radius-sm) border border-(--hd-border)',
@@ -44,6 +50,13 @@ const Table = ({
       data-rows={rows}
       className={cn(
         'w-full caption-bottom border-collapse',
+        numbered && [
+          '[&_th]:bg-(--hd-card) [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-10',
+          '[&_thead_th]:inset-shadow-[0_-1px_var(--hd-border-strong)]',
+          '[&_tr>th:first-child]:sticky [&_tr>th:first-child]:start-0 [&_tr>th:first-child]:select-none',
+          '[&_thead_tr>th:first-child]:z-20 [&_tbody_th]:text-(--hd-muted-foreground)',
+          '[&_tbody_th]:inset-shadow-[-1px_0_var(--hd-border)]',
+        ],
         variant === 'panel' ? 'text-xs' : 'text-sm',
         inset === 'row' && '[&_tr>:first-child]:ps-(--hd-inset-row) [&_tr>:last-child]:pe-(--hd-inset-row)',
         variant === 'settings' && '[&_tr>:first-child]:ps-[var(--hd-card-inset,var(--hd-table-edge))] [&_tr>:last-child]:pe-[var(--hd-card-inset,var(--hd-table-edge))]',

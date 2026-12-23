@@ -119,8 +119,8 @@
 .dialog .action { min-height: var(--hd-btn-h); }
 
 .docked [data-part='decision-evidence'] svg { display: inline-block; vertical-align: middle; }
-/* The number keys work once the card holds the focus, and a press gives it the
-   focus: hidden, they keep their room, so no answer moves under the pointer. */
+/* Focus arrives on pointer down. Revealing the keycaps must leave the
+   same choice under the pointer until it is released. */
 .docked:not(:focus-within) .shortcut { visibility: hidden; }
 
 .queue {

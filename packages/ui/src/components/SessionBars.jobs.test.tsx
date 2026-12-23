@@ -64,3 +64,8 @@ it.each([null, 'https://example.com/'])('does not offer an address before a loca
     expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Stop'])
   } finally { done() }
 })
+
+it('uses the task clock for a server left running for days', () => {
+  const { host, done } = draw('completed', [{ ...server, startedAt: Date.now() - 432_060_000, server: { name: 'web', url: 'http://localhost:5733/' } }])
+  try { expect(host.textContent).toContain('120h 01m') } finally { done() }
+})
