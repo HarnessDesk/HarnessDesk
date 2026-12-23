@@ -43,7 +43,7 @@ const service = async (t, over = {}) => {
       const commit = state.builds[build[1] - 1]
       const cursor = new URL(request.url, 'http://localhost').searchParams.get('cursor')
       if (!cursor) return send(200, { text: `Command: install - ${state.config.install}\nHDCOMMIT ${commit}\n`, nextCursor: 'two', complete: false, status: 'IN_PROGRESS' })
-      return send(200, { text: state.end === undefined ? `HDRESULT pass sha=${commit} steps=none\n` : state.end, nextCursor: 'end', complete: true, status: 'FAILED' })
+      return send(200, { text: state.end === undefined ? `HDRESULT pass sha=${commit} steps=none end\n` : state.end, nextCursor: 'end', complete: true, status: 'FAILED' })
     }
     return send(200, { status: 'FAILED', failure: { type: 'TERMINAL_FAILURE' } })
   })
@@ -64,7 +64,7 @@ test('the VM script is valid shell, names the commit once and cannot be read as 
 
 test('the last verdict in a log is the one that counts', () => {
   assert.equal(verdict('no verdict here'), null)
-  assert.deepEqual(verdict(`HDRESULT pass sha=${sha} steps=none\n[time] HDRESULT fail sha=${sha} steps=build,smoke\n`), { passed: false, sha, steps: 'build,smoke' })
+  assert.deepEqual(verdict(`HDRESULT pass sha=${sha} steps=none end\n[time] HDRESULT fail sha=${sha} steps=build,smoke end\n`), { passed: false, sha, steps: 'build,smoke' })
 })
 
 test('a pass is read from the log even when the build itself ends as failed', async t => {
@@ -75,16 +75,16 @@ test('a pass is read from the log even when the build itself ends as failed', as
   assert.doesNotMatch(lines.join('\n'), /test-key/)
 })
 
-test('a verdict line cut by the end of a page is read whole', async t => {
-  const line = `HDRESULT fail sha=${sha} steps=swift-mac`
-  for (const cut of [line.length - 'mac'.length, line.length]) assert.equal(verdict(line.slice(0, cut)), null)
-  assert.equal(verdict(`${line}\r\n`).steps, 'swift-mac')
-  const { run } = await service(t, { end: line })
-  assert.equal((await run()).steps, 'swift-mac', 'a finished log needs no last line break')
+test('a verdict line cut short proves nothing, wherever the log ends', async t => {
+  const line = `HDRESULT fail sha=${sha} steps=swift-mac,build end`
+  for (let length = 0; length < line.length; length += 1) assert.equal(verdict(`${line.slice(0, length)}\n`), null, line.slice(0, length))
+  assert.equal(verdict(line).steps, 'swift-mac,build')
+  const { run } = await service(t, { end: line.slice(0, -' end'.length) })
+  await assert.rejects(run(), NotProven)
 })
 
 test('a failed test step is a failure, not an unproven run', async t => {
-  const { run } = await service(t, { end: `HDRESULT fail sha=${sha} steps=swift-mac\n` })
+  const { run } = await service(t, { end: `HDRESULT fail sha=${sha} steps=swift-mac end\n` })
   assert.deepEqual(await run(), { build: 'bld-1', passed: false, sha, steps: 'swift-mac' })
 })
 
@@ -94,7 +94,7 @@ test('a build that ends without a verdict proves nothing', async t => {
 })
 
 test('skipped Mac tests are not a pass', async t => {
-  const { run } = await service(t, { end: `Skipping iOS control tests\nHDRESULT skipped sha=${sha} steps=none\n` })
+  const { run } = await service(t, { end: `Skipping iOS control tests\nHDRESULT skipped sha=${sha} steps=none end\n` })
   await assert.rejects(run(), NotProven)
 })
 
@@ -125,7 +125,7 @@ test('a build that tested another commit is never taken for this one', async t =
   assert.equal((await once.run()).sha, sha)
   assert.deepEqual(once.state.builds, [other, sha])
 
-  const always = await service(t, { end: `HDRESULT pass sha=${other} steps=none\n` })
+  const always = await service(t, { end: `HDRESULT pass sha=${other} steps=none end\n` })
   await assert.rejects(always.run(), /another commit/)
 })
 
