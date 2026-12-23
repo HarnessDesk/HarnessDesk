@@ -152,15 +152,20 @@ const STATUS_PILL_TONE: Record<PaneStatus, Tone> = {
 
 const BOTTOM_TOLERANCE_PX = 1
 
+const focusOutset = (element: Element): number => {
+  const style = getComputedStyle(element)
+  return Math.max(0, (parseFloat(style.outlineWidth) || 0) + (parseFloat(style.outlineOffset) || 0))
+}
+
 // Tabbing to a visible row need not scroll at all. Follow small updates,
 // but stop before the next automatic scroll would clip the focused control.
-const wouldHideFocus = (scroller: HTMLElement): boolean => {
+const focusAtRisk = (scroller: HTMLElement): Element | null => {
   const focused = scroller.ownerDocument.activeElement
-  if (!focused || focused === scroller || !scroller.contains(focused) || !focused.matches(':focus-visible')) return false
+  if (!focused || focused === scroller || !scroller.contains(focused) || !focused.matches(':focus-visible')) return null
   const distance = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
-  if (distance <= 0) return false
+  if (distance <= 0) return null
   const view = scroller.getBoundingClientRect(), box = focused.getBoundingClientRect()
-  return box.bottom > view.top && box.top < view.bottom && box.top - distance < view.top
+  return box.bottom > view.top && box.top < view.bottom && box.top - distance - focusOutset(focused) < view.top ? focused : null
 }
 
 /**
@@ -567,6 +572,7 @@ export const Conversation = ({
   const focusedPaneNow = useRef(focusedPane)
   focusedPaneNow.current = focusedPane || keyboardHere === true
   const followTranscript = useRef<() => void>(() => {})
+  const keepInView = useRef<Element | null>(null)
   const lastTop = useRef(0)
   const scrollIntent = useRef(false)
   const scrollIntentTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -741,6 +747,17 @@ export const Conversation = ({
       : held.top
   }, [key, Boolean(mainContent), items, setPinned])
 
+  // Jump to latest takes space from the transcript. After it mounts, move
+  // only enough to reveal the control that stopped automatic following.
+  useLayoutEffect(() => {
+    const focused = keepInView.current
+    keepInView.current = null
+    const element = scroll.current
+    if (pinned || !focused || !element?.contains(focused) || focused !== element.ownerDocument.activeElement) return
+    const clipped = focused.getBoundingClientRect().bottom + focusOutset(focused) - element.getBoundingClientRect().bottom
+    if (clipped > 0) element.scrollTop += Math.ceil(clipped)
+  }, [pinned])
+
   // Layout effect so the jump happens in the same frame the content grows,
   // rather than as a visible lurch afterwards.
   const hasTranscript = items.length > 0 || Boolean(lineage || mainContent)
@@ -751,7 +768,9 @@ export const Conversation = ({
     let frame = 0
     const follow = () => {
       if (scrollIntent.current || !pinnedNow.current) return
-      if (wouldHideFocus(element)) {
+      const focused = focusAtRisk(element)
+      if (focused) {
+        keepInView.current = focused
         setPinned(false)
         return
       }

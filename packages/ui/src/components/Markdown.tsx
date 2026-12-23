@@ -487,7 +487,11 @@ export const Markdown = ({
         restoreReadingPosition.current ??= () => { transcript.scrollTop = position }
       }
     }
-    if (previous && (previous.hasDiagrams || diagrams.length > 0)) {
+    // Replacing the whole reply would discard keyboard focus on an
+    // unchanged link or copy button when the next paragraph arrives.
+    const focused = host.ownerDocument.activeElement
+    const keepFocus = focused && host.contains(focused) && focused.matches(':focus-visible')
+    if (previous && (previous.hasDiagrams || diagrams.length > 0 || keepFocus)) {
       const before = host.ownerDocument.createElement('template')
       const after = host.ownerDocument.createElement('template')
       before.innerHTML = previous.html

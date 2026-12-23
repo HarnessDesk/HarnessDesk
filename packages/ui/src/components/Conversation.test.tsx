@@ -1863,6 +1863,28 @@ it.each([20, 300])('follows a reply growing by %d px only while the focused row 
   } finally { vi.useRealTimers() }
 })
 
+it('makes room for a focused row at the bottom when Jump to latest appears', async () => {
+  render(rig(transcriptSession()).store)
+  const scroll = container.querySelector<HTMLElement>('[data-live-transcript]')!
+  const control = document.createElement('button')
+  scroll.appendChild(control)
+  const grow = growingTranscript(scroll)
+  scroll.getBoundingClientRect = () => new DOMRect(0, 100, 600, scroll.hasAttribute('data-following-end') ? 400 : 364)
+  control.style.outlineWidth = '2px'
+  control.style.outlineOffset = '2px'
+  control.getBoundingClientRect = () => new DOMRect(50, 464 - (scroll.scrollTop - 1200), 90, 28)
+  act(() => {
+    keyboardFocus(control)
+    grow(600)
+    scroll.dispatchEvent(new Event('scrollend'))
+  })
+  expect(jumpToLatest()).toBeDefined()
+  expect(document.activeElement).toBe(control)
+  expect(scroll.scrollTop).toBe(1232)
+  expect(control.getBoundingClientRect().bottom + 4).toBe(scroll.getBoundingClientRect().bottom)
+  await act(async () => {})
+})
+
 it.each(['scrollend', 'timeout'])('keeps following during downward momentum as content grows until %s', async end => {
   vi.useFakeTimers()
   try {

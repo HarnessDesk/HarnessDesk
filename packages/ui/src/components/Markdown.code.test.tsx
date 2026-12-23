@@ -30,17 +30,31 @@ afterEach(() => {
   notice.mockReset()
 })
 
-const render = (text: string): void => {
+const render = (text: string, streaming = false): void => {
   act(() => {
     root.render(
       <StoreProvider store={store}>
-        <Markdown text={text} />
+        <Markdown text={text} streaming={streaming} />
       </StoreProvider>,
     )
   })
 }
 
 describe('fenced code in prose', () => {
+  it('keeps keyboard focus on a finished code block as the reply continues', () => {
+    const code = '```sh\nls\n```'
+    render(code, true)
+    const copy = container.querySelector<HTMLButtonElement>('[data-copy-code]')!
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    copy.focus()
+    render(code + '\n\nAnother paragraph.', true)
+    expect(container.textContent).toContain('Another paragraph.')
+    expect(document.activeElement).toBe(copy)
+    render(code + '\n\nThe last paragraph.')
+    expect(document.activeElement).toBe(copy)
+    expect(container.textContent).toContain('The last paragraph.')
+  })
+
   it('draws the named language and a copy action in a header', () => {
     render('```ts\nconst opened = true\n```')
 
