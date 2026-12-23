@@ -156,6 +156,8 @@ const oneLine = text => String(text).replace(/[\u0000-\u001f\u007f]+/g, ' ')
 // Ordinary PRs spend at most four shards on inferred coverage. Edited specs are
 // mandatory even if they alone exceed the time budget; they still use four runners.
 export const PR_MAX_SHARDS = 4
+// A skipped browser job still needs a well-formed matrix.
+const NO_SHARDS = JSON.stringify([{ index: 1, name: 'not needed' }])
 export const PR_SHARD_SECONDS = 1000
 const catalogueMetrics = 'e2e/ui-system/metrics.spec.ts'
 const cataloguePatternInput = path => /^packages\/ui\/src\/design\/patterns\/[^\n]+\.(?:ts|tsx|css)$/.test(path)
@@ -207,7 +209,7 @@ function boundedSpecs(root, candidates, inputs, impact, graph, rotationKey = nul
   return { selected: selected.sort(), deferred: deferred.sort(), count, overBudget }
 }
 
-export function browserPlan(root, { browser, inputs, serverInputs, event, refName = '', tier = ciTier({ event, refName }), impact = null, unknownChange = false, unknownReason = 'change range unavailable', graph = null, packages = null, external = null, sha = '', before = '', completeSelection = false }) {
+export function browserPlan(root, { browser, inputs, serverInputs, event, refName = '', tier = ciTier({ event, refName }), impact = null, unknownChange = false, unknownReason = 'change range unavailable', graph = null, packages = null, external = null, sha = '', before = '', completeSelection = false, ownMachines = 0 }) {
   const all = specFiles(root).map(spec => `e2e/ui-system/${spec}`)
   let selected = null
   let basis = unknownChange ? `${unknownReason}; running every browser spec` : ''
@@ -266,14 +268,15 @@ export function browserPlan(root, { browser, inputs, serverInputs, event, refNam
   const bounded = !completeSelection && tier === 'bounded' && browser === 'all' && !unknownChange && !unnarrowedDevelopment && !executionConfig ? boundedSpecs(root, selected ?? all, inputs, impact, graph ?? repositoryGraph(root), globals.length > 0 ? sha || before : null) : null
   if (bounded && (selected !== null || bounded.deferred.length > 0)) selected = bounded.selected
   const count = browser === 'all'
-    ? bounded?.count ?? shardCount((selected ?? all).map(spec => spec.slice('e2e/ui-system/'.length)), recordedSeconds(root, matrix), { matrix })
+    ? bounded?.count ?? shardCount((selected ?? all).map(spec => spec.slice('e2e/ui-system/'.length)), recordedSeconds(root, matrix), { matrix, extra: ownMachines })
     : 0
+  const named = count > 0 ? deal((selected ?? all).map(spec => spec.slice('e2e/ui-system/'.length)), recordedSeconds(root, matrix), count) : []
   return {
     browser, matrix, count, tier, deferred: bounded?.deferred ?? [],
     // A run of the whole suite in both themes records what each spec ran, to plan the pull requests after it.
     record: browser === 'all' && matrix === 'full' && selected === null,
     specs: selected ? JSON.stringify(selected) : 'all',
-    shards: JSON.stringify(Array.from({ length: Math.max(1, count) }, (_, index) => index + 1)),
+    shards: count > 0 ? JSON.stringify(named.map(({ name }, index) => ({ index: index + 1, name }))) : NO_SHARDS,
     summary: `CI tier: ${tier}. ` + (browser === 'all'
       ? `Browser suite: ${selected ? `${selected.length} of ${all.length} specs` : `all ${all.length} specs`}, ${matrix === 'pr' ? 'pull-request' : 'full'} theme matrix, ${count} shard${count === 1 ? '' : 's'}.${basis ? ` ${basis.includes('map of') ? 'Selected by' : 'Not narrowed:'} ${basis}.` : ''}`
       : `Browser suite: ${browser === 'server' ? 'server-facing specs only' : 'not needed for this change'}.`) + (bounded?.overBudget ? ' Mandatory edited or reader specs exceed the planned time budget; all still run.' : '') + (bounded?.deferred.length ? ` Deferred to full tier (${bounded.deferred.length}): ${bounded.deferred.map(oneLine).join(', ')}.` : ''),
@@ -289,7 +292,7 @@ export function changePlanner(root) {
 
 // CI's merge commit names its base as HEAD^1. A local caller can name its merge
 // base instead, so theme and impact-map freshness answer for the same change.
-export function planChange(root, { event, paths, headBranch = '', refName = '', labels = [], map = null, baseRevision = 'HEAD^1', sha = '', before = '', completeSelection = false }, prepared = null) {
+export function planChange(root, { event, paths, headBranch = '', refName = '', labels = [], map = null, baseRevision = 'HEAD^1', sha = '', before = '', completeSelection = false, ownMachines = 0 }, prepared = null) {
   const tier = ciTier({ event, headBranch, refName, labels })
   const knownPaths = paths?.length > 0 && paths.every(path => path.length > 0 && !path.startsWith('/') && !path.split('/').includes('..') && !/[\u0000-\u001f\u007f]/.test(path))
   const inputs = prepared?.packages ?? uiPackages(root)
@@ -324,7 +327,7 @@ export function planChange(root, { event, paths, headBranch = '', refName = '', 
     }
   }
   const plan = browserPlan(root, {
-    browser: decision.browser, inputs: browserInputs, serverInputs, event, refName, tier, unknownChange, unknownReason, graph, packages: inputs, external, sha, before: before || baseRevision, completeSelection,
+    browser: decision.browser, inputs: browserInputs, serverInputs, event, refName, tier, unknownChange, unknownReason, graph, packages: inputs, external, sha, before: before || baseRevision, completeSelection, ownMachines,
     impact: map ? { map, baseFiles: () => filesAtBase(root, baseRevision), baseEnvironment: () => environmentAt(root, baseRevision) } : null,
   })
   return {
@@ -406,6 +409,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     map: mapFile ? readMap(mapFile) : null,
     baseRevision: developmentPush ? process.env.CI_BEFORE || 'HEAD^1' : 'HEAD^1',
     sha: process.env.GITHUB_SHA ?? '', before: process.env.CI_BEFORE ?? '',
+    ownMachines: /^\d$/.test(process.env.CI_OWN_MACHINES ?? '') ? Number(process.env.CI_OWN_MACHINES) : 0,
   })
   // A push of a tree a full run already passed in full — a batch head or the
   // release pull request, squash- or merge-landed onto a branch that had not
@@ -414,7 +418,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const provenBy = process.env.CI_PROVEN_BY ?? ''
   if (process.env.GITHUB_EVENT_NAME === 'push' && /^[1-9]\d*$/.test(provenBy)) {
     Object.assign(plan, {
-      browser: 'none', native: false, browser_specs: '[]', shard_count: 0, shards: '[1]', record: false,
+      browser: 'none', native: false, browser_specs: '[]', shard_count: 0, shards: NO_SHARDS, record: false,
       summary: `CI tier: ${plan.tier}. Full run ${provenBy} passed this exact tree, browser suite and native smoke included; they are not run again. Core CI still runs.`,
     })
   } else if (developmentPush) {

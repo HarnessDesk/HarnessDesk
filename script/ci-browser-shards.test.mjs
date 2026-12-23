@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
 
 import { splitServerSpecs } from './ci-server-split.mjs'
 import { REQUIRED_CHECKS } from './land-safe.mjs'
@@ -16,19 +17,44 @@ const job = (name) => {
   return match[1]
 }
 
-test('runner admission shares the input-selection job instead of queuing another prerequisite', () => {
+test('only as many browser shards as we have idle machines leave the hosted ones, decided in the input-selection job', () => {
   assert.doesNotMatch(workflow, /^  runners:$/m)
-  assert.match(job('changes'), /name: Pick the Linux runner/)
-  assert.match(job('changes'), /linux: \$\{\{ steps.pick.outputs.linux \}\}/)
-  for (const name of ['ui-typecheck', 'gates']) {
-    assert.match(job(name), /^    needs: changes$/m)
-    assert.match(job(name), /fromJSON\(needs.changes.outputs.linux\)/)
+  const changes = job('changes')
+  assert.ok(changes.indexOf('id: own') < changes.indexOf('id: paths'), 'the plan is made with the count in hand')
+  assert.match(changes, /own_machines: \$\{\{ steps\.own\.outputs\.idle \}\}/)
+  assert.match(changes, /CI_OWN_MACHINES: \$\{\{ steps\.own\.outputs\.idle \}\}/)
+  assert.equal(workflow.match(/self-hosted/g).length, 1, 'one job may name our machines')
+  const expression = job('ui-system-browser').match(/^    runs-on: \$\{\{ (.*) \}\}$/m)[1]
+  const machine = (index, own) => runInNewContext(expression, { matrix: { shard: { index } }, needs: { changes: { outputs: { own_machines: own } } }, fromJSON: JSON.parse })
+  for (const none of ['0', '', undefined]) assert.equal(machine(1, none), 'ubuntu-latest')
+  assert.deepEqual([1, 2, 3, 4].map(index => machine(index, '3') === 'ubuntu-latest'), [false, false, false, true])
+})
+
+test('a machine that is off, busy, near its stop or asked by a fork counts as none', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'own-machines-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const block = job('changes').match(/        id: own\n[\s\S]*?        run: \|\n([\s\S]*?)(?=\n      - )/)[1]
+  const idle = (reply, env = {}) => {
+    const output = join(folder, 'output')
+    writeFileSync(output, '')
+    const run = spawnSync('bash', ['-e', '-c', `gh() { ${reply}; }\ndate() { echo 0905; }\n${block}`], { encoding: 'utf8', env: {
+      ...process.env, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(folder, 'summary'), GITHUB_REPOSITORY: 'acme/desk', HEAD_REPOSITORY: 'acme/desk', RUNNER_STATUS_TOKEN: 'x', SELF_HOSTED_UNTIL: '1800', ...env,
+    } })
+    assert.equal(run.status, 0, run.stderr)
+    return readFileSync(output, 'utf8').trim()
   }
+  assert.equal(idle('echo 3'), 'idle=3')
+  assert.equal(idle('return 1'), 'idle=0')
+  assert.equal(idle('echo nonsense'), 'idle=0')
+  assert.equal(idle('echo 3', { HEAD_REPOSITORY: 'fork/desk' }), 'idle=0')
+  assert.equal(idle('echo 3', { RUNNER_STATUS_TOKEN: '' }), 'idle=0')
+  assert.equal(idle('echo 3', { SELF_HOSTED_UNTIL: '0900' }), 'idle=0')
+  assert.match(block, /\.status == "online" and \(\.busy \| not\)/)
 })
 
 test('browser CI uses the planner’s shard count and leaves time for setup and reports (#1140)', () => {
   const browser = job('ui-system-browser')
-  assert.match(browser, /^    name: UI system browser integration shard \$\{\{ matrix.shard \}\}\/\$\{\{ needs.changes.outputs.shard_count \}\}$/m)
+  assert.match(browser, /^    name: "Browser tests: \$\{\{ matrix\.shard\.name \}\}"$/m)
   // The matrix is the plan's own nonempty list, so the deal and the matrix cannot disagree.
   assert.match(browser, /^        shard: \$\{\{ fromJSON\(needs.changes.outputs.shards\) \}\}$/m)
   assert.match(browser, /^    timeout-minutes: 40$/m)
@@ -36,7 +62,7 @@ test('browser CI uses the planner’s shard count and leaves time for setup and 
   // every shard of a run reads the same matrix, selection and count, and an empty deal must never run the whole suite.
   assert.match(browser, /^      UI_SYSTEM_MATRIX: \$\{\{ needs.changes.outputs.matrix \}\}$/m)
   assert.match(browser, /^      UI_SYSTEM_SPECS: \$\{\{ needs.changes.outputs.browser_specs \}\}$/m)
-  assert.match(browser, /^          mapfile -t specs < <\(node script\/ci-browser-shards\.mjs \$\{\{ matrix\.shard \}\}\/\$\{\{ needs\.changes\.outputs\.shard_count \}\}\)$/m)
+  assert.match(browser, /^          mapfile -t specs < <\(node script\/ci-browser-shards\.mjs \$\{\{ matrix\.shard\.index \}\}\/\$\{\{ needs\.changes\.outputs\.shard_count \}\}\)$/m)
   assert.match(browser, /^          test "\$\{#specs\[@\]\}" -gt 0$/m)
   assert.match(browser, /^            node script\/ui-system-run\.mjs "\$\{specs\[@\]\}"$/m)
   assert.doesNotMatch(browser, /--shard=/)
@@ -64,12 +90,12 @@ test('the stable browser check requires every shard and keeps reports after fail
   assert.match(aggregate, /^    needs: \[changes, ui-system-build, ui-system-browser, ui-system-server, site-demo-engines\]$/m)
   assert.match(aggregate, /^    if: always\(\) && \(github\.event_name != 'pull_request' \|\| github\.event\.action != 'labeled' \|\| github\.event\.label\.name == 'full-ci'\)$/m)
   assert.match(aggregate, /SHARDS_RESULT: \$\{\{ needs.ui-system-browser.result \}\}/)
-  assert.match(job('ui-system-browser'), /- uses: actions\/upload-artifact@\S+\n        if: failure\(\) \|\| cancelled\(\)\n        with:\n          name: ui-system-browser-report-\$\{\{ matrix.shard \}\}/)
+  assert.match(job('ui-system-browser'), /- uses: actions\/upload-artifact@\S+\n        if: failure\(\) \|\| cancelled\(\)\n        with:\n          name: ui-system-browser-report-\$\{\{ matrix.shard.index \}\}/)
 })
 
 for (const [name, artifact, path] of [
   ['ui-system-build', 'ui-system-build-report', 'output/playwright/ui-system/'],
-  ['ui-system-browser', 'ui-system-browser-report-${{ matrix.shard }}', 'output/playwright/ui-system/'],
+  ['ui-system-browser', 'ui-system-browser-report-${{ matrix.shard.index }}', 'output/playwright/ui-system/'],
   ['ui-system-server', 'ui-system-server-report', 'output/playwright/ui-system/'],
   ['ui-system-native', 'ui-system-native-report', 'output/native-ui-system/'],
   ['site-demo-engines', 'site-demo-engines-report', 'output/playwright/site-demo-engines/'],
@@ -345,7 +371,7 @@ test('a full run records what each spec ran, and only a pull request that runs p
   assert.match(browser, /^          if \[ "\$RECORD" = "true" \]; then\n            mkdir -p output\/ui-impact\n            UI_IMPACT_DIR="\$PWD\/output\/ui-impact" pnpm test:ui-system --tsconfig script\/ui-impact\/tsconfig\.json "\$\{specs\[@\]\}"$/m)
   // The tests each spec has are listed beside the records, so a partial record is told from a complete one.
   assert.match(browser, /pnpm --silent test:ui-system --list --reporter=json "\$\{specs\[@\]\}" > "output\/ui-impact\/expected-\$UI_IMPACT_SHARD\.json"/)
-  assert.match(browser, /- uses: actions\/upload-artifact@\S+\n        if: success\(\) && needs\.changes\.outputs\.record == 'true'\n        with:\n          name: ui-impact-\$\{\{ matrix\.shard \}\}\n          path: output\/ui-impact\//)
+  assert.match(browser, /- uses: actions\/upload-artifact@\S+\n        if: success\(\) && needs\.changes\.outputs\.record == 'true'\n        with:\n          name: ui-impact-\$\{\{ matrix\.shard\.index \}\}\n          path: output\/ui-impact\//)
 })
 
 test('the map is made from a clean full run, kept by main and development, and restored with the branch preferred', () => {
@@ -446,7 +472,7 @@ test('development push diff fetches before beyond checkout depth and computes th
     // disposable clone while finally removes it. Apply before the initial fetch too.
     git(['clone', '--config', 'maintenance.auto=false', '--config', 'gc.auto=0', '--depth=2', '--no-checkout', `file://${root}`, clone])
     assert.notEqual(spawnSync('git', ['cat-file', '-e', `${before}^{commit}`], { cwd: clone }).status, 0)
-    const block = job('changes').match(/        run: \|\n([\s\S]*?)          # A pushed tree that a full run already passed/)?.[1]
+    const block = job('changes').match(/        id: paths\n[\s\S]*?        run: \|\n([\s\S]*?)          # A pushed tree that a full run already passed/)?.[1]
     assert.ok(block, 'workflow diff preparation')
     const execute = (event, revision, ref = 'development') => spawnSync('bash', ['-e', '-o', 'pipefail', '-c', block + '\nprintf "%s\\n" "$theme"'], {
       cwd: clone, encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: directory, EVENT_NAME: event, CI_REF_NAME: ref, CI_BEFORE: revision },

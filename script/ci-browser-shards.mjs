@@ -5,8 +5,8 @@
 // shard gets, and a test here takes anywhere from two seconds to three
 // minutes: six shards of about the same count took from ten to twenty minutes,
 // and the job was as slow as its slowest. This deals the spec *files* out by
-// the time they took instead, longest first onto the lightest shard, so the
-// shards finish together.
+// topic and by the time they took instead, so the shards finish together and
+// each is named for what it runs.
 //
 //   node script/ci-browser-shards.mjs 3/8     the specs shard 3 of 8 runs, one path per line
 //   node script/ci-browser-shards.mjs --count  how many shards the work in the environment needs
@@ -45,7 +45,8 @@ const SPEC = /\.spec\.[cm]?[jt]sx?$/
 // needs fewer runners; each unnecessary shard repeats that setup.
 export const SHARD_SECONDS = 1500
 export const MAX_SHARDS = 20
-// Keep every planned PR shard within the runner budget.
+// The most of the account's hosted Linux machines one PR-matrix run may take. Idle
+// machines of our own come on top of it (`extra`), one shard each.
 export const PR_MATRIX_MAX_SHARDS = 12
 export const PR_MATRIX_SHARD_SECONDS = 600
 
@@ -80,7 +81,7 @@ export function recordedSeconds(root, matrix = 'full') {
 
 // How many shards the given specs need: enough that each carries about
 // SHARD_SECONDS, at least one, at most MAX_SHARDS.
-export function shardCount(specs, seconds, { matrix = 'full', target = matrix === 'pr' ? PR_MATRIX_SHARD_SECONDS : SHARD_SECONDS, max = matrix === 'pr' ? PR_MATRIX_MAX_SHARDS : MAX_SHARDS } = {}) {
+export function shardCount(specs, seconds, { matrix = 'full', extra = 0, target = matrix === 'pr' ? PR_MATRIX_SHARD_SECONDS : SHARD_SECONDS, max = matrix === 'pr' ? Math.min(MAX_SHARDS, PR_MATRIX_MAX_SHARDS + extra) : MAX_SHARDS } = {}) {
   const typical = median(Object.values(seconds)) ?? 1
   const total = specs.reduce((sum, spec) => sum + (seconds[spec] ?? typical), 0)
   // Never more shards than specs: a shard with nothing to run fails the workflow's guard against an empty deal.
@@ -100,19 +101,114 @@ export function selectedSpecs(root, selection = process.env.UI_SYSTEM_SPECS) {
   return all.filter(spec => named.includes(spec))
 }
 
-// Longest first, each onto the shard with the least so far (the first of equals
-// wins), which keeps the heaviest shard within the longest single spec of the
-// lightest. Deterministic, so the shards of one run never disagree.
+// What each spec is about, in the words the job list shows. The first pattern
+// that matches wins, and neighbours in this list share a machine when a topic is
+// too small to fill one, so related topics stand next to each other.
+const TOPICS = [
+  ['Hover areas', /^hover-bounds|^sidebar-hover/],
+  ['Sidebar', /^sidebar|^frame-contract-(left|sidebar)|^signin|^browser-pane-footer|^row-|^sortable-list/],
+  ['Page layout', /^frame-contract-(page|top-bar|lists|settings)|^frame-page|^page-|^detail-head|^one-|^header-|^no-horizontal/],
+  ['Settings and accounts', /^settings|^account|^runtime|^defaults|^storage|^first-run|^front-door|^usage|^quota|^window-limits|^model-/],
+  ['Dashboard', /^dashboard|^frame-contract-dashboard|^needs-you|^notice|^frame-contract-reconcile/],
+  ['Teams', /^team|^finished-teams|^board|^frame-contract-team|^room|^gone-room|^group-stall|^goal|^intake|^new-team|^agents-window|^frame-contract-agents|^side-by-side|^comparison|^race|^optional-judge/],
+  ['Lead', /^lead/],
+  ['Flows and runs', /^flow|^run|^stop-run|^saved-run|^steer|^template|^shape-graph|^background-task|^failed-test/],
+  ['Library and plugins', /^library|^mcp|^skill|^capability|^plugin|^catalogue|^frame-contract-(library|plugins)/],
+  ['Git and review', /^git|^review|^repository|^diff|^changes|^archive-worktrees|^new-worktree|^remove-worktree|^worktree|^publication|^provenance|^file|^frame-contract-review|^findings|^issue|^evidence/],
+  ['Editor and tools', /^editor|^write-once|^terminal|^tool|^frame-(contract-tools|tool)|^right-panel|^narrow-right|^panel|^inspector|^compact|^annotate/],
+  ['Chat', /^chats|^conversation|^message|^transcript|^live-transcript|^reply|^code-block|^trajectory|^reading|^context|^frame-contract-conversation|^cjk|^faces/],
+  ['Composer', /^composer|^shared-composer|^project|^frame-contract-(composer|palette)/],
+  ['Menus and dialogs', /^menu|^submenu|^dialog|^approval|^confirm|^popup|^frame-contract-(menus|dialogs|wide-menu|info)|^focus|^surface|^list-row|^reduced-motion/],
+  ['Popups', /^frame-contract-popup/],
+  ['Window layouts', /^frame-contract-(work|nonwork)/],
+  ['Earlier fixes', /^frame|^round1|^sweep|^taste/],
+  ['Design rules', /^rules|^guides|^preview-coverage|^container|^edge|^alignment|^metrics|^visual|^vertical|^css|^clock|^target|^key-value|^tables/],
+]
+const OTHER = TOPICS.length
+
+export function topicOf(spec) {
+  const index = TOPICS.findIndex(([, pattern]) => pattern.test(spec))
+  return index === -1 ? OTHER : index
+}
+
+const topicName = index => TOPICS[index]?.[0] ?? 'Other screens'
+
+// A shard is named for what it runs: up to three topics, in list order, leaving
+// out any that is under a tenth of its time. When a topic fills more than one shard, each also names its longest spec, which is
+// what tells them apart, so no name needs a number.
+function names(shards, weight) {
+  const plain = shards.map(({ specs, load }) => {
+    const share = topic => specs.filter(spec => topicOf(spec) === topic).reduce((sum, spec) => sum + weight(spec), 0)
+    const topics = [...new Set(specs.map(topicOf))].filter(topic => share(topic) >= load / 10).sort((a, b) => a - b).map(topicName)
+    return topics.length > 3 ? `${topics.slice(0, 3).join(', ')} and more` : topics.join(', ')
+  })
+  return plain.map((name, index) => {
+    if (plain.filter(other => other === name).length === 1) return name
+    const longest = shards[index].specs.reduce((best, spec) => weight(spec) > weight(best) ? spec : best)
+    return `${name}: ${longest.replace(SPEC, '').replace(/^frame-contract-/, '').replaceAll('-', ' ')}`
+  })
+}
+
+// A cut can only fall between neighbours, so one long spec may leave its shard
+// heavy. Hand single specs from the heaviest shard to the lightest while that
+// lowers the longest time and the heaviest is over a twentieth above the mean.
+function even(shards, weight) {
+  const mean = shards.reduce((sum, shard) => sum + shard.load, 0) / shards.length
+  for (;;) {
+    const heavy = shards.reduce((most, shard) => shard.load > most.load ? shard : most)
+    const light = shards.reduce((least, shard) => shard.load < least.load ? shard : least)
+    if (heavy.load <= mean * 1.05) return
+    // The spec that brings the two closest together.
+    const after = spec => Math.max(heavy.load - weight(spec), light.load + weight(spec))
+    const spec = heavy.specs.reduce((best, one) => after(one) < after(best) ? one : best)
+    if (heavy.specs.length === 1 || after(spec) >= heavy.load) return
+    heavy.specs.splice(heavy.specs.indexOf(spec), 1)
+    heavy.load -= weight(spec)
+    light.specs = [...light.specs, spec].sort()
+    light.load += weight(spec)
+  }
+}
+
+// Specs in topic order, cut into neighbouring runs whose loads are as even as
+// they can be; the high power makes the heaviest one count most. A shard is then about something, and a
+// failure's job name says where to look. Deterministic, so the shards of one run
+// never disagree.
 export function plan(specs, seconds, total) {
   const typical = median(Object.values(seconds)) ?? 1
   const weight = spec => seconds[spec] ?? typical
-  const shards = Array.from({ length: total }, () => ({ load: 0, specs: [] }))
-  for (const spec of [...specs].sort((a, b) => weight(b) - weight(a) || (a < b ? -1 : 1))) {
-    const lightest = shards.reduce((best, shard) => shard.load < best.load ? shard : best)
-    lightest.load += weight(spec)
-    lightest.specs.push(spec)
+  const ordered = [...specs].sort((a, b) => topicOf(a) - topicOf(b) || (a < b ? -1 : 1))
+  const count = Math.min(total, ordered.length)
+  const before = [0]
+  for (const spec of ordered) before.push(before.at(-1) + weight(spec))
+  // best[end]: the least cost of the first `end` specs in the shards cut so far.
+  let best = before.map((_, end) => end === 0 ? 0 : Infinity)
+  const cuts = []
+  for (let shard = 1; shard <= count; shard += 1) {
+    const next = before.map(() => Infinity)
+    const cut = before.map(() => 0)
+    for (let end = shard; end <= ordered.length - (count - shard); end += 1) {
+      for (let start = end - 1; start >= shard - 1; start -= 1) {
+        const load = before[end] - before[start]
+        const alone = load ** 8
+        const cost = best[start] + alone
+        if (cost < next[end]) { next[end] = cost; cut[end] = start }
+        else if (alone > next[end]) break
+      }
+    }
+    best = next
+    cuts.push(cut)
   }
-  return shards.map(shard => ({ load: shard.load, specs: shard.specs.sort() }))
+  const shards = []
+  for (let shard = count, end = ordered.length; shard > 0; shard -= 1) {
+    const start = cuts[shard - 1][end]
+    shards.unshift({ load: before[end] - before[start], specs: ordered.slice(start, end).sort() })
+    end = start
+  }
+  even(shards, weight)
+  const named = names(shards, weight)
+  const dealt = shards.map((shard, index) => ({ name: named[index], ...shard }))
+  while (dealt.length < total) dealt.push({ name: 'Nothing to run', load: 0, specs: [] })
+  return dealt
 }
 
 // Two-worker-equivalent seconds per spec out of shard jobs' `list` reporter lines:
@@ -132,7 +228,7 @@ export function secondsFromLogs(logs) {
       const plain = text.replace(/\u001b\[[0-9;]*m/g, '')
       // `gh run view --log` puts `<job>\t<step>\t` before every line; a plain shard log has no such prefix.
       const prefix = /^([^\t]+)\t[^\t]*\t/.exec(plain)
-      if (prefix && !/^UI system browser integration shard \d+\/\d+$/.test(prefix[1])) continue
+      if (prefix && !/^(?:Browser tests: .+|UI system browser integration shard \d+\/\d+)$/.test(prefix[1])) continue
       const key = prefix?.[1] ?? 'plain'
       const running = /\bRunning \d+ tests? using (\d+) workers?\b/.exec(plain)
       if (running && Number(running[1]) > 0) workers.set(key, Number(running[1]))

@@ -229,7 +229,7 @@ test('a pull request without a map samples the suite in the PR matrix within fou
   assert.ok(JSON.parse(run.browser_specs).length < specFiles(real).length)
   assert.equal(run.matrix, 'pr')
   assert.ok(Number(run.shard_count) >= 1 && Number(run.shard_count) <= 4, run.shard_count)
-  assert.deepEqual(JSON.parse(run.shards), Array.from({ length: Number(run.shard_count) }, (_, index) => index + 1))
+  assert.deepEqual(JSON.parse(run.shards).map(shard => shard.index), Array.from({ length: Number(run.shard_count) }, (_, index) => index + 1))
 })
 
 test('the pull-request matrix never needs more shards than the whole of main', () => {
@@ -287,7 +287,7 @@ test('an unreadable PR change list uses a bounded sample', () => {
 
 test('a pull request that only edits one spec runs that spec in the PR matrix on one shard', () => {
   const run = plan(['e2e/ui-system/row-box.spec.ts'])
-  assert.deepEqual([run.browser, run.browser_specs, run.matrix, run.shard_count, run.shards], ['all', '["e2e/ui-system/row-box.spec.ts"]', 'pr', '1', '[1]'])
+  assert.deepEqual([run.browser, run.browser_specs, run.matrix, run.shard_count, run.shards], ['all', '["e2e/ui-system/row-box.spec.ts"]', 'pr', '1', '[{"index":1,"name":"Sidebar"}]'])
 })
 
 test('a changed helper runs every spec that imports it, and only those', () => {
@@ -336,7 +336,7 @@ test('a spec edit beside a host change also runs the server-facing specs', () =>
 
 test('the outputs are well formed on a run that skips the browser job', () => {
   const run = plan(['docs/architecture.md'])
-  assert.deepEqual([run.browser, run.shard_count, run.shards], ['none', '0', '[1]'])
+  assert.deepEqual([run.browser, run.shard_count, run.shards], ['none', '0', '[{"index":1,"name":"not needed"}]'])
 })
 
 // A map of the real repository, made up: every spec ran the button, and `row-box.spec.ts` alone ran BringHome.
@@ -663,7 +663,7 @@ test('a development push runs reached UI specs against the before revision', () 
 
 test('a development push touching only docs selects no browser or native job', () => {
   const run = cliPlan(['docs/architecture.md'], 'push', { CI_REF_NAME: 'development' })
-  assert.deepEqual([run.tier, run.browser, run.native, run.shard_count, run.shards, run.record], ['bounded', 'none', 'false', '0', '[1]', 'false'])
+  assert.deepEqual([run.tier, run.browser, run.native, run.shard_count, run.shards, run.record], ['bounded', 'none', 'false', '0', '[{"index":1,"name":"not needed"}]', 'false'])
   assert.match(run.summary, /not needed for this change/)
 })
 
