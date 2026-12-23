@@ -1610,25 +1610,23 @@ rules:
      *
      * Every Seat a front-door start asks for needs a held ceiling, and an ACP
      * fixture can never report holding one — documented in
-     * `docs/agent-capabilities.md` — so a camera-only desk refused every seat
-     * here before #927. `implementer` (`prefer: [claude-code, codex,
-     * cursor]`) reaches its one seatable candidate on the built-in Codex
-     * adapter instead, on by default since #927 (`NATIVE_CODEX`,
+     * `docs/agent-capabilities.md` — so the built-in Codex adapter is the only
+     * agent this rig can seat, on by default since #927 (`NATIVE_CODEX`,
      * `config.mjs`), answering over the same `fake-codex.mjs` fixture every
-     * `adapter-codex` test already runs against.
+     * `adapter-codex` test already runs against. The Flow is therefore one with
+     * no step that needs a second kind of agent: New Team will not start a
+     * review nobody here could take (#2829).
      */
-    'front-door': { expect: 'Ship it once every specialist approves', run: async () => {
+    'front-door': { expect: 'Build it once the plan is agreed', run: async () => {
       await cdp.eval(`${STORE}.openWorkspace(${q(REPO)})`, 120_000)
       await sleep(1200)
       const picker = await openNewTeam()
-      // "Independent review" is a plain-project shape this repository ships
-      // (`packages/server/flows/independent-review.yml`) whose seed role,
-      // `implementer`, is the exact Agent the native-Codex seating in #927's
-      // own regression proves holds. Any other project-context shipped shape
-      // would seat the same way; this one is first in the catalogue's own
-      // order.
-      if (!(await clickScrolled('Independent review', picker))) {
-        throw new Error('no "Independent review" shape in the front door catalogue')
+      // A plain-project shape this repository ships (`packages/server/flows/alignment.yml`):
+      // an agent proposes, a person agrees, an agent builds. It is past the picker's first three.
+      if (!(await clickScrolled('All Flows', picker))) throw new Error('no All Flows control in the front door catalogue')
+      await sleep(200)
+      if (!(await clickScrolled('Alignment', picker))) {
+        throw new Error('no "Alignment" shape in the front door catalogue')
       }
       // The task is present before a Flow is selected. Wait for the chosen
       // Flow's actual seating form, after its source has been previewed,
@@ -1647,26 +1645,14 @@ rules:
         if (button && button.getAttribute('aria-expanded') !== 'true') button.click()
         return button?.getAttribute('aria-expanded') === 'true'
       })()`), Boolean)
-      if (!(await fill('Done when · optional', 'Ship it once every specialist approves'))) {
+      if (!(await fill('Done when · optional', 'Build it once the plan is agreed'))) {
         throw new Error('no sentence field in the front door')
       }
       // Start Team is refused until the dry run this fill just changed comes back
       // held with no error — the same seating #927's own regression proves.
-      // When the rig cannot show which provider a writer uses, the dry run
-      // asks once whether the reviewing role's model comes from another company (#2316);
-      // the person here answers yes once, as the shipped shape intends. The
-      // answer is a toggle, so the poll must not click it again while the
-      // dry run it restarted is still checking.
       await waitForSnapshot(
         () => cdp.eval(`(() => {
-          const buttons = [...document.querySelectorAll(${q(`${picker} button`)})]
-          const ask = buttons.find((one) => /^(Yes, a different kind|.+ uses another company’s model)$/.test(one.textContent?.trim() ?? '') && !one.disabled)
-          if (ask && !window.__hdShotsAnsweredIndependence) {
-            window.__hdShotsAnsweredIndependence = true
-            ask.click()
-            return false
-          }
-          const button = buttons.find((one) => one.textContent?.trim() === 'Start Team')
+          const button = [...document.querySelectorAll(${q(`${picker} button`)})].find((one) => one.textContent?.trim() === 'Start Team')
           return Boolean(button) && !button.disabled
         })()`),
         Boolean,
@@ -1674,8 +1660,8 @@ rules:
       if (!(await click('Start Team', picker))) {
         throw new Error('no enabled Start Team button in the front door')
       }
-      await waitForSnapshot(() => cdp.eval(`document.body.innerText.includes('Ship it once every specialist approves')`), Boolean)
-      // The seated Implementer starts its own scripted turn the moment it
+      await waitForSnapshot(() => cdp.eval(`document.body.innerText.includes('Build it once the plan is agreed')`), Boolean)
+      // The first seated agent starts its own scripted turn the moment it
       // holds the seat, and settles on the approval it asks for a moment
       // after the Goal page itself is on screen — long enough that a
       // photograph taken right on `waitForSnapshot`'s own success can still
