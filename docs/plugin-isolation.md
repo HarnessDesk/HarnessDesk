@@ -385,7 +385,8 @@ to have signed (`ctx.http.fetch(url, { auth: { secret } })`) is checked,
 signed and made in the host: the secret must be declared, the host must be
 in the network grant and in the secret's pinned hosts if it has any, the
 request must go over `https:` (or to a loopback address), and only then is the
-stored value read. The header is built there, the request does
+stored value read. The credential is put there in `Authorization`, or in the
+header or query parameter the declaration names, the request does
 not follow a redirect, and the answer the plugin gets has the credential
 replaced with `[secret]` wherever it appears. `ctx.secrets.describe` answers
 whether a secret is set, whose it is and its role; the value crosses to the
@@ -688,6 +689,7 @@ says it opens in the HarnessDesk app.
 | `ctx.fs` in a job's own folder (proposed) | `storage`, and `files` in `proposedApi` | host | pipe | the lease of the running job, which names the folder (required) |
 | `ctx.store` (proposed) | `storage`, and `store` in `proposedApi` | host, in its data folder | pipe, as the plugin whose data it is | the project of the lease's checkout, else of the open workspace |
 | `ctx.http` | `network.hosts` | host | pipe | — |
+| `ctx.binary` (proposed) | `network.hosts`, and `binary` in `proposedApi`; with `auth`, `secrets` in `proposedApi` too | host, which measures the body before it is decoded and the answer as it arrives | pipe | none; a running job's Stop ends its requests, as it does for `ctx.http` |
 | `ctx.shell` | `shell` | host | pipe | lease's checkout, else the open workspace |
 | `ctx.browser` | `browser` | host's browser, a page per plugin and profile | pipe | lease (required) |
 | `ctx.editor` | `editor` | host's editor plane | pipe | — |

@@ -96,6 +96,10 @@ export interface PluginManifestSecret {
   readonly kind: PluginSecretKind
   /** The hosts it may be sent to. Absent: any host the network grant allows. */
   readonly hosts?: readonly string[]
+  /** For a `bearer` secret a service takes as an API key: the header that carries it as it is, such as `X-Api-Key`. */
+  readonly header?: string
+  /** Or the query parameter that carries it. Prefer a header where the service takes one: an address is written in logs. */
+  readonly query?: string
   /** The raw-read grant: the plugin may read the value itself with `ctx.secrets.read`. */
   readonly read?: boolean
 }

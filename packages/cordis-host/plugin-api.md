@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.7.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.8.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -746,19 +746,23 @@ readonly PluginManifestPermissions.workspace?: {…}
 readonly PluginManifestPermissions.workspace.read?: boolean
 readonly PluginManifestPermissions.workspace.write?: boolean
 PluginManifestSecret: interface
+readonly PluginManifestSecret.header?: string
 readonly PluginManifestSecret.hosts?: readonly string[]
 readonly PluginManifestSecret.kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
 readonly PluginManifestSecret.label?: string
 readonly PluginManifestSecret.name: string
+readonly PluginManifestSecret.query?: string
 readonly PluginManifestSecret.read?: boolean
 PluginRequirements: interface
 readonly PluginRequirements.os?: readonly ("linux" | "macos" | "windows")[]
 readonly PluginRequirements.programs?: readonly string[]
 PluginSecretDeclaration: interface
+readonly PluginSecretDeclaration.header?: string
 readonly PluginSecretDeclaration.hosts?: readonly string[]
 readonly PluginSecretDeclaration.kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
 readonly PluginSecretDeclaration.label: string
 readonly PluginSecretDeclaration.name: string
+readonly PluginSecretDeclaration.query?: string
 readonly PluginSecretDeclaration.read?: true
 PluginSource: type = { readonly commit: string; readonly directory?: string; readonly kind: "git"; readonly ref: string; readonly url: string } | { readonly integrity?: string; readonly kind: "npm"; readonly specifier: string; readonly version?: string } | { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string }
 PointerOptions: interface
@@ -934,6 +938,19 @@ ArtifactsApi: interface
 ArtifactsApi.list: (filter?: { readonly job?: string; readonly kind?: ArtifactKind }) => Promise<readonly ArtifactFacts[]>
 ArtifactsApi.open: (reference: string, range?: ArtifactRange) => Promise<Uint8Array<ArrayBufferLike>>
 ArtifactsApi.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
+BinaryApi: interface
+BinaryApi.fetch: (url: string, init?: BinaryRequestInit) => Promise<BinaryResponse>
+BinaryRequestInit: interface
+readonly BinaryRequestInit.auth?: HttpAuth
+readonly BinaryRequestInit.body?: Uint8Array<ArrayBufferLike> | string
+readonly BinaryRequestInit.headers?: Readonly<Record<string, string>>
+readonly BinaryRequestInit.maxBytes?: number
+readonly BinaryRequestInit.method?: string
+readonly BinaryRequestInit.timeoutMs?: number
+BinaryResponse: interface
+readonly BinaryResponse.bytes: Uint8Array<ArrayBufferLike>
+readonly BinaryResponse.headers: Readonly<Record<string, string>>
+readonly BinaryResponse.status: number
 ConfigApi: interface
 ConfigApi.get: () => Promise<Readonly<Record<string, unknown>>>
 ConsentAnsweredBy: type = "deadline" | "host" | "person" | "policy"
@@ -969,6 +986,7 @@ FlowsApi: interface
 FlowsApi.define: (id: string, spec: { readonly source: string }) => () => void
 readonly HarnessContext.app: AppApi
 readonly HarnessContext.artifacts: ArtifactsApi
+readonly HarnessContext.binary: BinaryApi
 readonly HarnessContext.config: ConfigApi
 readonly HarnessContext.consent: ConsentApi
 readonly HarnessContext.files: FilesApi

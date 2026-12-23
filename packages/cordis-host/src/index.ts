@@ -12,6 +12,7 @@ export type { ServerEngine, ServerRequest } from './servers.js'
 export { ArtifactStore, artifactKindOf, artifactMimeType, readRetention, type ArtifactPutRequest } from './artifact-store.js'
 export { PluginStore, PLUGIN_STORE_LIMITS, STORE_PROPOSAL, clearPluginStore, setPluginStore, type PluginStoreOptions, type StoreApi } from './plugin-store.js'
 export { FILES_PROPOSAL, type FilesApi } from './files.js'
+export { BINARY_BYTES_LIMIT, BINARY_PROPOSAL, type BinaryApi, type BinaryRequestInit, type BinaryResponse } from './binary.js'
 export { FLOWS_PROPOSAL, PLUGIN_FLOW_LIMIT, isPluginFlowId, isPluginFlowSource, type FlowsApi } from './flows.js'
 export { JobBoard, RESTARTED_WHILE_QUEUED, RESTARTED_WHILE_RUNNING, SHUT_DOWN_WHILE_RUNNING, type JobRun, type JobRunner, type JobStart, type JobStopper, type LogRead, type ReaderLogRead } from './job-board.js'
 export {
@@ -43,7 +44,7 @@ export {
 export { ExtensionKernel, failureText, hookFailureReason, mergePermissions, type HarnessPlugin, type KernelLogger, type KernelOptions, type PluginAppManifest, type PluginManifest } from './kernel.js'
 export { MAX_HOOK_TIMEOUT_MS } from './services.js'
 export { PermissionDenied, PermissionGate, hostAllowed, pathWithin } from './permissions.js'
-export { appStoreConnectJwt, describeSecret, readHttpAuth, readSecret, SECRETS_PROPOSAL, setPluginSecretVault, setTokenEndpointPolicy, signedFetch, type HttpAuth, type PluginSecretDescription, type PluginSecretVault, type SecretsApi, type SecretsOwner } from './secrets.js'
+export { appStoreConnectJwt, describeSecret, readHttpAuth, readSecret, SECRETS_PROPOSAL, setPluginSecretVault, setTokenEndpointPolicy, type HttpAuth, type PluginSecretDescription, type PluginSecretVault, type SecretsApi, type SecretsOwner } from './secrets.js'
 export { ContributionStore } from './store.js'
 export { admitToolWorkspace, canonicalRoot, canonicalScopeQuery, TOOL_CHECKOUT_CHANGED, toolWorkspaceFor, withToolWorkspace } from './workspace-scope.js'
 export {

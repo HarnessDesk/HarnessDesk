@@ -176,7 +176,10 @@ import type {
 //    serves them only to a process whose plugin it gave the `store` or the
 //    `files` proposal, takes the plugin from the pipe and the project and the
 //    job's own folder from the lease, and is told none of them by the child.
-export const EXTENSION_PROTOCOL_VERSION = 37
+// 38 adds the `binary` capability call: an http call whose body may be base64
+//    (`encoding`), with `maxBytes` for the answer, whose bytes come back as
+//    base64. Served only to a process whose plugin has the `binary` proposal.
+export const EXTENSION_PROTOCOL_VERSION = 38
 
 const MAX_HOOK_FAILURE_LENGTH = 2_000
 
@@ -492,6 +495,8 @@ export type CapabilityCall =
   | { readonly kind: 'fs'; readonly method: 'readBytes'; readonly path: string; readonly range?: { readonly offset?: number; readonly length?: number } }
   | { readonly kind: 'fs'; readonly method: 'mkdir'; readonly path: string }
   | { readonly kind: 'http'; readonly url: string; readonly init?: CapabilityHttpInit }
+  /** `ctx.binary.fetch`: `encoding` says the body is bytes, as base64; the answer's `bytes` always are. */
+  | { readonly kind: 'binary'; readonly url: string; readonly init?: CapabilityHttpInit & { readonly encoding?: 'base64'; readonly maxBytes?: number } }
   | { readonly kind: 'shell'; readonly command: string; readonly args?: readonly string[]; readonly options?: { readonly cwd?: string; readonly timeoutMs?: number } }
   | { readonly kind: 'android'; readonly method: string; readonly args: readonly unknown[] }
   /** `ctx.secrets`: whether a declared secret is set, or (with the raw-read grant) its value. */

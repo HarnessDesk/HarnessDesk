@@ -1,6 +1,7 @@
 import { pluginInstanceId, type PluginPermissions } from '@harnessdesk/protocol'
 
 import { ANDROID_METHODS, AndroidDevices, type AndroidMethod } from './android.js'
+import { BINARY_BYTES_LIMIT, BINARY_PROPOSAL, binaryFetch } from './binary.js'
 import {
   FILE_BYTES_LIMIT,
   fsExists,
@@ -11,6 +12,7 @@ import {
   fsWrite,
   httpFetch,
   shellRun,
+  type BinaryCall,
   type CapabilityRequest,
   type FileRange,
   type HttpRequestInit,
@@ -77,6 +79,17 @@ const httpInit = (value: unknown): HttpRequestInit => {
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 
+/** The longest base64 may be for this many bytes: it is read by its length before it is decoded. */
+const base64Chars = (bytes: number): number => Math.ceil(bytes / 3) * 4
+
+const binaryInit = (value: unknown): BinaryCall => {
+  const init = httpInit(value)
+  const { encoding, maxBytes } = isRecord(value) ? value : {} as Record<string, unknown>
+  if (encoding !== undefined && (encoding !== 'base64' || init.body === undefined || !BASE64.test(init.body))) throw malformed()
+  if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || (maxBytes as number) < 0)) throw malformed()
+  return { ...init, ...(encoding === 'base64' ? { encoding } : {}), ...(maxBytes === undefined ? {} : { maxBytes: maxBytes as number }) }
+}
+
 const fileRange = (value: unknown): FileRange | undefined => {
   if (value === undefined) return undefined
   if (!isRecord(value)) throw malformed()
@@ -133,6 +146,10 @@ export const readCapabilityRequest = (value: unknown): CapabilityRequest => {
       if (typeof value['url'] !== 'string') throw malformed()
       return { kind: 'http', url: value['url'], init: httpInit(value['init']) }
     }
+    case 'binary': {
+      if (typeof value['url'] !== 'string') throw malformed()
+      return { kind: 'binary', url: value['url'], init: binaryInit(value['init']) }
+    }
     case 'shell': {
       if (typeof value['command'] !== 'string') throw malformed()
       const args = value['args'] ?? []
@@ -168,16 +185,17 @@ export const readCapabilityRequest = (value: unknown): CapabilityRequest => {
   }
 }
 
-/** The proposed API a request belongs to, when it belongs to one. */
-const proposalOf = (request: CapabilityRequest): string | undefined => {
+/** The proposed APIs a request belongs to: none for the stable services as they always were. */
+const proposalsOf = (request: CapabilityRequest): readonly string[] => {
   switch (request.kind) {
-    case 'secrets': return SECRETS_PROPOSAL
-    case 'http': return request.init?.auth !== undefined ? SECRETS_PROPOSAL : undefined
-    case 'store': return STORE_PROPOSAL
+    case 'secrets': return [SECRETS_PROPOSAL]
+    case 'http': return request.init?.auth !== undefined ? [SECRETS_PROPOSAL] : []
+    case 'binary': return request.init?.auth !== undefined ? [BINARY_PROPOSAL, SECRETS_PROPOSAL] : [BINARY_PROPOSAL]
+    case 'store': return [STORE_PROPOSAL]
     case 'fs':
       return request.method === 'mkdir' || request.method === 'readBytes' || (request.method === 'write' && (request.encoding !== undefined || request.folders === true))
-        ? FILES_PROPOSAL : undefined
-    default: return undefined
+        ? [FILES_PROPOSAL] : []
+    default: return []
   }
 }
 
@@ -190,7 +208,8 @@ const proposalOf = (request: CapabilityRequest): string | undefined => {
  */
 export const capabilityWorkMs = (call: CapabilityRequest): number => {
   switch (call.kind) {
-    case 'http': return call.init?.timeoutMs ?? 30_000
+    case 'http':
+    case 'binary': return call.init?.timeoutMs ?? 30_000
     case 'shell': return call.options?.timeoutMs ?? 30_000
     case 'android': return 180_000
     default: return 30_000
@@ -250,8 +269,7 @@ export class PluginCapabilityHost {
     // Part of a proposed API, such as `ctx.secrets` or a signed request.
     // Whether this plugin was given it is the host's record, never the
     // child's word, and it is asked before anything is read or sent.
-    const proposed = proposalOf(request)
-    if (proposed !== undefined) {
+    for (const proposed of proposalsOf(request)) {
       try {
         this.assertProposal(proposed)
       } catch (error) {
@@ -276,8 +294,7 @@ export class PluginCapabilityHost {
         switch (request.method) {
           case 'read': return fsRead(runtime, owner, request.path!)
           case 'write': {
-            // Read by its length before it is decoded: base64 is four characters for three bytes.
-            if (request.encoding === 'base64' && request.content.length > Math.ceil(FILE_BYTES_LIMIT / 3) * 4) throw new Error('One write is at most 64 MB.')
+            if (request.encoding === 'base64' && request.content.length > base64Chars(FILE_BYTES_LIMIT)) throw new Error('One write is at most 64 MB.')
             const content = request.encoding === 'base64' ? Buffer.from(request.content, 'base64') : request.content
             return fsWrite(runtime, owner, request.path, content, request.folders === true ? { folders: true } : {})
           }
@@ -289,6 +306,14 @@ export class PluginCapabilityHost {
         break
       case 'http':
         return httpFetch(owner, request.url, request.init, this.shellHost().signal)
+      case 'binary': {
+        const { encoding, body, ...init } = request.init ?? {}
+        if (encoding === 'base64' && (body?.length ?? 0) > base64Chars(BINARY_BYTES_LIMIT)) throw new Error('One request sends at most 64 MB.')
+        const answer = await binaryFetch(owner, request.url, {
+          ...init, ...(body === undefined ? {} : { body: encoding === 'base64' ? new Uint8Array(Buffer.from(body, 'base64')) : body }),
+        }, this.shellHost().signal)
+        return { ...answer, bytes: Buffer.from(answer.bytes.buffer, answer.bytes.byteOffset, answer.bytes.byteLength).toString('base64') }
+      }
       case 'shell':
         return shellRun(runtime, owner, request.command, request.args, request.options, this.shellHost())
       case 'android': {

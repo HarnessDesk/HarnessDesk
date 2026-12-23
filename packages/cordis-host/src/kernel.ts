@@ -85,6 +85,7 @@ import './run-record.js'
 // And the `store` and `files` proposals.
 import './plugin-store.js'
 import './files.js'
+import './binary.js'
 import { install, inspect, listInstalled, loadInstalled, readInstalledForReview, uninstall } from './installer.js'
 import { updateReview } from './plugin-updates.js'
 import { manifestDigest as digestOf } from './plugin-consent.js'

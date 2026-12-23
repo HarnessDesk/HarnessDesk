@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -118,6 +119,27 @@ test('a job writes bytes into its own folder, with no permission to change the p
   assert.deepEqual(made.map((facts) => facts.name), ['clip.bin'])
   assert.deepEqual([...await kit.readArtifact(made[0]!.id)], [0, 255, 128])
   assert.deepEqual(done.result, { reference: made[0]!.reference, byteLength: 3 })
+})
+
+test('a job sends and keeps bytes from a service, and refuses more of them than it asked for', async (t) => {
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'image/png')
+    request.pipe(response)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve) }))
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1/images`
+  const kit = await startKit()
+  t.after(() => kit.dispose())
+  await kit.load(SAMPLE)
+  const done = await kit.settled(await kit.startJob('fetch', { url, bytes: [137, 80, 0, 255], most: 4 }))
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  const [made] = kit.artifacts({ job: done.id })
+  assert.deepEqual([...await kit.readArtifact(made!.id)], [137, 80, 0, 255])
+  assert.deepEqual(done.result, { status: 200, type: 'image/png', reference: made!.reference })
+  const more = await kit.settled(await kit.startJob('fetch', { url, bytes: [137, 80, 0, 255], most: 3 }))
+  assert.equal(more.state, 'failed')
+  assert.match(more.error ?? '', /longer than 3 bytes/)
 })
 
 test('another agent the plugin asks answers from a recording, and an ask the recording does not have is refused', async (t) => {

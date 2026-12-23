@@ -132,9 +132,13 @@ test('a secret is a signing line, and reading it is a line of its own', () => {
   assert.deepEqual(describePermissions(grant({ secrets: [
     { name: 'asc', label: 'App Store Connect key', kind: 'asc-jwt', hosts: ['api.appstoreconnect.apple.com'] },
     { name: 'token', label: 'Deploy token', kind: 'bearer', read: true },
+    { name: 'maps', label: 'Maps key', kind: 'bearer', header: 'X-Api-Key', hosts: ['maps.acme.dev'] },
+    { name: 'images', label: 'Images key', kind: 'bearer', query: 'key' },
   ] })), [
     'Sign requests to api.appstoreconnect.apple.com with the "App Store Connect key" secret you enter for it',
     'Sign requests with the "Deploy token" secret you enter for it',
+    'Sign requests to maps.acme.dev with the "Maps key" secret you enter for it, in the X-Api-Key header',
+    'Sign requests with the "Images key" secret you enter for it, in the web address as "key"',
     'Read the value of the "Deploy token" secret itself',
   ])
 })

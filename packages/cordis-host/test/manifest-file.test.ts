@@ -40,7 +40,7 @@ const NESTED = {
 } as const
 /** The fields of one entry of a list, read as `list[].field`. */
 const LISTS = {
-  'permissions.secrets': { name: true, label: true, kind: true, hosts: true, read: true } satisfies Fields<PluginManifestSecret>,
+  'permissions.secrets': { name: true, label: true, kind: true, hosts: true, header: true, query: true, read: true } satisfies Fields<PluginManifestSecret>,
   actions: { id: true, sentence: true, undoable: true, audience: true, default: true, fromNowOn: true } satisfies Fields<PluginActionDeclaration>,
 } as const
 
@@ -88,7 +88,7 @@ const everything: PluginManifestFile = {
     workspace: { read: true, write: true }, shell: true, network: { hosts: ['api.example.com'] },
     agents: { invoke: true }, ui: { contribute: true }, browser: true, computer: true, ios: true,
     android: true, editor: true, team: true, forge: { publish: true, write: true },
-    secrets: ['deploy-token', { name: 'store', label: 'Store key', kind: 'asc-jwt', hosts: ['api.acme.dev'], read: true }],
+    secrets: ['deploy-token', { name: 'store', label: 'Store key', kind: 'asc-jwt', hosts: ['api.acme.dev'], read: true }, { name: 'maps', kind: 'bearer', header: 'X-Api-Key' }, { name: 'images', kind: 'bearer', query: 'key' }],
     app: true, storage: true,
   },
   configSchema: { type: 'object', properties: {} },

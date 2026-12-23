@@ -93,6 +93,16 @@ export const plugin = {
       },
     })
 
+    // Bytes from a service: fetched, and kept as they came.
+    ctx.jobs.define('fetch', {
+      title: 'Fetch',
+      async run(input, job) {
+        const answer = await ctx.binary.fetch(input.url, { method: 'POST', body: new Uint8Array(input.bytes), maxBytes: input.most })
+        const made = await job.artifacts.put({ name: 'answer.bin', bytes: answer.bytes })
+        return { status: answer.status, type: answer.headers['content-type'], reference: made.reference }
+      },
+    })
+
     // Bytes the plugin makes itself: into the job's own folder, then kept.
     ctx.jobs.define('pack', {
       title: 'Pack',

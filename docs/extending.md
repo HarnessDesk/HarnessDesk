@@ -71,7 +71,8 @@ never runs half-wired.
 | `ctx.ui` | Panels, rows, and settings sections; `ctx.ui.blocks` writes a panel's blocks, and a panel can also be a card in the phone app |
 | `ctx.app` | Proposed: the plugin's side of its own screen, to answer its page's calls and post it events. Name `"app"` in `proposedApi` to get it; see [A screen of its own](#a-screen-of-its-own) |
 | `ctx.fs` | Filesystem access, confined to the checkout the call runs in; with the `files` proposed API, `write` takes bytes and makes folders, and a job reaches its own folder. See [data and files](#data-and-files) |
-| `ctx.http` | Network access, limited to declared hosts; with the `secrets` proposed API, `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret |
+| `ctx.http` | Network access, limited to declared hosts; with the `secrets` proposed API, `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret. The answer is text; for bytes see `ctx.binary` |
+| `ctx.binary` | A request whose body and answer are bytes: an image, a recording, an archive. A proposed API: name `binary` in `proposedApi`; it is held to the same `network` grant. See [bytes over the network](#bytes-over-the-network) |
 | `ctx.shell` | Running a program, arguments never shell-interpreted |
 | `ctx.pictures` | Save a PNG in the invoking conversation with a browser, simulator or Android grant. A browser or simulator grant permits comparison. Reporting requires the browser grant. |
 | `ctx.servers` | Manage named development servers in the calling conversation’s checkout with the shell permission |
@@ -120,6 +121,31 @@ permissions: {
 granted is refused, not followed. A hop to another origin drops the request's
 `Authorization` and `Cookie` headers.
 
+A request a job makes ends when the job is stopped, whether it is still waiting
+for the answer or part of the way through it, and the call rejects.
+
+#### Bytes over the network
+
+`ctx.http.fetch` reads its answer as text, which damages anything that is not.
+`ctx.binary`, a [proposed API](#proposed-apis), sends and reads bytes:
+
+```ts
+const answer = await ctx.binary.fetch('https://api.example.com/v1/images', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ prompt: 'a lighthouse' }),   // or a Uint8Array
+  auth: { secret: 'images' },                         // needs `secrets` too
+  maxBytes: 20_000_000,
+})
+await job.artifacts.put({ name: 'lighthouse.png', bytes: answer.bytes })
+```
+
+The answer is `{ status, headers, bytes }`. Everything else is as it is for
+`ctx.http.fetch`: the `network` grant at every hop, the time limit, signing and
+a job's Stop. A body may be up to 64 MB each way. An answer longer than that, or
+than the smaller `maxBytes` you name, is refused and its connection closed
+rather than cut short, so what you get is always the whole of it.
+
 #### Secrets
 
 A plugin that talks to a service with a credential declares the secret, and
@@ -162,15 +188,25 @@ secrets: [
   { name: 'play', label: 'Google Play', kind: 'google-service-account' },
   { name: 'ci', label: 'CI login', kind: 'basic', read: true },
   { name: 'deploy', label: 'Deploy token', kind: 'bearer' },
+  { name: 'maps', label: 'Maps API key', kind: 'bearer', header: 'X-Api-Key' },
+  { name: 'images', label: 'Images API key', kind: 'bearer', query: 'key' },
 ]
 ```
 
 | `kind` | The person enters | The host sends |
 | --- | --- | --- |
-| `bearer` | a token | `Authorization: Bearer <token>` |
+| `bearer` | a token or an API key | `Authorization: Bearer <token>`, or the value alone in the `header` or `query` the declaration names |
 | `basic` | a username and password | `Authorization: Basic …` |
 | `asc-jwt` | an issuer ID, key ID and `.p8` private key | a fresh ES256 JWT for each request, as App Store Connect expects |
 | `google-service-account` | a service account's JSON key | an OAuth access token, exchanged at the account's token endpoint for the scopes the request names, and reused until a minute before it expires |
+
+A service that takes an API key somewhere other than `Authorization` is still a
+`bearer` secret. `header` names the header the key goes in, and `query` the
+parameter it is added to the address as; a declaration names one of them, not
+both, and the install sentence says which. Prefer `header` when the service
+accepts either, because services often keep the addresses they were asked for in
+their logs. Headers the request itself is built from, such as `Host`, `Cookie`
+and `Content-Length`, cannot be named. These two fields need plugin API 1.8.
 
 The plugin asks the host to sign a request; it never sees the value or the
 header:
@@ -185,8 +221,8 @@ request's host must be in the `network` grant and, when the declaration pins
 `hosts`, in those as well. A signed request goes over `https:`, or plain `http:`
 only to `localhost`, `127.0.0.1` or `[::1]` for a dev server on the same
 machine; anything else is refused before it is sent. Unlike an unsigned request, it does not
-follow redirects: the plugin gets the redirect back. Any `Authorization` header the plugin set is
-replaced, and if the service echoes the credential (as it is, escaped or
+follow redirects: the plugin gets the redirect back. A header the plugin set where
+the host puts the credential is replaced, a query parameter it set there is refused, and if the service echoes the credential (as it is, escaped or
 base64-encoded), the plugin sees `[secret]` in its place.
 
 `ctx.secrets.describe(name)` answers `{ set, owner, role }`: whether the person
@@ -1973,7 +2009,7 @@ runtime and the plugin as registered there, which owns them.
 `harnessdesk plugin inspect` lists the proposals a desk offers, and whether
 each runs there.
 
-This version offers eleven: `app`, the plugin's side of its own screen
+This version offers twelve: `app`, the plugin's side of its own screen
 ([A screen of its own](#a-screen-of-its-own)); `jobs` and `artifacts`
 ([jobs and artifacts](#jobs-and-artifacts)); `consent`, its say before a step
 ([steps that wait for a person](#steps-that-wait-for-a-person)); `notify`, a
@@ -1981,6 +2017,8 @@ note on the person's phone ([a note on the phone](#a-note-on-the-phone));
 `runRecord`, the project's [run record](#the-run-record);
 `secrets`, which adds `ctx.secrets` and `auth` on `ctx.http.fetch`: requests
 the host signs with the secrets the plugin declares ([Secrets](#secrets));
+`binary`, requests that carry bytes
+([bytes over the network](#bytes-over-the-network));
 `config`, its settings for the project a call runs in
 ([project settings and pins](#project-settings-and-pins)); `flows`, the Flows
 it ships ([Contributing Flows](#contributing-flows)); and `store` and `files`, the data it keeps and the bytes and folders

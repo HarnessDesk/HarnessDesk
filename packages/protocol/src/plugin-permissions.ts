@@ -74,7 +74,9 @@ export const describePermissions = (permissions: PluginPermissions): string[] =>
   // the plugin itself is a grant of its own, so it is a line of its own.
   for (const secret of permissions.secrets) {
     const where = secret.hosts && secret.hosts.length > 0 ? ` to ${secret.hosts.join(', ')}` : ''
-    out.push(`Sign requests${where} with the "${secret.label}" secret you enter for it`)
+    // A key in the address is in the service's own logs too, so where it goes is said.
+    const how = secret.header ? `, in the ${secret.header} header` : secret.query ? `, in the web address as "${secret.query}"` : ''
+    out.push(`Sign requests${where} with the "${secret.label}" secret you enter for it${how}`)
   }
   for (const secret of permissions.secrets) {
     if (secret.read) out.push(`Read the value of the "${secret.label}" secret itself`)

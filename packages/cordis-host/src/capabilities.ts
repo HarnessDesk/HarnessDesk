@@ -9,7 +9,7 @@ import { assertFilesProposal, FILES_PROPOSAL } from './files.js'
 import type { HostRuntime, RegisteredPlugin } from './runtime.js'
 import { pathWithin, PermissionGate } from './permissions.js'
 import { currentJobFolder, currentJobSignal, currentShellWorkspace } from './shell-workspace.js'
-import { assertSecretsProposal, signedFetch, type HttpAuth, type SecretsMethod } from './secrets.js'
+import { assertSecretsProposal, redact, signedExchange, type HttpAuth, type SecretsMethod } from './secrets.js'
 
 /**
  * Capability-scoped access to the outside world.
@@ -44,6 +44,7 @@ export type CapabilityRequest =
   | { readonly kind: 'fs'; readonly method: 'readBytes'; readonly path: string; readonly range?: FileRange }
   | { readonly kind: 'fs'; readonly method: 'mkdir'; readonly path: string }
   | { readonly kind: 'http'; readonly url: string; readonly init?: HttpRequestInit }
+  | { readonly kind: 'binary'; readonly url: string; readonly init?: BinaryCall }
   | { readonly kind: 'shell'; readonly command: string; readonly args?: readonly string[]; readonly options?: ShellOptions }
   | { readonly kind: 'android'; readonly method: string; readonly args: readonly unknown[] }
   | { readonly kind: 'secrets'; readonly method: SecretsMethod; readonly name: string }
@@ -248,27 +249,62 @@ export const MAX_PLUGIN_REDIRECTS = 5
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308])
 
+/** A request on its way out: `ctx.http.fetch`'s, or one whose body is bytes (`binary.ts`). */
+export interface OutgoingRequest extends Omit<HttpRequestInit, 'body'> {
+  readonly body?: string | Uint8Array
+}
+
+/** A `ctx.binary.fetch` as it crosses the pipe: bytes in the body are base64. */
+export interface BinaryCall extends HttpRequestInit {
+  readonly encoding?: 'base64'
+  readonly maxBytes?: number
+}
+
 /**
- * Fetches a URL the plugin's manifest allows.
+ * Runs a request, and the reading of its answer, until the first of three
+ * ends: its own time limit, the plugin process that made it going, and the
+ * Stop of the job it was made in.
+ *
+ * Timeouts are mandatory rather than optional: a plugin awaiting a hung
+ * request inside a tool call would stall the agent's turn.
+ */
+export const withDeadline = async <T>(timeoutMs: number | undefined, stopped: AbortSignal | undefined, body: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs ?? 30_000)
+  const signals = [controller.signal, stopped, currentJobSignal()].filter((one) => one !== undefined)
+  try {
+    return await body(AbortSignal.any(signals))
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** An answer's headers, with a secret it echoed taken out. */
+export const seenHeaders = (response: Response, hidden: readonly string[]): Record<string, string> => {
+  const seen: Record<string, string> = {}
+  response.headers.forEach((value, key) => {
+    seen[key] = redact(value, hidden)
+  })
+  return seen
+}
+
+/**
+ * Sends a request the plugin's manifest allows, and reads its answer with `read`.
  *
  * Redirects are followed here, one hop at a time, rather than by `fetch`:
  * each hop's address is held to the plugin's network grant before it is
  * requested, so a request never ends up at a host the plugin was not granted.
  * A hop to another origin drops the plugin's `Authorization` and `Cookie`
- * headers, as a browser does.
- *
- * Timeouts are mandatory rather than optional: a plugin awaiting a hung
- * request inside a tool call would stall the agent's turn. `stopped` ends it
- * sooner: the parent passes its plugin process's lifetime, so a request does
- * not go on after the plugin that made it has gone.
+ * headers, as a browser does. A request signed with a secret is sent by
+ * `secrets.ts`, which follows none.
  */
-export const httpFetch = async (owner: RegisteredPlugin, url: string, init: HttpRequestInit = {}, stopped?: AbortSignal): Promise<HttpResponse> => {
-  if (init.auth !== undefined) return signedFetch(owner, url, init, stopped)
+export const exchange = async <T>(
+  owner: RegisteredPlugin, url: string, init: OutgoingRequest, stopped: AbortSignal | undefined,
+  read: (response: Response, hidden: readonly string[]) => Promise<T>,
+): Promise<T> => {
+  if (init.auth !== undefined) return signedExchange(owner, url, init, stopped, read)
   owner.gate.assertNetwork(url)
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 30_000)
-  const signal = stopped ? AbortSignal.any([controller.signal, stopped]) : controller.signal
-  try {
+  return withDeadline(init.timeoutMs, stopped, async (signal) => {
     let target = url
     let method = init.method ?? 'GET'
     let body = init.body
@@ -277,18 +313,12 @@ export const httpFetch = async (owner: RegisteredPlugin, url: string, init: Http
       const response = await fetch(target, {
         method,
         ...(headers ? { headers } : {}),
-        ...(body === undefined ? {} : { body }),
+        ...(body === undefined ? {} : { body: body as NonNullable<RequestInit['body']> }),
         redirect: 'manual',
         signal,
       })
       const location = response.headers.get('location')
-      if (!REDIRECTS.has(response.status) || location === null) {
-        const seen: Record<string, string> = {}
-        response.headers.forEach((value, key) => {
-          seen[key] = value
-        })
-        return { status: response.status, headers: seen, body: await response.text() }
-      }
+      if (!REDIRECTS.has(response.status) || location === null) return await read(response, [])
       await response.body?.cancel()
       if (hops >= MAX_PLUGIN_REDIRECTS) {
         throw new Error(`${new URL(url).host} redirected more than ${MAX_PLUGIN_REDIRECTS} times; the request was stopped.`)
@@ -315,10 +345,14 @@ export const httpFetch = async (owner: RegisteredPlugin, url: string, init: Http
       }
       target = next.href
     }
-  } finally {
-    clearTimeout(timer)
-  }
+  })
 }
+
+/** `ctx.http.fetch`: a request, and its answer as text. */
+export const httpFetch = (owner: RegisteredPlugin, url: string, init: HttpRequestInit = {}, stopped?: AbortSignal): Promise<HttpResponse> =>
+  exchange(owner, url, init, stopped, async (response, hidden) => ({
+    status: response.status, headers: seenHeaders(response, hidden), body: redact(await response.text(), hidden),
+  }))
 
 export class HttpService extends Service {
   static [Service.tracker] = tracker('http')

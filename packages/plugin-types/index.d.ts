@@ -1,5 +1,5 @@
 /**
- * The HarnessDesk plugin API, version 1.7.0: what `ctx` offers (`HarnessContext`),
+ * The HarnessDesk plugin API, version 1.8.0: what `ctx` offers (`HarnessContext`),
  * the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json`
  * (`PluginManifestFile`).
  *
@@ -12,7 +12,7 @@
 declare const brand: unique symbol
 
 /** The plugin API version these declarations describe; `engines.harnessdesk` in a manifest names a range of it. */
-export type PluginApiVersion = '1.7.0'
+export type PluginApiVersion = '1.8.0'
 
 export type AndroidAction = { center: PixelPoint; durationMs: number; endDistance: number; frameId?: string; kind: "pinch"; startDistance: number } | { durationMs: number; frameId?: string; from: PixelPoint; kind: "swipe"; to: PixelPoint } | { durationMs: number; frameId?: string; kind: "longPress"; x: number; y: number } | { frameId?: string; kind: "drag"; path: readonly TimedPoint[] } | { kind: "rotateDevice"; orientation: IosOrientation }
 
@@ -980,10 +980,12 @@ export interface PluginManifestPermissions {
 }
 
 export interface PluginManifestSecret {
+  readonly header?: string
   readonly hosts?: readonly string[]
   readonly kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
   readonly label?: string
   readonly name: string
+  readonly query?: string
   readonly read?: boolean
 }
 
@@ -993,10 +995,12 @@ export interface PluginRequirements {
 }
 
 export interface PluginSecretDeclaration {
+  readonly header?: string
   readonly hosts?: readonly string[]
   readonly kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
   readonly label: string
   readonly name: string
+  readonly query?: string
   readonly read?: true
 }
 
@@ -1246,6 +1250,28 @@ export interface ArtifactsApi {
 }
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface BinaryApi {
+  fetch: (url: string, init?: BinaryRequestInit) => Promise<BinaryResponse>
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface BinaryRequestInit {
+  readonly auth?: HttpAuth
+  readonly body?: Uint8Array<ArrayBufferLike> | string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly maxBytes?: number
+  readonly method?: string
+  readonly timeoutMs?: number
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface BinaryResponse {
+  readonly bytes: Uint8Array<ArrayBufferLike>
+  readonly headers: Readonly<Record<string, string>>
+  readonly status: number
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface ConfigApi {
   get: () => Promise<Readonly<Record<string, unknown>>>
 }
@@ -1313,6 +1339,7 @@ export interface FlowsApi {
 export interface ProposedApis {
   readonly app: AppApi
   readonly artifacts: ArtifactsApi
+  readonly binary: BinaryApi
   readonly config: ConfigApi
   readonly consent: ConsentApi
   readonly files: FilesApi
