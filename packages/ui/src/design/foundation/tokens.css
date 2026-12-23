@@ -995,7 +995,7 @@ body {
   --hd-diagram-light-line: var(--hdp-static-grey-600);
   --hd-diagram-light-edge: var(--hdp-static-grey-300);
   --hd-code-edge: var(--hd-hairline);
-  --hd-code-radius: var(--hd-radius);
+  --hd-code-radius: var(--hd-plate-radius); /* desk: 10px → 12px, a code block takes the corner every card has */
   --hd-code-inset: var(--hd-space-3);
   --hd-code-text: var(--hd-text-xs);
   --hd-code-line: var(--hd-line-sm);
@@ -1625,13 +1625,12 @@ body[data-hd-interface='studio'][data-hd-dark-theme] {
   --hd-ring-muted: color-mix(in srgb, var(--hd-ring) 55%, transparent);
 }
 
-/* The Settings menu keeps the working sidebar's 32px rows, 1px apart, and the
-   control radius. Icon to label is the sidebar's own 8px, so a label starts
-   at 40 in every mode of the left column. */
+/* The Settings menu keeps the working sidebar's 32px rows and their corner,
+   1px apart. Icon to label is the sidebar's own 8px, so a label starts at 40
+   in every mode of the left column. */
 [data-left-settings] {
   --hd-left-row-h: 32px;
   --hd-left-row-gap: 1px;
-  --hd-nav-radius: var(--hd-radius-md);
 }
 
 /*
