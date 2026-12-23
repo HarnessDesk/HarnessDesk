@@ -27,7 +27,7 @@ import {
   inFlightItem,
   seatDoing,
   isBusy,
-  type AgentItem,
+  within,
   type Approval,
   type ApprovalId,
   type CheckoutWaitSurface,
@@ -39,6 +39,7 @@ import {
   type RuntimeCapabilities,
   type SeatRecord,
   type SeatActivity,
+  type SeatDoing,
   type Session,
   type SessionKey,
   type TeamSignal,
@@ -100,7 +101,7 @@ export interface RunStrip {
 
 /** One seat's already-held facts, grouped by its full runtime/session identity. */
 export interface TeamOverviewSeat {
-  readonly record: Pick<SeatRecord, 'id' | 'session' | 'role' | 'openedAt'> & { readonly closed?: SeatRecord['closed'] }
+  readonly record: Pick<SeatRecord, 'id' | 'session' | 'role' | 'openedAt'> & { readonly closed?: SeatRecord['closed']; readonly checkout?: Pick<SeatRecord['checkout'], 'cwd'> }
   readonly name: string
   readonly runtime: { readonly capabilities: Pick<RuntimeCapabilities, 'metered'> } | null
   readonly session: Session | null
@@ -171,9 +172,16 @@ export const teamSeatCost = (input: Pick<TeamOverviewInput, 'team' | 'report'>, 
   return turns === null ? null : { unit: 'turns', value: turns, estimated: estimated(amounts.turns) }
 }
 
+/** A file inside the seat's own folder is named from that folder: the start of the path is the same on every line. */
+const fromFolder = (doing: SeatDoing, folder: string | null): SeatDoing => {
+  if (!folder || doing.kind !== 'tool' || !doing.target || !within(doing.target, folder)) return doing
+  const target = doing.target.slice(folder.replace(/\/+$/, '').length).replace(/^\/+/, '')
+  return target ? { ...doing, target } : doing
+}
+
 /** Summarise the action with the shared structured derivation and wording. */
-const toolLine = (item: AgentItem, sentences: ReadonlyMap<string, string>): string =>
-  doingSentence(seatDoing(item), sentences)
+const doingWords = (doing: SeatDoing, folder: string | null, sentences: ReadonlyMap<string, string>): string =>
+  doingSentence(fromFolder(doing, folder), sentences)
 
 const approvalWords = (request: Approval): string => {
   switch (request.type) {
@@ -288,6 +296,7 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
       return dependency !== undefined && dependency.state !== 'done'
     }) : []
     const latest = session ? inFlightItem(session) : undefined
+    const folder = session?.cwd ?? seat.record.checkout?.cwd ?? null
     const done = moved || (state === 'idle' && held.length > 0 && held.every(one => one.state === 'done'))
     const turns = session?.turns.filter(one => typeof one.startedAt === 'number'
       ? one.startedAt >= seat.record.openedAt
@@ -302,7 +311,7 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
       seat: seat.record.id, name: seat.name, role: card?.role ?? round?.role ?? seat.record.role,
       card: card ? { id: card.id, title: card.title + (dependencies.length ? ` · after ${dependencies.map((id) => `#${id}`).join(', ')}` : '') } : null,
       round: round?.n ?? null, state, reason: blocked?.blockedReason ?? waiting?.summary ?? (seat.paused ? 'Queued work is paused' : stuck?.reason ?? null),
-      doing: latest ? toolLine(latest, sentences) : activity?.doing?.kind === 'tool' ? doingSentence(activity.doing, sentences) : null,
+      doing: latest ? doingWords(seatDoing(latest), folder, sentences) : activity?.doing?.kind === 'tool' ? doingWords(activity.doing, folder, sentences) : null,
       since: state === 'needs-you' ? waiting?.since ?? blocked?.updatedAt ?? stuck?.since ?? null
         : state === 'unread' ? seat.unreadSince
           : state === 'working' ? busy ? turn?.startedAt ?? activity?.since ?? card?.claim?.at ?? null : card?.claim?.at ?? null
