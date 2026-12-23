@@ -246,8 +246,8 @@ test(`workspace hover keeps its pin fact on hover and label width fixed (${theme
         expect(after.left).toBe(before.left)
         // The title's column already leaves room for the mark and the action.
         expect(after.right).toBe(before.right)
-        await expect(open.locator('bdi')).toHaveText(label)
-        await expect(open.locator('bdi').locator('..')).toHaveCSS('direction', 'rtl')
+        await expect(open.locator('[data-slot="sidebar-menu-label-content"]')).toHaveText(label)
+        await expect(open.locator('bdi')).toHaveCount(0)
         expect(await open.getAttribute('title')).toBe(title)
         expect(await unobstructed(action)).toBe(true)
         if (width === 260 && testInfo.project.use.screenshot !== 'off') {

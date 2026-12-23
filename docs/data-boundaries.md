@@ -36,6 +36,38 @@ checkout can read the log. Tool results enter the conversation like other
 command output. Clearing finished tasks, replacing an exited server, archiving
 or deleting its conversation, or quitting the host releases that buffer.
 
+## Plugin jobs and artifacts
+
+A Flow stores the frozen source, provider identities, operation and card
+ids, input digests, decision facts, results and artifact references locally.
+The consent request includes the resolved target input. A downstream
+Agent receives bounded result and artifact facts from its dependencies
+as untrusted context through the usual runtime. Keep secrets out of job
+results and consent fields. The handoff excludes artifact bytes and logs.
+An active Run can delay cleanup of its job and artifact records.
+
+A plugin's job is recorded in the `jobs` folder of the desk's state folder:
+its plugin, kind, title, the input it was started with (up to 64 KB), its
+state, progress, times, the conversation and project it ran for, its result
+(up to 64 KB) and the references of what it made. Its log is a file beside
+the record, cut at 4 MB, and the job has its own working folder there,
+removed when it ends. The newest 200 finished jobs are kept; a conversation's
+Clear forgets the finished jobs it started. Files a job keeps go to
+`artifacts/` in the same state folder, never into the checkout, stored once
+by their SHA-256 with a record of name, kind, size, plugin, job, project,
+commit and build. Each plugin's artifacts are kept by kind until the newest
+ten, or for the number of days the plugin chose; the bytes go with the last
+record that names them. A record that is there but cannot be read is copied
+aside beside it, and nothing in that project's folder is removed until that
+copy is gone. An agent is told an artifact's reference and facts,
+never its bytes. The desk reads bytes to its own window over the same
+token-gated loopback connection as everything else, for the plugin that made
+them. `jobs/start` and `artifacts/read` act as the person who holds that
+connection's token, for any installed plugin that is turned on, naming it as
+the panel that asks. Jobs and artifacts add no network request of their own: a job reaches
+the network only through the plugin's granted `ctx.http`, as any plugin call
+does.
+
 ## Insight observations
 
 Insight reads agent-owned transcript corpora and foreign database snapshots;
@@ -120,6 +152,49 @@ message to the selected agent carries bounded excerpts from the earlier chat.
 They can include the original request, recent messages, file names, commands
 and their output. The message follows the selected agent’s configured provider
 connection. Switching by itself does not send the packet.
+
+### Saved browser sign-ins
+
+Settings sends a password and optional one-time-code key once over the local
+window connection to the credential broker. The broker encrypts both with the
+desktop cipher. Site, username and usage dates are local metadata. Listing an
+account returns metadata only. The approval names the site and username.
+
+On approval, the built-in browser types the password and any locally generated
+code into the approved site. Only that page submits them. The host sends them
+nowhere else and adds no network request. The key stays on this machine.
+The site's scripts can see typed input. Browser tool text masks filled secrets
+for the conversation. Screenshots follow the existing image path unchanged.
+See [Saved sign-ins](browser-control.md#saved-sign-ins).
+
+### Plugin secrets
+
+A plugin may declare secrets: an API token, a username and password, an App
+Store Connect API key, or a Google service account key. Using one is the
+`secrets` proposed API: only a plugin that names `"secrets"` in its manifest's
+`proposedApi` can have a request signed or ask about a secret, and a released
+build runs such a plugin only with Allow proposed APIs on in Customize ›
+Plugins. The person enters
+each one on the plugin's page in Plugins. The window sends it once over the
+local connection to the credential broker, which encrypts it with the same
+desktop cipher as saved sign-ins and keeps it in `credentials.json` in the
+state directory, with the plugin, the secret's name and kind, whose it is
+(the person's or the Lead's) and a role the person typed. A host that cannot
+encrypt stores none. Listing returns that metadata only; no answer to the
+window, an agent, a log or a transcript carries the value. Uninstalling the
+plugin removes its secrets, unless you choose to keep them for a later install
+of the same plugin; that install's review names them before you agree to it.
+
+The host uses a secret only to sign a request the plugin asked for, to a host
+in the plugin's network grant (and in the secret's pinned hosts, when it has
+them), over `https:` unless it is to this machine's loopback address; that
+request goes where the plugin sends it and nowhere else. A Google
+service account key adds one request of the host's own: the host exchanges a
+signed assertion for an access token at the key's token endpoint (by default
+`oauth2.googleapis.com`), sending the account's email, the scopes the plugin
+asked for and the assertion. The token is held in memory and reused until a
+minute before it expires. A plugin sees a secret's value only when its
+manifest asked to read it, which the install sentence names.
 
 ### Optional native computer use
 
@@ -251,6 +326,15 @@ paths are sent. A session with no title of its own is named, as on the desk,
 from the scrubbed first line of its opening message.
 A conversation it reads carries the name of the model the session is on, as
 the session's own list names it.
+A phone with Read can also search the words of the conversations it lists. The
+desk searches its own stored transcripts (messages, never tool output) and
+sends back, for each matching conversation, its id and one matching line,
+taken from the whole message scrubbed as its thread shows it, so a value the
+thread hides across several lines stays hidden, and at most about 140
+characters. A line counts only
+where the words searched for are readable after the scrub, never where they
+meet the mark the scrub leaves in place of what it removed. The desk does not keep the
+query.
 While a conversation is working, a phone with Read is also told which
 conversation moved (its id, at most once a second for each, never a word of
 it), so the one it has open is read again as steps and output arrive. Only
@@ -264,16 +348,31 @@ key-shaped strings and addresses redacted. A serialized thread is capped at
 Conversation row IDs and phone approval aliases are full SHA-256 digests of
 tagged identifiers; predictable inputs can still be guessed. An approval alias
 is matched against the target session’s pending requests on the desk, and an
-ambiguous alias or legacy ID is refused.
+ambiguous alias or legacy ID is refused. A deny may carry the person's typed
+reason (`reason`, up to 10,000 characters); after the refusal the desk sends it
+to that session as the person's own message, in the running turn where the agent
+takes one and otherwise next, the way a deny with a reason on the desk's own
+card does, and refuses one on a Team seat's request.
+A thread read of an ordinary session carries the replies waiting in its queue:
+each one's id, its words scrubbed like transcript text and cut to 600
+characters (a photo is counted, never sent), its send time and whether it is
+on its way, at most twenty of them, and the reason the queue holds, if it does.
 With Run it can create a session in an admitted project or a fresh chat folder,
 send text to an active ordinary session, and interrupt a supported running
-turn. Session starts and replies may include up to four JPEGs for an agent
+turn. It can also continue a held queue or discard waiting replies, all or one
+by id (`workspace/session/queue`), through the desk's own queue. Session starts and replies may include up to four JPEGs for an agent
 that accepts images. The phone redraws them without original metadata and
 sends at most 560,000 base64 characters in total. The work thread returns
 attachment names and may include the session token count. A phone with Read
 can request a visible message’s inline photos through `workspace/thread/photos`
 using the session and row IDs. The same JPEG count and size limits apply.
-The host never opens local files or fetches URLs for this request. Answer permits
+The host never opens local files or fetches URLs for this request. Read also
+lets it open a session's change (`workspace/session/changes`): the desk reads
+Git in that session's checkout, as Review does, and sends each file's project
+path, counts and lines, scrubbed and cut to the limits of a turn's change. A
+file that holds credentials (`.env`, a key, a token file) sends its path and
+counts only, and a hunk with a secret in it is left out.
+Answer permits
 a reply to a pending question through `workspace/question/answer`. The
 phone sends the session id, a card digest, selected indices and any requested
 free text. The host verifies the card and resolves indices to option ids
@@ -308,7 +407,7 @@ automatically allowed file change adds its exact bounded diff to that rule’s
 retained entries in `savedApprovals`. The paired phone receives this bounded
 history, including read-only revoked rows and an uncertainty flag for unacknowledged dispatches; it is excluded from the Lead provider conversation. Each paired phone also gets a push key of its own when it pairs, inside the
 encrypted session, and again on every later sign-in, so a phone that did not keep it has it again; the desk seals
-that phone's pushes with it (see the account section) and no service ever holds it. The desk identity, paired-device keys and push keys, grants, revocations and port
+that phone's pushes with it (see the account section) and no service ever holds it. The same two welcome messages (`enroll.ok` when a phone pairs, `auth.ok` on every sign-in) also say what the desk runs on, as one word, `mac`, `windows` or `linux`, so the phone can call it a Mac or a PC; a desk on any other platform leaves the word out. The desk identity, paired-device keys and push keys, grants, revocations and port
 live under `phone-link/` in the local state folder, with each phone's name, when
 it paired and when it was last seen (the time its last connection ended, or
 signed in while it is connected). Removing a phone closes its
@@ -321,7 +420,27 @@ the same identity and pairings. Account sign-out and deletion do not remove this
 separate registry or change the Mobile choice. Relay access retains its own
 account sign-in and Reachable requirements.
 
-A phone can also ask whether a notification can reach it while its app is closed (`phone/alerts/read`, read tier, named with the calling phone the same way). With the ask the phone may say three things about itself: whether iOS lets the app notify (`allowed`, `denied` or `notAsked`), whether the account service took its push registration for the device id it uses here (`registered`), and whether it is signed in to a HarnessDesk account at all (`account`: `signedIn` or `signedOut`). The desk keeps the latest of those per paired phone in memory only, never on disk and never sent on, and forgets it when the phone is removed; Settings › Mobile shows the same answer on that phone's row. The account service tells the desk nothing about a phone's push registration (no request reads it), so the answer rests on the desk's own facts and the phone's word alone. The answer is a yes or no, one of seven reasons (no account on the computer, Reachable off, the phone not linked by that account, the phone signed in but not linked by the account this computer uses, no push key for the phone, notifications not allowed on the phone, the phone not registered with the account), a flag when the yes is unconfirmed because the phone said nothing of itself, and one sentence; it carries no account name, address or token. When a paired phone that has not said it is signed out asks, or signs in through the relay, and the account's last-read list of linked phones does not name it, the desk reads that list again at once (`GET /v1/desk/account`, the same request the scheduled read makes, at most once in five seconds for one phone) rather than wait for the next scheduled read. When any paired phone's answer changes — the computer's account or Reachable, a link, a phone's own report — the desk sends the topic `alerts` (read tier) with `{ v: 1 }` and nothing else, and each phone asks again for its own answer.
+A phone can also ask whether a notification can reach it while its app is closed (`phone/alerts/read`, read tier, named with the calling phone the same way). With the ask the phone may say three things about itself: whether iOS lets the app notify (`allowed`, `denied` or `notAsked`), whether the account service took its push registration for the device id it uses here (`registered`), and whether it is signed in to a HarnessDesk account at all (`account`: `signedIn` or `signedOut`). The desk keeps the latest of those per paired phone in memory only, never on disk and never sent on, and forgets it when the phone is removed; Settings › Mobile shows the same answer on that phone's row. The account service tells the desk nothing about a phone's push registration (no request reads it), so the answer rests on the desk's own facts and the phone's word alone. The answer is a yes or no, one of seven reasons (no account on the computer, Reachable off, the phone not linked by that account, the phone signed in but not linked by the account this computer uses, no push key for the phone, notifications not allowed on the phone, the phone not registered with the account), a flag when the yes is unconfirmed because the phone said nothing of itself, and one sentence; it carries no account name, address or token. When a paired phone that has not said it is signed out asks, or signs in through the relay, and the account's last-read list of linked phones does not name it, the desk reads that list again at once (`GET /v1/desk/account`, the same request as every other read of the account, at most once in five seconds for one phone), since nothing reads it on a timer. When any paired phone's answer changes — the computer's account or Reachable, a link, a phone's own report — the desk sends the topic `alerts` (read tier) with `{ v: 1 }` and nothing else, and each phone asks again for its own answer.
+
+A paired phone with Read can also list and read the cards of plugins the person allowed **Show cards on your phone** (`phone/cards/list`, `phone/cards/read`; `docs/phone-cards.md`). A card is the plugin's own panel, built again on the desk from its known blocks and nothing else: no field a plugin adds is sent, its text is scrubbed like transcript text (paths on the desk, addresses and key-shaped strings redacted), a table sends at most three columns, and a card is at most 64 KB. A button is sent as its label, a 16-hex-digit name derived from it (a prefix of a SHA-256 digest) and whether it asks first, never as the command or argument behind it. The plugin's manifest id and name and each card's name, label, a revision digest and the time it last changed come with the list. With Read, a phone can also read a picture or video a card shows (`phone/cards/media`), from the plugin's own kept artifacts, in pieces of at most 512 KB, with its type, size and SHA-256, never its project path; only an artifact the card shows now, and only as the kind its block names. With Run, a press (`phone/cards/press`) names the card and the button's name, and the desk runs the command the button has on the card as it is now. A button whose command performs a step the plugin declared as needing a person answers with a question instead: an id, the step's sentence, the plugin's id and name, whether it can be undone and when it expires (five minutes); with Answer, the phone's yes or no (`phone/cards/answer`) is written to the same consent record as the desk's answers to plugin steps (when, the plugin, the step, the sentence, the answer and who gave it: `person`, or `deadline` for an expired question, or `host` when its card went), and a yes that cannot be written there is not acted on. The desk keeps the waiting questions, at most 32, and each card's revision, in memory only. When a plugin's cards change the desk sends the topic `cards` (read tier) with `{ v: 1, plugins }`, the manifest ids of the plugins whose cards changed, at most once a second, and no words of any card. A phone reaches nothing through a card but the plugin's own commands and artifacts, and the desk fetches nothing for it.
+
+Over the authenticated phone link, Read can fetch a live Flow question
+through `consent/pending/read`. A complete view carries the request id and
+revision, Team, Run, role and card, provider and action, marked sentence,
+details, job target, resolved input, reversibility, standing eligibility,
+creation time and deadline. A missing Team or values needing redaction,
+truncation or unsupported formatting yield only the id, revision,
+`deskOnly: true` and **Continue on desktop**. Answer sends the id, expected
+revision, choice
+and optional standing flag. The host checks the current view before accepting
+it. A presence update announces a change without the question. Inbox entries
+use a Team target or a counted notice. Account-linked notification delivery
+uses the Team destination and a separate collapse identity per question.
+The notification cannot authorize the action. Eligible job progress rows
+may add Run, role, card and optional Team ids. They carry no project path,
+full log or artifact bytes. See the [wire contract](../packages/phone-link/lead.md#flow-questions-and-jobs).
+
+The same plugins can send the person a note (`ctx.notify`, the `notify` proposal; `docs/phone-cards.md`). A note is its plugin's manifest id and name, a title of one line (at most 120 characters, scrubbed as card text is), the name of one of the plugin's cards or none, when it was sent, and for a summary how many notes it stands for. The desk sends at most three of a plugin's notes an hour and folds the rest into one summary when the hour is up. It keeps the newest 50 notes in memory only and drops a plugin's notes when the plugin stops or is removed. With Read, a phone reads its notes (`phone/cards/notes`, named with the calling phone the same way as `phone/alerts/read`) and mutes or unmutes a plugin for itself (`phone/cards/mute`); the desk keeps each phone's mutes, the phone's device id and the plugin ids it muted, in `phone-cards/mutes.json` in its home, and drops a phone's entry when the phone is removed. When a note is sent or goes, or a mute changes, the desk sends the topic `notes` (read tier) with `{ v: 1 }` and nothing else. A note is pushed to each account-linked phone that has not muted its plugin, sealed like the desk's other pushes (see the account section). The workspace snapshot also carries up to two of the desk's running or queued plugin jobs as Live Activity rows, from plugins allowed **Show cards on your phone**: each job's plugin id and name, its id, its title (scrubbed, at most 80 characters), queued or running, how far along it is in hundredths, and its progress message (scrubbed, at most 40 characters), with a count of the rest.
 
 ### Optional phone use of this computer's apps
 
@@ -335,7 +454,7 @@ settings operation, and the helper never prompts. No remote endpoint is added.
 
 A phone with Use apps receives the open windows (app name, bundle id, title,
 size, whether frontmost or full screen) and the installed and running apps
-(name and bundle id), with 64×64 icons on request (of the windows' apps with the list, and of up to 64 named apps a call through `screen/icons`) — never those of the apps
+(name and bundle id, each one's place in the Mac's Dock and when it was last opened, when known), with 64×64 icons on request (of the windows' apps with the list, and of up to 64 named apps a call through `screen/icons`) — never those of the apps
 computer use blocks outright, HarnessDesk included. During a session it receives one app window's picture as H.264
 frames, sealed in the paired phone's existing end-to-end session (plaintext
 kind `0x02`), over the local network or the account relay, which sees only
@@ -365,7 +484,10 @@ Lead requires Settings › Lead › Enable Lead (or the launch default
 and a runtime whose permission model blocks the network for its restricted
 child. The desktop app's bundled Node is downloaded from nodejs.org when the app
 is built or started from source, never by the installed app. Source startup
-uses the same pinned SHA-256 verification and continues if the fetch fails. Its host sends model requests containing
+uses the same pinned SHA-256 verification and continues if the fetch fails.
+Packing the macOS app for the architecture the build machine is not downloads
+that architecture's agent SDK package from the npm registry and checks it
+against `pnpm-lock.yaml`; the installed app downloads neither. Its host sends model requests containing
 the project root, system instructions, conversation, approved contract and tool
 results to the configured provider transport. When asked to manage project chats,
 these results can include their titles, state and redacted transcript projections.
@@ -395,7 +517,10 @@ rows (`PhoneWorkAllowance`, `PhoneSeatUsage`, `PhoneSessionRow`, `PhoneAgentLabe
 draws for that agent (`brandForRuntime`), lower-case letters and digits only, never
 a label or an account. The phone's usage also carries `spentTodaySaid`, one of a
 few fixed sentences saying what today's spend counts and whether it is a price
-or a bill; it carries no account, path or figure. Skill-use counts are a separate read.
+or a bill; it carries no account, path or figure. Each of its ranges (`week`,
+`month`) carries the same kind of sentence as `spentSaid`, with the range's
+length in days, and `spentBasis`, the ledger's pricing word (`listPrice`,
+`vendorMetered` or `mixed`). Skill-use counts are a separate read.
 For transcript reads and chat actions, only ordinary sessions in the selected canonical project are available; Team
 seats and other projects are refused. Chat state notifications contain ids and
 state, not transcript bytes. Ordinary delegated chats use the desk's saved session
@@ -713,7 +838,10 @@ last good copy, or nothing, in its place.
 - **App updates.** The packaged app asks its release feed — the project's
   GitHub releases — 30 seconds after launch, every four hours after that, and
   whenever you choose **Check for Updates…**. The request is for the feed
-  itself; an update it names is downloaded and installs when you quit.
+  itself; an update it names is downloaded and installs when you quit. With
+  **Beta** chosen in Settings › General, it reads the public list of releases
+  first and looks for the newest one's update file, from the same place. The
+  choice stays on this computer.
   `HARNESSDESK_NO_UPDATE_CHECK=1` in the app's environment turns this off
   entirely, and `HARNESSDESK_UPDATE_FEED` points it at another feed. A build
   from source never checks unless it is given a feed.
@@ -792,6 +920,31 @@ last good copy, or nothing, in its place.
 - **Plugins, on request.** The built-in **web** plugin fetches a page only
   from hosts you have added to its allowlist, which starts empty; a plugin you
   install from npm is downloaded when you install it.
+- **A plugin from a git repository.** Reading an install or update from a
+  `git+https://` address fetches one commit of that repository with `git`,
+  anonymously: no credential helper, no `.netrc`, no global or system git
+  configuration, redirects off, within 120 seconds and 256 MB. A tag is
+  resolved first with `git ls-remote --tags`, which sends nothing but the
+  request for the repository's refs. Only when you ask; a plugin never fetches
+  its own code. (`packages/cordis-host/src/git-source.ts`)
+- **Plugin update checks.** When Customize › Plugins opens, and when you
+  choose **Check for updates**, the host asks each installed plugin's source
+  whether it has something newer — never on a timer. For a plugin from npm,
+  `npm view <package>@latest version` asks the registry npm is set up with for
+  that one package's version; for a plugin from git, `git ls-remote --tags`
+  reads the repository's tags as above. The request names the package or
+  repository and nothing else; it sends no list of what is installed and
+  installs nothing. (`packages/cordis-host/src/plugin-updates.ts`)
+- **The plugin index.** None is set by default. When you set an address in
+  Customize › Plugins, the host reads it at once, then when that page opens
+  and when you choose **Check for updates** or **Read again** — never on a
+  timer. An `https://` index is
+  one GET with no cookies, no credentials, no redirects and nothing about you
+  or the desk in it, within 30 seconds and 1 MB; a `file://` index is read
+  from this computer. The address is kept in the window state, and left out of
+  a backup. Installing from the index fetches the package it names as above,
+  and refuses one whose digest differs from the index's.
+  (`packages/cordis-host/src/plugin-index.ts`)
 
 **Retention:** the caches and readings above are files in `~/.harnessdesk`,
 and deleting the folder deletes them. What the far end keeps of a request is
@@ -847,7 +1000,7 @@ and its sizes in bytes, never the words.
 ## HarnessDesk account — only after you choose Sign in
 
 The host sends its public key and desk name to the configured HarnessDesk
-service (`app.harnessdesk.app` by default). The browser shows that name and a
+service (`app.harnessdesk.app` for a released app or an installed host; a desktop or host run from source uses `app-staging.harnessdesk.app`, unless its desk finished signing in to production and not to staging; `HARNESSDESK_CLOUD_URL` overrides either). The browser shows that name and a
 short code matching the desktop. Linking requires an explicit approval on
 that page. The host polls the result, proves its key to obtain a desk session,
 and reads account name, email, picture URL and linked-phone metadata. The
@@ -858,7 +1011,7 @@ agent credential or project path is sent through this lane; a push to a linked p
 below, and the service cannot read it.
 
 The desktop host's complete account request inventory is below. Paths are
-relative to `https://app.harnessdesk.app` by default. JSON requests carry
+relative to that origin. JSON requests carry
 `Content-Type: application/json`; authenticated rows carry the renewable desk
 token as `Authorization: Bearer …`. Host JSON requests have a ten-second deadline; picture downloads have a
 five-second deadline. Both refuse redirects. The browser handles its own sign-in session; its cookies
@@ -867,11 +1020,11 @@ never become the desktop's desk token.
 | Request | What it carries | When |
 | --- | --- | --- |
 | `POST /v1/desk/challenge` | Empty JSON object | Before starting a sign-in or obtaining a replacement desk session |
-| `POST /v1/desk-link/start` | Desk public key, desk name, challenge and signature proving the desk key | After choosing Sign in, once the challenge arrives |
-| Browser opens `GET /link#code=…` | Verification URL with the short code in its fragment; the fragment is not part of the HTTP request | After creating the pending request, or choosing Open page again; the person approves the named desk in the browser |
+| `POST /v1/desk-link/start` | Desk public key, desk name, challenge and signature proving the desk key; the record secret this computer keeps (`recordSecret`, of which the service stores only a hash); and `replaces`, the id of this computer's earlier record on the account, when the desk knows one that its new key does not name | After choosing Sign in, once the challenge arrives. An approval by the account that owns that record, when the secret matches the one the record was given, reuses it with the new key, keeping its phone links; otherwise the service ignores it |
+| Browser opens `GET /link#code=…` | Verification URL with the short code in its fragment; the fragment is not part of the HTTP request | After creating the pending request, or choosing Open page again; the person approves the named desk in the browser. The page says when approving reuses this computer's earlier record, and lists the account's other computers with the same name, with the day each was added, for the person to remove in the same approval. **Copy link** puts the same URL on the desk's clipboard, for a browser on another device; on Linux the desk hands it to `xdg-open`, which runs locally and sends nothing itself |
 | `POST /v1/desk-link/poll` | The pending request's poll secret | While approval is pending, at the service's interval clamped to 1–30 seconds; also during best-effort unfinished-sign-in cleanup on Cancel or startup |
-| `POST /v1/desk/session` | Desk public key, challenge and signature proving the desk key | After approval or whenever the saved desk session has at most 60 seconds left; it follows a new challenge |
-| `GET /v1/desk/account` | Desk bearer token; no body | After approval and on restoring an existing sign-in; then, only while Mobile is on, at intervals of 1–60 seconds, bounded by session renewal, so a phone unlinked elsewhere leaves this desk's list. Turning Mobile on starts that within a second; turning it off lets the pending check be the last. Also at once when a paired phone the last read did not name asks whether alerts reach it or signs in through the relay (at most once in five seconds for one phone; `phone/alerts/read` above). Transient background failures retry after 30 seconds |
+| `POST /v1/desk/session` | Desk public key, challenge and signature proving the desk key; the record secret, so a record approved before the desk kept one is given its hash; for a record an approval reused, that record's id (`deskId`), which the signature covers | After approval or whenever the saved desk session has at most 60 seconds left; it follows a new challenge. A refusal signs this desk out here, as a refused account read does |
+| `GET /v1/desk/account` | Desk bearer token; no body | After approval, on restoring an existing sign-in, and within a second of turning Mobile on, or of turning Reachable from your phone on while Mobile runs. Never on a timer: while Mobile runs, the desk reads it again only when something says its list of linked phones may have moved — the relay lets a connected phone go because the account ended its link or names a phone whose link the account ended, connected or not (one read for a phone however many ways the relay says it, and none for a phone the list no longer names), the relay refuses this desk, the relay comes back after a drop such as the computer sleeping, or first connects more than a minute after it was turned on (reads for a return are at least ten minutes apart: a return sooner is read once when the ten minutes end, unless another read came first, and a wait for it ends with sign-out, or with Reachable or Mobile turned off), the service refuses a push because the phone is not linked to this desk or no longer accepts this desk's session, or a paired phone the last read did not name asks whether alerts reach it or signs in through the relay (at most once in five seconds for one phone; `phone/alerts/read` above). Reasons that arrive before a read starts share it. Reads for what the relay or the service said (a phone revoked, this desk refused, a push refused) are at least a minute apart however often it is said: one asked for sooner is read once when the minute ends, unless another read came first. A failed read is tried again while Mobile is on, or until a restored sign-in first reaches the service: after 30 seconds, then twice as long each time up to 15 minutes, starting over once a read succeeds; turning Mobile off lets a retry already waiting be the last |
 | Picture `GET` to the returned HTTPS picture URL | Raster accept header; no cookies, credentials or referrer | When account metadata names a picture not already cached; the host validates the public address and bounded image before supplying local image data |
 | `POST /v1/account/profile` | Desk bearer token and exactly `{nickname: string \| null}`; no account target or provider fields | When Display name Save is confirmed; blank editor values reset with null. Updated id/nickname/provider metadata is cached only in this origin’s encrypted account file |
 | `POST /v1/desk/rename` | Desk bearer token and new desk name | When Rename is confirmed while signed in; a signed-out rename only saves locally |
@@ -880,7 +1033,7 @@ never become the desktop's desk token.
 | `POST /v1/account/delete` | Desk bearer token and an empty JSON object | After confirming Delete account; session renewal may first obtain a challenge and session |
 | `POST /v1/invites` | Desk bearer token and an empty JSON object | When Show code or New code is chosen in Settings › Mobile while signed in, Reachable from your phone is on and the phone link runs; the one-time invite goes into the pairing code only |
 | `POST /v1/links/revoke` (queued) | As above | After a phone the account linked is removed in Settings › Mobile; while the account cannot be reached, the device id waits in `relay-unlinks.json`, in the phone link's folder under the HarnessDesk home, and is sent once it can |
-| `POST /v1/push/send` | Desk bearer token; the phone's device id, its push key's number (`kid`), a 12-byte nonce, the sealed push, priority `high`, and a collapse tag (22 characters of a SHA-256 hash of the item's Inbox id) | When something newly needs you in the Inbox or a Team's Run finishes with completion alerts enabled. With Reachable from your phone on and Mobile running, the signed-in desk sends one request per account-linked phone paired here with Read. An Inbox item already waiting when pushing began is skipped, as is one that returns within ten minutes. The desk sends at most 30 a minute and 12 a minute per phone, holds off for a minute after the service says too many, and leaves an unregistered phone alone for ten minutes. A failure is logged and dropped |
+| `POST /v1/push/send` | Desk bearer token; the phone's device id, its push key's number (`kid`), a 12-byte nonce, the sealed push, priority `high`, and a collapse tag (22 characters of a SHA-256 hash of the item's Inbox id, or of the note's id) | When something newly needs you in the Inbox, a Team's Run finishes with completion alerts enabled, or a plugin allowed **Show cards on your phone** sends a note. With Reachable from your phone on and Mobile running, the signed-in desk sends one request per account-linked phone paired here with Read. An Inbox item already waiting when pushing began is skipped, as is one that returns within ten minutes, unless you answered it in between: a conversation whose last open request you answered is pushed again when it asks for something new. The desk sends at most 30 a minute and 12 a minute per phone, and notes at most 6 a minute counted apart from those, so a note never holds back an ask; it holds off for a minute after the service says too many, and leaves an unregistered phone alone for ten minutes. A push refused with 401, the service no longer accepting this desk's session, also holds pushes for a minute and has the account read, which signs the desk out here if the read is refused too. A failure is logged and dropped |
 
 New room user actors may record the host-known account id and the nickname or provider display name at the initiating action. Email addresses, credentials and pictures never enter an actor. Historical user actors without recorded identity remain anonymous; later sign-ins never relabel them. This stamp reads current host metadata synchronously and makes no account request.
 
@@ -913,6 +1066,11 @@ no transcript, diff, path, command, approval card or risk. The run journal holds
 send so a restart cannot repeat it. An ending that became eligible with no reachable phone is skipped. These alerts
 follow **Goals ready to wrap** in Settings › Notifications.
 
+For `message`, a plugin's note: the title is the plugin's name (at most 80 characters), the body the note's title, or
+for a summary how many notes it stands for and the last one's title (scrubbed, at most 120 characters), `id` is the
+note's own id, and `deep` is `card:<plugin id>/<card name>` or `plugin:<plugin id>`. It carries no card content and
+goes to no phone that muted the plugin.
+
 The account
 service checks that the phone is linked to this desk, passes the sealed push to the phone's push service with a fixed
 visible alert ("HarnessDesk", "New activity"), and sees which phone, when and how large, never the content. Source:
@@ -935,6 +1093,27 @@ that connects through the relay must prove the device key the relay names as
 linked, and the session is pinned to the desk key from the pairing code; a new
 phone still waits for **Allow this phone?** on the desk.
 
+A phone that comes while the desk is not connected may say it can wait
+(`RelayHeaders.wait` in `packages/contract/src/relay.ts`). The relay then keeps
+its socket instead of closing it, and announces it to the desk the moment the
+desk connects, exactly as a phone arriving then would be. While it waits, the
+relay tells that phone only whether a desk is connected (`away`, `here`),
+nothing else about it, and the desk sends and receives nothing new.
+
+The relay is also how the desk hears of account changes, since nothing reads the
+account on a timer. When the account ends a phone's link, the relay closes that
+phone's connection and names the phone (`revoked`), whether or not it is
+connected. `revoked` is a later addition that older relays do not send: with one
+of those, a phone unlinked while it was disconnected is noticed at the desk's
+next account read. When the account ends this desk, from another device or by
+deleting the account, the relay closes the desk's connection for good, and the
+account read that follows signs the desk out here. With Reachable from your
+phone off, or no relay connection, the desk hears of an account change at its
+next session renewal (for the relay, an invite or a push), sign-in or restart. A
+renewal refused with 401 signs the desk out here. A 503 with Retry-After (the
+service's database paused), a 429, another 5xx or no network leaves it signed
+in, and the renewal is tried again later.
+
 After initial load, reading ordinary account status returns host state. The
 initial load refreshes an existing sign-in or cleans up an unfinished one.
 Reachable from your phone opens the relay connection above when the desk is signed in and the phone link runs; it is off until turned on. A fresh signed-out desk
@@ -948,21 +1127,28 @@ key, session and cached account details are encrypted using the desktop's
 existing OS keystore cipher. Ordinary preferences retain the desk name and
 phone-access choice. The app cannot sign in when encrypted storage is
 unavailable. Each service origin uses a separate sealed file, excluded from app backups. An unreadable identity is kept and reported; a new sign-in
-cannot silently overwrite it. Interrupted approvals are cleaned up on
+cannot silently overwrite it. Beside it, `account-<origin hash>.desk.json`
+(mode 0600, not encrypted, excluded from app backups) holds only the id of this
+computer's record on the account and a random secret made for it, so a desk
+that can no longer open its sealed file can still ask the account to reuse that
+record when it signs in again; the secret alone signs nothing in, and the file
+holds no key, token or account detail. Interrupted approvals are cleaned up on
 Cancel or startup using the desk key, best effort.
 
 **Retention:** the cloud keeps the account's desk registration and phone-link
 revocation records; signing out revokes this desk and its links rather than
 deleting the cloud account. Settings › Mobile can unlink a phone; Settings › Account can sign out
 of HarnessDesk. Sign-out clears the local key, token and cached account
-identity and stops account polling. If the cloud cannot be reached or fails,
+identity and drops any account read waiting to retry; it keeps the record id
+file. If the cloud cannot be reached or fails,
 sign-out still clears the local identity, and the desk stays listed on the
-account until it is removed from another device.
+account until it is removed from another device, or this computer signs in to
+the same account again and the approval reuses that record.
 An already-revoked cloud identity does not prevent local sign-out. A local
 preference prevents a legacy copy from restoring a signed-out identity.
 Settings › Account also offers **Delete account…**. Its confirmation removes
 the cloud account and unlinks every desk and phone. The host clears its local
-identity after the cloud confirms deletion or rejects its credentials as no
+identity, and the record id file, after the cloud confirms deletion or rejects its credentials as no
 longer authorized. Other failures keep the identity; an offline attempt must be
 retried when connected. The service retains anonymous desk and link generation counters
 and a hash of the deleted account id to reject old credentials; neither

@@ -121,5 +121,6 @@ export const describeFallback = (info: InstallInfo): string | null => {
       info.registryUpdate ? `; ${info.registryUpdate.version} is in the registry` : ''
     }`
   }
+  if (fallback.bundled) return `${fallback.version ?? 'A build'} bundled with HarnessDesk`
   return fallback.command
 }

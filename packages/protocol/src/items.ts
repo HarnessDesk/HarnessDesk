@@ -1,3 +1,4 @@
+import type { NetworkAccess } from './approval.js'
 import type { ItemId, RuntimeId, SessionId } from './ids.js'
 import type { SessionCost, TokenUsage } from './session.js'
 import type { DeskContextRecord } from './context-envelope.js'
@@ -145,6 +146,8 @@ export type ToolResultContent =
 
 export interface ToolCallItem extends ItemBase {
   readonly type: 'toolCall'
+  /** The sandbox destination, retained after its approval leaves the queue. */
+  readonly networkAccess?: NetworkAccess
   readonly tool: string
   readonly source: ToolSource
   readonly status: ItemStatus

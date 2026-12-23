@@ -291,6 +291,38 @@ describe('where a draft starts', () => {
     expect(calls('session/create')).toHaveLength(0)
   })
 
+  it('sends in the project folder and explains the fallback once when Git is not installed', async () => {
+    const plain = { ...REPO, repo: null, git: null }
+    answers['workspace/open'] = plain
+    answers['workspace/recent'] = [plain]
+    answers['git/status'] = () => { throw Object.assign(new Error('Git is not installed.'), { code: 'gitNotInstalled' }) }
+    answers['session/create'] = conversation('no-git', plain.path)
+    const notice = vi.spyOn(store, 'resultNotice')
+    await store.openWorkspace(plain.path)
+    store.newDraft()
+
+    expect(await store.queue([{ type: 'text', text: 'Read this folder' }])).toBe(true)
+    expect(calls('session/create')[0]).toMatchObject({ options: { cwd: plain.path } })
+    expect(calls('worktree/create')).toHaveLength(0)
+    await store.refreshWorkspaceGit(plain.path)
+    expect(notice.mock.calls).toEqual([['info', 'Git is not installed, so conversations here run in the folder itself.']])
+  })
+
+  it('offers an explicit Local start when the draft cannot read its Git state', async () => {
+    Object.assign(store.getSnapshot(), { workspace: { ...REPO, repo: null, git: null } })
+    refused['git/status'] = 'Git could not confirm which repository this folder belongs to. Try again.'
+    answers['session/create'] = conversation('local-after-retry', REPO.path)
+    store.newDraft()
+
+    expect(await store.queue([{ type: 'text', text: 'Read this folder' }])).toBe(false)
+    const action = store.getSnapshot().notices.at(-1)?.action
+    expect(action?.label).toBe('Use Local')
+    action?.run()
+    expect(await store.queue([{ type: 'text', text: 'Read this folder' }])).toBe(true)
+    expect(calls('session/create')[0]).toMatchObject({ options: { cwd: REPO.path } })
+    expect(calls('worktree/create')).toHaveLength(0)
+  })
+
   it('gives successive project drafts distinct managed checkouts by default', async () => {
     answers['worktree/create'] = ({ name }: { name: string }) => ({ path: `/state/${name}`, branch: `harnessdesk/${name}`, head: 'abc', isMain: false, managed: true })
     answers['session/create'] = ({ options }: { options: { cwd: string } }) => conversation(options.cwd, options.cwd)
@@ -1350,7 +1382,7 @@ describe('explicit reveal of a cold restored resource owner', () => {
     expect(store.getSnapshot().layout.focused).toBe('owner-pane')
     finish(conversation(id, REPO.path))
     await vi.waitFor(() => expect(store.getSnapshot().loadingSessions.has(key)).toBe(false))
-    expect(calls('session/resume')).toEqual([{ runtime: AGENT, sessionId: id }])
+    expect(calls('session/resume')).toEqual([{ runtime: AGENT, sessionId: id, reading: true }])
     expect(store.getSnapshot().sessions.get(key)?.itemsLoaded).toBe(true)
     expect(store.getSnapshot().activeSessionKey).toBe(key)
     expect(dockViews(store.getSnapshot().workbench.right)[0]).toEqual(file)

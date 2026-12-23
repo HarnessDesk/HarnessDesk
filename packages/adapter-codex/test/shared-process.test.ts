@@ -475,6 +475,51 @@ test('Stop interrupts every running turn below the conversation and unsubscribes
   assert.equal(runningTurn(seat), null)
 })
 
+// iOS hands-on 12-17: Stop ended a Codex turn, and the `sleep 60` it was running ran its full minute.
+test('Stop ends the command the stopped turn was running, through Codex, and keeps a shell an earlier turn left running', async (t) => {
+  const d = await account(t)
+  const seat = await d.seat('seat')
+  const said = (text: string) => seat.send([{ type: 'text', text }])
+  const live = async () => (await d.runtime.tasks.list(seat.id)).filter((task) => task.state === 'running').map((task) => task.command)
+  // An earlier turn leaves a dev server running on purpose; its turn finishes.
+  await said('bg npm run dev')
+  await until(() => d.ended(seat), 'the server’s turn ended')
+  const turns = () => d.events.filter((event) => event.type === 'turn/started' && event.sessionId === seat.id).length
+  const before = turns()
+  await said('runheld sleep 60')
+  await until(() => turns() > before && runningTurn(seat) !== null, 'the command’s turn is running')
+  const mark = (await d.calls()).length
+
+  await seat.interrupt()
+
+  const terminated = (await d.calls()).slice(mark).filter((call) => call.method === 'thread/backgroundTerminals/terminate')
+  assert.equal(terminated.length, 1, 'one command was ended')
+  assert.equal(terminated[0]!.threadId, seat.id)
+  assert.deepEqual(await live(), ['npm run dev'],
+    'the stopped turn’s command is gone, and the shell the earlier turn left is still running')
+})
+
+test('Stop finds a running command Codex named no process for by its item, and a Stop with no command asks nothing more', async (t) => {
+  const d = await account(t)
+  const seat = await d.seat('seat')
+  await d.turn(seat)
+  let mark = (await d.calls()).length
+  await seat.interrupt()
+  await until(() => d.ended(seat), 'the plain turn ended')
+  const plain = (await d.calls()).slice(mark).map((call) => call.method)
+  assert.ok(!plain.some((method) => method.startsWith('thread/backgroundTerminals/')), 'a turn running no command asks for no terminal')
+
+  const turns = () => d.events.filter((event) => event.type === 'turn/started' && event.sessionId === seat.id).length
+  const before = turns()
+  await seat.send([{ type: 'text', text: 'runheld-unnamed sleep 60' }])
+  await until(() => turns() > before && runningTurn(seat) !== null, 'the command’s turn is running')
+  mark = (await d.calls()).length
+  await seat.interrupt()
+  const asked = (await d.calls()).slice(mark).map((call) => call.method)
+  assert.deepEqual(asked.filter((method) => method.startsWith('thread/backgroundTerminals/')),
+    ['thread/backgroundTerminals/list', 'thread/backgroundTerminals/terminate'])
+})
+
 test('A refused clean of a sub-agent’s shells does not hold up the Stop or the other sub-agents', async (t) => {
   const d = await account(t, { FAKE_CODEX_STRICT_INTERRUPTS: '1', FAKE_CODEX_CLEAN: 'fail' })
   const seat = await d.seat('seat')

@@ -50,6 +50,8 @@ const LEAD_STEP_WORDS: Readonly<Record<string, string>> = {
   'lead/reminder/cancel': 'Canceling a reminder',
   'lead/autonomy/propose': 'Proposing a setting',
   'lead/rules/propose': 'Proposing a rule',
+  'consent/policy/read': 'Checking plugin steps',
+  'consent/policy/propose': 'Proposing a mode for a plugin step',
 }
 
 /** The words for a desk call, or null for one that names no step of its own. */

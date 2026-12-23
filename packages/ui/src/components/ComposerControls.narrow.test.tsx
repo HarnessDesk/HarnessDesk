@@ -215,6 +215,7 @@ const draw = (at: number, layout: 'draft' | 'live' = 'draft', populatedExtension
       <span data-composer-track="extension">{populatedExtension ? '◇' : null}</span>
       <ComposerGap />
       <ModelControl />
+      <div data-composer-track="send" />
     </ComposerTools>
   )
   act(() => {
@@ -229,6 +230,8 @@ const draw = (at: number, layout: 'draft' | 'live' = 'draft', populatedExtension
   const toolbarNode = container.querySelector<HTMLElement>('[data-slot="composer-tools"]')
   if (!toolbarNode) throw new Error('no composer toolbar')
   toolbarNode.getBoundingClientRect = () => ({ width } as DOMRect)
+  toolbarNode.querySelector<HTMLElement>('[data-composer-track="send"]')!.getBoundingClientRect =
+    () => ({ width: tokenValue('--hd-composer-send-size') } as DOMRect)
   resize(at)
 }
 
@@ -354,6 +357,31 @@ it('keeps the selected Mode fact whole in a live toolbar until the mode is the c
   resize(at - 1)
   expect(track().hasAttribute('data-folded')).toBe(true)
   expect(track().querySelector<HTMLElement>('[data-slot="chip"]')?.title).toBe('Collaboration mode: Default')
+})
+
+it('counts the declared turn actions even when the corner only shows one coin', () => {
+  const at = foldThreshold('mode', 'folded', ['work-in'], 'live')
+  const mode = () => container.querySelector('[data-composer-track="mode"]')!
+  draw(at, 'live')
+  expect(mode().hasAttribute('data-folded')).toBe(false)
+
+  const corner = container.querySelector<HTMLElement>('[data-composer-track="send"]')!
+  const turnWidth = 96
+  corner.setAttribute('data-count-turn-actions', '')
+  // Supply the computed length that the browser's registered property resolves.
+  corner.style.setProperty('--composer-turn-actions-width', `${turnWidth}px`)
+  resize(at)
+  expect(mode().hasAttribute('data-folded')).toBe(true)
+  corner.getBoundingClientRect = () => ({ width: turnWidth } as DOMRect)
+  resize(at)
+  expect(mode().hasAttribute('data-folded')).toBe(true)
+
+  const atWithTurnActions = at + turnWidth - tokenValue('--hd-composer-track-send')
+  resize(atWithTurnActions)
+  expect(mode().hasAttribute('data-folded')).toBe(false)
+  corner.getBoundingClientRect = () => ({ width: turnWidth + 4 } as DOMRect)
+  resize(atWithTurnActions)
+  expect(mode().hasAttribute('data-folded')).toBe(true)
 })
 
 it('uses the Mode mark instead of a clipped initial after the fact folds', () => {
@@ -505,4 +533,33 @@ it('in a new conversation, gives up the model\'s spare place before any name fol
   } finally {
     words.mockRestore()
   }
+})
+
+it('counts a model name that grew while the model was fitted, instead of taking the room from the folder', () => {
+  const folds = (grows: boolean): string => {
+    draw(1000)
+    const modelTrack = container.querySelector<HTMLElement>('[data-composer-track="model"]')!
+    let words = 0
+    const says = (to: number): void => {
+      words = to
+      const box = (): DOMRect => ({ left: 0, right: words, width: words } as DOMRect)
+      modelTrack.getBoundingClientRect = box
+      model().getBoundingClientRect = box
+    }
+    const place = tokenValue('--hd-composer-track-model')
+    says(grows ? place : place + 24)
+    resize(1000)
+    // Narrow enough that the model is fitted, wide enough for the shorter
+    // name to leave the permission chip its chevron.
+    resize(foldThreshold('permissions', 'tight'))
+    expect(modelTrack.hasAttribute('data-fitted')).toBe(true)
+    says(place + 24)
+    resize(width)
+    return [...container.querySelectorAll<HTMLElement>('[data-composer-track]')]
+      .map((track) => `${track.dataset.composerTrack}:${track.hasAttribute('data-tight') ? 'tight' : track.hasAttribute('data-folded') ? 'folded' : ''}`)
+      .join(' ')
+  }
+  const longFromTheStart = folds(false)
+  expect(longFromTheStart).toContain('permissions:tight')
+  expect(folds(true)).toBe(longFromTheStart)
 })

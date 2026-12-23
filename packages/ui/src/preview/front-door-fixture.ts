@@ -21,7 +21,12 @@ const targetLabel = (context: StartContext): string => {
 }
 
 export const frontDoorPreviewFor = (input: FrontDoorPreviewInput): FrontDoorPreview => {
-  const flow = previewFlowPreviewFor(input.source)
+  const preview = previewFlowPreviewFor(input.source)
+  const flow = preview.compiled.document.format === 'legacy' ? {
+    ...preview,
+    problems: [...preview.problems, { level: 'error' as const, at: 'format',
+      text: 'This Flow uses the old format, so it cannot start a new Team. Update it from the project’s Flows list first.' }],
+  } : preview
   const label = targetLabel(input.context)
   const name = flow.compiled.document.format === 'agents' ? flow.compiled.document.flow.name : label
   return {

@@ -38,7 +38,6 @@ import {
   cornerArea,
   rightPanelOverlays,
   dockLimits,
-  effectiveRightWidth,
   effectiveBottomHeight,
   maxStandingRightWidth,
   dockViews,
@@ -50,7 +49,7 @@ import {
   sidebarPlacement,
   workRailOpen,
   railFitsBeside,
-  railFloatsBeside,
+  railLayout,
   pageRailOpen,
   workPaneExpanded,
   type DockId,
@@ -253,7 +252,10 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
       getComputedStyle(candidate).visibility !== 'hidden',
     )
     store.focusPane(focused.id)
-    const back = target ?? firstFocusable ?? pane
+    // The selected file tab may still be outside the tab order on mount.
+    // Its Close button must never receive a second Return from Quick Open.
+    const selectedFile = pane.querySelector<HTMLElement>('[data-slot="file-tabs"] [role="tab"][aria-selected="true"]')
+    const back = target ?? selectedFile ?? firstFocusable ?? pane
     back?.focus({ preventScroll: true })
   }, [snapshot.layout, store, workbench, suspended, pageActive])
 
@@ -272,8 +274,7 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
 
   const sidebarBox = useRef<HTMLDivElement>(null)
   useFloatingSidebar(floating && !suspended, sidebarBox, main)
-  const standingSidebar = column ? workbench.sidebar.size : 0
-  const rightWidth = paneActive ? effectiveRightWidth(workbench, snapshot.windowWidth, standingSidebar) : 0
+  const { standingSidebar, rightWidth, railColumn, floats } = railLayout(snapshot, paneActive)
   const bottomHeight = 0
   // A page draws the rail only when it registered one, under the owner MainPages scopes it to.
   const pageOwner = `destination:${pageKind}`, pageRail = useRegisteredDetails(pageOwner)
@@ -282,14 +283,11 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
   const shown = focusedView?.kind === 'conversation' ? focusedView.session : null
   const missing = shown !== null && !snapshot.sessions.has(shown) && !snapshot.loadingSessions.has(shown)
   const railOpen = !suspended && !chatHidden && (pageActive ? pageRail && pageRailOpen(workbench, pageKind) : !missing && workRailOpen(workbench))
-  const railColumn = snapshot.windowWidth - (paneActive && rightPanelDrawn(workbench) && !rightPanelOverlay ? rightWidth : 0)
   // Team Work and the draft contain page titles and actions that must stay
   // clear of Details. They can share a row as long as main keeps its measure.
   const reflowRail = !pageActive && subject !== null && (subject.startsWith('team:') || subject.startsWith('draft:'))
   const railStacked = railOpen && reflowRail && !railFitsBeside(railColumn - standingSidebar)
-  // A floating sidebar still covers the reading column under a Details sheet (#2179).
-  const drawnSidebar = column || floating ? workbench.sidebar.size : 0
-  const railFloating = railOpen && !reflowRail && railFloatsBeside(snapshot.windowWidth, railColumn - drawnSidebar)
+  const railFloating = railOpen && !reflowRail && floats
   /*
    * A rail floating over the thread goes the way the floating sidebar does: on Escape, and on a press outside it.
    * While the floating sidebar lies over both, it is the surface on top and takes the key and the press itself.
@@ -473,7 +471,8 @@ const RightPanel = ({ expandPane, expanded, pageActive, restoreChat, restoreChat
     : undefined
   const title = intent?.tool === 'changes' ? workToolLabel(intent.mode, 'Changes') : terminal ? 'Terminal' : files ? 'Files' : intent?.tool === 'browser' ? 'Browser' : intent?.tool === 'simulator' ? 'Simulator' : intent?.tool === 'conversation' ? 'Conversation' : intent?.tool === 'activity' ? 'Trajectory' : 'Details'
   const max = maxStandingRightWidth(snapshot.windowWidth, sidebarPlacement(snapshot) === 'column' ? workbench.sidebar.size : 0)
-  const backLabel = workbench.navigation.current.kind === 'work' && (subject?.startsWith('session:') || subject?.startsWith('draft:')) ? 'Back to conversation' : 'Back to work'
+  const backLabel = effectiveWindowMode(snapshot.windowMode, workbench) === 'editor' ? 'Back to editor'
+    : workbench.navigation.current.kind === 'work' && (subject?.startsWith('session:') || subject?.startsWith('draft:')) ? 'Back to conversation' : 'Back to work'
   const expandLabel = expanded ? pageActive ? 'Swap back' : 'Expand pane' : 'Swap pane into main'
   return <>
     {drawn && sized && <AreaSeam area="right" orientation="vertical" label="Resize the right panel" direction={-1} max={max} />}

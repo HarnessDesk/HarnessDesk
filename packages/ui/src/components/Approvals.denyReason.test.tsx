@@ -69,12 +69,12 @@ const mount = (asking: Approval, respond: (...args: unknown[]) => Promise<{ ok: 
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     respondToApproval: vi.fn(async (...args: unknown[]) => { calls.push('respond'); return respond(...args) }),
-    queue: vi.fn(async () => { calls.push('queue'); return true }),
+    queueDeclineReason: vi.fn(async () => { calls.push('queue'); return true }),
     addRecoverableDraft: vi.fn(),
     calls,
   } as unknown as AppStore & {
     respondToApproval: ReturnType<typeof vi.fn>
-    queue: ReturnType<typeof vi.fn>
+    queueDeclineReason: ReturnType<typeof vi.fn>
     addRecoverableDraft: ReturnType<typeof vi.fn>
     calls: string[]
   }
@@ -142,12 +142,31 @@ it('denies, then queues the reason as the person\'s own words, once, only after 
   type('  run only npm run build  ')
   await key('Enter')
   expect(store.respondToApproval).toHaveBeenCalledTimes(1)
-  expect(store.queue).not.toHaveBeenCalled()
+  expect(store.queueDeclineReason).not.toHaveBeenCalled()
   await act(async () => { resolve({ ok: true }) })
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', DENY)
-  expect(store.queue).toHaveBeenCalledTimes(1)
-  expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'I declined that: run only npm run build' }], KEY)
+  expect(store.queueDeclineReason).toHaveBeenCalledTimes(1)
+  expect(store.queueDeclineReason).toHaveBeenCalledWith([{ type: 'text', text: 'I declined that: run only npm run build' }], KEY)
   expect(store.calls).toEqual(['respond', 'queue'])
+})
+
+it('the deny button sends the words in the open field, as Enter does, and an empty field stays a plain deny', async () => {
+  const deny = () => [...container.querySelectorAll('button')].find(button => button.textContent?.includes("Don't run it"))!
+  const store = mount(command)
+  reveal()
+  type('use the port that is already open')
+  await act(async () => { deny().click() })
+  expect(store.respondToApproval).toHaveBeenCalledTimes(1)
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', DENY)
+  expect(store.queueDeclineReason).toHaveBeenCalledWith([{ type: 'text', text: 'I declined that: use the port that is already open' }], KEY)
+
+  act(() => root.unmount())
+  root = createRoot(container)
+  const plain = mount(command)
+  reveal()
+  await act(async () => { deny().click() })
+  expect(plain.respondToApproval).toHaveBeenCalledTimes(1)
+  expect(plain.queueDeclineReason).not.toHaveBeenCalled()
 })
 
 it('an empty field and Enter is plain Deny, with no message', async () => {
@@ -156,7 +175,7 @@ it('an empty field and Enter is plain Deny, with no message', async () => {
   await key('Enter')
   expect(store.respondToApproval).toHaveBeenCalledTimes(1)
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', DENY)
-  expect(store.queue).not.toHaveBeenCalled()
+  expect(store.queueDeclineReason).not.toHaveBeenCalled()
 })
 
 it('Escape in the field returns to the buttons and answers nothing', async () => {
@@ -167,7 +186,7 @@ it('Escape in the field returns to the buttons and answers nothing', async () =>
   expect(field()).toBeNull()
   expect(reasonButton()).toBeDefined()
   expect(store.respondToApproval).not.toHaveBeenCalled()
-  expect(store.queue).not.toHaveBeenCalled()
+  expect(store.queueDeclineReason).not.toHaveBeenCalled()
 })
 
 it('number keys typed in the field are text, not option shortcuts', async () => {
@@ -186,7 +205,7 @@ it('sends no reason when the deny did not go through', async () => {
   type('no thanks')
   await key('Enter')
   expect(store.respondToApproval).toHaveBeenCalledTimes(1)
-  expect(store.queue).not.toHaveBeenCalled()
+  expect(store.queueDeclineReason).not.toHaveBeenCalled()
 })
 
 it('sends no reason when the approval is already gone', async () => {
@@ -196,12 +215,12 @@ it('sends no reason when the approval is already gone', async () => {
   ;;(store.getSnapshot() as unknown as { approvals: unknown[] }).approvals.length = 0
   await key('Enter')
   expect(store.respondToApproval).not.toHaveBeenCalled()
-  expect(store.queue).not.toHaveBeenCalled()
+  expect(store.queueDeclineReason).not.toHaveBeenCalled()
 })
 
 it('keeps the reason for the person when it could not be queued', async () => {
   const store = mount(command)
-  store.queue.mockResolvedValueOnce(false)
+  store.queueDeclineReason.mockResolvedValueOnce(false)
   reveal()
   type('use the cache')
   await key('Enter')
@@ -217,7 +236,7 @@ it('sends the reason once when Enter arrives twice', async () => {
     for (let press = 0; press < 2; press++) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
   })
   expect(store.respondToApproval).toHaveBeenCalledTimes(1)
-  expect(store.queue).toHaveBeenCalledTimes(1)
+  expect(store.queueDeclineReason).toHaveBeenCalledTimes(1)
 })
 
 it('lets a failed deny be tried again with its reason', async () => {
@@ -225,14 +244,14 @@ it('lets a failed deny be tried again with its reason', async () => {
   reveal()
   type('first try')
   await key('Enter')
-  expect(store.queue).not.toHaveBeenCalled()
+  expect(store.queueDeclineReason).not.toHaveBeenCalled()
   expect(field()?.value).toBe('first try')
   store.respondToApproval.mockResolvedValueOnce({ ok: true })
   type('second try')
   await key('Enter')
   expect(store.respondToApproval).toHaveBeenCalledTimes(2)
-  expect(store.queue).toHaveBeenCalledTimes(1)
-  expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'I declined that: second try' }], KEY)
+  expect(store.queueDeclineReason).toHaveBeenCalledTimes(1)
+  expect(store.queueDeclineReason).toHaveBeenCalledWith([{ type: 'text', text: 'I declined that: second try' }], KEY)
 })
 
 it('still denies on Escape when the reason field is not open', async () => {
@@ -249,7 +268,7 @@ it('brings the reason back with a request that left the screen and returned, and
   const show = (approvals: readonly unknown[]) => act(() => { held = { ...held, approvals } as unknown as AppSnapshot; listeners.forEach(one => one()) })
   store.getSnapshot = () => held
   store.subscribe = (one: () => void) => { listeners.add(one); return () => { listeners.delete(one) } }
-  const queue = vi.spyOn(store, 'queue').mockResolvedValue(true)
+  const queue = vi.spyOn(store, 'queueDeclineReason').mockResolvedValue(true)
   let refuse: () => void = () => {}
   const entry = held.approvals[0]!
   vi.spyOn(store, 'respondToApproval').mockImplementation(() => {
@@ -298,7 +317,7 @@ it('asks for the words a refusal promises to take, and sends them with it', asyn
   type('run only the unit tests')
   await act(async () => choice('tell the agent').click())
   expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-3', DENY)
-  expect(store.queue).toHaveBeenCalledWith([{ type: 'text', text: 'I declined that: run only the unit tests' }], KEY)
+  expect(store.queueDeclineReason).toHaveBeenCalledWith([{ type: 'text', text: 'I declined that: run only the unit tests' }], KEY)
 })
 
 it('leaves the other refusals as they are, and takes the promised one without words', async () => {
@@ -309,5 +328,5 @@ it('leaves the other refusals as they are, and takes the promised one without wo
   act(() => choice('tell the agent').click())
   await key('Enter')
   expect(store.respondToApproval).toHaveBeenLastCalledWith(KEY, 'ask-3', DENY)
-  expect(store.queue).not.toHaveBeenCalled()
+  expect(store.queueDeclineReason).not.toHaveBeenCalled()
 })

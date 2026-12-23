@@ -129,7 +129,7 @@ export const createBrowserSitesFixture = (mode: 'fresh' | 'rules' | 'reset' = 'f
  * conversation's pane is on screen in the app, and otherwise (here, with no
  * in-app browser) as an ordinary card with the same answers.
  */
-export const browserQuestion = (key: SessionKey, session: Session, kind: 'site' | 'browser' | 'resize' | 'handoff', agent: string): AppSnapshot['approvals'][number] => {
+export const browserQuestion = (key: SessionKey, session: Session, kind: 'site' | 'browser' | 'resize' | 'handoff' | 'signIn', agent: string): AppSnapshot['approvals'][number] => {
   const approval: Approval =
     kind === 'browser' || kind === 'resize'
       ? {
@@ -151,6 +151,18 @@ export const browserQuestion = (key: SessionKey, session: Session, kind: 'site' 
             { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true },
             { id: BROWSER_ALLOW_CONVERSATION, label: 'Allow in this conversation', intent: 'approveAlways' },
             { id: BROWSER_REFUSE, label: "Don't allow", intent: 'deny' },
+          ],
+        }
+      : kind === 'signIn'
+      ? {
+          id: approvalId('frame-browser-sign-in'), sessionId: session.id, requestedAt: 1, type: 'permission',
+          summary: 'Sign in to staging.acme.dev as jane@acme.dev?',
+          reason: 'The browser fills the saved sign-in and submits the form. The site can read what is typed.',
+          browser: { kind: 'signIn', site: 'staging.acme.dev', username: 'jane@acme.dev' },
+          options: [
+            { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true },
+            { id: BROWSER_ALLOW_CONVERSATION, label: 'Allow for this conversation', intent: 'approveAlways' },
+            { id: BROWSER_REFUSE, label: 'Deny', intent: 'deny' },
           ],
         }
       : kind === 'site'

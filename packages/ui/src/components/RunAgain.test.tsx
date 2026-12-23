@@ -147,3 +147,92 @@ it('shows the task the Run is titled from in a field tall enough to read it whol
     expect(field('Branch')?.tagName).toBe('INPUT')
   } finally { act(() => root.unmount()); container.remove() }
 })
+
+it('keeps plugin provenance when the first start fails and must be previewed again', async () => {
+  const pluginSource = { root: '/repo', plugin: 'demo', id: 'print', contributionId: 'print', revision: 7 }
+  const execution = { ...runFixture('stopped').execution, pluginSource }
+  const snapshot = emptySnapshot()
+  const previewFlow = vi.fn().mockResolvedValue({ token: 't', compiled: { document: execution.document, bindings: [], problems: [] }, seats: [], commands: [], guards: [], problems: [] })
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, flowGeneration: () => 0,
+    flowExecutionSource: async () => ({ source: 'saved', vars: {} }), flowCatalog: async () => [], agentsIn: async () => [],
+    readAuthoring: async () => ({ source: 'saved', pluginSource }), previewFlow, startFlowGoal: vi.fn().mockRejectedValue(new Error('Try again')) } as unknown as AppStore
+  const root = createRoot(document.createElement('div'))
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><RunAgain execution={execution} root="/repo" sentence="Print" onStarted={vi.fn()} onClose={vi.fn()} /></StoreProvider>))
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(one => one.textContent === 'Start')!.click())
+    expect(previewFlow.mock.calls.map(call => call[3].pluginSource)).toEqual([pluginSource, pluginSource])
+  } finally { act(() => root.unmount()) }
+})
+
+const savedPlugin = { root: '/repo', plugin: 'demo', id: 'print', contributionId: 'c1', revision: 7 }
+
+it.each([false, true])('keeps plugin provenance and edits through a reload and a refused Start (new registration: %s)', async newRegistration => {
+  const execution = { ...runFixture('stopped').execution, pluginSource: savedPlugin }
+  let snapshot = emptySnapshot()
+  const listeners = new Set<() => void>()
+  let revision = 8
+  const current = () => ({ ...savedPlugin, revision, contributionId: newRegistration ? `c${revision}` : savedPlugin.contributionId })
+  const readAuthoring = vi.fn(async () => ({ source: 'saved', pluginSource: current() }))
+  const flowDocument = { ...execution.document, flow: { ...execution.document.flow, inputs: [{ id: 'branch', label: 'Branch' }] } }
+  const previewFlow = vi.fn(async () => ({ token: String(revision), compiled: { document: flowDocument, bindings: [], problems: [] },
+    seats: [{ role: 'writer', index: 0, plan: { winner: 0, candidates: ['first', 'second'].map(runtime => ({ seat: { runtime }, label: runtime, runtimeName: runtime, state: 'taken' })) } }],
+    commands: [], guards: [], problems: [] }))
+  const startFlowGoal = vi.fn().mockImplementationOnce(async () => { revision++; throw new Error('Try again') }).mockResolvedValue({ id: 'next' })
+  const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => snapshot, flowGeneration: () => snapshot.flowCatalogEpoch,
+    flowExecutionSource: async () => ({ source: 'saved', vars: { branch: 'main' } }), flowCatalog: async () => [], agentsIn: async () => [],
+    readAuthoring, previewFlow, startFlowGoal } as unknown as AppStore
+  const root = createRoot(document.createElement('div'))
+  const onStarted = vi.fn()
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><RunAgain execution={execution} root="/repo" sentence="Print" onStarted={onStarted} onClose={vi.fn()} /></StoreProvider>))
+    expect(readAuthoring).toHaveBeenCalledWith({ kind: 'flow', root: '/repo', id: 'print', origin: 'plugin' })
+    expect(previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', { branch: 'main' }, expect.objectContaining({ pluginSource: current() }))
+    const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'release')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const selected = { runtime: 'second' }
+    await act(async () => {
+      const seat = document.querySelector<HTMLSelectElement>('select[data-flow-role="writer"]')!
+      seat.value = JSON.stringify(selected)
+      seat.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const start = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(one => one.textContent === 'Start')!
+    const edits = { vars: { branch: 'release' }, seats: { writer: [selected] } }
+    const checked = () => expect(previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', edits.vars,
+      expect.objectContaining({ seats: edits.seats, continues: execution.id, pluginSource: current() }))
+    checked()
+    await act(async () => { revision++; snapshot = { ...snapshot, flowCatalogEpoch: snapshot.flowCatalogEpoch + 1 }; listeners.forEach(notify => notify()) })
+    checked()
+    expect(startFlowGoal).not.toHaveBeenCalled()
+    await act(async () => start.click())
+    expect(startFlowGoal).toHaveBeenCalledWith(expect.objectContaining({ ...edits, token: '9' }))
+    checked()
+    expect(startFlowGoal).toHaveBeenCalledTimes(1)
+    await act(async () => start.click())
+    expect(startFlowGoal).toHaveBeenLastCalledWith(expect.objectContaining({ ...edits, token: '10' }))
+    expect(onStarted).toHaveBeenCalledWith({ id: 'next' })
+  } finally { act(() => root.unmount()) }
+})
+
+it.each(['source', 'owner', 'id', 'project', 'unavailable'])('refuses a saved plugin Flow after a change to %s', async change => {
+  const execution = { ...runFixture('stopped').execution, pluginSource: savedPlugin }
+  const snapshot = emptySnapshot()
+  const readAuthoring = async () => {
+    if (change === 'unavailable') throw new Error('Plugin unavailable.')
+    return { source: change === 'source' ? 'saved\n' : 'saved', pluginSource: { ...savedPlugin, revision: 8,
+      ...(change === 'owner' && { plugin: 'other' }), ...(change === 'id' && { id: 'other' }),
+      ...(change === 'project' && { root: '/elsewhere' }) } }
+  }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, flowGeneration: () => 0, readAuthoring,
+    flowExecutionSource: async () => ({ source: 'saved', vars: {} }), flowCatalog: async () => [], agentsIn: async () => [],
+    previewFlow: vi.fn(), startFlowGoal: vi.fn() } as unknown as AppStore
+  const root = createRoot(document.createElement('div'))
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><RunAgain execution={execution} root="/repo" sentence="Print" onStarted={vi.fn()} onClose={vi.fn()} /></StoreProvider>))
+    expect(store.previewFlow).not.toHaveBeenCalled()
+    expect([...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(one => one.textContent === 'Start')!.disabled).toBe(true)
+    expect(document.querySelector('[role="dialog"]')!.textContent).toMatch(/changed|unavailable/i)
+  } finally { act(() => root.unmount()) }
+})

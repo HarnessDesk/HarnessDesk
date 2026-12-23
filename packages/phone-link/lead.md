@@ -61,7 +61,7 @@ the phone's Inbox tab lists the same one. It answers `LeadInbox`:
 - `kind` is `lead` (the Lead waits on the person; `detail` is its
   `stageReason` slug), `ask` (its open question; `target` is the message id),
   `chat` (`target` is `runtime:session`), `team` (`target` is the Team's goal
-  id) or `notice` (a notice the desk kept; never counted).
+  id) or `notice` (a kept notice, or the counted desktop fallback described below).
 - Items that need the person come first, newest first, then kept notices,
   newest first; at most 40 of each (`LEAD_INBOX_LIMIT`).
 - `count`, on the Lead's row only, is how many things the Lead waits on when it
@@ -77,6 +77,45 @@ the phone's Inbox tab lists the same one. It answers `LeadInbox`:
   takes it away.
 - Titles are untrusted text the desk has scrubbed; draw them as plain text.
 - Read it when the Inbox opens and when a `presence` or `notices` push arrives.
+
+## Flow questions and jobs
+
+The [phone fixtures](test/fixtures/flow-consent.json) show the wire objects.
+The desk owns a question even when Lead is off and the Team has no conversation.
+The Inbox lists one row per question. It uses the existing `team` kind and
+Team goal `target`, with **Continue on desktop** in `detail`. A client that
+understands `consentId` opens the matching question. If the desk cannot
+confirm the Team, the row is a visible, counted `notice` with no action.
+An unknown or unsupported target must stay visible with the desktop instruction.
+Use the Inbox count as returned. The Team's Needs you status can refer to
+that same question.
+
+| Method | Tier | Request | Response |
+| --- | --- | --- | --- |
+| `consent/pending/read` | `read` | `{}` or `{run}` | Current `PhonePendingConsent[]` |
+| `consent/pending/answer` | `answer` | `{id, expectedRevision, answer, fromNowOn?}` | `{recorded:true}` |
+
+Read on open, reconnect and every `presence` event. Clear old controls while
+refreshing or disconnected. A missing request is closed. Display the fallback
+when the method is unavailable, `deskOnly` is true, or any part cannot be
+shown faithfully. Never offer Allow from a notification, cached row or history.
+Show the plugin, action, sentence with marked values, complete details, Team,
+run, card, role, target job and all resolved input, reversibility and deadline.
+Render untrusted text literally. The desk sends only a fallback for values
+that need shortening, redaction or unsupported formatting.
+
+Only Answer may offer **Allow once** (`allow`) or **Refuse** (`refuse`).
+Offer **From now on** only when the complete live view says `fromNowOn: true`,
+and send that flag only with an explicit standing Allow. Use the displayed
+`id` and `revision` as `id` and `expectedRevision`. The desk checks the
+live view again. A changed, withdrawn, expired or already answered question
+cannot be answered. Refresh after either outcome. A receipt records a choice,
+and job progress arrives separately.
+
+`workspace/read.pluginJobs` still lists up to two queued or running jobs
+with the remainder in `more`. A row may include `flow: {run, team?, role, card}`.
+These are identifiers only. A missing Team gives no navigation target.
+`workspace/team/start` still accepts only `flow: 'plan'`.
 
 ## Read schedule and run history
 
@@ -734,7 +773,7 @@ The host builds one digest for a device that has been away, and keeps what each 
 
 Draw the digest card at the top of the Lead thread when `digest` is not null: its items in the order Needs you, Stopped or stuck, Done, a `more` note when `more > 0`, the spend, and the optional `summary` above them. Dismissing sends `lead/presence/dismiss` with the card's `id`; the same digest stays on the desktop. `kind` is `away`, `recap` or `brief` (the title is While you were away, What happened or Morning brief).
 
-While the app is open, read `lead/presence/read` with `active: true` about every 30 seconds (and when the app returns to the front), so the desk never offers back what the phone watched; a read made while the app is in the background sends `active: false`. The `presence` topic (read tier) carries `{"v":1}` and no text whenever an ask was answered or expired elsewhere or a brief arrived: read the view again when it comes. A question whose `expiresAt` has passed offers no answer from that moment, even before the next read.
+While the app is open, read `lead/presence/read` with `active: true` about every 30 seconds (and when the app returns to the front), so the desk never offers back what the phone watched; a read made while the app is in the background sends `active: false`. The `presence` topic (read tier) carries `{"v":1}` and no text whenever an ask was answered or expired elsewhere or a brief arrived: read the view again when it comes. It also comes when the Lead is turned off on the desk (or a feature problem stops it); the read is then refused with `lead-unavailable`, which is how the phone learns the Lead is off. Turning the Lead on sends the Lead itself on the `lead` topic, the same projection `lead/thread/read` answers, so a phone that last heard the Lead was off shows it again without asking. A question whose `expiresAt` has passed offers no answer from that moment, even before the next read.
 
 `asks` says what became of each question by the id of the message that carries it. `open` offers its options. `expired` offers none and reads "Expired · nothing was done"; answering it refuses with `lead-ask-expired`; a question another device already answered refuses with `lead-ask-answered`, naming that device, even when its answer is already in the thread. When the text is a tapped option, send `ask` with `lead/thread/send`: the `id` of the message that carries the question. Without it the host can only judge the newest open question, and a tap that arrives after another device's answer would pass as plain words. An `ask` that names no question the thread holds is refused with `lead-ask-expired`; plain text that equals an option of the newest question is refused the same way, but only while that question is still the Lead's last message and its answer or expiry is under ten minutes old; after that it is an ordinary message. Show the refusal as a sentence ("This question was already answered. Nothing was done."), and for typed text add "If you meant something else, say it in other words." `answered` is a receipt: the option, the device label and the time. The thread itself is not changed. Send `lead/thread/send` as before; the host records the receipt.
 

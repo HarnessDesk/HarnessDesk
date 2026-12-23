@@ -992,6 +992,12 @@ const LegacyNoticeHosts = () => {
       <Case label="composer tail: plain queue status without a tinted strip">
         <ComposerTail variant="plain"><Text role="meta">2 agents working · Sends after their turns</Text></ComposerTail>
       </Case>
+      <Case label="composer tail: on one card, for a composer that floats over tiles">
+        <ComposerTail variant="floating">
+          <Text role="meta">Waits for their turns</Text>
+          <TurnWorkLive settled>Alpha: delivered · Beta: queued</TurnWorkLive>
+        </ComposerTail>
+      </Case>
       <Case label="composer: an Agent asks, and the strip sharing the stack">
         <div style={{ width: 'min(var(--hd-column), 100%)' }}>
           <ComposerNoticeStack>

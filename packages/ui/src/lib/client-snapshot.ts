@@ -5,6 +5,7 @@ import type { AppSnapshot } from '../state/snapshot'
 /** The window holds the host's facts too, without using the client transport. */
 export function clientSnapshot(snapshot: AppSnapshot): ClientSnapshot {
   return {
+    pendingConsent: snapshot.pendingConsent?.map(({ id, run, role, card }) => ({ id, run, role, card })),
     teams: [...snapshot.goals.values()],
     runs: [...snapshot.flowExecutions.values()],
     boards: [...snapshot.teams.values()],

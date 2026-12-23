@@ -141,21 +141,26 @@ test('the merge decision keeps its secondary actions together at 125% text size'
   expect((await review.boundingBox())!.y).toBe((await defer.boundingBox())!.y)
 })
 
-test('Background tasks keeps its heading and wraps a long task name beside Clear', async ({ page }) => {
+test('Background tasks keeps its heading and gives a long task name one line, whole once open', async ({ page }) => {
   await openFrame(page, 'frame-wall=conversation&frame-status=tasks-crowded', 'light', 1024)
   const card = page.getByRole('region', { name: 'Background tasks', exact: true })
   await expect(card.getByRole('button', { name: 'Clear', exact: true })).toBeVisible()
   const heading = card.locator('[title="Background tasks"]').last()
   await expect(heading).toBeVisible()
   expect(await heading.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
-  const label = card.getByText('Check the storefront preview after rebuilding the checkout and refreshing the fixture', { exact: true })
-  await expect(label).toBeVisible()
-  expect(await label.evaluate(node => {
-    const box = node.getBoundingClientRect()
-    const row = node.closest('[data-slot="inspector-row"]')!.getBoundingClientRect()
-    return box.right <= row.right && node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1
-      && box.height > parseFloat(getComputedStyle(node).lineHeight)
-  })).toBe(true)
+  const name = 'Check the storefront preview after rebuilding the checkout and refreshing the fixture'
+  const label = card.getByText(name, { exact: true })
+  const lines = () => label.evaluate(node => {
+    const box = node.getBoundingClientRect(), row = node.closest('[data-tool-row-line]')!.getBoundingClientRect(), style = getComputedStyle(node)
+    return { count: Math.round((box.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / parseFloat(style.lineHeight)), inside: box.right <= row.right, whole: node.scrollWidth <= node.clientWidth + 1 }
+  })
+  expect(await lines()).toEqual({ count: 1, inside: true, whole: false })
+  const fold = card.getByRole('button', { name: `Log for ${name}`, exact: true })
+  await expect(fold).toHaveAttribute('title', new RegExp(name))
+  await fold.click()
+  const open = await lines()
+  expect(open).toMatchObject({ inside: true, whole: true })
+  expect(open.count).toBeGreaterThan(1)
 })
 
 for (const [tool, name] of [['browser', 'Browser'], ['terminal', 'Terminal']]) {

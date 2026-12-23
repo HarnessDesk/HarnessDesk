@@ -150,7 +150,7 @@ const STATUS_PILL_TONE: Record<PaneStatus, Tone> = {
  * the single most irritating failure mode in a chat UI.
  */
 
-const NEAR_BOTTOM_PX = 120
+const BOTTOM_TOLERANCE_PX = 1
 
 /**
  * A first message on its way: the message as sent, and that the session is
@@ -636,8 +636,10 @@ export const Conversation = ({
     if (!scrollIntent.current) return
     markScrollIntent()
     delete element.dataset.autoscrolling
-    const distance = element.scrollHeight - element.scrollTop - element.clientHeight
-    setPinned(distance < NEAR_BOTTOM_PX)
+    // Showing Jump to latest can itself change the scroll range. Allow
+    // only rounding at the bottom so successive small gestures add up.
+    const distance = element.scrollHeight - element.clientHeight - element.scrollTop
+    setPinned(distance <= BOTTOM_TOLERANCE_PX)
   }, [markScrollIntent])
 
   // A reader who is selecting a word out of a streaming answer must not have
@@ -853,7 +855,7 @@ export const Conversation = ({
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void renameSubject() } }} />}</Field></FormStack>
         {renameError && <ActionError>{renameError}</ActionError>}
       </Dialog>}
-      {(header || teamMenuOwner) && session && <ConversationMenu key={key} owner={teamMenuOwner} folderActions={teamMenuOwner
+      {(header || teamMenuOwner) && session && <ConversationMenu key={`menu:${key}`} owner={teamMenuOwner} folderActions={teamMenuOwner
         ? close => pane && <PaneProvider scope={pane}><GitControl menu menuClose={close} onCreateBranch={setCreatingBranchRoot} onRemoveWorktree={() => setRemovingWorktree(true)} onBringHome={() => setBringingHome(true)} /></PaneProvider> : undefined} />}
 
       {mainContent ?? <>

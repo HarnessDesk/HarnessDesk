@@ -263,3 +263,11 @@ it('keeps the effective ceiling meaning on hover for a seated Flow step', () => 
   const model = flowModel(policy([agent('write', 'edit')]), { ceilings: new Map([['write', ran('read', 'held')]]) })
   expect(model.steps[0]!.title).toBe('Changes nothing: it reads, searches and reports.')
 })
+
+it('draws plugin jobs and consent without seats', () => {
+  const model = flowModel(policy([
+    { id: 'ask', kind: 'consent', consent: { plugin: 'demo', action: 'publish', for: 'send', details: {}, timeout: 60 } },
+    { id: 'send', kind: 'job', job: { plugin: 'demo', kind: 'print', input: {}, timeout: 30 } },
+  ]))
+  expect(model.steps.map(step => [step.kind, step.count, step.agents])).toEqual([['consent', 0, []], ['job', 0, []]])
+})

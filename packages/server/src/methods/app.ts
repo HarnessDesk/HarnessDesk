@@ -1,7 +1,7 @@
 import { homedir } from 'node:os'
 
 import { installedBrowsers } from '@harnessdesk/cordis-host'
-import { PROTOCOL_VERSION } from '@harnessdesk/protocol'
+import { PLUGIN_INDEX_PREFERENCE, PLUGIN_RELOAD_PREFERENCE, PROPOSED_API_PREFERENCE, PROTOCOL_VERSION } from '@harnessdesk/protocol'
 
 import { chatsPreferences, chatsPreferencePatch } from '../chats.js'
 import { keepRuntimeInboxEntry, mergeNoticePreferences } from '../runtime-notices.js'
@@ -50,6 +50,11 @@ export const appMethods = {
 
   'app/mcpStarts/set': (ctx, params) => ctx.mcpStarts.set(params.revision, params),
 
+  'app/signIns/list': ctx => ctx.credentials.signIns(),
+  'app/signIns/add': (ctx, params) => ctx.credentials.addSignIn(params),
+  'app/signIns/replace': (ctx, params) => ctx.credentials.replaceSignIn(params.id, params.password),
+  'app/signIns/remove': (ctx, params) => ctx.credentials.removeSignIn(params.id),
+
   'app/browserSites/get': (ctx) => ctx.browserSites.view(),
 
   'app/browserSites/set': (ctx, params) => ctx.browserSites.change(params),
@@ -61,6 +66,10 @@ export const appMethods = {
   },
 
   'app/state/set': async (ctx, params) => {
+    // Written only by its own method, which starts and stops the plugins it decides.
+    if (Object.hasOwn(params.patch, PROPOSED_API_PREFERENCE)) throw new Error('Allow proposed APIs is set through its own control.')
+    if (Object.hasOwn(params.patch, PLUGIN_INDEX_PREFERENCE)) throw new Error('The plugin index is set through its own control.')
+    if (Object.hasOwn(params.patch, PLUGIN_RELOAD_PREFERENCE)) throw new Error('Reload from the command line is set through its own control.')
     const patch = await chatsPreferencePatch(ctx.state, params.patch)
     await ctx.state.setPreferences(mergeNoticePreferences(ctx.state.state.preferences, patch, params.noticeBase))
     // Where pages open is the one preference that is not only the

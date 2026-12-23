@@ -72,17 +72,21 @@ const focusArrivingPage = (body: HTMLElement): (() => void) => {
 }
 
 /** Each visited page owns one scroll element for the current project. */
-export const DestinationBody = ({ active, id, stableGutter = false, scrollKey, children }: {
+export const DestinationBody = ({ active, id, stableGutter = false, scrollKey, scrollReturn = false, children }: {
   readonly active: boolean; readonly id: string; readonly children: ReactNode
   /** Keep a reading column in place when its pages alternate between short and scrolling content. */
   readonly stableGutter?: boolean
   /** A sibling page sharing this scroll owner starts at the top. Omit for a targeted arrival. */
   readonly scrollKey?: string | undefined
+  /** Coming back to a page, such as a list one of its items was opened from, finds it where it was left. */
+  readonly scrollReturn?: boolean
 }) => {
   const body = useRef<HTMLDivElement>(null)
+  const left = useRef(new Map<string, number>())
   useLayoutEffect(() => {
-    if (scrollKey !== undefined && body.current) body.current.scrollTop = 0
-  }, [scrollKey])
+    if (scrollKey !== undefined && body.current) body.current.scrollTop = scrollReturn ? left.current.get(scrollKey) ?? 0 : 0
+  }, [scrollKey, scrollReturn])
   useEffect(() => { const element = body.current; return active && element ? focusArrivingPage(element) : undefined }, [active])
-  return <div ref={body} role="region" aria-label={id === 'changes-review' ? 'Changes review' : id.charAt(0).toUpperCase() + id.slice(1)} data-page-destination={id} hidden={!active} inert={!active} data-slot="destination-scroll" {...(stableGutter ? { 'data-stable-gutter': '' } : {})} className={styles.body}>{children}</div>
+  return <div ref={body} role="region" aria-label={id === 'changes-review' ? 'Changes review' : id.charAt(0).toUpperCase() + id.slice(1)} data-page-destination={id} hidden={!active} inert={!active} data-slot="destination-scroll" {...(stableGutter ? { 'data-stable-gutter': '' } : {})} className={styles.body}
+    onScroll={event => { if (scrollReturn && scrollKey !== undefined && event.target === event.currentTarget) left.current.set(scrollKey, event.currentTarget.scrollTop) }}>{children}</div>
 }

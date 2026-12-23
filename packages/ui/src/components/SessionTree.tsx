@@ -220,6 +220,7 @@ const SessionRow = memo(({
   virtualCount,
   repeat,
   tell,
+  keepLabelEnd = false,
 }: {
   summary: SessionSummary
   now: number
@@ -231,6 +232,7 @@ const SessionRow = memo(({
    * a clipped name cannot take it with it; the number is then not needed.
    */
   tell?: string
+  keepLabelEnd?: boolean
   multiSelected?: boolean
   onSelectionMenu?: (event: ReactMouseEvent) => void
   onPick?: (summary: SessionSummary, event: ReactMouseEvent<HTMLButtonElement>) => void
@@ -368,8 +370,8 @@ const SessionRow = memo(({
       onKeyDown={event => {
         if (event.key === 'Enter') commitRename()
         if (event.key === 'Escape') { event.preventDefault(); setRenaming(false) }
-      }} />} /> : <LeftColumnRow ref={rowRef} label={label} title={facts} keepLabelEnd selected={active && !suppressSelection} multiSelected={multiSelected}
-      onClick={event => { if (onPick) onPick(summary, event); else void store.openSession(summary.id, { runtime: summary.runtime }) }}
+      }} />} /> : <LeftColumnRow ref={rowRef} label={label} title={facts} keepLabelEnd={keepLabelEnd} selected={active && !suppressSelection} multiSelected={multiSelected}
+      onClick={event => { if (onPick) onPick(summary, event); else void store.openSession(summary.id, { runtime: summary.runtime, browsing: true }) }}
       {...(tell ? { badge: <Chip tone="neutral" variant="quiet" size="sm" label={tell} /> } : {})}
       icon={<SessionHoverCard session={currentSummary}><span aria-label={agentName}>{runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}</span></SessionHoverCard>}
       trailing={trailing} action={{ label: `Actions for ${label}`, expanded: menu.at !== null,
@@ -809,6 +811,24 @@ const COLLAPSED_LIMIT = 5
 type ProjectRow =
   | { kind: 'room'; room: TeamState; updatedAt: number; pinnedIndex: null }
   | { kind: 'session'; summary: SessionSummary; updatedAt: number; pinnedIndex: number | null }
+
+const sharedTitleStarts = (snapshot: AppSnapshot, summaries: readonly SessionSummary[]): ReadonlySet<SessionKey> => {
+  const firstByPrefix = new Map<string, SessionKey>()
+  const shared = new Set<SessionKey>()
+  const seatLabels = seatLabelsOf(snapshot)
+  for (const summary of summaries) {
+    const key = sessionKey(summary.runtime, summary.id)
+    const live = snapshot.sessions.get(activeSegmentKey(snapshot.conversationLineages, key))
+    const label = indexedSessionLabel(summary, live ? { title: live.title, preview: live.preview ?? firstAsk(live) } : undefined, seatLabels.get(String(key)))
+    const prefix = Array.from(label.toLowerCase()).slice(0, 20).join('')
+    const first = firstByPrefix.get(prefix)
+    if (first && first !== key) {
+      shared.add(first)
+      shared.add(key)
+    } else firstByPrefix.set(prefix, key)
+  }
+  return shared
+}
 
 const WindowedProjectRows = ({
   rows,
@@ -1411,7 +1431,7 @@ const usePickSession = (
     } else {
       clearSelection()
       anchor.current = key
-      void store.openSession(summary.id, { runtime: summary.runtime })
+      void store.openSession(summary.id, { runtime: summary.runtime, browsing: true })
     }
   }, [store, clearSelection])
 }
@@ -1845,6 +1865,13 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
      end of "Other projects" when that fold is drawn, and under the projects
      when there is no fold. Not a project, and not a row to open. */
   const goneLine = gone.length > 0 ? <GoneFolders folders={gone} /> : null
+  const pinnedIn = new Map<ProjectGroup, readonly SessionSummary[]>()
+  if (pinnedRows.length > 0) for (const group of [...groups, noFolderGroup]) {
+    const pins = [...group.sessions, ...(group.hiddenSessions ?? [])]
+      .filter(summary => liftedKeys.has(String(sessionKey(summary.runtime, summary.id))))
+    if (pins.length > 0) pinnedIn.set(group, pins)
+  }
+  const sharedStartsIn = new Map<ProjectGroup, ReadonlySet<SessionKey>>()
   const renderGroup = (group: ProjectGroup, folderless = false) => {
     const open = folderless ? noFolderOpen : !collapsed.has(group.root)
     const allRooms = (folderless ? chatFolders : projectRoots(group))
@@ -1939,7 +1966,11 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       return true
     })
     const rows = expanded ? allRows : foldedRows
-    if (open) selectionOrder.push(...rows.flatMap(row => row.kind === 'session' ? [row.summary] : []))
+    // A lifted pin is still visible and belongs to this project.
+    const shown = open ? rows.flatMap(row => row.kind === 'session' ? [row.summary] : []) : []
+    const sharedStarts = sharedTitleStarts(snapshot, [...(pinnedIn.get(group) ?? []), ...shown])
+    sharedStartsIn.set(group, sharedStarts)
+    selectionOrder.push(...shown)
     const activeRowIndex = rows.findIndex(row => row === allRows[selectedIndex])
     const hiddenQuiet = expanded ? 0 : quietRows.size
     const firstHiddenIndex = expanded ? -1 : allRows.findIndex(row => !foldedRows.includes(row))
@@ -1979,7 +2010,8 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
                 })
               }} /> : undefined}
             renderRow={(row, index) => {
-              if (row.kind === 'session') return <SessionRow key={row.summary.id} summary={row.summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(row.summary.runtime, row.summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} virtualKey={`session:${row.summary.runtime}:${row.summary.id}`} virtualIndex={index} virtualCount={rows.length} repeat={repeats.get(String(sessionKey(row.summary.runtime, row.summary.id)))} tell={tells.get(String(sessionKey(row.summary.runtime, row.summary.id)))} />
+              if (row.kind === 'session') return <SessionRow key={row.summary.id} summary={row.summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(row.summary.runtime, row.summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} virtualKey={`session:${row.summary.runtime}:${row.summary.id}`} virtualIndex={index} virtualCount={rows.length} repeat={repeats.get(String(sessionKey(row.summary.runtime, row.summary.id)))} tell={tells.get(String(sessionKey(row.summary.runtime, row.summary.id)))}
+                keepLabelEnd={sharedStarts.has(sessionKey(row.summary.runtime, row.summary.id))} />
               const selected = activeTeam?.id === row.room.id || panes(snapshot.layout.root).some(pane => pane.view.kind === 'room' && pane.view.room === row.room.id)
               const matchingMembers = searching || snapshot.listPrefs.agent !== null
                 ? roomMembers(row.room, group.sessions, snapshot, liftedKeys, historyByKey)
@@ -2067,11 +2099,21 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     }
   }
 
+  const pinnedTitleEnds = new Set<SessionKey>()
+  for (const [group, pins] of pinnedIn) {
+    // Pins stay visible even when Other projects or the Chats group is hidden.
+    const sharedStarts = sharedStartsIn.get(group) ?? sharedTitleStarts(snapshot, pins)
+    for (const summary of pins) {
+      const key = sessionKey(summary.runtime, summary.id)
+      if (sharedStarts.has(key)) pinnedTitleEnds.add(key)
+    }
+  }
   const pinnedBand = pinnedRows.length > 0 && (
     <div data-sidebar-band="pinned">
       <LeftColumnGroup heading={!compactTeams} label={compactTeams ? 'Pinned' : `Pinned · ${pinnedRows.length}`}>
         {compactTeams && <LeftColumnSectionHead label="Pinned" />}
-        {pinnedRows.map(summary => <SessionRow key={`p-${summary.runtime}-${summary.id}`} summary={summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(summary.runtime, summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} />)}
+        {pinnedRows.map(summary => <SessionRow key={`p-${summary.runtime}-${summary.id}`} summary={summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(summary.runtime, summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession}
+          keepLabelEnd={pinnedTitleEnds.has(sessionKey(summary.runtime, summary.id))} />)}
         {!compactTeams && <Separator />}
       </LeftColumnGroup>
     </div>

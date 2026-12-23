@@ -47,6 +47,8 @@ it('Activity starts with tasks across the app and retains completed output and s
   expect(host.querySelector('[data-slot="tool-section"]')?.getAttribute('aria-label')).toBe('Background tasks')
   expect(host.textContent).toContain('Foreign running')
   expect(host.textContent).toContain('Local finished')
+  expect(host.textContent).not.toContain('Recorded output')
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="Log for Local finished"]')!.click())
   expect(host.textContent).toContain('Recorded output')
   act(() => host.querySelector<HTMLButtonElement>('[aria-label="Stop Local running"]')!.click())
   expect(stop).toHaveBeenCalledWith('Local running', PREVIEW_SESSION_KEY)

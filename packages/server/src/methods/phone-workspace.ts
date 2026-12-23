@@ -1,5 +1,6 @@
 import { sessionMethods } from './sessions.js'
 import type { HostMethodTable } from './context.js'
+import { sessionChanges } from './walkthrough.js'
 
 /**
  * What a paired phone asks for under the `workspace/` names it ships with: the snapshot of the work, one
@@ -30,9 +31,12 @@ export const phoneWorkspaceMethods = {
       return await ctx.phoneWork.stop(params, undefined, () => { try { undo = ctx.personStopping(params.id) } catch { /* As above. */ } })
     } catch (error) { try { undo?.() } catch { /* Never in the way of the error. */ } throw error }
   },
+  // The desk strip's own answers for waiting replies: continue a held queue, take one back, or discard them all.
+  'workspace/session/queue': (ctx, params) => ctx.phoneWork.sessionQueue(params),
+  'workspace/session/changes': (ctx, params) => ctx.phoneWork.sessionChanges(params, (address, session) => sessionChanges(ctx, address, session)),
   'workspace/thread/photos': (ctx, params) => ctx.phoneWork.threadPhotos(params),
-  'workspace/thread/read': (ctx, params) => ctx.phoneWork.threadRead(params),
+  'workspace/thread/read': (ctx, params) => ctx.phoneWork.threadReadForPhone(params),
   'workspace/question/answer': (ctx, params) => ctx.phoneWork.questionAnswer(params),
   'workspace/approval/decide': (ctx, params) => ctx.phoneWork.approvalDecide(params),
   'workspace/team/wrap': (ctx, params) => ctx.phoneWork.teamWrap(params),
-} satisfies Pick<HostMethodTable, 'workspace/read' | 'workspace/sessions/list' | 'workspace/session/start' | 'workspace/session/opened' | 'workspace/session/send' | 'workspace/session/option' | 'workspace/session/rename' | 'workspace/session/archive' | 'workspace/session/pin' | 'workspace/session/delete' | 'workspace/stop' | 'workspace/thread/photos' | 'workspace/thread/read' | 'workspace/question/answer' | 'workspace/approval/decide' | 'workspace/team/start' | 'workspace/team/wrap'>
+} satisfies Pick<HostMethodTable, 'workspace/read' | 'workspace/sessions/list' | 'workspace/session/start' | 'workspace/session/opened' | 'workspace/session/send' | 'workspace/session/option' | 'workspace/session/rename' | 'workspace/session/archive' | 'workspace/session/pin' | 'workspace/session/delete' | 'workspace/stop' | 'workspace/session/queue' | 'workspace/session/changes' | 'workspace/thread/photos' | 'workspace/thread/read' | 'workspace/question/answer' | 'workspace/approval/decide' | 'workspace/team/start' | 'workspace/team/wrap'>

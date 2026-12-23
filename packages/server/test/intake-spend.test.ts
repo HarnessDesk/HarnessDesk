@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import type { UsageSample } from '../src/ledger/insight.js'
 import { budgetRefusal } from '../src/intake/budget.js'
-import { attributeSample, CONSULT_TOTAL_WENT_DOWN, CONSULT_USAGE_UNKNOWN, goalSpend, meterSample, meterTotal, meterTurn, openMeter, settleConsult, spendOf, type SessionMeter } from '../src/intake/spend.js'
+import { attributeSample, boundSpend, CONSULT_TOTAL_WENT_DOWN, CONSULT_USAGE_UNKNOWN, goalSpend, meterSample, meterTotal, meterTurn, openMeter, settleConsult, spendOf, type SessionMeter } from '../src/intake/spend.js'
 
 /*
  * A trigger Goal's spend is each of its Seats' own attributed cost, from
@@ -210,4 +210,15 @@ test('a consult’s unknown spend is repaired by a later valid reading, and a qu
   // Withdrawn before the question went: the turn it was about to start is forgotten, and nothing was spent.
   const unsent = settleConsult(consult, 'unsent')
   assert.deepEqual(meterTotal(unsent, 200), { micros: 0, why: null })
+})
+
+test('a missing figure is let past only for a Seat its plan pays for, and what it did report still counts', () => {
+  const planned = fold(meter({ seat: 'planned' }), [sample({ usd: exact(2) }), sample({ usd: { value: null, quality: 'unknown' }, to: 130 })])
+  const metered = meterSample(meter({ seat: 'metered', runtime: 'beta', sessionId: 's2' }), sample({ runtime: 'beta', sessionId: 's2', usd: exact(1) }))
+  const byPlan = (one: SessionMeter): boolean => one.runtime === 'alpha'
+  assert.equal(goalSpend([planned, metered], 200).spentMicros, null, 'the Goal’s own spend stays unknown')
+  assert.deepEqual(boundSpend([planned, metered], 200, byPlan), { spentMicros: 3_000_000, why: null, runtime: null })
+  assert.deepEqual(boundSpend([planned, metered], 200, () => false), { spentMicros: null, why: 'This session reported no cost in dollars.', runtime: 'alpha' })
+  const token = meterSample(meter({ seat: 'token', runtime: 'beta', sessionId: 's2' }), sample({ runtime: 'beta', sessionId: 's2', usd: { value: null, quality: 'unknown' } }))
+  assert.equal(boundSpend([planned, token], 200, byPlan).runtime, 'beta', 'one Seat’s plan never covers another’s missing figure')
 })

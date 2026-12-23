@@ -47,7 +47,7 @@ export const guardrailsPlugin: HarnessPlugin = {
         repeatThreshold: {
           type: 'number',
           title: 'Identical calls before asking',
-          description: 'How many times the same call may repeat before you are consulted.',
+          description: 'How many times in a row the same call may repeat before you are consulted.',
         },
         warnAfterCalls: {
           type: 'number',
@@ -69,6 +69,8 @@ export const guardrailsPlugin: HarnessPlugin = {
          all incremented the same total. */
       const sessions = new PerSession(() => ({
         counts: new Map<string, number>(),
+        last: '',
+        streak: 0,
         callsThisTurn: 0,
         warnedAboutLength: false,
       }))
@@ -98,16 +100,29 @@ export const guardrailsPlugin: HarnessPlugin = {
           }
 
           if (!invocation.toolName) return
-          const key = callSignature(invocation.toolName, invocation.arguments)
+          let key: string
+          try {
+            key = callSignature(invocation.toolName, invocation.arguments)
+          } catch {
+            // Arguments too deep to normalize still count toward the turn total.
+            return { decision: 'allow' }
+          }
           const seen = (state.counts.get(key) ?? 0) + 1
           state.counts.set(key, seen)
+          state.streak = key === state.last ? state.streak + 1 : 1
+          state.last = key
 
-          // Only on the threshold itself: asking on every subsequent repeat
-          // would turn one loop into a stream of prompts.
-          if (seen === repeatThreshold) {
+          // A loop is the same call with nothing between. Reading a status
+          // again after doing something else is how work is checked, so calls
+          // that only recur are asked about much later, as a loop of several
+          // steps would be. Only on the threshold itself: asking on every
+          // subsequent repeat would turn one loop into a stream of prompts.
+          if (state.streak === repeatThreshold || (seen === repeatThreshold * 4 && state.streak < repeatThreshold)) {
             return {
               decision: 'ask',
-              reason: `\`${invocation.toolName}\` has been called ${seen} times with identical arguments. It may be stuck.`,
+              reason: state.streak === repeatThreshold
+                ? `\`${invocation.toolName}\` has been called ${state.streak} times in a row with identical arguments. It may be stuck.`
+                : `\`${invocation.toolName}\` has been called ${seen} times in this turn with identical arguments. It may be stuck.`,
             }
           }
           return

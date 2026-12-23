@@ -44,8 +44,10 @@
  * Action menus give every row an icon, including destructive rows in danger
  * ink; choice menus have no row icons and put the selected check at the end.
  * Agent/account lists show each entry's mark. Labels are unique and group
- * labels have no icons. Permissions keep visible reasons only for Full access
- * and Never ask; a model update is one row with its command in the title.
+ * labels have no icons. Permission levels are names with their sentence on
+ * hover, and the widest ones (`risk: 'high'`, such as Full access and Never
+ * ask) wear a Risky chip; a model update is one row with its command in the
+ * title.
  * The popup-wall contract enforces the full rule in docs/design.md.
  */
 import './foundation/focus-input'
@@ -85,6 +87,7 @@ export {
   MetaList,
   DescLines,
   DescLine,
+  InlineName,
   InlineParts,
   DetailMark,
   RowInput,
@@ -99,6 +102,7 @@ export {
 } from './patterns/Settings'
 export { SettingsRowMenu } from './patterns/SettingsRowMenu'
 export { ROW_STATE_TITLE, SidebarMenuState, type SidebarMenuStateProps } from './patterns/SidebarMenuState'
+export { AppCover, AppGuest, AppMark, AppStage, type AppGuestUnder } from './patterns/AppScreen'
 export { MiddleTruncate } from './ui/key-value'
 export { Button, buttonVariants, buttonEdge } from './ui/button'
 export { Bar } from './ui/bar'
@@ -200,6 +204,7 @@ export {
   MenuItem,
   MenuAccountGroup,
   MenuAccountRow,
+  MenuGroup,
   MenuLabel,
   MenuNote,
   MenuSeparator,
@@ -265,7 +270,7 @@ export { MergeDialog, DiffRangeDialog } from './patterns/GitComparisonDialogs'
 
 export { TopBar, TopBarToolButton, type TopBarProps, type TopBarAction, type TopBarTab } from './patterns/TopBar'
 
-export { ToolBody, ToolBodySections, ToolBodyControls, ToolBodyControlsName, ToolBodyPinnedFoot, ToolSection, ToolGroup, ToolProse, ToolFold } from './patterns/ToolBody'
+export { ToolBody, ToolBodySections, ToolBodyControls, ToolBodyControlsName, ToolBodyPinnedFoot, ToolSection, ToolGroup, ToolProse, ToolFold, ToolRow } from './patterns/ToolBody'
 export { ToolFooterProvider, ToolFooterScope, ToolFooterPublisher, ToolFooterOutlet, ToolFooterSuppressed, type ToolFoot } from './patterns/ToolFooter'
 
 export { SeatList, type SeatListRow } from './patterns/SeatList'
@@ -324,3 +329,4 @@ export { LeadAskOptions } from './patterns/LeadAskOptions'
 export { LeadWorking } from './patterns/LeadWorking'
 
 export { FileChangeChip } from './patterns/FileChangeChip'
+export { FlowHostFacts, FlowHostPreview, FlowConsentFacts, FlowOutputFacts } from './patterns/FlowHostFacts'

@@ -1,6 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
+import { endTree, launchFor } from './launch.js'
+
+export * from './launch.js'
+
 /**
  * The Agent Client Protocol, from the client side.
  *
@@ -331,6 +335,44 @@ export interface AcpDelegationChanged {
   /** Every child's spend summed — a share of the session's total, never an addition. */
   readonly delegated?: AcpDelegationUsage | null
 }
+
+/**
+ * The own-turn extension, client side.
+ *
+ * ACP lets an agent send updates with no prompt open and has nothing that
+ * says why: work the agent went back to by itself (a background command it
+ * was waiting for ended) looks the same as the last words of the turn before.
+ * An agent that knows declares this in `initialize`'s `_meta` under
+ * `harnessdesk.ownTurns` and says when a turn it started itself begins and
+ * ends. Everything it sends between the two is that turn's; anything it sends
+ * with neither a prompt nor such a turn open is a late word of the last turn,
+ * and is never a new one. For an agent that does not declare it, the client
+ * has to tell the two apart itself.
+ *
+ * The names are duplicated in `@harnessdesk/claude-acp`, the agent half,
+ * which has no HarnessDesk dependency by design. Change one, change the other.
+ */
+export const ACP_OWN_TURN_NOTIFICATION = '_harnessdesk/turn/changed'
+/** The `_meta.harnessdesk` key an agent sets to declare it. */
+export const ACP_OWN_TURN_CAPABILITY = 'ownTurns'
+
+export type AcpOwnTurnChanged =
+  | {
+      readonly sessionId: string
+      readonly state: 'started'
+      /** What the agent went back to work for, one line each: what the turn opens with. */
+      readonly notices?: readonly string[]
+    }
+  | {
+      readonly sessionId: string
+      readonly state: 'ended'
+      readonly stopReason?: AcpStopReason
+      /** Set when the turn failed. `data` is read the way a refused prompt's is. */
+      readonly error?: { readonly message: string; readonly data?: unknown } | null
+      readonly usage?: AcpUsage | null
+      /** The same meaning as `harnessdesk.inputTokensAreUncached` on a prompt response. */
+      readonly inputTokensAreUncached?: boolean
+    }
 
 export interface AcpSessionMode {
   readonly id: string
@@ -775,11 +817,19 @@ export interface AcpConnectionOptions {
  * Spawned `detached`, the child leads its own process group, and a negative
  * pid signals the whole group — the vendor CLI it launched and that CLI's own
  * MCP servers included. Falls back to signalling the child alone: the group
- * may already be gone (ESRCH), and Windows has no process groups to address.
+ * may already be gone (ESRCH). Windows has no process groups to address, so
+ * there the tree is ended by parent (`endTree`): a batch-file agent's child is
+ * `cmd.exe`, and ending that alone left the agent running.
  */
 const endGroup = (child: ChildProcess, signal: NodeJS.Signals): void => {
   const pid = child.pid
-  if (pid !== undefined && process.platform !== 'win32') {
+  if (pid !== undefined && process.platform === 'win32') {
+    void endTree(pid).then((ended) => {
+      if (!ended) killChild(child, signal)
+    })
+    return
+  }
+  if (pid !== undefined) {
     try {
       process.kill(-pid, signal)
       return
@@ -787,6 +837,10 @@ const endGroup = (child: ChildProcess, signal: NodeJS.Signals): void => {
       // Already gone, or never grouped. The direct signal below still applies.
     }
   }
+  killChild(child, signal)
+}
+
+const killChild = (child: ChildProcess, signal: NodeJS.Signals): void => {
   try {
     child.kill(signal)
   } catch {
@@ -912,15 +966,22 @@ const reapGroup = (
   ceiling = KILL_MS,
 ): Promise<boolean> => {
   const pid = child.pid
+  /* Windows ends the tree by parent and waits for the leader, which `taskkill
+     /t /f` has ended with everything under it by the time it answers. */
+  if (pid !== undefined && process.platform === 'win32') {
+    return endTree(pid).then((ended) => {
+      if (!ended) killChild(child, 'SIGTERM')
+      return leaderGone(child, ceiling)
+    })
+  }
   endGroup(child, 'SIGTERM')
   /* Never spawned — `spawn` failed and the `error` event is still on its way.
      There is no process and no group, so there is nothing to wait for, and
      waiting anyway would spend the whole ceiling and then report that a
      process group had ignored a SIGKILL that was never sent to anything. Not
-     the same case as Windows below, which has a real process and merely no
+     the same case as Windows above, which has a real process and merely no
      group to address; they shared a line once and it cost exactly this. */
   if (pid === undefined) return Promise.resolve(true)
-  if (process.platform === 'win32') return leaderGone(child, ceiling)
   /* `performance.now()` and not `Date.now()`: both budgets below now gate app
      quit, and a wall clock can step *backwards* — an NTP correction is the
      everyday cause. A step back during the grace makes the deadline stop
@@ -1059,8 +1120,17 @@ export class AcpConnection {
     // And that wait yields, so another `start()` may have got there first.
     if (this.alive) return true
     const launch = this.#launch ?? this.#options
-    const child = spawn(launch.command, [...(launch.args ?? [])], {
+    const env = {
+      ...(this.#options.baseEnv ? this.#options.baseEnv() : process.env),
+      ...(typeof this.#options.env === 'function' ? this.#options.env() : this.#options.env),
+      ...this.#extraEnv,
+    }
+    // `npx` and most agent CLIs are `.cmd` files on Windows, which Node will not spawn without `cmd.exe` (`launch.ts`).
+    const started = launchFor(launch.command, launch.args ?? [], { env })
+    const child = spawn(started.command, [...started.args], {
       stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      ...(started.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       /* Its own process group, so it can be ended as a family.
          A bridge is rarely a leaf: it spawns the vendor's CLI, which spawns
          that CLI's own MCP servers. Killing the bridge alone left the CLI and
@@ -1069,11 +1139,7 @@ export class AcpConnection {
          With a group of its own, one signal reaches all of them. */
       detached: process.platform !== 'win32',
       ...(launch.cwd ? { cwd: launch.cwd } : {}),
-      env: {
-        ...(this.#options.baseEnv ? this.#options.baseEnv() : process.env),
-        ...(typeof this.#options.env === 'function' ? this.#options.env() : this.#options.env),
-        ...this.#extraEnv,
-      },
+      env,
     })
     this.#child = child
 
@@ -1113,11 +1179,19 @@ export class AcpConnection {
     return true
   }
 
-  async request<T = unknown>(method: string, params: unknown, timeoutMs?: number): Promise<T> {
+  /**
+   * `onAnswered` runs the moment the answer is read, before the line after it:
+   * the promise settles only once the lines that came with it were handled, so
+   * it cannot say which of them followed the answer.
+   */
+  async request<T = unknown>(method: string, params: unknown, timeoutMs?: number, onAnswered?: () => void): Promise<T> {
     if (!this.alive) throw new AcpError('The agent is not running.')
     const id = ++this.#nextId
     const promise = new Promise<T>((resolve, reject) => {
-      this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
+      this.#pending.set(id, {
+        resolve: (value) => { onAnswered?.(); (resolve as (value: unknown) => void)(value) },
+        reject: (error) => { onAnswered?.(); reject(error) },
+      })
     })
     this.#child!.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
     let timeout: ReturnType<typeof setTimeout> | undefined

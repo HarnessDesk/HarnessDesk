@@ -1,9 +1,10 @@
 {
   "name": "@harnessdesk/desktop",
   "productName": "HarnessDesk",
-  "version": "0.7.3",
+  "desktopName": "harnessdesk.desktop",
+  "version": "0.8.0-beta.1",
   "private": true,
-  "description": "HarnessDesk for macOS.",
+  "description": "HarnessDesk for macOS, Windows and Linux.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/HarnessDesk/HarnessDesk.git",
@@ -21,7 +22,12 @@
     "pack": "electron-builder --mac dir --publish never -c.mac.identity=- -c.mac.notarize=false -c.mac.hardenedRuntime=false",
     "smoke": "node script/smoke-packaged.mjs",
     "dist": "electron-builder --mac --publish never -c.mac.notarize=false",
-    "dist:notarized": "node script/preflight-notarize.mjs && electron-builder --mac --publish never -c.mac.notarize=true && node script/staple-dmgs.mjs"
+    "dist:notarized": "node script/preflight-notarize.mjs && electron-builder --mac --publish never -c.mac.notarize=true && node script/staple-dmgs.mjs",
+    "pack:win": "electron-builder --win dir --x64 --publish never",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "pack:linux": "electron-builder --linux dir --x64 --publish never",
+    "dist:linux": "electron-builder --linux deb --x64 --publish never",
+    "test:app": "node script/app-sandbox-proof.mjs"
   },
   "devDependencies": {
     "electron": "^42.11.16",
@@ -44,6 +50,7 @@
       "owner": "HarnessDesk",
       "repo": "HarnessDesk"
     },
+    "detectUpdateChannel": false,
     "directories": {
       "output": "release"
     },
@@ -74,29 +81,6 @@
       {
         "from": "../../assets/brand/faces/384",
         "to": "faces/384"
-      },
-      {
-        "from": ".lead-node/${arch}",
-        "to": "lead-node",
-        "filter": [
-          "bin/node",
-          "LICENSE"
-        ]
-      },
-      {
-        "from": "../cordis-host/dist/native/darwin-${arch}",
-        "to": "native/ios",
-        "filter": [
-          "hd-ios-control"
-        ]
-      },
-      {
-        "from": "../cordis-host/dist/native/darwin-${arch}",
-        "to": "native/mac",
-        "filter": [
-          "hd-mac-control",
-          "MacControl_MacControlCore.bundle/**"
-        ]
       }
     ],
     "asarUnpack": [
@@ -104,6 +88,10 @@
     ],
     "mac": {
       "category": "public.app-category.developer-tools",
+      "files": [
+        "package.json",
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk-{darwin,linux,win32}-*/**"
+      ],
       "icon": "build/icon.icns",
       "target": [
         {
@@ -118,6 +106,35 @@
           "arch": [
             "arm64",
             "x64"
+          ]
+        }
+      ],
+      "extraResources": [
+        {
+          "from": ".agent-sdk/darwin-${arch}",
+          "to": "app.asar.unpacked/node_modules/@anthropic-ai/claude-agent-sdk-darwin-${arch}"
+        },
+        {
+          "from": ".lead-node/${arch}",
+          "to": "lead-node",
+          "filter": [
+            "bin/node",
+            "LICENSE"
+          ]
+        },
+        {
+          "from": "../cordis-host/dist/native/darwin-${arch}",
+          "to": "native/ios",
+          "filter": [
+            "hd-ios-control"
+          ]
+        },
+        {
+          "from": "../cordis-host/dist/native/darwin-${arch}",
+          "to": "native/mac",
+          "filter": [
+            "hd-mac-control",
+            "MacControl_MacControlCore.bundle/**"
           ]
         }
       ],
@@ -155,6 +172,85 @@
           "path": "/Applications"
         }
       ]
+    },
+    "win": {
+      "icon": "electron/assets/dockIcon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-${arch}-setup.${ext}",
+      "files": [
+        "package.json",
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/**",
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk-linux-*/**"
+      ],
+      "extraResources": [
+        {
+          "from": ".lead-node/win32-${arch}",
+          "to": "lead-node",
+          "filter": [
+            "node.exe",
+            "LICENSE"
+          ]
+        }
+      ]
+    },
+    "linux": {
+      "icon": "electron/assets/dockIcon.png",
+      "executableName": "harnessdesk",
+      "syncDesktopName": true,
+      "description": "One desk for your coding agents.",
+      "category": "Development",
+      "synopsis": "One desk for your coding agents",
+      "maintainer": "HarnessDesk contributors <agent@harnessdesk.app>",
+      "target": [
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "protocols": [
+        {
+          "name": "HarnessDesk",
+          "schemes": [
+            "harnessdesk"
+          ]
+        }
+      ],
+      "files": [
+        "package.json",
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/**",
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk-win32-*/**"
+      ],
+      "extraResources": [
+        {
+          "from": ".lead-node/linux-${arch}",
+          "to": "lead-node",
+          "filter": [
+            "bin/node",
+            "LICENSE"
+          ]
+        }
+      ]
+    },
+    "deb": {
+      "packageName": "harnessdesk"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "HarnessDesk",
+      "deleteAppDataOnUninstall": false
     }
   }
 }

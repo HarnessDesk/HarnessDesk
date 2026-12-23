@@ -13,8 +13,10 @@ import {
   type ShellHost,
   type ShellOptions,
 } from './capabilities.js'
+import { notNamedSentence, proposal } from './proposals.js'
 import { HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
-import { inShellWorkspace } from './shell-workspace.js'
+import { inJobSignal, inShellWorkspace } from './shell-workspace.js'
+import { describeSecret, readHttpAuth, readSecret, SECRETS_PROPOSAL } from './secrets.js'
 import { ContributionStore } from './store.js'
 
 /**
@@ -52,11 +54,14 @@ const httpInit = (value: unknown): HttpRequestInit => {
   const method = optionalString(value['method'])
   const body = optionalString(value['body'])
   const timeoutMs = optionalNumber(value['timeoutMs'])
+  const auth = value['auth'] === undefined ? undefined : readHttpAuth(value['auth'])
+  if (auth === null) throw malformed()
   return {
     ...(method === undefined ? {} : { method }),
     ...(headers === undefined ? {} : { headers: headers as Record<string, string> }),
     ...(body === undefined ? {} : { body }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(auth === undefined ? {} : { auth }),
   }
 }
 
@@ -105,6 +110,11 @@ export const readCapabilityRequest = (value: unknown): CapabilityRequest => {
       // JSON has no `undefined`: an argument left out in the middle arrives as null.
       return { kind: 'android', method, args: args.map((one: unknown) => (one === null ? undefined : one)) }
     }
+    case 'secrets': {
+      const method = value['method']
+      if ((method !== 'describe' && method !== 'read') || typeof value['name'] !== 'string' || value['name'].length > 64) throw malformed()
+      return { kind: 'secrets', method, name: value['name'] }
+    }
     default:
       throw malformed()
   }
@@ -140,29 +150,59 @@ export class PluginCapabilityHost {
   readonly #runtime = new HostRuntime(new ContributionStore())
   readonly #owner: RegisteredPlugin
   readonly #devices: AndroidDevices
+  readonly #proposedApi: ReadonlySet<string>
 
+  /** `proposedApi`: the proposed APIs the host gave this plugin; none when it gave it none. */
   constructor(
     pluginId: string,
     permissions: PluginPermissions,
     private readonly shellHost: () => ShellHost = () => ({}),
+    proposedApi: readonly string[] = [],
   ) {
-    this.#owner = this.#runtime.register(pluginInstanceId(`${pluginId}#installed`), permissions).entry
+    this.#owner = this.#runtime.register(pluginInstanceId(`${pluginId}#installed`), permissions, undefined, proposedApi).entry
     this.#devices = new AndroidDevices(() => this.#owner.gate.assertAndroid(), () => this.shellHost().signal)
+    this.#proposedApi = new Set(proposedApi)
+  }
+
+  /**
+   * Refuses a request on behalf of a proposed API the host did not give this
+   * plugin. A proposal whose service the parent serves checks here first: the
+   * child's own refusal is the plugin's process, and the parent believes
+   * none of it.
+   */
+  assertProposal(name: string): void {
+    if (!this.#proposedApi.has(name) || !proposal(name)) throw new Error(`Refused: ${notNamedSentence(name)}`)
   }
 
   setWorkspace(state: WorkspaceState): void {
     this.#runtime.setWorkspace(state)
   }
 
-  serve(raw: unknown, lease: CapabilityLease | undefined): Promise<unknown> {
+  /** The folder this plugin's file reads are held to under a lease, as `fs` serves them here. */
+  readsUnder(lease: CapabilityLease | undefined): string | undefined {
+    return this.#runtime.withContextWorkspace(lease?.root, () => this.#runtime.workspace.root ?? undefined, lease?.enterCheckout ?? false)
+  }
+
+  /** `job` is the signal of the job the call belongs to, when it belongs to one: its Stop ends the call's program. */
+  serve(raw: unknown, lease: CapabilityLease | undefined, job?: AbortSignal): Promise<unknown> {
     const request = readCapabilityRequest(raw)
+    // `ctx.secrets` and a signed request belong to the `secrets` proposal.
+    // Whether this plugin was given it is the host's record, never the
+    // child's word, and it is asked before anything is read or sent.
+    if (request.kind === 'secrets' || (request.kind === 'http' && request.init?.auth !== undefined)) {
+      try {
+        this.assertProposal(SECRETS_PROPOSAL)
+      } catch (error) {
+        return Promise.reject(error)
+      }
+    }
     // A device acts for a conversation, so it is reached only while one of
     // the plugin's calls runs: never from startup, a timer or an ended call.
     if (request.kind === 'android' && !lease) {
       return Promise.reject(new Error('Refused: a plugin reaches Android devices only while one of its calls runs, not in the background.'))
     }
     const root = lease?.root
-    return this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => this.#run(request)), lease?.enterCheckout ?? false)
+    return this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => inJobSignal(job, () => this.#run(request))), lease?.enterCheckout ?? false)
   }
 
   async #run(request: CapabilityRequest): Promise<unknown> {
@@ -185,6 +225,8 @@ export class PluginCapabilityHost {
         const verb = this.#devices[request.method as AndroidMethod] as (...args: unknown[]) => Promise<unknown>
         return verb.apply(this.#devices, [...request.args])
       }
+      case 'secrets':
+        return request.method === 'read' ? readSecret(owner, request.name) : describeSecret(owner, request.name)
     }
     throw malformed()
   }

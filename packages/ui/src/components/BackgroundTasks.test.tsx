@@ -66,7 +66,7 @@ const calls = {
 
 const PaintProbe = ({ inspect }: { inspect: () => void }) => { useLayoutEffect(inspect); return null }
 
-const mount = (tasks: readonly BackgroundTask[], { capable = true, open = true, card = false, key = KEY, transcript = session(), inspect = () => {} } = {}): void => {
+const mount = (tasks: readonly BackgroundTask[], { capable = true, open = true, card = false, servers = true, key = KEY, transcript = session(), inspect = () => {} } = {}): void => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     runtimes: [runtime(capable)],
@@ -83,7 +83,7 @@ const mount = (tasks: readonly BackgroundTask[], { capable = true, open = true, 
   act(() => {
     root.render(
       <StoreProvider store={store}>
-        <BackgroundTasksView card={card} />
+        <BackgroundTasksView card={card} servers={servers} />
         <PaintProbe inspect={inspect} />
       </StoreProvider>,
     )
@@ -112,6 +112,58 @@ const done = (id: string, label: string, extra: Partial<BackgroundTask> = {}): B
 })
 
 const cards = (): HTMLElement[] => [...container.querySelectorAll('[data-slot="task-card"]')] as HTMLElement[]
+/** A rail card's rows: one line each, with the log behind the row. */
+const rows = (): HTMLElement[] => [...container.querySelectorAll('[data-slot="task-row"]')] as HTMLElement[]
+
+it('keeps a finished plugin job’s result visible and opens its log on request', () => {
+  mount([done('render', 'Render the video', {
+    kind: 'other', command: 'render video', output: 'Rendered frame 240',
+    job: { plugin: 'demo.video', kind: 'render', state: 'succeeded', artifacts: [{ reference: 'artifact:clip', name: 'launch.mp4', kind: 'video' }] },
+  })])
+  const card = cards()[0]!
+  for (const text of ['Render the video', 'Made launch.mp4', 'Job · Done · 1m']) expect(card.textContent).toContain(text)
+  expect(card.querySelector('[data-slot="code-block"]')).toBeNull()
+  const log = card.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!
+  act(() => log.click())
+  expect(card.textContent).toContain('Rendered frame 240')
+  act(() => log.click())
+  expect(card.textContent).not.toContain('Rendered frame 240')
+})
+
+it('keeps only the requested running log open across updates and completion', () => {
+  const render = (output: string) => running('render', 'Render the video', {
+    kind: 'other', output, job: { plugin: 'demo.video', kind: 'render', state: 'running' },
+  })
+  mount([render('First frame')])
+  expect(container.textContent).not.toContain('First frame')
+  act(() => cards()[0]!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
+  mount([render('Final frame'), running('archive', 'Archive', {
+    kind: 'other', output: 'Archiving files', job: { plugin: 'demo.video', kind: 'archive', state: 'running' },
+  })])
+  expect(container.textContent).toContain('Final frame')
+  expect(container.textContent).not.toContain('Archiving files')
+  mount([done('render', 'Render the video', {
+    kind: 'other', output: 'Finished rendering', job: { plugin: 'demo.video', kind: 'render', state: 'succeeded' },
+  })])
+  expect(container.textContent).toContain('Finished rendering')
+})
+
+it('keeps the focused Log disclosure when a job finishes without writing output', () => {
+  const job = { plugin: 'demo.video', kind: 'render' }
+  mount([running('render', 'Render the video', { kind: 'other', job: { ...job, state: 'running' } })])
+  const log = button('Log for Render the video')
+  act(() => { log.focus(); log.click() })
+  expect(cards()[0]!.textContent).toContain('Nothing logged yet.')
+  mount([done('render', 'Render the video', { kind: 'other', job: { ...job, state: 'succeeded' } })])
+  expect(cards()[0]!.contains(log)).toBe(true)
+  expect(document.activeElement).toBe(log)
+  expect(log.getAttribute('aria-expanded')).toBe('true')
+  expect(cards()[0]!.textContent).toContain('Nothing was logged.')
+  act(() => log.click())
+  expect(document.activeElement).toBe(log)
+  expect(log.getAttribute('aria-expanded')).toBe('false')
+})
+
 const button = (label: string): HTMLButtonElement => {
   const found = [...container.querySelectorAll('button')].find(
     (element) => element.getAttribute('aria-label') === label || element.textContent?.includes(label),
@@ -133,12 +185,15 @@ describe('BackgroundTasksView', () => {
   it('shows the server address, sanitizes the log and stops the owned task without native task support', () => {
     const url = 'http://localhost:5733/'
     mount([running('server:1', 'web', { server: { name: 'web', url }, command: 'node app.js', output: '\x1b[31mfailed\x1b[0m <script>literal</script>' })], { capable: false, card: true })
-    expect(cards()[0]?.querySelector('[title="node app.js"]')?.textContent).toContain('web')
+    expect(rows()[0]?.textContent).toContain('web')
+    expect(rows()[0]?.querySelector('[title*="node app.js"]')).not.toBeNull()
     click(button(url))
     expect(calls.openBrowser).toHaveBeenCalledWith(url, { profile: sessionBrowserProfile('alpha', 's1') })
-    expect(cards()[0]?.textContent).toContain('failed <script>literal</script>')
-    expect(cards()[0]?.textContent).not.toContain('\x1b')
-    expect(cards()[0]?.querySelector('script')).toBeNull()
+    expect(rows()[0]?.textContent).not.toContain('literal')
+    click(button('Log for web'))
+    expect(rows()[0]?.textContent).toContain('failed <script>literal</script>')
+    expect(rows()[0]?.textContent).not.toContain('\x1b')
+    expect(rows()[0]?.querySelector('script')).toBeNull()
     click(button('Stop web'))
     expect(calls.stopTask).toHaveBeenCalledWith('server:1', KEY)
   })
@@ -146,7 +201,11 @@ describe('BackgroundTasksView', () => {
   it('keeps a stopped server out of the warning count and removes its Open action', () => {
     const server = { name: 'web', url: 'http://localhost:5733/' }
     mount([done('server:1', 'web', { server, state: 'stopped', exitCode: 143 })], { card: true })
-    expect(container.querySelector('[data-slot="tool-section-value"]')?.textContent).toBe('1 finished')
+    expect(rows()[0]?.querySelector('[data-tool-row-reading]')?.textContent).toBe('Stopped')
+    expect(rows()[0]?.querySelector('[aria-label="Stop web"]')).toBeNull()
+    expect(container.querySelector('[data-slot="tool-section-value"]')?.textContent).toBe('1')
+    expect(container.querySelector('[data-slot="tool-section-value"]')?.getAttribute('title')).toBe('1 finished')
+    expect(container.querySelector('[data-tone="warning"]')).toBeNull()
     mount([done('server:1', 'web', { server, state: 'stopped', exitCode: 143 })])
     expect(cards()[0]?.textContent).toContain('Stopped')
     expect(cards()[0]?.textContent).not.toContain(server.url)
@@ -231,15 +290,16 @@ describe('BackgroundTasksView', () => {
     expect(cards()[0]?.dataset['state']).toBe('running')
   })
 
-  it('gives the plate the card’s row edge in a Details card, and nothing extra on its own', () => {
+  it('gives the plate the card’s row edge in a rail card, and nothing extra on its own', () => {
     // In a card the rows stand 12px in from the border, and a plate flush with
     // the border read as spilling out of it. Standing alone, the panel owns
     // its gutter, so the plate takes no edge of its own there.
     const task = done('t1', 'Run the test suite', { command: 'node --test test/', output: 'ok\n' })
-    const plateEdge = () => container.querySelector('[data-slot="task-card"] [data-slot="code-block"]')?.parentElement
+    const plateEdge = () => container.querySelector('[data-slot="code-block"]')?.parentElement
     mount([task])
     expect(plateEdge()?.dataset['slot']).toBe('task-card')
     mount([task], { card: true })
+    click(button('Log for Run the test suite'))
     expect(plateEdge()?.dataset['slot']).toBe('section-body')
     expect(plateEdge()?.dataset['spacing']).toBe('inline')
   })
@@ -279,7 +339,7 @@ describe('BackgroundTasksView', () => {
       element.getAttribute('aria-label')?.startsWith('Stop '),
     )
     expect(stops).toHaveLength(1)
-    expect(stops[0]?.getAttribute('data-variant')).toBe('destructive')
+    expect(stops[0]?.getAttribute('data-variant')).toBe('quiet')
     click(button('Stop Still going'))
     expect(calls.stopTask).toHaveBeenCalledWith('t1', KEY)
   })
@@ -312,6 +372,50 @@ describe('BackgroundTasksView', () => {
   })
 })
 
+describe('the rail card', () => {
+  const server = (id: string, name: string, extra: Partial<BackgroundTask> = {}): BackgroundTask =>
+    running(id, name, { server: { name, url: 'http://127.0.0.1:54935/' }, command: 'pnpm dev', ...extra })
+
+  it('gives a task one line: its name, the largest unit of its time, Stop, and its log behind the row', () => {
+    mount([running('t1', 'terminal-find-preview', { startedAt: Date.now() - (14 * 60 + 45) * 60_000, command: 'pnpm dev', output: 'ready' })], { card: true })
+    const row = rows()[0]!
+    expect(row.querySelector('[data-tool-row-reading]')?.textContent).toBe('14h')
+    // The whole time and the state are on hover, and the state is said to a reader.
+    expect(row.querySelector('[aria-label="Log for terminal-find-preview"]')?.getAttribute('title')).toContain('Shell · Running · 14h 45m')
+    expect(row.querySelector('[data-slot="tool-row-mark"]')?.textContent).toBe('Running')
+    expect(row.querySelector('[data-slot="code-block"]')).toBeNull()
+    click(button('Log for terminal-find-preview'))
+    expect(row.querySelector('[data-slot="code-block"]')?.textContent).toContain('ready')
+    click(button('Stop terminal-find-preview'))
+    expect(calls.stopTask).toHaveBeenCalledWith('t1', KEY)
+  })
+
+  it('counts finished tasks on one line, and never counts a failure away', () => {
+    mount([
+      running('t1', 'Still going'), done('t2', 'Build'), done('t3', 'Lint'), done('t4', 'Types'),
+      done('t5', 'Broke', { state: 'failed', exitCode: 1 }), done('t6', 'Killed', { state: 'stopped' }),
+    ], { card: true })
+    expect(rows().map((row) => row.dataset['state'])).toEqual(['running', 'failed', 'stopped'])
+    expect(container.querySelector('[data-slot="tool-section-value"]')?.textContent).toBe('1 failed · 1 stopped')
+    click(button('3 finished tasks'))
+    expect(rows()).toHaveLength(6)
+    // One that is over is its own row: a line that hides one row saves nothing.
+    mount([done('t2', 'Build')], { card: true })
+    expect(rows()).toHaveLength(1)
+    expect(container.textContent).not.toContain('1 finished task')
+  })
+
+  it('leaves out the servers the Servers card lists, and keeps the ones it does not', () => {
+    const tasks = [server('s1', 'web'), server('s2', 'old', { state: 'stopped', endedAt: Date.now(), stoppable: false }), running('t1', 'Watch the tests', { command: 'pnpm vitest --watch' })]
+    mount(tasks, { card: true, servers: false })
+    expect(rows().map((row) => row.querySelector('[data-tool-row-name]')?.textContent)).toEqual(['Watch the tests', 'old'])
+    mount(tasks, { card: true })
+    expect(rows()).toHaveLength(3)
+    mount([server('s1', 'web')], { card: true, servers: false, capable: false })
+    expect(container.querySelector('[aria-label="Background tasks"]')).toBeNull()
+  })
+})
+
 it('keeps a finished task name at the compact name weight', () => {
   mount([done('t1', 'Check the row types')])
   expect(container.querySelector('[data-slot="inspector-row"] [data-role="navigation"]')).toBeNull()
@@ -333,7 +437,8 @@ it('omits an unsupported optional card before paint, including after a conversat
   const inspect = () => { frames.push(container.textContent ?? '') }
   mount([], { capable: false, card: true, inspect })
   expect(frames).toEqual([''])
-  expect(calls.refreshTasks).not.toHaveBeenCalled()
+  // Still read: the desk keeps plugin jobs for an agent that keeps no list of its own.
+  expect(calls.refreshTasks).toHaveBeenCalledWith(KEY)
   calls.refreshTasks.mockImplementation(() => new Promise(() => {}))
   mount([], { card: true })
   expect(container.textContent).toContain('Reading background tasks')

@@ -1,7 +1,14 @@
-import { isCeilingLevel, parseClientMessage, type AgentEntry, type FlowSeat, type FlowRun, type FlowSeatRecord, type Intent, type SeatRecord } from '@harnessdesk/protocol'
+import { isAbsolute } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import {
+  actionSentenceText, checkFlowJson, PLUGIN_ACTION_LIMITS, ARTIFACT_KINDS, artifactIdOf, isPluginJobId, validJobResult, isCeilingLevel, parseClientMessage,
+  type FlowStepEvent, type FlowStepOutput, type AgentEntry, type FlowSeat, type FlowRun, type FlowSeatRecord, type Intent, type SeatRecord,
+} from '@harnessdesk/protocol'
+
+import { flowInputDigest, flowOperation, frozenStepInput } from './flow-host-steps.js'
 
 import { compileFlowPolicy, overrideFlowSeats, parseFlowPolicy } from './flow-policy.js'
-import { flowRevision, sourceDigest, type StoredFlowExecution } from './flow-execution.js'
+import { flowRevision, sourceDigest, REVIEW_AGAIN_RULE, TRIGGER_CLOSURE_CHANGED, type StoredFlowExecution } from './flow-execution.js'
 import { findingJournalOf } from './findings/journal.js'
 import { publicationOf } from './findings/publication.js'
 import { isRevisionName } from './git-revision.js'
@@ -39,6 +46,17 @@ const text = (value: unknown): value is string => typeof value === 'string'
 const texts = (value: unknown): value is string[] => Array.isArray(value) && value.every(text)
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value)
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+const recordedArtifacts = (facts: unknown, references: readonly string[]): boolean => {
+  if (facts === undefined) return true
+  if (!Array.isArray(facts) || facts.length > references.length || Buffer.byteLength(JSON.stringify(facts)) > 64 * 1024) return false
+  const remaining = new Set(references)
+  return facts.every(fact => object(fact) && Object.keys(fact).length === 5 &&
+    text(fact['reference']) && artifactIdOf(fact['reference']) !== null && remaining.delete(fact['reference']) &&
+    text(fact['name']) && fact['name'].length > 0 && fact['name'].length <= 200 && !/[\\/]/.test(fact['name']) &&
+    ARTIFACT_KINDS.some(kind => kind === fact['kind']) && integer(fact['size']) && fact['size'] >= 0 &&
+    text(fact['sha256']) && /^[a-f0-9]{64}$/.test(fact['sha256']))
+}
 
 /** An old run's file, checked whole. Throws with what is wrong; the file itself is never touched. */
 export const legacyRunOf = (raw: unknown): StoredLegacyRun => {
@@ -87,6 +105,137 @@ export const legacyCheckUncertain = (run: StoredLegacyRun, cards: readonly Inten
   })
 }
 
+const jobOutcomes = new Set(['succeeded', 'failed', 'interrupted', 'cancelled', 'expired'])
+const consentOutcomes = new Set(['yes', 'no', 'expired', 'cancelled', 'refused', 'observed'])
+const digestOf = (value: unknown): value is string => text(value) && /^[0-9a-f]{64}$/.test(value)
+
+/** Validate a journal prefix against the frozen policy. A crash may truncate it after any append. */
+function validSteps(run: StoredFlowExecution): boolean {
+  const { compiled, steps = [], stepProject } = run
+  if (compiled.document.format !== 'agents' || !Array.isArray(steps)) return false
+  const roles = compiled.document.flow.roles
+  const hosts = roles.filter(role => role.kind === 'job' || role.kind === 'consent')
+  if (!compiled.pluginSource && compiled.sourceProjectDigest !== undefined) return false
+  // A trigger whose provider disappeared at re-freeze records the refusal itself.
+  const refused = run.intake && run.state === 'stopped' && run.reason === TRIGGER_CLOSURE_CHANGED &&
+    !run.rounds.length && !steps.length && run.operations.every(operation => operation.key === 'start')
+  if (hosts.length && !refused && (!object(compiled.providers) || hosts.some(role => !Object.hasOwn(compiled.providers!, role.id)))) return false
+  if (!hosts.length && !compiled.pluginSource) return !steps.length && !stepProject
+  if (!stepProject || !isAbsolute(stepProject)) return false
+  if (compiled.pluginSource) {
+    if (compiled.pluginSource.root !== stepProject || !digestOf(compiled.sourceProjectDigest)) return false
+    try { parseClientMessage({ id: 1, method: 'flow/preview', params: { root: stepProject, source: '', pluginSource: compiled.pluginSource } }) }
+    catch { return false }
+  }
+  if (compiled.providers !== undefined) {
+    if (!object(compiled.providers)) return false
+    for (const [id, pin] of Object.entries(compiled.providers)) {
+      const role = hosts.find(one => one.id === id)
+      if (!role || !object(pin) || pin.plugin !== (role.kind === 'job' ? role.job.plugin : role.consent.plugin) ||
+        !text(pin.version) || !digestOf(pin.digest) || pin.sourceDigest !== run.authorization.sourceDigest ||
+        !isDeepStrictEqual(pin.pluginSource, compiled.pluginSource)) return false
+    }
+  }
+  // Rebuild the edges used to open the cards. A seed or outside firing has no
+  // predecessors, even when an earlier firing completed the same job roles.
+  const dependencies = new Map<number, readonly number[]>()
+  const cards = run.rounds.flatMap((round, index) => {
+    const previous = run.rounds[index - 1]
+    const dependsOn = previous && round.cause.startsWith(`after:${previous.n}:`)
+      ? round.cause === `after:${previous.n}:${REVIEW_AGAIN_RULE}`
+        ? run.reviewAgain?.[String(previous.n)]?.dependsOn ?? [] : previous.cards
+      : []
+    dependencies.set(round.n, dependsOn)
+    return round.cards.map(id => ({ id, dependsOn }))
+  })
+  const prepared = new Map<string, Extract<FlowStepEvent, { phase: 'prepared' }>>()
+  const started = new Map<string, Extract<FlowStepEvent, { phase: 'started' }>>()
+  const ended = new Map<string, FlowStepOutput>()
+  const spent = new Set<string>()
+  const jobs = new Set<string>()
+  const ids = new Set<number>()
+  let last = 0
+  for (const event of steps) {
+    const { operation, card, role: id, kind, phase } = event
+    const role = hosts.find(one => one.id === id)
+    const round = run.rounds.find(one => one.role === id && one.cards.includes(card))
+    if (!round || round.cards.length !== 1 || round.seats.length || card < 1 || !role || role.kind !== kind ||
+      operation !== flowOperation(run.id, round.n, id) || event.run !== run.id) return false
+    if (phase !== 'consent-consumed') {
+      if (round.n < last || ended.has(operation)) return false
+      last = round.n
+    }
+    const plan = prepared.get(operation)
+    const start = started.get(operation)
+    if (phase === 'prepared') {
+      const { provider } = event
+      const pin = compiled.providers?.[id]
+      if (plan || ids.has(card) || !digestOf(event.inputDigest) || event.deadline < 0 ||
+        provider.plugin !== (role.kind === 'job' ? role.job.plugin : role.consent.plugin) ||
+        !text(provider.version) || !text(provider.digest) || !provider.digest ||
+        !isDeepStrictEqual(pin, provider)) return false
+      try {
+        if (flowInputDigest(frozenStepInput(role, run.vars, cards, dependencies.get(round.n)!, [...ended.values()])) !== event.inputDigest) return false
+      } catch { return false }
+      ids.add(card)
+      prepared.set(operation, event)
+    } else if (phase === 'started') {
+      if (!plan || start) return false
+      if (role.kind === 'job') {
+        if (!isPluginJobId(event.jobId) || jobs.has(event.jobId) || event.consentId !== undefined || event.consent !== undefined) return false
+        jobs.add(event.jobId)
+      } else {
+        const fact = event.consent
+        const target = hosts.find(one => one.id === role.consent.for)
+        if (event.jobId !== undefined || event.consentId !== sourceDigest(JSON.stringify([run.id, operation])) ||
+          !fact || target?.kind !== 'job' || fact.plugin !== role.consent.plugin || fact.action !== role.consent.action ||
+          fact.target !== target.id || fact.job !== target.job.kind || fact.deadlineAt !== plan.deadline ||
+          typeof fact.undoable !== 'boolean' || !Array.isArray(fact.parts) || !Array.isArray(fact.details) ||
+          !checkFlowJson(fact.input, id, false, () => {}) || fact.details.length > PLUGIN_ACTION_LIMITS.details ||
+          !fact.details.every((row: unknown) => object(row) && text(row['key']) && text(row['label']) && text(row['value']) &&
+            (row['full'] === undefined || text(row['full']))) ||
+          !fact.parts.every((part: unknown) => object(part) && (text(part['text']) ||
+            (text(part['name']) && text(part['value']) && (part['missing'] === undefined || part['missing'] === true)))) ||
+          actionSentenceText(fact.parts) !== fact.sentence || Buffer.byteLength(JSON.stringify(fact)) > 3 * PLUGIN_ACTION_LIMITS.shownBytes) return false
+      }
+      started.set(operation, event)
+    } else if (phase === 'consent-consumed') {
+      const target = started.get(event.targetOperation)
+      if (role.kind !== 'consent' || !start?.consent || event.consentId !== start.consentId ||
+        ended.get(operation)?.outcome !== 'yes' || !target?.jobId || spent.has(event.targetOperation) ||
+        ended.has(event.targetOperation) || event.targetOperation !== flowOperation(run.id, round.n + 1, role.consent.for) ||
+        prepared.get(event.targetOperation)?.inputDigest !== flowInputDigest(start.consent.input)) return false
+      spent.add(event.targetOperation)
+    } else {
+      const output = event.output
+      if (output.run !== run.id || output.card !== card || output.role !== id || output.kind !== kind ||
+        output.operation !== operation || output.endedAt < 0 || (output.reason !== undefined && !text(output.reason)) ||
+        !(kind === 'job' ? jobOutcomes : consentOutcomes).has(output.outcome)) return false
+      if (!start && output.outcome !== 'expired' && !(kind === 'consent' && output.outcome === 'refused')) return false
+      if (kind === 'job') {
+        if (output.jobId !== start?.jobId || output.consentId !== undefined || output.fromNowOn !== undefined ||
+          output.artifacts.some((reference: string) => artifactIdOf(reference) === null) ||
+          !validJobResult(output.result)) return false
+        if ((output.outcome === 'succeeded' || output.outcome === 'failed') &&
+          hosts.some(one => one.kind === 'consent' && one.consent.for === id) && !spent.has(operation)) return false
+      } else if (output.consentId !== start?.consentId || output.jobId !== undefined || output.artifacts.length ||
+        output.artifactFacts !== undefined || output.result !== undefined ||
+        (output.fromNowOn !== undefined && (typeof output.fromNowOn !== 'boolean' || output.outcome !== 'yes'))) return false
+      ended.set(operation, output)
+    }
+  }
+  for (const round of run.rounds) {
+    if (!hosts.some(role => role.id === round.role)) continue
+    if (round.seats.length || round.cards.length > 1) return false
+    if ((round !== run.rounds.at(-1) || run.state === 'settled') && !ended.has(flowOperation(run.id, round.n, round.role))) return false
+  }
+  if (run.end?.kind === 'job' || run.end?.kind === 'consent') {
+    const end = run.end
+    if (![...ended.values()].some(output => output.kind === end.kind && output.card === end.card && output.outcome === end.outcome)) return false
+  }
+  return true
+}
+
 // ------------------------------------------------------------- new runs
 
 const ROUND_STATES = ['opening', 'running', 'waiting-evidence', 'closed']
@@ -109,6 +258,16 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
   if (!text(raw['goal'])) bad('names no Goal')
   if (!RUN_STATES.includes(String(raw['state']))) bad('has an unknown state')
   if (!(raw['reason'] === null || text(raw['reason']))) bad('has an unreadable reason')
+  if (raw['stepProject'] !== undefined && (!text(raw['stepProject']) || !raw['stepProject'])) bad('has an unreadable step project')
+  if (raw['steps'] !== undefined && (!Array.isArray(raw['steps']) || !raw['steps'].every(event =>
+    object(event) && event['run'] === raw['id'] && text(event['operation']) && text(event['role']) && integer(event['card']) &&
+    (event['kind'] === 'job' || event['kind'] === 'consent') &&
+    (event['phase'] === 'prepared' ? finite(event['deadline']) && object(event['provider']) && text(event['inputDigest']) :
+      event['phase'] === 'started' ? text(event['jobId']) || text(event['consentId']) :
+      event['phase'] === 'terminal' ? object(event['output']) && event['output']['operation'] === event['operation'] &&
+        text(event['output']['outcome']) && texts(event['output']['artifacts']) && finite(event['output']['endedAt']) &&
+        recordedArtifacts(event['output']['artifactFacts'], event['output']['artifacts']) :
+      event['phase'] === 'consent-consumed' && text(event['consentId']) && text(event['targetOperation']))))) bad('has an unreadable host step')
   if (raw['keptAnswer'] !== undefined) {
     const answer = raw['keptAnswer']
     if (!object(answer) || !integer(answer['card']) || answer['card'] < 1 || !text(answer['seat']) || !answer['seat'] ||
@@ -141,6 +300,9 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     const cause = end as Record<string, unknown>
     switch (cause['kind']) {
       case 'complete': case 'stalled': break
+      case 'job': case 'consent':
+        if (!integer(cause['card']) || cause['card'] < 1 || !text(cause['outcome'])) bad('has an unreadable host step end')
+        break
       case 'unrouted':
         if (!integer(cause['card']) || cause['card'] < 1 || !text(cause['outcome'])) bad('has an unreadable unrouted end')
         break
@@ -209,7 +371,8 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
   for (const round of raw['rounds'] as unknown[]) {
     if (!object(round) || !integer(round['n']) || numbers.has(round['n'] as number) || !text(round['role']) ||
       !Array.isArray(round['cards']) || !(round['cards'] as unknown[]).every(integer) || !texts(round['seats']) ||
-      !texts(round['evidence']) || !ROUND_STATES.includes(String(round['state'])) || !text(round['cause'])) bad('has a round it cannot describe')
+      !texts(round['evidence']) || !ROUND_STATES.includes(String(round['state'])) || !text(round['cause']) ||
+      (round['pullRequestWait'] !== undefined && (!integer(round['pullRequestWait']) || round['pullRequestWait'] < 1))) bad('has a round it cannot describe')
     numbers.add((round as { n: number }).n)
   }
   if (!Array.isArray(raw['operations'])) bad('has no operations')
@@ -329,6 +492,7 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
   }
   if (raw['legacyRun'] !== null) {
     legacyRunOf(raw['legacyRun'])
+    if (raw['stepProject'] !== undefined || raw['steps'] !== undefined) bad('has a host step on a legacy run')
     return { ...raw, version: 2 } as unknown as StoredFlowExecution
   }
   const reparsed = parseFlowPolicy(raw['source'] as string)
@@ -370,5 +534,8 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     const brief = flow.inputs.some((input) => input.id === 'brief') ? (raw['vars'] as Record<string, string>)['brief'] ?? '' : null
     if (raw['brief'] !== brief) bad('brief does not match its frozen input')
   }
-  return { ...raw, version: 2 } as unknown as StoredFlowExecution
+  const selected = (compiled as unknown as StoredFlowExecution['compiled']).pluginSource
+  const run = { ...raw, version: 2, ...(selected && raw['stepProject'] === undefined ? { stepProject: selected.root } : {}) } as unknown as StoredFlowExecution
+  if (!validSteps(run)) bad('has an inconsistent host step journal')
+  return run
 }

@@ -1,6 +1,11 @@
-import type { JsonSchema, PluginPermissions, PluginSource } from '@harnessdesk/protocol'
+import type { JsonSchema, PluginActionDeclaration, PluginPermissions, PluginSource } from '@harnessdesk/protocol'
+import { readPluginActions, readPluginSecretDeclarations } from '@harnessdesk/protocol'
 
-import type { PluginManifest } from './kernel.js'
+import { namesAppProposal } from './app.js'
+import type { PluginAppManifest, PluginManifest } from './kernel.js'
+import { pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
+import { proposedApiProblem } from './proposals.js'
+import { readRequirements } from './requirements.js'
 
 /**
  * Reading a plugin manifest off disk.
@@ -60,7 +65,7 @@ export const readPermissions = (value: unknown): PluginPermissions => {
     shell: source['shell'] === true,
     network: { hosts: asStringArray(network['hosts']) },
     agents: { invoke: agents['invoke'] === true },
-    ui: { contribute: ui['contribute'] === true },
+    ui: { contribute: ui['contribute'] === true, ...(ui['phone'] === true ? { phone: true } : {}) },
     browser: source['browser'] === true,
     computer: source['computer'] === true,
     ios: source['ios'] === true,
@@ -69,8 +74,69 @@ export const readPermissions = (value: unknown): PluginPermissions => {
     team: source['team'] === true,
     forge: source['forge'] === true ? true : isRecord(source['forge']) && (source['forge']['publish'] === true || source['forge']['write'] === true)
       ? { publish: source['forge']['publish'] === true, write: source['forge']['write'] === true } : false,
-    secrets: asStringArray(source['secrets']),
+    // A malformed `secrets` list declares none (`parseManifest` refuses it outright).
+    secrets: readPluginSecretDeclarations(source['secrets']).declarations,
+    app: source['app'] === true,
   }
+}
+
+/**
+ * A path inside the plugin's folder, as a manifest may name one: relative,
+ * forward slashes, no dot segments, nothing a URL or a shell reads twice.
+ */
+const PLUGIN_PATH = /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*$/
+const insidePath = (value: string): boolean =>
+  value.length <= 200 && PLUGIN_PATH.test(value) && !value.split('/').some((part) => part === '.' || part === '..')
+
+/**
+ * The screen a manifest declares, and its grant, held to each other: a
+ * screen without `permissions.app`, or the grant without a screen, is a
+ * manifest that says two things, and is refused rather than read either way.
+ */
+const readApp = (raw: Record<string, unknown>, granted: boolean, path: string): PluginAppManifest | undefined => {
+  const declared = raw['app']
+  if (declared === undefined || declared === null) {
+    if (granted) throw new ManifestError(path, 'permissions.app needs an app: { entry } naming its page')
+    return undefined
+  }
+  if (!isRecord(declared)) throw new ManifestError(path, 'app must be an object such as { "entry": "app/index.html" }')
+  if (!granted) throw new ManifestError(path, 'app needs permissions.app: true, the grant a person agrees to')
+  const entry = typeof declared['entry'] === 'string' ? declared['entry'].replace(/^\.\//, '') : ''
+  if (!insidePath(entry) || !/\.html$/i.test(entry)) {
+    throw new ManifestError(path, 'app.entry must be an .html file inside the plugin folder, such as "app/index.html"')
+  }
+  // The desk never serves an installed package to a page (nor a hidden file,
+  // which the path rule above already refuses), so a page cannot be one.
+  if (entry.split('/').some((part) => part.toLowerCase() === 'node_modules')) {
+    throw new ManifestError(path, 'app.entry cannot be inside node_modules')
+  }
+  const icon = declared['icon'] === undefined ? undefined
+    : typeof declared['icon'] === 'string' ? declared['icon'].replace(/^\.\//, '') : null
+  if (icon !== undefined && (icon === null || !insidePath(icon) || !/\.(svg|png)$/i.test(icon))) {
+    throw new ManifestError(path, 'app.icon must be an .svg or .png file inside the plugin folder')
+  }
+  return { entry, ...(icon ? { icon } : {}) }
+}
+
+/**
+ * The name and screen a manifest declares, read on their own, for a manifest
+ * refused for some other reason (made for another plugin API, say): the desk
+ * still shows the app it is, and why it did not start, rather than nothing.
+ * Null unless the manifest names `id` and declares a well-formed screen under
+ * its grant, with `ctx.app` named in `proposedApi` to answer it; nothing read
+ * here runs or serves anything.
+ */
+export const declaredScreen = (
+  raw: unknown,
+  id: string,
+  path: string,
+): { readonly name: string; readonly app: PluginAppManifest } | null => {
+  if (!isRecord(raw) || raw['id'] !== id || !namesAppProposal(raw['proposedApi'])) return null
+  const granted = isRecord(raw['permissions']) && raw['permissions']['app'] === true
+  let app: PluginAppManifest | undefined
+  try { app = readApp(raw, granted, path) } catch { return null }
+  if (!app) return null
+  return { name: typeof raw['name'] === 'string' && raw['name'].trim() ? raw['name'] : id, app }
 }
 
 /** A plugin id has to be safe as a directory name and as a tool namespace. */
@@ -84,6 +150,44 @@ const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/
  * however the path it builds happens to resolve.
  */
 export const isPluginId = (value: string): boolean => ID_PATTERN.test(value)
+
+/**
+ * Why a parsed manifest's `actions` were dropped, for the host's log. Kept
+ * beside the manifest rather than on it: the reason is the host's, and
+ * `PluginManifest` is a type plugins see.
+ */
+const actionsProblems = new WeakMap<PluginManifest, string>()
+
+/** Why `parseManifest` gave this manifest no actions, when it dropped a list it could not read in full. */
+export const manifestActionsProblem = (manifest: PluginManifest): string | undefined => actionsProblems.get(manifest)
+
+/**
+ * The steps a plugin says wait for a person (`plugin-actions.ts`). Read in
+ * full or not at all: a list with one thing wrong in it gives the plugin no
+ * actions, and the reason is kept for the log, so its tools that name one are
+ * asked about as unknown steps, every time — never under a looser default.
+ * The plugin still loads; what it may do is unchanged.
+ */
+const readActions = (value: unknown): { readonly actions?: PluginManifest['actions']; readonly problem?: string } => {
+  if (value === undefined) return {}
+  const read = readPluginActions(value)
+  if (read.problem) return { actions: [], problem: read.problem }
+  return {
+    actions: read.actions.map((action, index) => {
+      const declared = (value as readonly Record<string, unknown>[])[index]!
+      return {
+        id: action.id,
+        sentence: action.sentence,
+        undoable: action.undoable,
+        audience: action.audience,
+        // The declaration as written, so the effective default and lasting yes
+        // are worked out by the one rule wherever they are read.
+        ...(declared['default'] !== undefined ? { default: declared['default'] as PluginActionDeclaration['default'] } : {}),
+        ...(declared['fromNowOn'] !== undefined ? { fromNowOn: declared['fromNowOn'] === true } : {}),
+      }
+    }),
+  }
+}
 
 export const parseManifest = (
   raw: unknown,
@@ -107,6 +211,46 @@ export const parseManifest = (
     throw new ManifestError(context.path, 'main must not escape the plugin directory')
   }
 
+  // A plugin made for another plugin API is refused, at install and at every
+  // start, before its permissions are read: what it asks of `ctx` may not
+  // exist here, or mean something else. No `engines.harnessdesk` (absent or
+  // null) is a plugin written before the version existed, accepted as it
+  // always was.
+  let engines: PluginManifest['engines']
+  if (raw['engines'] !== undefined) {
+    const declared = isRecord(raw['engines']) ? raw['engines']['harnessdesk'] : undefined
+    if (declared !== undefined && declared !== null) {
+      if (typeof declared !== 'string') {
+        throw new ManifestError(context.path, 'engines.harnessdesk must be a string such as "^1.0"')
+      }
+      const problem = pluginApiRangeProblem(declared.trim())
+      if (problem) throw new ManifestError(context.path, problem)
+      const mismatch = pluginApiMismatch(declared.trim())
+      if (mismatch) throw new ManifestError(context.path, `this plugin ${mismatch}`)
+      engines = { harnessdesk: declared.trim() }
+    }
+  }
+
+  // Secrets: each names its kind, and a kind this host cannot sign with is
+  // refused here rather than declared and unusable.
+  const secrets = readPluginSecretDeclarations(isRecord(raw['permissions']) ? raw['permissions']['secrets'] : undefined)
+  if (secrets.problem) throw new ManifestError(context.path, secrets.problem)
+  // Proposed APIs: every name must be one this host offers (`proposals.ts`).
+  let proposedApi: readonly string[] | undefined
+  if (raw['proposedApi'] !== undefined) {
+    const problem = proposedApiProblem(raw['proposedApi'])
+    if (problem) throw new ManifestError(context.path, problem)
+    proposedApi = [...new Set(raw['proposedApi'] as string[])].sort()
+  }
+
+  // What it needs of the computer. One that does not read refuses the
+  // manifest; whether this computer has it is asked at install and at start.
+  const requirements = readRequirements(raw['requires'])
+  if (requirements.problem) throw new ManifestError(context.path, requirements.problem)
+
+  const permissions = readPermissions(raw['permissions'])
+  const app = readApp(raw, permissions.app === true, context.path)
+  const actions = readActions(raw['actions'])
   const manifest: PluginManifest = {
     id,
     name,
@@ -115,12 +259,18 @@ export const parseManifest = (
       ? { toolsDescription: raw['toolsDescription'].trim() }
       : {}),
     ...(typeof raw['version'] === 'string' ? { version: raw['version'] } : {}),
+    ...(engines ? { engines } : {}),
     source: context.source,
-    permissions: readPermissions(raw['permissions']),
+    permissions,
     ...(isRecord(raw['configSchema'])
       ? { configSchema: raw['configSchema'] as JsonSchema }
       : {}),
+    ...(app ? { app } : {}),
+    ...(proposedApi?.length ? { proposedApi } : {}),
+    ...(actions.actions ? { actions: actions.actions } : {}),
+    ...(requirements.requires ? { requires: requirements.requires } : {}),
   }
+  if (actions.problem) actionsProblems.set(manifest, actions.problem)
 
   return { manifest, entry, directory: context.directory }
 }

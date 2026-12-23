@@ -1,4 +1,4 @@
-import type { DesktopBridge } from '../lib/desktop'
+import type { AppUpdateFact, DesktopBridge } from '../lib/desktop'
 
 /**
  * `?frame-update=1` shows the window with an update waiting. The desktop shell
@@ -8,11 +8,14 @@ import type { DesktopBridge } from '../lib/desktop'
  * show the state too. A bridge already present is left alone.
  */
 if (new URLSearchParams(location.search).get('frame-update') === '1' && !window.harnessdesk) {
-  const listeners = new Set<(fact: { label: string; enabled: boolean } | null) => void>()
+  // The version and the line are what Settings › General draws; the sidebar's row reads only the label.
+  let fact: AppUpdateFact = { label: 'Relaunch to update', enabled: true, version: '0.8.0', line: 'stable', checkedAt: null }
+  const listeners = new Set<(fact: AppUpdateFact | null) => void>()
   window.harnessdesk = {
     platform: 'fixture', openExternal: () => {}, setTitle: () => {}, onShortcut: () => () => {},
-    readAppUpdate: async () => ({ label: 'Relaunch to update', enabled: true }),
-    onAppUpdate: (receive: (fact: { label: string; enabled: boolean } | null) => void) => { listeners.add(receive); return () => { listeners.delete(receive) } },
+    readAppUpdate: async () => fact,
+    onAppUpdate: (receive: (fact: AppUpdateFact | null) => void) => { listeners.add(receive); return () => { listeners.delete(receive) } },
+    setUpdateLine: async (line: 'stable' | 'beta') => { fact = { ...fact, line }; listeners.forEach((receive) => receive(fact)); return fact },
     appUpdateAction: () => listeners.forEach((receive) => receive(null)),
   } as unknown as DesktopBridge
 }

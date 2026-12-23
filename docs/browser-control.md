@@ -2,7 +2,7 @@
 
 An agent can open a page, look at it, click it, type into it, read what it
 logged and what it fetched, and reach any DevTools method the tools do not
-model — in the Browser pane or a separate browser window. Sixteen
+model — in the Browser pane or a separate browser window. Seventeen
 tools, one service, two engines behind the same interface. The person keeps
 the say over which sites it may use, and takes the browser over for the steps
 only they should do.
@@ -47,6 +47,7 @@ turn.
 | `browser_evaluate {expression}` | reads page state (a score, a DOM fact) | JSON text |
 | `browser_cdp {method, params}` | any DevTools method at all; `events: true` reads the raw stream | JSON text (or text for events) |
 | `browser_close` | closes the driven browser | text |
+| `browser_sign_in {username?, shot?}` | asks to use a saved account on the current site | kinds filled, site, username, resulting page and optional screenshot |
 | `browser_handoff {reason}` | gives the browser to the person for a sign-in, a CAPTCHA, a code or a payment, and waits | text, once they hand it back |
 
 ### Saved pictures
@@ -100,7 +101,7 @@ The kinds are `key`, `pointer`, `click`, `type`, `wait`, `evaluate` and
 including a condition that times out, ends the list. The answer names the
 step and the reason and keeps earlier results. Each step checks the current
 site again. A new site can raise a new question. Evaluate needs developer
-access and returns unredacted results. Upload and file commands stay separate.
+access and masks only saved sign-in secrets. Upload and file commands stay separate.
 
 - Give `browser_key` either one `key` or a `keys` list. Keys go down together,
   stay down for `holdMs` and come up in reverse order. Modifiers surround
@@ -196,17 +197,9 @@ stay, because an agent debugging a request needs to know what was sent.
 the point — and `browser_fill` reports `{secret, filled}` instead of echoing
 back what it wrote.
 
-**The withholding is not a lock, and does not pretend to be.**
-`browser_evaluate` returns what its expression asked for, and `browser_cdp`
-returns what the protocol gives — `Accessibility.getFullAXTree` and
-`DOM.getOuterHTML` both carry secret values. Both say so in their own tool
-descriptions. Guarding them would mean pattern-matching an expression an agent
-wrote, which is unenforceable in a thousand spellings and would buy false
-confidence at the price of a working debugger. The guard belongs where an
-agent gets a page *without asking for it*, which is every one of the automatic
-reads above. `browser_console` is left alone for the neighbouring reason: it
-reports what the page itself logged, and a console reader that silently drops
-lines is a debugging tool that lies.
+Developer tools can read field values. Console messages and network bodies
+can contain them too. For [saved sign-ins](#saved-sign-ins), the host applies
+an additional mask to every Browser tool's text, including errors.
 
 **Coordinates are screenshot pixels; references are not.** `browser_click
 {x,y}` divides by the page's own `devicePixelRatio`, so a model clicks where it
@@ -272,7 +265,7 @@ the conversation's browser (below).
 
 The browser service only ever spoke DevTools Protocol, so the transport is a
 `BrowserEngine` (`packages/cordis-host/src/browser.ts`) with two
-implementations. The sixteen tools do not know which one is behind them.
+implementations. The seventeen tools do not know which one is behind them.
 
 **The pane's `<webview>`, over `webContents.debugger`** — the desktop shell
 (`packages/desktop/electron/browser-engine.mjs`). The pane names its guest by id
@@ -354,6 +347,17 @@ your cursor. A hand-off is the one exception — the agent's page is the one you
 are asked to use, so it comes forward. A page you open yourself (the globe, a
 link) goes to the driven tab and shows it. Closing the driven tab moves the
 mark to its neighbour; there is always exactly one.
+
+A browser that belongs to a conversation you are not reading is mounted but
+parked out of sight, where Chromium draws nothing. For the length of a
+screenshot the pane lays that tab out in the window, transparent and out of the
+pointer's reach, and puts it back afterwards. The picture of its viewport is Electron's
+capture, sized to the page's own pixels: CDP takes seconds over a tab just
+brought back. CDP is asked only for what lies beyond the viewport, and only
+once the page has drawn a frame, since a capture left waiting on a page that
+draws none keeps its own scale on that page. If the page still cannot be drawn
+(the window is minimised, say), the tool says to bring the window and that
+conversation's browser on screen and ask again.
 
 The alternative — driving whichever tab happens to be active — was rejected: it
 makes an agent's turn depend on where your attention was three seconds ago.
@@ -735,6 +739,48 @@ person who runs an agent in a stricter mode keeps it for every other tool.
 An agent whose own client gives up on a tool call before a person could answer
 is told to call again, and the question stays up. Cursor's client gives up
 after about a minute, so a question it raises is held for 50 seconds per call.
+
+### Saved sign-ins
+
+In **Settings › Browser › Saved sign-ins**, choose **Add…**, enter a host or
+URL, check the site shown, then enter the username and password. A one-time
+code can be generated from an optional base32 setup key. The desktop must
+have encrypted storage available. The row menu replaces a password or
+removes the account. Removal leaves existing browser sessions open.
+
+On the sign-in page, the agent calls `browser_sign_in`. It cannot specify
+a site. If several accounts match, it chooses a username. The approval names
+both site and account. **Allow once** covers one use. **Allow for this
+conversation** covers that saved account until the conversation closes. You
+can also deny, with or without a reason; a denial stands until the turn ends.
+Like the other questions, the card stays up when the agent's client gives up
+on a call: the agent calls again to keep waiting, and an answer given in
+between is used by its next call. Other browser access waits while a sign-in
+is asked or under way. With no matching account, use `browser_handoff` or add
+one in Settings.
+
+Only the built-in browser can use these accounts, on HTTPS or a local web
+site. Sign-in is refused while the conversation has developer access on that
+site or full browser access, and for the rest of a conversation in which the
+agent has run code in that site's pages or had full browser access. This includes the default developer access on
+local sites. Turn off **Allow local sites without asking** to ask separately
+there. A later request for developer access warns that the agent could read
+what a signed-in page holds.
+
+The host checks the site and document before typing into visible, enabled
+fields in the page or a same-site frame. A page or frame holding a password field
+is the sign-in, and the username comes from that field's own form, never from
+another form or frame; only when none has one is it a username or code step. It generates a six-digit code only
+for a code field, then presses Enter on the last field filled. The result
+reports what was filled and shows the page afterward. Check the page to see
+whether sign-in succeeded.
+
+For the rest of the conversation, Browser tool text replaces filled passwords
+and codes with `••••`, including URL, form, JSON-escaped and base64 forms in
+network bodies, page reads, scripts and protocol results. This is a backstop
+for known values. It cannot cover arbitrary transformations. Screenshots are
+unchanged. As with typing by hand, the site's own scripts can see the input.
+Use only sites you trust.
 
 ### Handing the browser to the person
 

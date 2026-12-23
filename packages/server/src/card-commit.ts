@@ -63,12 +63,14 @@ const attributedMessage = async (
   // configuration: it can run shell commands. Only the comment prefix is
   // read with the person's configuration and carried across, so Git recognizes
   // this checkout's scissors cutoff even with a global or system prefix.
+  // The message is ended first: Git 2.43 puts the credit on the very next line
+  // of one with no final newline, where it reads as part of the subject.
   return gitWithInput(cwd, [
     '--git-dir=/dev/null', ...comments, 'interpret-trailers',
     '--where=end', '--if-exists=addIfDifferent', '--if-missing=add',
     ...(credit ? ['--trailer', `Co-authored-by: ${credit.name} <${credit.email}>`] : []),
     ...(deskCredit ? ['--trailer', deskCredit] : []),
-  ], message, isolatedEnv())
+  ], message.endsWith('\n') ? message : `${message}\n`, isolatedEnv())
 }
 
 export type CardCommit =

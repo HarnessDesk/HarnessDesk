@@ -1,5 +1,6 @@
 import { EditorSurface, type CodeViewProps } from './CodeView'
 import type { ChangeCounts } from './counts'
+import { useDiffPreferences } from './DiffOptions'
 
 export interface MergeViewProps extends CodeViewProps {
   /** The complete file at HEAD, or the disk snapshot for conflict Compare. */
@@ -8,4 +9,7 @@ export interface MergeViewProps extends CodeViewProps {
 }
 
 /** Editable unified comparison with CodeView's lifecycle and editing contract. */
-export const MergeView = (props: MergeViewProps) => <EditorSurface {...props} />
+export const MergeView = (props: MergeViewProps) => {
+  const { prefs } = useDiffPreferences()
+  return <EditorSurface {...props} highlightWords={prefs.highlightWords} />
+}

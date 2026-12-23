@@ -18,6 +18,7 @@ const LEAD_METHOD_LABELS: Readonly<Record<LeadMethod, { readonly permission: str
   'attachment/seat': { permission: 'Read worker attachments' },
   'goal/list': { permission: 'List Teams', activity: 'Finding Teams' },
   'goal/read': { permission: 'Read a Team', activity: 'Reading a Team' },
+  'team/card-result': { permission: 'Read a card result' },
   'team/intent': { permission: 'Update a Team' },
   'flow/catalog': { permission: 'Browse Flows', activity: 'Finding workflows' },
   'flow/source': { permission: 'Read a Flow', activity: 'Reading a workflow' },
@@ -45,6 +46,10 @@ const LEAD_METHOD_LABELS: Readonly<Record<LeadMethod, { readonly permission: str
   'lead/reminder/cancel': { permission: 'Cancel a reminder', activity: 'Cancelling a reminder' },
   'lead/autonomy/propose': { permission: 'Propose a setting for you to apply', activity: 'Proposing a setting' },
   'lead/rules/propose': { permission: 'Propose a rule for you to apply', activity: 'Proposing a rule' },
+  'consent/policy/read': { permission: 'Read how plugin steps are allowed in a project', activity: 'Checking plugin steps' },
+  'consent/policy/propose': { permission: 'Propose a mode for a plugin step for you to apply', activity: 'Proposing a mode for a plugin step' },
+  'plugin/api': { permission: 'Read what the desk offers plugins', activity: 'Checking plugins' },
+  'plugin/describe': { permission: 'Read what a plugin may do', activity: 'Reading a plugin' },
 }
 export const PERMISSION_LABELS = Object.fromEntries(Object.entries(LEAD_METHOD_LABELS)
   .map(([method, labels]) => [method, labels.permission])) as Partial<Record<ClientMethodName, string>>

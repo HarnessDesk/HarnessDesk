@@ -1,4 +1,4 @@
-import { WAITING_LEDGER, approvalId, itemId, runtimeId, sessionId, sessionKey, turnId, type FlowExecution, type GoalView, type InsightAmounts, type InsightMetric, type InsightReport, type Intent, type SeatRecord, type Session } from '@harnessdesk/protocol'
+import { WAITING_LEDGER, approvalId, itemId, runtimeId, sessionId, sessionKey, turnId, type ApprovalDecision, type FlowExecution, type GoalView, type InsightAmounts, type InsightMetric, type InsightReport, type Intent, type SeatRecord, type Session } from '@harnessdesk/protocol'
 import { teamOverview, type TeamOverviewInput } from '../lib/team-overview'
 import { PREVIEW_GOAL } from './goal-fixture'
 import { PREVIEW_PLAY } from './browser-work-fixture'
@@ -28,7 +28,11 @@ export const overviewInput = (scene:OverviewScene):TeamOverviewInput => {
  const baseRun=overviewRun(completed?'settled':scene==='stalled'?'stalled':'running')
  const run=scene==='no-run'||scene==='unchecked'?null:scene==='comparison'?{...baseRun,state:'running' as const,reason:'Rule to-referee: Waiting for 3 open blocking findings to be confirmed resolved.',rounds:[{n:1,role:'competitor',cards:[1,2],seats:['seat-0','seat-1'],state:'closed' as const,cause:'seed',evidence:[]},{n:3,role:'judge',cards:[3],seats:['seat-2'],state:'waiting-evidence' as const,cause:'compare',evidence:[]}]}:baseRun
  const mixed=scene==='running'||scene==='narrow'
- return {team:'overview-team',seats:scene==='no-seats'?[]:(completed?[0,1,2]:[0,1,2,3]).map(n=>({record:scene==='comparison'?{...record(n),role:n===2?'judge':'competitor'}:record(n),name:scene==='comparison'?['Model A · High','Model B · Medium','Judge'][n]!:ids[n]!,runtime:{capabilities:{metered:n!==2}},session:completed?{...session(n),turns:[{id:turnId('done'),status:'completed',startedAt:at,completedAt:at+[12000,14000,2000][n]!,items:[]}]}:session(n,(mixed||scene==='needs-you')&&n===0),unreadSince:(mixed||scene==='unread')&&n===2?at:null,approvals:(mixed||scene==='needs-you')&&n===1?[{id:approvalId('overview-approval'),sessionId:sessionId(`overview-${n}`),requestedAt:at,type:'permission',summary:'Beta asks to edit the checkout file before retrying the payment; choose whether to keep the original payment method so this review can continue.',options:[]}]:[]})),signals:completed?[0,1,2].map(n=>({id:`completed-${n}`,kind:'signal',at,signal:'completed',intent:n+1,title:card(n).title,by:{kind:'agent',runtime:runtimeId('codex'),sessionId:`overview-${n}`,title:ids[n]!}})):[],cards:completed?[0,1,2].map(n=>scene==='comparison'?{...card(n,true),role:n===2?'judge':'competitor',title:n===2?'Choose the comparison result':'Build the requested change'}:card(n,true)):mixed||scene==='needs-you'?[card(0),card(1)]:[],run:run?{execution:run,startedAt:null}:null,report:scene==='comparison'?null:overviewReport()}
+ return {team:'overview-team',seats:scene==='no-seats'?[]:(completed?[0,1,2]:[0,1,2,3]).map(n=>({record:scene==='comparison'?{...record(n),role:n===2?'judge':'competitor'}:record(n),name:scene==='comparison'?['Model A · High','Model B · Medium','Judge'][n]!:ids[n]!,runtime:{capabilities:{metered:n!==2}},session:completed?{...session(n),turns:[{id:turnId('done'),status:'completed',startedAt:at,completedAt:at+[12000,14000,2000][n]!,items:[]}]}:session(n,(mixed||scene==='needs-you')&&n===0),unreadSince:(mixed||scene==='unread')&&n===2?at:null,approvals:(mixed||scene==='needs-you')&&n===1?[{id:approvalId('overview-approval'),sessionId:sessionId(`overview-${n}`),requestedAt:at,type:'permission',summary:'Beta asks to edit the checkout file before retrying the payment; choose whether to keep the original payment method so this review can continue.',options:[
+   { id: 'deny', label: 'Deny', intent: 'deny' },
+   { id: 'session', label: 'Allow for this session', intent: 'approveAlways' },
+   { id: 'once', label: 'Allow', intent: 'approve' },
+ ]}]:[]})),signals:completed?[0,1,2].map(n=>({id:`completed-${n}`,kind:'signal',at,signal:'completed',intent:n+1,title:card(n).title,by:{kind:'agent',runtime:runtimeId('codex'),sessionId:`overview-${n}`,title:ids[n]!}})):[],cards:completed?[0,1,2].map(n=>scene==='comparison'?{...card(n,true),role:n===2?'judge':'competitor',title:n===2?'Choose the comparison result':'Build the requested change'}:card(n,true)):mixed||scene==='needs-you'?[card(0),card(1)]:[],run:run?{execution:run,startedAt:null}:null,report:scene==='comparison'?null:overviewReport()}
 }
 export const overviewModel = (scene:OverviewScene) => teamOverview(overviewInput(scene))
 
@@ -65,6 +69,13 @@ export const overviewTeamStore = (scene: 'unchecked' | 'done' | 'running' | 'nee
    base.patch({ flowExecutions: new Map([[run.id, run]]) })
  }
  const loadFindings = base.loadFindings
+ if (scene === 'needs-you') Object.assign(base, {
+   respondToApproval: async (key: string, id: string, decision: ApprovalDecision) => {
+     window.dispatchEvent(new CustomEvent('preview:approval', { detail: decision }))
+     base.patch({ approvals: base.getSnapshot().approvals.filter(one => one.key !== key || one.approval.id !== id) })
+     return { ok: true as const }
+   },
+ })
  if (seededFindings) Object.assign(base, { loadFindings: async (requestedGoal: string, filter: 'all' | 'open' | 'blocking' = 'all') => {
    if (requestedGoal !== board.id) return loadFindings(requestedGoal, filter)
    if (base.getSnapshot().findings.get(board.id)?.filter === filter) return

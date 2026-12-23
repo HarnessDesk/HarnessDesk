@@ -27,7 +27,7 @@ import { BoardCardExample } from './board-card-example'
 import { TeamOverviewBoard } from '../../preview/frames-team-overview'
 import { TeamBarBoard } from '../../preview/frames-team-frame'
 import { MainDestination, DestinationBody, Page, TopBar, TopBarToolButton } from '..'
-import { FlowExample, FlowCard, FlowCardGrid, SelectedFlow, FlowCanvas, FlowCanvasToolbar, FlowCanvasWorkspace, FlowCanvasSurface, FlowCanvasContent } from '..'
+import { FlowHostFacts, FlowHostPreview, FlowConsentFacts, FlowOutputFacts, FlowExample, FlowCard, FlowCardGrid, SelectedFlow, FlowCanvas, FlowCanvasToolbar, FlowCanvasWorkspace, FlowCanvasSurface, FlowCanvasContent } from '..'
 import { GlobeIcon, SquareMenuIcon, FilePlusIcon, PencilIcon, StopIcon, ExpandIcon, ResetIcon } from '../../components/Icons'
 
 const MAINDESTINATION_CATALOG_VARIANTS = ['light', 'dark'] as const
@@ -47,6 +47,7 @@ import {
   runtimeId,
   type FindingRunView,
   type FlowPolicy,
+  type PendingConsentAnswer,
   type LedgerDay,
   type LedgerReport,
   type LedgerRow,
@@ -146,7 +147,7 @@ import {
   MarkerContent,
   MarkerIcon,
   Progress,
-  ProgressRing,
+  ProgressMark,
   ProgressStack,
   RadioGroup,
   RadioGroupItem,
@@ -904,9 +905,9 @@ const KeyValueBoard = () => (
           <Progress value={12} measure="remaining" label="12% left" />
         </div>
       </Case>
-      <Case label="ring and composed reading">
+      <Case label="mark and composed reading">
         <div className="flex w-full items-start gap-4">
-          <ProgressRing value={74} size={28} tone="warning" label="Context window" />
+          <ProgressMark value={74} tone="brand" width="row" reading="74%" />
           <ProgressStack
             className="min-w-48 flex-1"
             label="What is in context"
@@ -2330,6 +2331,13 @@ const AdoptedBoard = () => {
           ))}
         </div>
 
+        {/* AttachmentMedia `video`: the video itself with the platform's
+            controls, under the same ceiling as a lone picture. */}
+        <div className={styles.caseLabel} style={{ marginTop: 'var(--hd-space-3)' }}>
+          attachment media &mdash; video, with the platform&rsquo;s controls, under the same cap
+        </div>
+        <AttachmentMedia variant="video" data-catalog-variant="video" aria-label="Sample video" />
+
         <div className={styles.caseLabel} style={{ marginTop: 'var(--hd-space-3)' }}>
           data-table &mdash; press a heading, tick a row
         </div>
@@ -3053,13 +3061,14 @@ const COMPARISONDECISION_CATALOG_STATES = ['default', 'disabled'] as const
 const ComparisonDecisionBoard = () => <Specimen measure="wide" caption="Recorded pick and unavailable merge">
   <div className="grid gap-4">
     {COMPARISONDECISION_CATALOG_STATES.map(state => <div key={state} data-catalog-state={state} data-catalog-case={state}>
-      <ComparisonDecision title="The judge picked A" reason="“A keeps the retry inside the client.”" mergeLabel="Merge A into main"
-        mergeRefusal={state === 'disabled' ? 'This Run has no pending person merge step.' : undefined}
-        onMerge={() => {}} onCompare={() => {}} keepLabel="Keep B instead" onKeep={() => {}} />
+      <ComparisonDecision title="The judge picked A" reason="“A keeps the retry inside the client.”" primaryLabel="Merge A into main"
+        primaryRefusal={state === 'disabled' ? 'This Run has no pending person merge step.' : undefined}
+        onPrimary={() => {}} onCompare={() => {}} keepLabel="Keep B instead" onKeep={() => {}} />
     </div>)}
+    <ComparisonDecision title="Accept the picked answer" reason="Attempt A made no changes." primaryLabel="Accept" onPrimary={() => {}} />
     {COMPARISONDECISION_CATALOG_VARIANTS.map(variant => <div key={variant} data-catalog-variant={variant}>
       {COMPARISONDECISION_CATALOG_SIZES.map(size => <div key={size} data-catalog-size={size} data-catalog-case="person-pick">
-        <ComparisonDecision title="You picked B" reason="Judge picked A: “A keeps the retry inside the client.”" mergeLabel="Merge B into main" onMerge={() => {}} onCompare={() => {}} keepLabel="Keep A instead" onKeep={() => {}} />
+        <ComparisonDecision title="You picked B" reason="Judge picked A: “A keeps the retry inside the client.”" primaryLabel="Merge B into main" onPrimary={() => {}} onCompare={() => {}} keepLabel="Keep A instead" onKeep={() => {}} />
       </div>)}
     </div>)}
   </div>
@@ -3206,7 +3215,7 @@ const SEATLIST_CATALOG_STATES = ['default', 'populated', 'disabled', 'long-title
 export const SeatListBoard = () => {
   const [inbound, setInbound] = useState<'accept' | 'hold' | 'refuse'>('accept')
   const base = { detail: 'Runtime · Review model · Read only', state: 'Idle', inbound, setInbound,
-    open: () => {}, watch: () => {}, message: () => {}, remove: () => {} }
+    open: () => {}, watch: () => {}, message: () => {}, stop: () => {}, remove: () => {} }
   return <div data-catalog-variants={SEATLIST_CATALOG_VARIANTS.join(' ')} data-catalog-sizes={SEATLIST_CATALOG_SIZES.join(' ')} data-catalog-states={SEATLIST_CATALOG_STATES.join(' ')}>
     <SeatList rows={[{ ...base, id: 'review', name: 'Checkout review · 長い席の名前' },
       { ...base, id: 'recorded', name: 'Recorded review Seat', refusal: 'The conversation was not kept in this record.' }]} />
@@ -3304,13 +3313,65 @@ const FlowCanvasWorkspaceBoard = () => {
   </div>
 }
 
+const FLOWHOSTFACTS_CATALOG_VARIANTS = ['default'] as const
+const FLOWHOSTFACTS_CATALOG_SIZES = ['default'] as const
+const FLOWHOSTFACTS_CATALOG_STATES = ['default', 'needs-you', 'success'] as const
+
+const FlowHostFactsBoard = () => {
+  const plugin = 'acme-release', input = { build: 42 }, action = 'upload-testing'
+  const flow: FlowPolicy = {
+    ...FLOW_CARD_EXAMPLE_POLICY, name: 'Test release', seed: { role: 'ask', title: 'Approve upload' },
+    roles: [
+      { id: 'ask', kind: 'consent', consent: { plugin, action, for: 'upload', details: input, timeout: 86400 } },
+      { id: 'upload', kind: 'job', job: { plugin, kind: 'upload', input, timeout: 3600 } },
+    ],
+    rules: [{ id: 'upload', on: 'ask', when: { every: ['yes'] }, then: { role: 'upload', title: 'Upload' } }],
+  }
+  const common = { plugin, input, version: '1.0', available: true, unresolved: [] }
+  const sentence = 'Upload build “42” for testing'
+  const pending = {
+    plugin, action, target: 'upload', job: 'upload', input, sentence, parts: [{ text: sentence }],
+    details: [], undoable: true, deadlineAt: Date.UTC(2027, 0, 10, 12), createdAt: Date.UTC(2027, 0, 10, 10),
+    id: 'a'.repeat(64), revision: 2, run: 'release', role: 'ask', card: 1, pluginName: 'Acme Release', fromNowOn: true,
+  }
+  const [choice, answer] = useState<PendingConsentAnswer>()
+  return <div data-catalog-variants={FLOWHOSTFACTS_CATALOG_VARIANTS.join(' ')} data-catalog-sizes={FLOWHOSTFACTS_CATALOG_SIZES.join(' ')} data-catalog-states={FLOWHOSTFACTS_CATALOG_STATES.join(' ')}>
+    <Specimen measure="wide" caption="Preview the job and the project’s policy">
+      <FlowHostPreview preview={{ token: null, compiled: { document: { format: 'agents', flow }, bindings: [], problems: [] },
+        seats: [], commands: [], guards: [], problems: [], messaging: 'board-only', hostSteps: [
+          { ...common, role: 'ask', kind: 'consent', target: 'upload', description: sentence, timeout: 86400, mode: 'ask' },
+          { ...common, role: 'upload', kind: 'job', description: 'Upload for testing', timeout: 3600 },
+        ] }} />
+    </Specimen>
+    <Specimen measure="wide" caption="Try a decision">
+      <FlowHostFacts>
+        <FlowConsentFacts fact={pending} pending={choice ? undefined : pending} answer={answer} />
+        {choice && <>
+          <FlowOutputFacts output={{ run: pending.run, role: pending.role, card: pending.card, operation: 'ask', kind: 'consent',
+            outcome: choice.answer === 'allow' ? 'yes' : 'no', fromNowOn: choice.answer === 'allow' ? !!choice.fromNowOn : undefined,
+            artifacts: [], endedAt: Date.UTC(2027, 0, 10, 11) }} />
+          <Button onClick={() => answer(undefined)}>Reset example</Button>
+        </>}
+      </FlowHostFacts>
+    </Specimen>
+    <Specimen measure="wide" caption="A completed job and its receipt">
+      <FlowHostFacts>
+        <FlowOutputFacts output={{ run: 'release', role: 'upload', card: 2, operation: 'upload', kind: 'job',
+          outcome: 'succeeded', artifacts: [], result: { receipt: 'testing-42' }, endedAt: Date.UTC(2027, 0, 10, 11) }} />
+      </FlowHostFacts>
+    </Specimen>
+  </div>
+}
+
 export const COMPOSITION_BOARDS: BoardSpec[] = [
+  { id: 'flow-host-facts', title: 'Flow job and consent', about: 'The project policy, the action it guards and the finished job.', render: () => <FlowHostFactsBoard /> },
   { id: 'flow-canvas-workspace', title: 'Flow canvas workspace', about: 'The shared canvas and its responsive card rail, below the shell bar.', render: () => <FlowCanvasWorkspaceBoard /> },
   { id: 'agent-flow', title: 'Agent flow', about: 'Sub-agents a conversation started: the transcript card with each phase, the fan-in line, and lanes on one clock.', render: () => <AgentFlowBoard /> },
   { id: 'flow-example', title: 'Flow example', about: 'Local finite playback of declared routes; no host work starts.', render: () => <Specimen measure="wide" caption="A repair loop and person handoff, with manual or automatic stepping"><FlowExample model={flowModel(FLOW_CARD_EXAMPLE_POLICY)} rounds={7} /></Specimen> },
   { id: 'flow-cards', title: 'Flow cards', about: 'Policy thumbnails, source chips, complete summaries and selection in the destination and picker.', render: () => <FlowCardsBoard /> },
   { id: 'flow-canvas-toolbar', title: 'Flow canvas toolbar', about: 'Two floating groups leave the canvas available between controls.', render: () => <FlowCanvasToolbarBoard /> },
   {id:'sign-in-rail',title:'Sign-in rail',about:'The first-run navigation boundary.',render:() => <SignInRailBoard />},
+  {id:'app-screen',title:'A plugin\u2019s own screen',about:'The desk\u2019s mark, its notice above the page and a state drawn in the page\u2019s place.',render:() => <AppScreenBoard />},
   {id:'dashboard-bands',title:'Dashboard bands',about:'Long labels, unavailable values and empty source bands in both themes.',render:DashboardBandsBoard},
   {id:'page-records',title:'Page records',about:'Content-width table and list rows, complete reasons and isolated actions.',render:() => <PageRecordsBoard />},
   {id:'page-controls',title:'Page controls',about:'Labelled fields, complete prose and semantic input measures.',render:() => <PageControlsBoard />},
@@ -3848,6 +3909,25 @@ export const LibraryMatrixBoard = () => {
     </Page>
   </div>
 }
+
+import { AppCover, AppMark, AppStage, Banner } from '..'
+import { CameraIcon, PluginIcon } from '../../components/Icons'
+const APPSCREEN_CATALOG_VARIANTS = ['default'] as const
+const APPSCREEN_CATALOG_SIZES = ['default'] as const
+const APPSCREEN_CATALOG_STATES = ['default', 'warning', 'failed'] as const
+/** A plugin's own screen, with the page not drawn: the desk's notice above, and a state in the page's place. */
+export const AppScreenBoard = () => <div data-catalog-variants={APPSCREEN_CATALOG_VARIANTS.join(' ')} data-catalog-sizes={APPSCREEN_CATALOG_SIZES.join(' ')} data-catalog-states={APPSCREEN_CATALOG_STATES.join(' ')}>
+  <Specimen measure="wide" caption="The desk's mark: a manifest icon in the desk's ink, or the plugin glyph without one">
+    <AppMark icon={null} fallback={<CameraIcon size={16} />} /> <AppMark icon={null} fallback={<PluginIcon size={16} />} />
+  </Specimen>
+  <Specimen measure="wide" caption="Offline notice above the page, and a stopped state in its place">
+    <div className="h-72"><AppStage notice={<Banner tone="warning" title="You're offline.">Video Studio keeps what it has on this Mac; anything it needs the network for waits until you're back.</Banner>}>
+      <AppCover><EmptyState fill childrenInRow title="Video Studio stopped" description="Its process quit at 2:31 PM (exit code 1).">
+        <Button>Restart</Button><Button variant="secondary">Show its log</Button>
+      </EmptyState></AppCover>
+    </AppStage></div>
+  </Specimen>
+</div>
 
 import { SignInRail, RailSection } from '..'
 const SIGNINRAIL_CATALOG_VARIANTS = ['default'] as const

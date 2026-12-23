@@ -41,7 +41,7 @@ export const checkpointPlugin: HarnessPlugin = {
   },
   plugin: {
     name: 'checkpoint',
-    inject: ['tools', 'hooks', 'context', 'shell', 'workspace'],
+    inject: ['tools', 'hooks', 'context', 'shell', 'workspace', 'harness'],
     apply(ctx: HarnessContext) {
       /* Per conversation: the kernel is one instance for the whole
          application, so a shared list meant `list_checkpoints` — documented as
@@ -86,8 +86,12 @@ export const checkpointPlugin: HarnessPlugin = {
           // Only for tools that can change the tree; a search does not need one.
           if (!/write|edit|patch|apply|replace|delete|move|shell|bash|exec/i.test(name)) return
           state.takenThisTurn = true
-          await take(invocation.scope, `before ${name}`)
-          return
+          try {
+            await take(invocation.scope, `before ${name}`)
+          } catch (error) {
+            ctx.harness.log('warn', `Could not take an automatic checkpoint: ${error instanceof Error ? error.message : String(error)}`)
+          }
+          return { decision: 'allow' }
         },
       })
 

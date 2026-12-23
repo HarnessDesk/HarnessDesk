@@ -1,11 +1,22 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-import { APP_INTERFACE, verifyAppContents, verifyAppInterface, verifyAppVersion } from './verify-app-contents.mjs'
+import { APP_INTERFACE, verifyAgentSdk, verifyAppArchive, verifyAppContents, verifyAppInterface, verifyAppVersion } from './verify-app-contents.mjs'
+
+/** An archive's head, which is all the check reads: its file tree, in asar's own framing. */
+const writeArchive = (path, files) => {
+  const json = Buffer.from(JSON.stringify({ files }))
+  const padded = (json.length + 3) & ~3
+  const sizes = Buffer.alloc(16)
+  for (const [index, value] of [4, padded + 8, padded + 4, json.length].entries()) sizes.writeUInt32LE(value, index * 4)
+  writeFileSync(path, Buffer.concat([sizes, json, Buffer.alloc(padded - json.length)]))
+}
+const file = { size: 1, offset: '0' }
+const APP_FILES = { electron: { files: { 'main.mjs': file } }, node_modules: { files: {} }, 'package.json': file }
 
 const bundle = (t, { ui = true, version = '1.2.3' } = {}) => {
   const top = mkdtempSync(join(tmpdir(), 'hd-app-contents-'))
@@ -16,6 +27,7 @@ const bundle = (t, { ui = true, version = '1.2.3' } = {}) => {
     mkdirSync(join(app, 'Contents/Resources/ui'))
     writeFileSync(join(app, APP_INTERFACE), '<!doctype html>')
   }
+  writeArchive(join(app, 'Contents/Resources/app.asar'), APP_FILES)
   writeFileSync(join(app, 'Contents/Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>
@@ -43,4 +55,57 @@ test('a complete bundle of the right version passes, reading Info.plist with plu
   const app = bundle(t, { version: '1.2.3' })
   verifyAppContents(app, '1.2.3')
   assert.throws(() => verifyAppContents(app, '9.9.9'), /version 1\.2\.3/)
+})
+
+test('an archive that carries anything beside the app fails, naming it', (t) => {
+  const app = bundle(t)
+  const archive = join(app, 'Contents/Resources/app.asar')
+  verifyAppArchive(archive)
+  writeArchive(archive, { ...APP_FILES, '.agent-sdk': { files: {} }, test: { files: {} } })
+  assert.throws(() => verifyAppContents(app, '1.2.3', { readVersion: () => '1.2.3' }), /not part of the app: \.agent-sdk, test\./)
+  writeArchive(archive, { ...APP_FILES, electron: { files: { 'main.mjs': file, 'main.test.mjs': file } } })
+  assert.throws(() => verifyAppArchive(archive), /not part of the app: electron\/main\.test\.mjs\./)
+})
+
+test('an archive that is incomplete or unreadable fails', (t) => {
+  const archive = join(bundle(t), 'Contents/Resources/app.asar')
+  writeArchive(archive, { electron: APP_FILES.electron })
+  assert.throws(() => verifyAppArchive(archive), /missing node_modules, package\.json/)
+  writeFileSync(archive, 'not an archive')
+  assert.throws(() => verifyAppArchive(archive), /could not be read/)
+})
+
+/** An app whose "binaries" are files that hold the architecture lipo would list. */
+const agentApp = (t, packages, { app: appArch = 'x86_64' } = {}) => {
+  const app = bundle(t)
+  mkdirSync(join(app, 'Contents/MacOS'), { recursive: true })
+  writeFileSync(join(app, 'Contents/MacOS/HarnessDesk'), appArch)
+  for (const [path, arch] of Object.entries(packages)) {
+    const dir = join(app, 'Contents/Resources/app.asar.unpacked/node_modules', path)
+    mkdirSync(dir, { recursive: true })
+    if (arch) writeFileSync(join(dir, 'claude'), arch)
+  }
+  return app
+}
+const archsOf = (path) => readFileSync(path, 'utf8').split(' ').filter(Boolean)
+
+test("an app carrying its own architecture's agent binary passes", (t) => {
+  assert.equal(verifyAgentSdk(agentApp(t, { '@anthropic-ai/claude-agent-sdk-darwin-x64': 'x86_64' }), { archsOf }), 'x64')
+  assert.equal(verifyAgentSdk(agentApp(t, { '@anthropic-ai/claude-agent-sdk-darwin-arm64': 'arm64' }, { app: 'arm64' }), { archsOf }), 'arm64')
+})
+
+test("an x64 app carrying the arm64 package fails, alone or beside the right one, however deeply nested", (t) => {
+  const run = (packages) => () => verifyAgentSdk(agentApp(t, packages), { archsOf })
+  assert.throws(run({ '@anthropic-ai/claude-agent-sdk-darwin-arm64': 'arm64' }), /x64 app carries another platform's agent binary: claude-agent-sdk-darwin-arm64/)
+  assert.throws(run({
+    '@anthropic-ai/claude-agent-sdk-darwin-x64': 'x86_64',
+    '@harnessdesk/claude-acp/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64': 'arm64',
+  }), /another platform's agent binary/)
+})
+
+test('a missing package, a missing binary and a binary of the wrong architecture each fail', (t) => {
+  const run = (packages) => () => verifyAgentSdk(agentApp(t, packages), { archsOf })
+  assert.throws(run({}), /carries no claude-agent-sdk-darwin-x64/)
+  assert.throws(run({ '@anthropic-ai/claude-agent-sdk-darwin-x64': null }), /is missing or unreadable/)
+  assert.throws(run({ '@anthropic-ai/claude-agent-sdk-darwin-x64': 'arm64' }), /is arm64, and the app is x86_64/)
 })

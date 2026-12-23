@@ -1004,7 +1004,7 @@ test('a runtime that draws an unread model list as empty is still refused as unr
   const none = await rig('cursor=gemini-3.8-flash/high', { cursor: { models: [], modelsUnknown: false } })
   await assert.rejects(
     () => agentMethods['agent/seat'](none.ctx, { id: 'reviewer', cwd: '/tmp/x' }),
-    /cursor=gemini-3\.8-flash\/high — cursor does not offer gemini-3\.8-flash$/,
+    /cursor=gemini-3\.8-flash\/high — cursor does not offer gemini-3\.8-flash\.$/,
   )
   const offered = await rig('cursor=gemini-3.8-flash/high', { cursor: { models: ['gemini-3.8-flash'], modelsUnknown: false } })
   await agentMethods['agent/seat'](offered.ctx, { id: 'reviewer', cwd: '/tmp/x' })

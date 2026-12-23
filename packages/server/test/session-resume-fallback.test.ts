@@ -94,6 +94,7 @@ const contextFor = (options: {
       },
     },
     sessions: {
+      opening: () => {},
       // A full read always follows a successful resume, into the same folder
       // the live handle just opened — the fixed KNOWN_CWD in every test here.
       read: async () => fakeTranscript(KNOWN_CWD),

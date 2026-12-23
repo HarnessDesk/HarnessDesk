@@ -23,6 +23,20 @@ test('the viewport is held to its sides and scales', () => {
   refused('screen/viewport', { device, stream: 1, viewport: { ...viewport, depth: 1 } })
 })
 
+test('a zoomed region is a share of the window (0–1), each side at least the smallest, and nothing else', () => {
+  const region = { x: 0.1, y: 0.02, width: 0.3, height: 0.3 }
+  ok('screen/viewport', { device, stream: 1, viewport, region })
+  ok('screen/viewport', { device, stream: 1, viewport, region: { x: 0, y: 1, width: SCREEN_LIMITS.regionMin, height: 1 } })
+  for (const bad of [{ ...region, x: -0.01 }, { ...region, x: 1.01 }, { ...region, width: SCREEN_LIMITS.regionMin / 2 }, { ...region, height: 1.01 }, { ...region, width: 145 },
+    { ...region, y: Number.NaN }, { x: 0, y: 0, width: 100 }, { ...region, scale: 2 }, 'all'])
+    refused('screen/viewport', { device, stream: 1, viewport, region: bad })
+})
+
+test('a viewport may ask for the window in front, with true and nothing else', () => {
+  ok('screen/viewport', { device, stream: 1, viewport, raise: true })
+  for (const raise of [false, 1, 'true']) refused('screen/viewport', { device, stream: 1, viewport, raise })
+})
+
 test('stream ids and sequence numbers are u32, and stats carry a bounded decode time', () => {
   for (const stream of [1, SCREEN_LIMITS.u32]) ok('screen/keyframe', { device, stream })
   for (const stream of [0, SCREEN_LIMITS.u32 + 1, 1.5, '1', -1]) refused('screen/keyframe', { device, stream })

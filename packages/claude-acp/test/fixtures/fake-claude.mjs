@@ -27,6 +27,13 @@
  *   to the background that finishes on its own with an output file — for a
  *   renderer that wants to watch one arrive.
  *
+ * - `wake <json>` ends its turn with a command in the background, and goes
+ *   back to work by itself when that ends, in the shapes Claude Code has: the
+ *   report as a user record with a `task-notification` origin, the work, and a
+ *   result with the same origin. `reports` are the reports it answers
+ *   together, `ask` a command it asks about, `hang` a turn only a stop ends,
+ *   `error` one that fails, and `text` what it says.
+ *
  * FAKE_CLAUDE_LOG names a file that receives one line per spawn and exit,
  * so a test can see a replaced process actually go away.
  */
@@ -369,6 +376,58 @@ const endTask = (id, status = 'completed') => {
   return true
 }
 
+// --- a turn it starts itself ----------------------------------------------
+
+/** Set while such a turn runs: how a stop ends it. */
+let interruptWake = null
+/** What was sent to it meanwhile, taken once it is done. */
+const sentMeanwhile = []
+
+const wakeRound = async ({ reports = ['Background command "Wait" completed'], ask, hang, error, text = 'The wait is over.' }) => {
+  const origin = { kind: 'task-notification' }
+  const result = (fields) => {
+    send({
+      type: 'result', subtype: 'success', is_error: false, duration_ms: 1, duration_api_ms: 1, num_turns: 1, result: text,
+      session_id: sessionId, total_cost_usd: spent, usage: usageOf(), modelUsage: { fake: { contextWindow: 200000, ...totals } },
+      permission_denials: [], stop_reason: 'end_turn', uuid: `result-wake-${Date.now()}`, origin, ...fields,
+    })
+  }
+  send({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: sessionId, uuid: `running-${Date.now()}` })
+  for (const [index, summary] of reports.entries()) {
+    send({
+      type: 'user', origin, parent_tool_use_id: null, session_id: sessionId, uuid: `report-${Date.now()}-${index}`,
+      message: { role: 'user', content: `<task-notification>\n<task-id>w${index}</task-id>\n<status>completed</status>\n<summary>${summary}</summary>\n</task-notification>` },
+    })
+    // Reports answered together each get a result, empty for all but the last.
+    if (index < reports.length - 1) result({ num_turns: 0, result: '' })
+  }
+  const stopped = new Promise((resolve) => { interruptWake = resolve })
+  await call('Bash', { command: 'npm test', description: 'Run the tests again' }, 'ok', 20)
+  if (ask) {
+    narrate('I need to run one more thing.')
+    await requestControl({ subtype: 'can_use_tool', tool_name: 'Bash', input: { command: ask }, tool_use_id: 'toolu_wake_ask' })
+  }
+  narrate(text)
+  if (hang) {
+    await stopped
+    result({ subtype: 'error_during_execution', is_error: true, terminal_reason: 'aborted_streaming', result: undefined, stop_reason: null })
+  } else result(error ? { is_error: true, result: error } : {})
+  interruptWake = null
+  send({ type: 'system', subtype: 'session_state_changed', state: 'idle', session_id: sessionId, uuid: `idle-wake-${Date.now()}` })
+  for (const line of sentMeanwhile.splice(0)) onLine(line)
+}
+
+const wake = async ({ rounds = [{}], delay = 60 }) => {
+  const id = startTask('sleep 50', 'Wait')
+  reply('The wait is running in the background. I will go on when it ends.')
+  await wait(delay)
+  endTask(id)
+  for (const round of rounds) {
+    await wakeRound(round)
+    await wait(delay)
+  }
+}
+
 // --- a survey turn --------------------------------------------------------
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -567,7 +626,7 @@ const skillShellTurn = async ({ skill, command, invokedBy = 'user', tool = 'Bash
   reply(`skill command ran: ${command}`)
 }
 const rl = readline.createInterface({ input: process.stdin })
-rl.on('line', (line) => {
+const onLine = (line) => {
   if (!line.trim()) return
   if (process.env.FAKE_CLAUDE_TRACE) log(`recv ${line.slice(0, 300)}`)
   let message
@@ -637,6 +696,10 @@ rl.on('line', (line) => {
         // that makes the row change for a second window watching.
         setTimeout(() => endTask(request.task_id, 'stopped'), 5)
         return
+      case 'interrupt':
+        respond({})
+        interruptWake?.()
+        return
       case 'mcp_status':
         respond({ mcpServers: process.env.FAKE_CLAUDE_MCP_STATUS ? JSON.parse(process.env.FAKE_CLAUDE_MCP_STATUS) : mcpServers })
         return
@@ -665,6 +728,7 @@ rl.on('line', (line) => {
         return
     }
   }
+  if (message.type === 'user' && interruptWake) { sentMeanwhile.push(line); return }
   if (message.type === 'user') {
     lastUserUuid = typeof message.uuid === 'string' ? message.uuid : null
     // The 0.3.x Agent SDK attributes a result to the prompt after the CLI
@@ -705,6 +769,10 @@ rl.on('line', (line) => {
     }
     if (text.startsWith('permission ')) {
       void permissionTurn(JSON.parse(text.slice('permission '.length)))
+      return
+    }
+    if (text.startsWith('wake ')) {
+      void wake(JSON.parse(text.slice('wake '.length)))
       return
     }
     // A whole research turn, for a client that wants to watch one arrive.
@@ -878,6 +946,7 @@ rl.on('line', (line) => {
       `[mode=${permissionMode}; effort=${effort}; autocompact=${autocompact}; style=${outputStyle}; resumed=${resumed ?? 'none'}; session=${sessionId}; model=${model}] ${text}`,
     )
   }
-})
+}
+rl.on('line', onLine)
 rl.on('close', () => process.exit(0))
 }

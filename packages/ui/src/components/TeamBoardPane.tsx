@@ -1,3 +1,5 @@
+import { pendingFlowCards } from '@harnessdesk/client/views'
+import { FlowHostWork } from './FlowHostWork'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
@@ -58,6 +60,7 @@ import {
   IconTile,
   PaneColumn,
   Menu,
+  MenuGroup,
   MenuItem,
   MenuSeparator,
   Popover,
@@ -483,6 +486,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
   }, [executions])
   const placed = useMemo(() => {
     const out = new Map<number, Placement>()
+    const pending = new Set(executions.flatMap(run => [...pendingFlowCards(run, snapshot.pendingConsent)]))
     for (const intent of intents) {
       // A completed card's column is an evidence verdict. Until the first
       // read succeeds, omitting it is honest; “nothing checked” is not.
@@ -490,7 +494,11 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
       const role = flowStepOf(intent, flowRun, executions)
       out.set(
         intent.id,
-        placeCard({
+        role?.kind === 'consent' && pending.has(intent.id)
+          ? { column: 'needs', why: 'needs your answer' }
+          : role?.kind === 'job' && role.live && !role.stopped && intent.state === 'open'
+          ? { column: 'working', why: null }
+          : placeCard({
           intent,
           evidence: evidenceForCard(intent, intents, evidence, flowRun, executions),
           flowStep: role,
@@ -505,7 +513,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
       )
     }
     return out
-  }, [intents, evidence, now, attached, waiting, flowRun, executions])
+  }, [intents, evidence, now, attached, waiting, flowRun, executions, snapshot.pendingConsent])
   // Selection can arrive before evidence places a finished task, or before
   // a narrow pane switches from columns to the list. Focus each rendered
   // destination once so background evidence refreshes leave the keyboard alone.
@@ -636,9 +644,11 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
       <MenuItem label="Board" disabled={layout.compact && 'Board needs at least 600px of content width'} onSelect={() => { setView('board'); close() }} />
       <MenuItem label="List" onSelect={() => { setView('list'); close() }} />
     </Menu> },
+    // A wrapped Team refuses both for one reason, which More says once above them.
+    moreRefusal: record && RECORD_REASON,
     more: [
-      { label: 'Hand out', disabled: record ? RECORD_REASON : openCards === 0 ? 'There are no open cards' : !(peers?.some(peer => !peer.busy)) ? 'No member is idle' : false, run: () => setHanding(true) },
-      { label: 'Start with a team', disabled: record ? RECORD_REASON : !emptyGoal || intents.length > 0 ? 'This Team already has work' : false, run: () => setStartingTeam(true) },
+      { label: 'Hand out', disabled: openCards === 0 ? 'There are no open cards' : !(peers?.some(peer => !peer.busy)) ? 'No member is idle' : false, run: () => setHanding(true) },
+      { label: 'Start with a team', disabled: !emptyGoal || intents.length > 0 ? 'This Team already has work' : false, run: () => setStartingTeam(true) },
     ],
   }, Boolean(owner))
 
@@ -924,6 +934,10 @@ const IntentCard = ({
     [intent, room, snapshot.flowRuns, snapshot.flowExecutions],
   )
 
+  const hostRun = [...snapshot.flowExecutions.values()].find(run => run.goal === room && run.rounds.some(round => round.role === intent.role && round.cards.includes(intent.id)))
+  const host = role?.kind === 'job' || role?.kind === 'consent'
+  const restricted = host || Boolean(hostRun?.providers && (hostRun.state === 'stopped' || hostRun.state === 'stalled'))
+  const hostWork = host && hostRun ? <FlowHostWork execution={hostRun} card={intent.id} /> : null
   const cardTitle = attempt ?? intent.title
   const checkOperation = role?.kind === 'check' && role.run
     ? snapshot.flowExecutions.get(role.run)?.operations.find((one) => one.kind === 'check' && one.card === intent.id)
@@ -931,7 +945,7 @@ const IntentCard = ({
   const canRetryCheck = checkOperation?.state === 'finished' || checkOperation?.state === 'uncertain'
 
   const openReviewDialog = (): void => { if (role?.review && role.run) setReviewDialog('review') }
-  const openAnswerDialog = (): void => { if (role && !record) setReviewDialog('answer') }
+  const openAnswerDialog = (): void => { if (role && !record) setReviewDialog(role.unchanged ? 'review' : 'answer') }
 
   const { assignee, holderName, holderSeat, note, dependency } = jobCopy(intent, room, snapshot)
   const record = isRecord(snapshot.goals.get(room))
@@ -955,7 +969,8 @@ const IntentCard = ({
     danger?: boolean
     outcome?: string
     review?: true
-  }[] = [
+    answer?: true
+  }[] = restricted ? [] : [
     /* A card a flow addressed to *the person* is a step, not an absence: the
        round opened, the loop is waiting, and what they answer is what the next
        rule branches on. So the menu offers the words the role declared rather
@@ -967,6 +982,8 @@ const IntentCard = ({
        with no finishing verb at all. */
     ...(role?.kind === 'person' && role.review && role.outcomes.length > 0 && intent.state !== 'done' && intent.state !== 'abandoned'
       ? [{ verb: 'done' as const, label: 'Pick an attempt…', review: true as const }]
+      : role?.kind === 'person' && role.unchanged && intent.state !== 'done' && intent.state !== 'abandoned'
+        ? [{ verb: 'done' as const, label: 'Answer…', answer: true as const }]
       : role?.kind === 'person' && role.outcomes.length > 0 && intent.state !== 'done' && intent.state !== 'abandoned'
       ? role.outcomes.map((word) => ({
           verb: 'done' as const,
@@ -1029,36 +1046,38 @@ const IntentCard = ({
   const primary = intent.state === 'done' || intent.state === 'abandoned' || (intent.state === 'blocked' && intent.blockedBy === 'hand')
     ? verbs.find(one => one.verb === 'reopen')
     : intent.state !== 'claimed' && role?.kind === 'person' && role.outcomes.length > 0
-      ? role.review ? verbs.find(one => one.review) : { label: 'Answer…', answer: true as const }
+      ? role.review || role.unchanged ? verbs.find(one => one.review || one.answer) : { label: 'Answer…', answer: true as const }
       // Nobody is working on it: taking it back is the one move, and it is on the card.
       : strandedWords ? verbs.find(one => one.verb === 'release')
       : undefined
   const menuVerbs = verbs.filter(one => !listColumns || record || one !== primary)
-  const actions = (
+  const actions = restricted ? null : (
         menuVerbs.length > 0 || checkItems.length > 0 || onAssign ? (
           <Popover label={<MoreIcon size={14} />} title={`What to do with #${intent.id}`} align="right" icons="none">
             {(close) => (
               <Menu close={close}>
-                {onAssign ? <MenuItem label="Give this to…" disabled={record ? RECORD_REASON : false} onSelect={onAssign} /> : null}
-                {onAssign && (checkItems.length > 0 || verbs.length > 0) ? <MenuSeparator /> : null}
-                {checkItems.map((one) => (
-                  <MenuItem
-                    key={`check:${one.key}`}
-                    label={one.label}
-                    disabled={record ? RECORD_REASON : one.why ?? false}
-                    onSelect={() => onRunCheck(one.key)}
-                  />
-                ))}
-                {checkItems.length > 0 && menuVerbs.length > 0 && <MenuSeparator />}
-                {menuVerbs.map((one) => (
-                  <MenuItem
-                    key={one.outcome ? `${one.verb}:${one.outcome}` : one.verb}
-                    label={one.label}
-                    disabled={record ? RECORD_REASON : false}
-                    danger={one.danger}
-                    onSelect={() => one.review ? void openReviewDialog() : onAct(one.verb, one.outcome)}
-                  />
-                ))}
+                {/* A wrapped Team refuses every row for one reason, said once above them. */}
+                <MenuGroup refusal={record && RECORD_REASON}>
+                  {onAssign ? <MenuItem label="Give this to…" onSelect={onAssign} /> : null}
+                  {onAssign && (checkItems.length > 0 || verbs.length > 0) ? <MenuSeparator /> : null}
+                  {checkItems.map((one) => (
+                    <MenuItem
+                      key={`check:${one.key}`}
+                      label={one.label}
+                      disabled={one.why ?? false}
+                      onSelect={() => onRunCheck(one.key)}
+                    />
+                  ))}
+                  {checkItems.length > 0 && menuVerbs.length > 0 && <MenuSeparator />}
+                  {menuVerbs.map((one) => (
+                    <MenuItem
+                      key={one.outcome ? `${one.verb}:${one.outcome}` : one.verb}
+                      label={one.label}
+                      danger={one.danger}
+                      onSelect={() => one.review ? openReviewDialog() : one.answer ? openAnswerDialog() : onAct(one.verb, one.outcome)}
+                    />
+                  ))}
+                </MenuGroup>
               </Menu>
             )}
           </Popover>
@@ -1086,7 +1105,7 @@ const IntentCard = ({
     : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
   const reason = (listColumns ? strandedWords?.listed : strandedWords?.tag) ?? (placement?.column === 'needs' ? placement.why : null)
   const visibleOutcome = intent.state === 'done' && !reason ? intent.outcome : null
-  const needsOwner = !assignee && (intent.state === 'open' || intent.state === 'blocked')
+  const needsOwner = !host && !assignee && (intent.state === 'open' || intent.state === 'blocked')
   const forPerson = role?.kind === 'person' && role.live
   const attribution = assignee && intent.state === 'done' ? 'Completed by'
     : assignee && intent.state === 'blocked' && intent.blockedBy === 'hand' ? 'Stopped by' : null
@@ -1111,10 +1130,11 @@ const IntentCard = ({
       <TableRow interactive tabIndex={-1} data-task-target={intent.id} data-job={intent.id}>
         <TableCell className="whitespace-normal min-w-0 max-w-0">
           <span><Text role="meta">#{intent.id}</Text>{' '}<Text role="row" className="break-words [overflow-wrap:anywhere]" title={intent.title}>{cardTitle}</Text>{intent.role && !attempt && <> <Chip tone="neutral">{intent.role}</Chip></>}</span>
+          {hostWork}
           {attempt && <Text as="div" role="muted" truncate title={intent.title}>{intent.title}</Text>}
           {note && note !== intent.title && <Text role="meta" className="whitespace-normal line-clamp-2 break-words [overflow-wrap:anywhere]" title={note}>{note}</Text>}
           {intent.files.length > 0 && <Text role="meta" className="block min-w-0 truncate" title={`Owns ${intent.files.join(', ')} while claimed`}>{intent.files.join(', ')}</Text>}
-          {listColumns.has('assignee') && <span className="@[720px]/board:hidden">
+          {!host && listColumns.has('assignee') && <span className="@[720px]/board:hidden">
             {assignee ? <Button variant="ghost" size="inline" onClick={() => void store.openSession(assignee.sessionId as SessionId, { runtime: assignee.runtime })}
               title={`Open ${holderName}'s conversation`} aria-label={`Open ${holderName}'s conversation`} className="max-w-full gap-1.5">
               {face}{holderName !== intent.title && <Text role="meta" className="min-w-0 truncate">{holderName}</Text>}
@@ -1124,7 +1144,7 @@ const IntentCard = ({
           {listColumns.has('state') && <span className="@[520px]/board:hidden"><Text role="meta">{stateWords}{reason ? ` · ${reason}` : visibleOutcome ? ` · ${visibleOutcome}` : ''}</Text></span>}
         </TableCell>
         {listColumns.has('assignee') && <TableCell className={`${JOB_COLUMN_CLASS.assignee} w-40 max-w-40`}>
-          {assignee ? <Button variant="ghost" size="inline" onClick={() => void store.openSession(assignee.sessionId as SessionId, { runtime: assignee.runtime })} title={`Open ${holderName}'s conversation`} className="max-w-full gap-2">{face}{holderName !== intent.title && <span className="min-w-0 truncate" title={holderName}>{holderName}</span>}</Button>
+          {host ? <Text role="meta">Plugin</Text> : assignee ? <Button variant="ghost" size="inline" onClick={() => void store.openSession(assignee.sessionId as SessionId, { runtime: assignee.runtime })} title={`Open ${holderName}'s conversation`} className="max-w-full gap-2">{face}{holderName !== intent.title && <span className="min-w-0 truncate" title={holderName}>{holderName}</span>}</Button>
             : <span className="inline-flex max-w-full items-center gap-2">{holderName !== '—' && face}<Text role="meta" className="min-w-0 truncate" title={holderName}>{holderName}</Text></span>}
         </TableCell>}
         {listColumns.has('state') && <TableCell className={`${JOB_COLUMN_CLASS.state} whitespace-normal`}>
@@ -1161,7 +1181,7 @@ const IntentCard = ({
         </>
       }
       note={strandedWords?.sentence ?? (attempt ? note ?? intent.title : note !== intent.title ? note : null)}
-      owner={
+      owner={hostWork ?? (
         assignee ? (
           <Button variant="subtle" size="row"
             type="button"
@@ -1244,7 +1264,7 @@ const IntentCard = ({
             </SessionHoverCard>
           </Button>
         ) : needsOwner && forPerson ? <Text role="meta">Assigned to you</Text> : undefined
-      }
+      )}
       assignees={needsOwner && !forPerson ? [] : undefined}
       /* The paths a claim owns. Shown because they are what makes parallel
          edits safe, and the reason a second claim gets refused. */

@@ -25,7 +25,7 @@ test('typed text for a held or stopped question is checked against the question 
   }
   const taken: string[] = []
   const ctx: any = {
-    registry: { get: () => ({ approvals: new Map([['q-held', stored]]) }), hasApproval: () => true },
+    registry: { get: () => ({ approvals: new Map([['q-held', stored]]) }), approvalExpired: () => false, hasApproval: () => true },
     ceilings: { answerHeld: () => { taken.push('held'); return true } },
     questions: { answerStopped: async () => { taken.push('stopped'); return true } },
   }

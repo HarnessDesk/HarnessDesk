@@ -1673,8 +1673,10 @@ const BrowserPaneContent = () => {
           if (event.shiftKey) return
           // The keyboard in a box outside this browser (a conversation's composer beside the dock)
           // asks that conversation; ⌘F from the page, the browser's own chrome or nowhere asks the page.
+          // A terminal beside it finds in its own output.
           const target = event.target
-          if (target instanceof HTMLElement && target !== document.body && !target.closest('[data-slot="tool-pane"]')) return
+          if (target instanceof HTMLElement && target !== document.body
+            && (!target.closest('[data-slot="tool-pane"]') || target.closest('[data-terminal-id]'))) return
           take()
           openFind()
           return

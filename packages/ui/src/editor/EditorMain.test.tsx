@@ -34,8 +34,12 @@ const edit = async (value: string) => { const area = host.querySelector('textare
 const tabs = (subject = first) => editorConversation(store.getSnapshot().editorState, subject).tabs
 const draft = () => store.getSnapshot().editorDocuments.get(first)?.get(path)
 const open = async () => { store.openEditorFile(first, path); await draw(); await edit('draft') }
-it('shows the exact empty state, then the selected file', async () => {
-  await draw(); expect(host.textContent).toBe('No file open. Pick one in the Explorer, or press ⌘P.')
+it('offers the same file picker as the shortcut until a file opens', async () => {
+  await draw()
+  const openPicker = vi.fn()
+  window.addEventListener('harnessdesk:go-to-file', openPicker, { once: true })
+  await click('Open file')
+  expect(openPicker).toHaveBeenCalledOnce()
   await act(async () => store.openEditorFile(first, path)); expect(host.querySelector('textarea')?.value).toBe('original')
 })
 it('preserves drafts across tabs, conversations, and unmounting for Conversation mode', async () => {

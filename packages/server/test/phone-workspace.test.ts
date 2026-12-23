@@ -41,6 +41,7 @@ interface Fixture {
   readonly db: DatabaseSync
   live: PhoneLiveSession[]
   stopped?: Set<string>
+  waitingTeams?: Set<string>
   teams: PhoneTeamInput[]
   reports: UsageReport[]
   ledger: (query: LedgerQuery) => LedgerReport
@@ -68,14 +69,15 @@ const fixture = async (): Promise<Fixture> => {
       isOwn: (runtime, id) => index.isOwn(runtime, id),
       counts: () => index.phoneCounts(),
       touchedSince: since => index.touchedSince(since),
+      isTouchedSince: (runtime, id, since) => index.isTouchedSince(runtime, id, since),
       coldStoppedSince: (since, live) => index.coldStoppedSince(since, live),
       costliestSince: (since, limit) => index.costliestSince(since, limit),
-      lastRanAt: (runtime, id) => index.lastRanAt(runtime, id),
     },
     live: () => state.live,
     seatName: (runtime: import('@harnessdesk/protocol').RuntimeId) => runtime === agent ? 'Fake Agent' : null,
     seatBrand: (runtime: import('@harnessdesk/protocol').RuntimeId) => runtime === agent ? state.brand : null,
     knowsStart: () => state.knowsStart,
+    flowConsentTeams: () => state.waitingTeams ?? new Set(),
     teams: async () => state.teams,
     teamWaiting: goal => state.waiting[goal] ?? null,
     reports: async () => state.reports,
@@ -167,7 +169,7 @@ test('a session row carries only the redacted fields, and the live figure beats 
       { project: 'acme-api', state: 'running', startedBy: 'you', seat: 'Fake Agent', cost: 2.5, pinned: false })
     assert.equal(running!.lastActivityAt, NOW - HOUR)
     assert.equal(running!.startedAt, NOW - 30 * HOUR, 'the phone reads how long a session has been open from when it began')
-    f.index.ranUntil(agent, sessionId('running'), NOW - 5 * 60_000)
+    f.index.completed(agent, sessionId('running'), NOW - 5 * 60_000, 'later-turn')
     assert.equal(f.workspace.sessionsList({}).rows[0]!.lastActivityAt, NOW - 5 * 60_000, 'a turn that ended on the desk is its last activity')
     assert.equal(waiting!.state, 'needs-you')
     assert.equal(waiting!.cost, null, 'no figure is zero, not invented')
@@ -500,12 +502,20 @@ test('the phone says what today’s spend counts: every agent on this Mac, and w
     const listed = (await f.workspace.workUsage())!
     assert.match(listed.spentTodaySaid ?? '', /every agent ran on this Mac today, in HarnessDesk or not/)
     assert.match(listed.spentTodaySaid ?? '', /public API rates\. An estimate, not a bill\./)
+    // iOS hands-on 12-17: "Spend · last 7 days" on a subscription read as money paid; the week says it is a price.
+    assert.equal(listed.week.spentBasis, 'listPrice')
+    assert.match(listed.week.spentSaid ?? '', /^Everything every agent ran on this Mac in the last 7 days, in HarnessDesk or not, priced at public API rates\. An estimate, not a bill: a subscription is billed its plan's fee\.$/)
     const g = await fixture()
     try {
       // The week mixes list prices in; today alone is what the agents recorded.
       g.ledger = query => ({ ...ledgerOf([], 3), provenance: query.days === 1 ? 'vendorMetered' : 'mixed' }) as LedgerReport
       const metered = (await g.workspace.workUsage())!
       assert.match(metered.spentTodaySaid ?? '', /at the cost each agent recorded\.$/)
+      // The ranges say their own pricing: mixed here, so not all of it is a bill.
+      assert.equal(metered.week.spentBasis, 'mixed')
+      assert.match(metered.week.spentSaid ?? '', /in the last 7 days, .*Not all of it is a bill\.$/)
+      assert.equal(metered.month.spentBasis, 'mixed')
+      assert.match(metered.month.spentSaid ?? '', /in the last 30 days/)
     } finally { await g.done() }
   } finally { await f.done() }
 })
@@ -630,21 +640,22 @@ test('a phone without the read tier is refused all three, and bad params are ref
   const d = await door(f.workspace)
   try {
     const runOnly = await d.pair(['run'])
-    for (const method of ['phone/sessions/list', 'phone/teams/list', 'phone/dashboard/read']) {
-      const reply = await runOnly.request(method, {})
+    for (const method of ['phone/sessions/list', 'phone/teams/list', 'phone/dashboard/read', 'phone/sessions/search']) {
+      const reply = await runOnly.request(method, method === 'phone/sessions/search' ? { v: 1, query: 'sign-in' } : {})
       assert.equal(reply.ok, false, method)
       assert.equal(reply.error.code, 'tierNotGranted', method)
     }
     runOnly.close()
     const reader = await d.pair(['read'])
-    for (const [method, params] of [['phone/sessions/list', { state: 'everything' }], ['phone/sessions/list', { limit: 'ten' }], ['phone/dashboard/read', { range: '1y' }], ['phone/teams/list', { limit: {} }]] as const) {
+    for (const [method, params] of [['phone/sessions/list', { state: 'everything' }], ['phone/sessions/list', { limit: 'ten' }], ['phone/dashboard/read', { range: '1y' }], ['phone/teams/list', { limit: {} }],
+      ['phone/sessions/search', { v: 1, query: 'a' }], ['phone/sessions/search', { query: 'sign-in' }]] as const) {
       const reply = await reader.request(method, params)
       assert.equal(reply.error.code, 'badRequest', `${method} ${JSON.stringify(params)}`)
     }
     const stale = await reader.request('phone/sessions/list', { cursor: 'not-a-cursor' })
     assert.equal(stale.ok, false)
     assert.equal(stale.error.code, 'methodFailed', 'a cursor the desk did not issue is refused, not guessed at')
-    for (const method of ['sessions/list', 'session/index', 'usage/reports', 'usage/ledger', 'flow/executions', 'goal/list', 'insight/goal']) {
+    for (const method of ['sessions/list', 'session/index', 'usage/reports', 'usage/ledger', 'flow/executions', 'goal/list', 'insight/goal', 'transcripts/search', 'session/search']) {
       const reply = await reader.request(method, {})
       assert.equal(reply.error.code, 'notOnPhoneSurface', `${method}: the raw method stays behind the window`)
     }
@@ -707,7 +718,7 @@ test('a session the person stopped says Stopped with its own stage reason, and i
   try {
     f.index.upsert(summary('stopped', { updatedAt: NOW - HOUR }))
     f.index.upsert(summary('finished', { updatedAt: NOW - HOUR }))
-    f.live = [{ runtime: agent, id: sessionId('stopped'), running: false, waiting: false, cost: null, stopped: true, updatedAt: NOW - HOUR }]
+    f.live = [{ runtime: agent, id: sessionId('stopped'), running: false, waiting: false, cost: null, stopped: true }]
     const items = Object.fromEntries(f.workspace.workSessions({}).items.map(item => [item.id.split(':')[1], item]))
     assert.equal(items.stopped!.stage, 'idle')
     assert.equal(items.stopped!.stageReason, 'stopped')
@@ -756,6 +767,38 @@ test('cold stopped work is excluded from both dashboard and work usage periods',
     assert.equal(usage.month.finished, 1)
     assert.equal((await f.workspace.workItems()).find(item => item.id.endsWith(':stopped'))?.line, 'Stopped')
   } finally { await f.done() }
+})
+
+test('finished counts subtract busy conversations in the indexed activity window', async t => {
+  const older = midnight(32)
+  const recent = NOW - HOUR
+  for (const [name, indexedUpdatedAt, lastCompletedAt, liveUpdatedAt] of [
+    ['live update ahead of indexed activity', older, older - HOUR, recent],
+    ['indexed update newer than the last completion', recent, older, recent],
+    ['last completion newer than the live and indexed updates', older, recent, older],
+  ] as const) {
+    await t.test(name, async () => {
+      const f = await fixture()
+      try {
+        const busy = summary('busy', { createdAt: midnight(33), updatedAt: indexedUpdatedAt })
+        f.index.upsert(busy)
+        f.index.completed(busy.runtime, busy.id, lastCompletedAt, 'previous-turn')
+        f.index.upsert(summary('finished', { updatedAt: recent }))
+        // Model a live record whose update time may disagree with the index.
+        const live = { runtime: busy.runtime, id: busy.id, running: true, waiting: false, cost: null, updatedAt: liveUpdatedAt }
+        f.live = [live]
+        f.ledger = () => ledgerOf([], 0)
+        const dashboard = await f.workspace.dashboardRead({ range: '7d' })
+        const usage = (await f.workspace.workUsage())!
+        assert.deepEqual({
+          doneToday: dashboard.counts.doneToday,
+          dashboardFinished: dashboard.period.finished,
+          weekFinished: usage.week.finished,
+          monthFinished: usage.month.finished,
+        }, { doneToday: 1, dashboardFinished: 1, weekFinished: 1, monthFinished: 1 })
+      } finally { await f.done() }
+    })
+  }
 })
 
 test('ready Teams, stopped Teams and failed sessions now count as needing you', async () => {
@@ -1583,4 +1626,30 @@ test('only unsupported automatic classifications fall back to a phone request', 
   assert.equal(phoneSubject(row, false).title, 'Greet the team')
   assert.equal(phoneSubject(row, true), row)
   assert.equal(phoneSubject({ ...row, preview: 'Review a policy violation' }, false).title, row.title)
+})
+
+test('Flow consent with no seat or Lead needs attention once, independently of another Team wait', async () => {
+  const f = await fixture()
+  try {
+    f.teams = [team('release', { run: 'running', seats: [] })]
+    f.waitingTeams = new Set(['release'])
+    const item = (await f.workspace.workItems()).find(row => row.id === 'release')!
+    assert.equal(item.phase, 'needsYou')
+    assert.equal(item.stage, 'you-answer')
+    assert.match(item.team!.waiting!, /Continue on desktop/)
+    const consent = [{ id: 'abc', team: 'release', sentence: 'Upload', createdAt: NOW }]
+    const { leadInbox } = await import('../src/lead/inbox.js')
+    const read = async () => leadInbox({ window: null, desk: await f.workspace.deskSummary({}), kept: [], now: NOW, consent })
+    assert.equal((await f.workspace.deskSummary({})).totals.teams.needsYou, 1)
+    assert.equal((await read()).needsYou, 1)
+    assert.equal((await read()).items[0]?.kind, 'consent')
+    f.teams = [team('release', { activity: 'needs-you' })]
+    assert.equal((await read()).needsYou, 2)
+    f.teams = Array.from({ length: 23 }, (_, i) => team('team-' + i, { run: 'running', seats: [] }))
+    f.waitingTeams = new Set(f.teams.map(t => t.view.goal.id))
+    const all = f.teams.map(t => ({ ...consent[0]!, team: t.view.goal.id, id: 'request-' + t.view.goal.id }))
+    const summary = await f.workspace.deskSummary({})
+    assert.equal(summary.needsYouMore, 3)
+    assert.equal(leadInbox({ window: null, desk: summary, kept: [], now: NOW, consent: all }).needsYou, 23)
+  } finally { await f.done() }
 })

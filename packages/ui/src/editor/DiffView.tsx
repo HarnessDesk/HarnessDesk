@@ -439,7 +439,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
       {(() => {
         const tipShown = !inline && Boolean(quote?.addNote) && tip.shown
         const pickedBar = quote && pickedLines.length > 0 ? (
-          <div className={styles.nav}>
+          <div className={`${styles.nav} ${styles.picked}`}>
             <span>{pickedLines.length} {pickedLines.length === 1 ? 'line' : 'lines'}</span>
             {/* Two different acts that read alike as words (blind test round 24): each has its own glyph and its hover says the consequence. */}
             <Button variant="ghost" size="xs" title={QUOTE_TITLE} onClick={sendPicked}><QuoteIcon size={12} />Quote in message</Button>

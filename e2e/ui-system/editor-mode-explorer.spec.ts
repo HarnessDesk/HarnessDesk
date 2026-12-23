@@ -61,6 +61,12 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(dialog).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
+    if (width === 720) {
+      // Picking the file put the floating Explorer away. Reopen it for Settings.
+      await expect(column).toBeHidden()
+      await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+      await expect(foot).toBeVisible()
+    }
     await page.screenshot({ path: testInfo.outputPath(`explorer-${theme}-${width}.png`) })
     // Settings replaces the middle, then Back restores Editor and its explicit filter.
     await column.locator('[data-left-seat]').getByRole('button', { name: 'Settings', exact: true }).click()

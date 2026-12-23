@@ -154,6 +154,27 @@ test('waiting-only observes person creation and clear on stopped run using the s
   client.close()
 })
 
+test('waiting distinguishes evidence the desk can watch from evidence needing a person', async () => {
+  const transport = new ScriptedTransport()
+  const client = await connect({ transport: async () => transport, client: clientInfo, subscribe: { topics: ['waiting'] } })
+  const rounds = [{ ...run().rounds[0]!, state: 'waiting-evidence' as const }]
+  transport.emit(execution(run({ rounds, reason: 'Rule next: Waiting for CI to go green at this revision.' })))
+  assert.deepEqual(client.snapshot().waiting, [])
+  transport.emit(execution(run({ rounds, reason: 'Rule next: Waiting for 1 open blocking finding to be confirmed resolved.' })))
+  assert.match(client.snapshot().waiting![0]!.summary, /Review the findings/)
+  transport.emit(execution(run({ rounds, reason: 'Rule next: Waiting for card #1: its checkout has changes that are not committed.' })))
+  assert.equal(client.snapshot().waiting!.length, 1)
+  assert.match(client.snapshot().waiting![0]!.summary, /Commit or discard/)
+  transport.emit(execution(run({ state: 'settled' })))
+  assert.deepEqual(client.snapshot().waiting, [])
+  client.close()
+  const events = []
+  for await (const event of client.events()) if (event.type === 'waiting' || event.type === 'waiting.cleared') events.push(event)
+  const raised = events.filter(event => event.type === 'waiting').map(event => event.id)
+  assert.equal(raised.length, 2)
+  assert.deepEqual(events.filter(event => event.type === 'waiting.cleared').map(event => event.id), raised)
+})
+
 test('done, abandoned, closed-round and nonperson cards do not wait', async () => {
   const transport = new ScriptedTransport()
   const client = await connect({ transport: async () => transport, client: clientInfo, subscribe: { topics: ['waiting'] } })

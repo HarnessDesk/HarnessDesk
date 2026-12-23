@@ -563,21 +563,25 @@ test('marking a conversation unread stores an open time below its last finished 
   } finally { index.close() }
 })
 
-test('a turn that ran here is kept beside the row, moves forward only, and skips removed rows', () => {
+test('the phone lists by the later of the runtime\'s time and the last turn the desk saw end, and pages that way', () => {
   const index = new SessionIndex(':memory:')
   try {
-    index.upsert(row('one', 10))
-    assert.equal(index.lastRanAt(runtime, idOf('one')), undefined)
-    index.ranUntil(runtime, idOf('one'), 50)
-    assert.equal(index.lastRanAt(runtime, idOf('one')), 50)
-    assert.equal(index.get(runtime, idOf('one'))?.updatedAt, 10, 'the runtime\'s own time is left alone')
-    index.ranUntil(runtime, idOf('one'), 30)
-    assert.equal(index.lastRanAt(runtime, idOf('one')), 50, 'an earlier time never moves it back')
-    index.ranUntil(runtime, idOf('missing'), 70)
-    assert.equal(index.lastRanAt(runtime, idOf('missing')), undefined)
-    index.remove(runtime, idOf('one'))
-    index.ranUntil(runtime, idOf('one'), 90)
-    assert.equal(index.lastRanAt(runtime, idOf('one')), 50)
+    // The runtime's own times put b before a before c; a's last turn ended on the desk after all of them (#2747).
+    for (const [id, at] of [['a', 20], ['b', 30], ['c', 10]] as const) index.upsert(row(id, at), { origin: 'desk' })
+    index.completed(runtime, idOf('a'), 50, 'turn-a')
+    assert.equal(index.get(runtime, idOf('a'))?.updatedAt, 20, 'the runtime\'s own time is left alone')
+    const first = index.phoneList({ archived: false, pageSize: 2 })
+    assert.deepEqual(first.rows.map(one => one.summary.id), ['a', 'b'])
+    assert.ok(first.nextCursor)
+    const second = index.phoneList({ archived: false, pageSize: 2, cursor: first.nextCursor })
+    assert.deepEqual(second.rows.map(one => one.summary.id), ['c'], 'the next page starts after the last row by activity, skipping none and repeating none')
+    assert.equal(second.nextCursor, null)
+    assert.equal(index.touchedSince(40), 1, 'a conversation worked since then counts as touched')
+    assert.equal(index.touchedSince(25), 2)
+    // A turn ending again moves it on; a replay of the same turn does not.
+    index.completed(runtime, idOf('c'), 60, 'turn-c')
+    index.completed(runtime, idOf('a'), 70, 'turn-a')
+    assert.deepEqual(index.phoneList({ archived: false, pageSize: 5 }).rows.map(one => one.summary.id), ['c', 'a', 'b'])
   } finally { index.close() }
 })
 

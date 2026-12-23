@@ -13,6 +13,7 @@ import {
 } from '@harnessdesk/protocol'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { installPanelComponent } from '../slots/PanelBlocks'
 import { Sidebar } from './Sidebar'
 import type { Destination } from '../state/destinations'
 
@@ -567,6 +568,27 @@ const atDestination = (current: Destination, windowMode: AppSnapshot['windowMode
   const workbench = emptySnapshot().workbench
   return { windowMode, workbench: { ...workbench, navigation: { ...workbench.navigation, current } } }
 }
+it('puts plugin panels away while Settings or the file explorer has the column', () => {
+  installPanelComponent()
+  const contributions = [{
+    kind: 'ui', id: 'builds-1', owner: 'demo.builds#installed', scope: { kind: 'global' }, revision: 1, slot: 'sidebar.panel',
+    label: 'Last build', component: 'hd.panel', order: 0, data: { blocks: [{ type: 'markdown', text: 'Passed' }] },
+  }] as unknown as AppSnapshot['contributions']
+  const panels = () => container.querySelector<HTMLElement>('[role="region"][aria-label="Plugin panels"]')!
+  const conversation: Destination = { kind: 'work', view: { kind: 'conversation', session: sessionKey(CLAUDE, sessionId('panel-session')) } }
+  mount({ contributions, ...atDestination(conversation, 'conversation') })
+  expect(panels().textContent).toContain('Last build')
+  expect(panels().hidden).toBe(false)
+  const row = panels().querySelector('button')
+  mount({ contributions, ...atDestination(conversation) })
+  expect(container.querySelector('button[aria-label="Editor mode"]')?.getAttribute('aria-pressed')).toBe('true')
+  expect(panels().hidden).toBe(true)
+  mount({ contributions, ...atDestination(conversation, 'conversation') }, null, {}, { section: 'general', onSection: () => {}, onBack: () => {} })
+  expect(panels().hidden).toBe(true)
+  mount({ contributions, ...atDestination(conversation, 'conversation') })
+  expect(panels().hidden).toBe(false)
+  expect(panels().querySelector('button'), 'it stayed mounted').toBe(row)
+})
 it('a current conversation gets the effective mode and changes it through the store', () => {
   mount(atDestination({ kind: 'work', view: { kind: 'conversation', session: sessionKey(CLAUDE, sessionId('mode-session')) } }))
   const conversation = container.querySelector<HTMLButtonElement>('button[aria-label="Conversation mode"]')

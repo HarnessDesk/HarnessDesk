@@ -19,6 +19,15 @@ const checkPolicy = (check: Record<string, unknown>) => ({
   seed: { role: 'verify', title: 'Verify' },
 })
 
+test('the unchanged requirement crosses the wire only for a declared outcome', () => {
+  const policy = { ...checkPolicy({}), roles: [{ id: 'referee', kind: 'person', outcomes: ['merged', 'accepted'], unchanged: 'accepted' }] }
+  const parsed = request('authoring/shape/render', { policy }).params as HostParams<'authoring/shape/render'>
+  assert.deepEqual(parsed.policy.roles, policy.roles)
+  assert.throws(() => request('authoring/shape/render', { policy: {
+    ...policy, roles: [{ ...policy.roles[0], unchanged: 'unknown' }],
+  } }), ValidationError)
+})
+
 test('a terminal person review step keeps its revision choice through the wire', () => {
   for (const review of [true, false]) {
     const policy = { ...checkPolicy({}), roles: [{ id: 'referee', kind: 'person', outcomes: ['merged'], review }] }

@@ -274,6 +274,7 @@ const rig = (
     }),
     lastView: () => savedView,
     releaseGoal: vi.fn().mockResolvedValue(undefined),
+    stopSeat: vi.fn().mockResolvedValue(undefined),
     setTeamInbound: vi.fn().mockResolvedValue(undefined),
   } as unknown as AppStore & { lastView: () => { readonly chatLayout?: 'thread' | 'side-by-side'; readonly framePage?: import('../state/layout').TeamFramePage; readonly watching?: readonly SessionKey[]; readonly sideBySide?: StoredSideBySide; readonly chatMember?: SessionKey } }
   /** Something new is said in the room, from outside this surface. */
@@ -2903,12 +2904,12 @@ it('keeps the budget in the footer strip with and without a pending approval', a
 
   const waiting = container.querySelector<HTMLElement>('[data-slot="room-budget"]')
   expect(waiting?.textContent).toBe('$3.80 left · Round 1 of 1')
-  // The ring fills with what is left — $3.80 of $5 is 76% — in the ink a
-  // meter with plenty left wears, so a full ring never reads as an empty one.
-  const ring = waiting!.querySelector<HTMLElement>('[data-slot="progress-ring"]')!
-  expect(ring.getAttribute('aria-valuenow')).toBe('76')
-  expect(ring.style.getPropertyValue('--progress-ring-fill')).toBe('76%')
-  expect(ring.getAttribute('data-tone')).toBe('brand')
+  // The bar fills with what is left — $3.80 of $5 is 76% — in the ink a
+  // meter with plenty left wears, so a full bar never reads as an empty one.
+  const bar = waiting!.querySelector<HTMLElement>('[data-slot="progress"]')!
+  expect(bar.getAttribute('aria-valuenow')).toBe('76')
+  expect(bar.querySelector<HTMLElement>('[data-slot="progress-fill"]')!.style.width).toBe('76%')
+  expect(bar.getAttribute('data-tone')).toBe('brand')
   // Under the card, not above it.
   const card = container.querySelector('[data-slot="approval-card"]')!
   expect(card.compareDocumentPosition(waiting!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -3060,9 +3061,9 @@ it('says spend is unknown, with an unfilled ring, when the host cannot read it',
   const footer = container.querySelector<HTMLElement>('[data-slot="room-budget"]')!
   expect(footer.textContent).toBe('Spend unknown · Round 1 of 1')
   expect(footer.textContent).not.toContain('left')
-  const ring = footer.querySelector<HTMLElement>('[data-slot="progress-ring"]')!
-  expect(ring.hasAttribute('data-unknown')).toBe(true)
-  expect(ring.getAttribute('aria-valuenow')).toBeNull()
+  const bar = footer.querySelector<HTMLElement>('[data-slot="progress"]')!
+  expect(bar.hasAttribute('data-unknown')).toBe(true)
+  expect(bar.getAttribute('aria-valuenow')).toBeNull()
 
   const trigger = footer.querySelector('[data-slot="hover-card-trigger"]')!
   await act(async () => {
@@ -3074,6 +3075,16 @@ it('says spend is unknown, with an unfilled ring, when the host cannot read it',
   const card = document.body.querySelector('[data-slot="hover-card-content"]')!
   expect(card.textContent).toContain('Unknown of $5.00')
   expect(card.textContent).toContain('The run stops while its spend cannot be read.')
+})
+
+it('says its plan pays, not that it is about to stop, when that is why no spend is reported', async () => {
+  const { store } = triggerRig([], { spentMicros: null, planBilled: true })
+  await render(store)
+  await act(async () => row('Chat').click())
+  await act(async () => {})
+  const footer = container.querySelector<HTMLElement>('[data-slot="room-budget"]')!
+  expect(footer.textContent).toBe('Billed by plan · Round 1 of 1')
+  expect(footer.querySelector('[data-slot="progress"]')!.hasAttribute('data-unknown')).toBe(true)
 })
 
 /**
@@ -3275,6 +3286,58 @@ it('releases a Goal member from its card, and leaves the conversation alone', as
   // The conversation itself is untouched: nothing here closes or deletes it.
   expect(store.openSession).not.toHaveBeenCalled()
   vi.useRealTimers()
+})
+
+const seatGoal = (): GoalView => ({ ...GOAL, members: [{ id: 'seat-1', closed: null, session: { runtime: 'codex', sessionId: 'c1' } }] } as unknown as GoalView)
+
+it('stops one Seat only after its question, and keeps it on the Team', async () => {
+  const { store } = rig(undefined, undefined, {}, seatGoal())
+  await render(store)
+  await seatAction('Codex', 'Stop this seat…')
+  expect(store.stopSeat).not.toHaveBeenCalled()
+  const question = document.body.querySelector('[role="alertdialog"]')!
+  expect(question.textContent).toContain('Its conversation is kept.')
+  await act(async () => [...question.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Stop seat')!.click())
+  expect(store.stopSeat).toHaveBeenCalledExactlyOnceWith(ROOM, 'seat-1')
+  expect(store.releaseGoal).not.toHaveBeenCalled()
+  expect(document.body.querySelector('[role="alertdialog"]')).toBeNull()
+})
+
+const stoppedGoal = (): GoalView => ({ ...GOAL, members: [
+  { id: 'seat-1', openedAt: 1, closed: null, session: { runtime: 'codex', sessionId: 'c1' }, agent: { name: 'Writer' } },
+  { id: 'seat-2', openedAt: 2, closed: { at: 3 }, session: { runtime: 'claude', sessionId: 'k1' }, agent: { name: 'Reviewer' }, seatLabel: 'Claude Code · Haiku' },
+] } as unknown as GoalView)
+
+it('opens the kept conversation of a stopped Seat, not the Team’s Chat (#2830)', async () => {
+  const { store, says } = rig([CODEX], undefined, {}, stoppedGoal())
+  await render(store)
+  await seatAction('Reviewer', 'Open conversation')
+  // The Team goes on; news from it does not take the reader back to the Chat.
+  await says('Still working.')
+  expect(row('Reviewer').closest('[data-slot="list-row"]')?.getAttribute('aria-current')).toBe('true')
+  expect(container.querySelector('[data-columns="1"]')).not.toBeNull()
+  expect(store.openTeamMemberChat).toHaveBeenCalledWith(ROOM, sessionKey('claude', 'k1'))
+})
+
+it('keeps a stopped Seat’s agent on its row, and does not offer to stop it again (#2830)', async () => {
+  const { store } = rig([CODEX], undefined, {}, stoppedGoal())
+  await render(store)
+  expect(row('Reviewer').textContent).toContain('Haiku')
+  expect(row('Reviewer').closest('[data-slot="list-row"]')?.querySelector('svg.brand')?.getAttribute('class')).toContain('brand-claude')
+  expect(row('Reviewer').closest('[data-slot="list-row"]')?.getAttribute('aria-label')).toBe('Reviewer · Claude Code · Haiku · Stopped')
+  seatMenu(row('Reviewer'))
+  expect(menuRow('Open conversation').disabled).toBe(false)
+  expect(menuRows().some(one => one.textContent?.includes('Stop this seat'))).toBe(false)
+})
+
+it('keeps the question open and says why when a Seat could not be stopped', async () => {
+  const { store } = rig(undefined, undefined, {}, seatGoal())
+  vi.mocked(store.stopSeat).mockRejectedValueOnce(new Error('Card storage unavailable.'))
+  await render(store)
+  await seatAction('Codex', 'Stop this seat…')
+  const question = document.body.querySelector('[role="alertdialog"]')!
+  await act(async () => [...question.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Stop seat')!.click())
+  expect(question.textContent).toContain('Card storage unavailable.')
 })
 
 it('sends the body back to the chat when the member opened on its own is released', async () => {
@@ -5476,6 +5539,23 @@ it('folds Run facts and Seats with summaries while preserving the add-seat doorw
   expect(seats.querySelector('button[aria-label="Seat an Agent in this Team"]')).not.toBeNull()
   act(() => toggle.click())
   expect(run.querySelector('[data-slot="tool-section-body"]')?.hasAttribute('hidden')).toBe(true)
+})
+
+it('stops a Run that waits for the person from its Run workspace', async () => {
+  const execution: FlowExecution = { version: 2, id: 'waiting-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'stalled',
+    reason: 'A Seat asked a question.', end: { kind: 'stalled' }, operations: [], legacyRun: null, rounds: [] }
+  const { store } = rig([], [], { members: [] }, GOAL, new Map([[execution.id, execution]]))
+  const stopping = vi.fn(async () => execution)
+  store.stopFlowExecution = stopping
+  await render(store)
+  act(() => row('Run').click()); await act(async () => {})
+  const action = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="page-options"] button')].find(one => one.textContent === 'Stop run…')!
+  expect(action.disabled).toBe(false)
+  act(() => action.click())
+  const dialog = document.body.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Stop this Run?')
+  await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Stop run')!.click())
+  expect(stopping).toHaveBeenCalledExactlyOnceWith('waiting-run', 'You stopped this Run. No further step starts.')
 })
 
 it('allows a stopped protected Run to finish cleanup from its Run workspace after confirmation', async () => {

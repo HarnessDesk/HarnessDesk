@@ -21,14 +21,16 @@
  * Text remains plain data; consumers render agent text through sanitize.ts.
  */
 import {
+  checkoutWait,
   currentTurn,
   doingSentence,
   inFlightItem,
   seatDoing,
   isBusy,
-  type AgentItem,
+  within,
   type Approval,
   type ApprovalId,
+  type CheckoutWaitSurface,
   type FlowExecution,
   type FindingRunView,
   type InsightMetric,
@@ -37,12 +39,13 @@ import {
   type RuntimeCapabilities,
   type SeatRecord,
   type SeatActivity,
+  type SeatDoing,
   type Session,
   type SessionKey,
   type TeamSignal,
   sessionKey,
 } from '@harnessdesk/protocol'
-import { runNeedsAttention, waitingForEvidence, waitingForFindings } from './run-attention.js'
+import { pendingFlowCards, runNeedsAttention, waitingForEvidence, waitingForFindings } from './run-attention.js'
 
 export type SeatState = 'needs-you' | 'unread' | 'working' | 'idle'
 
@@ -86,6 +89,7 @@ export interface RunStrip {
   needsYou?: boolean
   waitingEvidence?: boolean
   waitingFindings?: boolean
+  checkoutAttention?: NonNullable<ReturnType<typeof checkoutWait>>
   run: string
   state: 'running' | 'settled' | 'stopped' | 'stalled'
   round: number | null
@@ -97,7 +101,7 @@ export interface RunStrip {
 
 /** One seat's already-held facts, grouped by its full runtime/session identity. */
 export interface TeamOverviewSeat {
-  readonly record: Pick<SeatRecord, 'id' | 'session' | 'role' | 'openedAt'> & { readonly closed?: SeatRecord['closed'] }
+  readonly record: Pick<SeatRecord, 'id' | 'session' | 'role' | 'openedAt'> & { readonly closed?: SeatRecord['closed']; readonly checkout?: Pick<SeatRecord['checkout'], 'cwd'> }
   readonly name: string
   readonly runtime: { readonly capabilities: Pick<RuntimeCapabilities, 'metered'> } | null
   readonly session: Session | null
@@ -114,12 +118,14 @@ export interface TeamOverviewSeat {
 }
 
 export interface TeamOverviewInput {
+  pendingConsent?: readonly import('./run-attention.js').LiveFlowConsent[] | null
   readonly team: string
   readonly seats: readonly TeamOverviewSeat[]
   readonly cards: readonly Intent[]
   readonly run: { readonly execution: FlowExecution; readonly startedAt: number | null } | null
   readonly findingRun?: FindingRunView | null
   readonly publicationOn?: boolean
+  readonly checkoutWaitSurface?: CheckoutWaitSurface
   readonly report: InsightReport | null
   /** Held channel signals in append order, including card lifecycle transitions. */
   readonly signals?: readonly TeamSignal[]
@@ -166,9 +172,16 @@ export const teamSeatCost = (input: Pick<TeamOverviewInput, 'team' | 'report'>, 
   return turns === null ? null : { unit: 'turns', value: turns, estimated: estimated(amounts.turns) }
 }
 
+/** A file inside the seat's own folder is named from that folder: the start of the path is the same on every line. */
+const fromFolder = (doing: SeatDoing, folder: string | null): SeatDoing => {
+  if (!folder || doing.kind !== 'tool' || !doing.target || !within(doing.target, folder)) return doing
+  const target = doing.target.slice(folder.replace(/\/+$/, '').length).replace(/^\/+/, '')
+  return target ? { ...doing, target } : doing
+}
+
 /** Summarise the action with the shared structured derivation and wording. */
-const toolLine = (item: AgentItem, sentences: ReadonlyMap<string, string>): string =>
-  doingSentence(seatDoing(item), sentences)
+const doingWords = (doing: SeatDoing, folder: string | null, sentences: ReadonlyMap<string, string>): string =>
+  doingSentence(fromFolder(doing, folder), sentences)
 
 const approvalWords = (request: Approval): string => {
   switch (request.type) {
@@ -234,12 +247,14 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
     const opening = execution ? [...execution.operations].reverse().find((operation) => operation.kind === 'seat' && operation.card === card.id && operation.seat !== null) : undefined
     return opening ? input.seats.find((seat) => seat.record.id === opening.seat) : undefined
   }
+  const pending = execution ? pendingFlowCards(execution, input.pendingConsent) : new Set<number>()
   const personRoles = new Set(execution?.document.flow.roles.filter((role) => role.kind === 'person').map((role) => role.id) ?? [])
   const personCards = activeCards.filter((card) => (execution?.state === 'running' || execution?.state === 'stalled') &&
     card.role && personRoles.has(card.role) && rounds.some((round) =>
       round.state !== 'closed' && round.role === card.role && round.cards.includes(card.id)) &&
     (card.state === 'open' || card.state === 'claimed' || (card.blockedBy === 'hand' && Boolean(card.blockedReason?.trim()))))
-  const needsYou: NeedsYouItem[] = personCards.map((card) => ({
+  const decisions = [...personCards, ...activeCards.filter(card => pending.has(card.id))]
+  const needsYou: NeedsYouItem[] = decisions.map((card) => ({
     kind: 'card', seat: ownerOf(card)?.record.id ?? null, card: card.id, summary: card.title, since: card.updatedAt,
   }))
   const sentences = input.toolSentences ?? new Map<string, string>()
@@ -281,6 +296,7 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
       return dependency !== undefined && dependency.state !== 'done'
     }) : []
     const latest = session ? inFlightItem(session) : undefined
+    const folder = session?.cwd ?? seat.record.checkout?.cwd ?? null
     const done = moved || (state === 'idle' && held.length > 0 && held.every(one => one.state === 'done'))
     const turns = session?.turns.filter(one => typeof one.startedAt === 'number'
       ? one.startedAt >= seat.record.openedAt
@@ -295,7 +311,7 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
       seat: seat.record.id, name: seat.name, role: card?.role ?? round?.role ?? seat.record.role,
       card: card ? { id: card.id, title: card.title + (dependencies.length ? ` · after ${dependencies.map((id) => `#${id}`).join(', ')}` : '') } : null,
       round: round?.n ?? null, state, reason: blocked?.blockedReason ?? waiting?.summary ?? (seat.paused ? 'Queued work is paused' : stuck?.reason ?? null),
-      doing: latest ? toolLine(latest, sentences) : activity?.doing?.kind === 'tool' ? doingSentence(activity.doing, sentences) : null,
+      doing: latest ? doingWords(seatDoing(latest), folder, sentences) : activity?.doing?.kind === 'tool' ? doingWords(activity.doing, folder, sentences) : null,
       since: state === 'needs-you' ? waiting?.since ?? blocked?.updatedAt ?? stuck?.since ?? null
         : state === 'unread' ? seat.unreadSince
           : state === 'working' ? busy ? turn?.startedAt ?? activity?.since ?? card?.claim?.at ?? null : card?.claim?.at ?? null
@@ -312,12 +328,14 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
   const reviewNeedsYou = findingRun && (findingRun.publication === 'partial' || findingRun.publication === 'uncertain'
     || (findingRun.publication === 'local' && findingRun.boundPr !== null && input.publicationOn !== false
       && findingRun.rounds.some(round => round.state !== 'none')))
+  const checkout = checkoutWait(execution, input.checkoutWaitSurface)
   const run: RunStrip | null = execution && input.run ? {
     run: execution.id, state: execution.state, round: lastRound?.n ?? null, role: lastRound?.role ?? null,
     startedAt: input.run.startedAt,
     waitingEvidence: waitingForEvidence(execution),
     waitingFindings: waitingForFindings(execution),
-    needsYou: runNeedsAttention(execution, Boolean(reviewNeedsYou)),
+    ...(checkout ? { checkoutAttention: checkout } : {}),
+    needsYou: pending.size > 0 || runNeedsAttention(execution, Boolean(reviewNeedsYou)),
     ...(findingRun ? { findingRun, publicationOn: input.publicationOn !== false } : {}),
     reviewRounds: execution.findings ? {
       used: execution.findings.closedRounds.length,

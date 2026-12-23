@@ -64,6 +64,27 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
       const { path } = params as HostParams<'workspace/open'>
       return { path, realPath: path, name: path.split('/').at(-1) || path, lastOpenedAt: 1 }
     }
+    // Only the interactive server scene simulates a host completing Stop.
+    // The rail layout scene keeps the row mounted while testing its controls.
+    if (method === 'tasks/stop' && new URLSearchParams(location.search).has('frame-servers')) {
+      const { runtime, sessionId, taskId } = params as HostParams<'tasks/stop'>
+      const held = store.getSnapshot().tasks.get(sessionKey(runtime, sessionId)) ?? []
+      const task = held.find(one => one.id === taskId && one.stoppable && one.state === 'running')
+      if (!task) return { stopped: false }
+      const tasks = held.map(one => one === task ? { ...one, state: 'stopped' as const, endedAt: Date.now(), stoppable: false } : one)
+      // The scene owns the host list. Re-read it through the real task store
+      // so the conversation and Details see the same stopped record.
+      const key = sessionKey(runtime, sessionId)
+      Object.assign(store.getSnapshot(), { tasks: new Map(store.getSnapshot().tasks).set(key, tasks) })
+      await store.refreshTasks(key)
+      return { stopped: true }
+    }
+    // What the scene holds is what the desk keeps: a frame that sets a conversation's
+    // tasks answers a read of them with those, whatever its agent keeps itself.
+    if (method === 'tasks/list') {
+      const query = params as HostParams<'tasks/list'>
+      return store.getSnapshot().tasks.get(sessionKey(query.runtime, query.sessionId)) ?? []
+    }
     if (method === 'session/read' || method === 'session/resume') {
       const query = params as { runtime: RuntimeId; sessionId: SessionId }
       const session = store.getSnapshot().sessions.get(sessionKey(query.runtime, query.sessionId))
@@ -227,6 +248,7 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
       return undefined
     }
     if (method === 'plugin/install' || method === 'plugin/configure' || method === 'plugin/uninstall') return undefined
+    if (method === 'plugin/project/read') return fixture.getSnapshot().projectPlugins
     if (method === 'flow/catalog') return fixture.flowCatalog(query.root)
     if (method === 'evidence/checks') return fixture.projectChecks(query.project)
     if (method === 'trigger/list') return fixture.projectTriggers(query.root)

@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist",
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    // The package is one declaration file; checking it is the point of compiling here.
+    "skipLibCheck": false
+  },
+  "include": ["index.d.ts", "test/**/*.ts"],
+  "references": [{ "path": "../cordis-host" }]
+}

@@ -108,6 +108,13 @@ step('design doc', () => run('node', ['script/design-doc.mjs', '--check']))
 // which it reads from the built command line: over the dist a failed build left
 // it would compare the file with the table as it was, and print ok (#208).
 step('cli doc', () => run('node', ['script/cli-doc.mjs', '--check']), { needs: 'build' })
+// What a plugin can reach is read from the sources and held to
+// `PLUGIN_API_VERSION`: a changed surface needs the step it names, recorded.
+step('plugin API', () => run('node', ['script/plugin-api-report.mjs', '--check']))
+// Every built-in plugin the way an outside one arrives: packed with the command
+// line, installed from the .tgz and started in a process of its own. It reads
+// the built command line and plugins, so it needs the build.
+step('built-in plugins out of process', () => run('node', ['script/plugins-out-of-process.mjs']), { needs: 'build' })
 
 step('recorded claims', () => run('node', ['script/check-claims.mjs']))
 /* The prose is the one part of this repository the gate never read, which is

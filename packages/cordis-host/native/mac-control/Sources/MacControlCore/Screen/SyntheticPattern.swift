@@ -37,6 +37,10 @@ public struct SyntheticScene {
     public var presses = 0
     /// Whether the text field has the keyboard.
     public var focused = false
+    /// Whether the pattern was raised over the other app's corner window, which is then not drawn.
+    public var coverBehind = false
+    /// The part of the window the picture is of, 0–1 across it, when the phone zoomed; nil is all of it.
+    public var region: ScreenRect?
     /// The text field, and the corner that is another app's window, 0–1 across the picture.
     public static let field = ScreenRect(x: 0.1, y: 0.8, width: 0.8, height: 0.07)
     public static let covered = ScreenRect(x: 0.8, y: 0.1, width: 0.2, height: 0.14)
@@ -79,7 +83,15 @@ public final class SyntheticPattern {
         guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: pixels.width, height: pixels.height, bitsPerComponent: 8,
                                       bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
-        draw(scene, in: context, width: Double(pixels.width), height: Double(pixels.height), frame: frame, seconds: seconds)
+        if let region = scene.region, region.width > 0, region.height > 0 {
+            // The whole window drawn larger and moved so that only the region lands on the picture, as a capture of
+            // that region at the display's own pixels would show it.
+            let width = Double(pixels.width) / region.width, height = Double(pixels.height) / region.height
+            context.translateBy(x: -region.x * width, y: -(1 - region.y - region.height) * height)
+            draw(scene, in: context, width: width, height: height, frame: frame, seconds: seconds)
+        } else {
+            draw(scene, in: context, width: Double(pixels.width), height: Double(pixels.height), frame: frame, seconds: seconds)
+        }
         return buffer
     }
 
@@ -127,8 +139,10 @@ public final class SyntheticPattern {
         context.setStrokeColor(scene.focused ? CGColor(srgbRed: 0.35, green: 0.6, blue: 1, alpha: 1) : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.6))
         context.stroke(box(SyntheticScene.field))
         text(scene.focused ? "text field (focused)" : "text field", at: CGPoint(x: SyntheticScene.field.x * width + 6 * unit, y: top((SyntheticScene.field.y + SyntheticScene.field.height) * height) + 8 * unit), size: 12 * unit, in: context)
-        context.setFillColor(CGColor(srgbRed: 0.45, green: 0.12, blue: 0.12, alpha: 0.9)); context.fill(box(SyntheticScene.covered))
-        text("another app", at: CGPoint(x: SyntheticScene.covered.x * width + 4 * unit, y: top((SyntheticScene.covered.y + SyntheticScene.covered.height) * height) + 8 * unit), size: 9 * unit, in: context)
+        if !scene.coverBehind {
+            context.setFillColor(CGColor(srgbRed: 0.45, green: 0.12, blue: 0.12, alpha: 0.9)); context.fill(box(SyntheticScene.covered))
+            text("another app", at: CGPoint(x: SyntheticScene.covered.x * width + 4 * unit, y: top((SyntheticScene.covered.y + SyntheticScene.covered.height) * height) + 8 * unit), size: 9 * unit, in: context)
+        }
         context.setFillColor(CGColor(srgbRed: 0.15, green: 0.3, blue: 0.45, alpha: 0.9)); context.fill(box(SyntheticScene.deskMenu))
         text("desk menu", at: CGPoint(x: SyntheticScene.deskMenu.x * width + 4 * unit, y: top((SyntheticScene.deskMenu.y + SyntheticScene.deskMenu.height) * height) + 8 * unit), size: 9 * unit, in: context)
         context.setLineWidth(unit); context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.5)); context.stroke(box(SyntheticScene.indicator))

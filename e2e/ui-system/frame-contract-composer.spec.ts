@@ -115,7 +115,7 @@ for (const theme of WALL_THEMES) {
     await expect(tools.locator('[data-composer-track="model"]')).not.toHaveAttribute('data-folded')
     const usage = tools.locator('[data-composer-track="context"] button')
     await expect(usage).toHaveAccessibleName('Usage')
-    await expect(usage).toHaveAttribute('title', 'Usage')
+    await expect(usage).toHaveAttribute('title', 'Context window 75% full — 96K of 128K tokens')
     await expect(usage.locator('[data-role="meta"]')).toHaveCount(0)
     const model = tools.locator('[data-composer-track="model"] button')
     await expect(model).toHaveAccessibleName(/GPT-6\.2-Sol.*medium/)
@@ -130,12 +130,7 @@ for (const theme of WALL_THEMES) {
       const usage = tools.locator('[data-composer-track="context"] button')
       await expect(usage).toHaveAccessibleName('Usage')
       await expect(usage).toHaveAttribute('title', 'Usage')
-      const folded = await tools.locator('[data-composer-track="context"]').getAttribute('data-folded')
-      if (folded === null) await expect(usage.locator('[data-slot="progress-ring"]')).toBeVisible()
-      else {
-        await expect(usage.locator('[data-slot="progress-ring"]')).toHaveCount(0)
-        await expect(usage.locator('svg')).toBeVisible()
-      }
+      await expect(usage.locator('[data-slot="progress"]')).toBeVisible()
       await expect(usage.locator('[data-role="meta"]')).toHaveCount(0)
       const overflow = await usage.evaluate(button => button.getBoundingClientRect().right - button.closest('[data-composer-track]')!.getBoundingClientRect().right)
       expect(overflow, `the usage button should fit its track at ${width}px`).toBeLessThanOrEqual(1)
@@ -181,11 +176,13 @@ for (const theme of WALL_THEMES) {
     const [a, b, track] = [await send.boundingBox(), await stop.boundingBox(), await corner.boundingBox()]
     expect(a && b && track).toBeTruthy()
     expect(a!.x + a!.width, 'Stop starts after Send ends').toBeLessThanOrEqual(b!.x)
-    for (const box of [a!, b!]) {
-      expect(box.x, 'each coin lies inside the corner').toBeGreaterThanOrEqual(track!.x - 0.5)
-      expect(box.x + box.width).toBeLessThanOrEqual(track!.x + track!.width + 0.5)
-    }
-    // The corner clips what overflows it: each coin is drawn whole, not under the other.
+    // The corner fits what it draws: Send later may sit inboard of Send, but no empty room does.
+    const first = await corner.evaluate((node) => Math.min(...[...node.querySelectorAll<HTMLElement>('button')]
+      .filter((button) => button.offsetParent).map((button) => button.getBoundingClientRect().left)))
+    expect(first, 'the corner starts at its first control').toBeCloseTo(track!.x, 0)
+    expect(a!.x, 'Send lies inside the corner').toBeGreaterThanOrEqual(track!.x - 0.5)
+    expect(b!.x + b!.width, 'the corner ends at Stop').toBeCloseTo(track!.x + track!.width, 0)
+    // Each coin is drawn whole and can be reached at its center.
     const drawn = await corner.evaluate((node) => [...node.querySelectorAll<HTMLElement>('[data-slot="composer-send"]')].map((coin) => {
       const box = coin.getBoundingClientRect()
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)

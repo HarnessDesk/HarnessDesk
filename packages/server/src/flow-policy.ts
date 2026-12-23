@@ -1,5 +1,8 @@
 import {
   DEFAULT_FLOW_BUDGET,
+  readFlowHostRole,
+  checkFlowJson,
+  canRouteFlowStep,
   FLOW_ASK_LIMITS,
   isCeilingLevel,
   narrower,
@@ -47,7 +50,7 @@ const AGENT_FIELDS = new Set(['kind', 'uses', 'seats', 'count', 'isolate', 'gran
 const ASK_FIELDS = new Set(['seats', 'times', 'timeoutSeconds'])
 const CHECK_FIELDS = new Set(['kind', 'check', 'run', 'exits', 'otherwise', 'timeout', 'cwd', 'onRequest'])
 const CHECK_VALUE_FIELDS = new Set(['run', 'exits', 'otherwise', 'timeout', 'cwd', 'onRequest'])
-const PERSON_FIELDS = new Set(['kind', 'outcomes', 'review'])
+const PERSON_FIELDS = new Set(['kind', 'outcomes', 'review', 'unchanged'])
 const RULE_FIELDS = new Set(['id', 'on', 'when', 'then'])
 const THEN_FIELDS = new Set(['role', 'title', 'detail', 'files', 'split'])
 const WHEN_FIELDS = new Set(['every', 'any', 'evidence', 'findings'])
@@ -343,6 +346,10 @@ const parseAgents = (root: Record<string, unknown>, problems: FlowProblem[]): Fl
       if (blind !== undefined && typeof blind !== 'boolean') problems.push(problem('error', `${at}.blind`, 'blind is true or false'))
       const ask = readAsk(record['ask'], `${at}.ask`, problems)
       roles.push({ id, kind: 'agent', uses, seats: parsed.seats, ...(count === undefined ? {} : { count }), isolate: record['isolate'] === true, grant: isCeilingLevel(grant) ? grant : 'read', independentOf, ...(typeof blind === 'boolean' ? { blind } : {}), ...(ask ? { ask } : {}) })
+    } else if (kind === 'job' || kind === 'consent') {
+      if (root['version'] !== 2) problems.push(problem('error', 'version', 'Plugin steps require version: 2.'))
+      const role = readFlowHostRole(id, kind, record, at, (path, message) => problems.push(problem('error', path, message)))
+      if (role) roles.push(role)
     } else if (kind === 'check') {
       unknownKeys(record, CHECK_FIELDS, at, problems)
       const check = readCheck(record, at, problems)
@@ -351,8 +358,13 @@ const parseAgents = (root: Record<string, unknown>, problems: FlowProblem[]): Fl
       unknownKeys(record, PERSON_FIELDS, at, problems)
       const review = record['review']
       if (review !== undefined && typeof review !== 'boolean') problems.push(problem('error', `${at}.review`, 'review is true or false'))
-      roles.push({ id, kind: 'person', outcomes: words(record['outcomes'], `${at}.outcomes`, problems), ...(typeof review === 'boolean' ? { review } : {}) })
-    } else problems.push(problem('error', `${at}.kind`, `"${kind}" is not a kind — it is agent, person or check`))
+      const outcomes = words(record['outcomes'], `${at}.outcomes`, problems)
+      const unchanged = asText(record['unchanged'])
+      if (record['unchanged'] !== undefined && (!unchanged || !outcomes.includes(unchanged))) {
+        problems.push(problem('error', `${at}.unchanged`, 'unchanged must name a declared outcome'))
+      }
+      roles.push({ id, kind: 'person', outcomes, ...(typeof review === 'boolean' ? { review } : {}), ...(unchanged ? { unchanged } : {}) })
+    } else problems.push(problem('error', `${at}.kind`, `"${kind}" is not a kind — it is agent, person, check, job or consent`))
   }
   // Absent means no rules; anything else that is not a list is refused rather than read as none.
   const rawRules = root['rules'] === undefined ? [] : asList(root['rules'])
@@ -469,7 +481,7 @@ const validatePolicy = (policy: FlowPolicy, problems: FlowProblem[]): void => {
   for (const [id, outcomes] of Object.entries(policy.complete ?? {})) {
     const role = byId.get(id)
     if (!role) problems.push(problem('error', `complete.${id}`, `there is no role called "${id}"`))
-    const declared = role?.kind === 'check' ? [...Object.values(role.check.exits), role.check.otherwise] : role?.kind === 'person' ? role.outcomes : null
+    const declared = role?.kind === 'check' ? [...Object.values(role.check.exits), role.check.otherwise] : role?.kind === 'person' ? role.outcomes : role?.kind === 'job' ? ['succeeded'] : role?.kind === 'consent' ? [] : null
     for (const word of outcomes) if (declared && !declared.includes(word)) {
       problems.push(problem('error', `complete.${id}`, `"${id}" never answers "${word}"`))
     }
@@ -480,15 +492,57 @@ const validatePolicy = (policy: FlowPolicy, problems: FlowProblem[]): void => {
     targets.add(rule.then.role)
     edges.set(rule.on, targets)
   }
-  const reaches = (from: string, target: string): boolean => {
+  const reaches = (from: string, target: string, skip?: string): boolean => {
     const seen = new Set<string>()
     const walk = (role: string): boolean => {
+      if (role === skip) return false
       if (role === target) return true
       if (seen.has(role)) return false
       seen.add(role)
       return [...(edges.get(role) ?? [])].some(walk)
     }
     return walk(from)
+  }
+  // A host step has exactly one card, so both answer lists (when present) must admit its outcome.
+  const admitsFailure = (rule: FlowPolicyRule): boolean =>
+    [rule.when?.every, rule.when?.any].every(words => !words?.length || words.includes('failed'))
+  const fail = (at: string, message: string): void => { problems.push(problem('error', at, message)) }
+  for (const role of policy.roles) {
+    if (role.kind !== 'job' && role.kind !== 'consent') continue
+    const at = `roles.${role.id}.${role.kind}`
+    const consent = role.kind === 'consent' ? role.consent : null
+    const outgoing = policy.rules.filter(rule => rule.on === role.id)
+    if (consent) {
+      const next = byId.get(consent.for)
+      if (next?.kind !== 'job' || next.job.plugin !== consent.plugin || outgoing.length !== 1 ||
+          outgoing[0]?.then.role !== consent.for || policy.seed.role === consent.for ||
+          policy.rules.some(rule => rule.then.role === consent.for && rule.on !== role.id)) {
+        fail(`${at}.for`, 'Consent must lead directly and exclusively to a job of the same plugin.')
+      }
+    }
+    const value = role.kind === 'job' ? role.job.input : role.consent.details
+    checkFlowJson(value, `${at}.${consent ? 'details' : 'input'}`, !!consent, fail, (parts, path) => {
+      const producer = parts[1]!
+      if (parts[0] === 'inputs') {
+        if (!policy.inputs.some(input => input.id === producer)) fail(path, 'Unknown flow input.')
+        return
+      }
+      if (producer === role.id || byId.get(producer)?.kind !== 'job' || !reaches(policy.seed.role, producer) ||
+          !reaches(producer, role.id) || reaches(policy.seed.role, role.id, producer) ||
+          policy.rules.some(rule => rule.on === producer && admitsFailure(rule) && reaches(rule.then.role, role.id)) ||
+          [...(edges.get(producer) ?? [])].some(target => reaches(target, producer))) {
+        fail(path, 'A result must come from one unambiguous earlier job on every path.')
+      }
+    })
+  }
+  for (const [index, rule] of policy.rules.entries()) {
+    const source = byId.get(rule.on)
+    if (source?.kind !== 'job' && source?.kind !== 'consent') continue
+    const words = [...(rule.when?.every ?? []), ...(rule.when?.any ?? [])]
+    if (!words.length || words.some(word => !canRouteFlowStep(source.kind, word))) fail(`rules[${index}].when`, 'Choose an explicit routable step outcome.')
+    if (source.kind === 'job' && admitsFailure(rule) && byId.get(rule.then.role)?.kind !== 'agent') {
+      fail(`rules[${index}].then.role`, 'A failed job may open only an Agent.')
+    }
   }
   if (!byId.has(policy.seed.role)) problems.push(problem('error', 'seed.role', `there is no role called "${policy.seed.role}"`))
   for (const role of policy.roles) {
@@ -515,7 +569,9 @@ const validatePolicy = (policy: FlowPolicy, problems: FlowProblem[]): void => {
 export const parseFlowPolicy = (source: string): { document: FlowDocument | null; problems: readonly FlowProblem[] } => {
   if (Buffer.byteLength(source, 'utf8') > SOURCE_LIMIT) return { document: null, problems: [problem('error', 'file', 'A flow file cannot exceed 256 KiB.')] }
   let root: Record<string, unknown> | null
-  try { root = asRecord(parseYaml(source)) } catch (error) {
+  try { root = asRecord(parseYaml(source, rootKey => rootKey === 'roles'
+    ? () => field => field === 'job' || field === 'consent' ? true : undefined
+    : undefined)) } catch (error) {
     return { document: null, problems: [problem('error', error instanceof YamlError ? `line ${error.line}` : 'file', error instanceof Error ? error.message.replace(/^line \d+: /, '') : String(error))] }
   }
   if (!root) return { document: null, problems: [problem('error', 'file', 'a flow file is a map')] }
@@ -744,8 +800,10 @@ export const serializeFlowPolicy = (policy: FlowPolicy): string => {
     } else if (role.kind === 'person') {
       lines.push(`    outcomes: [${role.outcomes.map(scalar).join(', ')}]`)
       if (role.review !== undefined) lines.push(`    review: ${role.review}`)
-    }
-    else {
+      if (role.unchanged !== undefined) lines.push(`    unchanged: ${scalar(role.unchanged)}`)
+    } else if (role.kind === 'job' || role.kind === 'consent') {
+      lines.push(`    ${role.kind}: ${JSON.stringify(role.kind === 'job' ? role.job : role.consent)}`)
+    } else {
       lines.push(`    run: ${scalar(role.check.run)}`, `    exits: { ${Object.entries(role.check.exits).map(([code, outcome]) => `${code}: ${scalar(outcome)}`).join(', ')} }`, `    otherwise: ${scalar(role.check.otherwise)}`, `    timeout: ${role.check.timeout}`)
       if (role.check.onRequest !== undefined) lines.push(`    onRequest: ${role.check.onRequest}`)
       if (role.check.cwd) lines.push(`    cwd: ${scalar(role.check.cwd)}`)

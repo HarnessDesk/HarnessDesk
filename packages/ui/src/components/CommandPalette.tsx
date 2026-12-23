@@ -16,6 +16,7 @@ import {
   CommandPaletteFooter,
   CommandPaletteKeyHint,
   MiddleTruncate,
+  AppMark,
 } from '../design'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
@@ -34,6 +35,7 @@ import { projectNamer, seatProjectsOf } from '../lib/projects'
 import { handOverToComposer } from '../lib/compose'
 import { mergeBackOffer } from '../lib/merge-back-offer'
 import { availableCommands } from '../state/commands'
+import { installedApps } from '../state/app-pages'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot, AppStore } from '../state/store'
 import { sidebarPlacement } from '../state/workbench'
@@ -613,6 +615,19 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           host.openFlows?.()
         },
       }] : []),
+      /* A plugin's own screen, by the verb and its name: hidden from the
+         sidebar or not, an installed app is always found here. */
+      ...installedApps(snapshot.plugins).map((app): Entry => ({
+        id: `app-${app.id}`,
+        group: 'Actions',
+        label: `Open ${app.name}`,
+        icon: <AppMark icon={app.icon} size={14} fallback={<PluginIcon size={14} />} />,
+        keywords: `app plugin screen ${app.name} ${app.id}`,
+        run: () => {
+          close()
+          store.openDestination({ kind: 'app', id: app.id })
+        },
+      })),
       {
         // Kept under its own name rather than as "Settings › Archive": people
         // type what they want back, not where it is filed.
@@ -809,6 +824,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
           // A hit found by the words typed opens on those words.
           void store.openSession(summary.id, {
             runtime: summary.runtime,
+            browsing: true,
             onTranscriptReady: content || hit
               ? pane => askFindIn(sessionKey(summary.runtime, summary.id), needle, pane)
               : undefined,

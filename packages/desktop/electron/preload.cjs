@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('harnessdesk', {
     return () => ipcRenderer.removeListener('harnessdesk:app-update', receive)
   },
   appUpdateAction: () => ipcRenderer.send('harnessdesk:app-update-action'),
+  setUpdateLine: (line) => ipcRenderer.invoke('harnessdesk:app-update-line', line),
 
   openExternal: (url) => {
     // Re-validated in main. Checking here keeps obvious mistakes local.
@@ -173,6 +174,20 @@ contextBridge.exposeInMainWorld('harnessdesk', {
     }
   },
   browserGone: (request) => ipcRenderer.send('harnessdesk:browser-gone', request),
+  // A plugin's own screen (app-pages.mjs). The desk prepares a page's sealed
+  // session before drawing it, lends its pages its look and its online
+  // state, and hears when one is ready, gone, or closed and why.
+  appPages: {
+    prepare: (pluginId) => ipcRenderer.invoke('harnessdesk:app-prepare', pluginId).then(sealed => sealed === true, () => false),
+    setDesk: (state) => ipcRenderer.send('harnessdesk:app-desk', state),
+    state: (guestId) => ipcRenderer.invoke('harnessdesk:app-state', guestId).then(known => known ?? null, () => null),
+    onEvent: (handler) => {
+      if (typeof handler !== 'function') return () => {}
+      const receive = (_event, message) => handler(message)
+      ipcRenderer.on('harnessdesk:app-page', receive)
+      return () => ipcRenderer.removeListener('harnessdesk:app-page', receive)
+    },
+  },
   browserFocused: (request) => {
     if (Number.isInteger(request)) {
       ipcRenderer.send('harnessdesk:browser-focused', { request })
@@ -185,6 +200,19 @@ contextBridge.exposeInMainWorld('harnessdesk', {
     return () => ipcRenderer.removeListener('harnessdesk:browser-viewport', listener)
   },
   browserViewportReady: (reply) => ipcRenderer.send('harnessdesk:browser-viewport-ready', reply),
+  // A screenshot of a tab parked out of sight needs it laid out where it can draw.
+  onBrowserPaint: (handler) => {
+    if (typeof handler !== 'function') return () => {}
+    const listener = (_event, request) =>
+      handler({ request: request?.request, webContentsId: request?.webContentsId, on: request?.on === true })
+    ipcRenderer.on('harnessdesk:browser-paint', listener)
+    return () => ipcRenderer.removeListener('harnessdesk:browser-paint', listener)
+  },
+  browserPainting: (request, moved) => {
+    if (Number.isInteger(request)) {
+      ipcRenderer.send('harnessdesk:browser-painting', { request, moved: moved === true })
+    }
+  },
   onBrowserShow: (handler) => {
     if (typeof handler !== 'function') return () => {}
     const listener = (_event, request) =>

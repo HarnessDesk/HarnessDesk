@@ -1,10 +1,11 @@
 import {
-  CLIENT_METHODS, CLIENT_PROTOCOL, sessionKey, parseLeadChatChangedParams,
-  type ClientMethodName, type ClientTier, type FindingRunView, type FlowExecution, type GoalActivity,
+  CLIENT_METHODS, CLIENT_PROTOCOL, checkoutWait, pullRequestWait, sessionKey, parseLeadChatChangedParams,
+  type CheckoutWaitSurface, type ClientMethodName, type ClientTier, type FindingRunView, type FlowExecution, type GoalActivity,
   type HostParams, type HostResult, type HostToClient, type Intent, type TeamState,
   type SeatActivity, type FindingRoundPublication, type Approval, type GoalView, type RuntimeId, type SessionId, type WireNotification, type WireRequest,
 } from '@harnessdesk/protocol'
 
+import { waitingForFindings } from './views/run-attention.js'
 import type { ClientSnapshot, ClientWaitingItem } from './views/snapshot.js'
 export type { ClientSnapshot } from './views/snapshot.js'
 
@@ -56,6 +57,8 @@ export interface ConnectOptions {
   readonly client: HostParams<'client/hello'>['client']
   /** Stated on the hello, like `client`: `mcp` when serving an MCP client. The desk gates starting work on it. */
   readonly surface?: 'mcp'
+  /** Local recovery instructions for checkout waits. */
+  readonly checkoutWaitSurface?: CheckoutWaitSurface
   readonly subscribe?: HostParams<'client/subscribe'>
   /** Retain raw wire notifications for a consumer; off by default. */
   readonly rawNotifications?: boolean
@@ -117,7 +120,8 @@ class Observation {
   private waiting = new Map<string, WaitingItem>()
   private chatValues = new Map<string, string>()
   private chatProject: string | undefined
-  constructor(private topics: ReadonlySet<string>, private readonly emit: (event: EventBody) => void) {}
+  constructor(private topics: ReadonlySet<string>, private readonly emit: (event: EventBody) => void,
+    private readonly checkoutWaitSurface: CheckoutWaitSurface | undefined) {}
   subscribe(subscription: HostParams<'client/subscribe'> | undefined) {
     this.topics = new Set(subscription?.topics ?? [])
     this.chatProject = subscription?.scope?.team === undefined && subscription?.scope?.run === undefined ? subscription?.scope?.project : undefined
@@ -168,7 +172,17 @@ class Observation {
       live.add(id)
       this.setWaiting({ id, team: board.id, kind: 'card', card: card.id, summary: card.title })
     }
-    for (const item of this.waiting.values()) if (item.kind === 'card' && !live.has(item.id)) this.clearWaiting(item.id)
+    for (const run of this.runs.values()) {
+      const checkout = checkoutWait(run, this.checkoutWaitSurface)
+      const pullRequest = pullRequestWait(run)
+      const findings = waitingForFindings(run)
+      if (!checkout && !pullRequest && !findings) continue
+      const id = `run:${run.id}:${checkout ? 'checkout' : pullRequest ? 'pull-request' : 'findings'}`
+      const wait = checkout ?? pullRequest ?? { summary: `${run.reason} Review the findings in the app.` }
+      live.add(id)
+      this.setWaiting({ id, team: run.goal, kind: 'run', run: run.id, ...wait })
+    }
+    for (const item of this.waiting.values()) if ((item.kind === 'card' || item.kind === 'run') && !live.has(item.id)) this.clearWaiting(item.id)
   }
   review(view: FindingRunView) {
     if (!this.topics.has('reviews')) return
@@ -271,7 +285,7 @@ class Observation {
 export async function connect(options: ConnectOptions): Promise<Client> {
   const events = new Queue<ClientEvent>(), notifications = new Queue<WireNotification>()
   const emit = (event: EventBody) => events.push({ v: 1, at: new Date().toISOString(), ...event } as ClientEvent)
-  const observation = new Observation(new Set(), emit)
+  const observation = new Observation(new Set(), emit, options.checkoutWaitSurface)
   // Proposals never become observation/reconnect state until their wire acknowledgement.
   let acknowledgedSubscription: HostParams<'client/subscribe'> | undefined
   let transport: ClientTransport | null = null

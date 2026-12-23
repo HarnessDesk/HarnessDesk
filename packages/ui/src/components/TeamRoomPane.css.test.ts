@@ -88,7 +88,7 @@ describe('Seats and responsive tools', () => {
 })
 it('keeps the selected Agent glyph unframed in Seats with member information on hover', () => {
   expect(source).toContain('mark: <MemberCard')
-  expect(source).toContain('side="bottom">{member?.brand ? <BrandMark brand={member.brand} size={20} /> : <AgentIcon size={20} />}</MemberCard>')
+  expect(source).toContain('side="bottom">{brand ? <BrandMark brand={brand} size={20} /> : <AgentIcon size={20} />}</MemberCard>')
   expect(css).not.toContain('.barFacts')
 })
 it('updates a destination once through the canonical click handler', () => {

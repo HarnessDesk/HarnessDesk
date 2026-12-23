@@ -66,13 +66,38 @@ export interface PromptLink {
   readonly flow: string | null
 }
 
-export interface AppUpdateFact { readonly label: string; readonly enabled: boolean }
+export type UpdateLine = 'stable' | 'beta'
+export interface AppUpdateFact {
+  readonly label: string
+  readonly enabled: boolean
+  /** The running version, the releases this install follows, and when a check last found nothing newer. */
+  readonly version?: string
+  readonly line?: UpdateLine
+  readonly checkedAt?: number | null
+  /** A version already downloaded, which installs at the next quit. */
+  readonly ready?: string | null
+}
+
+/**
+ * A plugin's page, as the shell saw it: ready once its page said so,
+ * page-gone when only the page failed, closed when the desk closed it, and
+ * why. `guestId` is the page's web contents, so a note about a page already
+ * replaced is not taken for the one now drawn.
+ */
+export interface AppPageEvent {
+  readonly pluginId: string
+  readonly state: 'ready' | 'page-gone' | 'closed'
+  readonly guestId?: number
+  readonly cause?: 'not-text' | 'too-large' | 'flood' | 'stale' | 'lost'
+}
 
 export interface DesktopBridge {
   readonly machines?: MachinesBridge
   readAppUpdate?(): Promise<AppUpdateFact | null>
   onAppUpdate?(handler: (fact: AppUpdateFact | null) => void): () => void
   appUpdateAction?(): void
+  /** Follows the finished releases, or the betas as well. Answers with the facts as they are then. */
+  setUpdateLine?(line: UpdateLine): Promise<AppUpdateFact | null>
   readonly platform: string
   openExternal(url: string): void
   setTitle(title: string): void
@@ -113,10 +138,30 @@ export interface DesktopBridge {
    * needs it. Absent in the browser build, where tools drive Chrome instead.
    */
   browserReady?(request: { profile: string | null; webContentsId: number }): void
+  /**
+   * Plugins' own screens (`desktop/electron/app-pages.mjs`). The desk
+   * prepares a page's sealed session before drawing it, lends its pages its
+   * look and its online state, and hears when one is ready, gone, or closed.
+   * Absent in a plain browser, where no app page is shown.
+   */
+  readonly appPages?: {
+    prepare?(pluginId: string): Promise<boolean>
+    setDesk(state: { readonly online?: boolean; readonly tokens?: Readonly<Record<string, string>> }): void
+    onEvent(handler: (event: AppPageEvent) => void): () => void
+    /** What the desk last knew of one guest, for a window that may have missed it saying so. */
+    state?(guestId: number): Promise<AppPageEvent | null>
+  }
   browserGone?(request: { profile: string | null; webContentsId: number | null }): void
   browserFocused?(request: number): void
   onBrowserViewport?(handler: (request: BrowserViewportRequest) => void): () => void
   browserViewportReady?(reply: BrowserViewportReply): void
+  /**
+   * The shell asking for one tab to be laid out where it can draw, around a
+   * screenshot (`on`), and to be put back after it. `browserPainting` answers
+   * once it has been painted there, and says whether the tab had to move.
+   */
+  onBrowserPaint?(handler: (request: { request: number; webContentsId: number; on: boolean }) => void): () => void
+  browserPainting?(request: number, moved: boolean): void
   onBrowserShow?(handler: (request: { profile: string | null; url: string }) => void): () => void
   onBrowserClose?(handler: (request: { profile: string | null }) => void): () => void
   /**
@@ -234,6 +279,26 @@ export const hasTrafficLights = (): boolean => desktop()?.platform === 'darwin'
 
 /** Whether this shell can render a real browser pane (Electron's `<webview>`). */
 export const hasInlineBrowser = (): boolean => typeof desktop()?.browserReady === 'function'
+
+/** Whether this shell can show a plugin's own screen; a plain browser cannot. */
+export const hasAppPages = (): boolean => typeof desktop()?.appPages?.onEvent === 'function'
+export const onAppPageEvent = (handler: (event: AppPageEvent) => void): (() => void) =>
+  desktop()?.appPages?.onEvent(handler) ?? (() => {})
+export const askAppPage = async (guestId: number): Promise<AppPageEvent | null> => {
+  try { return await desktop()?.appPages?.state?.(guestId) ?? null } catch { return null }
+}
+export const setAppDesk = (state: { readonly online?: boolean; readonly tokens?: Readonly<Record<string, string>> }): void => {
+  desktop()?.appPages?.setDesk(state)
+}
+/** Readies a plugin's sandboxed session; false when it could not be sealed, and its page is not drawn. */
+export const prepareAppPage = async (pluginId: string): Promise<boolean> => {
+  const prepare = desktop()?.appPages?.prepare
+  if (typeof prepare !== 'function') return false
+  try { return await prepare(pluginId) === true } catch { return false }
+}
+/** Where a plugin's page lives: its own origin, on its own partition (`app-sandbox.mjs`). */
+export const appPageAddress = (pluginId: string): { readonly src: string; readonly partition: string } =>
+  ({ src: `harnessdesk-app://${pluginId}/`, partition: `harnessdesk-app-${pluginId}` })
 
 export function browserPartition(profile: string | null, keep: boolean): string {
   if (profile === null) return keep ? 'persist:harnessdesk-browser' : 'harnessdesk-browser-once'

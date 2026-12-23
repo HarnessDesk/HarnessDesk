@@ -111,7 +111,7 @@ const withSession = (info: RuntimeInfo, usage: SessionUsage | null, extra: Parti
   }
 }
 
-const ring = (): HTMLElement | null => container.querySelector('button [data-slot="progress-ring"]')
+const bar = (): HTMLElement | null => container.querySelector('button [data-slot="progress"]')
 const open = (): void => {
   const trigger = container.querySelector('button')
   if (!trigger) throw new Error('no trigger')
@@ -134,13 +134,13 @@ describe('ContextUsage', () => {
     expect(trigger?.textContent).toBe('')
   })
 
-  it('draws an empty ring until the runtime has reported usage', () => {
+  it('draws an empty bar until the runtime has reported usage', () => {
     mount(withSession(runtime('alpha', 'Assistant A', false), null))
     const trigger = container.querySelector<HTMLButtonElement>('button')
     expect(trigger?.getAttribute('aria-label')).toBe('Usage')
     expect(trigger?.getAttribute('title')).toBe('Usage')
     expect(trigger?.textContent).toBe('')
-    expect(ring()?.getAttribute('aria-label')).toBe('No usage yet')
+    expect(bar()?.getAttribute('aria-label')).toBe('No usage yet')
     mount({})
     expect(container.querySelector('button')).not.toBeNull()
     expect(container.querySelector<HTMLButtonElement>('button')?.getAttribute('aria-label')).toBe('Usage')
@@ -164,11 +164,14 @@ describe('ContextUsage', () => {
         cost: { amount: 1.25, currency: 'USD' },
       }),
     )
-    const glyph = ring()
+    const glyph = bar()
     expect(glyph?.getAttribute('aria-label')).toBe('Context window 66% full — 171K of 258K tokens')
     expect(glyph?.dataset['tone']).toBe('brand')
     expect(glyph?.hasAttribute('data-unknown')).toBe(false)
     expect(glyph?.getAttribute('aria-valuenow')).toBe('66')
+    // The bar has no figure beside it, so hovering the button gives the reading.
+    expect(container.querySelector('button')?.getAttribute('title')).toBe('Context window 66% full — 171K of 258K tokens')
+    expect(container.querySelector('button')?.getAttribute('aria-label')).toBe('Usage')
 
     open()
     const text = panelText()
@@ -193,19 +196,21 @@ describe('ContextUsage', () => {
     expect(panelText()).not.toContain('$0')
   })
 
-  it('turns amber, then red, as the window fills', () => {
+  it('stays blue while there is room, then turns red as compaction nears', () => {
     const at = (used: number): string | undefined => {
       mount(withSession(runtime('alpha', 'Alpha', false), { total: tokens(1), last: tokens(1), contextUsed: used, contextWindow: 100 }))
-      return ring()?.dataset['tone']
+      return bar()?.dataset['tone']
     }
     expect(at(50)).toBe('brand')
-    expect(at(75)).toBe('warning')
+    expect(at(75)).toBe('brand')
+    expect(at(89)).toBe('brand')
+    expect(at(90)).toBe('danger')
     expect(at(95)).toBe('danger')
   })
 
-  it('draws a dashed ring and says so, in the agent\'s name, when there is no window', () => {
+  it('draws a dashed bar and says so, in the agent\'s name, when there is no window', () => {
     mount(withSession(runtime('beta', 'Beta Agent', false), { total: tokens(1280, 1200, 0, 80), last: tokens(1280, 1200, 0, 80) }))
-    const glyph = ring()
+    const glyph = bar()
     expect(glyph?.hasAttribute('data-unknown')).toBe(true)
     expect(glyph?.getAttribute('aria-label')).toBe('1.3K tokens this session — Beta Agent does not report its context window')
     open()

@@ -144,6 +144,14 @@ export class CodexSession implements AgentSession {
   /** Command items by id, for the stdin approvals that only name the item. */
   readonly #commands = new Map<string, string>()
   /**
+   * The commands a turn has started that Codex still runs, by item id, with
+   * the turn that started them and the process id Codex gave them — what Stop
+   * ends with that turn. A turn's end lets go of its own: a command still
+   * running after its turn finished is work left running on purpose (a dev
+   * server), kept as Codex keeps it, and the Tasks panel ends it.
+   */
+  readonly #runningCommands = new Map<string, { readonly turnId: string; readonly processId: string | null }>()
+  /**
    * Codex requires the active turn id on `turn/steer` (as a precondition) and on
    * `turn/interrupt`, so the session has to know which turn is live.
    */
@@ -191,7 +199,6 @@ export class CodexSession implements AgentSession {
   #pendingSilentOrder = false
   #pendingNoticeKind: 'agentBrief' | undefined
   /** Tool count Codex was told about at thread/start, for staleness detection. */
-  readonly #projectedTools: number
   /**
    * Whether this thread is still a candidate for the name below. False once
    * it has been named, or from the start for a thread that arrived with a
@@ -236,7 +243,6 @@ export class CodexSession implements AgentSession {
     this.#nameable = Boolean(deps.created) && (deps.thread.name ?? null) === null
     this.#name = deps.thread.name ?? null
     this.#touchedAt = Date.now()
-    this.#projectedTools = deps.projection.size
   }
 
   /**
@@ -452,21 +458,19 @@ export class CodexSession implements AgentSession {
   }
 
   /**
-   * Whether the plugin set has changed since this thread was created.
+   * The plugin tools the desk has now that this thread was never offered.
    *
    * Codex accepts `dynamicTools` only on `thread/start`, so a plugin loaded
-   * mid-session is genuinely unavailable to this thread. Saying so is better
-   * than silently offering tools the model cannot call.
+   * while the thread is open is genuinely unavailable to it; the host says so
+   * in the conversation rather than leave the person to find out from the
+   * agent. A tool taken away is not counted: its call fails with a reason.
    */
-  toolsAreStale(): boolean {
+  unofferedTools(): readonly string[] {
     const registry = this.deps.capabilities
-    if (!registry) return false
-    const current = registry.list('tool', {
-      sessionId: this.id,
-      runtime: this.runtime,
-      workspaceRoot: this.#state.cwd,
-    }).length
-    return current !== this.#projectedTools
+    if (!registry) return []
+    // Asked the way the thread's tools were projected as it started: by its
+    // folder and runtime, and not by a conversation that did not exist yet.
+    return this.deps.projection.unoffered(registry, { runtime: this.runtime, workspaceRoot: this.#state.cwd })
   }
 
   /** Called by the runtime when a `fileChange` item is seen for this thread. */
@@ -495,6 +499,17 @@ export class CodexSession implements AgentSession {
     return this.#commands.get(itemId)
   }
 
+  /**
+   * Called by the runtime for every `commandExecution` item of this thread: a
+   * command a turn started, still `inProgress`, is remembered with its turn;
+   * one that has ended is let go.
+   */
+  noteCommandItem(itemId: string, turnId: string | undefined, processId: string | null, running: boolean): void {
+    if (!running || !turnId) { this.#runningCommands.delete(itemId); return }
+    const known = this.#runningCommands.get(itemId)
+    this.#runningCommands.set(itemId, { turnId, processId: processId ?? known?.processId ?? null })
+  }
+
   /** Called by the runtime as turns open and close on this thread. */
   noteTurnStarted(turnId: string): void {
     this.#turnRevision++
@@ -514,6 +529,7 @@ export class CodexSession implements AgentSession {
     }
     this.#silentTurnIds.delete(turnId)
     this.#interruptions.delete(turnId)
+    for (const [item, command] of this.#runningCommands) if (command.turnId === turnId) this.#runningCommands.delete(item)
     for (const settled of this.#turnEndWaiters) settled()
   }
 
@@ -710,10 +726,46 @@ export class CodexSession implements AgentSession {
       await this.#stopTree()
       return
     }
-    this.#requireActiveTurn('interrupt')
+    const turnId = this.#requireActiveTurn('interrupt')
+    // Read before the stop is asked: the turn's end lets go of its commands.
+    const commands = [...this.#runningCommands].filter(([, command]) => command.turnId === turnId)
     const own = this.interruptTurn()
-    const [result] = await Promise.allSettled([own, this.#stopTree()])
+    const [result] = await Promise.allSettled([own.then(() => this.#endCommands(commands)), this.#stopTree()])
     if (result.status === 'rejected') throw result.reason
+  }
+
+  /**
+   * Ends the commands the stopped turn was still running.
+   *
+   * `turn/interrupt` aborts the turn and leaves the processes its commands
+   * started running under the app-server (iOS hands-on 12-17: a stopped
+   * turn's `sleep 60` ran its full minute and completed after the Stop). A
+   * command Codex runs through its unified exec keeps a process id, and
+   * Codex's own `thread/backgroundTerminals/terminate` ends it by that id; a
+   * command whose id was not yet told is found by its item in
+   * `thread/backgroundTerminals/list`. Nothing is killed here: Codex ends its
+   * own process. Each call is bounded to two seconds and a failure is ignored,
+   * like the sub-agent sweep, so a Codex without the calls still stops the turn.
+   */
+  async #endCommands(commands: readonly (readonly [string, { readonly processId: string | null }])[]): Promise<void> {
+    if (commands.length === 0) return
+    const processIds = new Set(commands.flatMap(([, command]) => command.processId ? [command.processId] : []))
+    const unnamed = new Set(commands.flatMap(([item, command]) => command.processId ? [] : [item]))
+    if (unnamed.size > 0) {
+      try {
+        const listed = await this.deps.server.request('thread/backgroundTerminals/list', { threadId: this.id }, { timeoutMs: 2_000 })
+        for (const terminal of listed.data) if (unnamed.has(terminal.itemId)) processIds.add(terminal.processId)
+      } catch {
+        // An older Codex, or one that did not answer: what was named is still ended.
+      }
+    }
+    await Promise.all([...processIds].map(async (processId) => {
+      try {
+        await this.deps.server.request('thread/backgroundTerminals/terminate', { threadId: this.id, processId }, { timeoutMs: 2_000 })
+      } catch {
+        // Ended on its own since, or refused: the turn is stopped either way.
+      }
+    }))
   }
 
   /** Asks every sub-agent turn below this thread to stop; settles within `TREE_WAIT_MS` and never rejects. */

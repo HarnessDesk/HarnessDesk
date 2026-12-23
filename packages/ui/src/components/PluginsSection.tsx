@@ -2,11 +2,16 @@ import { CustomizeNavigation } from '../panels/customize-navigation'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import {
+  comparePluginVersionText,
   describePermissions,
+  indexSpecifier,
   splitSessionKey,
   type CapabilityContribution,
+  type PluginIndexEntry,
   type PluginInstance,
   type PluginState,
+  type ProjectPlugin,
+  type PluginUpdate,
 } from '@harnessdesk/protocol'
 
 import { DestinationBar, useDestinationPage } from '../panels/destination-page'
@@ -25,9 +30,11 @@ import {
   MobileIcon,
   PanelIcon,
   PaperclipIcon,
+  PinIcon,
   PlanIcon,
   PluginIcon,
   ResourceIcon,
+  JobIcon,
   ResponsiveIcon,
   RetryIcon,
   SearchIcon,
@@ -37,7 +44,9 @@ import {
   ToolIcon,
   TrashIcon,
 } from './Icons'
-import { InstallPlugin } from './InstallPlugin'
+import { InstallPlugin, type InstallPurpose } from './InstallPlugin'
+import { PluginSecrets } from './PluginSecrets'
+import { UninstallPlugin } from './UninstallPlugin'
 import {
   Button,
   MenuItem,
@@ -49,7 +58,9 @@ import {
   Chip,
   CodeText,
   EmptyState,
+  Input,
   Note,
+  ActionError,
   Row,
   RowValue,
   RowButton,
@@ -86,6 +97,9 @@ export const contributionIcon = (kind: CapabilityContribution['kind'], size = 14
       return <AgentIcon size={size} />
     case 'resource':
       return <ResourceIcon size={size} />
+    case 'flow': return <BranchIcon size={size} />
+    case 'job':
+      return <JobIcon size={size} />
   }
 }
 
@@ -106,6 +120,9 @@ export const describeContribution = (contribution: CapabilityContribution): stri
       return contribution.displayName
     case 'resource':
       return contribution.label
+    case 'flow': return contribution.name
+    case 'job':
+      return contribution.title
   }
 }
 
@@ -146,6 +163,8 @@ const KIND_LABEL: Record<CapabilityContribution['kind'], [string, string]> = {
   ui: ['panel', 'panels'],
   agent: ['agent', 'agents'],
   resource: ['resource', 'resources'],
+  flow: ['Flow', 'Flows'],
+  job: ['job', 'jobs'],
 }
 
 const kindLabel = (kind: CapabilityContribution['kind'], count: number): string =>
@@ -160,10 +179,18 @@ const KIND_HEADING: Record<CapabilityContribution['kind'], string> = {
   ui: 'Panels',
   agent: 'Agents',
   resource: 'Resources',
+  flow: 'Flows',
+  job: 'Jobs it can run',
 }
+
+/** When the desk last stopped a plugin for a limit, as its page says it. */
+export const lastStopTime = (at: number, locale?: string): string =>
+  new Date(at).toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
 export const stateLabel = (state: PluginState): string => {
   switch (state.type) {
+    case 'unavailable':
+      return 'Unavailable on this computer'
     case 'pending':
       return state.waitingFor.length > 0 ? `Waiting for ${state.waitingFor.join(', ')}` : 'Waiting'
     case 'failed':
@@ -213,7 +240,61 @@ const originLabel = (plugin: PluginInstance): string =>
     ? 'Built in'
     : plugin.identity.source.kind === 'npm'
       ? 'npm'
-      : 'Installed'
+      : plugin.identity.source.kind === 'git'
+        ? 'git'
+        : 'Installed'
+
+/** A version, or a commit when there is no version, as a button or a notice names it. */
+const versionName = (side: { readonly version?: string; readonly commit?: string } | undefined): string | null =>
+  side?.version ? `v${side.version}` : side?.commit ? side.commit.slice(0, 7) : null
+
+/** What the last update check found for one plugin: something newer, nothing, or why its source did not answer. */
+const updateFor = (updates: readonly PluginUpdate[] | undefined, plugin: PluginInstance): PluginUpdate | undefined =>
+  updates?.find(update => update.pluginId === plugin.identity.id)
+
+/** A dialog the list opens over itself: an update a check found, or an install from the index. */
+interface Opened {
+  readonly specifier: string
+  readonly purpose: InstallPurpose
+  readonly gitCommit?: string
+}
+
+/**
+ * Update and Roll back, beside the switch at a plugin's row's end: Update when
+ * the last check found something newer, which opens the dialog of what it
+ * changes; Roll back when the last update kept the copy it replaced, in one
+ * click. A row with neither has only its switch.
+ */
+const UpdateActions = ({ plugin, update, onUpdate }: {
+  plugin: PluginInstance
+  update: PluginUpdate | undefined
+  onUpdate: (opened: Opened) => void
+}) => {
+  const store = useStore()
+  const [busy, setBusy] = useState(false)
+  const available = update?.available
+  const previous = plugin.installed?.previous
+  const back = versionName(previous)
+  return <>
+    {available && <Button variant="outline" size="sm"
+      title={available.moved ? `Its tag now names commit ${available.commit?.slice(0, 7) ?? ''}` : `Review what ${versionName(available) ?? 'the new version'} changes`}
+      onClick={(event) => {
+        event.stopPropagation()
+        onUpdate({ specifier: available.specifier, purpose: 'update', ...(available.commit ? { gitCommit: available.commit } : {}) })
+      }}>
+      {available.moved ? 'Review' : `Update to ${versionName(available) ?? 'newest'}`}
+    </Button>}
+    {previous && <Button variant="ghost" size="sm" disabled={busy}
+      title={back ? `Put back ${back}, the copy the last update replaced` : 'Put back the copy the last update replaced'}
+      onClick={(event) => {
+        event.stopPropagation()
+        setBusy(true)
+        void store.rollbackPlugin(plugin.identity.id).finally(() => setBusy(false))
+      }}>
+      {busy ? 'Rolling back…' : back ? `Roll back to ${back}` : 'Roll back'}
+    </Button>}
+  </>
+}
 
 /** What a plugin contributes, counted by kind, in a stable order. */
 const contributionCounts = (plugin: PluginInstance): [CapabilityContribution['kind'], number][] => {
@@ -221,7 +302,7 @@ const contributionCounts = (plugin: PluginInstance): [CapabilityContribution['ki
   for (const contribution of plugin.contributions) {
     counts.set(contribution.kind, (counts.get(contribution.kind) ?? 0) + 1)
   }
-  const order: CapabilityContribution['kind'][] = ['tool', 'command', 'context', 'hook', 'ui', 'agent', 'resource']
+  const order: CapabilityContribution['kind'][] = ['tool', 'command', 'context', 'hook', 'ui', 'agent', 'resource', 'job', 'flow']
   return order.filter((kind) => counts.has(kind)).map((kind) => [kind, counts.get(kind) ?? 0])
 }
 
@@ -235,6 +316,207 @@ const PluginToggle = ({ plugin }: { plugin: PluginInstance }) => {
         onCheckedChange={(next) => void store.setPluginEnabled(plugin.identity.id, next)}
       />
     </span>
+  )
+}
+
+/**
+ * Allow proposed APIs: whether plugins that ask for APIs still being worked
+ * out may run. A released build asks the person; a build run from source
+ * always lets them, and says so rather than offering a switch that does
+ * nothing.
+ */
+const ProposedApiSection = () => {
+  const store = useStore()
+  const { proposedApi: state, pluginReload: reload } = useSnapshot()
+  if (!state && !reload) return null
+  return (
+    <Section title="Developer" level="heading" data-plugin-section="developer">
+      <Rows>
+        {state && (
+          <Row
+            title="Allow proposed APIs"
+            desc={state.packaged
+              ? 'Plugins that ask for them may use APIs that can change or be removed in any update.'
+              : 'Always on in a build run from source.'}
+            control={
+              <Switch
+                aria-label="Allow proposed APIs"
+                checked={state.allowed}
+                disabled={!state.packaged}
+                onCheckedChange={(next) => void store.setProposedApi(next)}
+              />
+            }
+          />
+        )}
+        {reload && (
+          <Row
+            title="Reload from the command line"
+            desc={reload.packaged
+              ? <>Each save of a plugin you installed from a folder loads when <CodeText as="code">harnessdesk plugin dev</CodeText> asks. A changed manifest still asks you first.</>
+              : 'Always on in a build run from source.'}
+            control={
+              <Switch
+                aria-label="Reload from the command line"
+                checked={reload.allowed}
+                disabled={!reload.packaged}
+                onCheckedChange={(next) => void store.setPluginReload(next)}
+              />
+            }
+          />
+        )}
+      </Rows>
+    </Section>
+  )
+}
+
+/** The word for where a project's plugin stands, in its row's chip; a ready one has none. */
+const PROJECT_STATE: Record<Exclude<ProjectPlugin['state'], 'ready'>, string> = {
+  builtin: 'Built in',
+  missing: 'Not installed',
+  outOfRange: 'Other version',
+  mismatch: 'Other build',
+  refused: 'Refused',
+}
+
+/** A host reason, written to follow a plugin's id, as a row's sentence: "it is not installed" reads "It is not installed." */
+const reasonSentence = (reason: string): string =>
+  `${/^[a-z]+\s/.test(reason) ? `${reason[0]!.toUpperCase()}${reason.slice(1)}` : reason}.`
+
+/**
+ * This project: the plugins the open project's `.harnessdesk/plugins.json`
+ * names, each as it stands on this desk. A row that is not ready says why,
+ * and one the project says where to get carries Install — the same consent
+ * dialog as any install, held to the project's range and build.
+ */
+const ProjectPluginsSection = ({ marked, onInstall }: { marked: boolean; onInstall: (row: { readonly id: string; readonly source: string }) => void }) => {
+  const { projectPlugins: project, plugins } = useSnapshot()
+  if (!project || (!project.exists && !project.problem)) return null
+  const installed = (id: string) => plugins.find((plugin) => plugin.identity.id === id)
+  return (
+    <Section title="This project" level="heading" description=".harnessdesk/plugins.json" data-plugin-section="project">
+      <Rows>
+        {project.problem && <Row kind="record" title="The file does not read" desc={reasonSentence(project.problem)}
+          titleChip={<Chip state="broken" label="Refused" />} />}
+        {project.plugins.map((entry) => {
+          const plugin = installed(entry.id)
+          // A missing plugin with somewhere to get it from is said by its chip and its Install button.
+          const desc = entry.reason && !(entry.state === 'missing' && entry.install) ? reasonSentence(entry.reason) : null
+          const chip = entry.state === 'ready' ? null
+            : entry.state === 'refused' ? <Chip state="broken" label={PROJECT_STATE.refused} />
+            : entry.state === 'builtin' ? <Chip tone="neutral" label={PROJECT_STATE.builtin} />
+            : <Chip tone="warning" label={PROJECT_STATE[entry.state]} />
+          return (
+            <Row
+              key={entry.id}
+              data-project-plugin={entry.id}
+              data-project-state={entry.state}
+              kind="record"
+              mark={marked ? (plugin ? pluginGlyph(plugin, 16) : <PluginIcon size={16} />) : undefined}
+              title={plugin?.identity.name ?? entry.id}
+              {...(chip ? { titleChip: chip } : {})}
+              {...(desc ? { desc } : {})}
+              control={
+                <>
+                  {entry.state === 'ready' && entry.installedVersion && <RowValue>{entry.installedVersion}</RowValue>}
+                  {entry.install && (entry.state === 'missing' || entry.state === 'outOfRange' || entry.state === 'mismatch') && (
+                    <Button variant="outline" size="sm" title={`Install from ${entry.install}`}
+                      onClick={() => onInstall({ id: entry.id, source: entry.install! })}>Install</Button>
+                  )}
+                </>
+              }
+            />
+          )
+        })}
+      </Rows>
+    </Section>
+  )
+}
+
+/** When the last check ran, and what it could not ask; nothing before the first. */
+const checkedSentence = (result: { readonly checkedAt: number; readonly updates: readonly PluginUpdate[] } | null): string | undefined => {
+  if (!result) return undefined
+  const found = result.updates.filter(update => update.available).length
+  const failed = result.updates.filter(update => update.problem)
+  const when = new Date(result.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const head = found === 0 ? `Up to date at ${when}` : `${found === 1 ? 'One update' : `${found} updates`} found at ${when}`
+  return failed.length === 0 ? `${head}.` : `${head}. ${failed.length === 1 ? 'One source' : `${failed.length} sources`} did not answer: ${failed.map(update => update.problem).join(' ')}`
+}
+
+/** The newest version of each plugin the index lists, in name order. */
+const newestEntries = (entries: readonly PluginIndexEntry[]): PluginIndexEntry[] => {
+  const byId = new Map<string, PluginIndexEntry>()
+  for (const entry of entries) {
+    const held = byId.get(entry.id)
+    if (!held || (held.unavailable && !entry.unavailable) || (!entry.unavailable === !held.unavailable && comparePluginVersionText(entry.version, held.version) > 0)) byId.set(entry.id, entry)
+  }
+  return [...byId.values()].sort((a, b) => (a.name ?? a.id).localeCompare(b.name ?? b.id, undefined, { numeric: true }))
+}
+
+/**
+ * The plugin index: an address, empty by default, that lists plugins to
+ * install. Setting it reads it at once; each listed plugin installs through
+ * the same dialog as any other, held to the digest the index lists.
+ */
+const PluginIndexSection = ({ onInstall }: { onInstall: (opened: Opened) => void }) => {
+  const store = useStore()
+  const snapshot = useSnapshot()
+  const index = snapshot.pluginIndex
+  const [draft, setDraft] = useState(index?.url ?? '')
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => { setDraft(index?.url ?? '') }, [index?.url])
+  if (!index) return null
+  const save = async (): Promise<void> => {
+    setSaving(true)
+    setError(null)
+    try {
+      await store.setPluginIndex(draft.trim() === '' ? null : draft.trim())
+    } catch (thrown) {
+      setError(thrown instanceof Error ? thrown.message : String(thrown))
+    } finally {
+      setSaving(false)
+    }
+  }
+  const changed = draft.trim() !== (index.url ?? '')
+  const installed = new Map(snapshot.plugins.map(plugin => [plugin.identity.id, plugin]))
+  const entries = newestEntries(index.entries)
+  return (
+    <Section title="Plugin index" level="heading" data-plugin-section="index"
+      {...(index.url ? { action: <Button variant="outline" size="sm" onClick={() => void store.readPluginIndex(true)}>Read again</Button> } : {})}>
+      <Rows>
+        <Row
+          title="Index address"
+          desc="A JSON list of plugins to install, read when this page opens. None is set unless you set one."
+          layout="stacked-control"
+          control={<Toolbar>
+            <Input aria-label="Plugin index address" placeholder="https://example.com/plugins.json" value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Enter' && changed) void save() }} />
+            <Button variant="outline" size="sm" disabled={saving || !changed} onClick={() => void save()}>
+              {saving ? 'Reading…' : draft.trim() === '' && index.url ? 'Clear' : 'Save'}
+            </Button>
+          </Toolbar>}
+        />
+      </Rows>
+      {error && <ActionError>{error}</ActionError>}
+      {index.problem && <ActionError>{index.problem}</ActionError>}
+      {index.url && !index.problem && <Rows>
+        {entries.length === 0 && <EmptyState variant="row" title="The index lists no plugins" />}
+        {entries.map(entry => {
+          const have = installed.get(entry.id)
+          const current = have?.identity.version === entry.version
+          return <Row key={entry.id} kind="record" title={entry.name ?? entry.id}
+            titleChip={<Chip tone="neutral" variant="quiet" size="sm" label={`v${entry.version}`} />}
+            {...(entry.unavailable ? { desc: entry.unavailable } : entry.description ? { desc: entry.description } : {})}
+            control={entry.unavailable ? <RowValue>Unavailable</RowValue>
+              : current ? <RowValue>Installed</RowValue>
+                : <Button variant="outline" size="sm"
+                  onClick={() => onInstall({ specifier: indexSpecifier(entry.id, entry.version), purpose: have ? 'update' : 'index' })}>
+                  {have ? 'Update' : 'Install'}
+                </Button>} />
+        })}
+      </Rows>}
+    </Section>
   )
 }
 
@@ -265,7 +547,8 @@ const SupersededRow = ({ plugin, marked }: { plugin: PluginInstance; marked: boo
             disabled={busy}
             onClick={() => {
               setBusy(true)
-              void store.uninstallPlugin(plugin.identity.id).finally(() => setBusy(false))
+              // The built-in of the same id answers to its secrets now, so they stay.
+              void store.uninstallPlugin(plugin.identity.id, { keepSecrets: true }).finally(() => setBusy(false))
             }}
           >
             {busy ? 'Removing…' : 'Remove'}
@@ -280,11 +563,14 @@ const SupersededRow = ({ plugin, marked }: { plugin: PluginInstance; marked: boo
 
 const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => void }) => {
   const store = useStore()
+  const projectOpen = useSnapshot().projectPlugins !== null
   // The wire names are off until asked for. They are the answer on exactly two
   // screens; everywhere else they teach a vocabulary nobody needs.
   const [wire, setWire] = useState(false)
   const [updating, setUpdating] = useState<string | null>(null)
+  const [uninstalling, setUninstalling] = useState(false)
   const localSource = plugin.identity.source.kind === 'local' ? plugin.identity.source.path ?? null : null
+  const unavailable = plugin.state.type === 'unavailable' ? plugin.state : null
   const counts = contributionCounts(plugin)
   const grants = describePermissions(plugin.permissions)
   const byKind = useMemo(() => {
@@ -303,16 +589,28 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
             label="Update from source" icon={<RetryIcon size={16} />}
             title={`Reinstall from ${localSource}`}
             onSelect={() => { setUpdating(localSource); close() }} />}
-          {plugin.identity.source.kind !== 'builtin' && <MenuItem label="Uninstall" icon={<TrashIcon size={16} />} danger
-            onSelect={() => { void store.uninstallPlugin(plugin.identity.id); onBack(); close() }} />}
+          {plugin.identity.source.kind !== 'builtin' && projectOpen && <MenuItem
+            label="Pin to this project" icon={<PinIcon size={16} />}
+            title="Writes its version range, build and source into this project's .harnessdesk/plugins.json, so another computer installs the same one"
+            onSelect={() => { void store.pinPluginToProject(plugin.identity.id); close() }} />}
+          {plugin.installed?.previous && <MenuItem
+            label={versionName(plugin.installed.previous) ? `Roll back to ${versionName(plugin.installed.previous)}` : 'Roll back'}
+            icon={<HistoryIcon size={16} />}
+            title="Put back the copy the last update replaced"
+            onSelect={() => { void store.rollbackPlugin(plugin.identity.id); close() }} />}
+          {plugin.identity.source.kind !== 'builtin' && <MenuItem label="Uninstall…" icon={<TrashIcon size={16} />} danger
+            onSelect={() => { setUninstalling(true); close() }} />}
         </>} />
       <PageOptions title={plugin.identity.name}><Toolbar><Button variant="ghost" size="sm" onClick={onBack}>Back to Plugins</Button>{pluginGlyph(plugin, 16)}</Toolbar></PageOptions>
       {plugin.identity.description && <PageExplanation>{plugin.identity.description}</PageExplanation>}
       {updating && <InstallPlugin source={updating} onClose={() => setUpdating(null)} />}
+      {uninstalling && <UninstallPlugin pluginId={plugin.identity.id} name={plugin.identity.name}
+        onCancel={() => setUninstalling(false)} onConfirmed={() => { setUninstalling(false); onBack() }} />}
       <Rows><Row
         title={stateLabel(plugin.state)}
+        desc={unavailable?.reason}
         {...(plugin.identity.source.kind === 'builtin' ? { titleChip: <Chip tone="neutral">Built in</Chip> } : {})}
-        control={<PluginToggle plugin={plugin} />}
+        control={unavailable ? undefined : <PluginToggle plugin={plugin} />}
       /></Rows>
       {(plugin.identity.source.kind === 'builtin'
         ? plugin.identity.version && `Version ${plugin.identity.version}`
@@ -330,7 +628,18 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
         </Section>
       )}
 
-      {byKind.some(([kind]) => kind === 'tool' || kind === 'command') && <Section title="Display">
+      {/* The desk stopped its process for a limit and started it again: why
+          stays here until the plugin is turned off, updated or removed. Once
+          it waits for the person instead, the failure above says it. */}
+      {plugin.lastStop && plugin.state.type !== 'failed' && (
+        <Section level="heading" title="Last stopped">
+          <Rows>
+            <Row title={plugin.lastStop.reason} desc={`${lastStopTime(plugin.lastStop.at)}, then started again`} />
+          </Rows>
+        </Section>
+      )}
+
+      {byKind.some(([kind]) => kind === 'tool' || kind === 'command') && <Section level="heading" title="Display">
         <Rows><Row title="Tool names" control={<Switch aria-label="Show tool names" checked={wire} onCheckedChange={setWire} />} /></Rows>
       </Section>}
       {byKind.map(([kind, entries]) => (
@@ -364,16 +673,17 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
           {/* `describePermissions` never answers with nothing — a plugin holding
               no grant gets the sentence saying so — so there is no empty case to
               carry here. The key takes the index because two identical lines are
-              reachable: `secrets` is read off the manifest without deduplication,
-              and a manifest may list one twice. */}
+              still reachable: two secrets may share a label. */}
           {grants.map((grant, at) => (
             <Row key={`${at}-${grant}`} title={grant} />
           ))}
         </Rows>
       </Section>
 
+      <PluginSecrets plugin={plugin} />
+
       {plugin.configSchema && (
-        <Section title="Configuration">
+        <Section level="heading" title="Configuration">
           <Card radius="lg">
             <CardContent>
               <SchemaForm
@@ -397,9 +707,23 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
                 {plugin.identity.source.kind === 'local' && plugin.identity.source.path
                   ? ` · ${plugin.identity.source.path}`
                   : ''}
+                {plugin.identity.source.kind === 'git'
+                  ? ` · ${plugin.identity.source.url}${plugin.identity.source.directory ? ` · ${plugin.identity.source.directory}` : ''}`
+                  : ''}
               </RowValue>
             }
           />
+          {plugin.identity.source.kind === 'git' && <Row
+            title="Commit"
+            control={<Text role="meta" title={plugin.identity.source.commit}>
+              <CodeText>{plugin.identity.source.commit.slice(0, 12)}</CodeText>
+              {plugin.identity.source.ref !== plugin.identity.source.commit ? ` · ${plugin.identity.source.ref}` : ''}
+            </Text>}
+          />}
+          {plugin.installed?.digest && <Row
+            title="Digest"
+            control={<Text role="meta" title={plugin.installed.digest}><CodeText>{plugin.installed.digest.slice(0, 19)}…</CodeText></Text>}
+          />}
         </Rows>
       </Section>
     </>
@@ -472,7 +796,26 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
   const [capWhere, setCapWhere] = useState<'anywhere' | 'here'>('anywhere')
   const [capHere, setCapHere] = useState<readonly CapabilityContribution[] | null>(null)
   const [installing, setInstalling] = useState(false)
-  useEffect(() => { if (!active) setInstalling(false) }, [active])
+  const [opened, setOpened] = useState<Opened | null>(null)
+  useEffect(() => { if (!active) { setInstalling(false); setOpened(null) } }, [active])
+  // Asked each time the list opens, and when the person asks: never on a timer.
+  // The index is read again with the check, so what it published since shows.
+  const checkForUpdates = useCallback(
+    () => Promise.all([store.checkPluginUpdates(), store.readPluginIndex(true)]).then(() => undefined),
+    [store],
+  )
+  useEffect(() => {
+    if (!active || tab !== 'list') return
+    void checkForUpdates()
+  }, [active, tab, checkForUpdates])
+  const [checking, setChecking] = useState(false)
+  // What the open project names, asked again when the project changes.
+  const [projectInstall, setProjectInstall] = useState<{ readonly id: string; readonly source: string } | null>(null)
+  const projectRoot = snapshot.workspace?.path
+  useEffect(() => {
+    if (!active) { setProjectInstall(null); return }
+    void store.loadProjectPlugins()
+  }, [active, projectRoot, store])
 
   // What the roster is, and what a built-in of the same id has taken over.
   // Both come from one place, so the count in the sidebar, the count in the
@@ -509,25 +852,34 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
 
   const runtime = useRuntime()
   const pluginToolsReach = runtime.capabilities.pluginTools
-  const pluginRow = (plugin: PluginInstance) => (
-    <RowButton
-      key={plugin.instanceId}
-      data-plugin-id={plugin.instanceId}
-      data-plugin-name={plugin.identity.name}
-      mark={marked ? pluginGlyph(plugin, 16) : undefined}
-      onClick={() => setOpenId(plugin.instanceId)}
-      kind="record"
-      title={plugin.identity.name}
-      {...(plugin.identity.description ? { desc: plugin.identity.description } : {})}
-      action={<PluginToggle plugin={plugin} />}
-      control={
-        <>
-          {plugin.state.type === 'failed' && <Chip state="broken" label="Failed" />}
-          {plugin.identity.source.kind !== 'builtin' && <RowValue>{originLabel(plugin)}</RowValue>}
-        </>
-      }
-    />
-  )
+  const pluginRow = (plugin: PluginInstance) => {
+    const unavailable = plugin.state.type === 'unavailable' ? plugin.state : null
+    return (
+      <RowButton
+        key={plugin.instanceId}
+        data-plugin-id={plugin.instanceId}
+        data-plugin-name={plugin.identity.name}
+        mark={marked ? pluginGlyph(plugin, 16) : undefined}
+        onClick={() => setOpenId(plugin.instanceId)}
+        kind="record"
+        title={plugin.identity.name}
+        titleChip={unavailable ? <Chip tone="neutral" label="Unavailable" /> : undefined}
+        desc={unavailable?.reason ?? plugin.identity.description}
+        action={unavailable ? undefined : plugin.identity.source.kind === 'builtin'
+          ? <PluginToggle plugin={plugin} />
+          : <Toolbar>
+            <UpdateActions plugin={plugin} update={updateFor(snapshot.pluginUpdates?.updates, plugin)} onUpdate={setOpened} />
+            <PluginToggle plugin={plugin} />
+          </Toolbar>}
+        control={
+          <>
+            {plugin.state.type === 'failed' && <Chip state="broken" label="Failed" />}
+            {plugin.identity.source.kind !== 'builtin' && <RowValue>{originLabel(plugin)}</RowValue>}
+          </>
+        }
+      />
+    )
+  }
 
   /* The host's answer for "here", fetched when the question changes.
      `capability/list` takes one kind, so "all kinds" is a fan-out — these are
@@ -632,19 +984,32 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
         : `Tools, guardrails, context and panels. ${runtime.presentation.name} does not take them in the session request, so they reach it only through its own configuration.`}</PageExplanation>
 
       {active && installing && <InstallPlugin onClose={() => setInstalling(false)} />}
+      {active && projectInstall && <InstallPlugin source={projectInstall.source} projectPlugin={projectInstall.id} onClose={() => setProjectInstall(null)} />}
+      {active && opened && <InstallPlugin key={opened.specifier} source={opened.specifier} purpose={opened.purpose}
+        {...(opened.gitCommit ? { gitCommit: opened.gitCommit } : {})} onClose={() => setOpened(null)} />}
 
       {tab === 'list' ? (
         <>
+          {!query && <ProjectPluginsSection marked={marked} onInstall={setProjectInstall} />}
           {builtins.length > 0 && <>
             <Section title="Built in" level="heading" data-plugin-origin-group="builtin"><Rows>{builtins.map(pluginRow)}</Rows></Section>
           </>}
-          {sourcedPlugins.length > 0 && <Rows>{sourcedPlugins.map(pluginRow)}</Rows>}
+          {sourcedPlugins.length > 0 && <Section title="Installed" level="heading" data-plugin-origin-group="installed"
+            {...(checkedSentence(snapshot.pluginUpdates) ? { description: checkedSentence(snapshot.pluginUpdates) } : {})}
+            action={<Button variant="outline" size="sm" disabled={checking}
+              onClick={() => { setChecking(true); void checkForUpdates().finally(() => setChecking(false)) }}>
+              {checking ? 'Checking…' : 'Check for updates'}
+            </Button>}>
+            <Rows>{sourcedPlugins.map(pluginRow)}</Rows>
+          </Section>}
           {plugins.length === 0 && superseded.length === 0 && (
             <Rows><EmptyState variant="row" title={query ? 'No plugin matches' : 'No plugins are loaded'} /></Rows>
           )}
           {superseded.length > 0 && (
             <Rows>{superseded.map((plugin) => <SupersededRow key={plugin.instanceId} plugin={plugin} marked={marked} />)}</Rows>
           )}
+          {!query && <PluginIndexSection onInstall={setOpened} />}
+          {!query && <ProposedApiSection />}
         </>
       ) : (
         <>

@@ -1,11 +1,12 @@
-import { carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
-import { basename, isAbsolute, relative } from 'node:path'
+import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
+import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
-  AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneWorkFileChange, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
-  PlanStep, Session, Turn, UserContent,
+  AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneSessionChanges, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
+  PlanStep, Session, SessionQueue, SplitText, Turn, UserContent,
 } from '@harnessdesk/protocol'
-import { commandForApproval, commandTitle, projectPath, scrub, scrubText, scrubProjectText, unwrapPhoneCommand } from './phone-redact.js'
+import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
+import { commandForApproval, commandTitle, powerShellScript, projectPath, scrub, scrubText, scrubProjectText, unwrapPhoneCommand } from './phone-redact.js'
 
 /**
  * A conversation as a paired phone reads it. Like the rest of what the phone sees it is built field by field and
@@ -351,6 +352,9 @@ export const isLowRiskCommand = (command: string, cwd: string | null | undefined
  * which execute the project's code. Null when it is not low risk at all.
  */
 export const lowRiskCommandKind = (command: string, cwd: string | null | undefined): 'read' | 'run' | null => {
+  // On Windows the agent runs each command through PowerShell, whose own reads are judged by its own words.
+  const powerShell = powerShellScript(command, true)
+  if (powerShell !== undefined) return powerShell !== null && isPowerShellRead(powerShell, cwd) ? 'read' : null
   const script = unwrapPhoneCommand(command, true)
   const commands = script === null ? null : plainCommands(script.trim())
   if (commands === null) return null
@@ -387,6 +391,9 @@ const PACKAGE_TOOLS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'pip', 'pip3', 'gem
  * allow rule: a command without the mark is still allowed only once, behind the phone's own check.
  */
 export const commandNeedsCaution = (command: string, cwd: string | null | undefined): boolean => {
+  // PowerShell runs whatever it is handed, as a shell does: only its known reads go without the mark.
+  const powerShell = powerShellScript(command, true)
+  if (powerShell !== undefined) return powerShell === null || !isPowerShellRead(powerShell, cwd)
   const script = unwrapPhoneCommand(command, true)
   const commands = script === null ? null : plainCommands(script.trim())
   if (commands === null) return true
@@ -445,6 +452,156 @@ const isLowRiskRun = (words: readonly string[], cwd: string | null | undefined):
   return false
 }
 
+// ------------------------------------------------------------ PowerShell reads
+
+/**
+ * What one word given to a PowerShell read may be: a `path` inside the project named whole, `names` to list (a
+ * wildcard allowed), `text` to look for or to print a date with, a `number`, or a shape.
+ */
+type PowerShellKind = 'path' | 'names' | 'text' | 'number' | RegExp
+
+interface PowerShellUsage {
+  /** Parameters that stand alone, by their whole name in lower case. */
+  readonly switches?: readonly string[]
+  /** Parameters that take the next word, and what that word may be. */
+  readonly valued?: Readonly<Record<string, PowerShellKind>>
+  /** What a word that is no parameter may be, by its place among such words; null when none may be given. */
+  readonly rest?: (index: number, patternSaid: boolean) => PowerShellKind | null
+}
+
+const POWERSHELL_PATHS = { '-path': 'path', '-literalpath': 'path' } as const
+
+/**
+ * PowerShell's own reads, as the agent runs them on Windows (`Get-ChildItem`, `Get-Content`): each by its whole
+ * name, with the parameters that only say where to look and how to print, and nothing that writes, runs or reaches
+ * past the project. A name, a parameter or an abbreviation not listed here leaves the command for the closer look.
+ */
+const POWERSHELL_READERS: Readonly<Record<string, PowerShellUsage>> = {
+  'get-childitem': {
+    switches: ['-force', '-recurse', '-name', '-file', '-directory'],
+    valued: { ...POWERSHELL_PATHS, '-filter': 'names', '-include': 'names', '-exclude': 'names', '-depth': 'number' },
+    rest: index => index === 0 ? 'path' : index === 1 ? 'names' : null,
+  },
+  'get-content': {
+    switches: ['-raw'],
+    valued: { ...POWERSHELL_PATHS, '-totalcount': 'number', '-head': 'number', '-first': 'number', '-tail': 'number', '-last': 'number', '-encoding': /^[A-Za-z0-9-]+$/ },
+    rest: () => 'path',
+  },
+  'get-location': {},
+  'get-date': { valued: { '-format': 'text', '-uformat': 'text' } },
+  'test-path': { valued: { ...POWERSHELL_PATHS, '-pathtype': /^(?:leaf|container|any)$/i }, rest: index => index === 0 ? 'path' : null },
+  // A search of what files hold, given its files by name, as `grep` is.
+  'select-string': {
+    switches: ['-simplematch', '-casesensitive', '-list', '-notmatch', '-allmatches', '-quiet'],
+    valued: { ...POWERSHELL_PATHS, '-pattern': 'text', '-context': 'number' },
+    rest: (index, patternSaid) => index === 0 && !patternSaid ? 'text' : 'path',
+  },
+  'get-item': { switches: ['-force'], valued: POWERSHELL_PATHS, rest: () => 'path' },
+  'resolve-path': { valued: POWERSHELL_PATHS, rest: () => 'path' },
+}
+/** The short names Windows PowerShell gives those reads. */
+const POWERSHELL_ALIASES: Readonly<Record<string, string>> = {
+  gci: 'get-childitem', ls: 'get-childitem', dir: 'get-childitem', gc: 'get-content', cat: 'get-content', type: 'get-content',
+  gl: 'get-location', pwd: 'get-location', sls: 'select-string', gi: 'get-item', rvpa: 'resolve-path',
+}
+
+interface PowerShellWord { readonly text: string; readonly quoted: boolean }
+
+/**
+ * A PowerShell script as one command's words, or null when it is anything else. A bare word holds only letters,
+ * digits and the marks of a path, a name or a wildcard; a quoted one stands alone, holds plain ASCII and no quote of
+ * its own (PowerShell ends a string at a typographic quote too), and in double quotes no variable or escape. So no
+ * pipe, `;`, `&`, `$`, sub-expression, splat, redirect or comment reaches the reading.
+ */
+const powerShellWords = (script: string): PowerShellWord[] | null => {
+  const words: PowerShellWord[] = []
+  for (let at = 0; at < script.length;) {
+    const char = script[at]!
+    if (char === ' ' || char === '\t') { at++; continue }
+    if (char === '\'' || char === '"') {
+      const close = script.indexOf(char, at + 1)
+      if (close === -1) return null
+      const text = script.slice(at + 1, close)
+      if (/[^\t\x20-\x7e]/.test(text)) return null
+      if (char === '"' && /[$`]/.test(text)) return null
+      if (close + 1 < script.length && script[close + 1] !== ' ' && script[close + 1] !== '\t') return null
+      words.push({ text, quoted: true })
+      at = close + 1
+      continue
+    }
+    let end = at
+    while (end < script.length && script[end] !== ' ' && script[end] !== '\t') end++
+    const text = script.slice(at, end)
+    if (!/^[A-Za-z0-9_.\\/:*?-]+$/.test(text)) return null
+    words.push({ text, quoted: false })
+    at = end
+  }
+  return words.length > 0 ? words : null
+}
+
+/**
+ * A place given to a PowerShell read, by Windows' rules whatever system reads it: inside the project and named
+ * whole, never the home folder, a share, the top of a drive, another drive's folder, a provider (`Env:`, `HKLM:`)
+ * or anything `..` climbs to, and never a place that holds a credential.
+ *
+ * Named whole, because Windows reaches one file by more than one spelling: PowerShell expands `[…]` as it does `*`
+ * and `?`, so `'[.]env'` reads `.env`; Windows drops a name's trailing dots and spaces, so `.env.` does too; and a
+ * short name (`ENV~1`) is another file's second name. Each is refused, so the name checked is the file read.
+ */
+const windowsPlace = (word: string, cwd: string | null | undefined, wildcards: boolean): boolean => {
+  if (/[[\]~]/.test(word) || (!wildcards && WILDCARD.test(word))) return false
+  if (/^[\\/]/.test(word)) return false
+  const drive = /^[A-Za-z]:[\\/]/.test(word)
+  if (word.slice(drive ? 2 : 0).includes(':')) return false
+  let inside = word
+  if (drive) {
+    if (!cwd || !/^[A-Za-z]:[\\/]/.test(cwd)) return false
+    inside = win32.relative(cwd, word)
+    if (inside === '' || inside.startsWith('..') || win32.isAbsolute(inside)) return false
+  }
+  const parts = inside.split(/[\\/]/)
+  if (parts.some(part => part === '..' || (part !== '.' && /[. ]$/.test(part)))) return false
+  const bare = parts.join('/')
+  return !SENSITIVE_PATH.test(bare) && !namesSecret(bare)
+}
+
+const powerShellFits = (word: PowerShellWord, kind: PowerShellKind, cwd: string | null | undefined): boolean => {
+  if (kind instanceof RegExp) return kind.test(word.text)
+  switch (kind) {
+    case 'text': return true
+    case 'number': return /^\d+$/.test(word.text)
+    case 'path': return word.text !== '' && !word.text.startsWith('-') && windowsPlace(word.text, cwd, false)
+    case 'names': return word.text !== '' && !word.text.startsWith('-') && windowsPlace(word.text, cwd, true)
+  }
+}
+
+/** Whether a PowerShell script is one of PowerShell's own reads, given only what `POWERSHELL_READERS` lists. */
+const isPowerShellRead = (script: string, cwd: string | null | undefined): boolean => {
+  const words = powerShellWords(script)
+  const [first, ...given] = words ?? []
+  if (!first || first.quoted) return false
+  const name = first.text.toLowerCase()
+  const cmdlet = Object.hasOwn(POWERSHELL_ALIASES, name) ? POWERSHELL_ALIASES[name]! : name
+  if (!Object.hasOwn(POWERSHELL_READERS, cmdlet)) return false
+  const usage = POWERSHELL_READERS[cmdlet]!
+  const patternSaid = given.some(word => !word.quoted && word.text.toLowerCase() === '-pattern')
+  let place = 0
+  for (let at = 0; at < given.length; at++) {
+    const word = given[at]!
+    if (!word.quoted && word.text.startsWith('-')) {
+      const parameter = word.text.toLowerCase()
+      if (usage.switches?.includes(parameter)) continue
+      const kind = usage.valued && Object.hasOwn(usage.valued, parameter) ? usage.valued[parameter] : undefined
+      const value = given[++at]
+      if (kind === undefined || value === undefined || (!value.quoted && value.text.startsWith('-')) || !powerShellFits(value, kind, cwd)) return false
+      continue
+    }
+    const kind = usage.rest?.(place++, patternSaid) ?? null
+    if (kind === null || !powerShellFits(word, kind, cwd)) return false
+  }
+  return true
+}
+
 const insideProject = (path: string, cwd: string | null | undefined): boolean => {
   if (!cwd) return false
   if (isAbsolute(path)) {
@@ -461,6 +618,19 @@ const changeIsLowRisk = (change: FileChange, cwd: string | null | undefined): bo
 }
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
+
+/** The files a write names, at most six. */
+const changedFileLines = (changes: readonly FileChange[], cwd: string | null | undefined): string => {
+  const lines = changes.slice(0, 6).map(change => {
+    const verb = change.kind.type === 'add' ? 'add' : change.kind.type === 'delete' ? 'delete' : 'edit'
+    return `${verb} ${projectPath(change.path, cwd)}`
+  })
+  return [...lines, ...(changes.length > lines.length ? [`and ${changes.length - lines.length} more`] : [])].join('\n')
+}
+
+/** A command as a card shows it, or why it does not show all of it. */
+const shownCommand = (view: ReturnType<typeof commandForApproval>): string =>
+  view.whole ? view.text : view.text === '' ? 'Hidden: it may hold a secret. Review it on the desk.' : `${view.text}\n(cut short: review it on the desk)`
 
 /**
  * One pending approval as the phone draws it, and the buttons it may press. Null for an approval a phone cannot
@@ -482,7 +652,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     const view = commandForApproval(approval.command, approval.cwd, context.home, hasSecret)
     title = 'Run a command'
     readable = view.whole
-    command = view.whole ? view.text : view.text === '' ? 'Hidden: it may hold a secret. Review it on the desk.' : `${view.text}\n(cut short: review it on the desk)`
+    command = shownCommand(view)
     const kind = lowRiskCommandKind(approval.command, approval.cwd)
     highRisk = !view.whole || kind === null
     runsChecks = kind === 'run'
@@ -493,20 +663,53 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     command = `${commandTitle(approval.command)} (what is typed is hidden)`
     highRisk = true
   } else if (approval.type === 'fileChange') {
-    const lines = approval.changes.slice(0, 6).map(change => {
-      const verb = change.kind.type === 'add' ? 'add' : change.kind.type === 'delete' ? 'delete' : 'edit'
-      return `${verb} ${projectPath(change.path, cwd)}`
-    })
     title = `Change ${plural(approval.changes.length, 'file')}`
-    command = [...lines, ...(approval.changes.length > lines.length ? [`and ${approval.changes.length - lines.length} more`] : [])].join('\n')
+    command = changedFileLines(approval.changes, cwd)
     // What would be written, before it is: each file's path, its counts and the first lines of its change.
     files = approvalPreview(approval.changes, cwd)
     highRisk = !!approval.grantRoot || approval.changes.length === 0 || !approval.changes.every(change => changeIsLowRisk(change, cwd))
+  } else if (approval.changes?.length && !approval.asks) {
+    // An edit asked as a permission is the same question: which files, and what is written in them.
+    title = `Change ${plural(approval.changes.length, 'file')}`
+    const hidden = approval.changes.some(change => holdsCredentials(change.path) || withoutSecretHunks(change.diff, hasSecret) !== change.diff ||
+      (change.kind.type !== 'update' && hasSecret(change.diff)))
+    // What the agent said it would do leads, as on the desk's card: a command can change a file too. A project path in it
+    // is said from the project; a sentence this card would shorten or hide is decided on the desk.
+    const said = scrubProjectText(approval.summary, cwd ?? '', 200)
+    const whole = !hasSecret(approval.summary) && said === (cwd ? approval.summary.split(`${cwd}/`).join('') : approval.summary).trim()
+    readable = whole && !hidden
+    command = [hasSecret(approval.summary) ? shownCommand({ text: '', whole: false }) : whole ? said : `${said}\n(cut short: review it on the desk)`,
+      changedFileLines(approval.changes, cwd),
+      ...(hidden ? ['Hidden: it may hold a secret. Review it on the desk.'] : approval.changes.every(change => change.diff !== '') ? [] : ['The agent did not send every change to show here.'])].join('\n')
+    if (!hidden) files = approvalPreview(approval.changes, cwd)
+    highRisk = true
   } else {
     // A permission request that is one shell line (`asks: 'command'`) is titled as the desk's dialog asks it,
     // "Run this command?"; only a request that widens what the agent may do is a change of what it may do.
-    title = approval.asks === 'command' ? 'Run a command' : 'Change what the agent may do'
-    command = scrub(approval.summary, 300)
+    title = approval.asks === 'command' ? 'Run a command' : approval.asks === 'action' ? 'Approve a step' : 'Change what the agent may do'
+    // A plugin's step carries its facts — what is uploaded, where — under the sentence, as the desk's card shows them.
+    command = approval.asks === 'action' && approval.facts?.length
+      ? scrubText([scrub(approval.summary, 200), ...approval.facts.map(fact => scrub(`${fact.label}: ${fact.value}`, 120))].join('\n'), 600)
+      : scrub(approval.summary, 300)
+    // Every character of a step's values is seen before it is allowed: one the desk's card cut short, or one this
+    // card would shorten or hide, is decided on the desk, where the whole of it can be opened.
+    if (approval.asks === 'action' && approval.facts?.length) {
+      const lines = approval.facts.map(fact => `${fact.label}: ${fact.value}`)
+      const whole = approval.facts.every(fact => fact.full === undefined) && lines.every(line => scrub(line, 120) === line) &&
+        scrubText(lines.join('\n'), 600) === lines.join('\n')
+      if (!whole) {
+        readable = false
+        command = `${command}\n(cut short: review it on the desk)`
+      }
+    }
+    // A question about a command the desk would run names it in a fact, not in its sentence. It is a command like any
+    // other: screened for secrets, and allowed only when all of it is on the card.
+    const served = approval.asks === undefined ? approval.facts?.find(fact => fact.label === 'Command') : undefined
+    if (served) {
+      const view = commandForApproval(served.value, cwd, context.home, hasSecret)
+      readable = view.whole && served.full === undefined
+      command = `${scrub(approval.summary, 200)}\n${shownCommand(view)}`
+    }
     highRisk = true
   }
 
@@ -530,6 +733,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
       ...(Number.isFinite(approval.requestedAt) ? { requestedAt: approval.requestedAt } : {}),
       // Offered only where it is safe and the desk has the option: never for a high risk request.
       ...(!highRisk && readable && session ? { sessionGrant: scrub(session.label, 80) || 'Allow for this session' } : {}),
+      ...(!readable || (!once && (highRisk || !session)) ? { allowAtDesk: true as const } : {}),
       // Nothing that outlives the session is ever offered: an agent's lasting rule can reach wider than the request
       // shown (a prefix the agent picks, in its global rules), which a phone cannot show. decisions.md, 2026-12-08.
       // A refusal that ends the turn says so, as the desk's button does, rather than reading as a plain Deny.
@@ -612,9 +816,24 @@ const outputTail = (output: string, cwd: string, noteTruncated: () => void): str
   return shown.reverse()
 }
 
-const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void, shown: CommandShown = NOTHING_SHOWN): PhoneWorkStep => {
+/**
+ * A command a stop, or the desk or its agent going, cut before it finished: still marked in flight, or named by the
+ * cut, and with no exit code. It may never have started (it was waiting on its approval) or have been killed partway,
+ * so it is said to have stopped, as the desk's row says, and never "Ran …" (#2701).
+ */
+const cutOffRun = (item: CommandItem, turn: Turn | undefined): boolean =>
+  turn !== undefined && turnWasStopped(turn) && typeof item.exitCode !== 'number' &&
+  (cutOffByStop(item, turn) || (turn.interruptedItems ?? []).some(id => String(id) === String(item.id)))
+
+/** The opening of a cut-off command's step, which the phone reads as a sentence rather than a command. */
+const CUT_OFF_RUN = 'Stopped before '
+
+const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void, shown: CommandShown = NOTHING_SHOWN, turn?: Turn): PhoneWorkStep => {
   // Declined at its approval: it never ran, and it did not fail. Said as the desk's row says it, never "Ran …".
   if (item.status === 'declined') return step(String(item.id), 'run', `Declined to run ${commandTitle(item.command)}`)
+  if (cutOffRun(item, turn)) {
+    return step(String(item.id), 'run', `${CUT_OFF_RUN}${commandTitle(item.command)} finished`, { output: outputTail(item.output ?? '', cwd, noteTruncated) })
+  }
   const action = item.actions[0]
   const failed = typeof item.exitCode === 'number' ? item.exitCode !== 0 : item.status === 'failed'
   const common: Partial<PhoneWorkStep> = {
@@ -640,7 +859,7 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
   switch (item.type) {
     // A command still waiting on its approval has not run: the approval's own line ("Wants to run") and card say it, so
     // a step here would read "Ran" beside them.
-    case 'command': return item.status === 'inProgress' && waiting.has(id) ? null : commandStep(item, cwd, noteTruncated, shown)
+    case 'command': return item.status === 'inProgress' && waiting.has(id) ? null : commandStep(item, cwd, noteTruncated, shown, turn)
     case 'fileChange': {
       const merged = mergeChanges(item.changes, cwd)
       const target = merged.length === 1 ? basename(merged[0]!.path) : plural(merged.length, 'file')
@@ -685,25 +904,37 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
   }
 }
 
-const mergeChanges = (changes: readonly FileChange[], cwd: string): { path: string; added: number; removed: number }[] => {
-  const byPath = new Map<string, { path: string; added: number; removed: number }>()
+const mergeChanges = (changes: readonly FileChange[], cwd: string): { path: string; added: number; removed: number }[] =>
+  [...changedFiles(changes, cwd).values()]
+
+/** A change's own file, whether its agent named it by its full path or from the project. */
+const fileOf = (path: string, cwd: string): string => cwd && isAbsolute(path) ? relative(cwd, path) : path
+
+/** One entry a file, by the file itself: two that would be shown alike stay two. */
+const changedFiles = (changes: readonly FileChange[], cwd: string): Map<string, { path: string; added: number; removed: number }> => {
+  const files = new Map<string, { path: string; added: number; removed: number }>()
+  const shown = new Set<string>()
   for (const change of changes) {
-    const path = projectPath(change.path, cwd)
+    const file = fileOf(change.path, cwd)
     const counted = countLines(change.diff, change.kind)
-    const known = byPath.get(path)
-    if (known) { known.added += counted.added; known.removed += counted.removed } else byPath.set(path, { path, ...counted })
+    const known = files.get(file)
+    if (known) { known.added += counted.added; known.removed += counted.removed; continue }
+    const name = projectPath(change.path, cwd)
+    let path = name
+    for (let at = 2; shown.has(path); at++) path = `${name} (${at})`
+    shown.add(path)
+    files.set(file, { path, ...counted })
   }
-  return [...byPath.values()]
+  return files
 }
 
 /** Parse only unified hunks; binary notices and absent diffs have no readable lines. */
 const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTruncated: () => void): PhoneWorkFileChange[] => {
-  const files = mergeChanges(changes, cwd).map(file => ({ ...file, hunks: [] as { header: string; lines: PhoneDiffLine[] }[] }))
-  const byPath = new Map(files.map(file => [file.path, file]))
+  const byFile = new Map([...changedFiles(changes, cwd)].map(([key, file]) => [key, { ...file, hunks: [] as { header: string; lines: PhoneDiffLine[] }[] }]))
   const counts = new Map<string, number>()
   let total = 0
   for (const change of changes) {
-    const file = byPath.get(projectPath(change.path, cwd))!
+    const file = byFile.get(fileOf(change.path, cwd))!
     let hunk: { header: string; lines: PhoneDiffLine[] } | undefined
     let old = 0, next = 0, oldLeft = 0, nextLeft = 0
     if (change.diff.includes('\0') || /^(?:Binary files |GIT binary patch)/.test(change.diff)) continue
@@ -736,7 +967,7 @@ const changesWithHunks = (changes: readonly FileChange[], cwd: string, noteTrunc
       total++
     }
   }
-  return files
+  return [...byFile.values()]
 }
 
 /**
@@ -769,8 +1000,7 @@ const planStep = (turn: Turn): PhoneWorkStep | null => {
   })
 }
 
-const youOf = (item: Extract<AgentItem, { type: 'userMessage' }>, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string): PhoneWorkTurn | null => {
-  const split = splitContextContent(item.content)
+const youOf = (item: Extract<AgentItem, { type: 'userMessage' }>, split: SplitText, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string): PhoneWorkTurn | null => {
   // An adapter that peels the desk's envelope off a runtime's history leaves the block in `context`.
   const verified = [...split.injections, ...(item.context ?? [])].filter(block => isLeadMessageSource(block.label) && sent.has(leadMessageKey(chatId, wrapContext(block.label, block.text))))
   const source = verified.length ? [
@@ -785,6 +1015,13 @@ const youOf = (item: Extract<AgentItem, { type: 'userMessage' }>, noteTruncated:
     return []
   })
   return text === '' && attachments.length === 0 ? null : { type: 'you', id: String(item.id), text, attachments, ...(verified.length === 1 && split.text === '' && attachments.length === 0 ? { lead: { name: scrub(verified[0]!.label.slice(LEAD_MESSAGE_PREFIX.length), 60) } } : {}) }
+}
+
+const jobNoticeRow = (id: string, text: string, noteTruncated: () => void): PhoneWorkTurn => {
+  const safe = scrubText(text)
+  if (safe !== scrubText(text, Infinity)) noteTruncated()
+  // Older phones read the note as Markdown. Keep punctuation in plugin titles literal.
+  return { type: 'agent', id, notice: true, markdown: safe.replace(/[\\`*_~[\]<>&]/g, '\\$&') }
 }
 
 /** A reset time as the desk says it: the time today, or the weekday and time. */
@@ -804,7 +1041,7 @@ function phoneError(message: string): string {
   return scrub(message.replace(/\s*\{\s*"service"\s*:[\s\S]*$/u, ''), 300) || 'The request failed. Check the session on the computer.'
 }
 
-const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string>, decisions: readonly PhoneWorkTurn[], onMessage: ThreadInput['onMessage'], shown: CommandShown = NOTHING_SHOWN): PhoneWorkTurn[] => {
+const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string>, decisions: readonly PhoneWorkTurn[], onMessage: ThreadInput['onMessage'], projectAnswer: ThreadInput['projectAnswer'], shown: CommandShown = NOTHING_SHOWN): PhoneWorkTurn[] => {
   const turns: PhoneWorkTurn[] = []
   // `silent` is whether the last step is reasoning with nothing to read, so a run of them shows as one Thinking row, as the desk folds them.
   let fold: { id: string; position: number; steps: PhoneWorkStep[]; items: AgentItem[]; from: number; to: number; spent: number; silent: boolean } | null = null
@@ -835,7 +1072,18 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   for (const [position, item] of turn.items.entries()) {
     if (item.type === 'userMessage') {
       close()
-      const you = youOf(item, noteTruncated, sent, chatId)
+      const split = splitContextContent(item.content)
+      for (const [index, block] of [...split.injections, ...(item.context ?? [])].entries()) {
+        if (block.label !== JOB_NOTICE_SOURCE) continue
+        const jobs = jobNoticeDetails(block.text).map(({ title, outcome }) => {
+          // Scrub the title before a label's punctuation can make a path look like a regex literal.
+          const name = scrubText(title)
+          return name ? `${name}, ${outcome}` : outcome
+        })
+        const text = jobs.length ? `${JOB_NOTICE_SOURCE}: ${jobs.join(' · ')}` : JOB_NOTICE_SOURCE
+        turns.push(jobNoticeRow(rowId(`job-context:${index}`, position), text, noteTruncated))
+      }
+      const you = youOf(item, split, noteTruncated, sent, chatId)
       if (you) {
         const id = rowId('you', position)
         turns.push({ ...you, id })
@@ -843,10 +1091,18 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
       }
       continue
     }
+    if (item.type === 'notice' && item.kind === JOB_NOTICE_KIND) {
+      close()
+      turns.push(jobNoticeRow(rowId('job-note', position), item.text, noteTruncated))
+      continue
+    }
     if (item.type === 'assistantMessage' && item.phase !== 'commentary') {
       close()
-      const markdown = scrubText(item.text)
-      if (markdown !== scrubText(item.text, Infinity)) noteTruncated()
+      // The walkthrough's data is Review's to draw; the conversation says the words before it, on the desk and here.
+      const text = turn.items.some(isWalkthroughPrompt) ? walkthroughChatText(item.text) || 'The walkthrough is in Review on the computer.' : item.text
+      const answer = projectAnswer?.(text)
+      const markdown = answer?.markdown ?? scrubText(text)
+      if (answer?.truncated ?? markdown !== scrubText(text, Infinity)) noteTruncated()
       if (markdown !== '') turns.push({ type: 'agent', id: rowId('agent', position), markdown })
       continue
     }
@@ -856,7 +1112,9 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     const one = stepOf(item, cwd, noteTruncated, waiting, turn, shown)
     // The same rule that names the step Thinking.
     const silent = item.type === 'reasoning' && scrub(item.summary[0] ?? '', TEXT_STEP_TITLE) === ''
-    if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position, item)
+    // A command the cut stopped is not counted as one the turn ran, as a step still running is not.
+    const counted = item.type === 'command' && cutOffRun(item, turn) ? undefined : item
+    if (one) into({ id: String(item.id), startedAt: item.startedAt, completedAt: item.completedAt, durationMs: item.durationMs }, one, silent, position, counted)
   }
   close()
   if (plan) { into({ id: `${turn.id}:plan` }, plan); close() }
@@ -881,7 +1139,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   const took = folded.length !== 1 || duration == null ? null : Math.max(0, duration - paused)
   if (took !== null) turns[folded[0]!] = { ...turns[folded[0]!] as Extract<PhoneWorkTurn, { type: 'work' }>, seconds: Math.round(took / 1000) }
   if (!working && turn.status === 'completed' && folded.length === 0 && (elapsed ?? span) > 0) {
-    const reply = turns.findIndex(row => row.type === 'agent')
+    const reply = turns.findIndex(row => row.type === 'agent' && !row.notice)
     if (reply >= 0) turns.splice(reply, 0, { type: 'work', id: rowId('work', 0),
       seconds: Math.max(1, Math.round((Math.max(span, elapsed ?? 0) - paused) / 1000)), summary: NOTHING_COUNTED, steps: [] })
   }
@@ -915,6 +1173,41 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   const stopped = stoppedTurnLine(turn, latest)
   if (stopped) turns.push({ type: 'agent', id: rowId('stopped', 0), markdown: scrub(stopped, 300) })
   return turns
+}
+
+/** Files that hold credentials wherever they are: a checkout has the person's own beside what an agent wrote. */
+const CREDENTIAL_PATH = /(^|\/)([^/]*\.env|\.env[^/]*|\.ssh|\.aws|\.kube|\.docker|\.gnupg|\.npmrc|\.netrc|\.pgpass|\.htpasswd)(\/|$)/i
+const holdsCredentials = (path: string): boolean => CREDENTIAL_PATH.test(path) || namesSecret(path)
+/** Longer than this, a hunk is left out rather than searched for a secret. */
+const SCREENED_HUNK = 256 * 1024
+/** A patch without the hunks that may hold a secret, judged on its heading and lines as written: scrubbed ones hide only what they know. */
+const withoutSecretHunks = (diff: string, hasSecret: (text: string) => boolean): string =>
+  diff.split(/^(?=@@ )/m).filter(part => !part.startsWith('@@ ') ||
+    (part.length <= SCREENED_HUNK && !hasSecret(part.split('\n').map((line, at) => at === 0 ? line.replace(/^@@.*?@@ ?/, '') : line.slice(1)).join('\n')))).join('')
+
+/**
+ * A session's change read from its checkout, drawn and bounded as a turn's own change is. Every file is listed, but
+ * no line of one that holds credentials, or of a hunk with a secret in it, is sent: unlike a turn's change, this one
+ * has files no agent ever reported.
+ */
+export const checkoutChanges = (files: readonly { readonly path: string; readonly diff: string }[], cwd: string, hasSecret: (text: string) => boolean): PhoneSessionChanges => {
+  let truncated = false
+  // A file Git lists twice (one that became a link) is one entry, so each entry is screened by its own path.
+  const byPath = new Map<string, string>()
+  for (const { path, diff } of files) byPath.set(path, (byPath.get(path) ?? '') + diff)
+  const each = [...byPath].map(([path, diff]) => ({ path, diff }))
+  const update = (path: string, diff: string): FileChange => ({ path, diff, kind: { type: 'update' } })
+  const counts = mergeChanges(each.map(({ path, diff }) => update(path, diff)), cwd)
+  const all = changesWithHunks(each.map(({ path, diff }) => {
+    const from = movedFrom(diff)
+    const kept = holdsCredentials(path) || (from && holdsCredentials(from)) ? '' : withoutSecretHunks(diff, hasSecret)
+    if (kept.length < diff.length) truncated = true
+    return update(path, kept)
+  }), cwd, () => { truncated = true }).map((file, index) => ({ ...file, ...counts[index]! }))
+  const fitted = fitChanges({ type: 'changes', id: '', files: all }, THREAD_BYTES)
+  const shown = fitted?.type === 'changes' ? fitted.files : []
+  const lines = (list: readonly PhoneWorkFileChange[]) => list.reduce((sum, file) => sum + file.hunks.reduce((count, hunk) => count + hunk.lines.length, 0), 0)
+  return { files: shown, ...(truncated || shown.length < all.length || lines(shown) < lines(all) ? { truncated: true } : {}) }
 }
 
 /** Leave room below the relay's 1 MiB encrypted-frame ceiling, including wire framing. */
@@ -958,8 +1251,42 @@ const boundThread = (thread: PhoneWorkThread, noteTruncated: () => void): PhoneW
   return { ...thread, turns: shown.reverse() }
 }
 
+/** How many waiting replies a thread lists, and how much of each one's words. */
+const QUEUE_SHOWN = 20, QUEUE_TEXT = 600
+
+/**
+ * A session's waiting messages as a phone lists them: each one's own words with any context envelope taken out
+ * (scrubbed like transcript text), or what it carries when it has none, and when it goes. Null while nothing waits.
+ */
+export const phoneQueue = (queue: SessionQueue, now: number): PhoneWorkQueue | null => {
+  if (queue.messages.length === 0) return null
+  const replies = queue.messages.slice(0, QUEUE_SHOWN).map((message): PhoneQueuedReply => {
+    const split = splitContextContent(message.input)
+    const photos = message.input.filter(part => part.type === 'image' || part.type === 'localImage').length
+    const named = message.input.flatMap(part => part.type === 'mention' || part.type === 'skill' ? [scrub(part.name, 60)] : []).filter(Boolean)
+    const text = scrubText(split.text, QUEUE_TEXT) ||
+      (photos > 0 ? (photos === 1 ? 'A photo' : `${photos} photos`) : '') ||
+      named.join(', ') ||
+      (split.injections.some(block => isLeadMessageSource(block.label)) ? 'A message from the Lead' : 'Context only')
+    return {
+      id: message.id, text,
+      ...(photos > 0 ? { photos } : {}),
+      ...(message.sendAt !== undefined && message.sendAt > now ? { sendAt: message.sendAt } : {}),
+      ...(message.state === 'sending' ? { sending: true as const } : {}),
+    }
+  })
+  return {
+    ...(queue.status === 'paused' ? { held: scrub(queue.reason ?? '', 200) || 'The turn did not finish.' } : {}),
+    replies,
+    ...(queue.messages.length > replies.length ? { more: queue.messages.length - replies.length } : {}),
+  }
+}
+
 export interface ThreadInput {
+  /** The session's waiting messages, already projected (`phoneQueue`). */
+  readonly queue?: PhoneWorkQueue
   readonly onMessage?: (row: string, content: readonly UserContent[]) => void
+  readonly projectAnswer?: (text: string) => { markdown: string; truncated: boolean }
   readonly leadControl?: LeadChatControl
   /** The session's permission controls (`phoneSessionPermissions`), already projected. */
   readonly permissions?: readonly PhoneSessionPermission[]
@@ -1029,7 +1356,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     // The source ID can be long; hash it once per selected turn, not once per projected row.
     const turnIdentity = phoneRowId(['turn', sourceId, occurrence])
     turns.push(...turnsOf(turn, session.cwd, () => { truncated = true }, sent, input.id,
-      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting, answered.at.get(index) ?? [], input.onMessage, shown))
+      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting, answered.at.get(index) ?? [], input.onMessage, input.projectAnswer, shown))
     // What the person answered in this turn follows it, in the order it was asked; a waiting ask stays at the end.
     turns.push(...answered.at.get(index) ?? [])
   }
@@ -1082,6 +1409,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
       ...asks,
     ],
     ...(input.permissions?.length ? { permissions: input.permissions } : {}),
+    ...(input.queue ? { queue: input.queue } : {}),
   }
   const bounded = boundThread(result, () => { truncated = true })
   return Object.defineProperty(bounded, projectionKey, { value: { omittedSourceTurns, truncated } satisfies ThreadProjection })

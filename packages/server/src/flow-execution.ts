@@ -2,12 +2,14 @@ import { leadRoundId, leadRepairInput, leadRepairDetail, LEAD_REPAIR_INSTRUCTION
 export { leadRoundId } from '@harnessdesk/lead'
 /** Durable host decision to wait for checks before revisiting this review. */
 export const leadCheckWaitKey = (round: number): string => `lead-check-wait:${round}`
+import { isDeepStrictEqual } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readdir, readFile, realpath, rename, unlink } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
+import { HostJobExpired, frozenStepInput, flowInputDigest, flowOperation, jobOutput, stepHandoff, type FlowHostSteps } from './flow-host-steps.js'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
 
-import { DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
+import { validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, canRouteFlowStep, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
 import type {
   CeilingLevel,
   CompiledFlow,
@@ -22,6 +24,12 @@ import type {
   FlowBasePin,
   FlowCheck,
   FlowCheckContext,
+  FlowHostRole,
+  FlowStepEvent,
+  FlowStepIdentity,
+  FlowStepRecorder,
+  FlowStepOutput,
+  PluginJob,
   FlowAsk,
   FlowExecution,
   FlowExecutionEnd,
@@ -36,6 +44,7 @@ import type {
   GoalCreateInput,
   GoalOrigin,
   GoalSeatRequest,
+  HostResult,
   Intent,
   ReviewTargetBinding,
   Lane,
@@ -49,14 +58,15 @@ import type {
 import { blockedByCaller } from './card-claims.js'
 import { ConfinedTree } from './confined-tree.js'
 import { sameCanonicalPath } from './path-identity.js'
-import { pathsAddedSince } from './evidence/revision.js'
+import { committedSince, pathsAddedSince } from './evidence/revision.js'
 import { cardVars, guardHolds } from './flow.js'
 import { SeatBusyRefusal } from './goals/plane.js'
 import {
   AMBIGUOUS_REVIEWS, evidenceValues, namesEvidence, readyGuard, renderCardTemplate, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
-  PERSON_REVIEWER_ID, WAITING_LEDGER,
+  PERSON_REVIEWER_ID, unchangedRefusal, WAITING_LEDGER,
 } from './flow-evidence.js'
 import { decideLoop, QUESTION_STOP, roundLimit } from './findings/rounds.js'
+import { ensureDirectory, syncDirectory } from './directory-sync.js'
 import { handedCheckout, writes } from './flow-handed.js'
 import { INDEPENDENT_PROVIDER, independentProviderReason } from './flow-provider.js'
 import { mayCommit, resolveCheckGuard, reviewsIn } from './flow-policy.js'
@@ -64,6 +74,7 @@ import type { FindingJournal, FindingJournalEntry } from './findings/journal.js'
 import type { PublicationEntry, PublicationJournal, StoredPublication } from './findings/publication.js'
 import type { TriggerClosure } from './intake/consent.js'
 import { effectiveBudget } from './intake/definition.js'
+import { POLL_INTERVAL_MS } from './intake/poll.js'
 import { readSplit, type Team } from './team.js'
 import { canonicalDestination } from './git-worktree.js'
 
@@ -83,6 +94,7 @@ import { canonicalDestination } from './git-worktree.js'
  */
 
 export type StoredFlowExecution = FlowExecution & {
+  readonly stepProject?: string
   /** A settled ending still eligible for a phone alert. Cleared durably before sending. */
   phoneDonePending?: true
   /** Durable one-shot ownership fence; stored as version 3, never projected to clients. */
@@ -317,6 +329,9 @@ export const TRIGGER_RUN_ID = /^flow-trigger-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}
  * boundary; the rest are the reads and sends a round cannot happen without.
  */
 export interface FlowExecutionPort {
+  settledDiffsFor?(goal: string): Promise<void>
+  hasGitHubRemote?(cwd: string): Promise<boolean>
+  lookForPullRequest?(goal: string, subject: FlowSubject, current: () => boolean): Promise<void>
   /** Reads a card's named or Team-bound PR; only the host can observe and bind it. */
   reviewTarget?(
     goal: string, card: Pick<Intent, 'title' | 'detail'> & { readonly id?: number }, number?: number | null,
@@ -434,6 +449,7 @@ export interface FlowExecutionPort {
     readonly dirty: boolean
     readonly dirtyFiles?: number | null
     readonly dirtyPaths?: readonly string[] | null
+    readonly trackedDirty?: boolean
   }>
   /**
    * Commits a card's own work in its Seat's checkout, for the Seat
@@ -539,7 +555,8 @@ export class ExecutionFiles {
   }
 
   async save(run: StoredFlowExecution): Promise<void> {
-    await mkdir(this.dir, { recursive: true })
+    if (run.stepProject) await ensureDirectory(this.dir)
+    else await mkdir(this.dir, { recursive: true })
     const target = this.#file(run.id)
     const temporary = `${target}.${process.pid}.${Date.now()}.writing`
     const handle = await open(temporary, 'wx', 0o600)
@@ -555,8 +572,7 @@ export class ExecutionFiles {
       await unlink(temporary).catch(() => {})
       throw error
     }
-    const folder = await open(this.dir, 'r')
-    try { await folder.sync() } finally { await folder.close() }
+    await syncDirectory(this.dir)
   }
 
   /** Every file as it was read, or why it could not be: a broken file is never skipped silently. */
@@ -593,6 +609,9 @@ export const flowRevision = (document: FlowDocument): string => sourceDigest(JSO
 
 export const projectExecution = (run: StoredFlowExecution): FlowExecution => ({
   version: 2,
+  ...(run.steps ? { steps: structuredClone(run.steps) } : {}),
+  ...(run.compiled.pluginSource ? { pluginSource: structuredClone(run.compiled.pluginSource) } : {}),
+  ...(run.compiled.providers ? { providers: structuredClone(run.compiled.providers) } : {}),
   id: run.id,
   goal: run.goal,
   attended: run.attended ?? (run.intake === undefined),
@@ -660,6 +679,12 @@ export interface FindingRunSnapshot {
   readonly pinned: Readonly<Record<string, readonly { readonly cwd: string; readonly at: string }[]>>
   /** Each later review round's repair lead, by round: absent for a first review, which has no packet. */
   readonly leads: Readonly<Record<string, readonly RepairLead[]>>
+}
+
+/** A stopped run can still owe an artifact snapshot for a cancellation in flight. */
+const owesJobOutput = (run: StoredFlowExecution): boolean => {
+  const ended = new Set(run.steps?.filter(event => event.phase === 'terminal').map(event => event.operation))
+  return run.steps?.some(event => event.phase === 'started' && event.kind === 'job' && !ended.has(event.operation)) ?? false
 }
 
 const policyOf = (run: StoredFlowExecution): FlowPolicy => {
@@ -758,14 +783,15 @@ export const seatRefused = (card: number, cards: readonly number[], why: string)
 /** What a finished round's rule decides: fire one (with the evidence that authorized it), wait, or end the run. */
 export type RuleDecision =
   | { readonly kind: 'fire'; readonly rule: FlowPolicyRule; readonly evidence: readonly string[] }
-  | { readonly kind: 'wait'; readonly rule: FlowPolicyRule; readonly reason?: string }
+  | { readonly kind: 'wait'; readonly rule: FlowPolicyRule; readonly reason?: string; readonly pullRequestWait?: number }
   /** `passed`: each guarded rule whose answers matched but whose evidence contradicted it, and why. */
   | { readonly kind: 'none'; readonly passed?: readonly { readonly rule: string; readonly reason: string }[] }
 
 /** What one rule's evidence guard decided, however it was computed. `reason` says what it waits for, or what contradicted it. */
 export type RuleEvidence =
   | { readonly state: 'matched'; readonly evidence: readonly string[] }
-  | { readonly state: 'no-match' | 'waiting'; readonly reason?: string }
+  | { readonly state: 'no-match'; readonly reason?: string }
+  | { readonly state: 'waiting'; readonly reason?: string; readonly pullRequestWait?: number }
 
 /**
  * Rules are three-valued and read in file order. A rule whose answers match
@@ -790,7 +816,10 @@ export const decide = async (
     if (!rule.when?.evidence?.length && !rule.when?.findings) return { kind: 'fire', rule, evidence: [] }
     const found = await evidence(rule)
     if (found.state === 'matched') return { kind: 'fire', rule, evidence: found.evidence }
-    if (found.state === 'waiting') return { kind: 'wait', rule, ...(found.reason ? { reason: found.reason } : {}) }
+    if (found.state === 'waiting') {
+      return { kind: 'wait', rule, ...(found.reason ? { reason: found.reason } : {}),
+        ...(found.pullRequestWait !== undefined ? { pullRequestWait: found.pullRequestWait } : {}) }
+    }
     if (found.reason) passed.push({ rule: rule.id, reason: found.reason })
   }
   return passed.length > 0 ? { kind: 'none', passed } : { kind: 'none' }
@@ -898,11 +927,13 @@ const cardDispatch = (value: string | null | undefined): CardDispatch | null => 
 }
 
 /** What a run records when its Seat's question on `card` went unanswered: one sentence, written and recognised here. */
+const unheldAnswer = (card: number): string => `Card #${card} has no Seat left to finish it, so this run cannot go on. Your answer is kept. Run it again.`
 const questionStall = (card: number, reason: string): string => `Card #${card}: its Seat ${reason}. Its answer so far is kept.`
 
 const now = (): number => Date.now()
 
 export interface FlowExecutionsOptions {
+  readonly hostSteps?: FlowHostSteps
   readonly phoneDoneEnabled?: () => boolean
   readonly lead?: FlowLeadGuard
   readonly now?: () => number
@@ -964,6 +995,7 @@ export interface PersonReviewBinding {
   readonly refusal?: string
   /** A `review: true` step's opening review records: what the agent review it was opened on approved. */
   readonly reviewed?: readonly EvidenceRecord[]
+  readonly unchanged?: string
 }
 
 /** How many providers a subset of them names. */
@@ -977,12 +1009,21 @@ export class FlowExecutions {
   readonly #files: ExecutionFiles
   readonly #team: Team
   readonly #port: FlowExecutionPort
+  readonly #hostSteps: FlowHostSteps | undefined
+  readonly #restoring = new Set<string>()
+  readonly #hostJobs = new Map<string, AbortController>()
   readonly #now: () => number
   readonly #facts: FlowExecutionsOptions['facts'] | null
   readonly #lead: FlowLeadGuard | null
   readonly #triggered: FlowExecutionsOptions['triggered'] | null
   readonly #releaseStallMs: number
   readonly #queue = new SerialRun()
+  /** As with trigger polling, forge reads have a desk-wide concurrency bound. */
+  readonly #pullRequestReads = new SerialRun()
+  readonly #pullRequestLooks = new Map<string, Promise<void>>()
+  readonly #pullRequestWaits = new Set<string>()
+  #pullRequestPoll: ReturnType<typeof setInterval> | null = null
+  #pollingPullRequests = false
   #runs = new Map<string, StoredFlowExecution>()
   /** Host-incarnation and mutation fence for one-shot mention stops. */
   readonly #mentionStopEpoch = randomUUID()
@@ -1035,6 +1076,7 @@ export class FlowExecutions {
     this.#files = files
     this.#team = team
     this.#port = port
+    this.#hostSteps = options.hostSteps
     this.#now = options.now ?? now
     this.#phoneDoneEnabled = options.phoneDoneEnabled ?? (() => false)
     this.#facts = options.facts ?? null
@@ -1043,19 +1085,29 @@ export class FlowExecutions {
     this.#releaseStallMs = options.releaseStallMs ?? RELEASE_STALL_MS
   }
 
-  /**
-   * Terminal, and the first thing that happens here: set before anything
-   * below it can yield, so nothing checking it afterward ever reads stale.
-   * Every pending release's one timer is cancelled — there is no other timer
-   * or subscription this mechanism owns, since it is answered from the same
-   * host event `reArm` already is, never a poll or a listener of its own —
-   * and the table itself is cleared, so a stray, in-flight `retryRelease`
-   * call finds nothing to act on. Nothing here writes a document again once
-   * this has run (`#disposed` is checked at the top of every release path).
-   */
+  cleanupReady(): boolean { return !this.#corrupt && !this.#blocked.size }
+
+  /** stop() installs its fence synchronously, before any cancellation can settle. */
+  async providerLost(plugin: string): Promise<void> {
+    const affected = [...this.#runs.values()].filter(run =>
+      (run.state === 'running' || run.state === 'stalled') && !this.#stopRequests.has(run.id) &&
+      (run.compiled.pluginSource?.plugin === plugin || policyOf(run).roles.some(role =>
+        role.kind === 'job' ? role.job.plugin === plugin : role.kind === 'consent' && role.consent.plugin === plugin)))
+    await Promise.all(affected.map(run =>
+      this.stop(run.id, 'A plugin used by this Flow stopped or changed. Inspect its effects before starting a new run.', 'desk')))
+  }
+
+  /** Fence late releases and pull request looks before cancelling their timers. */
   dispose(): void {
     if (this.#disposed) return
     this.#disposed = true
+    for (const [id, job] of this.#hostJobs) {
+      job.abort()
+      this.#hostSteps?.consent?.withdraw?.(id)
+    }
+    if (this.#pullRequestPoll) clearInterval(this.#pullRequestPoll)
+    this.#pullRequestPoll = null
+    this.#pullRequestWaits.clear()
     for (const controllers of this.#checks.values()) for (const controller of controllers) controller.abort()
     for (const pending of this.#pendingReleases.values()) clearTimeout(pending.timer)
     this.#pendingReleases.clear()
@@ -1500,6 +1552,8 @@ export class FlowExecutions {
       const seat = this.#port.seatOf(kept.seat)
       if (!card || done(card)) throw new Error(cardFinishedAnswer(kept.card))
       if (!seat || seat.closed) throw new Error(missingAnswerSeat(kept.card, Boolean(seat)))
+      const unheld = this.#unheldCard(now, kept.card)
+      if (unheld !== null) throw new Error(unheldAnswer(unheld))
       if (this.#port.busy?.(seat)) throw new Error(busyAnswerSeat(kept.card))
       const lookedUp = this.#cardOf(now.goal, card.id)
       const found = lookedUp?.run.id === now.id ? lookedUp : null
@@ -1533,6 +1587,7 @@ export class FlowExecutions {
       } catch (error) {
         // `#deliverAnswer`'s own stop already keeps the answer, with its own words; any other end is put back here.
         const left = this.#get(id)
+        if (left.state === 'stopped') throw error
         if (left.state !== 'stalled' || !left.keptAnswer) {
           const why = stop ?? left.reason ?? (error instanceof Error ? error.message : String(error))
           await this.#put({ ...left, state: 'stalled', reason: why, keptAnswer: kept })
@@ -1578,6 +1633,7 @@ export class FlowExecutions {
       return seating !== null && run.state === 'stalled' && run.reason === questionStall(seating.card, QUESTION_STOP)
     }
     if (!stopped()) return false
+    if (this.#get(id).stepProject && !await this.#providersCurrent(this.#get(id))) throw new StopPending()
     // A trigger's run sends nothing its gate would not: read before anything is decided below.
     const intake = this.#get(id).intake
     if (intake) {
@@ -1648,6 +1704,7 @@ export class FlowExecutions {
       const key = `${prefix}${firstAttempt + attempt}`
       const refused = await this.#handOver(id, key, seat, card, binding, lead)
       const left = this.#get(id)
+      if (left.state === 'stopped') throw new StopPending()
       const prepared = left.operations.find((one) => one.key === key)?.state === 'prepared'
       if (refused === null && !prepared) {
         const { keptAnswer: _kept, ...withoutKeptAnswer } = left
@@ -1830,6 +1887,21 @@ export class FlowExecutions {
     return this.#runOfCard(goal, card)
   }
 
+  async pullRequestsForCard(goal: string, card: number): Promise<NonNullable<HostResult<'flow/person-card'>>['pullRequests']> {
+    const found = this.#cardOf(goal, card)
+    if (!found || !this.#facts || found.round.evidence.length === 0) return []
+    // These IDs opened this round. A later look can move the PR to another head,
+    // but it cannot change what the person was asked to decide.
+    const pullRequests = new Map<string, NonNullable<HostResult<'flow/person-card'>>['pullRequests'][number]>()
+    const selected = new Set(found.round.evidence)
+    for (const { record } of await this.#facts(goal)) {
+      if (!selected.has(record.id) || record.restored || record.fact.kind !== 'pr') continue
+      const { number, url, head } = record.fact
+      pullRequests.set(JSON.stringify([number, url, head]), { number, url, revision: head })
+    }
+    return [...pullRequests.values()]
+  }
+
   /** The Seat bound to a card, from the run's own journal. */
   #seatForCard(run: StoredFlowExecution, card: number): { readonly operation: FlowOperation | null; readonly seat: SeatRecord | null } {
     const operation = run.operations.find((one) => one.kind === 'seat' && one.card === card) ?? null
@@ -1912,6 +1984,96 @@ export class FlowExecutions {
     if (outcome === null) return `Refused: #${intent.id} belongs to a flow, so it needs an outcome — one of ${answers.join(', ')}.`
     if (!answers.includes(outcome)) return `Refused: "${outcome}" is not an answer this step accepts. It accepts ${answers.join(', ')}. Nothing was recorded.`
     return null
+  }
+
+  async verifyAttemptAnswer(goal: string, intent: Intent, outcome: string): Promise<string | null> {
+    const id = this.#cardOf(goal, intent.id)?.run.id
+    if (!id) return 'This step is no longer waiting for an answer.'
+    // The card can reach the Board while its round is still opening.
+    return this.#queue.within(id, async () => {
+      const found = this.#cardOf(goal, intent.id)
+      if (!found || found.run.id !== id || found.run.state !== 'running' || found.round.state !== 'running') {
+        return 'This step is no longer waiting for an answer.'
+      }
+      const { run, round } = found
+      const role = policyOf(run).roles.find(one => one.id === round.role)
+      if (role?.kind !== 'person' || !role.unchanged) return 'This step has no unchanged answer.'
+      const facts = await this.#facts?.(goal) ?? []
+      const recorded = facts.some(({ record }) => this.#personPicked(record, round.n, intent.id))
+      if (outcome === 'merged' && recorded) return 'Finish recording the selected attempt in the app.'
+      const personPick = recorded || isPersonReviewStep(policyOf(run), role.id) ? intent.id : undefined
+      const picked = outcome === 'merged'
+        ? await this.#pickedSubject(run, round, intent.dependsOn, facts)
+        : await this.#unchangedPick(run, round, intent.dependsOn, facts, personPick)
+      if (this.#stopRequests.has(id)) return 'This step is no longer waiting for an answer.'
+      if (typeof picked === 'string') return picked
+      return outcome === 'merged' && !unchangedRefusal(goal, picked, facts) ? 'This attempt made no changes. Accept its answer instead.' : null
+    })
+  }
+
+  #personPicked(record: EvidenceRecord, round: number, card: number): boolean {
+    return record.round === round && record.card?.id === card && record.fact.kind === 'review' && record.fact.by === PERSON_REVIEWER_ID && !record.restored
+  }
+
+  #recordedPick(
+    round: FlowRoundState,
+    facts: readonly EvidenceView[],
+    personPick?: number,
+  ): { readonly at: string; readonly checkout: NonNullable<EvidenceRecord['checkout']>; readonly verdict: string } | string {
+    const picks = facts.filter(({ record }) => !record.restored && record.fact.kind === 'review' &&
+      (personPick === undefined ? round.evidence.includes(record.id) : this.#personPicked(record, round.n, personPick)))
+    const pick = picks[0]?.record
+    if (pick?.fact.kind !== 'review' || !pick.checkout) return 'Choose an attempt before accepting its answer.'
+    const { fact, checkout } = pick
+    if (picks.some(({ record }) => record.fact.kind !== 'review' || record.fact.at !== fact.at ||
+      record.checkout?.cwd !== checkout.cwd || record.checkout?.branch !== checkout.branch)) {
+      return 'The recorded reviews do not name one attempt.'
+    }
+    return { at: fact.at, checkout, verdict: fact.verdict }
+  }
+
+  async #pickedSubject(
+    run: StoredFlowExecution,
+    round: FlowRoundState,
+    dependsOn: readonly number[],
+    facts: readonly EvidenceView[],
+    personPick?: number,
+  ): Promise<FlowSubject | string> {
+    const pick = this.#recordedPick(round, facts, personPick)
+    if (typeof pick === 'string') return pick
+    const role = policyOf(run).roles.find(one => one.id === round.role)
+    if (personPick !== undefined && (role?.kind !== 'person' || pick.verdict !== role.unchanged)) return 'A different answer is already recorded for this step.'
+    const checkoutMatches = (checkout: FlowSubject['checkout'] | undefined) =>
+      checkout?.cwd === pick.checkout.cwd && checkout.branch === pick.checkout.branch
+    const closure = await this.#closure(run, dependsOn)
+    const matching = closure.subjects.filter(one => checkoutMatches(one.checkout) && one.at === pick.at)
+    const subject = matching.length === 1 ? matching[0] : undefined
+    if (!subject) {
+      if (closure.unsettled.some(one => checkoutMatches(one.checkout) && one.dirty)) {
+        return 'The picked attempt has uncommitted or untracked changes.'
+      }
+      return 'The picked attempt’s revision or checkout changed. The desk cannot confirm it made no changes.'
+    }
+    return subject
+  }
+
+  async #unchangedPick(
+    run: StoredFlowExecution,
+    round: FlowRoundState,
+    dependsOn: readonly number[],
+    facts: readonly EvidenceView[],
+    personPick?: number,
+  ): Promise<FlowSubject | string> {
+    const subject = await this.#pickedSubject(run, round, dependsOn, facts, personPick)
+    if (typeof subject === 'string') return subject
+    const why = unchangedRefusal(run.goal, subject, facts)
+    if (why) return why
+    const head = await this.#port.headOf(subject.checkout.cwd, subject.checkout.branch)
+    if (head.dirty || head.dirtyPaths?.length) return 'The picked attempt has uncommitted or untracked changes.'
+    if (head.at !== subject.at || (head.branch !== undefined && head.branch !== subject.checkout.branch) || head.dirtyPaths?.length !== 0) {
+      return 'The desk could not confirm the picked attempt is still at a clean revision.'
+    }
+    return subject
   }
 
   /** Whether a card is a writer, whose head is a subject: its binding may change files, and its Agent does not judge. */
@@ -2040,11 +2202,13 @@ export class FlowExecutions {
         const team = this.#team.stateFor(run.goal)
         const at = personReview && stopped !== null && !head.dirty && sameCanonicalPath(seat.checkout.cwd, team.cwd ?? team.root)
           ? await this.#port.branchHeadOf?.(seat.checkout.cwd, stopped) : null
-        if (at) subjects.push({ card, round: round.n, checkout: { cwd: seat.checkout.cwd, branch: stopped }, at })
+        if (at) subjects.push({ card, round: round.n, checkout: { cwd: seat.checkout.cwd, branch: stopped }, at, offBranch: true })
         else unsettled.push({ card, why: 'its checkout switched branches after this card finished; return to its final branch before reviewing',
           checkout: { cwd: seat.checkout.cwd, branch: stopped } })
       }
-      else if (head.dirty) unsettled.push({ card, why: 'its checkout has changes that are not committed', checkout: seat.checkout })
+      // A file nobody on this card made, untracked since before its claim, is not
+      // work left out of the commit: the same line the finish check draws.
+      else if (!committedSince(head, this.#team.dirtyPathsOf(run.goal, card))) unsettled.push({ card, why: 'its checkout has changes that are not committed', checkout: seat.checkout, dirty: true })
       else subjects.push({ card, round: round.n, checkout: { cwd: seat.checkout.cwd,
         branch: head.branch === undefined ? seat.checkout.branch : head.branch }, at: head.at })
     }
@@ -2089,6 +2253,15 @@ export class FlowExecutions {
     const evidence = (rule.when?.evidence ?? []).map((guard) => ('check' in guard ? { check: resolveCheckGuard(policy, guard.check) } : guard))
     const result = readyGuard(evidence, await this.#evidenceContext(run, round, await this.#facts(run.goal)), findings)
     if (result.state === 'matched') return { state: 'matched', evidence: result.evidence }
+    if (result.state === 'waiting' && result.pullRequest) {
+      const { subject, state } = result.pullRequest
+      const { cwd, branch } = subject.checkout
+      const target = branch === null ? `card #${subject.card}` : branch
+      const reason = await this.#port.hasGitHubRemote?.(cwd) === false
+        ? `The run needs ${state === 'open' ? 'an open' : 'a merged'} pull request for ${target}. This project has no GitHub remote, so the run cannot reach the ${rule.then.role} step here. Add a GitHub remote to continue.`
+        : result.reason
+      return { state: 'waiting', reason, pullRequestWait: subject.card }
+    }
     return result.reason ? { state: result.state, reason: result.reason } : { state: result.state }
   }
 
@@ -2471,31 +2644,33 @@ export class FlowExecutions {
   personReviewAdmitted(goal: string, card: number, round: number): boolean {
     const found = this.#cardOf(goal, card)
     if (!found || found.run.state !== 'running' || found.run.document.format !== 'agents' ||
-        found.round.n !== round || found.round.state !== 'running') return false
+        this.#stopRequests.has(found.run.id) || found.round.n !== round || found.round.state !== 'running') return false
     const role = found.run.document.flow.roles.find(one => one.id === found.round.role)
     const intent = this.#team.stateFor(goal).intents.find(one => one.id === card)
-    return !!role && role.kind === 'person' && isPersonReviewStep(found.run.document.flow, role.id) && intent?.state === 'open' && intent.role === role.id
+    return role?.kind === 'person' && (Boolean(role.unchanged) || isPersonReviewStep(found.run.document.flow, role.id)) &&
+      intent?.state === 'open' && intent.role === role.id
   }
 
   async #personReviewBindingNow(runId: string, card: number): Promise<PersonReviewBinding | null> {
     const run = this.#runs.get(runId)
-    if (!run || run.state !== 'running' || run.document.format !== 'agents') return null
+    if (!run || run.state !== 'running' || run.document.format !== 'agents' || this.#stopRequests.has(runId)) return null
     const found = this.#cardOf(run.goal, card)
     if (!found || found.run.id !== runId || found.round.state !== 'running') return null
     const { round } = found
     const role = run.document.flow.roles.find((one) => one.id === round.role)
-    if (!role || !isPersonReviewStep(run.document.flow, role.id)) return null
+    if (role?.kind !== 'person' || (!role.unchanged && !isPersonReviewStep(run.document.flow, role.id))) return null
     const intent = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)
     if (!intent || intent.state !== 'open' || intent.role !== role.id) return null
-    const closure = await this.#closure(run, intent.dependsOn, role.kind === 'person' && role.review === true)
+    if (role.unchanged) await this.#port.settledDiffsFor?.(run.goal)
+    const closure = await this.#closure(run, intent.dependsOn, role.review === true)
     const subjects = closure.subjects.map((subject) => {
       const { seat } = this.#seatForCard(run, subject.card)
       return seat?.agent?.name ? { ...subject, holder: seat.agent.name } : subject
     })
     // Only a step that declares itself a review compares the head it offers with what its opening review approved.
     let reviewed: readonly EvidenceRecord[] | undefined
-    if (role.kind === 'person' && role.review === true) {
-      const facts = this.#facts ? await this.#facts(run.goal) : []
+    const facts = role.review || role.unchanged ? await this.#facts?.(run.goal) ?? [] : []
+    if (role.review === true) {
       // A check may sit between the approval and this step. Follow its opening
       // evidence back to the nearest review, rather than losing that approval.
       let opening: FlowRoundState | undefined = round
@@ -2509,10 +2684,16 @@ export class FlowExecutions {
         opening = previous < opening.n ? run.rounds.find((one) => one.n === previous) : undefined
       }
     }
+    const pick = role.unchanged ? this.#recordedPick(round, facts) : null
+    const recommended = pick && typeof pick !== 'string' ? subjects.find(subject => subject.at === pick.at &&
+      subject.checkout.cwd === pick.checkout.cwd && subject.checkout.branch === pick.checkout.branch)?.card : undefined
+    if (!this.personReviewAdmitted(run.goal, card, round.n)) return null
     return {
       goal: run.goal,
       seat: PERSON_REVIEWER_ID,
-      answers: role.kind === 'person' ? role.outcomes : [],
+      answers: role.outcomes,
+      ...(role.unchanged ? { unchanged: role.unchanged } : {}),
+      ...(recommended !== undefined ? { recommended } : {}),
       round: round.n,
       subjects,
       unsettled: closure.unsettled,
@@ -2731,6 +2912,9 @@ export class FlowExecutions {
        hand-back fails. */
     const { keptAnswer, phoneDonePending: _pending, ...unkept } = run
     const previous = this.#runs.get(run.id)
+    if (previous?.stepProject && previous.state !== 'running' && run.state === 'running' && !await this.#providersCurrent(previous)) {
+      throw new StopPending()
+    }
     const at = this.#now()
     const departing = run.state !== 'running' && previous?.state !== run.state
     // Stamp the first departure once. Repeated journal writes and restart reads
@@ -2754,6 +2938,14 @@ export class FlowExecutions {
       throw new JournalWriteError(error)
     }
     this.#runs.set(next.id, next)
+    if (departing && (next.state === 'stopped' || next.state === 'settled') && next.stepProject) {
+      this.#hostJobs.get(next.id)?.abort()
+      this.#hostJobs.delete(next.id)
+      this.#hostSteps?.consent?.withdraw?.(next.id)
+    }
+    if (next.stepProject && (next.state === 'stopped' || next.state === 'settled') &&
+      (departing || (previous && owesJobOutput(previous))) && !owesJobOutput(next)) this.#hostSteps?.release(next.id)
+    this.#syncPullRequestPoll(next.id)
     this.#mentionRunVersions.set(next.id, (this.#mentionRunVersions.get(next.id) ?? 0) + 1)
     if (afterSave) await afterSave()
     this.#port.changed(next.goal, this.runs(next.goal))
@@ -2819,7 +3011,7 @@ export class FlowExecutions {
       const record = this.#port.seatOf(id)
       const claim = record ? this.#claimOf(goal, record, cards) : null
       if (interrupt && record) {
-        try { await this.#port.settleApprovals?.(record, this.#get(runId).state === 'stopped' ? 'Run stopped' : 'Seat released') } catch (error) {
+        try { await this.#port.settleApprovals?.(record, this.#runs.get(runId)?.state === 'stopped' ? 'Run stopped' : 'Seat released') } catch (error) {
           this.#port.log('a flow Seat’s approvals could not be settled', { goal, seat: id, error: error instanceof Error ? error.message : String(error) })
           if (strict) throw error
         }
@@ -2830,6 +3022,17 @@ export class FlowExecutions {
       }
       await this.#attemptRelease(goal, runId, id, claim, strict)
     }
+  }
+
+  /** An unfinished card of a round still going, other than `but`, whose every Seat is closed: nobody can take it up again. */
+  #unheldCard(run: StoredFlowExecution, but: number): number | null {
+    const open = new Set(run.rounds.filter((round) => round.state !== 'closed' && round.n > (run.intake?.supersededThrough ?? 0)).flatMap((round) => round.cards))
+    for (const card of this.#team.stateFor(run.goal).intents) {
+      if (card.id === but || !open.has(card.id) || done(card)) continue
+      const seats = run.operations.flatMap((one) => one.kind === 'seat' && one.card === card.id && one.seat ? [one.seat] : [])
+      if (seats.length > 0 && seats.every((id) => this.#port.seatOf(id)?.closed)) return card.id
+    }
+    return null
   }
 
   /** Every card any round of this run has ever owned — the only cards a claim of its own Seats is ever allowed to name. */
@@ -3017,20 +3220,26 @@ export class FlowExecutions {
    */
   #projectExecution(run: StoredFlowExecution): FlowExecution {
     const base = projectExecution(run)
+    const available = this.#hostSteps?.available
+    const steps = available && base.steps?.map(event => event.phase !== 'terminal' || !event.output.artifactFacts ? event : {
+      ...event, output: { ...event.output, artifactFacts: event.output.artifactFacts.map(fact => ({ ...fact, available: available(fact) })) },
+    })
     let keptAnswer = run.keptAnswer
     if (keptAnswer) {
       const card = this.#team.stateFor(run.goal).intents.find((one) => one.id === keptAnswer!.card)
       const seat = this.#port.seatOf(keptAnswer.seat)
+      const unheld = this.#unheldCard(run, keptAnswer.card)
       const refusal = this.#continued(run) ? 'A newer Run continues this one. Answer work on that Run instead.'
         : !card || done(card) ? cardFinishedAnswer(keptAnswer.card)
-        : !seat || seat.closed ? missingAnswerSeat(keptAnswer.card, Boolean(seat)) : null
+        : !seat || seat.closed ? missingAnswerSeat(keptAnswer.card, Boolean(seat))
+        : unheld !== null ? unheldAnswer(unheld) : null
       keptAnswer = { ...keptAnswer, canContinue: refusal === null, refusal }
     }
     const note = [...this.#pendingReleases.entries()]
       .filter(([, pending]) => pending.run === run.id)
       .map(([seatId, pending]) => this.#sentenceFor(seatId, pending, this.#now() - pending.startedAt >= this.#releaseStallMs))
       .join(' ')
-    return { ...base, ...(keptAnswer ? { keptAnswer } : {}), ...(note ? { pendingReleaseNote: note } : {}) }
+    return { ...base, ...(steps ? { steps } : {}), ...(keptAnswer ? { keptAnswer } : {}), ...(note ? { pendingReleaseNote: note } : {}) }
   }
 
   // ---------------------------------------------------------------- start
@@ -3128,6 +3337,7 @@ export class FlowExecutions {
     let run: StoredFlowExecution = {
       ...(request.lead ? { lead: structuredClone(request.lead) } : {}),
       version: 2, id, goal: '', document: request.compiled.document, state: 'running', rounds: [], operations: [],
+      ...(request.compiled.pluginSource || policy.roles.some(role => role.kind === 'job' || role.kind === 'consent') ? { stepProject: request.root } : {}),
       legacyRun: null, reason: null, compiled: request.compiled, source: request.source, sourcePath: request.sourcePath,
       vars, startedAt: at, updatedAt: at, authorization: request.authorization, operationTimes: {},
       revision: flowRevision(request.compiled.document), continues: request.continues ?? null,
@@ -3229,6 +3439,8 @@ export class FlowExecutions {
   async #open(id: string, then: FlowThen, cause: { readonly key: string; readonly evidence: readonly string[] }, dependsOn: readonly number[]): Promise<void> {
     try {
       const run = this.#get(id)
+      if (this.#stopRequests.has(id) || this.#disposed || run.state !== 'running') return
+      if (run.stepProject && !await this.#providersCurrent(run)) return
       // A hold is a rule decision, not a successful round opening. In particular
       // a second look must always receive the new round it asked to open.
       const fromReview = dependsOn.length > 0 ? run.rounds.find(round => round.role === 'review' && dependsOn.every(card => round.cards.includes(card))) : undefined
@@ -3337,6 +3549,7 @@ export class FlowExecutions {
       let run: StoredFlowExecution = {
         version: 2, id: request.id, goal: request.goal, document: compiled.document, attended: false,
         state: reason ? 'stopped' : 'running', rounds: [], operations: [], legacyRun: null, reason,
+        ...(compiled.pluginSource || policy.roles.some(role => role.kind === 'job' || role.kind === 'consent') ? { stepProject: request.root } : {}),
         compiled, source: closure.source, sourcePath: null, vars, startedAt: at, updatedAt: at,
         revision: flowRevision(compiled.document), continues: null,
         brief: policy.inputs.some((input) => input.id === 'brief') ? vars['brief']! : null,
@@ -3381,6 +3594,7 @@ export class FlowExecutions {
       const cause = `cause:intake:${key}`
       const existing = run.rounds.find((one) => one.cause === cause)
       if (existing && existing.state !== 'opening') return existing
+      if (!existing) await this.#refuseHostOverlap(run)
       const then = run.intake.again
       if (!then) throw new TriggerRefusal('This trigger opens no later round, so the new work was recorded for a person to decide.')
       if (run.state === 'stopped' || run.state === 'stalled') {
@@ -3402,13 +3616,22 @@ export class FlowExecutions {
    */
   resumeTriggered(id: string): Promise<void> {
     return this.#queue.within(id, async () => {
-      let run = this.#get(id)
+      const run = this.#get(id)
       if (this.#continued(run)) return
       if (!run.intake) throw new TriggerRefusal('This run was not started by a trigger.')
       // The Seats whose turn a pause or the cap ended: handed their cards again below, once each.
       const waiting = run.intake.rearm ?? []
+      const released = { ...run.intake, dispatchHeld: false, heldFor: null, rearm: [] }
+      // A queued job cancelled by this hold has already spent its reservation.
+      // Keep the hold visible to intake until the stopped transition is durable.
+      const last = run.steps?.at(-1)
+      if (run.state === 'running' && last?.phase === 'terminal' && last.kind === 'job' && last.output.outcome === 'cancelled' &&
+          run.rounds.at(-1)?.cards.includes(last.card)) {
+        await this.#completeHost(last.output, released)
+        return
+      }
       if (run.intake.dispatchHeld || (run.intake.heldFor ?? null) !== null || waiting.length > 0) {
-        run = await this.#put({ ...run, intake: { ...run.intake, dispatchHeld: false, heldFor: null, rearm: [] } })
+        await this.#put({ ...run, intake: released })
       }
       if (run.state !== 'running') return
       await this.#advance(id)
@@ -3430,9 +3653,10 @@ export class FlowExecutions {
     return this.#queue.within(id, async () => {
       const run = this.#get(id)
       if (!run.intake) throw new TriggerRefusal('This run was not started by a trigger.')
+      // Replaying an old firing must not stop the round it already opened.
+      if (next === 'round' && run.rounds.some(round => round.cause === `cause:intake:${key}`)) return false
+      await this.#refuseHostOverlap(run)
       if (next === 'round') {
-        // An existing cause is this firing's round, even when a later firing has since landed.
-        if (run.rounds.some((round) => round.cause === `cause:intake:${key}`)) return false
         // A crash before opening the round must reuse the boundary already saved for this firing.
         if (run.intake.supersessionKey === key) return true
         const through = Math.max(run.intake.supersededThrough ?? 0, ...run.rounds.map((round) => round.n))
@@ -3606,6 +3830,25 @@ export class FlowExecutions {
     })
   }
 
+  /** A new head cannot inherit a question or leave a running job without its owning round. */
+  async #refuseHostOverlap(run: StoredFlowExecution): Promise<void> {
+    const last = run.rounds.at(-1)
+    if (!run.stepProject || !last || last.state === 'closed') return
+    const role = policyOf(run).roles.find(one => one.id === last.role)
+    if (role?.kind !== 'job' && role?.kind !== 'consent') return
+    const reason = 'The previous Flow step was still open. Its run was stopped. Inspect its effects before starting a new run.'
+    this.#hostJobs.get(run.id)?.abort()
+    this.#hostSteps?.consent?.withdraw?.(run.id)
+    try {
+      await this.#inspect(run.id, reason)
+    } catch (error) {
+      // The work was cancelled. A late result must not advance the old head.
+      await this.#stall(run.id, 'The previous Flow step was cancelled but its stop could not be saved. Inspect the run before continuing.')
+      throw error
+    }
+    throw new TriggerRefusal(reason)
+  }
+
   /** Phase 8's entry: a round opened for an outside cause, idempotent on its key. */
   openRound(id: string, then: FlowThen, cause: { readonly key: string; readonly evidence: readonly string[] }): Promise<FlowRoundState> {
     return this.#queue.within(id, () => this.#openRound(id, then, { key: `cause:${cause.key}`, evidence: cause.evidence }, []))
@@ -3659,6 +3902,7 @@ export class FlowExecutions {
     const existing = run.rounds.find((one) => one.cause === cause.key)
     if (existing && existing.state !== 'opening') return existing
     if (run.state !== 'running') throw new Error(run.reason ?? 'This flow run is not running.')
+    if (!existing && run.stepProject) await this.#refuseHostOverlap(run)
     /* Every rule a run fires, its seed, a trigger's later firing and a
        half-opened round resumed arrive here, so this is where a Stop accepted
        ahead of them is honoured: a successor card is the one thing a Stop must
@@ -3741,6 +3985,13 @@ export class FlowExecutions {
       const facts = this.#facts ? await this.#facts(run.goal) : []
       evidence = evidenceValues(facts.filter((view) => ids.has(view.record.id) && view.freshness.state === 'fresh').map((view) => view.record))
     }
+    if (role.kind === 'person' && role.unchanged && !isPersonReviewStep(policy, role.id) && round.evidence.length > 0) {
+      await this.#port.settledDiffsFor?.(run.goal)
+      const picked = await this.#unchangedPick(run, round, dependsOn, await this.#facts?.(run.goal) ?? [])
+      if (typeof picked !== 'string') {
+        then = { ...then, title: 'Accept the picked answer', detail: `The picked attempt (#${picked.card}) made no changes.` }
+      }
+    }
     const board = this.#team.stateFor(run.goal)
     const before = run.rounds.find((one) => one.n === round.n - 1)
     /* `{{findings.open}}`: how many findings are still open, read once for the round's cards. */
@@ -3808,7 +4059,8 @@ export class FlowExecutions {
         said as string | null,
         repairing && !(said as string | null)?.includes(LEAD_REPAIR_INSTRUCTIONS) ? LEAD_REPAIR_INSTRUCTIONS : null,
         repairDetail,
-        answers.length > 0 && role.kind !== 'check' ? `Finish this with complete_claim and an outcome of exactly one of: ${answers.join(', ')}.` : null,
+        answers.length > 0 && role.kind !== 'check' && !(role.kind === 'person' && role.unchanged)
+          ? `Finish this with complete_claim and an outcome of exactly one of: ${answers.join(', ')}.` : null,
         ...asksSplit,
       ].filter((one): one is string => Boolean(one)).join('\n\n')
       const files = parts ? parts[index]! : then.files ?? []
@@ -3818,6 +4070,7 @@ export class FlowExecutions {
         ...(files.length ? { files } : {}),
         ...(dependsOn.length ? { dependsOn } : {}),
         role: role.id,
+        ...(role.kind === 'job' || role.kind === 'consent' ? { hostStep: role.kind } : {}),
         dispatch: `${id}:${round.n}:${index}`,
       }, run.intake ? { kind: 'trigger', trigger: run.intake.trigger } : { kind: 'flow', name: policy.name })
       cards.push(card.id)
@@ -3877,8 +4130,317 @@ export class FlowExecutions {
     run = this.#get(id)
     round = { ...run.rounds.find((one) => one.n === round.n)!, state: 'running' }
     await this.#put(this.#operation(this.#round(run, round), `round:${round.n}`, { kind: 'round', state: 'finished', card: null, seat: null }))
+    if (role.kind === 'job' || role.kind === 'consent') await this.#dispatchHost(id, round, role)
     this.#team.nudgeRoom(run.goal)
     return round
+  }
+
+  /** The execution file is the event log. Consumers can rebuild from its stable keys. */
+  readonly #stepRecorder: FlowStepRecorder = {
+    append: async event => {
+      const run = this.#get(event.run)
+      const prior = run.steps?.find(step => step.operation === event.operation && step.phase === event.phase)
+      if (prior) {
+        if (!isDeepStrictEqual(prior, event)) throw new Error('Conflicting Flow step record.')
+        return
+      }
+      await this.#put({ ...run, steps: [...run.steps ?? [], structuredClone(event)] })
+      try { await this.#hostSteps?.recorder?.append(structuredClone(event)) }
+      catch (error) { throw new JournalWriteError(error) }
+    },
+  }
+
+  async #inspect(id: string, reason: string): Promise<void> {
+    await this.#finish(id, 'stopped', reason)
+    await this.#abandonStoppedPeople(id)
+  }
+
+  async #providersCurrent(run: StoredFlowExecution): Promise<boolean> {
+    if (!run.stepProject || !this.#hostSteps?.validateRun) return true
+    try {
+      await this.#hostSteps.validateRun(run.stepProject, run.compiled, run.authorization.sourceDigest)
+      return !this.#stopRequests.has(run.id) && !this.#disposed
+    } catch {
+      await this.#inspect(run.id, 'The Flow provider or project changed. Inspect the previous work before starting a new run.')
+      return false
+    }
+  }
+
+  async #dispatchHost(id: string, round: FlowRoundState, role: FlowHostRole): Promise<void> {
+    const run = this.#get(id)
+    const project = run.stepProject
+    const host = this.#hostSteps
+    if (!host || !project) throw new Error('This Flow has no host step admission.')
+    const card = round.cards[0]!
+    const identity: FlowStepIdentity = { run: id, operation: flowOperation(id, round.n, role.id), card, role: role.id, kind: role.kind }
+    if (run.steps?.some(step => step.operation === identity.operation)) throw new Error('This operation already has a record. Check its outcome before continuing.')
+    const cards = this.#team.stateFor(run.goal).intents
+    const current = cards.find(one => one.id === card)
+    if (!current || current.hostStep !== role.kind) throw new Error('The Flow host card is missing.')
+    const outputs = run.steps?.flatMap(step => step.phase === 'terminal' ? [step.output] : []) ?? []
+    const input = frozenStepInput(role, run.vars, cards, current.dependsOn, outputs)
+    const roles = policyOf(run).roles
+    const protectedBy = roles.find(one => one.kind === 'consent' && one.consent.for === role.id)
+    const deadline = this.#now() + (role.kind === 'consent' ? role.consent.timeout : role.job.timeout) * 1000
+    const controller = new AbortController()
+    this.#hostJobs.set(id, controller)
+    const live = (): void => {
+      if (this.#stopRequests.has(id) || this.#disposed || this.#get(id).state !== 'running') throw new StopPending()
+      if (this.#now() >= deadline) throw new HostJobExpired()
+    }
+    try {
+      live()
+      const provider = await host.validate(project, run.compiled.providers, role, input)
+      live()
+      await this.#stepRecorder.append({ ...identity, phase: 'prepared', provider, inputDigest: flowInputDigest(input), deadline })
+      live()
+      if (role.kind === 'consent') {
+        const target = roles.find(one => one.id === role.consent.for)
+        if (!host.consent || target?.kind !== 'job') throw new Error('The Flow question has no job to approve.')
+        const held = await host.consent.open({
+          identity, project, pins: run.compiled.providers, role, details: input, deadline, signal: controller.signal,
+          target: { operation: flowOperation(id, round.n + 1, target.id), role: target,
+            input: frozenStepInput(target, run.vars, cards, current.dependsOn, outputs) },
+        })
+        await this.#stepRecorder.append({ ...identity, phase: 'started', consentId: held.consentId, consent: held.consent })
+        // Never hold the run queue while a person is reading the question.
+        void held.terminal.then(output => this.#queue.within(id, async () => {
+          const fresh = this.#get(id)
+          if (this.#disposed) return
+          if (output.operation !== identity.operation || output.run !== id || output.card !== card ||
+            output.kind !== 'consent' || output.role !== role.id || output.consentId !== held.consentId) throw new Error('The Flow decision did not match its card.')
+          if (fresh.state === 'stopped' || this.#stopRequests.has(id)) {
+            // Keep the actual withdrawal or committed answer, without routing
+            // the result through another round after Stop.
+            const events = fresh.steps?.filter(event => event.operation === identity.operation)
+            if (events?.some(event => event.phase === 'started' && event.consentId === held.consentId) &&
+              !events.some(event => event.phase === 'terminal')) await this.#stepRecorder.append({ ...identity, phase: 'terminal', output })
+            return
+          }
+          if (fresh.state !== 'running' || this.#hostJobs.get(id) !== controller) return
+          await this.#stepRecorder.append({ ...identity, phase: 'terminal', output })
+          // Stop may have failed its write after this answer committed. Its
+          // cleanup owns the aborted round, even if the answer arrives late.
+          if (output.outcome === 'yes' && controller.signal.aborted) return
+          await this.#completeHost(output)
+        })).catch((error: unknown) => {
+          controller.abort()
+          if (this.#disposed || this.#stopRequests.has(id) || this.#get(id).state === 'stopped') return
+          return this.#queue.within(id, () => this.#stall(id, String(error)))
+        }).catch((error: unknown) => this.#port.log('Flow consent settlement failed', { run: id, error: String(error) }))
+        if (this.#stopRequests.has(id) || this.#disposed) controller.abort()
+        else held.launch()
+        return
+      }
+      const admitTrigger = () => this.#queue.within(id, async () => {
+        live()
+        if (!await this.#mayDispatch(id)) {
+          const held = this.#get(id)
+          throw new Error(held.intake?.heldFor ?? held.reason ?? 'Automation is on hold. The job did not start.')
+        }
+        live()
+      })
+      const request = { identity, project, pins: run.compiled.providers, role, input, deadline, signal: controller.signal,
+        ...(run.intake ? { admitTrigger } : {}) }
+      const held = await host.reserve(request)
+      let launching = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      // Subscribe as soon as a reservation exists. Even a Stop before launch owes
+      // the run a durable cancellation record before its artifacts may be swept.
+      void held.terminal.then(job => {
+        clearTimeout(timer)
+        return this.#queue.within(id, async () => {
+          if (!launching && job.state !== 'cancelled' && job.state !== 'interrupted') return
+          await this.#settleHost(identity, job, (job.endedAt ?? this.#now()) >= deadline)
+        })
+      }).catch((error: unknown) => {
+        clearTimeout(timer)
+        if (this.#disposed || this.#stopRequests.has(id)) return
+        return this.#queue.within(id, () => this.#stall(id, error instanceof Error ? error.message : String(error)))
+      }).catch((error: unknown) => this.#port.log('Flow job settlement failed', { run: id, error: String(error) }))
+      try {
+        await this.#stepRecorder.append({ ...identity, phase: 'started', jobId: held.jobId })
+        live()
+        if (protectedBy) {
+          const previous = run.rounds.at(-2)
+          const consent = outputs.find(one => one.kind === 'consent' && one.role === protectedBy.id &&
+            one.operation === flowOperation(id, round.n - 1, protectedBy.id))
+          if (!host.consent || !consent?.consentId || consent.outcome !== 'yes' || previous?.role !== protectedBy.id ||
+            !previous.cards.includes(consent.card) || !current.dependsOn.includes(consent.card)) throw new Error('Missing approval for this Flow job.')
+          const { consentId, operation: consentOperation } = consent
+          await host.consent.consume({ ...request, consentId, consentOperation })
+          await this.#stepRecorder.append({ run: id, card: consent.card, role: consent.role, operation: consentOperation,
+            kind: 'consent', phase: 'consent-consumed', consentId, targetOperation: identity.operation })
+          live()
+        }
+        // A timer may ring a moment before the clock reads the deadline. Ending the job then would record it as cancelled.
+        const expire = () => {
+          const left = deadline - this.#now()
+          if (left <= 0) return controller.abort()
+          timer = setTimeout(expire, left)
+          timer.unref()
+        }
+        expire()
+        controller.signal.addEventListener('abort', () => { clearTimeout(timer); held.cancel() }, { once: true })
+        launching = true
+        held.launch()
+      } catch (error) {
+        if (launching) controller.abort()
+        else held.cancel()
+        if (error instanceof HostJobExpired) {
+          // The reservation never launched. Wait only for its durable cancellation, never plugin code.
+          await this.#settleHost(identity, await held.terminal, true)
+          return
+        }
+        if (launching) throw new Error('The job launch could not be confirmed. Inspect its effects before starting a new run.', { cause: error })
+        throw error
+      }
+    } catch (error) {
+      controller.abort()
+      this.#hostJobs.delete(id)
+      if (error instanceof JournalWriteError) {
+        // This round already reads running. It has no opening replay and must not wait for a watcher.
+        await this.#stall(id, `The job journal could not be saved. No further work was sent. ${error.message}`)
+        return
+      }
+      if (role.kind === 'consent' && !(error instanceof StopPending)) {
+        const output: FlowStepOutput = { ...identity, outcome: error instanceof HostJobExpired ? 'expired' : 'refused',
+          artifacts: [], endedAt: this.#now(), reason: error instanceof Error ? error.message : 'The question could not be verified.' }
+        await this.#stepRecorder.append({ ...identity, phase: 'terminal', output })
+        await this.#completeHost(output)
+        return
+      }
+      if (error instanceof HostJobExpired) {
+        const output: FlowStepOutput = { ...identity, outcome: 'expired', artifacts: [], endedAt: this.#now(), reason: 'The job expired before launch.' }
+        await this.#stepRecorder.append({ ...identity, phase: 'terminal', output })
+        await this.#completeHost(output)
+        return
+      }
+      throw error
+    }
+  }
+
+  /** Rebuild observations before the ordinary scheduler can see this run. */
+  async #restoreHost(run: StoredFlowExecution): Promise<void> {
+    if (this.#hostSteps?.recorder) {
+      for (const event of run.steps ?? []) await this.#hostSteps.recorder.append(structuredClone(event))
+    }
+    const round = run.rounds.at(-1)
+    const role = policyOf(run).roles.find(one => one.id === round?.role)
+    const question = run.steps?.find(event => event.phase === 'started' && event.kind === 'consent' && event.card === round?.cards[0])
+    if (question?.phase === 'started' && question.consentId && question.consent &&
+      !run.steps?.some(event => event.phase === 'terminal' && event.operation === question.operation)) {
+      const { run: id, operation, card, role: name, kind } = question
+      const identity = { run: id, operation, card, role: name, kind }
+      const output = await this.#hostSteps?.consent?.recover?.(identity, question.consentId, question.consent)
+      if (output) await this.#stepRecorder.append({ ...identity, phase: 'terminal', output })
+    }
+    if (!question && role?.kind === 'consent') {
+      const plan = run.steps?.find(event => event.phase === 'prepared' && event.card === round?.cards[0])
+      if (plan && !run.steps?.some(event => event.phase === 'terminal' && event.operation === plan.operation)) {
+        const { run: id, operation, card, role: name, kind } = plan
+        await this.#hostSteps?.consent?.recover?.({ run: id, operation, card, role: name, kind }, sourceDigest(JSON.stringify([id, operation])))
+      }
+    }
+    if (run.state !== 'running' && owesJobOutput(run)) await this.#recoverHostJob(run)
+    if (this.#get(run.id).state === 'stalled') await this.#providersCurrent(this.#get(run.id))
+    if (run.state !== 'running') return
+    const steps = this.#get(run.id).steps
+    const unspent = steps?.find(event => event.kind === 'consent' && event.phase === 'terminal' &&
+      event.output.outcome === 'yes' && !steps?.some(other => other.phase === 'consent-consumed' && other.operation === event.operation))
+    if (unspent) {
+      await this.#inspect(run.id, 'Approval was recorded, but the job launch was not confirmed. Inspect its effects before starting a new run.')
+      if (owesJobOutput(run)) await this.#recoverHostJob(this.#get(run.id))
+    } else if (role?.kind === 'consent' && round && round.state !== 'closed') {
+      const terminal = steps?.find(event => event.card === round.cards[0] && event.phase === 'terminal')
+      if (terminal?.phase === 'terminal') await this.#completeHost(terminal.output)
+      else await this.#inspect(run.id, 'The pending question was withdrawn when the desk restarted. Start a new run to ask again.')
+    } else if (role?.kind === 'job' && round?.state === 'opening') {
+      await this.#inspect(run.id, 'The job launch was interrupted. Inspect its effects before starting a new run.')
+    } else if (role?.kind !== 'job' || round?.state !== 'running') {
+      await this.#providersCurrent(run)
+    }
+  }
+
+  /** Reconcile only the exact reservation, never restart external work after a crash. */
+  async #recoverHostJob(run: StoredFlowExecution): Promise<void> {
+    const round = run.rounds.at(-1)
+    if (!round || (round.state !== 'running' && run.state === 'running') || this.#hostJobs.has(run.id)) return
+    const role = policyOf(run).roles.find(one => one.id === round.role)
+    if (role?.kind !== 'job') return
+    const card = round.cards[0]!
+    const identity: FlowStepIdentity = { run: run.id, operation: flowOperation(run.id, round.n, role.id), card, role: role.id, kind: 'job' }
+    const events = run.steps?.filter(event => event.operation === identity.operation) ?? []
+    const prepared = events.find(event => event.phase === 'prepared')
+    const started = events.find(event => event.phase === 'started')
+    const job = await this.#hostSteps?.lookup?.(identity)
+    const guard = policyOf(run).roles.find(one => one.kind === 'consent' && one.consent.for === role.id)
+    if (guard && job?.state !== 'cancelled' && job?.state !== 'interrupted' && !run.steps?.some(event => event.phase === 'consent-consumed' && event.targetOperation === identity.operation &&
+      event.operation === flowOperation(run.id, round.n - 1, guard.id))) {
+      await this.#inspect(run.id, 'Approval consumption was not confirmed. Inspect the job before starting a new run.')
+      return
+    }
+    if (!prepared || !started) {
+      await this.#inspect(run.id, 'The job launch was not confirmed. Inspect its effects before starting a new run.')
+      return
+    }
+    if (!job) {
+      await this.#inspect(run.id, 'The job record is missing. Inspect its effects before starting a new run.')
+      return
+    }
+    if (!validFlowJob(job) || job.id !== started.jobId || job.startedBy !== 'flow' || job.flow?.run !== run.id ||
+      job.flow.card !== card || job.flow.kind !== 'job' || job.flow.role !== role.id || job.flow.operation !== identity.operation ||
+      job.project !== run.stepProject || job.plugin !== role.job.plugin || job.kind !== role.job.kind || job.endedAt === undefined ||
+      job.state === 'running' || job.state === 'queued') {
+      await this.#inspect(run.id, 'The job record is uncertain. Inspect its effects before starting a new run.')
+      return
+    }
+    const output = jobOutput(identity, job, job.endedAt >= prepared.deadline, this.#hostSteps?.artifactFacts?.(job))
+    const terminal = events.find(event => event.phase === 'terminal')
+    if (!terminal) await this.#stepRecorder.append({ ...identity, phase: 'terminal', output })
+    else {
+      // Historical metadata may outlive its bytes. Compare immutable job facts only.
+      const { artifactFacts: _saved, ...saved } = terminal.output
+      const { artifactFacts: _live, ...live } = output
+      if (!isDeepStrictEqual(saved, live)) {
+        await this.#inspect(run.id, 'The saved job outcome disagrees with its Flow record. Inspect the job before starting a new run.')
+        return
+      }
+    }
+    await this.#completeHost(terminal?.output ?? output)
+  }
+
+  async #settleHost(identity: FlowStepIdentity, job: PluginJob, expired: boolean): Promise<void> {
+    const { run: id, card, operation } = identity
+    const run = this.#get(id)
+    if (this.#disposed || !run.rounds.at(-1)?.cards.includes(card)) return
+    if (!run.steps?.some(step => step.operation === operation && step.phase === 'started' && step.jobId === job.id) ||
+      run.steps.some(step => step.operation === operation && step.phase === 'terminal')) return
+    this.#hostJobs.delete(id)
+    const output = jobOutput(identity, job, expired, this.#hostSteps?.artifactFacts?.(job))
+    // A cancelled job can settle after Stop. Keep its result without handing out work.
+    await this.#stepRecorder.append({ ...identity, phase: 'terminal', output })
+    await this.#completeHost(output)
+  }
+
+  async #completeHost(output: FlowStepOutput, released?: StoredFlowExecution['intake']): Promise<void> {
+    const { run: id, card, outcome } = output
+    const run = this.#get(id)
+    if (this.#disposed || this.#stopRequests.has(id) || run.state !== 'running') return
+    // Live settlement and restart both retain the terminal record until release.
+    if (output.kind === 'job' && outcome === 'cancelled' && run.intake?.dispatchHeld && !released) return
+    const hardStop = !canRouteFlowStep(output.kind, outcome)
+    if (hardStop) {
+      await this.#finish(id, 'stopped', output.reason ?? `The ${output.kind} step was ${outcome}.`, { kind: output.kind, card, outcome }, released)
+    }
+    const context = stepHandoff(this.#team.stateFor(run.goal).intents, card,
+      run.steps?.flatMap(step => step.phase === 'terminal' ? [step.output] : []) ?? [])
+    const current = this.#team.stateFor(run.goal).intents.find(one => one.id === card)
+    if (current?.hostStep !== output.kind) throw new Error('The saved host card does not match this operation.')
+    if (!done(current)) await this.#team.intentAction(run.goal, card, 'done', output.reason, outcome, context, undefined, { kind: 'flow', name: run.document.flow.name })
+    const saved = this.#team.stateFor(run.goal).intents.find(one => one.id === card)
+    if (saved?.state !== 'done' || saved.outcome !== outcome) throw new Error('The host card could not be saved.')
+    if (!hardStop && !this.#stopRequests.has(id)) await this.#advance(id)
   }
 
   /**
@@ -4234,6 +4796,7 @@ export class FlowExecutions {
       return 'This flow was stopped before this turn was handed over.'
     }
     if (this.#get(id).lead && !await this.#mayDispatch(id)) { await turn('uncertain'); return 'lead-dispatch-refused' }
+    if (this.#get(id).stepProject && !await this.#providersCurrent(this.#get(id))) throw new StopPending()
     try {
       const order = this.#cardOrder(this.#get(id), cardNow(), binding, seat.session)
       await this.#port.order(seat, lead ? `${lead}\n\n${order}` : order)
@@ -4614,6 +5177,89 @@ export class FlowExecutions {
     }
   }
 
+  #pullRequestRound(id: string): FlowRoundState | undefined {
+    const run = this.#runs.get(id)
+    if (this.#disposed || run?.state !== 'running' || run.intake?.dispatchHeld) return
+    const round = run.rounds.at(-1)
+    if (round?.state === 'waiting-evidence' && round.pullRequestWait !== undefined && !this.#continued(run)) return round
+  }
+
+  #syncPullRequestPoll(id: string): void {
+    if (!this.#port.lookForPullRequest) return
+    if (this.#pullRequestRound(id)) this.#pullRequestWaits.add(id)
+    else this.#pullRequestWaits.delete(id)
+    if (this.#pullRequestWaits.size > 0 && !this.#pullRequestPoll) {
+      this.#pullRequestPoll = setInterval(() => { void this.#pollPullRequests() }, POLL_INTERVAL_MS)
+      this.#pullRequestPoll.unref()
+    } else if (this.#pullRequestWaits.size === 0 && this.#pullRequestPoll) {
+      clearInterval(this.#pullRequestPoll)
+      this.#pullRequestPoll = null
+    }
+  }
+
+  async #pollPullRequests(): Promise<void> {
+    if (this.#pollingPullRequests) return
+    this.#pollingPullRequests = true
+    try {
+      // Queue one poll at a time so an immediate look can run before the
+      // rest of the sweep. Recheck that each wait is live before reading it.
+      for (const id of [...this.#pullRequestWaits]) {
+        this.#syncPullRequestPoll(id)
+        await this.lookForPullRequest(id).catch(error => {
+          this.#port.log('a flow could not re-read its pull request wait', { run: id, error: String(error) })
+        })
+      }
+    } finally {
+      this.#pollingPullRequests = false
+    }
+  }
+
+  watchingPullRequest(goal: string, cwd: string): boolean {
+    for (const id of this.#pullRequestWaits) {
+      const run = this.#runs.get(id)
+      if (run?.goal !== goal) continue
+      const card = this.#pullRequestRound(id)?.pullRequestWait
+      if (card !== undefined && this.#seatForCard(run, card).seat?.checkout.cwd === cwd) return true
+    }
+    return false
+  }
+
+  /** An immediate and a scheduled look share the same in-flight read for this wait. */
+  async lookForPullRequest(id: string): Promise<void> {
+    const run = this.#runs.get(id)
+    const round = this.#pullRequestRound(id)
+    const card = round?.pullRequestWait
+    if (!run || !round || card === undefined || !this.#port.lookForPullRequest) return
+    const key = JSON.stringify([id, round.n, card])
+    const pending = this.#pullRequestLooks.get(key)
+    if (pending) return pending
+    const current = () => {
+      const latest = this.#pullRequestRound(id)
+      return latest?.n === round.n && latest.pullRequestWait === card && !this.#stopRequests.has(id)
+    }
+    const advance = () => this.#queue.within(id, async () => {
+      if (current()) await this.#advance(id)
+    })
+    const writer = this.#writer(run, card)
+    const work = this.#pullRequestReads.within('desk', async () => {
+      if (!current()) return
+      // A review-first run resolves its external pull request when judging
+      // the rule. Let that existing read do the work for this kind of wait.
+      if (!writer) return advance()
+      try {
+        const { subjects: [subject] } = await this.#heads(run, [card])
+        if (subject && subject.checkout.branch !== null &&
+            await this.#port.hasGitHubRemote?.(subject.checkout.cwd) !== false && current()) {
+          await this.#port.lookForPullRequest?.(run.goal, subject, current)
+        }
+      } catch (error) {
+        this.#port.log('a flow could not look for its pull request', { run: id, error: String(error) })
+      }
+    }).then(() => writer ? advance() : undefined).finally(() => this.#pullRequestLooks.delete(key))
+    this.#pullRequestLooks.set(key, work)
+    return work
+  }
+
   /** What the last closed-or-closing round decides, recomputed from the board every time it is asked. */
   async #decision(run: StoredFlowExecution, round: FlowRoundState): Promise<{ decision: RuleDecision; completed: number[] } | null> {
     const board = this.#team.stateFor(run.goal)
@@ -4635,6 +5281,7 @@ export class FlowExecutions {
   }
 
   async #advance(id: string): Promise<void> {
+    if (this.#restoring.has(id) || this.#stopRequests.has(id)) return
     let run = this.#get(id)
     if (run.state !== 'running' || this.#continued(run)) return
     if (run.goal === '') return
@@ -4674,12 +5321,18 @@ export class FlowExecutions {
       }
       // Waiting is said, never silent: the run's status names what its rule waits for.
       const reason = `Rule ${found.decision.rule.id}: ${found.decision.reason ?? 'Waiting for its evidence.'}`
-      if (last.state !== 'waiting-evidence' || run.reason !== reason) {
-        await this.#put({ ...this.#round(run, { ...last, state: 'waiting-evidence' }), reason })
-      }
+      const { pullRequestWait } = found.decision
+      if (last.state !== 'waiting-evidence' || run.reason !== reason || last.pullRequestWait !== pullRequestWait) {
+        const { pullRequestWait: _prior, ...round } = last
+        await this.#put({ ...this.#round(run, { ...round, state: 'waiting-evidence',
+          ...(pullRequestWait === undefined ? {} : { pullRequestWait }) }), reason })
+      } else this.#syncPullRequestPoll(run.id)
       return
     }
-    if (last.state !== 'closed') run = await this.#put({ ...this.#round(run, { ...last, state: 'closed' }), reason: null })
+    if (last.state !== 'closed') {
+      const { pullRequestWait: _prior, ...round } = last
+      run = await this.#put({ ...this.#round(run, { ...round, state: 'closed' }), reason: null })
+    }
     if (run.findings) {
       /* The close is journaled, then processed outside this queue, and no
          round opens until its processing is recorded: a restart that finds
@@ -4705,6 +5358,17 @@ export class FlowExecutions {
         return
       }
     }
+    const failed = run.steps?.find(step => step.phase === 'terminal' && step.output.outcome === 'failed')
+    if (failed) {
+      const rule = found.decision.kind === 'fire' ? found.decision.rule : null
+      const diagnostic = rule && last.cards.includes(failed.card) &&
+        (rule.when?.every ?? rule.when?.any)?.includes('failed') &&
+        policyOf(run).roles.some(role => role.id === rule.then.role && role.kind === 'agent')
+      if (!diagnostic) {
+        await this.#finish(id, 'stopped', `Job #${failed.card} failed.`, { kind: 'job', card: failed.card, outcome: 'failed' })
+        return
+      }
+    }
     if (found.decision.kind === 'none') {
       // Led by the card's own title, not only its role: an outcome no rule
       // routes is not a mistake to hunt down — it is how this flow stops for
@@ -4727,10 +5391,12 @@ export class FlowExecutions {
     await this.#open(id, found.decision.rule.then, { key: `after:${last.n}:${found.decision.rule.id}`, evidence: found.decision.evidence }, found.completed)
   }
 
-  async #finish(id: string, state: 'settled' | 'stopped', reason: string, end: FlowExecutionEnd = { kind: 'stopped', by: 'desk' }): Promise<void> {
+  async #finish(id: string, state: 'settled' | 'stopped', reason: string, end: FlowExecutionEnd = { kind: 'stopped', by: 'desk' },
+    released?: StoredFlowExecution['intake']): Promise<void> {
     const run = this.#get(id)
     if (run.state === 'settled' || run.state === 'stopped') return
     await this.#put({ ...run, state, reason, end,
+      ...(released ? { intake: released } : {}),
       ...(state === 'stopped' ? { rounds: run.rounds.map(round => round.state === 'closed' ? round : { ...round, state: 'closed' as const }) } : {}),
     })
     await this.#finishCleanup(run, state, id)
@@ -4767,11 +5433,12 @@ export class FlowExecutions {
   async #abandonStoppedPeople(id: string): Promise<void> {
     const run = this.#get(id)
     if (run.state !== 'stopped' || run.goal === '') return
-    const people = new Set(policyOf(run).roles.filter(role => role.kind === 'person').map(role => role.id))
+    const people = new Set(policyOf(run).roles.filter(role => role.kind === 'person' || role.kind === 'job' || role.kind === 'consent').map(role => role.id))
     const owned = new Set(run.rounds.filter(round => people.has(round.role)).flatMap(round => round.cards))
     for (const card of this.#team.stateFor(run.goal).intents) {
       if (!owned.has(card.id) || done(card)) continue
-      await this.#team.intentAction(run.goal, card.id, 'abandon', run.reason ?? undefined)
+      await this.#team.intentAction(run.goal, card.id, 'abandon', run.reason ?? undefined, undefined, undefined, undefined,
+        card.hostStep ? { kind: 'flow', name: run.document.flow.name } : undefined)
       // The window's board action rolls back a failed save without throwing.
       // Stop must report that failure so its existing Retry stop stays available.
       const saved = this.#team.stateFor(run.goal).intents.find(one => one.id === card.id)
@@ -4782,9 +5449,14 @@ export class FlowExecutions {
   async stop(id: string, why = 'the person stopped this flow', by: 'person' | 'desk' = 'person'): Promise<FlowExecution> {
     this.#get(id)
     this.#stopRequests.set(id, (this.#stopRequests.get(id) ?? 0) + 1)
+    const withdrawal = this.#hostSteps?.consent?.withdraw?.(id)
+    this.#hostJobs.get(id)?.abort()
     let ended = false
     try {
       this.#interruptRunChecks(id)
+      // The terminal callback queues its record before this barrier clears.
+      // Never wait inside the run queue or for an answer that already won.
+      if (withdrawal) await withdrawal
       const tasks = await this.#queue.within(id, async () => {
         // A retry ahead of Stop may only now have created its controller.
         this.#interruptRunChecks(id)
@@ -4807,18 +5479,78 @@ export class FlowExecutions {
       return execution
     } finally {
       const pending = this.#stopRequests.get(id)! - 1
+      // A failed provider stop must never give dispatch back to a replacement plugin.
+      const fenced = !ended && by === 'desk' && !!this.#get(id).stepProject
+      if (fenced) {
+        await this.#queue.within(id, () => this.#stall(id, 'The plugin stop could not be saved. Inspect its effects before starting a new run.'))
+      }
       if (pending === 0) this.#stopRequests.delete(id)
       else this.#stopRequests.set(id, pending)
       /* A Stop that did not take leaves the run going, and what it held back —
          a completion's rule, a round half opened — was only deferred: it is
          owed its turn, and nothing else will bring it. Harmless when another
          Stop is pending: that one ends the run, or fails and comes here. */
-      if (!ended) {
-        void this.#queue.within(id, () => this.#advance(id)).catch((error: unknown) => {
+      if (!ended && !fenced) {
+        void this.#queue.within(id, async () => {
+          const run = this.#get(id)
+          const round = run.rounds.at(-1)
+          // A committed answer can arrive after this cleanup. Close its
+          // aborted round now and let settlement retain the actual answer.
+          if (round?.state === 'running' && policyOf(run).roles.some(role => role.id === round.role && role.kind === 'consent')) {
+            const terminal = run.steps?.find(step => step.phase === 'terminal' && round.cards.includes(step.card))
+            if (terminal?.phase === 'terminal' && terminal.output.outcome !== 'yes') await this.#completeHost(terminal.output)
+            else if (this.#hostJobs.get(id)?.signal.aborted) {
+              await this.#finish(id, 'stopped', why, { kind: 'stopped', by })
+              await this.#abandonStoppedPeople(id)
+            } else await this.#advance(id)
+            return
+          }
+          await this.#advance(id)
+        }).catch((error: unknown) => {
           this.#port.log('a flow could not go on after its stop failed', { run: id, error: error instanceof Error ? error.message : String(error) })
         })
       }
     }
+  }
+
+  /**
+   * A person stops one Seat: what it asked is withdrawn, its turn is ended
+   * and it leaves by the release every Seat leaves by — a turn that cannot be
+   * interrupted finishes first, and its conversation is kept.
+   *
+   * A Seat that still holds a card of a running run cannot be let go quietly:
+   * that card is that Seat's alone (`#reArm`), so the run is stalled for the
+   * person first, durably. Recorded before the interrupt, it also means the
+   * turn this ends finds a run that hands its card back to nobody. Only that
+   * case waits for the run's own queue; a Seat whose round is over has nothing
+   * of the run's to settle, so it never waits behind a check the run is on.
+   */
+  async stopSeat(goal: string, id: string): Promise<void> {
+    const seat = this.#port.seatOf(id)
+    if (!seat || seat.board !== goal || seat.restored) throw new Error('That Seat is not kept on this Team.')
+    // Already closed: the release itself finishes whatever an earlier one left undone.
+    if (seat.closed) { await this.#port.release(goal, id); return }
+    const runs = [...this.#runs.values()].filter((run) => run.goal === goal && run.rounds.some((round) => round.seats.includes(id)))
+    const live = runs.find((run) => (run.state === 'running' || run.state === 'stalled') &&
+      run.rounds.some((round) => round.state !== 'closed' && round.seats.includes(id)))
+    // A Seat no run opened has no run to wait on, so its Team stands in for one: it owns no card of any round.
+    if (!live) { await this.#release(goal, [id], true, runs.at(-1)?.id ?? goal, true); return }
+    await this.#queue.within(live.id, async () => {
+      // The card it was handed, too: one it blocked itself carries no claim, and is still this Seat's alone.
+      const now = this.#get(live.id)
+      const past = new Set(now.rounds.filter((round) => round.n <= (now.intake?.supersededThrough ?? 0)).flatMap((round) => round.cards))
+      const handed = now.operations.flatMap((one) => one.kind === 'seat' && one.seat === id && one.card !== null ? [one.card] : [])
+      const held = new Set([...handed, this.#claimOf(goal, seat, this.#cardsOf(live.id))?.card])
+      const card = this.#team.stateFor(goal).intents.find((one) => held.has(one.id) && !past.has(one.id) && !done(one))
+      if (card) {
+        const reason = `You stopped ${seat.agent?.name ?? seat.seatLabel} while it held card #${card.id}, so this run waits for you. Stop the run, or run it again.`
+        const run = this.#get(live.id)
+        // A run already waiting for something else could go on once that is answered, with nobody left on this card.
+        if (run.state === 'stalled') await this.#put({ ...run, reason, end: { kind: 'stalled' } })
+        else await this.#stall(live.id, reason)
+      }
+      await this.#release(goal, [id], true, live.id, true)
+    })
   }
 
   /** Capture an exact trigger-owned run generation without changing it. */
@@ -5451,6 +6183,18 @@ export class FlowExecutions {
       }
       if (run.legacyRun) continue
       this.#runs.set(run.id, run)
+      if (run.stepProject && run.state === 'running') this.#restoring.add(run.id)
+      if (run.stepProject && (run.state === 'settled' || run.state === 'stopped') && !owesJobOutput(run)) this.#hostSteps?.release(run.id)
+      else for (const step of run.steps ?? []) if (step.phase === 'started' && step.jobId) this.#hostSteps?.retain?.(run.id, step.jobId)
+    }
+    // All associations are retained before replay or any cleanup can run.
+    for (const run of this.#runs.values()) {
+      if (!run.stepProject) continue
+      this.#hostSteps?.consent?.withdraw?.(run.id)
+      await this.#queue.within(run.id, () => this.#restoreHost(run)).catch(async (error: unknown) => {
+        this.#port.log('a Flow step could not be restored', { run: run.id, error: String(error) })
+        await this.#stall(run.id, 'The Flow step record could not be restored. Inspect the run before continuing.')
+      })
     }
     // A durable abort and its cleanup intent are one write. Retry even a stopped run,
     // and keep the intent pending if deletion or its completion write fails again.
@@ -5624,6 +6368,16 @@ export class FlowExecutions {
            it, never a second time here. */
         const seated = this.#openCardSeatings(run.id)
         const turns = new Map(this.#get(run.id).operations.filter((one) => one.kind === 'turn').map((one) => [one.key, one.state]))
+        if (this.#restoring.has(run.id)) {
+          try {
+            await this.#recoverHostJob(this.#get(run.id))
+            this.#restoring.delete(run.id)
+          } catch (error) {
+            await this.#stall(run.id, `The job outcome could not be recorded. Inspect the run before continuing. ${String(error)}`)
+            return
+          }
+        }
+        if (this.#get(run.id).state !== 'running') return
         await this.#advance(run.id)
         const handed = (card: number | null): boolean => this.#get(run.id).operations
           .some((one) => one.kind === 'turn' && one.card === card && turns.get(one.key) !== one.state)

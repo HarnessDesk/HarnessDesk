@@ -71,7 +71,7 @@ export const settingsGroups = (snapshot: AppSnapshot, runtime: RuntimeInfo, inte
       { id: 'permissions', label: 'Permissions', icon: <ShieldIcon size={16} />, keywords: ['git', 'push', 'pull request', 'gateway', 'record', 'approve', 'approval', 'sandbox', 'rules', 'deny', 'allow', 'commands', 'file changes', 'network', 'ceiling', 'ceilings', 'held', 'asked', 'clients', 'command-line', 'answer'] },
       { id: 'computer', label: 'Computer use', icon: <CanvasHandIcon size={16} />, keywords: ['mac', 'native apps', 'accessibility', 'screen recording', 'allow', 'deny', 'permissions', 'computer', 'desktop', 'stop'] },
       { id: 'simulator', label: 'Simulator', icon: <ModelIcon size={16} />, keywords: ['ios', 'iphone', 'ipad', 'xcode', 'devices', 'default simulator', 'boot', 'runtime'] },
-      { id: 'browser', label: 'Browser', icon: <GlobeIcon size={16} />, keywords: ['pane', 'chrome', 'links', 'window', 'profile', 'cookies', 'logins', 'browsing data'] },
+      { id: 'browser', label: 'Browser', icon: <GlobeIcon size={16} />, keywords: ['pane', 'chrome', 'links', 'window', 'profile', 'cookies', 'logins', 'saved sign-ins', 'password', 'one-time code', 'browsing data'] },
     ] },
   ]
 }

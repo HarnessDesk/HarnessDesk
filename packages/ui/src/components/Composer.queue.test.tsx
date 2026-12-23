@@ -167,6 +167,7 @@ const mount = ({
     recoverableDrafts: mockRecoveries,
   }
   mountedStore = {
+    reachFor: () => {},
     subscribe: (listener: () => void) => { mountedListeners.add(listener); return () => mountedListeners.delete(listener) },
     refreshWorkspaceGit: vi.fn(async () => {}),
     getSnapshot: () => mountedSnapshot,
@@ -1124,6 +1125,7 @@ it('a wrapped Seat cannot type or send, and has nothing to stop when no turn is 
  wrapIt()
  expect(textarea().disabled).toBe(true)
  expect(textarea().placeholder).toBe('This Team is wrapped')
+ expect(sends()).toHaveLength(1)
  expect(sends().every(one=>one.disabled)).toBe(true)
  expect(stop()).toBeNull()
 })
@@ -1139,8 +1141,7 @@ it('a wrapped Seat cannot type, send or queue while a turn runs, but can still s
  expect(button).not.toBeNull()
  expect(button!.disabled).toBe(false)
  expect(button!.title).toBe('Stop this turn (Esc)')
- // The corner is one coin wide and clips a second, so a refused send drawn beside Stop would hide the Stop that
- // works: with a turn running the corner is Stop's alone, and the placeholder above says why nothing can be sent.
+ // The placeholder explains why sending is unavailable. Stop is the only action in the corner.
  expect(sends()).toHaveLength(1)
  expect(sends()[0]).toBe(button)
  expect(button!.parentElement).toBe(container.querySelector('[data-composer-track="send"]'))

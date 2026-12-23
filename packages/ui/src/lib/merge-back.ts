@@ -117,6 +117,11 @@ export interface MergeBackSeen {
   readonly error: string | null
 }
 
+/** The merge itself, under way: the offer from before it would read as if it had not been taken. */
+export const mergeBackMergingView = (base: string): MergeBackView => ({
+  kind: 'pending', tone: 'neutral', message: `Merging into ${base}…`, choices: [],
+})
+
 /**
  * The one thing the notice says while an answer it handed the agent is under
  * way — the commit, or the conflicts — and the merge armed behind it. The read

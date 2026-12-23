@@ -669,3 +669,284 @@ test('“Send now” between a held turn’s end and the agent saying it is idle
   assert.deepEqual(prompts(harness, session.id), ['the first thing', 'third'])
   assert.deepEqual(queueOf(client)?.messages.map(text), ['second'])
 })
+
+const REASON = 'I declined that: use the staging database'
+const queueReason = (client: Client, id: string, words = REASON) => client.call('turn/queue', {
+  runtime: FAKE_RUNTIME_ID, sessionId: id, input: [{ type: 'text', text: words }], afterDeny: true,
+}) as Promise<{ queuedId: string | null; sent: boolean }>
+
+test('a refusal’s reason goes next, past the hold that the refusal’s own end of the turn puts on the queue', async (t) => {
+  const harness = await start({}, undefined, new FakeRuntime({ capabilities: { steer: false } }))
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+
+  // Refused mid-turn: the reason waits at the head, ahead of what was typed before it.
+  const result = await queueReason(client, session.id)
+  assert.equal(result.sent, false)
+  await client.until(() => queueOf(client)?.messages.length === 3)
+  assert.deepEqual(queueOf(client)?.messages.map(text), [REASON, 'second', 'third'])
+
+  // The agent ends the turn on the refusal, as some do: the turn reads as stopped, and the reason still goes.
+  await live.interrupt()
+  await client.until(() => prompts(harness, session.id).length === 2)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', REASON])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
+  assert.equal(queueOf(client)?.status, 'waiting')
+})
+
+test('a reason that arrives after the refusal already ended the turn goes first and releases the held queue', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  await live.interrupt()
+  await client.until(() => queueOf(client)?.status === 'paused')
+
+  await queueReason(client, session.id)
+  await client.until(() => prompts(harness, session.id).length === 2)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', REASON])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
+  assert.equal(queueOf(client)?.status, 'waiting')
+})
+
+test('a Stop pressed after a refusal’s reason still holds the queue, the reason first in it', async (t) => {
+  const harness = await start({}, undefined, new FakeRuntime({ capabilities: { steer: false } }))
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  await queueReason(client, session.id)
+  await client.until(() => queueOf(client)?.messages.length === 3)
+
+  // The agent carried on after the refusal; the person then stops it, which always holds.
+  await client.call('turn/interrupt', { runtime: FAKE_RUNTIME_ID, sessionId: session.id })
+  await client.until(() => queueOf(client)?.status === 'paused')
+  assert.deepEqual(queueOf(client)?.messages.map(text), [REASON, 'second', 'third'])
+  assert.deepEqual(prompts(harness, session.id), ['the first thing'])
+})
+
+test('a refusal’s reason joins the turn that asked, where the agent can take a message during one (#2832)', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+
+  const result = await queueReason(client, session.id)
+  assert.deepEqual(result, { queuedId: null, sent: true })
+  // The person's own words, in this turn; nothing stopped, and what was typed before still waits for its end.
+  assert.deepEqual(live.steers.map(one => ({ text: one.input[0]?.type === 'text' && one.input[0].text, relayed: one.relayed })), [{ text: REASON, relayed: false }])
+  assert.equal(harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))!.running.size, 1)
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
+  assert.equal(queueOf(client)?.status, 'waiting')
+})
+
+test('a refusal’s reason the turn would not take waits at the head and goes when the turn ends (#2832)', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  live.steer = async () => { throw new Error('This turn takes no message.') }
+
+  const result = await queueReason(client, session.id)
+  assert.equal(result.sent, false)
+  assert.ok(result.queuedId)
+  await client.until(() => queueOf(client)?.messages.length === 3)
+  assert.deepEqual(queueOf(client)?.messages.map(text), [REASON, 'second', 'third'])
+  assert.deepEqual(prompts(harness, session.id), ['the first thing'])
+
+  await live.interrupt()
+  await client.until(() => prompts(harness, session.id).length === 2 && queueOf(client)?.messages.length === 2)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', REASON])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
+})
+
+test('a Stop pressed while a refusal’s reason is on its way into the turn holds it with the rest (#2832)', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  let refuse: (error: Error) => void = () => {}
+  let joinOnly: boolean | undefined
+  const reached = new Promise<void>(resolve => {
+    live.steer = (_input, opts) => new Promise<void>((_, reject) => { joinOnly = opts?.joinOnly; refuse = reject; resolve() })
+  })
+
+  const reason = queueReason(client, session.id)
+  await reached
+  // The queue holds these words, so the agent's side must not open a turn with them once the turn is over.
+  assert.equal(joinOnly, true)
+  await client.call('turn/interrupt', { runtime: FAKE_RUNTIME_ID, sessionId: session.id })
+  await client.until(() => client.events.some(event => event.type === 'turn/completed'))
+  refuse(new Error('The turn has ended.'))
+  assert.equal((await reason).sent, false)
+  await client.until(() => queueOf(client)?.status === 'paused')
+  assert.deepEqual(queueOf(client)?.messages.map(text), [REASON, 'second', 'third'])
+  assert.deepEqual(prompts(harness, session.id), ['the first thing'])
+})
+
+test('a turn that ends on its own while a refusal’s reason is on its way still gets it next (#2832)', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  let refuse: (error: Error) => void = () => {}
+  const reached = new Promise<void>(resolve => {
+    live.steer = () => new Promise<void>((_, reject) => { refuse = reject; resolve() })
+  })
+
+  const reason = queueReason(client, session.id)
+  await reached
+  // The agent took the refusal as the end of its turn.
+  await live.interrupt()
+  await client.until(() => client.events.some(event => event.type === 'turn/completed'))
+  refuse(new Error('The turn has ended.'))
+  await reason
+  await client.until(() => prompts(harness, session.id).length === 2 && queueOf(client)?.messages.length === 2)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', REASON])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
+})
+
+test('what waited behind a refusal’s reason is released when the turn ends as it takes the reason (#2832)', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  let take: () => void = () => {}
+  const reached = new Promise<void>(resolve => {
+    live.steer = () => new Promise<void>(taken => { take = taken; resolve() })
+  })
+
+  const reason = queueReason(client, session.id)
+  await reached
+  await live.interrupt()
+  await client.until(() => queueOf(client)?.status === 'paused')
+  take()
+  assert.deepEqual(await reason, { queuedId: null, sent: true })
+  await client.until(() => prompts(harness, session.id).length === 2 && queueOf(client)?.messages.length === 1)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', 'second'])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['third'])
+  assert.equal(queueOf(client)?.status, 'waiting')
+})
+
+test('two refusals’ reasons join the turn one after the other (#2832)', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  const steered: string[] = []
+  let take: () => void = () => {}
+  const reached = new Promise<void>(resolve => {
+    live.steer = (input) => {
+      steered.push(input[0]?.type === 'text' ? input[0].text : '')
+      if (steered.length > 1) return Promise.resolve()
+      resolve()
+      return new Promise<void>(taken => { take = taken })
+    }
+  })
+
+  const first = queueReason(client, session.id)
+  await reached
+  const second = queueReason(client, session.id, 'I declined that: not this file')
+  await client.until(() => queueOf(client)?.messages.length === 4)
+  take()
+  assert.deepEqual(await first, { queuedId: null, sent: true })
+  assert.deepEqual(await second, { queuedId: null, sent: true })
+  assert.deepEqual(steered, [REASON, 'I declined that: not this file'])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
+  assert.equal(queueOf(client)?.status, 'waiting')
+})
+
+test('a second refusal is not taken for a Stop when the turn ends on its own (#2832)', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+  const steered: string[] = []
+  let refuse: (error: Error) => void = () => {}
+  const reached = new Promise<void>(resolve => {
+    live.steer = (input) => {
+      steered.push(input[0]?.type === 'text' ? input[0].text : '')
+      if (steered.length > 1) return Promise.resolve()
+      resolve()
+      return new Promise<void>((_, reject) => { refuse = reject })
+    }
+  })
+
+  const first = queueReason(client, session.id)
+  await reached
+  const second = queueReason(client, session.id, 'I declined that: not this file')
+  await client.until(() => queueOf(client)?.messages.length === 4)
+  await live.interrupt()
+  await client.until(() => client.events.some(event => event.type === 'turn/completed'))
+  refuse(new Error('The turn has ended.'))
+  await Promise.all([first, second])
+  // The first starts the next turn, the second joins it, and nothing is held for a Stop nobody pressed.
+  await client.until(() => queueOf(client)?.messages.length === 2)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', REASON])
+  assert.deepEqual(steered, [REASON, 'I declined that: not this file'])
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
+  assert.equal(queueOf(client)?.status, 'waiting')
+})
+
+test('a Stop holds every refusal’s reason still on its way (#2832)', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  let refuse: (error: Error) => void = () => {}
+  const steered: string[] = []
+  const reached = new Promise<void>(resolve => {
+    live.steer = (input) => {
+      steered.push(input[0]?.type === 'text' ? input[0].text : '')
+      resolve()
+      return new Promise<void>((_, reject) => { refuse = reject })
+    }
+  })
+
+  const first = queueReason(client, session.id)
+  await reached
+  const second = queueReason(client, session.id, 'I declined that: not this file')
+  await client.until(() => queueOf(client)?.messages.length === 2)
+  await client.call('turn/interrupt', { runtime: FAKE_RUNTIME_ID, sessionId: session.id })
+  await client.until(() => client.events.some(event => event.type === 'turn/completed'))
+  refuse(new Error('The turn has ended.'))
+  assert.equal((await first).sent, false)
+  assert.equal((await second).sent, false)
+  await client.until(() => queueOf(client)?.status === 'paused')
+  assert.deepEqual(queueOf(client)?.messages.map(text), [REASON, 'I declined that: not this file'])
+  assert.deepEqual(steered, [REASON])
+  assert.deepEqual(prompts(harness, session.id), ['the first thing'])
+})
+
+test('a refusal’s reason is never timed, and the flag is either set or absent', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session } = await busySession(client, harness)
+  const base = { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: REASON }] }
+  await assert.rejects(client.call('turn/queue', { ...base, afterDeny: true, sendAt: Date.now() + 60_000 }), /never at a time/)
+  await assert.rejects(client.call('turn/queue', { ...base, afterDeny: false }), /expected true/)
+  assert.equal(harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))!.queue.messages.length, 0)
+})

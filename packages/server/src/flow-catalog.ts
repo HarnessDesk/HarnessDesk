@@ -1,8 +1,9 @@
-import type { FlowEntry, FlowOrigin, FlowProblem, FlowUpdateResult } from '@harnessdesk/protocol'
+import type { FlowEntry, FlowOrigin, FlowProblem, FlowUpdateResult, PluginFlowSource } from '@harnessdesk/protocol'
 
 import { readShapeLayout } from './authoring/model.js'
 import { ConfinedTree } from './confined-tree.js'
 import { errnoOf, NOTHING_HERE } from './errno.js'
+import type { PluginFlows } from './plugin-flows.js'
 import { parseFlowPolicy } from './flow-policy.js'
 
 export type { FlowEntry, FlowOrigin } from '@harnessdesk/protocol'
@@ -13,6 +14,7 @@ const FLOW_NAME = /^[^/\\\0]+\.ya?ml$/i
 export const FLOW_DIR = '.harnessdesk/flows'
 
 export interface FlowCatalogOptions {
+  readonly plugins?: PluginFlows
   readonly userRoot?: string
   readonly builtinRoot?: string
   readonly confine: (root: string) => Promise<void>
@@ -25,6 +27,9 @@ export interface FlowCatalogOptions {
 }
 
 interface FoundFlow {
+  readonly display?: { readonly name?: string; readonly description?: string; readonly summary?: string }
+  readonly source?: string
+  readonly provider?: NonNullable<FlowEntry['provider']>
   readonly origin: FlowOrigin
   readonly name: string
   readonly id: string
@@ -95,7 +100,20 @@ const layer = async (origin: FlowOrigin, tree: () => Promise<ConfinedTree | null
   return found
 }
 
-/** Three trusted layers, where the nearest entry wins even when it is broken. */
+const pluginLayer = (plugins?: PluginFlows): FoundFlow[] => {
+  if (!plugins) return []
+  if (plugins.overflow) return [{ origin: 'plugin', id: '__limit__', name: 'Too many flows', path: '', tree: null, rel: '',
+    problem: 'Plugins may contribute at most 256 flows in total and 64 per plugin.' }]
+  const rows = plugins.rows()
+  return rows.map(row => {
+    const names = rows.filter(other => other.id === row.id).map(other => other.provider.name)
+    const problem = names.length > 1 ? `Multiple plugins provide this flow: ${names.join(', ')}.` : row.problem
+    const name = `${row.id}.yml`
+    return { ...row, origin: 'plugin', name, path: name, tree: null, rel: name, ...(problem ? { problem } : {}) }
+  })
+}
+
+/** Four layers, where the nearest entry wins even when it is broken. */
 export class FlowCatalog {
   readonly #options: FlowCatalogOptions
 
@@ -115,11 +133,14 @@ export class FlowCatalog {
   }
 
   async #all(project: ConfinedTree): Promise<FoundFlow[]> {
-    return (await Promise.all([
+    const [local, user, builtin] = await Promise.all([
       layer('project', async () => project, FLOW_DIR, this.#options.legacyStrict === true),
       layer('user', this.#host(this.#options.userRoot), ''),
       layer('builtin', this.#host(this.#options.builtinRoot), ''),
-    ])).flat()
+    ])
+    const plugins = this.#options.plugins
+    const visible = plugins?.overflow ? builtin.filter(row => !plugins.shadows(row.id)) : builtin
+    return [...local, ...user, ...pluginLayer(plugins), ...visible]
   }
 
   /** Every entry, each winner read once, with the source the winner was judged by. */
@@ -131,18 +152,22 @@ export class FlowCatalog {
       const [winner, ...shadows] = group
       let problem: string | null = winner!.problem ?? null
       let format: FlowEntry['format'] = null
-      let name = idOf(winner!.name)
-      let description: string | null = null
-      let summary: string | null = null
+      let name = winner!.display?.name ?? idOf(winner!.name)
+      let description: string | null = winner!.display?.description ?? null
+      let summary: string | null = winner!.display?.summary ?? null
       let source: string | null = null
       let frontDoor: FlowEntry['frontDoor'] = null
       let policy: FlowEntry['policy'] = null
-      if (!problem && winner!.tree) {
+      let inputs: FlowEntry['inputs'] = [], roles: FlowEntry['roles'] = []
+      let copyable = false
+      if (!problem && (winner!.tree || winner!.source !== undefined)) {
         try {
-          source = await readFlow(winner!.tree, winner!.rel)
+          source = winner!.source ?? await readFlow(winner!.tree!, winner!.rel)
           const parsed = parseFlowPolicy(source)
           problem = problemText(parsed.problems)
           format = parsed.document?.format ?? null
+          inputs = parsed.document?.flow.inputs ?? []
+          roles = parsed.document?.flow.roles.map(({ id, kind }) => ({ id, kind })) ?? []
           name = parsed.document?.flow.name ?? name
           description = parsed.document?.flow.description ?? null
           summary = parsed.document?.format === 'agents' ? parsed.document.flow.summary ?? null : null
@@ -150,8 +175,22 @@ export class FlowCatalog {
           // already exists to learn the entry's own name and description.
           if (parsed.document?.format === 'agents') {
             policy = parsed.document.flow
+            const provider = winner!.provider
+            if (provider) {
+              for (const role of policy.roles) {
+                const ref = role.kind === 'job' ? role.job : role.kind === 'consent' ? role.consent : null
+                if (ref && ref.plugin !== provider.id) {
+                  problem = `Role “${role.id}” names “${ref.plugin}”. A flow from ${provider.name} can use only its own jobs and actions.`
+                  break
+                }
+              }
+            }
             const front = readShapeLayout(parsed.document.flow).layout.frontDoor
             if (front) frontDoor = { order: front.order ?? null, contexts: front.contexts ?? null }
+          }
+          if (!problem && winner!.provider && roles.some(role => role.kind === 'check')) {
+            problem = 'A plugin Flow cannot run commands. Customize a project copy to add a check.'
+            copyable = true
           }
         } catch (error) {
           problem = messageOf(error)
@@ -159,8 +198,10 @@ export class FlowCatalog {
         }
       }
       result.push({
-        entry: { id: winner!.id, origin: winner!.origin, path: winner!.path, name, description, summary, format, problem, frontDoor, policy,
-          shadows: shadows.map((shadow) => ({ origin: shadow.origin, path: shadow.path })) },
+        entry: { id: winner!.id, origin: winner!.origin, path: winner!.path, name, description, summary, format, problem, frontDoor, policy, inputs, roles,
+          ...(copyable ? { copyable: true as const } : {}),
+          ...(winner!.provider ? { provider: winner!.provider } : {}),
+          shadows: shadows.map(({ origin, path, provider }) => ({ origin, path, ...(provider ? { provider } : {}) })) },
         source,
       })
     }
@@ -172,10 +213,12 @@ export class FlowCatalog {
   }
 
   /** Internal trusted resolution for updates; renderer input selects only an id and optional known layer. */
-  async locate(project: ConfinedTree, id: string, origin?: FlowOrigin): Promise<{ readonly entry: FlowEntry; readonly source: string }> {
+  async locate(project: ConfinedTree, id: string, origin?: FlowOrigin, purpose: 'run' | 'copy' = 'run'): Promise<{ readonly entry: FlowEntry; readonly source: string }> {
     const found = (await this.#entries(project)).find((one) => one.entry.id === id && (origin === undefined || one.entry.origin === origin))
     if (!found) throw new Error(`There is no flow called "${id}".`)
-    if (found.entry.problem || found.source === null) throw new Error(found.entry.problem ?? `There is no flow called "${id}".`)
+    if (found.source === null || (found.entry.problem && !(purpose === 'copy' && found.entry.copyable))) {
+      throw new Error(found.entry.problem ?? `There is no flow called "${id}".`)
+    }
     return { entry: found.entry, source: found.source }
   }
 
@@ -196,13 +239,16 @@ export class FlowCatalog {
 
   /**
    * A trigger's `opens: { flow }`, resolved by the same id and layer rules as
-   * every other catalogue read — project, then user, then built-in, the
+   * every other catalogue read — project, user, plugin, then built-in, the
    * nearest winning even when broken — with where the winner came from, so an
    * arm can bind which file it consented to.
    */
-  async resolve(root: string, id: string): Promise<{ readonly source: string; readonly origin: FlowOrigin; readonly path: string }> {
+  async resolve(root: string, id: string): Promise<{ readonly source: string; readonly origin: FlowOrigin; readonly path: string; readonly pluginSource?: PluginFlowSource }> {
     const found = await this.locate(await this.project(root), id)
-    return { source: found.source, origin: found.entry.origin, path: found.entry.path }
+    const { provider, origin, path } = found.entry
+    return { source: found.source, origin, path, ...(provider ? { pluginSource: {
+      root, id, plugin: provider.id, contributionId: provider.contributionId, revision: provider.revision,
+    } } : {}) }
   }
 
   async customize(root: string, id: string, token: string): Promise<FlowUpdateResult> {

@@ -111,6 +111,7 @@ const Attachment = ({
 type AttachmentMediaProps =
   | (React.ComponentProps<'span'> & { variant?: 'icon' | 'image' })
   | (React.ComponentProps<'img'> & { variant: 'picture'; fill?: boolean | 'width' })
+  | (React.ComponentProps<'video'> & { variant: 'video' })
 
 /**
  * The thumbnail or the file glyph. `image` is a framed tile an `<img>` fills.
@@ -123,8 +124,25 @@ type AttachmentMediaProps =
  * wall of it; a picture in a tile (`fill`) covers the tile.
  * With `fill="width"`, a tall screenshot scrolls within the same height
  * limit so its text stays readable and its caption stays close.
+ *
+ * `video` is a lone picture's moving counterpart: the `<video>` with the
+ * platform's own controls, its proportions kept under the same ceiling, and
+ * nothing fetched past its metadata until someone presses play.
  */
 const AttachmentMedia = (allProps: AttachmentMediaProps) => {
+  if (allProps.variant === 'video') {
+    const { className, variant, ...props } = allProps
+    return (
+      <video
+        data-slot="attachment-media"
+        data-variant={variant}
+        controls
+        preload="metadata"
+        className={cn('block h-auto w-auto max-w-full max-h-(--hd-image-max-height)', className)}
+        {...props}
+      />
+    )
+  }
   if (allProps.variant === 'picture') {
     const { className, variant, fill = false, ...props } = allProps
     if (fill === 'width') return (

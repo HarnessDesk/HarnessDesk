@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { attachAppUpdates, feedOverride, updatesAllowed } from './app-updates.mjs'
@@ -8,8 +9,7 @@ import { attachAppUpdates, feedOverride, updatesAllowed } from './app-updates.mj
  * The updater's decisions, exercised against a fake electron-updater. What is
  * pinned here is the behaviour the shell promises: background checks that
  * never interrupt, dialogs only for checks the person asked for, one menu
- * item whose words follow the phase, and downgrade left open as the rollback
- * path.
+ * item whose words follow the phase, and never an older version.
  */
 
 /** An electron-updater-shaped fake: the same events, recorded calls. */
@@ -58,6 +58,18 @@ test('checks are for packaged apps, the kill switch wins, a feed opens the dev d
   )
   assert.equal(feedOverride({ HARNESSDESK_UPDATE_FEED: '  ' }), null)
   assert.equal(feedOverride({ HARNESSDESK_UPDATE_FEED: ' http://x ' }), 'http://x')
+})
+
+test('a packaged app checks only where a release publishes its feed; a named feed still opens the door', () => {
+  assert.equal(updatesAllowed({ packaged: true, env: {}, platform: 'darwin' }), true)
+  assert.equal(updatesAllowed({ packaged: true, env: {}, platform: 'win32' }), false, 'no release carries a Windows latest.yml')
+  assert.equal(updatesAllowed({ packaged: true, env: { HARNESSDESK_UPDATE_FEED: 'http://127.0.0.1:9000' }, platform: 'win32' }), true)
+  assert.equal(updatesAllowed({ packaged: true, env: { HARNESSDESK_UPDATE_FEED: 'http://127.0.0.1:9000', HARNESSDESK_NO_UPDATE_CHECK: '1' }, platform: 'win32' }), false)
+  const menus = []
+  const flow = attachAppUpdates({ updater: { on: () => assert.fail('no listener on a platform without a feed') }, env: {}, packaged: true, platform: 'win32',
+    version: '1.0.0', onMenu: item => menus.push(item), showDialog: async () => 0 })
+  assert.deepEqual(menus, [null], 'the menu item is absent, not disabled')
+  assert.equal(flow.menu(), null)
 })
 
 test('disallowed means no menu item and never a network call', () => {
@@ -166,12 +178,12 @@ test('an error after download keeps the downloaded update', () => {
   flow.dispose()
 })
 
-test('rollback stays open: downgrade allowed, installs on quit, feed overridable', () => {
+test('an update only goes forward, installs on quit, feed overridable', () => {
   const { updater, flow } = rig({
     env: { HARNESSDESK_UPDATE_FEED: 'http://127.0.0.1:9000/feed' },
     packaged: false,
   })
-  assert.equal(updater.allowDowngrade, true)
+  assert.equal(updater.allowDowngrade, false)
   assert.equal(updater.autoInstallOnAppQuit, true)
   assert.equal(updater.autoDownload, true)
   assert.equal(updater.forceDevUpdateConfig, true)
@@ -179,6 +191,149 @@ test('rollback stays open: downgrade allowed, installs on quit, feed overridable
     { provider: 'generic', url: 'http://127.0.0.1:9000/feed' },
   ])
   flow.dispose()
+})
+
+/** An updater on a line that can change, with a release list to read. */
+const lineRig = (first, versions, current = '0.8.0-beta.1', hold) => {
+  const updater = fakeUpdater(), dialogs = [], menus = []
+  let line = first
+  const flow = attachAppUpdates({ updater, env: {}, packaged: true, version: current, line: () => line,
+    onMenu: (item) => menus.push(item?.label), showDialog: async (request) => { dialogs.push(request.message); return 1 },
+    fetch: async (url) => url.endsWith('.atom')
+      ? (await hold, { ok: versions !== null, status: 500, text: async () => (versions ?? []).map((version) => `/releases/tag/v${version}"`).join('\n') })
+      : { ok: true } })
+  const settle = async () => { for (let turn = 0; turn < 8; turn += 1) await new Promise((resolve) => setImmediate(resolve)) }
+  return { updater, dialogs, menus, flow, settle, follow: (next) => { line = next } }
+}
+
+test('the beta line takes the highest version, and going back to finished releases points the updater home', async () => {
+  const rig = lineRig('beta', ['0.7.4', '0.8.0-beta.2'])
+  assert.equal(rig.updater.allowPrerelease, false)
+  rig.flow.check(true)
+  rig.flow.check(true)
+  assert.equal(rig.menus.at(-1), 'Checking for Updates…')
+  await rig.settle()
+  assert.deepEqual(rig.updater.calls.feeds, [{ provider: 'generic', url: 'https://github.com/HarnessDesk/HarnessDesk/releases/download/v0.8.0-beta.2', useMultipleRangeRequest: false }])
+  assert.equal(rig.updater.calls.checks, 1, 'a second check waits for the one reading the list')
+  rig.updater.emit('update-not-available')
+  rig.follow('stable')
+  rig.flow.check(false)
+  assert.deepEqual(rig.updater.calls.feeds.at(-1), { provider: 'github', owner: 'HarnessDesk', repo: 'HarnessDesk' })
+  assert.equal(rig.updater.calls.checks, 2)
+  rig.flow.dispose()
+})
+
+test('leaving the beta while its list is read asks the finished line instead', async () => {
+  let release
+  const rig = lineRig('beta', ['0.8.0-beta.2'], '0.8.0-beta.1', new Promise((resolve) => { release = resolve }))
+  rig.flow.check(true)
+  rig.follow('stable')
+  rig.flow.follow()
+  release()
+  await rig.settle()
+  assert.deepEqual(rig.updater.calls.feeds, [], 'the beta that was found is dropped')
+  assert.equal(rig.updater.calls.checks, 1)
+  rig.updater.emit('update-not-available')
+  await rig.settle()
+  assert.deepEqual(rig.dialogs, ['You’re up to date'], 'the person who asked is still answered')
+  rig.flow.dispose()
+})
+
+test('joining the beta during a check asks its list as soon as that check ends', async () => {
+  const rig = lineRig('stable', ['0.8.0-beta.2'])
+  rig.flow.check(false)
+  rig.updater.emit('checking-for-update')
+  rig.follow('beta')
+  rig.flow.follow()
+  assert.deepEqual(rig.updater.calls.feeds, [])
+  rig.updater.emit('update-not-available')
+  await rig.settle()
+  assert.equal(rig.updater.calls.feeds.length, 1)
+  assert.equal(rig.updater.calls.checks, 2)
+  rig.flow.dispose()
+})
+
+test('changing lines during a check asks again only once the updater has let go of it', async () => {
+  const rig = lineRig('beta', [])
+  rig.follow('stable')
+  let running = null, asked = 0
+  // As electron-updater does: one check at a time, whose promise is cleared after its events.
+  rig.updater.checkForUpdates = () => {
+    if (running) return running
+    asked += 1
+    running = Promise.resolve().then(() => { rig.updater.emit('checking-for-update'); if (asked === 1) rig.flow.follow(); rig.updater.emit('update-not-available') })
+      .finally(() => { running = null })
+    return running
+  }
+  rig.flow.check(true)
+  await rig.settle()
+  assert.equal(asked, 2)
+  assert.deepEqual(rig.dialogs, ['You’re up to date'], 'the person who asked is answered once')
+  rig.flow.dispose()
+})
+
+test('leaving the beta stops its download, and one already down is named', async () => {
+  const rig = lineRig('beta', ['0.8.0-beta.2'])
+  let fail, cancels = 0
+  rig.updater.checkForUpdates = () => {
+    rig.updater.calls.checks += 1
+    return Promise.resolve(rig.updater.calls.checks > 1 ? null : { cancellationToken: { cancel: () => { cancels += 1; fail(new Error('cancelled')) } },
+      downloadPromise: new Promise((_resolve, reject) => { fail = reject }) })
+  }
+  rig.flow.check(false)
+  await rig.settle()
+  rig.updater.emit('update-available', { version: '0.8.0-beta.2' })
+  rig.flow.follow()
+  assert.equal(cancels, 0, 'still on the beta line')
+  rig.follow('stable')
+  rig.flow.follow()
+  await rig.settle()
+  assert.equal(cancels, 1)
+  assert.ok(rig.updater.listenerCount('download-progress') > 0, 'without a listener a partial download never looks for the cancel')
+  assert.equal(rig.updater.calls.checks, 2, 'the finished line is asked once the download has let go')
+  assert.equal(rig.flow.ready(), null)
+  rig.updater.emit('update-downloaded', { version: '0.8.0' })
+  assert.equal(rig.flow.ready(), '0.8.0')
+  rig.flow.dispose()
+})
+
+test('a beta served as the latest release is refused on the finished line', () => {
+  const rig = lineRig('stable', [])
+  assert.equal(rig.updater.isUpdateSupported({ version: '0.8.0-beta.1' }), false)
+  assert.equal(rig.updater.isUpdateSupported({ version: '0.8.0' }), true)
+  rig.follow('beta')
+  assert.equal(rig.updater.isUpdateSupported({ version: '0.8.0-beta.1' }), true)
+  rig.flow.dispose()
+  // electron-updater's own test, such as the lowest system version, still counts.
+  const updater = fakeUpdater()
+  updater.isUpdateSupported = () => false
+  const flow = attachAppUpdates({ updater, env: {}, packaged: true, version: '0.8.0', onMenu: () => {}, showDialog: async () => 0 })
+  assert.equal(updater.isUpdateSupported({ version: '0.8.1' }), false)
+  flow.dispose()
+})
+
+test('the beta line says when it is up to date or could not look, and can look again', async () => {
+  const current = lineRig('beta', ['0.7.4'])
+  assert.equal(current.flow.checkedAt(), null)
+  current.flow.check(true)
+  await current.settle()
+  assert.deepEqual(current.dialogs, ['You’re up to date'])
+  assert.equal(current.updater.calls.checks, 0)
+  assert.ok(current.flow.checkedAt() > 0)
+  current.flow.dispose()
+  const down = lineRig('beta', null)
+  down.flow.check(true)
+  await down.settle()
+  assert.deepEqual(down.dialogs, ['The update check failed'])
+  assert.equal(down.menus.at(-1), 'Check for Updates…')
+  down.flow.dispose()
+})
+
+test('a beta is published under the feed name every install reads', () => {
+  // electron-builder would write beta-mac.yml for a beta: the staple step repairs and the recipe uploads latest-mac.yml,
+  // which electron-updater falls back to.
+  const { build } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(build.detectUpdateChannel, false)
 })
 
 test('no double-check while one is running', () => {
@@ -365,15 +520,16 @@ test('an install that fails the way electron-updater fails is said, from the men
 
 const bridgeRig = async () => {
   const { attachAppUpdateBridge } = await import('./app-updates.mjs')
+  const lines = []
   assert.equal(typeof attachAppUpdateBridge, 'function')
   const handlers = new Map(), actions = new Map(), sent = []
   let item = null
   let window = { isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) } }
   const bridge = attachAppUpdateBridge({
     ipcMain: { handle: (name, run) => handlers.set(name, run), on: (name, run) => actions.set(name, run) },
-    currentWindow: () => window, currentMenu: () => item,
+    currentWindow: () => window, currentMenu: () => item, setLine: async line => { lines.push(line) },
   })
-  return { bridge, sent, read: sender => handlers.get('harnessdesk:app-update-read')({ sender }),
+  return { bridge, sent, lines, setLine: (sender, line) => handlers.get('harnessdesk:app-update-line')({ sender }, line), read: sender => handlers.get('harnessdesk:app-update-read')({ sender }),
     action: sender => actions.get('harnessdesk:app-update-action')({ sender }),
     window: () => window, setWindow: value => { window = value }, setMenu: value => { item = value } }
 }
@@ -406,6 +562,15 @@ test('the registered update bridge skips absent/destroyed windows and publishes 
   assert.throws(() => rig.read(rig.window().webContents), /Only the app window/)
   rig.setWindow(null); rig.bridge.publish()
   assert.throws(() => rig.read(undefined), /Only the app window/)
+})
+
+test('only the app window chooses which updates to get, and hears the facts after', async () => {
+  const rig = await bridgeRig(), sender = rig.window().webContents
+  rig.setMenu({ label: 'Check for Updates…', enabled: true, click: () => {}, action: 'check' })
+  await assert.rejects(rig.setLine({}, 'beta'), /Only the app window/)
+  assert.deepEqual(await rig.setLine(sender, 'beta'), { label: 'Check for Updates…', enabled: true })
+  assert.deepEqual(rig.lines, ['beta'])
+  assert.equal(rig.sent.length, 1)
 })
 
 test('the registered update action invokes the existing updater check and ready restart policy', async () => {

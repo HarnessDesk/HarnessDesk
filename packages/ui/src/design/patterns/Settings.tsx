@@ -1,7 +1,7 @@
 import { UserIcon } from '../../components/Icons'
 import { FaceBadge } from '../ui/icon-tile'
 import { Button } from '../ui/button'
-import { Children, createContext, createElement, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type FocusEventHandler, type HTMLAttributes, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
+import { Children, Fragment, createContext, createElement, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type FocusEventHandler, type HTMLAttributes, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
 
 import { READINESS_LABEL, type Readiness } from '../../lib/readiness'
 import { type Tint as AccountTint } from '../../lib/accounts'
@@ -1556,8 +1556,9 @@ export const CodeText = ({
   block?: boolean
   /** A block's own plate; only a `block` takes one. */
   ground?: 'none' | 'muted'
-  /** Fold long lines; a bare pre keeps its enclosing body's inset. */
-  wrap?: boolean
+  /** Fold long lines; a bare pre keeps its enclosing body's inset. `words`, for a command on a narrow line, folds
+      between its words: a browser also breaks after a hyphen, which leaves `--` on one line and its flag on the next. */
+  wrap?: boolean | 'words'
   /** Space the characters, for a code read aloud and typed elsewhere — a one-time code. */
   spaced?: boolean
   children: ReactNode
@@ -1570,7 +1571,9 @@ export const CodeText = ({
   ...((block || as === 'pre') && wrap ? { 'data-wrap': '' } : {}),
   ...(spaced ? { 'data-spaced': '' } : {}),
   className: cx(styles.mono, size === 'inherit' && styles.monoInherit, block && styles.monoBlock, className),
-}, children)
+}, wrap === 'words' && typeof children === 'string'
+  ? children.split(' ').map((word, index) => <Fragment key={index}>{index > 0 && ' '}<span className="inline-block max-w-full">{word}</span></Fragment>)
+  : children)
 
 /** Initials inside a row's neutral mark. They identify the thing without becoming its name. */
 export const Monogram = ({ children, className }: { children: ReactNode; className?: string }) => (
@@ -1604,6 +1607,14 @@ export const DescLine = ({ mark, name, children, title }: { mark?: ReactNode; na
 /** Inline parts of one value, wrapped together with the shared chip gap. */
 export const InlineParts = ({ children, className, wrap = true, actionHeight, ...props }: HTMLAttributes<HTMLSpanElement> & { children: ReactNode; wrap?: boolean; actionHeight?: boolean }) => (
   <span {...props} className={cx(styles.inlineParts, className)} data-slot="inline-parts" data-nowrap={!wrap || undefined} data-action-height={actionHeight || undefined}>{children}</span>
+)
+
+/**
+ * A folder, a branch or a Flow as a row's value: one line, cut at its end and whole on hover while it is cut. `trail`
+ * is a word about it (a "worktree" chip) that keeps its place beside the cut name.
+ */
+export const InlineName = ({ children, trail }: { readonly children: ReactNode; readonly trail?: ReactNode }) => (
+  <InlineParts wrap={false} className="max-w-full align-bottom"><Clipped truncate className="min-w-0">{children}</Clipped>{trail}</InlineParts>
 )
 
 export const AccountMark = ({

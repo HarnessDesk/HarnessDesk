@@ -35,8 +35,14 @@ import type {
  */
 import type { ForgeIdentity, ForgeSeat } from './forge.js'
 import type { ShellResult } from './capabilities.js'
+import type { ProposedApis } from './proposals.js'
+import type { PanelBlocks } from './blocks.js'
 
-export interface HarnessContext {
+/**
+ * `ProposedApis` adds the proposed APIs' members, each present only for a
+ * plugin whose manifest names it in `proposedApi` (`proposals.ts`).
+ */
+export interface HarnessContext extends ProposedApis {
   /** See and operate native Mac apps. Requires the `computer` permission. */
   readonly computer: ComputerCapability
   /** Tools any agent can call. */
@@ -47,8 +53,12 @@ export interface HarnessContext {
   readonly context: { register(spec: ContextSpec): () => void }
   /** Slash commands. */
   readonly commands: { register(spec: CommandSpec): () => void }
-  /** Panels, rows, and settings sections. Requires the `ui` permission. */
-  readonly ui: { register(spec: UiSpec): () => void }
+  /**
+   * Panels, rows, and settings sections. Requires the `ui` permission; a panel
+   * that also lists the phone (`surfaces`) requires `ui.phone`. `blocks` writes
+   * a panel's blocks.
+   */
+  readonly ui: { register(spec: UiSpec): () => void; readonly blocks: PanelBlocks }
 
   /** Filesystem access, confined to the open workspace by the permission gate. */
   readonly fs: {
@@ -146,6 +156,7 @@ export interface HarnessContext {
      * only.
      */
     handoff(reason: string): Promise<string>
+    signIn(username?: string): Promise<{ site: string; username: string; filled: readonly string[] }>
     close(): Promise<void>
   }
   /**

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type ComponentProps } from 'react'
 import { Menu, MenuItem } from '../design'
+import { runStoppable } from '../lib/goal-run'
 import { runSeatCosts } from '../lib/run-cost'
 import { useRunDock } from '../panels/run-dock'
 import { useTopBarView } from '../panels/top-bar'
@@ -20,7 +21,7 @@ export const RunWorkspace = ({ inspector, ...view }: WorkspaceProps) => {
   const selectView = (next: RunViewTab) => { if (view.view === undefined) keep(next); view.onView?.(next) }
   useTopBarView(owner, {
     // A settled Run has nothing left to stop. A stopped Run keeps the verb, refused unless the host says its cleanup can still be stopped.
-    verb: inspector.input.execution.state === 'settled' ? undefined : { label: 'Stop run…', disabled: view.stopRefusal ?? (inspector.input.execution.state !== 'running' && inspector.input.execution.canStop !== true
+    verb: inspector.input.execution.state === 'settled' ? undefined : { label: 'Stop run…', disabled: view.stopRefusal ?? (!runStoppable(inspector.input.execution)
       ? 'This Run is not running' : !view.onStop ? 'Stopping this Run is unavailable here' : false), run: () => view.onStop?.() },
     view: view.unified ? undefined : { label: tab === 'flow' ? 'Flow' : 'Timeline', content: close => <Menu close={close}>
       <MenuItem label="Timeline" selected={tab === 'timeline'} onSelect={() => { selectView('timeline'); close() }} />

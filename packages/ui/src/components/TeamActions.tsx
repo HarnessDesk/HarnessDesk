@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { FlowExecution } from '@harnessdesk/protocol'
-import { ActionError, Button, Dialog, Field, FormStack, Input, MenuItem } from '../design'
-import { goalRunOf, namedGoalRun } from '../lib/goal-run'
+import { ActionError, Button, Dialog, Field, FormStack, Input, MenuGroup, MenuItem } from '../design'
+import { goalRunOf, namedGoalRun, runStoppable } from '../lib/goal-run'
 import { goalActions } from '../lib/goals'
 import { selectOnFocus } from '../lib/select-on-focus'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
@@ -58,12 +58,17 @@ export const useTeamActions = (room: string, options: {
   }))
   return {
     wrapDisabled, setWrapping, setStoppingRun, setAgain,
+    // A wrapped Team refuses every action here for one reason, said once above
+    // them; a related destination it does not touch (its pull request) leads.
     items: (close: () => void, related?: ReactNode) => <>
-      {goal && <MenuItem icon={<PencilIcon />} label="Rename" disabled={record ? RECORD_REASON : false} onSelect={() => { setRename(goal.goal.sentence); setRenameError(null); setRenaming(true); close() }} />}
-      {related}
-      {execution && <MenuItem icon={<RetryIcon />} label="Run again…" disabled={record ? RECORD_REASON : goal?.goal.state !== 'open' ? 'This Team is not open' : false} onSelect={() => { setAgain(execution); close() }} />}
-      {goal?.goal.state !== 'wrapped' && <MenuItem icon={<CommentIcon />} label="Wrap…" disabled={record ? RECORD_REASON : wrapDisabled} onSelect={() => { setWrapping(true); close() }} />}
-      {execution && <MenuItem icon={<StopIcon />} label="Stop run…" disabled={record ? RECORD_REASON : execution.state !== 'running' && execution.canStop !== true ? 'This Run is not running' : false} onSelect={() => { setStoppingRun(execution.id); close() }} />}
+      {record && related}
+      <MenuGroup refusal={record && RECORD_REASON}>
+        {goal && <MenuItem icon={<PencilIcon />} label="Rename" onSelect={() => { setRename(goal.goal.sentence); setRenameError(null); setRenaming(true); close() }} />}
+        {!record && related}
+        {execution && <MenuItem icon={<RetryIcon />} label="Run again…" disabled={goal?.goal.state !== 'open' ? 'This Team is not open' : false} onSelect={() => { setAgain(execution); close() }} />}
+        {!record && <MenuItem icon={<CommentIcon />} label="Wrap…" disabled={wrapDisabled} onSelect={() => { setWrapping(true); close() }} />}
+        {execution && <MenuItem icon={<StopIcon />} label="Stop run…" disabled={runStoppable(execution) ? false : 'This Run is not running'} onSelect={() => { setStoppingRun(execution.id); close() }} />}
+      </MenuGroup>
     </>,
     dialogs: <>
       {renaming && goal && <Dialog title="Rename Team" onClose={() => setRenaming(false)} footer={<>

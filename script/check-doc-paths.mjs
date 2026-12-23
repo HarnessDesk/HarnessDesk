@@ -93,6 +93,8 @@ export const pathsIn = (markdown) =>
  */
 export const ALLOWED = new Map([
   ['.cursor-plugin/plugin.json', 'the plugin directory the Cursor bridge generates per chat, in a temp tree'],
+  ['.harnessdesk/plugins.json', "the plugins file at the top of the reader's own project, which the desk reads — not a file in this tree"],
+  ['.harnessdesk/release.json', "a release plugin's own settings file in the reader's project, named as the example of what moves to ctx.config — not a file in this tree"],
   ['Contents/Resources/ui/index.html', "the interface inside a packaged HarnessDesk.app, which the release checks require — not a file in this tree"],
   ['archify/assets/template.html', 'upstream Archify, quoted at a pinned commit — not vendored here'],
   ['docs/built.md', "a maintainer's working file under the gitignored internal/, as the sentence naming it says"],
@@ -104,6 +106,7 @@ export const ALLOWED = new Map([
   ['lead/memory-conversation.jsonl', "the Lead's search copy of its conversation in the desk's state folder, written at run time, not a file in this tree"],
   ['lead/memory.json', "the Lead's earlier memory file in the desk's state folder, read once to carry its lines across, not a file in this tree"],
   ['packages/acp/acp/src/index.ts', "DeepSeek Harness's own tree, as the sentence naming it says"],
+  ['phone-cards/mutes.json', "the plugins each paired phone muted, in the desk's state folder, written at run time, not a file in this tree"],
   ['phone-screen/fits.json', "the phone screen's record of the windows it fitted, in the desk's state folder, written at run time, not a file in this tree"],
   ['rmcp-client/src/oauth/store_lock.rs', "DeepSeek Harness's own Rust source"],
   ['sdk/packages/core/src/services/usage.ts', "upstream Cline's own source, quoted for evidence — not vendored here"],

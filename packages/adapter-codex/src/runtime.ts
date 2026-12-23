@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { copyToolArguments } from '@harnessdesk/protocol'
 import type { RuntimeLoadout, RuntimeLoadoutPart } from '@harnessdesk/protocol'
 import { realpathSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -26,6 +27,7 @@ import {
   findOption,
   NO_CAPABILITIES,
   refuseOptionValue,
+  SessionArchivedError,
   SessionBusyError,
   type CapabilityRegistry,
   type AgentEvent,
@@ -278,7 +280,7 @@ export const installCommandFor = (path: string | null | undefined): string => {
   return /node_modules\/@openai\/codex\//.test(real) ? 'npm i -g @openai/codex' : 'brew install codex'
 }
 
-type ResumeTrack = { abandoned: boolean; published: boolean; effect: boolean; handle?: AgentSession }
+type ResumeTrack = { abandoned: boolean; published: boolean; effect: boolean; refused?: boolean; handle?: AgentSession }
 type ResumeOwner = { readonly token: object; readonly death: Promise<void>; readonly died: () => void; track?: ResumeTrack }
 
 export class CodexRuntime implements AgentRuntime {
@@ -327,6 +329,12 @@ export class CodexRuntime implements AgentRuntime {
           if (owner.track === track) delete owner.track
           return
         }
+        await Promise.race([result.then(() => {}, () => {}), owner.death])
+        // Codex said no, so nothing of this attempt is left in its process: the next open may ask again.
+        if (track.refused) {
+          if (owner.track === track) delete owner.track
+          return
+        }
         await owner.death
       },
     }
@@ -356,6 +364,9 @@ export class CodexRuntime implements AgentRuntime {
   #delegationUncertain = false
   /** Placed sub-agent threads with a turn running, by what Codex has said of them. */
   readonly #workingChildren = new Set<string>()
+  readonly #delegatedToolCalls = new Set<{
+    readonly thread: string; readonly turn: string; readonly root: string; readonly controller: AbortController
+  }>()
   /** The last status kind Codex gave each open conversation's own thread. */
   readonly #ownStatus = new Map<string, SessionStatus['type']>()
   /** Open conversations last said to be idle over sub-agents still working. */
@@ -471,6 +482,11 @@ export class CodexRuntime implements AgentRuntime {
         const id = typeof params?.threadId === 'string' ? params.threadId : typeof params?.thread?.id === 'string' ? params.thread.id : undefined
         const retired = id ? this.#resumeOwners.get(makeSessionId(id))?.track : undefined
         if (retired?.abandoned && !retired.published) return
+        if (notification.method === 'thread/closed') {
+          for (const call of this.#delegatedToolCalls) {
+            if (call.thread === id || call.root === id) call.controller.abort()
+          }
+        }
         if (this.#releases.ends(notification)) return
         // A review's turn is told as any other turn is before anything reads
         // it; see `ReviewTurns`.
@@ -1508,6 +1524,11 @@ export class CodexRuntime implements AgentRuntime {
         excludeTurns: true,
       })
     } catch (error) {
+      if (track && error instanceof CodexRpcError) track.refused = true
+      // Codex's own words: "session <id> is archived. Run `codex unarchive <id>` to unarchive it first."
+      if (error instanceof CodexRpcError && /\bis archived\b/.test(error.message)) {
+        throw new SessionArchivedError(`This conversation is archived in ${this.#name}. Unarchive it to continue it.`)
+      }
       throw (await this.#busyOr(error, id)) ?? error
     }
     check()
@@ -1516,9 +1537,13 @@ export class CodexRuntime implements AgentRuntime {
     // An older close no longer owns this root's descendants, even while registering.
     this.#delegateSweeps.delete(id)
     // `dynamicTools` is only accepted on thread/start, so a resumed thread keeps
-    // whatever tool set it was created with. The session reports that as stale
-    // rather than pretending newly loaded plugins are available.
-    const session = await this.#register(response.thread, stateFromStartResponse(response), new ToolProjection(), {
+    // whatever tool set it was created with, which the desk did not keep. What
+    // the desk has as the thread opens here is the line a plugin installed
+    // while it is open is measured from (`unofferedTools`).
+    const state = stateFromStartResponse(response)
+    const offered = new ToolProjection()
+    this.#projectTools(offered, { workspaceRoot: state.cwd })
+    const session = await this.#register(response.thread, state, offered, {
       route: options.route ?? null,
       environment: options.environment,
       runtimeServers: options.runtimeServers,
@@ -1591,10 +1616,14 @@ export class CodexRuntime implements AgentRuntime {
       excludeTurns: true,
     })
     const history = await this.#forkedHistory(response.thread)
+    // A branch keeps the tools its thread had, as a resumed thread does.
+    const state = stateFromStartResponse(response)
+    const offered = new ToolProjection()
+    this.#projectTools(offered, { workspaceRoot: state.cwd })
     const session = await this.#register(
       { ...response.thread, turns: history ?? [] },
-      stateFromStartResponse(response),
-      new ToolProjection(),
+      state,
+      offered,
       { route: options.route ?? null, environment: options.environment, runtimeServers: options.runtimeServers },
     )
     if (gitCaller) this.#onGitSession?.(gitCaller, String(session.id))
@@ -1971,6 +2000,9 @@ export class CodexRuntime implements AgentRuntime {
         this.tasks.noteTurnStarted(notification.params.threadId, notification.params.turn.id)
         return
       case 'turn/completed':
+        for (const call of this.#delegatedToolCalls) {
+          if (call.thread === notification.params.threadId && call.turn === notification.params.turn.id) call.controller.abort()
+        }
         this.#sessions.get(notification.params.threadId)?.noteTurnEnded(notification.params.turn.id)
         this.tasks.noteTurnEnded(notification.params.threadId)
         // A stopped turn's open permission requests close with it, before the turn's own end is told; its questions stay.
@@ -1992,7 +2024,11 @@ export class CodexRuntime implements AgentRuntime {
             ?.recordFileChanges(item.id, item.changes)
         }
         if (item.type === 'commandExecution') {
-          this.#sessions.get(notification.params.threadId)?.recordCommand(item.id, item.command)
+          const session = this.#sessions.get(notification.params.threadId)
+          session?.recordCommand(item.id, item.command)
+          // What Stop ends with the turn: a command it started that Codex still runs.
+          session?.noteCommandItem(item.id, notification.params.turnId, item.processId ?? null,
+            notification.method === 'item/started' && item.status === 'inProgress')
         }
         // How Codex links a spawned agent to its parent: the parent's own
         // spawn item names the new thread. Only a parent already placed here
@@ -2163,6 +2199,9 @@ export class CodexRuntime implements AgentRuntime {
    * as when a closed seat's delegates are given back.
    */
   async #stopDescendants(root: string): Promise<void> {
+    for (const call of this.#delegatedToolCalls) {
+      if (call.root === root) call.controller.abort()
+    }
     try {
       const descendants = await this.#loadedDescendants(root, (id) => !this.#releases.closed(id), () => this.#disposed)
       if (!descendants) return
@@ -2521,9 +2560,11 @@ export class CodexRuntime implements AgentRuntime {
       return
     }
 
+    const delegated = root !== params.threadId && registry.invokeDelegatedTool
+    const turn = delegated ? session?.activeTurnId : params.turnId
     const scope = {
       sessionId: makeSessionId(root),
-      turnId: turnIdOf(params.turnId),
+      ...(turn ? { turnId: turnIdOf(turn) } : {}),
       runtime: this.#id,
       ...(session ? { workspaceRoot: session.settings().cwd } : {}),
     }
@@ -2543,25 +2584,31 @@ export class CodexRuntime implements AgentRuntime {
     }
 
     try {
-      const verdict = await registry.runHooks({
-        event: 'preToolUse',
-        toolName: params.tool,
-        arguments: params.arguments,
-        scope,
-      })
-      if (verdict.decision === 'deny') {
-        respond({ ok: false, error: verdict.reason })
-        return
+      const args = registry.handlesToolHooks ? params.arguments : copyToolArguments(params.arguments)
+      // The desk registry checks hooks on dispatch. A standalone registry may still supply raw tools.
+      if (!registry.handlesToolHooks) {
+        const verdict = await registry.runHooks({ event: 'preToolUse', toolName: params.tool, arguments: copyToolArguments(args), scope })
+        if (verdict.decision !== 'allow') {
+          const error = verdict.decision === 'deny' ? verdict.reason : `The person did not allow ${params.tool}.`
+          respond({ ok: false, error })
+          return
+        }
       }
-
-      const result = await registry.invokeTool(contribution, params.arguments, scope)
-      void registry.runHooks({
-        event: 'postToolUse',
-        toolName: params.tool,
-        arguments: params.arguments,
-        result,
-        scope,
-      })
+      let result: ToolResult
+      if (delegated) {
+        const child = { thread: params.threadId, turn: params.turnId, root, controller: new AbortController() }
+        this.#delegatedToolCalls.add(child)
+        try {
+          result = await delegated.call(registry, contribution, args, scope, child.controller.signal)
+        } finally {
+          this.#delegatedToolCalls.delete(child)
+        }
+      } else {
+        result = await registry.invokeTool(contribution, args, scope)
+      }
+      if (!registry.handlesToolHooks) {
+        void registry.runHooks({ event: 'postToolUse', toolName: params.tool, arguments: copyToolArguments(args), result, scope }).catch(() => {})
+      }
       respond(result)
     } catch (error) {
       respond({ ok: false, error: error instanceof Error ? error.message : String(error) })
@@ -2597,6 +2644,8 @@ export class CodexRuntime implements AgentRuntime {
       this.#parents.clear()
       this.#delegationUncertain = true
       this.#workingChildren.clear()
+      for (const call of this.#delegatedToolCalls) call.controller.abort()
+      this.#delegatedToolCalls.clear()
       this.#ownStatus.clear()
       this.#outlasting.clear()
       this.#unplaced.clear()

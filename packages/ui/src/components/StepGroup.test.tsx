@@ -82,7 +82,7 @@ const draw = (items: readonly AgentItem[], running: boolean, read = false): void
   act(() => {
     root.render(
       <StoreProvider store={store}>
-        <div data-live-transcript="">
+        <div data-live-transcript="" data-following-end={read ? undefined : ''}>
           <StepGroup items={items} running={running} root="/work" register="light" />
         </div>
       </StoreProvider>,
@@ -116,11 +116,11 @@ it('opens a group with a failed step on a fresh read, as when it was watched', (
   expect(isOpen()).toBe(false)
 })
 
-it('keeps a group open that the person scrolled back to and is reading as it finishes', () => {
+it.each([20, 2200])('keeps a visible group open when reading %d px from the end as it finishes', distance => {
   draw([command('a', 'inProgress', null)], true, true)
   const scroller = container.querySelector<HTMLElement>('[data-live-transcript]')!
   // Scrolled back from the end, with the group in view.
-  Object.defineProperties(scroller, { scrollHeight: { value: 4000 }, scrollTop: { value: 1000 }, clientHeight: { value: 800 } })
+  Object.defineProperties(scroller, { scrollHeight: { value: 800 + distance + 20 }, scrollTop: { value: 20 }, clientHeight: { value: 800 } })
   scroller.getBoundingClientRect = () => ({ top: 0, bottom: 800, left: 0, right: 600, width: 600, height: 800, x: 0, y: 0, toJSON: () => ({}) })
   const group = scroller.querySelector<HTMLElement>('[data-slot="turn-item"] > div')!
   group.getBoundingClientRect = () => ({ top: 300, bottom: 500, left: 0, right: 600, width: 600, height: 200, x: 0, y: 300, toJSON: () => ({}) })

@@ -1680,7 +1680,29 @@ it('a wrapped Team disables adding, assigning, answering, reopening and abandoni
  expect(add.disabled).toBe(true);expect(add.title).toBe('This Team is wrapped')
  const items=await menuItems(1)
  expect(items.length).toBeGreaterThan(0)
- for (const item of items) {expect(item.getAttribute('aria-disabled')).toBe('true');expect(item.textContent).toContain('This Team is wrapped')}
+ // One note says why, above the rows; each row is off with no line of its own,
+ // and keeps the reason as its hover and its accessible description.
+ const notes=[...document.querySelectorAll<HTMLElement>('[data-menu-note]')].filter(note=>note.textContent==='This Team is wrapped')
+ expect(notes).toHaveLength(1)
+ for (const item of items) {
+  expect(item.getAttribute('aria-disabled')).toBe('true')
+  expect(item.textContent).not.toContain('This Team is wrapped')
+  expect(item.querySelector('[data-menu-hint]')).toBeNull()
+  expect(item.title).toBe('This Team is wrapped')
+  expect(item.getAttribute('aria-describedby')).toBe(notes[0]!.id)
+ }
+ // The bar's More says it once too, above Hand out and Start with a team.
+ await openBoardMore()
+ const menu=boardAction('Hand out').closest('[role="menu"]')!
+ const more=[...menu.querySelectorAll<HTMLElement>('[data-menu-note]')].filter(note=>note.textContent==='This Team is wrapped')
+ expect(more).toHaveLength(1)
+ for (const label of ['Hand out','Start with a team']) {
+  const row=boardAction(label)
+  expect(row.getAttribute('aria-disabled')).toBe('true')
+  expect(row.querySelector('[data-menu-hint]')).toBeNull()
+  expect(row.title).toBe('This Team is wrapped')
+  expect(row.getAttribute('aria-describedby')).toBe(more[0]!.id)
+ }
 })
 
 /**
@@ -2097,4 +2119,40 @@ for (const savedNames of [true, false]) it(`uses stable Seat ordinals and custom
   expect(store.openSession).toHaveBeenCalledWith('c2', { runtime: 'codex' })
   act(() => button('Jane Doe').click())
   expect(store.openSession).toHaveBeenCalledWith('c3', { runtime: 'codex' })
+})
+
+it('only offers live consent with the matching ID and revision, without agent actions', async () => {
+  const { store } = rig([intent({ id: 1, state: 'open', role: 'gate' })])
+  const pending = { id: 'request', revision: 2, run: 'flow', card: 1, role: 'gate', plugin: 'demo', pluginName: 'Demo', action: 'send', job: 'send', target: 'post', sentence: 'Send the file?', input: { path: 'file' }, parts: [], details: [], undoable: false, fromNowOn: false, createdAt: 1, deadlineAt: Date.now() + 60000 }
+  const execution = { id: 'flow', goal: ROOM, version: 2, state: 'running', operations: [], legacyRun: null,
+    document: { format: 'agents', flow: { roles: [{ id: 'gate', kind: 'consent' }], rules: [] } },
+    rounds: [{ n: 1, role: 'gate', cards: [1], seats: [], evidence: [], state: 'running', cause: 'seed' }],
+    steps: [{ phase: 'started', run: 'flow', operation: 'op', card: 1, role: 'gate', kind: 'consent', consentId: 'request', consent: pending }] }
+  const snapshot = { ...store.getSnapshot(), pendingConsent: [pending], flowExecutions: new Map([[execution.id, execution]]) }
+  const answerPendingConsent = vi.fn().mockResolvedValue(undefined)
+  await render({ ...store, answerPendingConsent, getSnapshot: () => snapshot } as unknown as AppStore)
+  expect(document.body.textContent).toContain('Send the file?')
+  expect(document.body.textContent).not.toContain('From now on')
+  expect(document.querySelector('[title="What to do with #1"]')).toBeNull()
+  await act(async () => [...document.querySelectorAll('button')].find(item => item.textContent === 'Allow once')!.click())
+  expect(answerPendingConsent).toHaveBeenCalledWith({ id: 'request', expectedRevision: 2, answer: 'allow' })
+})
+
+it('shows the attributed live job and its log and Stop without a claim menu', async () => {
+  const { store } = rig([intent({ id: 1, state: 'open', role: 'print' })])
+  const flow = { run: 'flow', operation: 'flow:1:print:1', card: 1, role: 'print', kind: 'job' }
+  const job = { id: 'job_12345678', flow, title: 'Print report', plugin: 'demo', kind: 'print', state: 'running', progress: { fraction: 0.5 }, startedBy: 'flow', createdAt: 1, artifacts: [] }
+  const execution = { id: 'flow', goal: ROOM, version: 2, state: 'running', operations: [], legacyRun: null,
+    document: { format: 'agents', flow: { roles: [{ id: 'print', kind: 'job' }], rules: [] } },
+    rounds: [{ n: 1, role: 'print', cards: [1], seats: [], evidence: [], state: 'running', cause: 'seed' }],
+    steps: [{ ...flow, phase: 'started', jobId: job.id }] }
+  const snapshot = { ...store.getSnapshot(), pluginJobs: [job], flowExecutions: new Map([[execution.id, execution]]) }
+  const stopJob = vi.fn(), readJob = vi.fn().mockResolvedValue({ job, log: 'Printing page one', artifacts: [] })
+  await render({ ...store, stopJob, readJob, getSnapshot: () => snapshot } as unknown as AppStore)
+  expect(document.body.textContent).toContain('50%')
+  expect(document.querySelector('[title="What to do with #1"]')).toBeNull()
+  await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Log')!.click())
+  expect(readJob).toHaveBeenCalledWith(job.id)
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Stop Print report"]')!.click())
+  expect(stopJob).toHaveBeenCalledWith(job.id)
 })

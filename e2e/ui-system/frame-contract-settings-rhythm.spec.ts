@@ -6,7 +6,7 @@ import { applyLeftColumnActions } from './left-column-actions'
 useFrameContractEvidence()
 
 for (const width of [1440, 720]) test(`Settings keeps the same column when short and long pages exchange the scrollbar at ${width}px`, async ({ page }) => {
-  await openFrame(page, 'frame-wall=settings&frame-section=browser', 'light', width)
+  await openFrame(page, 'frame-wall=settings&frame-section=storage', 'light', width)
   const destination = page.locator('[data-page-destination="settings"]')
   const navigation = page.getByRole('navigation', { name: 'Settings navigation' })
   const measure = () => destination.evaluate(scope => {
@@ -16,13 +16,13 @@ for (const width of [1440, 720]) test(`Settings keeps the same column when short
       clientWidth: scope.clientWidth, clientHeight: scope.clientHeight, scrollHeight: scope.scrollHeight,
       gutter: getComputedStyle(scope).scrollbarGutter }
   })
-  await expect(destination.getByRole('heading', { name: 'Browser', exact: true })).toBeVisible()
+  await expect(destination.getByRole('heading', { name: 'Storage', exact: true })).toBeVisible()
   const short = await measure()
   await applyLeftColumnActions(page, { leftOpen: true })
   await navigation.getByRole('button', { name: 'General', exact: true }).click()
   await expect(destination.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
   const long = await measure()
-  if (width === 1440) expect(short.scrollHeight, 'Browser has no vertical overflow').toBeLessThanOrEqual(short.clientHeight)
+  if (width === 1440) expect(short.scrollHeight, 'Storage has no vertical overflow').toBeLessThanOrEqual(short.clientHeight)
   expect(long.scrollHeight, 'General exercises a vertical scrollbar').toBeGreaterThan(long.clientHeight)
   expect(long.clientWidth, 'the scrollport keeps its available width').toBe(short.clientWidth)
   expect(long.titleLeft, 'the page title keeps its column edge').toBe(short.titleLeft)
@@ -30,8 +30,8 @@ for (const width of [1440, 720]) test(`Settings keeps the same column when short
   expect(short.gutter).toBe('stable')
   expect(long.gutter).toBe('stable')
   await applyLeftColumnActions(page, { leftOpen: true })
-  await navigation.getByRole('button', { name: 'Browser', exact: true }).click()
-  await expect(destination.getByRole('heading', { name: 'Browser', exact: true })).toBeVisible()
+  await navigation.getByRole('button', { name: 'Storage', exact: true }).click()
+  await expect(destination.getByRole('heading', { name: 'Storage', exact: true })).toBeVisible()
   expect(await measure()).toEqual(short)
 })
 

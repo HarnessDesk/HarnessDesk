@@ -25,7 +25,7 @@ export const withComparisonJudge = (flow: FlowPolicy, template: FlowPolicy, seat
   })
   if (!seat) return { ...flow, roles, rules: [
     ...flow.rules.filter(rule => rule.on !== 'judge' && rule.then.role !== 'judge' && rule.id !== incoming?.id),
-    { id: 'to-person', on: before, ...(incoming?.when ? { when: incoming.when } : {}), then: { role: 'referee', title: 'Choose and merge an attempt' } },
+    { id: 'to-person', on: before, ...(incoming?.when ? { when: incoming.when } : {}), then: { role: 'referee', title: roles.some(role => role.kind === 'person' && role.id === 'referee' && role.unchanged) ? 'Choose an attempt' : 'Choose and merge an attempt' } },
   ] }
   roles.splice(roles.findIndex(role => role.id === 'referee'), 0, { ...judge, seats: [seat] })
   if (flow.roles.some(role => role.id === 'judge')) return { ...flow, roles }
@@ -231,7 +231,9 @@ const searchText = (one: FlowEntry): string => {
   const agents = roles.filter(role => role.kind === 'agent')
   const reviews = agents.some(role => role.independentOf.length > 0 || role.uses.some(use => /review/i.test(use)))
   return [
-    one.name, one.summary ?? '', one.description ?? '',
+    one.name, one.summary ?? '', one.description ?? '', one.provider?.name ?? '',
+    ...roles.flatMap(role => role.kind === 'job' ? ['plugin job', role.job.plugin, role.job.kind]
+      : role.kind === 'consent' ? ['plugin consent', role.consent.plugin, role.consent.action] : []),
     ...agents.flatMap(role => [role.id, ...role.uses]),
     agents.length > 1 ? 'another agent second agent several agents' : '',
     reviews ? 'review reviewer reviews the work second opinion check' : '',
@@ -256,12 +258,15 @@ export const pickerSections = (entries: readonly FlowEntry[], starts: Readonly<R
 
 /** A small front door; the searchable catalogue remains the complete source of choices. */
 export const quickFlowChoices = (entries: readonly FlowEntry[], starts: Readonly<Record<string, number>>): readonly FlowEntry[] => {
-  const ready = entries.filter(entry => entry.problem === null && entry.format === 'agents')
-  const sections = pickerSections(ready, starts, '')
+  const readable = entries.filter(entry => entry.problem === null &&
+    (entry.format === 'agents' || (entry.origin !== 'builtin' && entry.format === 'legacy')))
+  const builtins = readable.filter(entry => entry.origin === 'builtin')
+  const { project, more: personal } = pickerSections(readable.filter(entry => entry.origin !== 'builtin'), {}, '')
+  const { most, more } = pickerSections(builtins, starts, '')
   const candidates = [
-    ...sections.project.slice(0, 1), ...sections.most.slice(0, 2),
-    ...FRESH.flatMap(id => ready.filter(entry => entry.id === id && entry.origin !== 'project')),
-    ...sections.project, ...sections.more,
+    ...project, ...personal.filter(entry => entry.origin === 'plugin'), ...personal.filter(entry => entry.origin !== 'plugin'), ...most.slice(0, 2),
+    ...FRESH.flatMap(id => builtins.filter(entry => entry.id === id)),
+    ...more,
   ]
   return candidates.filter((entry, index) => candidates.findIndex(one => one.id === entry.id && one.origin === entry.origin) === index).slice(0, 3)
 }

@@ -1673,3 +1673,42 @@ it('draws a refusal and the independence question as two boxes, the answers only
   expect(red.querySelector('button')).toBeNull()
   expect(question.textContent).toContain('Yes, a different kind')
 })
+
+it('shows complete escaped plugin input and what happens without consent', () => {
+  const preview = emptyPreview()
+  const flow: FlowPolicy = { ...preview.compiled.document.flow as FlowPolicy, seed: { role: 'ask', title: 'Send' }, roles: [{ id: 'ask', kind: 'consent', consent: { plugin: 'demo', action: 'send', for: 'post', details: {}, timeout: 40 } }] }
+  const value = 'a'.repeat(700) + '\u202eend'
+  act(() => root.render(<FlowPreviewReport flow={flow} roster={new Map()} warnings={[]} preview={{ ...preview, compiled: compiled({ flow }), hostSteps: [{ kind: 'consent', role: 'ask', plugin: 'demo', version: '1', available: true, target: 'post', description: 'Send file', timeout: 40, input: { value }, unresolved: [] }] }} />))
+  expect(container.textContent).toContain('No answer stops the Run')
+  expect(container.textContent).toContain('a'.repeat(700) + '\\u202eend')
+})
+
+it('lets who sits be chosen on a plugin Flow while its steps stay read-only', async () => {
+  const flow = TEAM_START_POLICIES['fix-and-review']
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview })
+  const preview = { ...emptyPreview(), seats: [seat('writer', false)] }
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={vi.fn()} team={{
+    flow, template: flow, preview, editingDisabled: true, roster: new Map(), vars: {}, onVar: vi.fn(), onReadingChange: vi.fn(), onPolicy: vi.fn(),
+  }} /></StoreProvider>))
+  const button = container.querySelector<HTMLButtonElement>('[aria-label="Configure Writes"]')!
+  expect(button.disabled || button.getAttribute('aria-disabled') === 'true').toBe(false)
+  await act(async () => button.click())
+  expect(document.querySelector('[aria-label="Runtime for Writes"]')).not.toBeNull()
+  expect(document.querySelector<HTMLSelectElement>('[aria-label="Instructions for writer 1"]')!.disabled).toBe(true)
+})
+
+it.each([
+  ['off', 'Off · This Run stops before the job.'],
+  ['observe', 'Observe · This Run stops before the job.'],
+  ['ask', 'Will ask before running the job.'],
+  ['act', 'Runs without asking. Standing answer from'],
+] as const)('explains the effective %s policy in the Flow preview', (mode, message) => {
+  const preview = emptyPreview()
+  const flow: FlowPolicy = { ...preview.compiled.document.flow as FlowPolicy, seed: { role: 'ask', title: 'Send' }, roles: [{ id: 'ask', kind: 'consent', consent: { plugin: 'demo', action: 'send', for: 'post', details: {}, timeout: 40 } }] }
+  const step = { kind: 'consent' as const, role: 'ask', plugin: 'demo', version: '1', available: true, target: 'post', description: 'Send file',
+    timeout: 40, input: {}, unresolved: [], mode, ...(mode === 'act' ? { standingAt: Date.UTC(2026, 6, 8, 12) } : {}) }
+  act(() => root.render(<FlowPreviewReport flow={flow} roster={new Map()} warnings={[]} preview={{ ...preview, compiled: compiled({ flow }), hostSteps: [step] }} />))
+  expect(container.textContent).toContain(message)
+  if (mode === 'act') expect(container.textContent).toContain('2026')
+  if (mode !== 'ask') expect(container.textContent).not.toContain('No answer stops the Run')
+})

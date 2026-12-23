@@ -54,6 +54,11 @@
   overflow-wrap: anywhere;
 }
 
+/* A line about the output rather than in it, such as that only its end is shown. */
+.body > div {
+  margin-top: var(--hd-space-2);
+}
+
 .body[data-unfolded] {
   max-height: none;
   overflow: visible;
@@ -61,4 +66,16 @@
 
 .exit {
   color: var(--hd-danger-ink);
+}
+
+.body > [data-line] {
+  display: block;
+}
+
+.body > [data-line='add'] {
+  background: var(--hd-code-add-fill);
+}
+
+.body > [data-line='remove'] {
+  background: var(--hd-code-remove-fill);
 }

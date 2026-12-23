@@ -1674,7 +1674,8 @@ test('single-area exemptions (data geometry, native boundaries) name only the li
   for (const entry of SINGLE_AREA_PRIMITIVE_EXEMPTIONS) {
     if (entry.kind === 'data-geometry') {
       assert.match(entry.module, /^design\/ui\//)
-      assert.equal(entry.area, ['design/ui/flow-step.tsx', 'design/ui/timeline.tsx', 'design/ui/timeline-cards.tsx'].includes(entry.module) ? 'room' : 'usage')
+      const areas = { 'design/ui/flow-step.tsx': 'room', 'design/ui/timeline.tsx': 'room', 'design/ui/timeline-cards.tsx': 'room' }
+      assert.equal(entry.area, areas[entry.module] ?? 'usage')
     } else {
       assert.equal(entry.kind, 'native-boundary', `${entry.module} is one of the two recorded kinds`)
       assert.match(entry.module, /^design\/adapters\//)
@@ -4530,7 +4531,7 @@ test('the browser read gate rejects a server-only plan that omits the package re
 })
 
 test('reachability includes only the closed literal Lead tool map as its native client surface', () => {
-  const file = 'packages/lead/src/tools.ts'
+  const file = 'packages/protocol/src/lead-tools.ts'
   const text = `export const LEAD_TOOLS = {
     chat_start: { method: 'lead/chat/start', input_schema: {} },
     chat_read: { method: 'lead/chat/read', input_schema: {} },

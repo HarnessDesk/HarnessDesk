@@ -20,8 +20,8 @@ import { LeadDetails } from '../components/LeadDetails'
 import { LeadAskOptions, LeadAvatar, LeadNameChoice, LeadPlanFlow, LeadTurn, LeadWorking, Text } from '../design'
 import { useTheme } from '../state/theme'
 import { previewStore } from './harness'
-import { LEAD_SCENES, leadContextFacts, leadPresenceFixture, leadWakeFixture, leadWorkFixture, leadContract, leadMemory, leadMemoryAgainView, leadMemoryView, leadRuntime, leadSettingsProposals, leadSettingsWordsProposal, leadSceneProjection, leadSchedule, type LeadScene } from './lead-fixture'
-import { LEAD_AUTONOMY_DEFAULTS, LEAD_LIMITS, LEAD_RULE_DEFAULTS, LEAD_RULE_SECTIONS, LEAD_RULE_TITLES, type LeadAutonomyChange, type LeadAutonomyKind, type LeadAutonomyModes, type LeadAutonomyView, type LeadRuleSectionView, type LeadSettingsProposal, type LeadRuleVersion, type HostMethodName, type LeadWorkBoard, type LeadWindowProjection } from '@harnessdesk/protocol'
+import { LEAD_SCENES, pluginStepRows, leadContextFacts, leadPresenceFixture, leadWakeFixture, leadWorkFixture, leadContract, leadMemory, leadMemoryAgainView, leadMemoryView, leadRuntime, leadSettingsProposals, leadSettingsWordsProposal, leadSceneProjection, leadSchedule, type LeadScene } from './lead-fixture'
+import { LEAD_AUTONOMY_DEFAULTS, LEAD_LIMITS, LEAD_RULE_DEFAULTS, LEAD_RULE_SECTIONS, LEAD_RULE_TITLES, type LeadAutonomyChange, type LeadAutonomyKind, type LeadAutonomyModes, type LeadAutonomyView, type LeadRuleSectionView, type LeadSettingsProposal, type LeadRuleVersion, type HostMethodName, type LeadWorkBoard, type LeadWindowProjection, type ConsentPolicyRow, type ConsentPolicyView } from '@harnessdesk/protocol'
 
 /** Isolated fake window facade. No connect(), Keychain or vendor requests. */
 export const createLeadFixtureStore = (scene: LeadScene) => {
@@ -75,8 +75,23 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
     rules: LEAD_RULE_SECTIONS.map(id => { const one = sectionView(id); return { id, title: one.title, text: one.text, custom: one.custom, version: one.version, ...(one.history[0] ? { changedAt: one.history[0].at } : {}) } }) })
   const emit = (next: LeadWindowProjection) => { current = next; store.lead.changed({ method: 'lead/changed', params: current }) }
   let mentionCap = 0
+  // Settings › Lead › Plugin steps: the steps two installed plugins declare, one table per project. Every other scene
+  // installs none, so the section is not drawn there.
+  if (scene === 'settings-plugin-steps') {
+    const workspaces = ['Storefront', 'Docs'].map((name, index) => ({ name, path: `/workspace/${name.toLowerCase()}`, lastOpenedAt: 2 - index }))
+    Object.assign(store.getSnapshot(), { workspaces, workspace: workspaces[0] })
+  }
+  let steps: ConsentPolicyRow[] = scene === 'settings-plugin-steps' ? pluginStepRows : []
+  const stepsView = (project: string): ConsentPolicyView => ({ project, rows: steps })
   store.transport.request = (async (method: HostMethodName, input: unknown) => {
     const params = input as Record<string, any>
+    if (method === 'consent/policy/read') return stepsView(params.project)
+    if (method === 'consent/policy/set' || method === 'consent/policy/decline') {
+      steps = steps.map(row => row.plugin !== params.plugin || row.action.id !== params.action ? row
+        : method === 'consent/policy/decline' ? { ...row, proposed: undefined }
+        : { ...row, mode: params.mode ?? row.action.defaultMode, chosen: params.mode !== null, proposed: undefined })
+      return stepsView(params.project)
+    }
     if (method === 'lead/mentionBudget/configure') mentionCap = params.dailyCapUsdMicros
     if (method === 'lead/mentionBudget/read' || method === 'lead/mentionBudget/configure') return { dailyCapUsdMicros: mentionCap, enabled: mentionCap > 0, day: '2026-11-18', spentUsdMicros: 0, reservedUsdMicros: 0, uncertainUsdMicros: 0, remainingUsdMicros: mentionCap }
     if (scene === 'result-person-gate' && params?.root === leadContract.project.path) {
@@ -248,7 +263,7 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
   Object.assign(store, { lead: createLeadState(store.transport, () => true) })
   if (scene !== 'loading' && scene !== 'no-folder') emit(current)
   {
-    const workbench = { ...emptyWorkbench(), navigation: { current: scene.startsWith('settings-') ? { kind: 'settings' as const, route: { kind: 'section' as const, section: 'lead' as const, focus: scene === 'settings-runs' ? 'repeat:repeat-repeat-plan' : null } } : { kind: 'lead' as const }, back: [], forward: [] } }
+    const workbench = { ...emptyWorkbench(), navigation: { current: scene.startsWith('settings-') ? { kind: 'settings' as const, route: { kind: 'section' as const, section: 'lead' as const, focus: scene === 'settings-runs' ? 'repeat:repeat-repeat-plan' : scene === 'settings-plugin-steps' ? 'steps:shipper.upload-testing' : null } } : { kind: 'lead' as const }, back: [], forward: [] } }
     Object.assign(store.getSnapshot(), { workbench, layout: workbench.main, activeSessionKey: null, sessions: new Map(), sidebarCollapsed: false, sidebarFloating: false })
   }
   return store

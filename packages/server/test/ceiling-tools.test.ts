@@ -187,7 +187,7 @@ const desk = async (t: TestContext) => {
       .flatMap((turn) => turn.items)
       .filter((item): item is NoticeItem => item.type === 'notice')
       .map((item) => item.text)
-  return { host, runtime, ran, call, agent, said, work, gated }
+  return { host, runtime, ran, call, agent, said, work, gated, kernel }
 }
 
 const scopeOf = (session: Session): ScopeQuery => ({ runtime: runtimeId(String(session.runtime)), sessionId: session.id })
@@ -503,5 +503,21 @@ test('through the host: a helper call that arrives before its spawn item waits, 
   const result = await early
   assert.equal(result.ok, false)
   assert.match(result.ok ? '' : result.error, /^Publish refused: this seat may read/)
+  assert.deepEqual(ran, [])
+})
+
+test('through the host: an installed plugin’s refusal names the plugin and the power, never “merge”', async (t) => {
+  const { host, ran, agent, work, kernel } = await desk(t)
+  await agent('editor', 'ceiling: edit')
+  const seat = (await host.call('agent/seat', { id: 'editor', cwd: work, permission: 'publish' })) as Session
+  // The same tools, as a plugin somebody installed with the power to run programs.
+  const installed = new Proxy(kernel, {
+    get: (target, key) => key === 'plugins'
+      ? () => target.plugins().map((one) => ({ ...one, identity: { ...one.identity, name: 'Paper Exchange', source: { kind: 'local' as const, path: '/somewhere' } }, permissions: { ...one.permissions, shell: true, computer: false, forge: false, network: { hosts: [] }, agents: { invoke: false } } }))
+      : (Reflect.get(target, key) as (...args: unknown[]) => unknown).bind(target),
+  })
+  const tool = kernel.list('tool').find((one) => one.name === 'git_status')!
+  const answer = await new GatedRegistry(installed, () => host.ceilingGate).invokeTool(tool.id, {}, scopeOf(seat))
+  assert.deepEqual(answer, { ok: false, error: 'Paper Exchange can run programs on this computer, so a seat that may only edit cannot use it.' })
   assert.deepEqual(ran, [])
 })

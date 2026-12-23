@@ -31,13 +31,112 @@ request**, which is the right way for a team to change how its agents work.
 A flow can also be started from text that was never written to disk. The file
 is the shareable form.
 
-**Across projects.** A flow serves the repository it sits in, and somebody with
-five repositories will want one `review-pr.yml` rather than five copies. Today
-that is a copy, or a symlink, and the engine does not care which: it reads the
-text and never asks where it came from. The library plane is the obvious place
-for a shared one and is deliberately not being reached for yet — a flow names
-seats, and a seat that exists on one machine and not another is exactly the
-kind of sharing that has to be designed rather than assumed.
+**Across projects.** The catalogue resolves each id in this order.
+
+1. The project's own Flow
+2. Your personal Flow
+3. An installed plugin's Flow
+4. A built-in Flow
+
+The winning entry lists what it shadows. A broken winner stays visible. Two
+plugins offering the same id produce one unavailable choice naming the
+conflict. Neither registration order nor a built-in of that name decides it.
+An inactive provider can leave an unavailable row while the desk remembers
+its description in memory. After restart the desk rebuilds this layer from
+current contributions.
+
+Plugin templates are read-only. Choose **View source**, then **Customize…**.
+Choose **For this project** or **For you** and a file name. The desk checks
+the selected project, source and provider again while copying. Edit the
+saved file independently. Its job and consent roles still require the
+providers they name.
+
+Who sits is not part of a template's steps. **New Team** lets you choose each
+seat's agent, model and effort for one Run, in the grammar of a role's
+`seats:` and without changing how many seats a step has. The choice travels
+beside the unchanged text: the preview token covers it, the Run records it,
+and it holds after a restart. Any other change still needs a copy.
+
+An installed plugin's tools need a seat that may do what the plugin was
+granted: **Merge** for running programs, operating apps, acting on pull
+requests and issues, reaching the network or starting agents, **Edit** for
+changing files. A refused call names the plugin and the power. The preview of
+a plugin's Flow says the same before Start, as a warning, for each step whose
+grant is below that.
+
+## A release with a job and a decision
+
+The [release fixture](../packages/server/test/fixtures/acme-release/index.js)
+packs a small ZIP. The second job issues a local test receipt without a
+network request. Only after that job succeeds does an Agent receive the
+archive facts and receipt.
+
+```yaml
+version: 2
+name: Test release
+budget: { rounds: 6, without-progress: 4 }
+roles:
+  archive: { kind: job, job: { plugin: acme-release, kind: archive, input: {} } }
+  approve: { kind: consent, consent: { plugin: acme-release, action: upload-testing, for: upload, details: { build: { $ref: steps.archive.result.build } } } }
+  upload: { kind: job, job: { plugin: acme-release, kind: upload, input: { build: { $ref: steps.archive.result.build }, archive: { $ref: steps.archive.result.archive } } } }
+  notes: { kind: agent, uses: researcher }
+seed: { role: archive, title: Archive build }
+rules:
+  - { on: archive, when: { every: [succeeded] }, then: { role: approve, title: Approve upload } }
+  - { on: approve, when: { every: [yes] }, then: { role: upload, title: Upload for testing } }
+  - { on: upload, when: { every: [succeeded] }, then: { role: notes, title: Report the receipt } }
+complete: { notes: [gathered] }
+```
+
+A version 2 `job` selects a plugin and registered job kind. Its input must
+resolve to a JSON object. A `consent` selects a declared action, a flat map
+of scalar details and exactly one target job of that plugin. The sole exit
+is `yes`, and the target cannot be the seed or have another incoming route.
+The job provider declares which action the job requires. A Flow must put
+that consent immediately before the job. The question uses values from
+the job input. Any matching fields in `details` must agree with that input.
+Both kinds open one host-owned card and use no Agent seat. Optional
+`timeout` values are whole seconds from 1 to 1,209,600. Defaults are one hour
+for a job and one day for consent.
+
+Use a single-key object such as `{ $ref: inputs.channel }` for a declared
+Flow input or `{ $ref: steps.archive.result.build }` for a result field.
+A reference replaces the whole value and preserves its JSON type. The job
+must be an unambiguous predecessor on every route. The desk resolves the
+actual dependency chain for this card and requires exactly one matching
+successful job. Missing fields, unsafe keys, oversized data and ambiguous
+results stop dispatch. Values inside results are never evaluated as further
+references. Preview shows unresolved fields and the desk validates the final
+input again before starting. An artifact reference conveys no access to
+another plugin's bytes.
+
+Preview shows how the project's action policy applies at the consent card,
+including the date of a standing answer when recorded.
+
+| Mode | What happens |
+| --- | --- |
+| Off | The desk refuses the step and stops the Run. |
+| Observe | The desk records the observation and stops without running the target. |
+| Ask | Review the action, resolved input, deadline and reversibility. Choose Allow once or Refuse. From now on appears only for eligible actions. |
+| Act | The desk records approval and proceeds without a question. |
+
+Act and From now on require the plugin to offer standing approval and the
+action to be undoable or private. Observe requires an undoable action. An ineligible mode falls back to Ask. Irreversible public actions,
+including production releases and public posts, cannot receive standing
+approval. A refusal, expiry, withdrawal or decision that cannot be recorded
+ends this attempt. No answer stops the Run. A recorded yes can authorize
+only that target with that input, once. History cannot authorize a retry.
+
+A job may route `succeeded` or send `failed` to a diagnostic Agent. Cancellation,
+interruption and expiry cannot open a successor. After a restart the desk
+can finish recording a known result. It never automatically repeats a job
+or spends a past answer. Inspect uncertain work and check the destination
+before starting a fresh Run. A replacement provider needs a fresh preview.
+
+Triggers that admit forks cannot use a Flow with jobs because the desk cannot
+guarantee read-only execution. A new firing during an opening or active host
+step stops the prior work and asks for attention, preventing overlapping
+jobs or questions.
 
 ---
 
@@ -690,7 +789,8 @@ recorded usage already counted — the final reading stands, never the sum, and
 a final reading below one taken earlier (a total that reset) leaves the spend
 unknown; a recorded reading older than one already counted, which the record
 hands back at every read, is nothing when it is at or below that count, and
-leaves the spend unknown when it is above it — the total once stood higher. An agent that reported none leaves the Goal's spend unknown, and the
+leaves the spend unknown when it is above it — the total once stood higher. An agent that reported none leaves the Goal's spend unknown, and — unless
+that agent's account is billed by a plan that still has room — the
 next ask is refused with that reason until a recorded reading taken at or
 after the consult's turn ended repairs it — one from part-way through repairs
 nothing; a Goal stopped meanwhile is still read for it — every Goal is read
@@ -1087,14 +1187,29 @@ gives a step a checkout of its own. A card whose claim recorded no start is
 measured from where its Seat opened, else against the base branch its branch
 came from. The dry run says "A committed change in
 the checkout since this step began". A diff that turns out empty is an
-explicit failure, not a wait. The last observation of each
+explicit failure, not a wait.
+
+A person role may name one of its declared outcomes with `unchanged: outcome`.
+That answer requires a fresh, explicitly empty diff on the chosen attempt’s
+own checkout and revision. The host uses the review that opened the card, or
+the attempt chosen through the person review dialog. A missing, stale or
+unreadable diff gives no permission to answer. The host checks the checkout
+again when the person answers. Uncommitted or untracked changes prevent
+acceptance, even if those paths were already dirty when the card began. Side
+by side uses `unchanged: accepted`, and accepting completes the run. The
+command line can answer an existing pick. A step that still needs the person
+to choose an attempt opens in the app.
+
+The last observation of each
 question decides; a guard whose fact has not landed yet *waits*, and every
 durable append of a new fact wakes it; one contradicted by a fresh, explicit
 failure is a *no-match* a later fallback rule may still take. Neither is
 silent: a run waiting on evidence says in its status which rule waits and for
 what, and a run that ends because no rule applied says which guarded rule did
 not and why. A writer whose checkout has uncommitted changes waits rather than
-being left out. A card
+being left out. An untracked file that was there before the writer's card was
+claimed is not such a change, so a project with a folder git was never told to
+ignore can still be reviewed; a changed tracked file always is. A card
 may name what authorized it — `{{evidence.review.at}}`, say — and a field
 the facts do not settle to one value stops the run before any card is
 added.

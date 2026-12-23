@@ -33,6 +33,7 @@ const fakeStore = (entries: readonly FlowEntry[] | (() => Promise<readonly FlowE
     previewFlowUpdate: vi.fn(async (): Promise<FlowUpdatePreview> => { throw new Error('not reached') }),
     applyFlowUpdate: vi.fn(async () => { throw new Error('not reached') }),
     openFile: vi.fn(),
+    openDestination: vi.fn(),
   } as unknown as AppStore
 }
 
@@ -58,6 +59,19 @@ it('a broken shadow entry shows its refusal on screen and writes nothing', async
   expect(container.textContent).toContain('Will not run')
   expect(store.previewFlowUpdate).not.toHaveBeenCalled()
   expect(store.applyFlowUpdate).not.toHaveBeenCalled()
+})
+
+it('offers Customize next to the refusal for a copyable plugin Flow', async () => {
+  const entry = { id: 'check', origin: 'plugin', path: 'check.yml', name: 'Check',
+    description: null, format: 'agents', problem: 'A plugin Flow cannot run commands.', shadows: [], copyable: true } as const
+  const store = fakeStore([entry, { ...entry, id: 'unavailable', name: 'Unavailable', copyable: undefined }])
+  render(store)
+  await settle()
+  expect(container.textContent).toContain('Will not run')
+  const actions = [...container.querySelectorAll('button')].filter(one => one.textContent === 'Customize…')
+  expect(actions).toHaveLength(1)
+  act(() => actions[0]!.click())
+  expect(store.openDestination).toHaveBeenCalledWith({ kind: 'flows', root: '/repo', id: 'check', origin: 'plugin', name: 'Check' })
 })
 
 it('an empty catalogue reads as a claim, not a folder the host was refused, and writes nothing', async () => {

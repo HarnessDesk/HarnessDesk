@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { browserPlan, ciTier, planChange, planCIChange, themeDiff, themeInputs } from './ci-changes.mjs'
+import { browserPlan, ciTier, planChange, planCIChange, pluginsPlan, themeDiff, themeInputs } from './ci-changes.mjs'
 import { specFiles } from './ci-browser-shards.mjs'
 import { environmentAt, filesAtBase, mergeRecords, readMap } from './ui-impact.mjs'
 
@@ -29,7 +29,7 @@ const cliPlan = (paths, event = 'pull_request', env = {}) => {
 
 const serverSpecs = [
   'conversation-switch', 'front-door-edit', 'lead-hidden', 'lead', 'notices-inbox',
-  'project-composer-terminal', 'run-ending', 'template-contest-journey', 'template-journeys',
+  'plugin-release', 'project-composer-terminal', 'run-ending', 'template-contest-journey', 'template-journeys',
 ].map(name => `e2e/ui-system/${name}.spec.ts`)
 
 // check-push consumes the shared planner, independently of CI's tier policy.
@@ -936,4 +936,18 @@ test('a push of a tree a full run already passed runs core CI only', () => {
   for (const proof of ['', '0', 'yes', '12 34', '$(id)']) {
     assert.equal(cliPlan(['packages/ui/src/App.tsx'], 'push', { CI_REF_NAME: 'main', CI_PROVEN_BY: proof }).browser, 'all', JSON.stringify(proof))
   }
+})
+
+test('the built-in plugins’ outside path runs for the full tier and for a change on that path, and not for one beside it', () => {
+  assert.equal(cliPlan(['packages/server/src/host.ts']).plugins, 'true', 'full tier')
+  assert.equal(cliPlan(['docs/architecture.md']).plugins, 'false', 'scoped, beside the path')
+  assert.equal(cliPlan(['packages/plugins/test/git.test.ts']).tier, 'scoped')
+  assert.equal(cliPlan(['packages/plugins/test/git.test.ts']).plugins, 'true', 'scoped, on the path')
+  assert.equal(pluginsPlan('full', ['docs/architecture.md']), true)
+  assert.equal(pluginsPlan('bounded', null), true, 'an unreadable change checks it')
+  assert.equal(pluginsPlan('bounded', []), true)
+  for (const path of ['packages/cordis-host/src/kernel.ts', 'packages/extension-host/src/supervisor.ts', 'packages/cli/src/plugin.ts', 'packages/plugin-testkit/src/kit.ts', 'pnpm-lock.yaml', 'script/plugins-out-of-process.mjs']) {
+    assert.equal(pluginsPlan('bounded', [path]), true, path)
+  }
+  for (const path of ['packages/ui/src/App.tsx', 'packages/server/src/host.ts', 'docs/extending.md']) assert.equal(pluginsPlan('bounded', [path]), false, path)
 })

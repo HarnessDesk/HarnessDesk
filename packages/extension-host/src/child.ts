@@ -1,15 +1,19 @@
 import { withComputerRemoteInvocations, currentComputerRemoteInvocation } from '@harnessdesk/cordis-host'
-import type { ComputerCapability } from '@harnessdesk/protocol'
+import { isObject, type ComputerCapability } from '@harnessdesk/protocol'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { createInterface } from 'node:readline'
+import { dirname } from 'node:path'
 
 import {
   ExtensionKernel,
   install,
   uninstall,
+  rollback,
+  checkInstalled,
+  fetchPluginIndex,
   iosReplyTimeoutMs, computerReplyTimeoutMs, currentIosInvocation, withIosInvocation, type IosCapability,
   setBrowserEngine,
   setBrowserSettings,
@@ -18,10 +22,16 @@ import {
   setBrowserAccess,
   currentBrowserIdentity,
   setEditorEngine,
+  setAppEngine,
+  answerAppCall,
   setTeamEngine,
   setAgentsEngine,
   setForgeEngine,
   setCapabilityBroker,
+  setConsentEngine,
+  setProjectConfigEngine,
+  setRunRecordEngine,
+  withUpstreamConsent,
   capabilityWorkMs,
   runBrowserInvocation,
   PermissionDenied,
@@ -34,6 +44,7 @@ import {
   type ForgeScope,
 } from '@harnessdesk/cordis-host'
 import {
+  boundHookFailure,
   EXTENSION_PROTOCOL_VERSION,
   isHostRequest,
   isHostResponse,
@@ -43,6 +54,8 @@ import {
   type PluginHostNotification,
 } from '@harnessdesk/extension-protocol'
 import type { PluginPermissions } from '@harnessdesk/protocol'
+import { consentDeadline } from '@harnessdesk/protocol'
+import type { PluginWork } from '@harnessdesk/cordis-host'
 
 /**
  * A plugin host process.
@@ -83,6 +96,29 @@ if (probeAt !== -1) {
     report['spawn'] = 'ran'
   } catch (error) {
     report['spawn'] = errorCode(error)
+  }
+  // The sandbox probe (sandbox.ts) also asks for a write, a listing of a
+  // folder outside the grants and a signal to the parent: the permission
+  // model's probe never passes the write target and ignores the rest.
+  if (process.argv[probeAt + 3]) {
+    try {
+      writeFileSync(process.argv[probeAt + 3]!, 'written')
+      report['write'] = 'wrote'
+    } catch (error) {
+      report['write'] = errorCode(error)
+    }
+    try {
+      readdirSync(dirname(process.argv[probeAt + 2] ?? ''))
+      report['list'] = 'listed'
+    } catch (error) {
+      report['list'] = errorCode(error)
+    }
+    try {
+      process.kill(process.ppid, 0)
+      report['signal'] = 'sent'
+    } catch (error) {
+      report['signal'] = errorCode(error)
+    }
   }
   report['net'] = await new Promise<string>((resolve) => {
     try {
@@ -162,6 +198,9 @@ const remoteComputer: ComputerCapability = {
 const kernel = new ExtensionKernel({
   computerEngine: remoteComputer,
   iosEngine: remoteIos,
+  // The parent decided before it started this process; this is the same
+  // answer, held here too.
+  proposedApiAllowed: () => bound?.proposedApi === true,
   logger: {
     debug: (message, details) => log('debug', message, details),
     info: (message, details) => log('info', message, details),
@@ -200,6 +239,8 @@ const PERSON_METHODS: ReadonlySet<string> = new Set([
   'browser/handoff',
 ])
 const PERSON_REPLY_TIMEOUT_MS = 35 * 60_000
+/** Copying a large file into the artifact store is the host's work, and can take minutes. */
+const ARTIFACT_PUT_TIMEOUT_MS = 15 * 60_000
 let requestTimeoutScale = 1
 
 const askHost = <M extends keyof ChildToHostMethods>(
@@ -213,7 +254,8 @@ const askHost = <M extends keyof ChildToHostMethods>(
     const capability = method === 'capability/call' ? (params as ChildToHostMethods['capability/call']['params']).call : undefined
     // A computer call can wait for the person's approval before it works, so
     // it is held to its own end-to-end bound rather than the generic one.
-    const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : computer ? computerReplyTimeoutMs(computer.call) : capability ? capabilityReplyTimeoutMs(capability) : PERSON_METHODS.has(method) ? PERSON_REPLY_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
+    const consent = method === 'consent/request' ? params as ChildToHostMethods['consent/request']['params'] : undefined
+    const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : computer ? computerReplyTimeoutMs(computer.call) : capability ? capabilityReplyTimeoutMs(capability) : consent ? consentReplyTimeoutMs(consent.deadline) : PERSON_METHODS.has(method) ? PERSON_REPLY_TIMEOUT_MS : method === 'artifacts/put' ? ARTIFACT_PUT_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
     const timer = setTimeout(() => {
       hostPending.delete(id)
       reject(new Error(`The host did not answer ${method} in time.`))
@@ -230,6 +272,15 @@ const askHost = <M extends keyof ChildToHostMethods>(
     })
     send({ request: id, method, params })
   })
+
+/**
+ * A consent request waits on the person until the step's deadline, which the
+ * parent holds it to; this end only has to outlast that.
+ */
+const consentReplyTimeoutMs = (deadline: number | string | undefined): number => {
+  const until = (consentDeadline(deadline, Date.now()) ?? Date.now()) - Date.now()
+  return Math.max(0, until) + 60_000
+}
 
 /**
  * How long a plugin's own reach may take before this process stops waiting.
@@ -254,6 +305,8 @@ const withBrowser = <T>(identity: { readonly invocation: string; readonly profil
  */
 const capabilityLease = new AsyncLocalStorage<string | undefined>()
 const withCapabilityLease = <T>(lease: string | undefined, body: () => T): T => capabilityLease.run(lease, body)
+/** Page calls under way, by the host's name for each: `app/cancel` aborts one. */
+const appCalls = new Map<string, AbortController>()
 
 const DENIED = /^Permission denied: ([^\n]+?) — ([\s\S]*)$/
 
@@ -327,6 +380,15 @@ const remoteEditorEngine: EditorEngine = {
 setEditorEngine(remoteEditorEngine)
 
 /**
+ * `ctx.app.post` in this process: the event goes to the parent, which knows
+ * which pages are open and delivers it to this plugin's alone. The plugin it
+ * names is ignored there; the pipe says who is speaking.
+ */
+setAppEngine({
+  post: async (_pluginId, name, data) => (await askHost('app/post', { name, data })).delivered,
+})
+
+/**
  * `ctx.team` for plugins in this process: every verb forwarded to the
  * parent, which owns the board and routes the messages. Like the editor
  * plane there is no local fallback and no flag — a claim decided in this
@@ -371,6 +433,48 @@ const remoteAgentsEngine: AgentsEngine = {
 
 setAgentsEngine(remoteAgentsEngine)
 
+/**
+ * `ctx.consent` for the plugin in this process. The person's say, the
+ * project's policy and every token live with the parent, which answers for
+ * the tool call the lease names; this process only carries the question and
+ * the token. With no lease there is no call to answer for, and the parent
+ * says no.
+ */
+setConsentEngine({
+  request: (input) => {
+    const lease = capabilityLease.getStore()
+    return askHost('consent/request', { ...(lease === undefined ? {} : { lease }), ...input })
+  },
+  use: (token, spend) => {
+    const lease = capabilityLease.getStore()
+    return askHost('consent/use', { ...(lease === undefined ? {} : { lease }), token, ...spend })
+  },
+})
+
+/**
+ * `ctx.config` for the plugin in this process. The parent knows which copy
+ * is installed and which project the call runs in, so it reads the project's
+ * file and answers; this process is told only the settings.
+ */
+setProjectConfigEngine({
+  get: () => {
+    const lease = capabilityLease.getStore()
+    return askHost('config/get', lease === undefined ? {} : { lease })
+  },
+})
+
+/**
+ * `ctx.runRecord` for the plugin in this process. The record lives with the
+ * host; the parent checks the proposal and the grant again and reads the
+ * project the lease's call runs in, so the folder this side saw is not sent.
+ */
+setRunRecordEngine({
+  read: (query) => {
+    const lease = capabilityLease.getStore()
+    return askHost('runRecord/read', { ...(lease === undefined ? {} : { lease }), query })
+  },
+})
+
 /** `ctx.forge` for plugins in this process: the seat and the record live with the host, so every verb crosses. */
 const suggestionForgeLease = new AsyncLocalStorage<string | undefined>()
 const forgeScope = (scope: ForgeScope) => {
@@ -400,6 +504,54 @@ const remoteForgeEngine: ForgeEngine = {
 
 setForgeEngine(remoteForgeEngine)
 
+// ------------------------------------------------------- jobs and artifacts
+
+/**
+ * `ctx.jobs` and `ctx.artifacts` in this process: forwarded, holding no
+ * policy. The parent answers for this process's own plugin, whatever the
+ * plugin argument here says, and takes a start's conversation and starter
+ * from the lease of the call it belongs to.
+ */
+const leaseParams = (): { lease?: string } => {
+  const lease = capabilityLease.getStore()
+  return lease === undefined ? {} : { lease }
+}
+const remoteWork: PluginWork = {
+  startJob: (_plugin, request) => askHost('jobs/start', {
+    ...leaseParams(), kind: request.kind,
+    ...(request.input !== undefined ? { input: request.input } : {}),
+    ...(request.waitMs !== undefined ? { waitMs: request.waitMs } : {}),
+  }),
+  // An agent's read names its lease, and the parent takes the reader from there: the reader given here is not sent.
+  jobStatus: (_plugin, jobId, read) => askHost('jobs/status', {
+    jobId,
+    ...(read ? { ...leaseParams(), agent: true } : {}),
+    ...(read?.waitMs !== undefined ? { waitMs: read.waitMs } : {}),
+    ...(read?.wholeLog ? { wholeLog: true } : {}),
+  }),
+  listJobs: () => askHost('jobs/list', {}),
+  stopJob: (_plugin, jobId, agent) => askHost('jobs/stop', { jobId, ...(agent ? { ...leaseParams(), agent: true } : {}) }),
+  jobProgress: async (_plugin, jobId, progress) => { await askHost('jobs/progress', { jobId, progress }) },
+  jobLog: async (_plugin, jobId, line) => { await askHost('jobs/log', { jobId, line }) },
+  putArtifact: (_plugin, request) => {
+    const { bytes, ...rest } = request
+    return askHost('artifacts/put', {
+      ...leaseParams(),
+      spec: { ...rest, ...(bytes ? { bytes: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64') } : {}) },
+    })
+  },
+  listArtifacts: (_plugin, filter) => askHost('artifacts/list', { ...(filter?.kind ? { kind: filter.kind } : {}), ...(filter?.job ? { job: filter.job } : {}) }),
+  openArtifact: async (_plugin, reference, range) =>
+    new Uint8Array(Buffer.from(await askHost('artifacts/open', { reference, ...(range?.offset !== undefined ? { offset: range.offset } : {}), ...(range?.length !== undefined ? { length: range.length } : {}) }), 'base64')),
+}
+kernel.setPluginWork(remoteWork)
+
+/** `ctx.notify` for the plugin in this process: the note crosses to the parent, which sends it under the plugin's name. */
+kernel.setPluginNotes((_owner, note) => askHost('notify/send', note))
+
+/** The jobs this process runs now, by id, so `job/cancel` reaches the right signal. */
+const runningJobs = new Map<string, AbortController>()
+
 const snapshot = (): void => {
   const plugins = kernel.plugins()
   notify({
@@ -421,6 +573,7 @@ interface Bound {
   readonly id: string
   readonly directory: string
   readonly permissions?: PluginPermissions
+  readonly proposedApi?: boolean
 }
 let bound: Bound | null = null
 let greeted = false
@@ -483,20 +636,41 @@ const handlers: Handlers = {
     setBrowserSettings(params.settings)
     return null
   },
-  'plugins/loadInstalled': async () => {
+  'plugins/loadInstalled': async (params) => {
     const plugin = onlyBound()
-    await kernel.loadInstalledPlugin(plugin.directory, plugin.id, plugin.permissions)
+    const { config } = isObject(params, 'params')
+    await kernel.loadInstalledPlugin(plugin.directory, plugin.id, plugin.permissions,
+      config === undefined ? undefined : isObject(config, 'config'))
     snapshot()
     return null
   },
-  'plugin/inspect': (params) => {
+  'plugin/inspect': ({ specifier, ...expect }) => {
     onlyInstaller('inspect packages')
-    return kernel.inspectPlugin(params.specifier)
+    return kernel.inspectPlugin(specifier, expect)
   },
   // Copies the package into place and nothing more: the plugin's own process imports it.
   'plugin/install': async (params) => {
     onlyInstaller('install packages')
-    return { id: (await install(params.specifier, params.manifestDigest)).id }
+    return {
+      id: (await install(params.specifier, params.manifestDigest, {
+        ...(params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {}),
+        ...(params.gitCommit !== undefined ? { gitCommit: params.gitCommit } : {}),
+        ...(params.index !== undefined ? { index: params.index } : {}),
+      })).id,
+    }
+  },
+  'plugin/rollback': async (params) => {
+    onlyInstaller('roll packages back')
+    return rollback(params.pluginId, params.expect)
+  },
+  // The host's fetches for plugins happen here, as installs do: the update check and the index.
+  'plugin/updates': async (params) => {
+    onlyInstaller('check packages for updates')
+    return checkInstalled(params.plugins, params.index)
+  },
+  'plugin/index/fetch': async (params) => {
+    onlyInstaller('read the plugin index')
+    return { entries: await fetchPluginIndex(params.url) }
   },
   'plugin/uninstall': async (params) => {
     onlyInstaller('remove packages')
@@ -508,26 +682,31 @@ const handlers: Handlers = {
     return null
   },
   'plugin/reconfigure': async (params) => {
-    await kernel.reconfigure(onlyBound(params.pluginId).id, params.config)
+    await kernel.reconfigure(onlyBound(params.pluginId).id, isObject(params.config, 'config'))
     return null
   },
   'command/run': async (params) => ({
-    handled: await withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
-      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runCommand(params.name, params.argument, params.scope))))),
+    handled: typeof params.registrationId === 'string' && await withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
+      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runCommand(params.name, params.argument, params.scope, undefined, { id: params.registrationId }))))),
   }),
   'tool/invoke': (params) => withCapabilityLease(params.capabilityLease, () =>
-    withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.invokeTool(params.id as never, params.args, params.scope, params.browser ?? null)))),
+    withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () =>
+      withUpstreamConsent(params.consent, () => kernel.invokeTool(params.id as never, params.args, params.scope, params.browser ?? null))))),
   'hooks/run': (params) => withCapabilityLease(params.capabilityLease, () =>
     withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHooks(params.invocation)))),
-  'hooks/runOne': (params) => {
+  'hooks/runOne': async (params) => {
     // The host routes only hooks this process announced. One it no longer
     // has was lost with a reload, and the kernel would read it as `allow`:
     // refused here, the host fails the check closed instead.
     const known = kernel.plugins().some((plugin) =>
       plugin.contributions.some((entry) => entry.kind === 'hook' && entry.id === params.id))
     if (!known) throw new Error('This plugin no longer has that hook.')
-    return withCapabilityLease(params.capabilityLease, () =>
-      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHook(params.id as never, params.invocation))))
+    let failure: string | undefined
+    const verdict = await withCapabilityLease(params.capabilityLease, () =>
+      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHook(params.id as never, params.invocation, (detail) => {
+        failure = boundHookFailure(detail)
+      }))))
+    return { ...verdict, ...(failure === undefined ? {} : { failure }) }
   },
   'context/resolve': (params) => withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
     withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.resolveContext(params.query))))),
@@ -540,8 +719,54 @@ const handlers: Handlers = {
   'context/suggest': (params) => suggestionForgeLease.run(params.forgeLease, () =>
     withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
       withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.suggest(params.id as never, params.query, params.scope)))))),
+  // A page's call. The parent sends only calls from this plugin's own page;
+  // the process answers only with the plugin it is bound to.
+  'app/call': async (params) => {
+    // The host names each page call, so it can abort the handler once the
+    // page has stopped waiting; the handler reads that as `call.signal`.
+    const controller = new AbortController()
+    const call = typeof params.call === 'string' ? params.call : undefined
+    if (call) appCalls.set(call, controller)
+    try {
+      return await withCapabilityLease(params.capabilityLease, () => answerAppCall(onlyBound().id, params.method, params.params, controller.signal))
+    } finally {
+      if (call && appCalls.get(call) === controller) appCalls.delete(call)
+    }
+  },
+  'app/cancel': (params) => {
+    const controller = appCalls.get(params.call)
+    appCalls.delete(params.call)
+    controller?.abort(new Error('The page stopped waiting for this call.'))
+    return null
+  },
   'workspace/set': (params) => {
     kernel.setWorkspace({ root: params.root, branch: params.branch, ...(params.admitted ? { admitted: params.admitted } : {}) })
+    return null
+  },
+  'job/run': async (params) => {
+    const plugin = onlyBound()
+    if (typeof params.registrationId !== 'string' || !params.registrationId) throw new Error('A job run needs its registration.')
+    if (runningJobs.has(params.jobId)) throw new Error(`This process already runs ${params.jobId}.`)
+    const controller = new AbortController()
+    runningJobs.set(params.jobId, controller)
+    try {
+      const value = await withCapabilityLease(params.capabilityLease, () => kernel.runJob({
+        plugin: plugin.id,
+        kind: params.kind,
+        registrationId: params.registrationId,
+        jobId: params.jobId,
+        input: params.input,
+        scope: params.scope,
+        workDir: params.workDir,
+        startedBy: params.startedBy,
+      }, controller.signal))
+      return value === undefined ? {} : { value }
+    } finally {
+      runningJobs.delete(params.jobId)
+    }
+  },
+  'job/cancel': (params) => {
+    runningJobs.get(params.jobId)?.abort(new Error('Stopped.'))
     return null
   },
   'host/stats': () => ({

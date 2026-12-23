@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { canonicalRepository, type GitRequester } from './record.js'
+import { syncDirectory } from '../directory-sync.js'
 
 interface Pin { readonly root: string; readonly repository: string; readonly by: GitRequester; readonly at: number }
 /** A project destination is host state; remotes in a checkout are never consulted. */
@@ -34,8 +35,7 @@ export class GitPins {
       const file = await open(temporary, 'r')
       try { await file.sync() } finally { await file.close() }
       await rename(temporary, this.#path)
-      const directory = await open(this.stateDirectory, 'r')
-      try { await directory.sync() } finally { await directory.close() }
+      await syncDirectory(this.stateDirectory)
     })
     this.#tail = result.catch(() => {}); return result
   }

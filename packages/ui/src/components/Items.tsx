@@ -1,5 +1,5 @@
 import { WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST } from '@harnessdesk/protocol'
-import { carryOnMarker, splitSessionKey } from '@harnessdesk/protocol'
+import { carryOnMarker, networkDestination, splitSessionKey } from '@harnessdesk/protocol'
 import { ReadOnlyTranscriptContext } from '../lib/read-only-transcript'
 import { FindRevealContext, useFindReveal } from '../lib/transcript-find'
 import {
@@ -449,7 +449,8 @@ const UserMessageFooter = ({ text, at }: { text: string; at: number | undefined 
   )
 }
 
-const WEB_URL = /\bhttps?:\/\/[^\s<>"'`]+/gi
+/** An address, or a run typed as code, which is matched first so that a command keeps its address as it was typed. */
+const CODE_OR_URL = /`[^`\n]+`|\bhttps?:\/\/[^\s<>"'`]+/gi
 
 /** Sentence punctuation belongs to the sentence, not to the link before it. */
 const splitUrlEnd = (candidate: string): { readonly url: string; readonly suffix: string } => {
@@ -474,9 +475,10 @@ const splitUrlEnd = (candidate: string): { readonly url: string; readonly suffix
 const linkedText = (text: string): ReactNode[] => {
   const parts: ReactNode[] = []
   let cursor = 0
-  for (const match of text.matchAll(WEB_URL)) {
+  for (const match of text.matchAll(CODE_OR_URL)) {
     const start = match.index ?? cursor
     const whole = match[0] ?? ''
+    if (whole.startsWith('`')) continue
     const { url, suffix } = splitUrlEnd(whole)
     let parsed: URL
     try {
@@ -507,7 +509,30 @@ const linkedText = (text: string): ReactNode[] => {
   return parts
 }
 
-/** Literal message text, folded only when its rendered box exceeds twelve lines. */
+const FENCED = /^(`{3,})([\w+#.-]*)[^\S\n]*\n([\s\S]*?)\n\1[^\S\n]*$/gm
+
+/**
+ * Lines a message quotes, a file's or a change's, are drawn as code: the desk's own Quote and line notes write them
+ * between fences, which read as noise around them. Everything else in the message stays as it was typed.
+ */
+const messageText = (text: string): ReactNode[] => {
+  const parts: ReactNode[] = []
+  let cursor = 0
+  for (const match of text.matchAll(FENCED)) {
+    const start = match.index, code = match[3] ?? ''
+    // The line break on each side belongs to the block, not to the words around it.
+    parts.push(...linkedText(text.slice(cursor, start).replace(/\n$/, '')))
+    parts.push(
+      <CodeBlock key={`code-${start}`} {...(match[2] === 'diff' ? { diff: code } : { output: code })} />,
+    )
+    cursor = start + match[0].length
+    if (text[cursor] === '\n') cursor += 1
+  }
+  parts.push(...linkedText(text.slice(cursor)))
+  return parts
+}
+
+/** Literal message text, its quoted lines aside, folded only when its rendered box exceeds twelve lines. */
 const UserText = ({ text }: { text: string }) => {
   const body = useRef<HTMLDivElement>(null)
   const revealed = useContext(FindRevealContext)
@@ -529,7 +554,7 @@ const UserText = ({ text }: { text: string }) => {
   return (
     <Bubble variant="secondary">
       <BubbleContent ref={body} clampLines={12} expanded={expanded} fadeOverflow={overflowed}>
-        {linkedText(text)}
+        {messageText(text)}
       </BubbleContent>
       {overflowed && (
         <Button
@@ -1269,6 +1294,14 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
   const waiting = item.status === 'inProgress' && waitsForApproval(snapshot.approvals, key, [item])
   const labels = useContext(StepPathLabels)
   const sentences = useMemo(() => toolSentences(snapshot.contributions), [snapshot.contributions])
+  const stopped = useStopped(item.id)
+  if (item.networkAccess) {
+    const site = sanitizeText(networkDestination(item.networkAccess))
+    const title = waiting ? `Waiting for approval · Access ${site}`
+      : item.status === 'completed' ? `Accessed ${site}`
+      : item.status === 'declined' ? `Access to ${site} denied` : `Access ${site}`
+    return <Row icon={<GlobeIcon size={14} />} title={title} status={waiting || item.status === 'declined' ? undefined : item.status} stopped={stopped} />
+  }
   const described = describedTitle(item)
   const verb = toolCallVerb(item)
   // Null when the adapter's "tool name" was already the sentence above.
@@ -1328,7 +1361,9 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
         return undefined
     }
   })()
-  const said = toolSentence(item.tool, sentences, detail)
+  // A command still going, or still asking, has not run: the same words a command step uses.
+  const said = detail?.kind === 'command' && item.status === 'inProgress'
+    ? waiting ? detail.command : `Running ${detail.command}` : toolSentence(item.tool, sentences, detail)
   // An identifier that only repeats the sentence's own verb — an agent's
   // bare `read` under "Read README.md", its `bash` under the command, its
   // plan tool under "Updated the plan" — is dropped. Any other name stays,
@@ -1384,7 +1419,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
         )
       }
       status={waiting ? undefined : effectiveItemStatus(item)}
-      stopped={useStopped(item.id)}
+      stopped={stopped}
       // Edits open on their diff. File inspection keeps its output behind the row, including during a turn.
       defaultOpen={change ? change.kind.type !== 'add' : item.status === 'inProgress' && !isInspectionVerb(verb)}
       bareBody={Boolean(change) || Boolean(command) || recordsCommand}

@@ -58,7 +58,9 @@ import { ExtensionsSection } from './Extensions'
 import { CeilingsSection } from './SettingsCeilings'
 import { QuestionWaitSection } from './SettingsQuestionWait'
 import { CarryOnSection } from './SettingsCarryOn'
+import { JobWakeSection } from './SettingsJobWake'
 import { ClientAnswersSection } from './SettingsClientAnswers'
+import { SavedSignIns } from './SettingsSignIns'
 import { BrowserSitesSection } from './SettingsBrowserSites'
 import { RemoveWorktree } from './RemoveWorktree'
 import {
@@ -614,6 +616,7 @@ const PermissionsSection = ({ focus = null }: { readonly focus?: string | null }
 
       <QuestionWaitSection />
       <CarryOnSection />
+      <JobWakeSection />
       <GitWriteSettings />
 
       <ClientAnswersSection />
@@ -1242,6 +1245,7 @@ const BrowserSection = () => {
         </>
       )}
 
+      <SavedSignIns />
       <BrowserSitesSection />
     </>
   )
@@ -1589,7 +1593,7 @@ export const Settings = ({ route, onRoute, onSignIn }: {
     {section === 'computer' && <ComputerSettingsSection />}
     {section === 'simulator' && <SimulatorSettingsSection />}
     {section === 'lead' && <LeadSettingsSection focus={focus} nonce={nonce} />}
-    {section === 'phone' && <><PageExplanation>Pair a phone with this desk.</PageExplanation><PhoneSettingsSection /></>}
+    {section === 'phone' && <><PageExplanation>Pair a phone with this desk. The phone app is still in testing and is not in the App Store yet.</PageExplanation><PhoneSettingsSection /></>}
     {section === 'machines' && <MachinesSettings />}
   </Page>
 }

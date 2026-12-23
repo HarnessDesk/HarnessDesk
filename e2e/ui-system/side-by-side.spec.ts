@@ -722,3 +722,69 @@ for (const theme of ['light', 'dark'] as const) {
     await assertBrowser(1)
   })
 }
+
+test('a long model name in the shared composer shortens before Send leaves the box', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/preview.html?side-by-side&isolate')
+  const frame = page.locator('[data-frame-id="side-by-side-two"]')
+  const box = frame.locator('[data-shared-composer] [data-slot="composer"]')
+  await box.scrollIntoViewIfNeeded()
+  const name = box.locator('[data-composer-track="model"] [data-composer-yields]')
+  await name.evaluate(node => { node.textContent = 'A model whose display name is much longer than the usual ones, with its effort' })
+  for (const width of [736, 480]) {
+    await box.evaluate((node, px) => { (node as HTMLElement).style.width = `${px}px` }, width)
+    const edges = await box.evaluate(node => {
+      const right = (one: Element) => one.getBoundingClientRect().right
+      const label = node.querySelector<HTMLElement>('[data-composer-track="model"] [data-composer-yields]')!
+      return {
+        box: right(node), send: right(node.querySelector('[data-slot="composer-send"]')!),
+        model: right(node.querySelector('[data-composer-track="model"]')!), sendLeft: node.querySelector('[data-slot="composer-send"]')!.getBoundingClientRect().left,
+        shortened: label.scrollWidth > label.clientWidth, shown: label.clientWidth,
+      }
+    })
+    expect(edges.send, `Send stays in a ${width}px box`).toBeLessThanOrEqual(edges.box)
+    expect(edges.model).toBeLessThanOrEqual(edges.sendLeft)
+    expect(edges.shortened).toBe(true)
+    expect(edges.shown).toBeGreaterThan(0)
+  }
+})
+
+// #2806: a browser tile ends above the shared composer, so what a page fixes to
+// its bottom corners is seen and pressed there.
+for (const theme of ['light', 'dark'] as const) {
+  for (const [scene, count] of [['side-by-side-browsers', 2], ['side-by-side-browsers-empty', 4]] as const) {
+    test(`both bottom corners of every browser tile are reachable, ${count} tiles, ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width: 1440, height: 1000 })
+      await page.emulateMedia({ colorScheme: theme })
+      await page.goto('/preview.html?tile-browsers')
+      const target = page.locator(`[data-frame-id="${scene}"]`)
+      await target.scrollIntoViewIfNeeded()
+      await expect(target.locator('[data-slot="side-by-side-tile"]:not([data-hidden])')).toHaveCount(count)
+      await expect(target.locator('[data-shared-composer]')).toBeVisible()
+      await expect(target.locator('iframe')).toHaveCount(2)
+      const corners = () => target.locator('[data-slot="side-by-side-grid"]').evaluate(grid => {
+        const dockTop = grid.querySelector('[data-shared-composer]')!.getBoundingClientRect().top
+        const bodies = [...grid.querySelectorAll('[data-mode="browser"]')]
+        return bodies.map(body => {
+          // The page itself where one is open, else the tile's whole browser.
+          const surface = body.querySelector('iframe') ?? body
+          const box = surface.getBoundingClientRect()
+          const hit = (x: number) => surface.contains(document.elementFromPoint(x, box.bottom - 2))
+          return {
+            left: hit(box.left + 2),
+            right: hit(box.right - 2),
+            aboveDock: body.getBoundingClientRect().bottom <= dockTop + 1,
+          }
+        })
+      })
+      await expect.poll(corners).toEqual(Array.from({ length: count }, () => ({ left: true, right: true, aboveDock: true })))
+      // Two rows share what the dock leaves: their browsers come out alike.
+      if (count === 4) {
+        const heights = await target.locator('[data-mode="browser"]').evaluateAll(bodies => bodies.map(body => body.getBoundingClientRect().height))
+        expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(2)
+        // The floor the grid keeps under an address bar, or it falls back to tabs.
+        for (const open of await target.locator('iframe').all()) expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(80)
+      }
+    })
+  }
+}

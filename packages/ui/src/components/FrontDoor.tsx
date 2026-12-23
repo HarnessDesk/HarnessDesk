@@ -1,3 +1,4 @@
+import { readPluginFlow, providerChanged, seatChoices, withSeats, type RunSeats } from '../lib/plugin-flow'
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { DEFAULT_FLOW_BUDGET, runtimeId } from '@harnessdesk/protocol'
@@ -31,7 +32,7 @@ export interface FrontDoorProps {
   readonly context: StartContext
   readonly goal?: { readonly id: string; readonly revision: number }
   /** Preselects one catalogue entry — a context action that already knows which shape it means. */
-  readonly initial?: { readonly id: string; readonly origin?: FlowEntry['origin'] }
+  readonly initial?: { readonly id: string; readonly origin?: FlowEntry['origin']; readonly provider?: FlowEntry['provider']; readonly pluginSource?: import('@harnessdesk/protocol').PluginFlowSource }
   /** Prefills the board-only Team without borrowing a legal Flow file id. */
   readonly initialPlain?: boolean
   readonly initialTask?: string
@@ -61,7 +62,7 @@ const EMPTY_ROSTER: ReadonlyMap<string, AgentEntry> = new Map()
    open's dry run answers can already show the check step the form will hold. */
 const knownCheckCommands = new Map<string, string | null>()
 
-type ShapeDrafts = Map<string, { source: string; vars: Readonly<Record<string, string>>; template: FlowPolicy | null }>
+type ShapeDrafts = Map<string, { source: string; vars: Readonly<Record<string, string>>; template: FlowPolicy | null; seats?: RunSeats }>
 /**
  * What a New Team closed without starting held for its project: the task, Done when, and each shape's edits, kept
  * in the window's store. Reopened for that project, the dialog comes back as it was. Closing it once erased the task
@@ -126,6 +127,14 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const store = useStore()
   const snapshot = useSnapshot()
   const root = context.root
+  const pin = useRef<import('@harnessdesk/protocol').PluginFlowSource | undefined>(undefined)
+  /* Who sits, for this Run, on a plugin's Flow: its text is pinned, so the choice travels beside it. */
+  const [runSeats, setRunSeats] = useState<RunSeats>({})
+  const seats = useRef<RunSeats>(runSeats)
+  const seat = useCallback((next: RunSeats): void => { seats.current = next; setRunSeats(next) }, [])
+  const chosenSeats = (): { seats?: RunSeats } => Object.keys(seats.current).length ? { seats: seats.current } : {}
+  const epoch = useRef(snapshot.flowCatalogEpoch)
+  const refreshChoice = useRef<Chosen | null>(null)
   const [catalogEntries, setCatalogEntries] = useState<readonly FlowEntry[] | null>(null)
   const [catalogRevision, setCatalogRevision] = useState(0)
   // Keep the open dialog's folder through recent-list refreshes in other windows.
@@ -259,6 +268,28 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
 
   useEffect(() => {
     let live = true
+    if (epoch.current !== snapshot.flowCatalogEpoch) {
+      epoch.current = snapshot.flowCatalogEpoch
+      setPress(null)
+      setCatalogEntries(null)
+      if (chosen?.origin === 'plugin') {
+        sequence.current++
+        choiceGeneration.current++
+        setInitializingChoice(false)
+        policySequence.current++
+        drafts.current.delete(choiceKey(chosen))
+        pin.current = undefined
+        seat({})
+        setChosen(null)
+        setSource('')
+        setDisplayPreview(null)
+        setPolicyPending(false)
+        setReadingAccounts(false)
+        setPickerOpen(true)
+        setStartProblem(providerChanged)
+        setAllFlows(true)
+      } else refreshChoice.current = chosen
+    }
     void store.flowCatalog(root).then(
       (found) => {
         if (live) {
@@ -275,14 +306,14 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       live = false
       rosterRead.current++
     }
-  }, [root, store, catalogRevision, readProjectAgents])
+  }, [root, store, catalogRevision, readProjectAgents, snapshot.flowCatalogEpoch])
 
   const runPreview = useCallback(
     async (text: string, nextVars: Readonly<Record<string, string>>): Promise<void> => {
       const mine = ++sequence.current
       setProblem(null)
       try {
-        const dry = await store.previewFrontDoor({ context, source: text, vars: nextVars, ...(goal ? { goal } : {}) })
+        const dry = await store.previewFrontDoor({ context, ...(pin.current ? { pluginSource: pin.current } : {}), ...chosenSeats(), source: text, vars: nextVars, ...(goal ? { goal } : {}) })
         if (mine !== sequence.current) return
         setDisplayPreview(dry)
         // Done when is optional; the host's suggestion remains the fallback, never text the person typed.
@@ -294,13 +325,22 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     [context, goal, store],
   )
 
+  // An edit or initial read can outlive a catalogue refresh. Recheck its final
+  // source and inputs only if the same choice is still open.
+  useEffect(() => {
+    if (!refreshChoice.current || initializingChoice || policyPending || starting) return
+    const same = refreshChoice.current === chosen
+    refreshChoice.current = null
+    if (same && source && !problem && !store.getSnapshot().frontDoor?.preview) void runPreview(source, vars)
+  }, [chosen, initializingChoice, policyPending, starting, source, vars, problem, runPreview, store, snapshot.flowCatalogEpoch])
+
   const choose = useCallback(
     async (next: FlowEntry | Chosen, suppliedSource?: string): Promise<void> => {
       const entry: Chosen = 'kind' in next ? next : { kind: 'saved', id: next.id, origin: next.origin, name: next.name }
       if (created || starting) return
       const choice = ++choiceGeneration.current
       setInitializingChoice(true)
-      if (chosen && source) drafts.current.set(choiceKey(chosen), { source, vars, template: templates.current })
+      if (chosen && source) drafts.current.set(choiceKey(chosen), { source, vars, template: templates.current, seats: seats.current })
       setPlainTeam(false)
       setPickerOpen(false)
       sequence.current += 1
@@ -314,6 +354,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       // open until this shape's request is actually sent.
       answered.current.clear()
       store.openFrontDoor(context, goal)
+      pin.current = undefined
+      seat({})
       setChosen(entry)
       setSource('')
       setVars({})
@@ -336,23 +378,31 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           setReadingAccounts(false)
         }
         if (entry.kind === 'draft' && suppliedSource === undefined && !draft) throw new Error('This draft Flow has no source to check.')
-        let text = suppliedSource ?? draft?.source ?? await store.flowSource(root, entry.id, entry.origin)
+        if ('problem' in next && next.problem) throw new Error(next.problem)
+        const plugin = entry.origin === 'plugin' ? await readPluginFlow(store, root, { id: entry.id,
+          provider: 'provider' in next ? next.provider : initial?.provider }, suppliedSource !== undefined ? initial?.pluginSource : undefined) : null
+        if (mine !== sequence.current) return
+        if (plugin && suppliedSource !== undefined && suppliedSource !== plugin.source) throw new Error(providerChanged)
+        pin.current = plugin?.pluginSource
+        let text = plugin?.source ?? suppliedSource ?? draft?.source ?? await store.flowSource(root, entry.id, entry.origin)
         if (mine !== sequence.current) return
         setSource(text)
         // A first, throwaway dry run with no variables typed — only to learn
         // what this shape asks for and which of that the chosen context
         // already answers, so its real defaults can be previewed for real.
-        const learn = await store.previewFrontDoor({ context, source: text, vars: {}, ...(goal ? { goal } : {}) })
+        const learn = await store.previewFrontDoor({ context, ...(pin.current ? { pluginSource: pin.current } : {}), source: text, vars: {}, ...(goal ? { goal } : {}) })
         if (mine !== sequence.current) return
         const policy = learn.flow.compiled.document.format === 'agents' ? learn.flow.compiled.document.flow : null
         templates.current = draft?.template ?? policy
+        // A choice made before is for the same shipped steps only.
+        if (plugin && draft?.source === text && draft.seats) seat(draft.seats)
         setDisplayPreview(learn)
         if (entry.kind === 'draft' && policy) setChosen({ ...entry, name: policy.name })
         // The suggestion is a first-use default. A saved check or a draft
         // the person cleared remains theirs, including an empty command.
         if (learn.projectCheckCommand !== undefined) knownCheckCommands.set(root, learn.projectCheckCommand ?? null)
         const current = store.getSnapshot()
-        let defaultsPolicy = firstUse && policy ? firstUseDefaults(policy, {
+        let defaultsPolicy = !plugin && firstUse && policy ? firstUseDefaults(policy, {
           runtimes: current.runtimes,
           signedIn: id => !!current.accountsByRuntime[id]?.accounts.length,
           roster: rosterNow.current,
@@ -360,7 +410,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         }) : policy
         // Only one agent can take the attempts: the last one runs another of its models, so the race is not one
         // setup sampled twice without a word (UX round 12-15).
-        const shared = firstUse && defaultsPolicy ? sharedAttemptRuntime(defaultsPolicy) : null
+        const shared = !plugin && firstUse && defaultsPolicy ? sharedAttemptRuntime(defaultsPolicy) : null
         if (shared && defaultsPolicy) {
           const [models, start] = await Promise.all([store.modelsFor(runtimeId(shared)).catch(() => []), store.startModelFor(runtimeId(shared), root).catch(() => null)])
           if (mine !== sequence.current) return
@@ -368,7 +418,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         }
         const inputs = learn.flow.compiled.document.format === 'agents' ? learn.flow.compiled.document.flow.inputs : []
         const primary = inputs.find(input => input.id !== 'brief' && (!policy || !boundInputValues(policy).has(input.id)))
-        if (!primary && context.kind === 'project' && taskRef.current && defaultsPolicy && defaultsPolicy.seed.title !== taskRef.current) {
+        if (!plugin && !primary && context.kind === 'project' && taskRef.current && defaultsPolicy && defaultsPolicy.seed.title !== taskRef.current) {
           defaultsPolicy = { ...defaultsPolicy, seed: { ...defaultsPolicy.seed, title: taskRef.current } }
         }
         const defaults = { ...Object.fromEntries(inputs.map((input) => [input.id, learn.vars[input.id] ?? input.default ?? ''])), ...draft?.vars }
@@ -388,7 +438,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           setSource(text)
           setPolicyPending(false)
         }
-        if (inputs.length > 0 || text !== learn.source) await runPreview(text, defaults)
+        if (inputs.length > 0 || text !== learn.source || Object.keys(seats.current).length > 0) await runPreview(text, defaults)
       } catch (error) {
         if (mine !== sequence.current) return
         setPolicyPending(false)
@@ -396,7 +446,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         setProblem(error instanceof Error ? error.message : 'That shape could not be read.')
       } finally { if (choice === choiceGeneration.current) setInitializingChoice(false) }
     },
-    [context, goal, root, runPreview, store, chosen, source, vars, created, starting],
+    [context, goal, root, runPreview, store, chosen, source, vars, created, starting, initial],
   )
 
   useEffect(() => {
@@ -408,7 +458,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     } else if (initial && entries && !chosen) {
       initialTried.current = true
       const match = entries.find(one => one.id === initial.id && (initial.origin === undefined || one.origin === initial.origin))
-      if (match) void choose(match)
+      if (match && initial.provider && (match.provider?.revision !== initial.provider.revision || match.provider.id !== initial.provider.id || match.provider.contributionId !== initial.provider.contributionId)) setCatalogProblem(providerChanged)
+      else if (match) void choose(match)
       else setCatalogProblem('That Flow is not available in this project.')
     }
   }, [initial, initialSource, entries, chosen, choose, plainTeam])
@@ -462,7 +513,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   const preview = snapshot.frontDoor?.preview ?? null
   const choosingRace = chosen?.id === 'comparison' && initializingChoice
   const flow = choosingRace ? null : (preview ?? displayPreview)?.flow ?? null
-  const compiled = flow?.compiled.document ?? null
+  const written = flow?.compiled.document ?? null
+  const compiled = useMemo(() => written?.format === 'agents' ? { ...written, flow: withSeats(written.flow, runSeats) } : written, [written, runSeats])
   const inputs = compiled?.format === 'agents' ? compiled.flow.inputs : []
   /** Which of `inputs` the shape's own layout fills from the resolved target — head, base, a pull request — rather than from a person typing. */
   const bound = compiled?.format === 'agents' ? boundInputValues(compiled.flow) : new Map<string, never>()
@@ -478,6 +530,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     const seat = refusalAtSeat(one, compiled.flow, flow.seats)
     return seat ? [{ problem: one, seat }] : []
   }) : []
+  const seatsRefused = [...new Set(atSeat.map(entry => entry.seat.label))].join(' and ')
   const listed = errors.filter(one => !atSeat.some(entry => entry.problem === one))
   const refusals = listed.filter(one => one.confirm?.kind !== 'independent')
   /** Each unreadable role gets its own confirmation. */
@@ -530,18 +583,23 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     // A refusal its seat's row already says is named by that seat, in a line that fits beside Start. The question,
     // beside a refusal, is named after it, never repeated here (UX round 12-15).
     : refusals.length ? `${refusals[0]!.text.split('\n').join(' ')}${refusals.length > 1 ? ` (and ${refusals.length - 1} more above)` : ''}`
-    : atSeat.length ? `Choose another agent for ${[...new Set(atSeat.map(entry => entry.seat.label))].join(' and ')}.`
+    // With one agent on the desk there is no other to choose, so it says where one comes from and what else works (#2852).
+    : atSeat.length ? snapshot.runtimes.length === 1
+      ? `This Flow needs another agent for ${seatsRefused}. Add one in Settings › Runtimes, or change the Flow.`
+      : `Choose another agent for ${seatsRefused}.`
     : asks.length ? ANSWER_FIRST
     : !startable ? 'Resolve the dry-run requirements first.' : null
   const choosePlainTeam = (): void => {
     if (created || starting) return
     choiceGeneration.current += 1
     setInitializingChoice(false)
-    if (chosen && source) drafts.current.set(choiceKey(chosen), { source, vars, template: templates.current })
+    if (chosen && source) drafts.current.set(choiceKey(chosen), { source, vars, template: templates.current, seats: seats.current })
     sequence.current += 1
     policySequence.current += 1
     answered.current.clear()
     store.openFrontDoor(context, goal)
+    pin.current = undefined
+    seat({})
     setChosen(null)
     setPlainTeam(true)
     setPickerOpen(false)
@@ -553,9 +611,19 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   }
   const editPolicy = async (policy: FlowPolicy, nextVars = vars): Promise<void> => {
     const mine = ++sequence.current
+    // A plugin's steps are pinned. Who sits is not one of them: it goes beside the unchanged text.
+    const sitting = pin.current && compiled?.format === 'agents' ? seatChoices(compiled.flow, policy) : null
+    if (pin.current && !sitting) { setProblem('Customize a copy to change the plugin’s steps.'); return }
     const renderMine = ++policySequence.current
     for (const [role, pair] of answered.current) if (askedPair(policy, role, flow?.seats) !== pair) answered.current.delete(role)
     store.openFrontDoor(context, goal, [...answered.current.keys()])
+    if (sitting) {
+      seat({ ...seats.current, ...sitting })
+      setProblem(null)
+      setDisplayPreview(preview ?? displayPreview)
+      await runPreview(source, nextVars)
+      return
+    }
     setPolicyPending(true)
     setProblem(null)
     if (flow) setDisplayPreview({ ...(preview ?? displayPreview)!, flow: { ...flow, compiled: { ...flow.compiled, document: { format: 'agents', flow: policy } } } })
@@ -571,7 +639,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
   }
 
   const start = async (): Promise<void> => {
-    if (startBlocked || !preview?.flow.token || !startable || !sentenceValid || briefReading || policyPending || starting) return
+    if (epoch.current !== store.getSnapshot().flowCatalogEpoch || startBlocked || !preview?.flow.token || !startable || !sentenceValid || briefReading || policyPending || starting) return
     setStarting(true)
     setStartProblem(null)
     try {
@@ -581,6 +649,8 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
         root,
         ...(preview.goal ? {} : { returnAfterCreate: true }),
         ...(expectedFolder ? { expectedFolder } : {}),
+        // The seats the dry run was made with, as it reports them: the token covers exactly these.
+        ...(preview.flow.overrides ? { seats: Object.fromEntries(Object.entries(preview.flow.overrides).map(([role, one]) => [role, one.run])) } : {}),
         source: preview.source,
         token: preview.flow.token,
         sentence: sentence.trim() || teamSentence.slice(0, 2000) || preview.sentence,
@@ -723,7 +793,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       onProjectOpened?.()
       // Relearn the shape with a fresh token; keep edits, including its policy.
       if (chosen) {
-        if (source) drafts.current.set(choiceKey(chosen), { source, vars, template: templates.current })
+        if (source) drafts.current.set(choiceKey(chosen), { source, vars, template: templates.current, seats: seats.current })
         await choose(chosen)
       }
       setCatalogRevision(value => value + 1)
@@ -741,10 +811,11 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     : <ActionError>{text}</ActionError>
   const flowCard = (entry: FlowEntry) => <FlowCard key={`${entry.origin}-${entry.id}`} name={entry.name}
       aria-label={entry.name} title={entry.description ?? entry.name}
-      origin={entry.origin === 'project' ? project : entry.origin === 'builtin' ? 'Built in' : 'Personal'}
+      origin={entry.origin === 'plugin' ? `Plugin · ${entry.provider?.name ?? entry.provider?.id ?? entry.id}` : entry.origin === 'project' ? project : entry.origin === 'builtin' ? 'Built in' : 'Personal'}
       policy={chosen?.kind === 'saved' && chosen.id === entry.id && chosen.origin === entry.origin && compiled?.format === 'agents' ? compiled.flow : entry.policy}
-      summary={entry.problem ?? shapeSummary(entry)} selected={chosen?.kind === 'saved' && chosen.id === entry.id && chosen.origin === entry.origin}
-      disabled={starting || policyPending || readingAccounts || !!created} onClick={() => { selectionRequested.current = true; void choose(entry) }} />
+      summary={entry.problem ?? (entry.format === 'legacy' ? 'Update this Flow before starting a Team.' : shapeSummary(entry))}
+      selected={chosen?.kind === 'saved' && chosen.id === entry.id && chosen.origin === entry.origin}
+      disabled={!!entry.problem || starting || policyPending || readingAccounts || !!created} onClick={() => { selectionRequested.current = true; void choose(entry) }} />
   const plainCard = <FlowCard empty name="Just a Team" aria-label="Just a Team" origin="Built in" summary="A shared board for several agents; no fixed steps." selected={plainTeam} disabled={starting || !!created || policyPending || readingAccounts} onClick={() => { selectionRequested.current = true; choosePlainTeam() }} />
   const group = (name: string, list: readonly FlowEntry[]) => list.length > 0 && <section className={styles.section} aria-label={name}>
     <SectionHead level="label" name={name} />
@@ -803,7 +874,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
             const next = event.target.value
             typed.current = true; taskRef.current = next; setTask(next); onTaskChange?.(next); setPlainDryRun(false)
             if (primary && !plainTeam) {
-              if (policyPending && compiled?.format === 'agents') {
+              if (policyPending && !pin.current && compiled?.format === 'agents') {
                 const nextVars = { ...vars, [primary.id]: next }
                 setVars(nextVars)
                 // Carry the in-flight policy edit forward with this task;
@@ -811,11 +882,11 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
                 void editPolicy(compiled.flow, nextVars)
               } else setVar(primary.id, next)
             }
-            else if (!plainTeam && compiled?.format === 'agents') void editPolicy({ ...compiled.flow, seed: { ...compiled.flow.seed, title: next } })
+            else if (!plainTeam && !pin.current && compiled?.format === 'agents') void editPolicy({ ...compiled.flow, seed: { ...compiled.flow.seed, title: next } })
           }} />}
         </Field>
         {!conversationReview && !pickerOpen && (chosen || plainTeam) && <div ref={selectedRef}><SelectedFlow name={plainTeam ? 'Just a Team' : chosen!.name}
-          origin={plainTeam || chosen?.origin === 'builtin' ? 'Built in' : chosen?.kind === 'draft' ? 'Draft' : chosen?.origin === 'project' ? project : 'Personal'}
+          origin={chosen?.origin === 'plugin' ? `Plugin · ${entries?.find(one => one.origin === 'plugin' && one.id === chosen.id)?.provider?.name ?? pin.current?.plugin ?? chosen.id}` : plainTeam || chosen?.origin === 'builtin' ? 'Built in' : chosen?.kind === 'draft' ? 'Draft' : chosen?.origin === 'project' ? project : 'Personal'}
           policy={compiled?.format === 'agents' ? compiled.flow : catalogPolicy ?? undefined} empty={plainTeam}
           showGraph={plainTeam || (!choosingRace && !flow && !pendingPlan)}
           loading={!plainTeam && initializingChoice && !compiled && !catalogPolicy && !problem}
@@ -851,7 +922,11 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           </>} />
           <Search label="Search Flows" placeholder="Search Flows…" value={query} onChange={value => { setQuery(value); setActiveCard(0) }} />
           {completeCatalog && showPlain && <FlowCardGrid>{plainCard}</FlowCardGrid>}
-          {completeCatalog ? <>{group('This project', sections.project)}{group('Most used', sections.most)}{group('More Flows', sections.more)}</> : <FlowCardGrid>{showPlain && plainCard}{cards.map(flowCard)}</FlowCardGrid>}
+          {completeCatalog ? <>{group('This project', sections.project)}{group('Most used', sections.most)}{group('More Flows', sections.more)}</> : <FlowCardGrid>
+            {cards.filter(entry => entry.origin !== 'builtin').map(flowCard)}
+            {showPlain && plainCard}
+            {cards.filter(entry => entry.origin === 'builtin').map(flowCard)}
+          </FlowCardGrid>}
           {unlisted !== null && <Banner measure="container" tone="danger" title="These Flows could not be read" actions={recovery(unlisted)}>{said(unlisted)}</Banner>}
           {entries === null && !unlisted && <div aria-label="Loading Flows" aria-busy="true"><Rows><Row title="Reading Flows…" /><Row title="Reading project choices…" /></Rows></div>}
           {draftCard && <FlowCardGrid><FlowCard name={draftCard.name} aria-label={draftCard.name} origin="Draft" policy={compiled?.format === 'agents' ? compiled.flow : undefined} summary={compiled?.format === 'agents' ? compiled.flow.summary ?? compiled.flow.description ?? '' : ''} selected disabled={locked || policyPending || readingAccounts} onClick={() => {}} /></FlowCardGrid>}
@@ -865,7 +940,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           </Rows></section>}
           {problem && failure(problem)}
           {compiled?.format === 'legacy' && <Banner measure="container" tone="warning">Update this Flow from its Flows page before it can start a Team here.</Banner>}
-          {compiled?.format === 'agents' && flow && <FlowStart root={root} onChange={() => {}} team={{ flow: compiled.flow, template: templates.current ?? compiled.flow, preview: flow, roster, vars, primary: primary?.id, disabled: starting || policyPending, editingDisabled: starting, onVar: setVar, onReadingChange: setBriefReading, onPolicy: policy => void editPolicy(policy),
+          {compiled?.format === 'agents' && flow && <FlowStart root={root} onChange={() => {}} team={{ flow: compiled.flow, template: templates.current ?? compiled.flow, preview: flow, roster, vars, primary: primary?.id, disabled: starting || policyPending, editingDisabled: starting || !!pin.current, onVar: setVar, onReadingChange: setBriefReading, onPolicy: policy => void editPolicy(policy),
             validation: listed.length > 0 && (!onlyAsks || asksShown) && <Banner measure="container" layout="stack" tone={onlyAsks ? 'warning' : 'danger'}
               title={onlyAsks ? 'One question before it starts' : 'This will not run yet'}
               actions={recovery(listed.map(one => one.text).join(' ')) ?? (asks.length > 0 ? <IndependentAnswers roles={asks} disabled={starting} onAnswer={confirmIndependent} /> : undefined)}>

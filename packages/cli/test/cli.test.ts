@@ -44,21 +44,46 @@ test('preview prints attachment counts and indented refusal reasons with sanitiz
   ] } }]
   printPreview({ ...preview, seats }, stream)
   assert.match(chunks.join(''), /skills runtime defaults  servers 0 load · 1 will not load/)
+
+  chunks.length = 0
+  printPreview({ ...preview, problems: [
+    ...[0, 1, 2].map(index => ({ level: 'warning' as const, at: `roles.review.seat[${index}]`, text: 'Provider is unknown.' })),
+    { level: 'error', at: 'roles.review', text: 'Provider is unknown.' },
+  ] }, stream)
+  assert.equal(chunks.filter(chunk => chunk.startsWith('warning')).length, 1)
+  assert.match(chunks.join(''), /Provider is unknown\. \(3 occurrences\)/)
+  assert.match(chunks.join(''), /^problem  roles.review  Provider is unknown\.$/m)
+
+  chunks.length = 0
+  printPreview({ ...preview, problems: [0, 1, 2].map(index => ({ level: 'error' as const, at: `roles.review.seat[${index}]`, text: 'No seat could be opened.' })) }, stream)
+  assert.equal(chunks.filter(chunk => chunk.startsWith('problem')).length, 1)
+  assert.match(chunks.join(''), /^problem  roles\.review  No seat could be opened\. \(3 occurrences\)$/m)
 })
 
-test('root help prints usage without reaching a desk, while mixed help remains invalid', async () => {
+test('root and command help come from the command reference without reaching a desk', async () => {
   const out: string[] = [], err: string[] = []
   const io: CommandIo = { out: text => out.push(text), err: text => err.push(text), interactive: false }
   assert.equal(await runCommand(['--help'], io), 0)
-  assert.equal(out.join(''), 'harnessdesk <desks|status|teams|runs|watch|open|flows|flow preview|flow start|session show|run start|run show|run stop|run wait|library list|library show|card show|card handoff|card answer|card abandon|waiting> [--home DIR] [--json] [--trace-wire]\n')
-  assert.deepEqual(err, [])
-  for (const args of [['--help', '--json'], ['status', '--help'], ['--bogus'], ['-h']]) {
+  assert.match(out.join(''), /mcp\s+Serve/)
+  assert.match(out.join(''), /status\s+Shows/)
+  for (const name of [...COMMANDS.map(command => command.name), 'mcp']) {
     out.length = 0
-    err.length = 0
-    assert.equal(await runCommand(args, io), 2, args.join(' '))
-    assert.deepEqual(out, [])
-    assert.match(err.join(''), /Unknown flag/)
+    assert.equal(await runCommand([...name.split(' '), '--help'], io), 0, name)
+    assert.ok(out.join('').includes('harnessdesk ' + name))
+    assert.match(out.join(''), /Exit codes/)
   }
+  assert.deepEqual(err, [])
+  assert.equal(await runCommand(['flow', 'show', 'fix-and-review'], io), 2)
+  assert.match(err.join(''), /Unknown command flow show\. Did you mean flow preview\?/)
+})
+
+test('usage errors name nearby spellings and distinguish invalid flag values', () => {
+  assert.deepEqual(parseArgs(['status', '--team=git', '--json']), { command: 'status', team: 'git', json: true })
+  assert.throws(() => parseArgs(['statsu']), /statsu.*status/)
+  assert.throws(() => parseArgs(['run', 'strat']), /run strat.*run start/)
+  assert.throws(() => parseArgs(['status', '--josn']), /--josn.*--json/)
+  assert.throws(() => parseArgs(['status', '--brief-file', 'demo']), /--brief-file is not available/)
+  assert.throws(() => parseArgs(['watch', '--run', 'demo', '--until', 'stopped']), /--until.*settled.*stopped/)
 })
 
 test('root help reports an output failure through the normal error boundary', async () => {
@@ -69,7 +94,7 @@ test('root help reports an output failure through the normal error boundary', as
 })
 
 test('the executable command table covers exactly the public client surface', () => {
-  assert.deepEqual(COMMANDS.map(command => command.name), ['desks', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run start', 'run show', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting'])
+  assert.deepEqual(COMMANDS.map(command => command.name), ['desks', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run start', 'run show', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting', 'record', 'plugin inspect', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
   const methods = new Set<string>(COMMANDS.flatMap(command => [...command.methods]))
   for (const command of COMMANDS) for (const method of command.methods) { const tier = clientTierFor(method, 'action' in command ? { action: command.action } : undefined); assert.ok(tier === 'read' || tier === command.tier, `${command.name}: ${method}`) }
   for (const method of methods) assert.ok(Object.hasOwn(CLIENT_METHODS, method), method)
@@ -229,7 +254,9 @@ test('the usage line of every command, and each option it documents, is accepted
       const without = required.filter((_, at) => required[at] !== entry.flag && required[at - 1] !== entry.flag)
       assert.throws(() => parseArgs([...words, ...given, ...without]), /usage/i, `${command.name}: ${entry.flag} is required`)
     }
-    if (given.length > 0) assert.throws(() => parseArgs([...words, ...required]), /usage/i, `${command.name}: its arguments are required`)
+    // An argument usage puts in brackets, such as a folder that defaults to the current one, may be left out.
+    if (placeholders(command.usage.replace(/\[[^\]]*\]/g, ' ')).length > 0) assert.throws(() => parseArgs([...words, ...required]), /usage/i, `${command.name}: its arguments are required`)
+    else assert.equal(parseArgs([...words, ...required]).command, command.name, `${command.name}: its optional arguments may be left out`)
   }
 })
 
@@ -251,15 +278,15 @@ test('a usage message is the command line\'s own two lines, and text inside its 
   const lines = errorText(error).split('\n')
   assert.equal(lines.length, 2, 'the reason is one line, whatever it was made of')
   assert.equal(lines[0], 'Usage: Unknown flag --bogusUsage: forged')
-  assert.match(lines[1]!, /^harnessdesk <desks\|status\|.*\|waiting> \[--home DIR\] \[--json\] \[--trace-wire\]$/)
+  assert.equal(lines[1], 'harnessdesk <command> [options]')
 
   // And it is what the command prints.
   const written: string[] = []
   t.mock.method(process.stderr, 'write', (chunk: string | Uint8Array) => { written.push(String(chunk)); return true })
   assert.equal(await main([]), 2)
   const printed = written.join('').split('\n')
-  assert.match(printed[0]!, /^Usage: Choose a command: desks, status, /)
-  assert.match(printed[1]!, /^harnessdesk <desks\|status\|/)
+  assert.match(printed[0]!, /^Usage: Choose a command\./)
+  assert.equal(printed[1], 'harnessdesk <command> [options]')
   assert.equal(printed[2], '', 'it ends with the newline and nothing after it')
 })
 
@@ -429,6 +456,102 @@ test('library show sanitizes descriptions and prints copies, agent reach, usage 
   assert.deepEqual(rig.calls.map(call => call.method), ['client/hello', 'library/read', 'library/definition', 'library/definition', 'library/usage'])
 })
 
+const PLUGIN_OFFER = {
+  apiVersion: '1.3.0',
+  services: ['commands', 'fs', 'tools'],
+  proposals: [{ name: 'app', description: 'A screen of its own.', allowed: false }, { name: 'jobs', description: 'Long work.', allowed: true }],
+}
+const DESCRIBED = {
+  id: 'acme.release', name: 'Release', version: '1.2.3', description: 'Ships a \u001b[31mbuild\u001b[0m.',
+  source: { kind: 'local', path: '/work/plugins/release' }, enabled: true,
+  state: { type: 'failed', message: 'It failed to load: \u001b[31mboom\u001b[0m' },
+  permissions: { workspace: { read: false, write: false }, shell: true, network: { hosts: [] }, agents: { invoke: false }, ui: { contribute: false }, browser: false, computer: false, ios: false, android: false, editor: false, team: false, forge: false, secrets: [{ name: 'release', label: 'Release token', kind: 'bearer', hosts: ['api.acme.dev'] }] },
+  grants: ['Run programs on this machine', 'Sign requests to api.acme.dev with the "Release token" secret you enter for it'],
+  tools: [{ name: 'status', namespace: 'acme.release', title: 'Release status', description: 'Says where the release is.', inputSchema: { type: 'object', properties: { build: { type: 'string' }, note: { type: 'string' } }, required: ['build'] }, requiresApproval: true, action: null }],
+  jobs: [{ name: 'upload', title: 'Upload a build', description: null, inputSchema: { type: 'object', properties: {} } }],
+  actions: [{ id: 'publish', sentence: 'Publish {build}', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false }],
+  settingsSchema: { type: 'object', properties: { channel: { type: 'string' }, retries: { type: 'integer' } }, required: ['channel'] },
+}
+
+test('plugin inspect without an id shows what the desk offers plugins', async t => {
+  const rig = await libraryDesk(t, [], {}, {}, { 'plugin/api': PLUGIN_OFFER })
+  const result = await runCli(t, ['plugin', 'inspect'])
+  assert.equal(result.code, 0, result.stderr)
+  assert.equal(result.stdout, [
+    'Plugin API  1.3.0',
+    'Services  commands, fs, tools',
+    'Proposals',
+    '  app  off here  A screen of its own.',
+    '  jobs  runs here  Long work.',
+    'A plugin that names one runs once Allow proposed APIs is on in Customize › Plugins, under Developer.',
+    '',
+  ].join('\n'))
+  assert.deepEqual(rig.calls.map(call => call.method), ['client/hello', 'plugin/api'])
+
+  const json = await runCli(t, ['plugin', 'inspect', '--json'])
+  assert.equal(json.code, 0, json.stderr)
+  assert.deepEqual(JSON.parse(json.stdout), PLUGIN_OFFER)
+})
+
+test('plugin inspect <id> shows one plugin, its state and reason, grants, tools, jobs, steps and settings shape', async t => {
+  const rig = await libraryDesk(t, [], {}, {}, { 'plugin/describe': (params: { pluginId: string }) => params.pluginId === DESCRIBED.id ? DESCRIBED : null })
+  const result = await runCli(t, ['plugin', 'inspect', 'acme.release'])
+  assert.equal(result.code, 0, result.stderr)
+  assert.doesNotMatch(result.stdout, /\x1b/)
+  assert.equal(result.stdout, [
+    'Release  acme.release  1.2.3',
+    'Description  Ships a build.',
+    'Source  /work/plugins/release',
+    'State  failed: It failed to load: boom',
+    'May',
+    '  Run programs on this machine',
+    '  Sign requests to api.acme.dev with the "Release token" secret you enter for it',
+    'Tools',
+    '  acme.release.status  asks first  Says where the release is.',
+    '    input  build: string, note?: string',
+    'Job kinds',
+    '  upload  Upload a build',
+    '    input  nothing',
+    'Steps it asks about',
+    '  publish  Publish {build}  final  public',
+    'Settings  channel: string, retries?: integer',
+    'Whole schemas: --json',
+    '',
+  ].join('\n'))
+  assert.deepEqual(rig.calls.filter(call => call.method !== 'client/hello'), [{ method: 'plugin/describe', params: { pluginId: 'acme.release' } }])
+
+  const json = await runCli(t, ['plugin', 'inspect', 'acme.release', '--json'])
+  assert.deepEqual(JSON.parse(json.stdout), DESCRIBED, 'the whole schemas, as the desk said them')
+})
+
+test('plugin inspect says a plugin that is off is off, and refuses an id the desk does not have', async t => {
+  await libraryDesk(t, [], {}, {}, {
+    'plugin/describe': (params: { pluginId: string }) => params.pluginId === DESCRIBED.id
+      ? { ...DESCRIBED, enabled: false, state: { type: 'disposed' }, tools: [], jobs: [], actions: [], settingsSchema: null } : null,
+  })
+  const off = await runCli(t, ['plugin', 'inspect', 'acme.release'])
+  assert.equal(off.code, 0, off.stderr)
+  assert.match(off.stdout, /^State {2}off$/m)
+  assert.match(off.stdout, /^Tools {2}none$/m)
+  assert.match(off.stdout, /^Settings {2}none$/m)
+
+  const missing = await runCli(t, ['plugin', 'inspect', 'acme.missing'])
+  assert.equal(missing.code, 1)
+  assert.equal(missing.stdout, '')
+  assert.equal(missing.stderr, 'No plugin called acme.missing on this desk.\n')
+})
+
+test('plugin inspect names where a plugin installed from git came from: its address, folder, tag and commit', async t => {
+  const commit = 'c0ffee'.padEnd(40, '0')
+  await libraryDesk(t, [], {}, {}, {
+    'plugin/describe': (params: { pluginId: string }) => params.pluginId === DESCRIBED.id
+      ? { ...DESCRIBED, source: { kind: 'git', url: 'https://example.com/acme/plugins.git', ref: 'v1.2.3', commit, directory: 'release' } } : null,
+  })
+  const result = await runCli(t, ['plugin', 'inspect', 'acme.release'])
+  assert.equal(result.code, 0, result.stderr)
+  assert.match(result.stdout, /^Source {2}git\+https:\/\/example\.com\/acme\/plugins\.git#v1\.2\.3:release at c0ffee000000$/m)
+})
+
 test('library show --text prints only the first readable definition, with human text sanitized', async t => {
   const entry = libraryEntry('skill', 'pipe-skill', [], [
     { path: '/home/dev/first', scope: 'user', readBy: [], hollow: false, digest: 'a', readOnly: false },
@@ -585,20 +708,26 @@ const runLoadoutFixture = () => ({
 })
 
 test('run show prints each distinct Seat report, closed roster members, allowlist readback and missing records', async t => {
-  const run = runLoadoutFixture()
+  const run = { ...runLoadoutFixture(), state: 'running', reason: 'Rule to-merge: Push qty-guard and open a pull request for it.',
+    rounds: [{ n: 1, role: 'gate', state: 'waiting-evidence', cards: [], seats: [], evidence: [] }] }
   const rig = await libraryDesk(t, [], {}, {}, {
     'client/subscribe': { baseline: 1 }, baseline: [{ method: 'flow/execution-changed', params: { execution: run } }],
     'flow/execution': run,
     'evidence/board': { seats: [], records: [] }, 'finding/list': { rows: [] }, 'finding/run': { run: run.id, goal: run.goal, rounds: [] },
     'goal/read': { members: [{ id: 'seat-no-record', role: 'helper', agent: null, session: { runtime: 'runtime-b', sessionId: 'no-record' } }],
-      pastMembers: [{ id: 'seat-demo', role: 'writer\x1b[31m', agent: { name: 'Jane Doe\x1b[31m' }, session: { runtime: 'runtime-a', sessionId: 'demo' } }] },
+      pastMembers: [{ id: 'seat-demo', role: 'writer\x1b[31m', seatLabel: 'demo-model', agent: { name: 'Jane Doe\x1b[31m' }, session: { runtime: 'runtime-a', sessionId: 'demo' } }] },
     'session/loadout': (params: Record<string, unknown>) => params['session'] === 'no-record' ? new WireCallError('notFound', 'No record') : loadoutFixture(),
     'attachment/seat': (params: Record<string, unknown>) => params['seat'] === 'seat-demo' ? { skillsMode: 'allowlist', mcpMode: 'runtime-defaults', results: [
       { identity: { name: 'demo' }, status: 'loaded', reason: null },
       { identity: { name: 'pending\x1b[31m' }, status: 'not-loaded', reason: 'Not approved.\n\x1b]52;c;secret\x07' },
     ] } : null,
   })
-  const result = await runCli(t, ['run', 'show', run.id])
+  const compact = await runCli(t, ['run', 'show', run.id])
+  assert.equal(compact.code, 0, compact.stderr)
+  assert.match(compact.stdout, /Waiting  Rule to-merge: Push qty-guard and open a pull request for it\.\nwriter  Jane Doe  demo-model/)
+  assert.doesNotMatch(compact.stdout, /skills  |Seat seat-demo/)
+  assert.equal(rig.calls.some(call => ['attachment/seat', 'session/loadout'].includes(call.method)), false)
+  const result = await runCli(t, ['run', 'show', run.id, '--seats'])
   assert.equal(result.code, 0, result.stderr)
   assert.match(result.stdout, /writer  Seat seat-demo  Jane Doe/)
   assert.equal(result.stdout.match(/Seat seat-demo/g)?.length, 1)
@@ -656,7 +785,7 @@ test('run show labels empty epochs not recorded and retains attachment readback 
     'session/loadout': { ...loadoutFixture(), epochs: [] },
     'attachment/seat': { skillsMode: 'runtime-defaults', mcpMode: 'allowlist', results: [{ identity: { name: 'docs' }, status: 'loaded', reason: null }] },
   })
-  const result = await runCli(t, ['run', 'show', run.id])
+  const result = await runCli(t, ['run', 'show', run.id, '--seats'])
   assert.equal(result.code, 0, result.stderr)
   assert.match(result.stdout, /writer  Seat seat-demo  Agent 1\nnot recorded\n1 loaded · 0 not loaded/)
   assert.match(result.stdout, /Seat seat-missing\nnot recorded\n1 loaded · 0 not loaded/)

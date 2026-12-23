@@ -4,9 +4,13 @@ import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { parseClientMessage, ValidationError, contributionId, GLOBAL_SCOPE, NO_PERMISSIONS, pluginInstanceId, type JobContribution, type PluginInstance } from '@harnessdesk/protocol'
 import type { AgentEntry, AttachmentDeclaration, CeilingLevel, FlowSeat, SeatPlan, SeatReason } from '@harnessdesk/protocol'
 
-import { CHANGED_PREVIEW, FlowPreviews, LEGACY_START, agentOnSteps, independenceQuestion, stepNamesOf, stepsPhrase, type FlowPreviewPort } from '../src/flow-preview.js'
+import { checkFlowJobSchema } from '../src/flow-step-inputs.js'
+import { FlowCatalog } from '../src/flow-catalog.js'
+import { PluginFlows } from '../src/plugin-flows.js'
+import { CHANGED_PREVIEW, FlowPreviews, FlowStepValidation, LEGACY_START, agentOnSteps, independenceQuestion, stepNamesOf, stepsPhrase, type FlowPreviewPort } from '../src/flow-preview.js'
 import { rig as consentRig } from './fixtures/intake-consent.js'
 import { AttachmentsPlane } from '../src/attachments/plane.js'
 import { bundleDigest } from '../src/attachments/catalog.js'
@@ -334,7 +338,8 @@ test('a remote base preview refuses a conflicting target or reused Goal before i
   ]) {
     const preview = await previews.preview('/repo', source, {}, undefined, binding)
     assert.equal(preview.token, null)
-    assert.ok(preview.problems.some((one) => one.level === 'error' && one.at === 'base'))
+    assert.equal(preview.problems.find((one) => one.level === 'error' && one.at === 'base')?.text,
+      'A Flow with a remote base starts a new Team from the project. Remove base to review a target or use an existing Team.')
   }
 })
 
@@ -483,6 +488,71 @@ rules:
   assert.match(refusal.text, /claude-code cannot enforce read-only access\. Choose another agent that supports this access\./)
 })
 
+/** A Write and review desk where the reviewer's candidates are Codex, then Claude Code and Cursor, and only `installed` are there. */
+const reviewDesk = (installed: readonly string[]) => {
+  const state = rig()
+  const reviewers = ['codex', 'claude-code', 'cursor']
+  state.agentsRoster = [
+    AGENT('writer'),
+    { ...AGENT('reviewer'), definition: { ...AGENT('reviewer').definition!, prefer: reviewers.map(runtime => ({ runtime })) } },
+  ]
+  const asked: string[][] = []
+  const port: FlowPreviewPort = {
+    ...state.port,
+    // As the desk plans: the first candidate that can be seated is taken, and none below it is looked at.
+    previewAgent: async ({ id: agent }, seats, grant) => {
+      const list = agent === 'writer' ? [{ runtime: 'codex' }] : seats.length ? seats : reviewers.map(runtime => ({ runtime }))
+      asked.push(list.map(seat => seat.runtime))
+      const winner = list.findIndex(seat => installed.includes(seat.runtime))
+      return {
+        id: agent, from: 'prefer', winner: winner < 0 ? null : winner, blocked: null, ceiling: { level: grant, hold: 'asked' },
+        candidates: list.map((seat, index) => ({
+          seat, label: seat.runtime, runtimeName: seat.runtime,
+          ...(winner < 0 || index < winner
+            ? { state: 'passed' as const, reason: { kind: 'notInstalled' as const, added: false }, fix: { kind: 'add' as const, runtime: seat.runtime } }
+            : { state: index === winner ? 'taken' as const : 'untried' as const, reason: null, fix: null }),
+        })),
+      }
+    },
+    providerOf: async runtime => runtime === 'codex' ? 'openai' : runtime === 'claude-code' ? 'anthropic' : null,
+  }
+  return { port, asked }
+}
+const REVIEW_BY_ANOTHER = `
+version: 2
+name: Write and review
+roles:
+  writer: { kind: agent, uses: writer, grant: edit }
+  reviewer: { kind: agent, uses: reviewer, grant: read, independentOf: [writer] }
+seed: { role: writer, title: Write }
+rules:
+  - { id: review, on: writer, when: { every: [done] }, then: { role: reviewer, title: Review } }
+`
+
+test('a reviewer of another kind that is not installed is passed over before Start, not picked (#2829)', async () => {
+  const desk = reviewDesk(['codex'])
+  const preview = await new FlowPreviews(desk.port).preview('/repo', REVIEW_BY_ANOTHER, {}, undefined, undefined, { independent: [] })
+  const reviewer = preview.seats.find(seat => seat.role === 'reviewer')!.plan
+  assert.equal(reviewer.winner, null)
+  assert.deepEqual(reviewer.candidates.map(one => [one.state, one.reason?.kind]),
+    [['passed', 'sameProvider'], ['passed', 'notInstalled'], ['passed', 'notInstalled']])
+  assert.deepEqual(reviewer.candidates[1]!.fix, { kind: 'add', runtime: 'claude-code' })
+  assert.equal(preview.token, null, 'nothing starts')
+  const refusal = preview.problems.find(problem => problem.at === 'roles.reviewer.seat[0]' && problem.level === 'error')
+  assert.match(refusal?.text ?? '', /claude-code is not installed/)
+  assert.ok(!preview.problems.some(problem => problem.confirm), 'nobody is asked about an agent that is not here')
+})
+
+test('a reviewer passed over as not installed leaves the seat to the next one that is there (#2829)', async () => {
+  const desk = reviewDesk(['codex', 'cursor'])
+  const preview = await new FlowPreviews(desk.port).preview('/repo', REVIEW_BY_ANOTHER, {}, undefined, undefined, { independent: [] })
+  const reviewer = preview.seats.find(seat => seat.role === 'reviewer')!.plan
+  assert.equal(reviewer.winner, 2)
+  assert.deepEqual(reviewer.candidates.map(one => one.state), ['passed', 'passed', 'taken'])
+  const question = preview.problems.find(problem => problem.confirm)
+  assert.match(question?.text ?? '', /cursor/i)
+})
+
 test('a refused seat explains account and runtime availability in the blocking problem', async () => {
   const state = rig()
   const reasons: readonly SeatReason[] = [
@@ -594,7 +664,9 @@ test('an old-format flow mints no start token, and says to update it', async () 
   const preview = await previews.preview('/repo', 'name: Old\nroles:\n  w: { kind: agent, seat: alpha, order: Work, outcomes: [done] }\nseed: { role: w, title: W }\n', {})
   assert.equal(preview.compiled.document.format, 'legacy')
   assert.equal(preview.token, null, 'flow/start-goal starts only the Agent format, so nothing here may authorize it')
-  assert.deepEqual(preview.problems.filter((one) => one.level === 'error').map((one) => one.text), [LEGACY_START])
+  assert.deepEqual(preview.problems.filter((one) => one.level === 'error').map((one) => one.text), [
+    'This Flow uses the old format, so it cannot start a new Team. Update it from the project’s Flows list first.',
+  ])
 })
 
 // ------------------------------------------------------------ intake (phase 8)
@@ -1020,19 +1092,19 @@ test('a first step that commits in the project checkout says before Start which 
   state.port.checkoutBranch = async () => branch
   const granted = FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit }')
   const onMain = await new FlowPreviews(state.port).preview('/repo', granted)
-  const said = onMain.problems.filter(one => /commits in this project’s own checkout/.test(one.text))
+  const said = onMain.problems.filter(one => /branch checked out in this project/.test(one.text))
   assert.equal(said.length, 1)
   assert.equal(said[0]!.level, 'warning')
-  assert.match(said[0]!.text, /on main\. To keep main as it is, switch the project to another branch before Start\./)
+  assert.match(said[0]!.text, /Any commits the first step makes will go on main, the branch checked out in this project\./)
   assert.ok(onMain.token, 'it warns; the start still goes ahead')
   branch = null
   assert.ok((await new FlowPreviews(state.port).preview('/repo', granted)).problems.some(one => /on no branch/.test(one.text)))
   branch = undefined
-  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', granted)).problems.some(one => /own checkout/.test(one.text)), 'nothing is said when git cannot say')
+  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', granted)).problems.some(one => /branch checked out in this project/.test(one.text)), 'nothing is said when git cannot say')
   // A step that only reads commits nothing, and an isolated one commits in a lane of its own.
   branch = 'main'
-  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: read }'))).problems.some(one => /own checkout/.test(one.text)))
-  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit, isolate: true }'))).problems.some(one => /own checkout/.test(one.text)))
+  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: read }'))).problems.some(one => /branch checked out in this project/.test(one.text)))
+  assert.ok(!(await new FlowPreviews(state.port).preview('/repo', FLOW.replace('author: { kind: agent, uses: writer }', 'author: { kind: agent, uses: writer, grant: edit, isolate: true }'))).problems.some(one => /branch checked out in this project/.test(one.text)))
 })
 
 // Tester, 2026-12-11: an unchanged Start was refused because the winner's label read differently at redemption.
@@ -1050,4 +1122,398 @@ test('a winner that only reads differently at Start still redeems; the seat itse
   const again = await previews.preview('/repo', FLOW, {})
   state.winner = { runtime: 'beta' }
   assert.equal(await previews.redeem(again.token!, '/repo', FLOW, {}), null, 'a moved winner still refuses')
+})
+
+const source = `version: 2
+name: Archive
+inputs:
+  scheme: { label: Scheme, default: App }
+roles:
+  make: { kind: job, job: { plugin: release, kind: archive, input: { scheme: { $ref: inputs.scheme } } } }
+  ask: { kind: consent, consent: { plugin: release, action: publish, for: upload, details: { build: { $ref: steps.make.result.build } } } }
+  upload: { kind: job, job: { plugin: release, kind: upload, input: { build: { $ref: steps.make.result.build } } } }
+seed: { role: make, title: Make }
+rules:
+  - { on: make, when: { every: [succeeded] }, then: { role: ask, title: Ask } }
+  - { on: ask, when: { every: [yes] }, then: { role: upload, title: Upload } }
+complete: { upload: [succeeded] }
+`
+const plugin: PluginInstance = {
+  instanceId: pluginInstanceId('release-1'), identity: { id: 'release', name: 'Release', version: '1', source: { kind: 'builtin' } },
+  enabled: true, state: { type: 'active' }, revision: 1, permissions: NO_PERMISSIONS, injects: [], provides: [], contributions: [],
+  actions: [{ id: 'publish', sentence: 'Publish {build}', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false }],
+}
+const jobs: JobContribution[] = ['archive', 'upload'].map((name, index) => ({
+  kind: 'job', id: contributionId(name), owner: plugin.instanceId, revision: 1, scope: GLOBAL_SCOPE, name, title: name, ...(index ? { flowAction: 'publish' } : {}),
+  inputSchema: { type: 'object', properties: { [index ? 'build' : 'scheme']: { type: 'string' } }, required: [index ? 'build' : 'scheme'], additionalProperties: false },
+}))
+const setup = () => {
+  const plugins = new PluginFlows()
+  plugins.refresh([plugin], [], jobs)
+  const identity = { id: 'folder-1' }
+  const reads: string[] = []
+  const flowSteps = new FlowStepValidation(plugins, async root => { reads.push(root); return identity.id })
+  const previews = new FlowPreviews({
+    flowSteps, confine: async () => {}, now: () => 1,
+    agents: async () => assert.fail('unexpected roster read'), previewAgent: async () => assert.fail('unexpected seating'),
+  })
+  return { plugins, identity, reads, flowSteps, previews }
+}
+
+test('preview uses only declarations and project reads, leaving ancestor data unresolved', async () => {
+  const { previews, reads, flowSteps } = setup()
+  const preview = await previews.preview('/repo', source)
+  assert.deepEqual(preview.problems, [])
+  assert.ok(preview.token)
+  assert.deepEqual(preview.seats, [])
+  assert.deepEqual(preview.hostSteps?.map(step => [step.role, step.description, step.timeout, step.unresolved]), [
+    ['make', 'archive', 3600, []], ['ask', 'Publish ‹build›', 86400, ['steps.make.result.build']], ['upload', 'upload', 3600, ['steps.make.result.build']],
+  ])
+  assert.deepEqual(preview.hostSteps?.[0]?.input, { scheme: 'App' })
+  assert.equal(preview.hostSteps?.[1]?.target, 'upload')
+  const filled = await previews.preview('/repo', source.replaceAll('steps.make.result.build', 'inputs.scheme'))
+  assert.equal(filled.hostSteps?.[1]?.description, 'Publish “App”')
+  const redeemed = await previews.redeem(preview.token, '/repo', source, {})
+  assert.ok(redeemed)
+  const { document, providers } = redeemed.compiled
+  assert.ok(document.format === 'agents')
+  const role = document.flow.roles[2]!
+  assert.ok(role.kind === 'job')
+  await flowSteps.validate('/repo', providers, role, { build: '47' })
+  assert.ok(reads.every(root => root === '/repo'))
+  await assert.rejects(flowSteps.validate('/other', providers, role, { build: '47' }))
+  await assert.rejects(flowSteps.validate('/repo', providers, role, { build: 47 }))
+  await assert.rejects(flowSteps.validate('/repo', providers, role, { build: '47', workspaceRoot: '/other' }))
+})
+
+test('removed kind, changed action, schema, same-version replacement or changed project invalidate redemption', async () => {
+  for (const change of ['kind', 'action', 'schema', 'replacement', 'project']) {
+    const { plugins, identity, previews } = setup()
+    const { token } = await previews.preview('/repo', source)
+    assert.ok(token)
+    if (change === 'project') identity.id = 'folder-2'
+    else if (change === 'kind') plugins.refresh([plugin], [], jobs.slice(1))
+    else if (change === 'action') plugins.refresh([{ ...plugin, actions: [{ ...plugin.actions![0]!, sentence: 'Send {build}' }] }], [], jobs)
+    else if (change === 'schema') plugins.refresh([plugin], [], jobs.map(job => ({ ...job, inputSchema: { type: 'object' } })))
+    else {
+      const instanceId = pluginInstanceId('release-2')
+      plugins.refresh([{ ...plugin, instanceId }], [], jobs.map(job => ({ ...job, owner: instanceId })))
+    }
+    assert.equal(await previews.redeem(token, '/repo', source, {}), null, change)
+  }
+})
+
+test('invalid static fields and unavailable declarations refuse tokens and describe the affected step', async () => {
+  const { plugins, previews } = setup()
+  assert.equal((await previews.preview('/repo', source.replace('{ $ref: inputs.scheme }', '42'))).token, null)
+  plugins.refresh([plugin], [], jobs.slice(1))
+  const preview = await previews.preview('/repo', source)
+  assert.equal(preview.token, null)
+  assert.equal(preview.hostSteps?.[0]?.available, false)
+  assert.match(preview.problems[0]?.text ?? '', /archive/)
+})
+
+test('unsupported schema checks fail explicitly even below deferred result references', async () => {
+  const { plugins, previews } = setup()
+  plugins.refresh([plugin], [], [jobs[0]!, { ...jobs[1]!, inputSchema: { properties: { build: { pattern: '.*' } } } }])
+  const preview = await previews.preview('/repo', source)
+  assert.equal(preview.token, null)
+  assert.match(preview.problems[0]?.text ?? '', /unsupported.*pattern/i)
+})
+
+const writerTemplate = 'version: 2\nname: Write\nroles:\n  author: { kind: agent, uses: writer }\nseed: { role: author, title: Write }\nrules: []\n'
+const selectedTemplate = (text = writerTemplate) => {
+  const root = tempDir('hd-preview-plugin-')
+  const plugins = new PluginFlows()
+  const catalogue = new FlowCatalog({ plugins, confine: async () => {} })
+  const flow = { kind: 'flow' as const, owner: plugin.instanceId, id: contributionId('f'), revision: 1, name: 'archive', scope: GLOBAL_SCOPE, source: text }
+  plugins.refresh([plugin], [flow], jobs)
+  const pluginSource = { root, id: flow.name, plugin: 'release', contributionId: flow.id, revision: plugins.revision }
+  const flowSteps = new FlowStepValidation(plugins, async project => project, catalogue)
+  const previews = new FlowPreviews({ ...rig().port, flowSteps })
+  const preview = () => previews.preview(root, text, {}, undefined, undefined, { pluginSource })
+  return { root, plugins, flow, pluginSource, flowSteps, previews, preview }
+}
+
+test('selected plugin source withdrawn before preview is refused even for an agent-only template', async () => {
+  const { preview, plugins } = selectedTemplate()
+  plugins.refresh([], [], [])
+  assert.equal((await preview()).token, null)
+})
+
+test('a selected template changes after preview while an identical personal copy stays independent', async () => {
+  const { root, plugins, flow, preview, previews } = selectedTemplate()
+  const selected = await preview()
+  const copy = await previews.preview(root, writerTemplate)
+  assert.ok(selected.token)
+  assert.ok(copy.token)
+  plugins.refresh([plugin], [{ ...flow, source: writerTemplate + '\n' }], jobs)
+  assert.equal(await previews.redeem(selected.token, root, writerTemplate, {}), null)
+  assert.ok(await previews.redeem(copy.token, root, writerTemplate, {}))
+})
+
+test('a selected source is checked at dispatch when a project copy shadows it', async () => {
+  const { root, preview, previews, flowSteps } = selectedTemplate(source)
+  const selected = await preview()
+  assert.ok(selected.token)
+  const redeemed = await previews.redeem(selected.token, root, source, {})
+  assert.ok(redeemed?.compiled.document.format === 'agents')
+  const role = redeemed.compiled.document.flow.roles[0]!
+  assert.ok(role.kind === 'job')
+  const { mkdir, writeFile } = await import('node:fs/promises')
+  await mkdir(join(root, '.harnessdesk/flows'), { recursive: true })
+  await writeFile(join(root, '.harnessdesk/flows/archive.yml'), source)
+  await assert.rejects(flowSteps.validate(root, redeemed.compiled.providers, role, { scheme: 'App' }))
+})
+
+test('preview inputs carry a bounded plugin selection through both preview methods', () => {
+  const { root, pluginSource } = selectedTemplate()
+  for (const [method, params] of [['flow/preview', { root }], ['authoring/start/preview', { context: { kind: 'project', root } }]] as const) {
+    const call = (revision: number) => parseClientMessage({ id: 1, method, params: { ...params, source, vars: {}, pluginSource: { ...pluginSource, revision } } })
+    call(1)
+    assert.throws(() => call(-1), ValidationError)
+  }
+})
+
+test('job root inputs must be objects even for permissive schemas', async () => {
+  const { plugins, previews, flowSteps } = setup()
+  plugins.refresh([plugin], [], jobs.map(job => ({ ...job, inputSchema: {} })))
+  const preview = await previews.preview('/repo', source)
+  assert.ok(preview.compiled.document.format === 'agents')
+  const role = preview.compiled.document.flow.roles[0]!
+  assert.ok(role.kind === 'job')
+  for (const input of [42, null, [], 'string', true]) {
+    const text = source.replace('{ scheme: { $ref: inputs.scheme } }', JSON.stringify(input))
+    assert.equal((await previews.preview('/repo', text)).token, null)
+    await assert.rejects(flowSteps.validate('/repo', preview.compiled.providers, role, input))
+  }
+})
+
+test('dispatch rechecks the redeemed provider even after an identical provider restarts', async () => {
+  const { plugins, previews, flowSteps } = setup()
+  const preview = await previews.preview('/repo', source)
+  assert.ok(preview.token)
+  const redeemed = await previews.redeem(preview.token, '/repo', source, {})
+  assert.ok(redeemed?.compiled.document.format === 'agents')
+  const role = redeemed.compiled.document.flow.roles[1]!
+  assert.ok(role.kind === 'consent')
+  await flowSteps.validate('/repo', redeemed.compiled.providers, role, { build: '47' })
+  plugins.refresh([], [], [])
+  plugins.refresh([plugin], [], jobs)
+  await assert.rejects(flowSteps.validate('/repo', redeemed.compiled.providers, role, { build: '47' }), /changed/)
+})
+
+test('array bounds, item types, choices, constants and object keys are enforced at preview', async () => {
+  const { plugins, previews } = setup()
+  plugins.refresh([plugin], [], [{ ...jobs[0]!, inputSchema: {
+    type: 'object', required: ['scheme'], additionalProperties: false,
+    properties: { scheme: { type: 'array', minItems: 1, maxItems: 2, items: { type: 'integer', minimum: 1, maximum: 5, enum: [0, 2, 4, 6] } },
+      channel: { const: 'test' } },
+  } }, jobs[1]!])
+  const preview = (fields: string) => previews.preview('/repo', source.replace('scheme: { $ref: inputs.scheme }', fields))
+  assert.ok((await preview('scheme: [2, 4], channel: test')).token)
+  for (const fields of ['scheme: [2, 4, 2]', 'scheme: []', 'scheme: [0]', 'scheme: [6]', 'scheme: [3]', 'scheme: ["2"]',
+    'scheme: [2], channel: public', 'scheme: [2], other: 0', 'channel: test']) {
+    assert.equal((await preview(fields)).token, null, fields)
+  }
+})
+
+test('schema budgets include declaration data and repeated enum, type and required checks', () => {
+  for (const schema of [{ enum: Array(9000).fill('a') }, { required: Array(9000).fill('k') },
+    { type: Array(9000).fill('object') }, { examples: ['x'.repeat(66000)] }]) {
+    assert.throws(() => checkFlowJobSchema(schema, { k: 1 }), /complex|64 KiB/)
+  }
+  const values = Array.from({ length: 128 }, (_, i) => i)
+  for (const [items, value] of [
+    [{ enum: values }, 127],
+    [{ type: [...Array<string>(128).fill('boolean'), 'object'] }, {}],
+    [{ required: Array<string>(128).fill('k') }, { k: 1 }],
+    [{ const: values }, values],
+  ] as const) {
+    assert.throws(() => checkFlowJobSchema({ items }, Array(100).fill(value)), /complex/)
+  }
+})
+
+test('a true subschema passes deferred descendants to a parent constant until dispatch', async () => {
+  const { plugins, previews, flowSteps } = setup()
+  const inputSchema = { const: { payload: { id: 1 } }, properties: { payload: true } }
+  plugins.refresh([{ ...plugin, actions: [{ ...plugin.actions![0]!, sentence: 'Publish build' }] }], [], [jobs[0]!, { ...jobs[1]!, inputSchema }])
+  const text = source.replace('input: { build: { $ref: steps.make.result.build } }', 'input: { payload: { id: { $ref: steps.make.result.build } } }')
+  const preview = await previews.preview('/repo', text)
+  assert.deepEqual(preview.problems, [])
+  assert.ok(preview.token)
+  assert.ok(preview.compiled.document.format === 'agents')
+  const role = preview.compiled.document.flow.roles[2]!
+  assert.ok(role.kind === 'job')
+  await flowSteps.validate('/repo', preview.compiled.providers, role, { payload: { id: 1 } })
+  await assert.rejects(flowSteps.validate('/repo', preview.compiled.providers, role, { payload: { id: 2 } }), /constant/)
+})
+
+test('repeated input expansion refuses preview without returning the oversized payload', async () => {
+  const { previews } = setup()
+  const text = source.replace('scheme: { $ref: inputs.scheme }', 'scheme: { $ref: inputs.scheme }, extra: { $ref: inputs.scheme }')
+  for (const size of [32765, 60000]) {
+    const preview = await previews.preview('/repo', text, { scheme: 'x'.repeat(size) })
+    assert.equal(preview.token, null)
+    assert.match(preview.problems[0]?.text ?? '', /64 KiB/)
+    assert.deepEqual(preview.hostSteps?.[0]?.input, { scheme: { $ref: 'inputs.scheme' }, extra: { $ref: 'inputs.scheme' } })
+  }
+})
+
+test('a fresh provider process with the same first revision cannot inherit a job pin', async () => {
+  const first = setup()
+  const second = setup()
+  const preview = await first.previews.preview('/repo', source)
+  const role = preview.compiled.document.flow.roles.find(one => one.id === 'upload')
+  assert.ok(role?.kind === 'job')
+  await assert.rejects(second.flowSteps.validate('/repo', preview.compiled.providers, role, { build: '47' }), /changed/)
+})
+
+test('trigger closure pins a selected Agent template across replacement and withdrawal', async () => {
+  const { TriggerClosures } = await import('../src/intake/consent.js')
+  const { parseTriggers } = await import('../src/intake/definition.js')
+  const definition = parseTriggers('- id: write\n  on: pull-request\n  opens: { flow: archive }\n').definitions[0]!
+  const text = 'version: 2\nname: Write\nroles:\n  author: { kind: agent, uses: writer }\nseed: { role: author, title: Write }\nrules: []\n'
+  const { root, plugins, flow, previews } = selectedTemplate(text)
+  const catalogue = new FlowCatalog({ plugins, confine: async () => {} })
+  const closures = new TriggerClosures({
+    flowSource: (project, id) => catalogue.resolve(project, id),
+    preview: (project, source, againRole, pluginSource) => previews.freeze(project, source, { unattended: true, againRole, pluginSource }),
+  })
+  const original = await closures.freeze(root, definition)
+  assert.equal(original.preview?.compiled.pluginSource?.plugin, 'release')
+  plugins.refresh([plugin], [{ ...flow, revision: 2 }], jobs)
+  assert.notEqual((await closures.freeze(root, definition)).digest, original.digest)
+  const { mkdir, writeFile } = await import('node:fs/promises')
+  await mkdir(join(root, '.harnessdesk/flows'), { recursive: true })
+  await writeFile(join(root, '.harnessdesk/flows/archive.yml'), text)
+  const copy = await closures.freeze(root, definition)
+  plugins.refresh([], [], [])
+  assert.equal((await closures.freeze(root, definition)).digest, copy.digest)
+  assert.equal(copy.preview?.compiled.pluginSource, undefined)
+})
+
+test('a guarded Flow job cannot skip its provider’s action or borrow another action', async () => {
+  const { plugins, previews } = setup()
+  const other = { ...plugin.actions![0]!, id: 'testing', fromNowOn: true, defaultMode: 'act' as const, audience: 'private' as const }
+  plugins.refresh([{ ...plugin, actions: [{ ...plugin.actions![0]!, defaultMode: 'off' }, other] }], [], jobs)
+  for (const text of [
+    source.replace(/^  ask:.*\n/m, '').replace(/^  - \{ on: ask.*\n/m, '').replace('role: ask', 'role: upload'),
+    source.replace('action: publish', 'action: testing'),
+  ]) {
+    const preview = await previews.preview('/repo', text)
+    assert.equal(preview.token, null)
+    assert.match(preview.problems.map(item => item.text).join(' '), /consent.*publish/i)
+  }
+})
+
+test('consent cannot cover an unguarded job, including after a provider changes its declaration', async () => {
+  const { plugins, previews, flowSteps } = setup()
+  const preview = await previews.preview('/repo', source)
+  assert.ok(preview.token)
+  const role = preview.compiled.document.flow.roles.find(item => item.id === 'upload')
+  assert.ok(role?.kind === 'job')
+  const unguarded = jobs.map(({ flowAction: _action, ...job }) => job)
+  plugins.refresh([plugin], [], unguarded)
+  await assert.rejects(flowSteps.validate('/repo', preview.compiled.providers, role, { build: '42' }), /changed/)
+  const next = await previews.preview('/repo', source)
+  assert.equal(next.token, null)
+  assert.match(next.problems.map(item => item.text).join(' '), /does not guard/i)
+})
+
+test('consent preview refuses a headline for a different build and fills it from job input alone', async () => {
+  const { previews } = setup()
+  const text = source.replace('{ $ref: steps.make.result.build }', '"1.0"').replace('{ $ref: steps.make.result.build }', '"9.9"')
+  const conflict = await previews.preview('/repo', text)
+  assert.equal(conflict.token, null)
+  assert.match(conflict.problems.map(item => item.text).join(' '), /build.*job input/i)
+  const target = await previews.preview('/repo', text.replace('details: { build: "1.0" }', 'details: {}'))
+  assert.ok(target.token, JSON.stringify(target.problems))
+  assert.equal(target.hostSteps?.[1]?.description, 'Publish “9.9”')
+})
+
+test('consent preview defers build equality when either side comes from an earlier job', async () => {
+  const { previews } = setup()
+  const ref = '{ $ref: steps.make.result.build }'
+  for (const field of ['details', 'input']) {
+    const text = source.replace(`${field}: { build: ${ref} }`, `${field}: { build: "9.9" }`)
+    const preview = await previews.preview('/repo', text)
+    assert.ok(preview.token, JSON.stringify(preview.problems))
+    assert.deepEqual(preview.hostSteps?.[1]?.unresolved, ['steps.make.result.build'])
+  }
+})
+
+test('consent preview refuses a detail still to come against a job input that is an object', async () => {
+  const { previews } = setup()
+  const ref = '{ $ref: steps.make.result.build }'
+  const text = source
+    .replace(`details: { build: ${ref} }`, `details: { build: ${ref}, metadata: ${ref} }`)
+    .replace(`input: { build: ${ref} }`, `input: { build: ${ref}, metadata: { channel: "stable" } }`)
+  assert.notEqual(text, source)
+  const preview = await previews.preview('/repo', text)
+  assert.equal(preview.token, null)
+  assert.match(JSON.stringify(preview.problems), /Consent detail “metadata” conflicts with the job input/)
+})
+
+const sitters = 'version: 2\nname: Write\nroles:\n  author: { kind: agent, uses: writer, count: 2, isolate: true, grant: edit }\nseed: { role: author, title: Write }\nrules: []\n'
+const chosen = { author: [{ runtime: 'beta', model: 'small', effort: 'high' }, { runtime: 'alpha' }] }
+
+test('who sits on a plugin Flow is a Run option: the pinned text is unchanged and the token covers the choice', async () => {
+  const { root, previews, pluginSource } = selectedTemplate(sitters)
+  const choose = () => previews.preview(root, sitters, {}, undefined, undefined, { pluginSource, seats: chosen })
+  const preview = await choose()
+  assert.deepEqual(preview.problems, [])
+  assert.ok(preview.token)
+  assert.deepEqual(preview.compiled.bindings.map(one => one.seats), [[chosen.author[0]], [chosen.author[1]]])
+  assert.deepEqual(preview.compiled.pluginSource, pluginSource)
+  const role = preview.compiled.document.format === 'agents' ? preview.compiled.document.flow.roles[0] : undefined
+  assert.deepEqual(role?.kind === 'agent' && role.seats, [], 'the plugin’s steps are as shipped')
+  assert.equal(await previews.redeem(preview.token, root, sitters, {}), null, 'a start that drops the choice')
+  assert.equal(await previews.redeem((await choose()).token!, root, sitters, {}, { seats: { author: [{ runtime: 'alpha' }, { runtime: 'alpha' }] } }), null, 'another choice')
+  const redeemed = await previews.redeem((await choose()).token!, root, sitters, {}, { seats: chosen })
+  assert.deepEqual(redeemed?.overrides, chosen)
+  assert.deepEqual(redeemed?.compiled.bindings, preview.compiled.bindings)
+})
+
+test('a plugin Flow’s seat choice cannot change how many sit, its text, or a step that is not an agent’s', async () => {
+  const { root, previews, pluginSource } = selectedTemplate(sitters)
+  const preview = (seats: Parameters<FlowPreviews['preview']>[5], text = sitters) => previews.preview(root, text, {}, undefined, undefined, { pluginSource, ...seats })
+  const one = 'version: 2\nname: Write\nroles:\n  author: { kind: agent, uses: writer, grant: read }\nseed: { role: author, title: Write }\nrules: []\n'
+  const single = selectedTemplate(one)
+  const two = await single.previews.preview(single.root, one, {}, undefined, undefined, { pluginSource: single.pluginSource, seats: chosen })
+  assert.equal(two.token, null)
+  assert.match(two.problems.map(problem => problem.text).join(' '), /step "author" has 1 seat/)
+  assert.equal((await preview({ seats: { nobody: [{ runtime: 'alpha' }] } })).token, null)
+  assert.equal((await preview({ seats: chosen }, sitters.replace('title: Write', 'title: Other'))).token, null)
+})
+
+test('a plugin Flow’s preview warns when a seat may not use the plugin’s tools, and still starts', async () => {
+  const installed = (id: string, name: string): PluginInstance => ({ ...plugin, instanceId: pluginInstanceId(`${id}-1`),
+    identity: { id, name, source: { kind: 'local', path: '/somewhere' } }, permissions: { ...NO_PERMISSIONS, shell: true } })
+  const paper = installed('release', 'Paper Exchange')
+  const other = installed('other', 'Other Kit')
+  const tools = [{ name: 'publish_paper', plugin: paper }, { name: 'render_page', plugin: other }, { name: 'search', plugin: installed('words', 'Words') }]
+  const state = rig()
+  state.port.installedTools = () => tools
+  const agentOnly = selectedTemplate()
+  const previews = new FlowPreviews({ ...state.port, flowSteps: agentOnly.flowSteps })
+  const ask = (text: string, pluginSource?: typeof agentOnly.pluginSource) => previews.preview(agentOnly.root, text, {}, undefined, undefined, pluginSource ? { pluginSource } : {})
+  const warnings = (preview: Awaited<ReturnType<typeof ask>>) => preview.problems.filter(one => one.level === 'warning').map(one => one.text)
+  const own = await ask(writerTemplate, agentOnly.pluginSource)
+  assert.ok(own.token, 'a warning, never a block')
+  assert.deepEqual(warnings(own), ['Paper Exchange can run programs on this computer, so a seat that may only edit cannot use it.'])
+  assert.deepEqual(warnings(await ask(writerTemplate)), [], 'a project Flow is not warned')
+
+  const naming = 'version: 2\nname: Write\nroles:\n  author: { kind: agent, uses: writer }\nseed: { role: author, title: "search the notes, then use render_page" }\nrules: []\n'
+  const named = selectedTemplate(naming)
+  const second = new FlowPreviews({ ...state.port, flowSteps: named.flowSteps })
+  assert.deepEqual(warnings(await second.preview(named.root, naming, {}, undefined, undefined, { pluginSource: named.pluginSource })), [
+    'Paper Exchange can run programs on this computer, so a seat that may only edit cannot use it.',
+    'Other Kit can run programs on this computer, so a seat that may only edit cannot use it.',
+  ])
+
+  state.port.previewAgent = async ({ id }) => ({ id, from: 'prefer', winner: 0, blocked: null, ceiling: { level: 'merge', hold: 'asked' },
+    candidates: [{ seat: { runtime: 'alpha' }, label: 'Alpha', runtimeName: 'Alpha', state: 'taken', reason: null, fix: null }] })
+  const third = new FlowPreviews({ ...state.port, flowSteps: agentOnly.flowSteps })
+  assert.deepEqual(warnings(await third.preview(agentOnly.root, writerTemplate, {}, undefined, undefined, { pluginSource: agentOnly.pluginSource })), [])
 })

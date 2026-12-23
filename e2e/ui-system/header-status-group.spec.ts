@@ -21,6 +21,8 @@ for (const dismiss of ['row', 'outside'] as const) {
 
 test('keyboard focus and menu Escape still open the labelled card', async ({ page }) => {
   const group = page.locator('header [role="group"][aria-label="Conversation status"]')
+  // The page can finish loading before the scene is drawn, and a Tab pressed then goes nowhere.
+  await expect(group).toBeVisible()
   await page.keyboard.press('Tab')
   await expect(group).toBeFocused()
   await expect(page.locator('[data-slot="hover-card-content"]')).toBeVisible()

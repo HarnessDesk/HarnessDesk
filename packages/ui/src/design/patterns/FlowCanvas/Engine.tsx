@@ -169,6 +169,7 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
     for (const box of boxes) {
       addGroupBases(box.top - GRID)
       addGroupBases(box.bottom + GRID)
+      if (box.node.lineBelow) addGroupBases(box.bottom + LINE_BELOW)
     }
     // Prefer grid clearance. Tightly packed lanes can still fit in a band
     // missed by these margins; try boundary clearance before accepting crossings.
@@ -274,7 +275,9 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
     const preferredY = (route: typeof routeEdges[number]) => {
       const { sourceBox, targetBox } = route
       if (!sourceBox || !targetBox) return bottom + GRID
-      if (Math.abs(sourceBox.centerY - targetBox.centerY) < GRID) return Math.max(sourceBox.bottom, targetBox.bottom) + GRID
+      // Under the line a working step shows, never through it: the rail's word needs that room too.
+      const under = Math.max(GRID, ...[sourceBox, targetBox].map(box => box.node.lineBelow ? LINE_BELOW : 0))
+      if (Math.abs(sourceBox.centerY - targetBox.centerY) < GRID) return Math.max(sourceBox.bottom, targetBox.bottom) + under
       return (sourceBox.centerY + targetBox.centerY) / 2
     }
     const reservations: Array<{ y: number; left: number; right: number }> = []

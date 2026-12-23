@@ -1,0 +1,120 @@
+/*
+ * HarnessDesk app kit 1: the desk's look, lent to a plugin's page.
+ *
+ *   <link rel="stylesheet" href="/.harnessdesk/kit/1/kit.css">
+ *
+ * Every value is one of the desk's own tokens (tokens.css, served live, and
+ * updated when the person changes theme), so the page follows light, dark
+ * and any theme without knowing which. Eight controls, by class:
+ * hd-button, hd-input, hd-select, hd-switch, hd-chip, hd-row, hd-tabs and
+ * hd-progress. There are no dialogs or overlays here: asking the person is
+ * the desk's, never a page's.
+ */
+@import url('tokens.css');
+
+/* The desk's own face, served beside this sheet: a page has no network, and
+   the font named by --hd-font-family is not one a machine has installed. */
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: block;
+  src: url('geist-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: block;
+  src: url('geist-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  color-scheme: light dark;
+  font-family: var(--hd-font-family);
+  font-size: var(--hd-text);
+  line-height: var(--hd-line);
+  color: var(--hd-foreground);
+  background: var(--hd-background);
+}
+body { margin: 0; }
+*, *::before, *::after { box-sizing: border-box; }
+:focus-visible { outline: var(--hd-ring-width) solid var(--hd-ring); outline-offset: var(--hd-ring-offset); }
+
+/* Button: default, primary, ghost. */
+.hd-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--hd-space-1-5);
+  height: var(--hd-control-h); padding: 0 var(--hd-space-3);
+  font: inherit; font-weight: var(--hd-weight-medium); color: var(--hd-foreground);
+  background: var(--hd-card); border: var(--hd-border-width) solid var(--hd-border); border-radius: var(--hd-radius-md);
+  cursor: pointer; transition: background var(--hd-duration-fast) var(--hd-ease);
+}
+.hd-button:hover { background: var(--hd-hover); }
+.hd-button[data-variant='primary'] { color: var(--hd-primary-foreground); background: var(--hd-primary); border-color: var(--hd-primary); }
+.hd-button[data-variant='primary']:hover { background: var(--hd-primary-hover); }
+.hd-button[data-variant='ghost'] { background: transparent; border-color: transparent; }
+.hd-button[data-variant='ghost']:hover { background: var(--hd-hover); }
+.hd-button:disabled { opacity: 0.5; cursor: default; }
+
+/* Input and select. */
+.hd-input, .hd-select {
+  height: var(--hd-control-h); padding: 0 var(--hd-space-2-5);
+  font: inherit; color: var(--hd-foreground);
+  background: var(--hd-input); border: var(--hd-border-width) solid var(--hd-border); border-radius: var(--hd-radius-md);
+}
+.hd-input::placeholder { color: var(--hd-muted-foreground); }
+
+/* Switch: <input type="checkbox" class="hd-switch">. */
+.hd-switch {
+  appearance: none; position: relative; flex: none; margin: 0;
+  width: calc(var(--hd-control-h-sm) * 1.75); height: var(--hd-control-h-sm);
+  background: var(--hd-muted); border-radius: var(--hd-radius-full); cursor: pointer;
+  transition: background var(--hd-duration-fast) var(--hd-ease);
+}
+.hd-switch::after {
+  content: ''; position: absolute; inset: var(--hd-space-0-5) auto var(--hd-space-0-5) var(--hd-space-0-5);
+  aspect-ratio: 1; background: var(--hd-background); border-radius: var(--hd-radius-full); box-shadow: var(--hd-shadow-xs);
+  transition: transform var(--hd-duration-fast) var(--hd-ease);
+}
+.hd-switch:checked { background: var(--hd-primary); }
+.hd-switch:checked::after { transform: translateX(calc(var(--hd-control-h-sm) * 0.75)); }
+
+/* Chip: a state or a kind, in a word. */
+.hd-chip {
+  display: inline-flex; align-items: center; height: var(--hd-control-h-sm); padding: 0 var(--hd-space-2);
+  font-size: var(--hd-text-xs); color: var(--hd-muted-foreground);
+  background: var(--hd-muted); border-radius: var(--hd-radius-full);
+}
+.hd-chip[data-tone='success'] { color: var(--hd-success-ink); background: var(--hd-success-dim); }
+.hd-chip[data-tone='warning'] { color: var(--hd-warning-ink); background: var(--hd-warning-dim); }
+.hd-chip[data-tone='danger'] { color: var(--hd-danger-ink); background: var(--hd-danger-dim); }
+
+/* Row: <div class="hd-row"><div><div class="hd-row-title">…</div><div class="hd-row-desc">…</div></div>control</div>. */
+.hd-row {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--hd-space-4);
+  min-height: var(--hd-panel-row-h); padding: var(--hd-space-2-5) var(--hd-space-3);
+  border-bottom: var(--hd-border-width) solid var(--hd-card-divider);
+}
+.hd-row:last-child { border-bottom: 0; }
+.hd-row-title { font-weight: var(--hd-weight-medium); }
+.hd-row-desc { font-size: var(--hd-text-sm); color: var(--hd-muted-foreground); }
+
+/* Tabs: <div class="hd-tabs" role="tablist"><button role="tab" aria-selected="true">…</button>…</div>. */
+.hd-tabs { display: flex; gap: var(--hd-space-1); border-bottom: var(--hd-border-width) solid var(--hd-border); }
+.hd-tabs > [role='tab'] {
+  height: var(--hd-control-h); padding: 0 var(--hd-space-3); margin-bottom: calc(var(--hd-border-width) * -1);
+  font: inherit; color: var(--hd-muted-foreground); background: transparent;
+  border: 0; border-bottom: var(--hd-border-width) solid transparent; cursor: pointer;
+}
+.hd-tabs > [role='tab'][aria-selected='true'] { color: var(--hd-foreground); border-bottom-color: var(--hd-foreground); }
+
+/* Progress: <progress class="hd-progress" value="42" max="100">. */
+.hd-progress {
+  appearance: none; display: block; width: 100%; height: var(--hd-space-1-5); border: 0;
+  background: var(--hd-muted); border-radius: var(--hd-radius-full); overflow: hidden;
+}
+.hd-progress::-webkit-progress-bar { background: var(--hd-muted); }
+.hd-progress::-webkit-progress-value { background: var(--hd-primary); border-radius: var(--hd-radius-full); }

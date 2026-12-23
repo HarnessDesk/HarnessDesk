@@ -346,9 +346,16 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         const params = typeof value === 'object' && value !== null && 'params' in value ? value.params : undefined
         tier = clientTierFor(method, params)
         const refused = clientRefusal(method, hello, effectiveTiers(), params, policy !== undefined)
-        if (refused) { refuse(id, method, refused, `Client request refused: ${refused}.`); return }
+        if (refused) {
+          const message = refused === 'tierNotGranted' && tier === 'answer'
+            ? 'Enable Let command-line clients answer for me in Settings › Permissions.'
+            : `Client request refused: ${refused}.`
+          refuse(id, method, refused, message); return
+        }
         if (Object.hasOwn(CLI_ONLY_METHODS, method) && (surface === 'mcp' || policy)) {
-          refuse(id, method, 'notOnClientSurface', 'Single-agent briefs are available from the command line only.'); return
+          refuse(id, method, 'notOnClientSurface', method.startsWith('brief/')
+            ? 'Single-agent briefs are available from the command line only.'
+            : 'This method is available from the command line only.'); return
         }
         let parsed
         try { parsed = parseClientMessage(value) }
@@ -370,10 +377,13 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
           }
           try {
             const info = await options.host.call('host/hello', { clientVersion: params.client.version })
-            const runtimes = await Promise.all(info.runtimes.map(async runtime => ({
-              id: runtime.id, name: runtime.presentation.name, metered: runtime.capabilities.metered,
-              health: await options.host.call('runtime/health', { runtime: runtime.id }),
-            })))
+            const runtimes = await Promise.all(info.runtimes.map(async runtime => {
+              const [health, models] = await Promise.all([
+                options.host.call('runtime/health', { runtime: runtime.id }),
+                options.host.clientRuntimeModels(runtime.id),
+              ])
+              return { id: runtime.id, name: runtime.presentation.name, metered: runtime.capabilities.metered, health, models }
+            }))
             identity = policy?.identity ?? `${params.client.name}@${params.client.version}`
             surface = policy ? undefined : params.surface
             statedPid = policy ? null : params.pid ?? null

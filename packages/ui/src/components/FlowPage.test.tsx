@@ -94,3 +94,19 @@ it('rereads the document after the existing legacy update applies', async () => 
   expect(read).toHaveBeenCalledTimes(2)
   expect(container.textContent).toContain('current format source')
 })
+
+it.each([undefined, 'A plugin Flow cannot run commands.'])('keeps plugin source read-only and lets the copy choose its destination (run problem: %s)', async runProblem => {
+  const snapshot = emptySnapshot()
+  const pluginSource = { plugin: 'demo', root: '/repo', id: 'print', contributionId: 'print', revision: 4 }
+  const document = { ...doc('print'), target: { kind: 'flow', origin: 'plugin', root: '/repo', id: 'print' }, writable: false, pluginSource, runProblem }
+  const previewAuthoringSave = vi.fn(async () => ({ token: 'token', edits: [], issues: [], resuming: false }))
+  const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, readAuthoring: vi.fn(async () => document), previewAuthoringSave } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><DestinationPageScope owner="flows" active><FlowPage root="/repo" id="print" origin="plugin" onBack={vi.fn()} /></DestinationPageScope></StoreProvider>))
+  expect(container.querySelector('textarea')?.readOnly).toBe(true)
+  expect(container.querySelector('[data-editor]')).toBeNull()
+  const start = [...container.querySelectorAll('button')].find(button => button.textContent === 'Start a Team')
+  expect(start?.disabled).toBe(Boolean(runProblem))
+  if (runProblem) expect(container.textContent).toContain(runProblem)
+  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Customize…')!.click())
+  expect(previewAuthoringSave).toHaveBeenCalledWith({ target: { kind: 'flow', root: '/repo', origin: 'project', id: 'print' }, source: document.source, expected: null, pluginSource })
+})

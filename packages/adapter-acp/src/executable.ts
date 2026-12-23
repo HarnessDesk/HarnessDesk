@@ -1,5 +1,8 @@
 import { spawn } from 'node:child_process'
 import { isAbsolute } from 'node:path'
+
+import { launchFor } from '@harnessdesk/transport-acp'
+
 import { whichOnPath as findOnPath } from './which.js'
 
 /**
@@ -63,7 +66,13 @@ const printedVersion = (path: string, args: readonly string[]): Promise<string |
   new Promise((resolve) => {
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(path, [...args], { stdio: ['ignore', 'pipe', 'ignore'], detached: process.platform !== 'win32' })
+      const launch = launchFor(path, args)
+      child = spawn(launch.command, [...launch.args], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        detached: process.platform !== 'win32',
+        windowsHide: true,
+        ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      })
     } catch {
       resolve(null)
       return

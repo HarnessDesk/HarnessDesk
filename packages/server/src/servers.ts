@@ -110,19 +110,23 @@ class Server {
 export class DevelopmentServers {
   readonly #servers = new Map<string, Server>()
   readonly #closed = new WeakSet<SessionRecord>()
-  readonly #questions = new Map<SessionRecord, { controller: AbortController; answer: Promise<boolean> }>()
+  readonly #questions = new Map<SessionRecord, { controller: AbortController; name: string; command: string; answer: Promise<'always' | 'once' | false> }>()
   #disposed = false
 
   constructor(private readonly context: () => HostContext) {}
 
-  #permission(record: SessionRecord, command: string): Promise<boolean> {
-    const pending = this.#questions.get(record)
-    if (pending) return pending.answer
+  async #permission(record: SessionRecord, name: string, command: string): Promise<boolean> {
+    // One card at a time. An allow for the conversation answers everyone who waits; an allow for one start is for
+    // the start on the card, and a different one waiting behind it asks in its turn.
+    for (let pending = this.#questions.get(record); pending; pending = this.#questions.get(record)) {
+      const said = await pending.answer
+      if (said !== 'once' || (pending.name === name && pending.command === command)) return said !== false
+    }
     const controller = new AbortController()
     const answer = this.context().allowServersOutsideSandbox(record.runtime, record.session.id, command, controller.signal)
       .finally(() => this.#questions.delete(record))
-    this.#questions.set(record, { controller, answer })
-    return answer
+    this.#questions.set(record, { controller, name, command, answer })
+    return await answer !== false
   }
 
   #owned(owner: Owner) {
@@ -191,7 +195,7 @@ export class DevelopmentServers {
       let approved: RuntimeProcesses | undefined
       if (processes?.blocksListening && await processes.blocksListening(sessionId) && !running()) {
         if (closed()) throw new Error('This conversation has closed.')
-        if (!await this.#permission(record, line)) throw new Error('Servers need permission to run outside this conversation’s sandbox.')
+        if (!await this.#permission(record, name, line)) throw new Error('Servers need permission to run outside this conversation’s sandbox.')
         approved = processes
       }
       if (closed()) throw new Error('This conversation has closed.')
@@ -232,7 +236,8 @@ export class DevelopmentServers {
       if (server.stopping) { this.#finish(server, -1); return }
       const child = await provider.processes.spawn({
         cwd: server.cwd, command: serverCommand(server.command), tty: false,
-        env: { PORT: String(server.port), ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
+        // Python holds back what it prints to a pipe, and the address with it, until its buffer fills.
+        env: { PORT: String(server.port), PYTHONUNBUFFERED: '1', ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
         ...(approved && provider.processes === approved ? { outsideSandbox: true } : provider.own ? { session: server.owner.sessionId } : {}),
       })
       const cancelled = Boolean(server.stopping)

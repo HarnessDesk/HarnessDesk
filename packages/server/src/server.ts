@@ -349,9 +349,10 @@ const handleHttp = async (
       'content-type': MIME[extname(target)] ?? 'application/octet-stream',
       'cache-control': 'no-store',
       // The renderer is a single-origin app with no external requests; the CSP
-      // makes that a rule rather than a habit.
+      // makes that a rule rather than a habit. `media-src blob:` is a plugin's
+      // video artifact, read over the socket and played from memory.
       'content-security-policy':
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     })
     createReadStream(target).pipe(response)
   } catch {

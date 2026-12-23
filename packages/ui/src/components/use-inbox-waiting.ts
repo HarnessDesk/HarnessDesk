@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { runtimeId, sessionId, sessionKey, splitSessionKey, type LeadInbox, type LeadInboxItem } from '@harnessdesk/protocol'
+import { isLeadReasonSlug, runtimeId, sessionId, sessionKey, splitSessionKey, workWaitWords, type LeadInbox, type LeadInboxItem } from '@harnessdesk/protocol'
 import type { InboxWaiting } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot, AppStore } from '../state/store'
@@ -8,18 +8,10 @@ import { indexedSessionLabel } from '../lib/sessions'
 import { backgroundFailureLabel } from '../lib/tasks'
 
 type Opens = {
+  readonly consent?: (id: string) => void
   readonly lead: () => void
   readonly team: (id: string) => void
   readonly chat: (runtime: string, session: string) => void
-}
-
-/** Why a chat or a Team waits, from the host's stage reason slug; a slug with no words here says nothing. */
-const WAITS: Readonly<Record<string, string>> = {
-  'worker-approval': 'Waits for your approval',
-  failed: 'Its last turn failed',
-  'queue-paused': 'Queued work is paused',
-  'needs-you': 'Waits for your answer',
-  stopped: 'Its run stopped',
 }
 
 /** The desk's needs-you rows as the bell lists them. Titles are the desk's, drawn as plain text. */
@@ -28,13 +20,15 @@ export const inboxWaiting = (inbox: LeadInbox | null, open: Opens): readonly Inb
     const target = item.target ?? ''
     const at = target.indexOf(':')
     const onOpen = item.kind === 'lead' || item.kind === 'ask' ? open.lead
+      : item.kind === 'consent' && target && open.consent ? () => open.consent?.(target)
       : item.kind === 'team' ? () => open.team(target)
       : item.kind === 'chat' && at > 0 ? () => open.chat(target.slice(0, at), target.slice(at + 1))
       : undefined
     const place = item.project ? sanitizeText(item.project) : undefined
-    // A chat's detail is a reason slug; a Team's is the host's scrubbed sentence of why it waits, or its slug.
+    // The host says why a chat or a Team waits in words. An older host sent a chat's stage reason instead: that is
+    // read through the same words, and a reason with none says nothing.
     const detail = (item.kind === 'chat' || item.kind === 'team') && item.detail
-      ? WAITS[item.detail] ?? (item.kind === 'team' ? sanitizeText(item.detail) : undefined) : undefined
+      ? workWaitWords(item.detail) ?? (isLeadReasonSlug(item.detail) ? undefined : sanitizeText(item.detail)) : undefined
     return { id: item.id, title: sanitizeText(item.title), ...(place ? { place } : {}), ...(detail ? { detail } : {}), ...(onOpen ? { onOpen } : {}) }
   })
 
@@ -57,19 +51,20 @@ const EVERY_MS = 30_000
 
 /** One read of the desk's inbox per store, shared by every surface that shows it, so the bell and the Lead's word read
  * the same answer at the same moment. */
-interface Shared { inbox: LeadInbox | null; readonly listeners: Set<() => void>; users: number; soon?: ReturnType<typeof setTimeout>; every?: ReturnType<typeof setInterval> }
+interface Shared { generation: number; inbox: LeadInbox | null; readonly listeners: Set<() => void>; users: number; soon?: ReturnType<typeof setTimeout>; every?: ReturnType<typeof setInterval> }
 const shared = new WeakMap<object, Shared>()
 const entry = (store: AppStore): Shared => {
   let found = shared.get(store)
-  if (!found) shared.set(store, found = { inbox: null, listeners: new Set(), users: 0 })
+  if (!found) shared.set(store, found = { generation: 0, inbox: null, listeners: new Set(), users: 0 })
   return found
 }
 const read = (store: AppStore, one: Shared) => {
   // A store without a transport (a window still connecting, a test's partial store) reads nothing.
   const transport = store.transport
   if (!one.users || typeof transport?.request !== 'function') return
+  const mine = ++one.generation
   void Promise.resolve().then(() => transport.request('lead/inbox/read', {})).then(next => {
-    if (!one.users) return
+    if (!one.users || mine !== one.generation) return
     one.inbox = next
     for (const listener of one.listeners) listener()
   }).catch(() => {})
@@ -90,12 +85,12 @@ export const useLeadInbox = (): LeadInbox | null => {
     if (one.users === 1) one.every = setInterval(() => read(store, one), EVERY_MS)
     return () => {
       one.users--
-      if (!one.users) { clearInterval(one.every); clearTimeout(one.soon) }
+      if (!one.users) { one.generation++; clearInterval(one.every); clearTimeout(one.soon) }
     }
   }, [store, one])
   // An approval can leave while its conversation keeps running. The resolution
   // event changes the approval list even if the optimistic answer removed the card.
-  const changed = [lead?.revision, lead?.stage, lead?.personActions?.length, lead?.away?.asks, snapshot.goals, snapshot.teams, snapshot.sessions?.size, snapshot.approvals, snapshot.inbox] as const
+  const changed = [lead?.revision, lead?.stage, lead?.personActions?.length, lead?.away?.asks, snapshot.goals, snapshot.teams, snapshot.sessions?.size, snapshot.approvals, snapshot.inbox, snapshot.pendingConsent] as const
   useEffect(() => {
     clearTimeout(one.soon)
     one.soon = setTimeout(() => read(store, one), SETTLE_MS)
@@ -104,7 +99,7 @@ export const useLeadInbox = (): LeadInbox | null => {
 }
 
 /** The bell's needs-you rows and the one count the desk gives for them. */
-export const useInboxWaiting = (): { readonly rows: readonly InboxWaiting[]; readonly needs: number; readonly failures: readonly InboxWaiting[] } => {
+export const useInboxWaiting = (consent?: (id: string) => void): { readonly rows: readonly InboxWaiting[]; readonly needs: number; readonly failures: readonly InboxWaiting[] } => {
   const store = useStore(), inbox = useLeadInbox()
   const { tasks, sessions, history, historyIdentity } = useSnapshot()
   const failures = useMemo(() => backgroundFailures({ tasks, sessions, history, historyIdentity }, (runtime, session) => {
@@ -114,11 +109,12 @@ export const useInboxWaiting = (): { readonly rows: readonly InboxWaiting[]; rea
   }), [tasks, sessions, history, historyIdentity, store])
   return useMemo(() => ({
     rows: inboxWaiting(inbox, {
+      consent,
       lead: () => store.openDestination({ kind: 'lead' }),
       // A Team waiting on a decision opens that decision, not only the Team (sam-45).
       team: id => { void store.openTeamWaiting(id) },
       chat: (runtime, session) => { void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }) },
     }),
     needs: inbox?.needsYou ?? 0, failures,
-  }), [inbox, store, failures])
+  }), [inbox, store, failures, consent])
 }

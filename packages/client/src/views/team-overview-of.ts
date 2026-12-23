@@ -12,6 +12,7 @@ export function teamOverviewInputOf(snapshot: ClientSnapshot, team: GoalId, extr
   run?: { execution: FlowExecution; startedAt: number | null } | null
   findingRun?: FindingRunView | null
   publicationOn?: boolean
+  checkoutWaitSurface?: TeamOverviewInput['checkoutWaitSurface']
 }): TeamOverviewInput {
   const view = snapshot.teams.find(one => one.goal.id === team)
   const board = snapshot.boards.find(one => one.id === view?.board.id || one.id === team) ?? view?.board
@@ -24,7 +25,7 @@ export function teamOverviewInputOf(snapshot: ClientSnapshot, team: GoalId, extr
     if (!held || record.closed == null || held.closed != null) records.set(key, record)
   }
   return {
-    team,
+    team, pendingConsent: snapshot.pendingConsent,
     seats: (extras.seats ?? [...records.values()].map((record): TeamOverviewSeat => ({
       record,
       name: board?.nicknames?.[sessionKey(record.session.runtime, record.session.sessionId)] ?? record.agent?.name ?? record.seatLabel ?? 'Agent',
@@ -37,6 +38,7 @@ export function teamOverviewInputOf(snapshot: ClientSnapshot, team: GoalId, extr
     run: extras.run !== undefined ? extras.run : execution ? { execution, startedAt: execution.startedAt ?? null } : null,
     findingRun: extras.findingRun,
     publicationOn: extras.publicationOn ?? view?.goal.findingPublication !== false,
+    checkoutWaitSurface: extras.checkoutWaitSurface,
     report: extras.report,
     ...(board?.channel ? { signals: board.channel.filter((one): one is TeamSignal => one.kind === 'signal') } : {}),
     runtimeCapabilities,

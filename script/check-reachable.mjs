@@ -46,9 +46,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  * catches.
  */
 const CALLERS = ['packages/ui/src', 'packages/desktop/electron', 'packages/client/src', 'packages/cli/src']
-// The restricted native Lead child dispatches this closed tool map through the client.
+// The restricted native Lead child dispatches this closed tool map through the client
+// (`packages/lead/src/tools.ts` imports it; Settings › Lead offers its methods as rules).
 // It is an actual caller surface, not the host mapping methods back to itself.
-const LEAD_CALLER = 'packages/lead/src/tools.ts'
+const LEAD_CALLER = 'packages/protocol/src/lead-tools.ts'
 
 /**
  * The methods no surface calls, and why each is allowed to stay that way.
@@ -70,6 +71,8 @@ const UNREACHED = {
     'likewise — the paired phone reads Teams through this projection, and the window already holds the full records',
   'phone/dashboard/read':
     'likewise — the paired phone reads spend and seats through this projection; the window has the usage dashboard itself',
+  'phone/sessions/search':
+    'likewise — the paired phone looks for words inside the conversations it lists; the window searches with transcripts/search',
   'workspace/read':
     'likewise — the paired phone asks for its snapshot of the work under this name, which the iOS app ships with; the window reads the planes themselves',
   'workspace/sessions/list':
@@ -90,8 +93,12 @@ const UNREACHED = {
     'likewise — a paired phone changes host pins here; the desktop uses session/pin',
   'workspace/session/delete':
     'likewise — a paired phone requests the desktop deletion path here; the desktop uses session/delete',
+  'workspace/session/queue':
+    'likewise — the native phone continues or discards a held queue here; its Swift caller is outside the directories searched, and the window uses turn/queue/flush, turn/queue/cancel and turn/queue/clear',
   'workspace/stop':
     'likewise — the native phone stops a turn here; the window uses turn/interrupt directly',
+  'workspace/session/changes':
+    'the paired iOS app opens a session\'s change from DexLive.swift; the window reads Git itself',
   'workspace/thread/photos':
     'the paired iOS app reads attached photos from DexLive.swift outside the scanned directories',
   'workspace/thread/read':
@@ -108,6 +115,20 @@ const UNREACHED = {
     'likewise — every room a workspace holds arrives by push, so nothing needs to ask',
   'phone/triage/list':
     'likewise — the native phone lists mention triage decisions read only; the window reads them per trigger through trigger/decisions',
+  'phone/cards/list':
+    'likewise — the native phone lists plugins\' cards (docs/phone-cards.md); the window draws the same panels from its own snapshot',
+  'phone/cards/read':
+    'likewise — the native phone reads one card as data it draws itself',
+  'phone/cards/media':
+    'likewise — the native phone reads a card\'s picture or video in pieces; the window reads artifacts through artifacts/read',
+  'phone/cards/press':
+    'likewise — a button pressed on a phone card; the window runs a panel button through command/run',
+  'phone/cards/answer':
+    'likewise — the person\'s answer, on the phone, to the question a phone card\'s button asks first; the window asks in its own dialog',
+  'phone/cards/notes':
+    'likewise — the native phone reads the notes plugins sent it and its own mutes; the desk has no list of notes',
+  'phone/cards/mute':
+    'likewise — a phone mutes a plugin\'s notes for itself only; the window sends no notes to mute',
   'screen/windows':
     'likewise — a paired phone with Use apps lists the desk\'s windows here (docs/phone-screen.md); the window reaches only screen/state, the switch and an id-less screen/stop',
   'screen/apps':

@@ -90,6 +90,24 @@ test('repair cannot confirm itself', async (t) => {
   )
 })
 
+test('a repair is recorded beside an untracked file that was there before its card, and never beside a tracked change', async (t) => {
+  const f = await findingsRig(t, { untracked: ['node_modules/'] })
+  await f.finishFixer()
+  const [review] = f.cards('reviewer')
+  const raised = await f.plane.raise(raiseInput(review!.id, (await f.candidate(review!.id, 'seat-2')).id), f.scope('seat-2'))
+  await f.finishReviews('request-changes')
+  const [, repairCard] = f.cards('fixer')
+  const repair = (): Promise<unknown> =>
+    f.plane.repair({ intent: repairCard!.id, finding: raised.id, request: 'repair-1', expected: 1, note: 'Bounded it.' }, f.scope('seat-4'))
+  f.rig.heads.set('/repo', { at: SHA2, dirty: true, dirtyPaths: ['node_modules/', 'fix.ts'], trackedDirty: false })
+  await assert.rejects(repair(), /Commit the repair before recording it/, 'its own new file is not committed')
+  f.rig.heads.set('/repo', { at: SHA2, dirty: true, dirtyPaths: ['node_modules/'], trackedDirty: true })
+  await assert.rejects(repair(), /Commit the repair before recording it/, 'a tracked file still has changes')
+  f.rig.heads.set('/repo', { at: SHA2, dirty: true, dirtyPaths: ['node_modules/'], trackedDirty: false })
+  await repair()
+  assert.equal((await f.view(raised.id)).lifecycle.state, 'repaired')
+})
+
 test('historical Agent attribution survives fresh review Seat', async (t) => {
   const f = await findingsRig(t)
   await f.finishFixer()

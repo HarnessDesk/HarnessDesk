@@ -46,7 +46,7 @@ export const effectiveWindowMode = (mode: WindowMode, workbench: Workbench): Win
 }
 
 export const defaultFileView = (path: string): FileViewMode =>
-  /\.(md|markdown|html?|pdf)$/i.test(path) ? 'preview' : 'source'
+  /\.(md|markdown|html?|pdf|csv|tsv)$/i.test(path) ? 'preview' : 'source'
 
 export const openEditorTab = (state: EditorConversation, path: string, options: OpenEditorTabOptions = {}): EditorConversation => {
   if (state.tabs.some(tab => tab.path === path)) {

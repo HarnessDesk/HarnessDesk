@@ -71,6 +71,9 @@ const mount = (plugins: PluginInstance[]) => {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     listCapabilities: async () => [],
+    loadProjectPlugins: async () => {},
+    checkPluginUpdates: async () => {},
+    readPluginIndex: async () => {},
   } as unknown as AppStore
   act(() => {
     root.render(
@@ -134,7 +137,7 @@ it('the other grants the page could not name are named', () => {
       ios: true,
       android: true,
       editor: true,
-      secrets: ['deploy-token'],
+      secrets: [{ name: 'deploy-token', label: 'Deploy token', kind: 'bearer' }],
     }),
   ])
   open('Wide Reach')
@@ -142,7 +145,7 @@ it('the other grants the page could not name are named', () => {
   expect(container.textContent).toContain('Control the iOS Simulator on this machine')
   expect(container.textContent).toContain('Control Android devices and emulators')
   expect(container.textContent).toContain('Open files in the editor and mark them up')
-  expect(container.textContent).toContain('Read the stored secret "deploy-token"')
+  expect(container.textContent).toContain('Sign requests with the "Deploy token" secret you enter for it')
 })
 
 it('a plugin holding nothing still says so', () => {

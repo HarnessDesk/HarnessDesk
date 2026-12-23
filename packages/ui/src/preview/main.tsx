@@ -36,6 +36,8 @@ import { TeamFrame } from './frames-team-frame'
 import { FrameWall } from './frames-frame-wall'
 import { RunDockFrame } from './frames-run-dock'
 import { IconFollowupsFrames } from './frames-icon-followups'
+import { AppTierFrames } from './frames-app-tier'
+import { PanelFiguresFrames } from './frames-panel-figures'
 import { TurnPolishFrames } from './frames-turn-polish'
 import { capabilityListsStore } from './capability-lists-fixture'
 import { CompactPanelFrames, compactAgentsStore, compactChangesStore, shapeChangesStore } from './compact-panels-fixture'
@@ -51,7 +53,7 @@ import { TeamRecordFrames } from './frames-team-record'
 import { TeamWordsRepairPreview } from './team-words-repairs-fixture'
 import { TeamsPageFrames } from './frames-teams-page'
 import { CliInstallFrame } from './frames-cli-install'
-import { StrictMode, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { lazy, StrictMode, Suspense, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { GUIDES_MODES, useGuides, useGuidesMode } from '../design/explorer/guides'
 import { requestedSteps, runSceneSteps } from './scene-steps'
@@ -163,6 +165,8 @@ import { CarryOnFrames } from './frames-carry-on'
 import { IdleStopFrames } from './frames-idle-stop'
 import { QuietRunFrames } from './frames-quiet-runs'
 import { TypedAnswerFrames } from './frames-typed-answers'
+import { NetworkAccessFrames } from './frames-network-access'
+import { PluginStepFrames } from './frames-plugin-step'
 import { EndCardFrames } from './frames-end-card'
 import { MachinesFrames } from './frames-machines'
 import { EmptyBrowserFrames } from './frames-empty-browser'
@@ -755,6 +759,8 @@ const PreviewContent = () => {
   if (new URLSearchParams(window.location.search).has('storage')) return <StorageFrames />
   if (new URLSearchParams(window.location.search).has('history')) return <HistoryFrames />
   if (new URLSearchParams(window.location.search).has('icon-followups')) return <IconFollowupsFrames />
+  if (new URLSearchParams(window.location.search).has('app-tier')) return <AppTierFrames />
+  if (new URLSearchParams(window.location.search).has('panel-figures')) return <PanelFiguresFrames />
   if (new URLSearchParams(window.location.search).has('turn-polish')) return <TurnPolishFrames />
   return (
     <div className="min-h-full bg-background p-4 text-foreground">
@@ -1376,6 +1382,8 @@ const RunPreview = () => {
   return <><RunViewFrames />{params.has('run-inspector') && <RunInspectorFrames />}</>
 }
 
+const PluginJobFrames = lazy(async () => ({ default: (await import('./plugin-jobs-fixture')).PluginJobFrames }))
+
 /** Focused browser contracts opt in; the complete catalogue remains the default. */
 const IsolatedPreview = () => {
   const params = new URLSearchParams(window.location.search)
@@ -1389,6 +1397,7 @@ const IsolatedPreview = () => {
   else if (params.has('run-inspector')) frames = <RunInspectorFrames />
   else if (params.has('side-by-side')) frames = <SideBySideFrames />
   else if (params.has('composer-slots')) frames = <ComposerSlotsFrames />
+  else if (params.has('plugin-jobs')) frames = <Suspense fallback={null}><PluginJobFrames /></Suspense>
   else throw new Error('Unknown isolated preview: name a supported fixture')
   return <div className="min-h-full bg-background p-4 text-foreground">
     <PreviewTheme />
@@ -1580,6 +1589,10 @@ createRoot(container).render(
           ? <ComputerUseFrames />
           : new URLSearchParams(window.location.search).has('typed-answers')
           ? <TypedAnswerFrames />
+          : new URLSearchParams(window.location.search).has('network-access')
+          ? <NetworkAccessFrames />
+          : new URLSearchParams(window.location.search).has('plugin-step')
+          ? <PluginStepFrames />
           : new URLSearchParams(window.location.search).has('empty-browser')
           ? <EmptyBrowserFrames />
           : new URLSearchParams(window.location.search).has('subagent-flow')

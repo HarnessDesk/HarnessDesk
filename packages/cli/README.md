@@ -115,9 +115,9 @@ harnessdesk run wait demo-run --timeout 300 --json
 `open <path>` uses the run tier to open the canonical project path. It prints
 that project; JSON is the unchanged `WorkspaceEntry` (`path`, `name`,
 `lastOpenedAt`, and optional repository facts). `flows [--project P]` reads
-the catalogue and prints each id, origin layer and problem; JSON is
-`{flows: FlowEntry[]}`. The project defaults to the repository containing the
-working directory. Outside a repository, give `--project`.
+the catalogue and prints each id, summary (or name), origin layer and problem.
+JSON is `{flows: FlowEntry[]}`. The project defaults to the repository
+containing the working directory. Outside a repository, give `--project`.
 
 `flow preview <flow>` and `flow start <flow>` share these flags:
 
@@ -132,7 +132,8 @@ working directory. Outside a repository, give `--project`.
 
 A Flow is a catalogue id or a `.yaml`/`.yml` file path. Paths containing `/`
 are also files. The CLI reads file paths itself and sends text; `flow/source`
-only resolves catalogue ids. Open the project before previewing. Undeclared
+only resolves catalogue ids. Listing, previewing or starting in an unopened
+project exits 4 and shows the `harnessdesk open` command. Undeclared
 inputs, including a `--brief-file` on a Flow without `brief`, exit 2 and list
 the declared inputs. Give each input and each overridden role once.
 
@@ -140,7 +141,8 @@ Preview opens no session and spends nothing. Human output shows attendance,
 seats with overrides beside the file's seats, held or asked ceilings, check
 commands and every problem. JSON is the unchanged `FlowPreview`, including
 its single-use token and optional attendance/overrides. A preview with errors
-or no start token exits 4. Warnings remain visible and allow a start.
+or no start token exits 4. Identical warnings are grouped in text output. A
+flow that needs a pull request warns when the project has no GitHub remote.
 
 Start previews first, then confirms on a terminal. A non-terminal needs
 `--yes`; without it, exit 2. If a stdin brief has consumed terminal input to
@@ -164,8 +166,9 @@ and are not an authentication boundary.
 its check evidence, findings and publication state. Human output uses the
 window's shared timeline: the header, brief, rounds with answered counts,
 cards, check results, findings and ending. It keeps attendance and seat
-overrides. Flow-round state words are replaced by answered counts; review
-rows keep their recorded publication labels. JSON remains the unchanged
+overrides. The run's current evidence wait follows the timeline. Each Seat
+gets one line with its role, agent and recorded model. Use `--seats` for Seat
+ids, detailed loadouts and allowlist attachment results. JSON returns the
 `FlowExecution` and needs only the execution read. Earlier check-attempt
 history remains a separate read in the window.
 
@@ -178,7 +181,8 @@ seconds up to 2147483.647 are accepted. Omit it to wait without a deadline.
 Wait writes one result: human run id, state and reason, or JSON
 `{run: string, state: string | null, reason: string | null}`. A timeout or a
 signal before a baseline has state `null`. Outcomes are 0 for settled, 5 for
-an open person card or question from a Seat recorded in that Run, 7 for stopped/stalled, and 8 when the timeout
+a person card, Seat question, tool approval, or evidence that needs your
+attention, 7 for stopped or stalled, and 8 when the timeout
 passes first. SIGINT and SIGTERM return 130 and 143. An unattended question
 stall keeps the question available for a late answer through the window;
 a later `run wait` sees that stall and returns 7.

@@ -1464,7 +1464,7 @@ it('can add the same agent back after Add and use and removal in one window', as
   expect(back).toBeDefined()
   await act(async () => back!.click())
   expect(request).toHaveBeenCalledWith('acp/register', { template: 'beta' })
-  expect(request).toHaveBeenCalledWith('session/resume', { runtime: info.id, sessionId: saved.id })
+  expect(request).toHaveBeenCalledWith('session/resume', { runtime: info.id, sessionId: saved.id, reading: true })
   expect(container.querySelector('textarea')).not.toBeNull()
   expect(container.querySelector('[data-live-transcript]')?.textContent).toContain('The layout fits.')
   expect(store.getSnapshot().notices).toEqual([])
@@ -1813,13 +1813,33 @@ it('a window PageUp releases follow through native scroll events in the keyboard
   await act(async () => {})
 })
 
+it.each([80, 210, 239, 240, 1200])('keeps small scrolls separate from follow with %d px of overflow', async range => {
+  render(rig(transcriptSession()).store)
+  const scroll = container.querySelector<HTMLElement>('[data-live-transcript]')!
+  Object.defineProperties(scroll, { scrollHeight: { value: range + 400 }, clientHeight: { value: 400 } })
+  const move = (distance: number) => act(() => {
+    scroll.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: distance ? -20 : 40 }))
+    scroll.scrollTop = range - distance
+    scroll.dispatchEvent(new Event('scroll', { bubbles: true }))
+    scroll.dispatchEvent(new Event('scrollend', { bubbles: true }))
+  })
+  move(20)
+  expect(jumpToLatest()).toBeDefined()
+  move(40)
+  expect(scroll.scrollTop).toBe(range - 40)
+  expect(jumpToLatest()).toBeDefined()
+  move(0)
+  expect(jumpToLatest()).toBeUndefined()
+  await act(async () => {})
+})
+
 it('keeps gesture intent through a near-bottom first frame and a distant last frame', async () => {
   render(rig(transcriptSession()).store)
   const scroll = container.querySelector<HTMLElement>('[data-live-transcript]')!
   Object.defineProperties(scroll, { scrollHeight: { value: 1600 }, clientHeight: { value: 400 } })
   act(() => {
     scroll.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 }))
-    scroll.scrollTop = 1150
+    scroll.scrollTop = 1199
     scroll.dispatchEvent(new Event('scroll', { bubbles: true }))
   })
   expect(jumpToLatest()).toBeUndefined()
@@ -1856,7 +1876,7 @@ it.each(['scrollend', 'timeout'])('expires gesture intent on %s before a later l
     Object.defineProperties(scroll, { scrollHeight: { value: 1600 }, clientHeight: { value: 400 } })
     act(() => {
       scroll.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 }))
-      scroll.scrollTop = 1150
+      scroll.scrollTop = 1199
       scroll.dispatchEvent(new Event('scroll', { bubbles: true }))
       if (end === 'scrollend') scroll.dispatchEvent(new Event('scrollend', { bubbles: true }))
       else vi.advanceTimersByTime(151)
@@ -1869,7 +1889,9 @@ it.each(['scrollend', 'timeout'])('expires gesture intent on %s before a later l
 })
 
 
-it.each(['scrollend', 'timeout'])('catches up with content grown during intent after %s', async end => {
+it.each([
+  ['scrollend', 1], ['timeout', 1], ['scrollend', 10], ['timeout', 10],
+] as const)('respects follow after %s when content grows during a %d px scroll', async (end, distance) => {
   vi.useFakeTimers()
   const resize: (() => void)[] = []
   vi.stubGlobal('ResizeObserver', class {
@@ -1893,18 +1915,23 @@ it.each(['scrollend', 'timeout'])('catches up with content grown during intent a
     expect(scroll.scrollTop).toBe(1200)
     act(() => {
       scroll.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -10 }))
-      scroll.scrollTop = 1190
+      scroll.scrollTop = 1200 - distance
       scroll.dispatchEvent(new Event('scroll', { bubbles: true }))
     })
     height = 1800
     act(() => resize.forEach(callback => callback()))
-    expect(scroll.scrollTop).toBe(1190)
+    expect(scroll.scrollTop).toBe(1200 - distance)
     act(() => {
       if (end === 'scrollend') scroll.dispatchEvent(new Event('scrollend', { bubbles: true }))
       else vi.advanceTimersByTime(151)
     })
-    expect(scroll.scrollTop).toBe(1400)
-    expect(jumpToLatest()).toBeUndefined()
+    if (distance === 1) {
+      expect(scroll.scrollTop).toBe(1400)
+      expect(jumpToLatest()).toBeUndefined()
+    } else {
+      expect(scroll.scrollTop).toBe(1200 - distance)
+      expect(jumpToLatest()).toBeDefined()
+    }
     await act(async () => {})
   } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
 })

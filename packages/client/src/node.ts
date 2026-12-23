@@ -56,7 +56,7 @@ const fileSafe = async (path: string, kind: 'socket' | 'pointer') => {
 }
 const processAlive = (pid: number) => {
   try { process.kill(pid, 0); return true }
-  catch (error) { if (codeOf(error) === 'ESRCH') return false; throw error }
+  catch (error) { if (codeOf(error) === 'EPERM') return true; if (codeOf(error) === 'ESRCH') return false; throw error }
 }
 const socketAlive = (path: string): Promise<boolean> => new Promise((resolve, reject) => {
   const socket = connectSocket(path)
@@ -131,7 +131,7 @@ export async function resolveDesk(options: { home?: string; env?: Environment } 
 }
 
 /** WebSocket over the private unix socket. Rechecks the boundary on every connection. */
-export async function localTransport(desk: DeskPointer, options: { env?: Environment } = {}): Promise<ClientTransport> {
+export async function localTransport(desk: DeskPointer, options: { env?: Environment; signal?: AbortSignal } = {}): Promise<ClientTransport> {
   try {
     await directorySafe(dirname(desk.socketPath))
     await fileSafe(desk.socketPath, 'socket')
@@ -139,12 +139,18 @@ export async function localTransport(desk: DeskPointer, options: { env?: Environ
     if (codeOf(error) === 'ENOENT') throw new WireCallError('noDesk', 'The desk socket is no longer present.')
     throw error
   }
+  const signal = options.signal
+  signal?.throwIfAborted()
   const ws = new WebSocket(`ws+unix://${desk.socketPath}:/client`, { handshakeTimeout: 5000 })
-  await new Promise<void>((resolve, reject) => {
-    const opened = () => { ws.off('error', failed); resolve() }
-    const failed = (error: Error) => { ws.off('open', opened); reject(new WireCallError('noDesk', `The desk socket could not be opened: ${error.message}`)) }
-    ws.once('open', opened); ws.once('error', failed)
-  })
+  const abort = () => ws.terminate()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const opened = () => { ws.off('error', failed); resolve() }
+      const failed = (error: Error) => { ws.off('open', opened); reject(new WireCallError('noDesk', `The desk socket could not be opened: ${error.message}`)) }
+      ws.once('open', opened); ws.once('error', failed)
+      signal?.addEventListener('abort', abort, { once: true })
+    })
+  } finally { signal?.removeEventListener('abort', abort) }
   const messages = new Set<(message: HostToClient) => void>(), closes = new Set<() => void>()
   ws.on('message', raw => {
     let message: HostToClient
@@ -191,7 +197,13 @@ export async function repositoryRoot(cwd = process.cwd()): Promise<string> {
   return canonicalProject(stdout.trim())
 }
 export async function readConfirmation(question: string): Promise<string> {
-  const prompt = createInterface({ input: process.stdin, output: process.stderr })
-  try { return await prompt.question(question) }
-  finally { prompt.close() }
+  const input = process.stdin
+  const prompt = createInterface({ input, output: process.stderr })
+  const closed = new AbortController()
+  prompt.once('close', () => closed.abort())
+  try { return await prompt.question(question, { signal: closed.signal }) }
+  catch (error) {
+    if (closed.signal.aborted) return ''
+    throw error
+  } finally { prompt.close() }
 }

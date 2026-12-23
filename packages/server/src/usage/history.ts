@@ -3,6 +3,7 @@ import { constants } from 'node:fs'
 import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { RuntimeId, UsageCredits, UsageLane } from '@harnessdesk/protocol'
+import { syncDirectory } from '../directory-sync.js'
 
 /** Anonymous prior quota facts. This is never account or allowance authority. */
 export interface HistoricalUsage {
@@ -97,8 +98,7 @@ export class UsageHistory {
       const file = await open(temp, 'wx', 0o600)
       try { await file.writeFile(data); await file.sync() } finally { await file.close() }
       await rename(temp, path)
-      const directory = await open(dirname(path), 'r')
-      try { await directory.sync() } finally { await directory.close() }
+      await syncDirectory(dirname(path))
     } finally { await rm(temp, { force: true }) }
   }
   /** Called before the provider read, so a later forget fences its old result. */
@@ -166,8 +166,7 @@ export class UsageHistory {
     const operation = this.#queue.then(() => this.#locked(true, async () => {
       await this.#atomic(`${this.path}.epoch`, JSON.stringify(randomUUID()))
       await rm(this.#file(id), { force: true })
-      const directory = await open(dirname(this.#file(id)), 'r').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error })
-      if (directory) try { await directory.sync() } finally { await directory.close() }
+      await syncDirectory(dirname(this.#file(id))).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error })
     }))
     this.#queue = operation.catch(() => {})
     try { await operation } catch { try { this.warning(id) } catch {} return }

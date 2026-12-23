@@ -137,7 +137,7 @@ test('the front-door scene dismisses the fixture\'s own echoes before its final 
   const sceneEnd = shoot.indexOf('\n    } },', sceneStart)
   assert.notEqual(sceneEnd, -1, 'the front-door scene still closes the way every other scene does')
   const scene = shoot.slice(sceneStart, sceneEnd)
-  const reachedGoal = scene.indexOf('Ship it once every specialist approves')
+  const reachedGoal = scene.indexOf('Build it once the plan is agreed')
   assert.notEqual(reachedGoal, -1, 'the scene still waits for the Goal page sentence')
   const dismissed = scene.indexOf('dismissFixtureEchoes()')
   assert.notEqual(dismissed, -1, 'the front-door scene must call dismissFixtureEchoes() before its capture')
@@ -158,13 +158,13 @@ test('the front-door scene reveals completion controls before filling Done when'
     querySelectorAll: selector => selector.includes('Completion and dry run')
       ? [{ getAttribute: () => String(completionOpen), click: () => { completionOpen = true } }]
       : [{ textContent: 'Start Team', disabled: false }],
-    body: { innerText: 'Ship it once every specialist approves' },
+    body: { innerText: 'Build it once the plan is agreed' },
   }
   const cdp = { eval: async expression => new Function('fixtureStore', 'document', `return ${expression}`)(fixtureStore, document) }
   const scene = new Function('cdp', 'STORE', 'q', 'REPO', 'sleep', 'openNewTeam', 'clickScrolled', 'waitForSnapshot', 'fill', 'click', 'dismissFixtureEchoes',
     `return ({${shoot.slice(from, to)}})['front-door']`)(cdp, 'fixtureStore', JSON.stringify, '/workspace/storefront', async () => {},
     async () => '[role="dialog"][aria-label="New Team"]', async label => {
-      if (label === 'Independent review') return true
+      if (label === 'All Flows' || label === 'Alignment') return true
       return false
     }, async (read, accept) => {
       // It polls, as the real one does: opening a disclosure is seen on the next read.
@@ -177,5 +177,5 @@ test('the front-door scene reveals completion controls before filling Done when'
     }, async () => true, async () => {})
   await scene.run()
   assert.equal(completionOpen, true)
-  assert.equal(done, 'Ship it once every specialist approves')
+  assert.equal(done, 'Build it once the plan is agreed')
 })

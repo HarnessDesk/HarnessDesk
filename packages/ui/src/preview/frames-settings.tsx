@@ -80,6 +80,8 @@ const PHONE_LINK_CODE_USED = { ...PHONE_LINK_FIXTURE, usedCodes: [PHONE_PAIRING_
 /** The apps switch off and on, with phones paired: each phone's Use apps switch sits at the same height in both. */
 const PHONE_APPS_OFF: ScreenState = { enabled: false, available: false, reason: 'off', permissions: { screenRecording: true, accessibility: true }, session: null }
 const PHONE_APPS_ON: ScreenState = { enabled: true, available: true, permissions: { screenRecording: true, accessibility: true }, session: null }
+/** A computer that cannot share its apps (Windows, Linux, macOS before 14): the reason, and nothing to turn on. */
+const PHONE_APPS_UNSUPPORTED: ScreenState = { enabled: false, available: false, reason: 'macos', permissions: { screenRecording: false, accessibility: false }, session: null }
 const PHONE_APPS_ACTIONS = { onEnable: () => {}, onAllowPermission: () => {}, onUseApps: () => {}, onStop: () => {} }
 const PHONE_LINK_PAIRED = { ...PHONE_LINK_FIXTURE, pending: [] } as const satisfies PhoneLinkState
 
@@ -163,7 +165,7 @@ export const SettingsFrames = () => {
             onPair={() => {}} onRevoke={() => {}} />
         </div>
       </Frame>
-      {([['off', PHONE_APPS_OFF], ['on', PHONE_APPS_ON]] as const).map(([state, screen]) => (
+      {([['off', PHONE_APPS_OFF], ['on', PHONE_APPS_ON], ['unsupported', PHONE_APPS_UNSUPPORTED]] as const).map(([state, screen]) => (
         <Frame key={state} id={`settings-phone-apps-${state}`} title={`Settings › Phone — this computer's apps, ${state}`}>
           <div className="p-4">
             <PhoneSettings state={PHONE_LINK_PAIRED} pairing={null} error={null} busy={false}

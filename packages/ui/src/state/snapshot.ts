@@ -9,9 +9,15 @@ import type {
   AccountStatus,
   CapabilityContribution,
   PluginInstance,
+  ProjectPlugins,
+  PluginReloadState,
+  ProposedApiState,
+  PluginIndexState,
+  PluginUpdatesResult,
   AgentEntry,
   AgentError,
   BackgroundTask,
+  PluginJob,
   Approval,
   BoardEvidence,
   ConfigOption,
@@ -76,6 +82,14 @@ import type { ConnectionStatus } from '../lib/transport'
 
 import { emptyLayout, panes, type Layout } from './layout'
 import type { RecoverableDraft } from './drafts'
+
+/** The install dialog a changed manifest asks for: which plugin, from which folder, and the manifest it now has. */
+export interface PluginReview {
+  readonly pluginId: string
+  readonly name: string
+  readonly source: string
+  readonly manifestDigest: string
+}
 
 /**
  * An Agent that could not be seated, and why each seat it would take could
@@ -294,6 +308,12 @@ export interface FirstSend {
 }
 
 export interface AppSnapshot {
+  readonly commandWithdrawals: ReadonlySet<string>
+  readonly commandQuestion: {
+    readonly ask: import('@harnessdesk/protocol').PhoneCardAsk
+    readonly label: string
+    readonly at: SessionKey | null
+  } | null
   /** Window-local secondary transcript; never a navigation subject. */
   readonly adjacentSession: { readonly key: SessionKey; readonly subject: string; readonly loading: boolean; readonly error: string | null } | null
   /** Startup capability proved by the host handshake; absent until then. */
@@ -528,6 +548,13 @@ export interface AppSnapshot {
    * nothing rather than an empty array that has to be length-checked.
    */
   readonly tasks: ReadonlyMap<SessionKey, readonly BackgroundTask[]>
+  /**
+   * Every plugin job on the desk, running and queued ones first. Null until
+   * the Jobs list first asks; `jobs/changed` keeps it current after that.
+   */
+  readonly flowCatalogEpoch: number
+  readonly pendingConsent: readonly import('@harnessdesk/protocol').PendingConsentView[] | null
+  readonly pluginJobs: readonly PluginJob[] | null
 
   readonly approvals: readonly PendingApproval[]
   readonly notices: readonly Notice[]
@@ -735,6 +762,24 @@ export interface AppSnapshot {
   /** User-defined agent presets, persisted in app state. */
   readonly customPresets: readonly AgentPreset[]
   readonly plugins: readonly PluginInstance[]
+  /** Plugins whose own screen is hidden from the sidebar's Apps group; still in Customize › Plugins. */
+  readonly hiddenApps: readonly string[]
+  /** Allow proposed APIs (Customize › Plugins); null until the host has answered, or where it has no plugins. */
+  readonly proposedApi: ProposedApiState | null
+  /** The open project's `.harnessdesk/plugins.json`, as it stands on this desk; null with no project, or where the host reads none. */
+  readonly projectPlugins: ProjectPlugins | null
+  /** The last update check (Customize › Plugins); null until one has run. */
+  readonly pluginUpdates: PluginUpdatesResult | null
+  /** The plugin index as last read; null until read, or where the host has none. */
+  readonly pluginIndex: PluginIndexState | null
+  /** Reload from the command line (Customize › Plugins); null until the host has answered, or where it has no such switch. */
+  readonly pluginReload: PluginReloadState | null
+  /**
+   * A save `harnessdesk plugin dev` sent whose manifest is not the agreed
+   * one: the window shows the install dialog for its folder. Null when
+   * nothing is waiting; one the person closed is not asked about again.
+   */
+  readonly pluginReview: PluginReview | null
   readonly contributions: readonly CapabilityContribution[]
 
   /**
@@ -898,6 +943,7 @@ export interface AppSnapshot {
      * they will simply stop doing it.
      */
     readonly panelsCollapsed: readonly string[]
+    readonly panelsExpanded: readonly string[]
     /** Whether the "Other projects" fold is open. */
     readonly othersOpen: boolean
     /**
@@ -1113,6 +1159,9 @@ const EMPTY: AppSnapshot = {
   queues: new Map(),
   recoverableDrafts: new Map(),
   tasks: new Map(),
+  flowCatalogEpoch: 0,
+  pendingConsent: null,
+  pluginJobs: null,
   historyImports: {},
   historyRevision: 0,
   previewSessions: new Set(),
@@ -1127,6 +1176,8 @@ const EMPTY: AppSnapshot = {
   scanRefresh: 0,
   workbench: EMPTY_WORKBENCH,
   layout: EMPTY_WORKBENCH.main,
+  commandQuestion: null,
+  commandWithdrawals: new Set(),
   activeSessionKey: null,
   adjacentSession: null,
   activeSessionId: null,
@@ -1182,6 +1233,13 @@ const EMPTY: AppSnapshot = {
   skills: [],
   customPresets: [],
   plugins: [],
+  hiddenApps: [],
+  proposedApi: null,
+  projectPlugins: null,
+  pluginUpdates: null,
+  pluginIndex: null,
+  pluginReload: null,
+  pluginReview: null,
   contributions: [],
   detailsTab: null,
   navCanBack: false,
@@ -1204,7 +1262,7 @@ const EMPTY: AppSnapshot = {
   typography: 'default',
   textSize: DEFAULT_TEXT_SIZE,
   planEdits: {},
-  listPrefs: { density: 'compact', agent: null, sort: 'recency', pinned: [], pinnedSessions: [], collapsed: [], panelsCollapsed: [], othersOpen: false },
+  listPrefs: { density: 'compact', agent: null, sort: 'recency', pinned: [], pinnedSessions: [], collapsed: [], panelsCollapsed: [], panelsExpanded: [], othersOpen: false },
   editorPrefs: DEFAULT_EDITOR_PREFS,
   diffPrefs: DEFAULT_DIFF_PREFS,
   windowMode: 'conversation',
@@ -1261,6 +1319,7 @@ export const emptySnapshot = (): AppSnapshot => ({
   queues: new Map(),
   recoverableDrafts: new Map(),
   tasks: new Map(),
+  pluginJobs: null,
   foldersGone: new Map(),
   boundFolderStates: new Map(),
   retainedFolderSessions: new Set(),

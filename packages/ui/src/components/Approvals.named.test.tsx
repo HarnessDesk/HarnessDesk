@@ -145,3 +145,15 @@ describe('a permission card is titled in words', () => {
     expect(document.querySelector('[data-slot="approval-meta"]')?.textContent).toBe('Addresshttp://127.0.0.1:5173/')
   })
 })
+
+it('names the saved account and offers a one-use grant, a conversation grant and both ways to deny', () => {
+  const summary = 'Sign in to staging.acme.dev as jane@acme.dev?'
+  mount(ask({
+    type: 'permission', summary,
+    browser: { kind: 'signIn', site: 'staging.acme.dev', username: 'jane@acme.dev' },
+    options: [BROWSER_OPTIONS[0], { ...BROWSER_OPTIONS[1], label: 'Allow for this conversation' }, { ...BROWSER_OPTIONS[2], label: 'Deny' }],
+  }))
+  expect(document.body.textContent).toContain(summary)
+  expect([...document.querySelectorAll('[data-part="decision-actions"] button')].map(node => node.getAttribute('aria-label')))
+    .toEqual(['Deny', 'Deny with a reason…', 'Allow for this conversation', 'Allow once'])
+})

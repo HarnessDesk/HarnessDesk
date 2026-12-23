@@ -117,6 +117,7 @@ const mount = (imageInput: boolean, activeRuntime?: string, contributions: reado
     contributions: [...contributions],
   }
   const store = {
+    reachFor: () => {},
     subscribe: () => () => {},
     refreshWorkspaceGit: vi.fn(async () => {}),
     getSnapshot: () => snapshot,
@@ -271,6 +272,7 @@ describe('a composer in a pane of its own', () => {
       contributions: [SHOT],
     }
     const store = {
+      reachFor: () => {},
       subscribe: () => () => {},
       refreshWorkspaceGit: vi.fn(async () => {}),
       getSnapshot: () => snapshot,

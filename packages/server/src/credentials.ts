@@ -1,4 +1,6 @@
-import { randomBytes } from 'node:crypto'
+import { signInSite, type NewSignIn, type PluginSecretDeclaration, type PluginSecretKind, type PluginSecretOwner, type PluginSecretStatus, type PluginSecretValue, type PluginSecretsView, type SavedSignIn, type SignInsView } from '@harnessdesk/protocol'
+import { decodeSeed } from './time-code.js'
+import { randomUUID, randomBytes } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
@@ -21,6 +23,11 @@ import { dirname } from 'node:path'
 export interface CredentialCipher {
   /** A human answer to "how is this protected", e.g. `macOS Keychain`. */
   readonly protection: string
+  /**
+   * Set when this cipher is a fallback because the OS keystore cannot be used: a sentence that names what is missing
+   * and what fixes it, such as an unlocked keyring. A refusal that needs the keystore says it in place of its own.
+   */
+  readonly unavailable?: string
   encrypt(plaintext: string): Buffer
   decrypt(blob: Buffer): string
 }
@@ -51,6 +58,7 @@ export const unavailableCipher: CredentialCipher = {
  */
 export type CredentialWriter =
   | { readonly kind: 'agent'; readonly of: string }
+  | { readonly kind: 'signIn' }
   | { readonly kind: 'gateway' }
   | { readonly kind: 'endpoint' }
   | { readonly kind: 'lead'; readonly provider: LeadCredentialProvider }
@@ -112,6 +120,8 @@ export interface CredentialInfo {
 }
 
 interface StoredEntry {
+  /** The password entry owns the record and the optional second secret. */
+  readonly signIn?: Omit<SavedSignIn, 'hasCode'> & { readonly codeRef?: string }
   readonly name: string
   readonly createdAt: number
   /**
@@ -127,6 +137,8 @@ interface StoredEntry {
    */
   readonly writer?: string
   readonly provider?: LeadCredentialProvider
+  /** A plugin's secret: whose plugin, which declared secret, and what the person said about the account. */
+  readonly plugin?: { readonly id: string; readonly secret: string; readonly kind: PluginSecretKind; readonly owner: PluginSecretOwner; readonly role: string }
   readonly blob: string
   /**
    * The cipher that wrote this blob, by its own name. The same file is read
@@ -158,6 +170,7 @@ export class CredentialBroker {
   async describe(): Promise<readonly CredentialInfo[]> {
     const entries = await this.#load()
     return [...entries.entries()]
+      .filter(([, entry]) => entry.writer !== 'signIn' && entry.writer !== 'pluginSecret')
       .map(([ref, entry]) => ({
         ref,
         name: entry.name,
@@ -189,6 +202,7 @@ export class CredentialBroker {
    * key` and classified as the agent's own. Review found it.
    */
   async store(name: string, value: string, writer: CredentialWriter): Promise<string> {
+    if (writer.kind === 'signIn') throw new Error('Use Saved sign-ins to manage this credential.')
     if (writer.kind === 'lead') throw new Error('Lead keys must use the provider lifecycle.')
     const trimmed = name.trim()
     if (trimmed.length === 0) throw new Error('A credential needs a name.')
@@ -209,8 +223,211 @@ export class CredentialBroker {
 
   async delete(ref: string): Promise<void> {
     const entries = await this.#load()
+    if (entries.get(ref)?.writer === 'signIn') throw new Error('Use Saved sign-ins to manage this credential.')
     if (entries.get(ref)?.writer === 'lead') throw new Error('Lead keys must use the provider lifecycle.')
+    if (entries.get(ref)?.writer === 'pluginSecret') throw new Error("Use the plugin's settings to manage this secret.")
     if (entries.delete(ref)) await this.#persist(entries)
+  }
+
+  get #canSaveSignIns(): boolean {
+    return this.protection !== plainCipher.protection && this.protection !== unavailableCipher.protection
+  }
+
+  async signIns(): Promise<SignInsView> {
+    const items: SavedSignIn[] = []
+    for (const entry of (await this.#load()).values()) {
+      if (entry.writer !== 'signIn' || !entry.signIn) continue
+      const { id, site, label, username, createdAt, lastUsed, codeRef } = entry.signIn
+      items.push({ id, site, label, username, createdAt, lastUsed, hasCode: !!codeRef })
+    }
+    return { items, protection: this.protection, available: this.#canSaveSignIns }
+  }
+
+  #encrypted(value: string): string {
+    if (!this.#canSaveSignIns) throw new Error(`Cannot save a sign-in with this protection (${this.protection}).`)
+    if (!value) throw new Error('Enter a password.')
+    try { return this.#cipher.encrypt(value).toString('base64') }
+    catch { throw new Error('Could not encrypt the sign-in. Check that secure storage is available.') }
+  }
+
+  async addSignIn(input: NewSignIn): Promise<SignInsView> {
+    const site = signInSite(input.site, true)
+    if (!site) throw new Error('Use an HTTPS or local site.')
+    const username = input.username.trim()
+    if (!username || /[\p{Cc}\p{Bidi_Control}]/u.test(username)) throw new Error('Enter a username without control characters.')
+    if (input.seed !== undefined) decodeSeed(input.seed)
+    const entries = await this.#load()
+    for (const entry of entries.values()) {
+      if (entry.signIn?.site === site.key && entry.signIn.username === username) throw new Error('That username is already saved for this site.')
+    }
+    const id = randomUUID()
+    const createdAt = Date.now()
+    const common = { writer: 'signIn', createdAt, protection: this.protection }
+    const blob = this.#encrypted(input.password)
+    const codeRef = input.seed ? 'cred_' + randomUUID() : undefined
+    if (codeRef) entries.set(codeRef, { ...common, name: 'One-time-code key', blob: this.#encrypted(input.seed!) })
+    entries.set('cred_' + randomUUID(), {
+      ...common, name: 'Saved password', blob,
+      signIn: { id, site: site.key, label: site.label, username, createdAt, codeRef },
+    })
+    await this.#persist(entries)
+    return this.signIns()
+  }
+
+  #signIn(entries: Map<string, StoredEntry>, id: string) {
+    for (const [ref, entry] of entries) {
+      if (entry.writer === 'signIn' && entry.signIn?.id === id) return { ref, entry, record: entry.signIn }
+    }
+    throw new Error('This saved sign-in no longer exists.')
+  }
+
+  async replaceSignIn(id: string, password: string): Promise<SignInsView> {
+    const entries = await this.#load()
+    const { ref, entry } = this.#signIn(entries, id)
+    entries.set(ref, { ...entry, protection: this.protection, blob: this.#encrypted(password) })
+    await this.#persist(entries)
+    return this.signIns()
+  }
+
+  async removeSignIn(id: string): Promise<SignInsView> {
+    const entries = await this.#load()
+    const { ref, record } = this.#signIn(entries, id)
+    if (record.codeRef && entries.get(record.codeRef)?.writer === 'signIn') entries.delete(record.codeRef)
+    entries.delete(ref)
+    await this.#persist(entries)
+    return this.signIns()
+  }
+
+  async usedSignIn(id: string): Promise<void> {
+    const entries = await this.#load()
+    const { ref, entry, record } = this.#signIn(entries, id)
+    entries.set(ref, { ...entry, signIn: { ...record, lastUsed: Date.now() } })
+    await this.#persist(entries)
+  }
+
+  /** Only the approved host action resolves a record. Generic credential references cannot. */
+  async resolveSignIn(id: string) {
+    if (!this.#canSaveSignIns) throw new Error(this.protection)
+    const entries = await this.#load()
+    const { entry, record } = this.#signIn(entries, id)
+    const password = this.#read(entry)
+    const code = record.codeRef && entries.get(record.codeRef)
+    const seed = code && code.writer === 'signIn' && !code.signIn ? this.#read(code) : undefined
+    if (!password || (record.codeRef && !seed)) throw new Error('Secure storage could not unlock this sign-in.')
+    return { password, seed }
+  }
+
+  // --------------------------------------------------------- plugin secrets
+  //
+  // A plugin's secrets are entries of their own kind (`writer: 'pluginSecret'`),
+  // stored under the same cipher and the same rule as saved sign-ins: only
+  // where the host can encrypt them. The value is the kind's fields as JSON,
+  // encrypted as one blob. Nothing below returns a value except
+  // `resolvePluginSecret`, which the host's signer alone calls.
+
+  #pluginEntry(entries: Map<string, StoredEntry>, pluginId: string, name: string): [string, StoredEntry] | undefined {
+    for (const pair of entries) if (pair[1].writer === 'pluginSecret' && pair[1].plugin?.id === pluginId && pair[1].plugin.secret === name) return pair
+    return undefined
+  }
+
+  /** What each declared secret is: set or not, whose and its role. Never a value. */
+  async pluginSecrets(pluginId: string, declared: readonly PluginSecretDeclaration[]): Promise<PluginSecretsView> {
+    const entries = await this.#load()
+    const items = declared.map((secret): PluginSecretStatus => {
+      const stored = this.#pluginEntry(entries, pluginId, secret.name)?.[1].plugin
+      const set = stored !== undefined && stored.kind === secret.kind
+      return {
+        name: secret.name,
+        label: secret.label,
+        kind: secret.kind,
+        set,
+        ...(set ? { owner: stored.owner, ...(stored.role ? { role: stored.role } : {}) } : {}),
+        ...(secret.hosts ? { hosts: secret.hosts } : {}),
+        ...(secret.read ? { read: true as const } : {}),
+      }
+    })
+    // What uninstalling would also delete: stored under this id, but not as anything declared now.
+    let undeclared = 0
+    for (const entry of entries.values()) {
+      const stored = entry.writer === 'pluginSecret' && entry.plugin?.id === pluginId ? entry.plugin : undefined
+      if (stored && !declared.some(secret => secret.name === stored.secret && secret.kind === stored.kind)) undeclared++
+    }
+    return { pluginId, items, ...(undeclared ? { undeclared } : {}), protection: this.protection, available: this.#canSaveSignIns }
+  }
+
+  /** Stores or replaces one declared secret's value. The declaration is the host's record, never the caller's. */
+  async putPluginSecret(
+    pluginId: string,
+    declared: PluginSecretDeclaration,
+    value: PluginSecretValue,
+    owner: PluginSecretOwner,
+    role: string,
+  ): Promise<void> {
+    if (!this.#canSaveSignIns) throw new Error(`Cannot store a plugin secret with this protection (${this.protection}).`)
+    if (value.kind !== declared.kind) throw new Error(`"${declared.label}" takes a ${declared.kind} secret.`)
+    let blob: string
+    try { blob = this.#cipher.encrypt(JSON.stringify(value)).toString('base64') }
+    catch { throw new Error('Could not encrypt the secret. Check that secure storage is available.') }
+    const entries = await this.#load()
+    const existing = this.#pluginEntry(entries, pluginId, declared.name)
+    if (existing) entries.delete(existing[0])
+    entries.set(`cred_${randomBytes(9).toString('hex')}`, {
+      name: `plugin:${pluginId}:${declared.name}`,
+      createdAt: Date.now(),
+      writer: 'pluginSecret',
+      plugin: { id: pluginId, secret: declared.name, kind: declared.kind, owner, role: role.trim().slice(0, 120) },
+      blob,
+      protection: this.#cipher.protection,
+    })
+    await this.#persist(entries)
+  }
+
+  /** Forgets one secret, or every secret of a plugin when no name is given. Absent is success. */
+  async removePluginSecret(pluginId: string, name?: string): Promise<void> {
+    const entries = await this.#load()
+    let changed = false
+    for (const [ref, entry] of entries) {
+      if (entry.writer === 'pluginSecret' && entry.plugin?.id === pluginId && (name === undefined || entry.plugin.secret === name)) {
+        entries.delete(ref)
+        changed = true
+      }
+    }
+    if (changed) await this.#persist(entries)
+  }
+
+  /** The name and kind of each secret stored for a plugin id. Never a value. */
+  async keptPluginSecrets(pluginId: string): Promise<readonly { readonly name: string; readonly kind: string }[]> {
+    const kept: { name: string; kind: string }[] = []
+    for (const entry of (await this.#load()).values()) {
+      if (entry.writer === 'pluginSecret' && entry.plugin?.id === pluginId) kept.push({ name: entry.plugin.secret, kind: entry.plugin.kind })
+    }
+    return kept
+  }
+
+  /** Whether one secret is set, whose and its role: what a plugin may be told. */
+  async pluginSecretStatus(pluginId: string, name: string): Promise<{ readonly set: boolean; readonly owner?: PluginSecretOwner; readonly role?: string }> {
+    const stored = this.#pluginEntry(await this.#load(), pluginId, name)?.[1].plugin
+    return stored ? { set: true, owner: stored.owner, ...(stored.role ? { role: stored.role } : {}) } : { set: false }
+  }
+
+  /**
+   * Host-only: a plugin secret's value, for the signer that builds a
+   * request's header. Never dispatched from the wire, and its result never
+   * goes in a log, an event or an error. Null when nothing is stored, or when
+   * this host cannot read what is.
+   */
+  async resolvePluginSecret(pluginId: string, name: string): Promise<PluginSecretValue | null> {
+    if (!this.#canSaveSignIns) return null
+    const found = this.#pluginEntry(await this.#load(), pluginId, name)
+    if (!found) return null
+    const text = this.#read(found[1])
+    if (text === undefined) return null
+    try {
+      const value = JSON.parse(text) as PluginSecretValue
+      return value && typeof value === 'object' && value.kind === found[1].plugin?.kind ? value : null
+    } catch {
+      return null
+    }
   }
 
   #leadProvider(provider: LeadCredentialProvider): void {
@@ -333,7 +550,7 @@ export class CredentialBroker {
    */
   peek(name: string): string | undefined {
     for (const entry of this.#entries?.values() ?? []) {
-      if (entry.name === name && entry.writer !== 'lead') return this.#read(entry)
+      if (entry.name === name && entry.writer !== 'lead' && entry.writer !== 'signIn' && entry.writer !== 'pluginSecret') return this.#read(entry)
     }
     return undefined
   }
@@ -377,7 +594,7 @@ export class CredentialBroker {
     if (trimmed.length === 0) throw new Error('A credential needs a name.')
     if (value.length === 0) throw new Error('An empty credential protects nothing; not stored.')
     const entries = await this.#load()
-    for (const [ref, entry] of entries) if (entry.name === trimmed && entry.writer !== 'lead') entries.delete(ref)
+    for (const [ref, entry] of entries) if (entry.name === trimmed && entry.writer !== 'lead' && entry.writer !== 'signIn' && entry.writer !== 'pluginSecret') entries.delete(ref)
     const ref = `cred_${randomBytes(9).toString('hex')}`
     entries.set(ref, {
       name: trimmed,
@@ -395,7 +612,7 @@ export class CredentialBroker {
     const entries = await this.#load()
     let changed = false
     for (const [ref, entry] of entries) {
-      if (entry.name === name && entry.writer !== 'lead') {
+      if (entry.name === name && entry.writer !== 'lead' && entry.writer !== 'signIn' && entry.writer !== 'pluginSecret') {
         entries.delete(ref)
         changed = true
       }
@@ -406,7 +623,9 @@ export class CredentialBroker {
   async resolve(ref: string): Promise<string> {
     const entry = (await this.#load()).get(ref)
     if (!entry) throw new Error('That credential no longer exists. Add it again in Settings.')
+    if (entry.writer === 'signIn') throw new Error('Use Saved sign-ins to manage this credential.')
     if (entry.writer === 'lead') throw new Error('Lead keys must use the provider lifecycle.')
+    if (entry.writer === 'pluginSecret') throw new Error("Use the plugin's settings to manage this secret.")
     const value = this.#read(entry)
     if (value === undefined) {
       throw new Error(

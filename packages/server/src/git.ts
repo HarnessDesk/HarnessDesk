@@ -381,12 +381,14 @@ const untrackedPatches = async (root: string, names: readonly string[], strict?:
 
 export const diff = async (
   root: string,
-  options: { readonly path?: string; readonly staged?: boolean; readonly strict?: boolean } = {},
+  /** `from` compares the working tree with that commit, what is staged included, rather than with the index. */
+  options: { readonly path?: string; readonly staged?: boolean; readonly strict?: boolean; readonly from?: string } = {},
 ): Promise<string> => {
   // The a/ and b/ every reader of a patch expects, whatever diff.noprefix or diff.mnemonicPrefix says (#171).
   const args = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/']
   if (options.strict) args.push('--full-index')
   if (options.staged) args.push('--cached')
+  if (options.from) args.push(options.from)
   if (options.path) args.push('--', options.path.replaceAll('\\', '/'))
   let tracked = ''
   try {

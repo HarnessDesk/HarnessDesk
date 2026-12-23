@@ -2,6 +2,7 @@
 import { connect, type Socket } from 'node:net'
 import { createInterface, type Interface } from 'node:readline'
 
+import { CallClock } from './call-clock.js'
 import { buildToolIndex, toMcpContent, type GatewayResult, type GatewayTool } from './content.js'
 import { orphanedAtStart } from './lifecycle.js'
 
@@ -102,12 +103,16 @@ const gateway = (): Socket => {
       const line = buffer.slice(0, newline)
       buffer = buffer.slice(newline + 1)
       try {
-        const message = JSON.parse(line) as { id?: number; method?: string; result?: unknown; error?: { message?: string } }
+        const message = JSON.parse(line) as { id?: number; method?: string; params?: { id?: unknown; open?: unknown }; result?: unknown; error?: { message?: string } }
         if (message.id === undefined) {
-          // The gateway speaking unprompted: the tool set changed. It is not
-          // a reply, so it never touches `pending`.
+          // The gateway speaking unprompted: the tool set changed, or a card
+          // of the person's for one of our calls opened or closed. Neither is
+          // a reply, so neither touches `pending`.
           if (message.method === 'tools/changed' && initialized && !shuttingDown) {
             process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })}\n`)
+          }
+          if (message.method === 'tools/waiting' && typeof message.params?.id === 'number' && typeof message.params.open === 'boolean') {
+            clocks.get(message.params.id)?.waiting(message.params.open)
           }
           continue
         }
@@ -143,26 +148,57 @@ const gateway = (): Socket => {
  * asks them, and `browser_handoff` waits until they hand the browser back.
  * The host holds each of those to its own deadline, so this one only has to
  * outlast it; a gateway that goes away still fails the call at once.
+ *
+ * Any other call runs on the normal clock (`CALL_TIMEOUT_MS`), which stands
+ * still only while the gateway says a card of the person's for that call is
+ * open — a plugin step waiting on their say — and then for at most
+ * `PERSON_WAIT_MS` in all (`CallClock`).
  */
 const PERSON_WAIT_MS = 35 * 60_000
 const waitsOnPerson = (tool: { readonly namespace: string; readonly name: string }): boolean =>
   tool.namespace === 'browser' || tool.name.startsWith('browser_')
+/** The normal clock for one call. `HD_TOOLS_CALL_TIMEOUT_MS` shortens it, for tests. */
+const CALL_TIMEOUT_MS = ((): number => {
+  const set = Number(process.env['HD_TOOLS_CALL_TIMEOUT_MS'])
+  return Number.isFinite(set) && set > 0 ? set : 120_000
+})()
+/** The clocks of the `tools/invoke` calls in flight, by gateway request id: what `tools/waiting` holds and releases. */
+const clocks = new Map<number, CallClock>()
 
-const call = <T>(method: string, params: Record<string, unknown> = {}, timeoutMs = 120_000): Promise<T> => {
+/** Gateway calls in flight for the agent's own requests, by the agent's request id: what `notifications/cancelled` ends. */
+const agentCalls = new Map<unknown, number>()
+
+/** Tells the gateway a call is over here, so a question it is still asking the person is withdrawn. */
+const cancel = (id: number): void => {
+  if (socket && !socket.destroyed) socket.write(`${JSON.stringify({ id: ++nextId, method: 'tools/cancel', params: { id } })}\n`)
+}
+
+const call = <T>(method: string, params: Record<string, unknown> = {}, timeoutMs = CALL_TIMEOUT_MS, agentRequest?: unknown): Promise<T> => {
   const id = ++nextId
+  const invokesTool = method === 'tools/invoke' || method === 'mcp/call'
   gateway().write(`${JSON.stringify({ id, method, params })}\n`)
+  if (agentRequest !== undefined) agentCalls.set(agentRequest, id)
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const clock = new CallClock(timeoutMs, PERSON_WAIT_MS, () => {
       pending.delete(id)
+      done()
+      if (invokesTool) cancel(id)
       reject(new Error(`${method} timed out.`))
-    }, timeoutMs)
+    })
+    const done = () => {
+      clock.stop()
+      clocks.delete(id)
+      if (agentRequest !== undefined && agentCalls.get(agentRequest) === id) agentCalls.delete(agentRequest)
+    }
+    if (invokesTool) clocks.set(id, clock)
+    clock.start()
     pending.set(id, {
       resolve: (value) => {
-        clearTimeout(timer)
+        done()
         resolve(value as T)
       },
       reject: (error) => {
-        clearTimeout(timer)
+        done()
         reject(error)
       },
     })
@@ -254,8 +290,12 @@ const handleLine = async (line: string): Promise<void> => {
       case 'notifications/initialized':
         initialized = true
         return // notifications take no reply
-      case 'notifications/cancelled':
+      case 'notifications/cancelled': {
+        // The agent stopped waiting for one of its calls: the gateway hears it, so nothing runs for nobody.
+        const gatewayId = agentCalls.get(params?.['requestId'])
+        if (gatewayId !== undefined) cancel(gatewayId)
         return
+      }
       case 'ping':
         respond(id, {})
         return
@@ -287,7 +327,7 @@ const handleLine = async (line: string): Promise<void> => {
             tool: tool.name,
             args: params?.['arguments'] ?? {},
             ...(CALLER ? { caller: CALLER } : {}),
-          })
+          }, undefined, id)
           if (mcpResult.ok) {
             // Already a real upstream MCP `CallToolResult` — passed through
             // exactly as the server answered, never reshaped by a
@@ -305,7 +345,7 @@ const handleLine = async (line: string): Promise<void> => {
           ...(tool.owner !== undefined ? { owner: tool.owner } : {}),
           args: params?.['arguments'] ?? {},
           ...(CALLER ? { caller: CALLER } : {}),
-        }, waitsOnPerson(tool) ? PERSON_WAIT_MS : undefined)
+        }, waitsOnPerson(tool) ? PERSON_WAIT_MS : undefined, id)
         respond(id, toMcpContent(result))
         return
       }

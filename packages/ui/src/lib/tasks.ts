@@ -1,6 +1,7 @@
-import { isFinishedTask, type BackgroundTask } from '@harnessdesk/protocol'
+import { isFinishedTask, type BackgroundTask, type PluginJob, type PluginJobProgress, type PluginJobState, type Session } from '@harnessdesk/protocol'
 
 import { elapsedSince } from './clock'
+import { sanitizeText } from './sanitize'
 
 /**
  * How the background-task panel reads a list. Pure, so the awkward cases —
@@ -17,6 +18,39 @@ export const splitTasks = (tasks: readonly BackgroundTask[]): TaskSplit => ({
   running: tasks.filter((task) => !isFinishedTask(task)),
   finished: tasks.filter(isFinishedTask),
 })
+
+interface PrintedOutput { readonly byItem: ReadonlyMap<string, string>; readonly byProcess: ReadonlyMap<string, string> }
+
+// A transcript is replaced, never edited, so one read of it serves every card that asks, once a second or not.
+const printed = new WeakMap<Session, PrintedOutput>()
+
+const printedIn = (session: Session): PrintedOutput => {
+  const held = printed.get(session)
+  if (held) return held
+  const byItem = new Map<string, string>(), byProcess = new Map<string, string>()
+  for (const turn of session.turns) for (const item of turn.items) {
+    if (item.type !== 'command' || !item.output) continue
+    byItem.set(item.id, item.output)
+    if (item.processId) byProcess.set(item.processId, item.output)
+  }
+  const read = { byItem, byProcess }
+  printed.set(session, read)
+  return read
+}
+
+/**
+ * A command the registry carries no output for, with what its transcript row
+ * printed: a reopened conversation still has the startup lines its recovered
+ * task lost. Every card that opens a task's log reads it through here.
+ */
+export const withTranscriptOutput = (task: BackgroundTask, session: Session | null | undefined): BackgroundTask => {
+  if (!session || task.kind !== 'command' || task.output !== undefined) return task
+  const { byItem, byProcess } = printedIn(session)
+  // A recovered task may only have its process handle. Never match by
+  // command text: multiple tasks can start the same command.
+  const output = task.itemId ? byItem.get(task.itemId) : byProcess.get(task.id)
+  return output ? { ...task, output } : task
+}
 
 export const backgroundFailureLabel = (tasks: readonly BackgroundTask[]): string | null => {
   const count = tasks.filter(task => task.state === 'failed').length
@@ -47,8 +81,38 @@ export const tasksChipLabel = (split: TaskSplit): string => {
   return `${total} background task${total === 1 ? '' : 's'}`
 }
 
+/**
+ * A plugin job's state, as a word. A job has six where a task has four: one
+ * waiting for its turn is not running yet, and one the desk's restart cut
+ * short did not fail and was not stopped by anyone.
+ */
+export const jobStateWord = (state: PluginJobState): string => {
+  switch (state) {
+    case 'queued':
+      return 'Waiting'
+    case 'running':
+      return 'Running'
+    case 'succeeded':
+      return 'Done'
+    case 'failed':
+      return 'Failed'
+    case 'cancelled':
+      return 'Stopped'
+    case 'interrupted':
+      return 'Interrupted'
+  }
+}
+
+/** How far along, in words: "40% · Encoding", or the message alone when the plugin cannot say how far. */
+export const jobProgressText = (progress: PluginJobProgress | undefined): string => {
+  if (!progress) return ''
+  const percent = progress.fraction === null ? '' : `${Math.round(progress.fraction * 100)}%`
+  return [percent, progress.message ?? ''].filter(Boolean).join(' · ')
+}
+
 /** The state, as a word a person would use. */
 export const taskStateWord = (task: BackgroundTask): string => {
+  if (task.job) return jobStateWord(task.job.state)
   switch (task.state) {
     case 'running':
       return 'Running'
@@ -68,6 +132,7 @@ export const taskStateWord = (task: BackgroundTask): string => {
  */
 export const taskKindWord = (task: BackgroundTask): string => {
   if (task.server) return 'Server'
+  if (task.job) return 'Job'
   switch (task.kind) {
     case 'command':
       return 'Shell'
@@ -106,6 +171,9 @@ export const taskElapsed = (task: BackgroundTask, now: number): string => {
   return formatSpan(elapsedSince(task.startedAt, end))
 }
 
+/** The largest unit of a duration, "14h" for "14h 45m": enough for a glance down a column, with the whole on hover. */
+export const shortElapsed = (elapsed: string): string => elapsed.split(' ')[0] ?? elapsed
+
 /** What the second line says, when there is one worth saying. */
 export const taskDetail = (task: BackgroundTask): string | null => {
   const detail = task.command ?? task.summary ?? null
@@ -129,6 +197,10 @@ export const taskTooltip = (task: BackgroundTask): string =>
     .filter((line): line is string => Boolean(line))
     .join('\n')
 
+/** News, not a record: it failed, or was stopped, and nobody asked a server to stop. */
+export const needsAttention = (task: BackgroundTask): boolean =>
+  task.state === 'failed' || (task.state === 'stopped' && !task.server)
+
 /**
  * What a "1 failed" summary is about, for its hover: each task that failed or
  * was stopped, by name, with how it ended where the runtime said. A count
@@ -136,10 +208,29 @@ export const taskTooltip = (task: BackgroundTask): string =>
  */
 export const attentionTitle = (tasks: readonly BackgroundTask[]): string =>
   tasks
-    .filter((task) => task.state === 'failed' || (task.state === 'stopped' && !task.server))
+    .filter(needsAttention)
     .map((task) => {
       const how = task.state === 'stopped' ? 'stopped'
         : typeof task.exitCode === 'number' ? `failed, exit ${task.exitCode}` : 'failed'
       return `${task.label} — ${how}`
     })
     .join('\n')
+
+/** How far along, as a figure, or nothing when the plugin cannot say. */
+export const jobPercent = (progress: PluginJobProgress | undefined): string =>
+  progress && progress.fraction !== null ? `${Math.round(progress.fraction * 100)}%` : ''
+
+/**
+ * The line a job's row earns under its name: what it is doing while it runs,
+ * the names of the files it made once it is done. Both are short and the
+ * plugin's own, so the line truncates as a name does.
+ */
+export const jobSub = (job: NonNullable<BackgroundTask['job']>, done: boolean): string | undefined => {
+  if (!done) return job.progress?.message ? sanitizeText(job.progress.message) : undefined
+  const made = job.artifacts?.map((artifact) => sanitizeText(artifact.name)) ?? []
+  return made.length > 0 ? `Made ${made.join(', ')}` : undefined
+}
+
+/** Why a job ended, when that was not success: a sentence, so it wraps and is read whole. */
+export const jobReason = (job: Pick<PluginJob, 'state'>, done: boolean, summary: string | undefined): string | undefined =>
+  done && job.state !== 'succeeded' && summary ? sanitizeText(summary) : undefined

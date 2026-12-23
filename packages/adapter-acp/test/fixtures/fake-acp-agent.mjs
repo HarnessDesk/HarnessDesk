@@ -842,6 +842,31 @@ const runPrompt = async (id, params) => {
     return reply(id, { stopReason: 'end_turn' })
   }
 
+  if (text.startsWith('sandbox site')) {
+    const toolCallId = 'tc-site'
+    const options = [{ optionId: 'yes', name: 'Allow once', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }]
+    if (text.includes('command')) {
+      const command = { toolCallId, title: 'Command', kind: 'execute', rawInput: { command: 'curl https://example.com' } }
+      update(state.id, { sessionUpdate: 'tool_call', ...command, status: 'pending' })
+      await request('session/request_permission', { sessionId: state.id, toolCall: command, options })
+    }
+    const toolCall = { toolCallId, title: text.includes('unrelated') ? 'LookupSite' : 'SandboxNetworkAccess', kind: 'other',
+      rawInput: text.includes('port') ? { host: 'example.com', port: 8443, protocol: 'https' } : { host: 'example.com' } }
+    if (!text.includes('command')) update(state.id, { sessionUpdate: 'tool_call', ...toolCall, status: 'pending' })
+    const answer = request('session/request_permission', { sessionId: state.id, toolCall, options })
+    if (text.includes('expires')) {
+      update(state.id, { sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' })
+      // Keep the turn open until the client settles the unanswered request.
+      await answer
+    } else {
+      const { outcome } = await answer
+      update(state.id, { sessionUpdate: 'tool_call_update', toolCallId, status: outcome.optionId === 'yes' ? 'completed' : 'failed' })
+      // A Stop withdraws the request; the prompt ends the way a cancel does.
+      if (outcome.outcome === 'cancelled') return reply(id, { stopReason: 'cancelled' })
+    }
+    return reply(id, { stopReason: 'end_turn' })
+  }
+
   if (text.includes('ask and move on')) {
     // An agent that asks, then ends its prompt without waiting for the answer.
     void request('session/request_permission', {
@@ -1699,6 +1724,12 @@ const handlers = {
     // the same number ACP gives auth_required, without the words.
     if (process.env.FAKE_ACP_SERVER_ERROR === '1') {
       send({ jsonrpc: '2.0', id, error: { code: -32000, message: 'Internal server error', data: { details: 'the model backend timed out' } } })
+      return
+    }
+    // FAKE_ACP_NO_CATALOG=<file> plays an agent whose account has no usable model while the file exists: OpenCode
+    // answers every open with a bare internal error, its catalogue's state in the data.
+    if (process.env.FAKE_ACP_NO_CATALOG && existsSync(process.env.FAKE_ACP_NO_CATALOG)) {
+      send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'Internal error', data: { message: 'No models are available', name: 'CatalogNotReady' } } })
       return
     }
     if (process.env.FAKE_ACP_MISSING_API_KEY === '1') {

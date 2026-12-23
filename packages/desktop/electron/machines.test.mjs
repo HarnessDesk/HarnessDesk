@@ -158,6 +158,7 @@ test('desktop saves a checked machine locally, and app quit ends its tunnel with
   assert.doesNotMatch(await readFile(join(path, 'machines.json'), 'utf8'), new RegExp(token))
   await manager.invoke('open', saved.id)
   await until(() => changes.at(-1)?.[0]?.state === 'connected')
+  assert.ok(!changes.some(rows => rows[0]?.state === 'reconnecting'), 'a first connection is not a reconnection')
   // While the machine cannot be reached the row says it is retrying, and why.
   const before = changes.length
   await writeFile(mode, 'network')

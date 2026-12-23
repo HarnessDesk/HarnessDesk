@@ -72,6 +72,7 @@ import type { CredentialBroker } from '../credentials.js'
 import type { EditorPlane } from '../editor-plane.js'
 import type { EvidencePlane } from '../evidence/plane.js'
 import type { ProvenancePlane } from '../provenance/plane.js'
+import type { RunRecord } from '../run-record.js'
 import type { ExtensionHost, HostOptions, ModelRouteRecord, OpenedSeat } from '../host.js'
 import type { CorpusSpec, Ledger, RemoteEventsSource } from '../ledger/index.js'
 import type { LibrarySources } from '../library-sources.js'
@@ -84,7 +85,8 @@ import type { ProjectRoot } from '../project-repositories.js'
 import type { SeatedAs, SessionRecord, SessionRegistry } from '../registry.js'
 import type { StateStore } from '../state.js'
 import type { AuthoringPlane } from '../authoring/plane.js'
-import type { FlowPreviews } from '../flow-preview.js'
+import type { FlowPreviews, FlowStepValidation } from '../flow-preview.js'
+import type { PluginFlows } from '../plugin-flows.js'
 import type { FlowUpdates } from '../flow-update.js'
 import type { Flows } from '../flows.js'
 import type { GoalPlane } from '../goals/plane.js'
@@ -176,7 +178,7 @@ export interface HostContext {
   readonly quietRuns: {
     keepWaiting(runtime: RuntimeId, id: SessionId, since: number): void
   }
-  readonly briefs: Pick<import('../session-index.js').SessionIndex, 'beginBrief' | 'acceptBrief' | 'brief' | 'readOnly' | 'isOwn'>
+  readonly briefs: Pick<import('../session-index.js').SessionIndex, 'beginBrief' | 'acceptBrief' | 'brief' | 'listBriefs' | 'readOnly' | 'isOwn'>
   readonly clientSignal?: AbortSignal
   observe(listener: (event: WireNotification) => void): () => void
   readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'removeSimulator'> & {
@@ -209,18 +211,25 @@ export interface HostContext {
   readonly lastPicks: import('../session-picks.js').SessionPicks
   readonly terminals: Terminals
   readonly servers: import('../servers.js').DevelopmentServers
-  allowServersOutsideSandbox(runtime: RuntimeId, id: SessionId, command: string, signal: AbortSignal): Promise<boolean>
+  /** Plugin jobs and the artifacts they made: the desk's record, the Jobs list, a panel's starts and reads. */
+  readonly jobs: import('../plugin-jobs.js').PluginJobs
+  /** Asks to run servers outside the sandbox: `once` is for the start that asked, `always` for the conversation. */
+  allowServersOutsideSandbox(runtime: RuntimeId, id: SessionId, command: string, signal: AbortSignal): Promise<'always' | 'once' | false>
   readonly storage: import('../storage.js').Storage
   readonly sessionWorktrees: import('../session-worktrees.js').SessionWorktrees
   readonly worktrees: Worktrees
   readonly team: Team
   /** The phone link's controls; refuses with `phone-link-unavailable` where the link is not running. */
   readonly features: Pick<import('../features.js').DeskFeatures, 'read' | 'set' | 'repair'>
-  readonly phone: Omit<import('../phone-link.js').PhoneLinkControl, 'onChange' | 'screen'>
+  readonly phone: Omit<import('../phone-link.js').PhoneLinkControl, 'onChange' | 'screen' | 'notes'>
   /** Redacted, phone-sized projections of sessions, Teams and spend; what a paired phone may read of the desk's work. */
   readonly phoneWorkspace: Pick<import('../phone-workspace.js').PhoneWorkspace, 'sessionsList' | 'teamsList' | 'dashboardRead'>
   /** The phone's projected work, ordinary session controls and approval answers. */
-  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'stop' | 'threadRead' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
+  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
+  /** Plugins' cards for the phone: the list, a card, a piece of its media, a press and an answer (`phone-cards.ts`). */
+  readonly commands: Pick<import('../consent/commands.js').CommandConsent, 'run' | 'answer'>
+  readonly phoneCards: Pick<import('../phone-cards.js').PhoneCards, 'list' | 'read' | 'media' | 'press' | 'answer'>
+  readonly phoneNotes: Pick<import('../phone-notes.js').PhoneNotes, 'notes' | 'mute'>
   /** Person-owned controls, reachable from the window only. */
   readonly leadChatControl: {
     reset(): Promise<import('@harnessdesk/protocol').LeadChatControlList>
@@ -255,6 +264,9 @@ export interface HostContext {
   }
   /** Seen marks, the away digest, the morning brief and the state of each ask; refuses while no Lead runs here. */
   readonly leadPresence: Pick<import('../lead/presence.js').LeadPresenceStore, 'read' | 'dismiss' | 'brief' | 'updateBrief'>
+  /** Each project's table of modes for the steps installed plugins declare; a proposal changes no mode. */
+  readonly pendingConsent: Pick<import('../consent/pending.js').PendingConsent, 'read' | 'answer'>
+  readonly consent: Pick<import('../consent/policy.js').ConsentPolicy, 'view' | 'set' | 'propose' | 'decline'>
   /** Autonomy modes, the three rule sections with their versions, and goal deadlines; refuses while no Lead runs here. */
   readonly leadAutonomy: Pick<import('../lead/autonomy.js').LeadAutonomyStore, 'view' | 'set' | 'rules' | 'updateRules' | 'setDeadline' | 'proposeMode' | 'proposeRules' | 'decide'>
   leadWakesRead(): Promise<HostResult<'lead/wakes/read'>>
@@ -296,6 +308,8 @@ export interface HostContext {
   leadContextCompact(): Promise<HostResult<'lead/context/compact'>>
   readonly leadStarts?: Pick<import('../lead/budgets.js').LeadBudgets, 'validateStart'>
   readonly flows: Flows
+  readonly pluginFlows: PluginFlows
+  readonly flowSteps: Pick<FlowStepValidation, 'preview' | 'validate'>
   /** Previews a flow, non-executing, and mints the one token `flow/start-goal` redeems. */
   readonly flowPreviews: FlowPreviews
   /** Previewed, journaled conversion of a legacy flow to the Agent format, or a customization into the project. */
@@ -403,6 +417,8 @@ export interface HostContext {
     publish(input: { readonly goal: GoalId; readonly run: string; readonly action: FindingPublishAction }): Promise<FindingPublicationsView>
   }
   readonly provenance: Pick<ProvenancePlane, 'read' | 'status' | 'setCapture' | 'retry' | 'seat'>
+  /** A project's run record: jobs, answers, publications and each turn's files, read-only. */
+  readonly runRecord: Pick<RunRecord, 'read'>
   readonly editor: EditorPlane
   readonly gateways: GatewaySupervisor
   readonly catalogs: CatalogRefresher
@@ -439,6 +455,10 @@ export interface HostContext {
 
   /** The extension kernel, or a refusal that names the build. */
   extensions(): ExtensionHost
+  /** Allow proposed APIs (Customize › Plugins): whether plugins that name proposed APIs may run. */
+  readonly proposedApi: Pick<import('../proposed-api.js').ProposedApiSwitch, 'read' | 'set'>
+  /** Reload from the command line (Customize › Plugins): whether `plugin/reload` answers. */
+  readonly pluginReload: Pick<import('../plugin-reload.js').PluginReloadSwitch, 'read' | 'set' | 'allowed'>
   suggestContext(id: ContributionId, query: string, scope: ScopeQuery): Promise<readonly ContextSuggestion[] | null>
 
   /** Fans a notification out to every connected client. */
@@ -518,6 +538,8 @@ export interface HostContext {
     cannotReopen(runtime: AgentRuntime, error: unknown): string
     /** Lets go of a conversation's handle once nothing is happening in it, keeping its picks for the reopen. */
     releaseQuiet(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
+    /** Notes, before it opens, whether a conversation is opened only to be read. */
+    opening(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly reading: boolean }): void
     /** Closes a pane's current handle and lets later opens wait for its release. */
     closePane(params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void>
     /**
@@ -688,6 +710,14 @@ export interface HostContext {
      * says the runtime can take that; otherwise `stop` ends the turn and the message opens the next one.
      */
     sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void> }): Promise<void>
+    /**
+     * Sends a refusal's reason as soon as the agent can take it: into the running turn when `steer` says the runtime can
+     * take that, and then true; else first, at once on an idle conversation (releasing a held queue) or when the running
+     * turn ends, however it ends. Never stops anything.
+     */
+    goesNext(record: SessionRecord, id: string, how: { readonly steer: boolean }): Promise<boolean>
+    /** A stop the person pressed: the turn's end holds the queue, so a message marked to go next waits at the head. */
+    stopHolds(record: SessionRecord): void
   }
 
   readonly accounts: {

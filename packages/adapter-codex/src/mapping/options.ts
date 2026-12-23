@@ -56,6 +56,13 @@ export interface Catalog {
    * model option says so. See `catalogWarningIn`.
    */
   readonly warning?: string | null
+  /**
+   * On Windows, whether Codex's own sandbox is set up there; absent anywhere
+   * else. Without it Codex cannot hold a command or an edit to the project,
+   * so it asks before edits that Workspace write would otherwise make on its
+   * own (#2699), and the choice says so.
+   */
+  readonly windowsSandbox?: CodexProtocol.v2.WindowsSandboxReadiness
 }
 
 /**
@@ -386,6 +393,38 @@ const BUILTIN_PROFILES: Readonly<Record<string, Omit<OptionChoice, 'value'>>> = 
   },
 }
 
+/**
+ * Workspace write as it is on a Windows computer whose agent sandbox is not
+ * ready: the agent cannot hold an edit to the project there, so each one asks
+ * first, which is what a person saw on such a desk (#2699). The label stays,
+ * because the choice is still the one made; what it does here is the fact
+ * that varies.
+ */
+const WINDOWS_SANDBOX_NOT_READY: Readonly<Record<string, string>> = {
+  notConfigured: 'Asks before each edit on this computer: the agent\'s Windows sandbox is not set up.',
+  updateRequired: 'Asks before each edit on this computer: the agent\'s Windows sandbox needs an update.',
+}
+
+const profileChoice = (profile: Profile, windowsSandbox: Catalog['windowsSandbox']): Omit<OptionChoice, 'value'> => {
+  const builtin = BUILTIN_PROFILES[profile.id]
+  if (!builtin) {
+    return { label: profile.id, group: 'Profiles', description: profile.description ?? 'A profile from your configuration.' }
+  }
+  const here = profile.id === ':workspace' && windowsSandbox ? WINDOWS_SANDBOX_NOT_READY[windowsSandbox] : undefined
+  return here ? { ...builtin, description: here } : builtin
+}
+
+/**
+ * The same fact, said once under the Permissions list. A choice's
+ * description is its hover in the menu, which lists names only; this one
+ * varies by computer, so it stays in view (AGENTS.md rule 9).
+ */
+const windowsSandboxNotes = (catalog: Catalog): { notes?: readonly string[] } => {
+  const here = catalog.windowsSandbox ? WINDOWS_SANDBOX_NOT_READY[catalog.windowsSandbox] : undefined
+  if (!here || !catalog.profiles.some((profile) => profile.id === ':workspace')) return {}
+  return { notes: [`Workspace write ${here.charAt(0).toLowerCase()}${here.slice(1)}`] }
+}
+
 const APPROVALS: readonly OptionChoice[] = [
   { value: 'untrusted', label: 'Ask for everything', description: 'Asks you before every command and edit, except known-safe reads such as ls or cat.' },
   { value: 'on-failure', label: 'Ask on failure', description: 'Runs each command in the sandbox first, and asks you only when one fails there and needs more access.' },
@@ -536,19 +575,13 @@ export const sessionOptions = (state: ThreadState, catalog: Catalog): ConfigOpti
     category: '_permissions',
     label: 'Permissions',
     description: 'What the agent may touch without asking.',
+    ...windowsSandboxNotes(catalog),
     // Configured profiles have no place in this order: their reach is their own.
     carefulOrder: [':read-only', ':workspace', ':danger-full-access'],
     currentValue: state.permissions,
     choices: gate(
       withCurrent(
-        catalog.profiles.map((profile) => ({
-          value: profile.id,
-          ...(BUILTIN_PROFILES[profile.id] ?? {
-            label: profile.id,
-            group: 'Profiles',
-            description: profile.description ?? 'A profile from your configuration.',
-          }),
-        })),
+        catalog.profiles.map((profile) => ({ value: profile.id, ...profileChoice(profile, catalog.windowsSandbox) })),
         state.permissions,
       ),
       // 0.149.0 dropped `ConfigRequirements.allowedPermissions` for a per-profile

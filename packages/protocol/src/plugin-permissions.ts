@@ -67,6 +67,35 @@ export const describePermissions = (permissions: PluginPermissions): string[] =>
   }
   if (permissions.agents.invoke) out.push('Start and drive agents')
   if (permissions.ui.contribute) out.push('Add panels to the interface')
-  for (const secret of permissions.secrets) out.push(`Read the stored secret "${secret}"`)
+  if (permissions.ui.phone === true) out.push(PHONE_CARDS_LINE)
+  if (permissions.app === true) out.push(APP_SCREEN_LINE)
+  // A secret is used by the host on the plugin's behalf; the value reaching
+  // the plugin itself is a grant of its own, so it is a line of its own.
+  for (const secret of permissions.secrets) {
+    const where = secret.hosts && secret.hosts.length > 0 ? ` to ${secret.hosts.join(', ')}` : ''
+    out.push(`Sign requests${where} with the "${secret.label}" secret you enter for it`)
+  }
+  for (const secret of permissions.secrets) {
+    if (secret.read) out.push(`Read the value of the "${secret.label}" secret itself`)
+  }
   return out.length > 0 ? out : ['Nothing beyond running in the plugin host']
 }
+
+/** The grant sentence for `app`, named once so the install dialog can find its hint. */
+export const APP_SCREEN_LINE = 'Show its own screen'
+
+/** The grant sentence for `ui.phone`, named once so the install dialog can find its hint. */
+export const PHONE_CARDS_LINE = 'Show cards on your phone'
+
+/**
+ * The second line a grant sentence earns on the install dialog: a
+ * consequence the sentence cannot carry. The screen and the phone's cards
+ * have one; each adds a place the plugin shows up that the sentence alone
+ * would make read as more than it is.
+ */
+export const permissionHint = (line: string): string | undefined =>
+  line === APP_SCREEN_LINE
+    ? 'A page of its own in the sidebar, with no network and no view of the desk. It reaches files, hosts and jobs only through the lines on this list.'
+    : line === PHONE_CARDS_LINE
+      ? 'Panels it marks for the phone appear in the phone app, drawn by the app. You can mute it there.'
+      : undefined

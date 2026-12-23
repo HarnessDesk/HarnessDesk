@@ -249,7 +249,7 @@ it('keeps the plain Team first as the catalogue arrives and lets the keyboard re
   await settle()
   const plain = rowFor('Just a Team')
   act(() => plain.focus())
-  await act(async () => answer([ENTRY('a', 'First'), ENTRY('b', 'Second')]))
+  await act(async () => answer([ENTRY('a', 'First', { origin: 'builtin' }), ENTRY('b', 'Second', { origin: 'builtin' })]))
   expect(document.querySelector('[data-slot="flow-card"]')).toBe(plain)
   expect(document.activeElement).toBe(plain)
   act(() => plain.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
@@ -277,6 +277,20 @@ it('shows three quick Flows, then replaces the catalogue with the selected polic
   expect(document.querySelector('[aria-label="Search Flows"]')).toBeNull()
   expect(document.activeElement).toBe(button('Change'))
   expect(document.querySelector('[data-slot="selected-flow"]')?.textContent).toContain('Flow e')
+})
+
+it('places the project and added Flows ahead of built-in cards in New Team', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const entries: FlowEntry[] = [
+    ENTRY('fix-and-review', 'Write and review', { origin: 'builtin' }),
+    { ...ENTRY('installed', 'Plugin checks'), origin: 'user' },
+    { ...ENTRY('project', 'Project review'), origin: 'project' },
+  ]
+  requestSpy(store, { 'flow/catalog': () => entries, 'agent/list': () => [] })
+  render(store)
+  await settle()
+  expect([...document.querySelectorAll('[data-slot="flow-card"]')].map(card => card.getAttribute('aria-label')))
+    .toEqual(['Project review', 'Plugin checks', 'Just a Team', 'Write and review'])
 })
 
 // Round 6: with several refusals the footer names the first and counts the rest.
@@ -498,8 +512,12 @@ it('keeps optional completion and dry-run controls folded without adding another
   expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
 })
 
-it('says a seat no agent can take once, at that seat: not again above the roles, and the footer names the seat', async () => {
+it.each([
+  ['with other agents to choose', ['alpha', 'delta'], 'Choose another agent for Reviews.'],
+  ['with only one agent added', ['delta'], 'This Flow needs another agent for Reviews. Add one in Settings › Runtimes, or change the Flow.'],
+])('says a seat no agent can take once, at that seat: not again above the roles, and the footer names the seat, %s', async (_name, added, footer) => {
   const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { runtimes: added.map(id => ({ id, presentation: { name: id === 'delta' ? 'Delta' : 'Alpha' }, capabilities: {} })) })
   const refusal = 'No seat could be opened for “reviewer”.\nDelta: Delta cannot enforce local-only editing and commits. Choose another agent that supports this access.'
   const base = emptyFlow('token')
   const document = { ...base.compiled.document, flow: { ...base.compiled.document.flow, roles: [{ id: 'reviewer', kind: 'agent', uses: [], seats: [], isolate: false, grant: 'edit', independentOf: [] }] } } as FlowPreview['compiled']['document']
@@ -517,7 +535,7 @@ it('says a seat no agent can take once, at that seat: not again above the roles,
   await act(async () => rowFor('Review').click())
   await settle()
   expect([...globalThis.document.querySelectorAll('[data-slot="alert"]')].some(el => el.textContent?.includes('This will not run yet'))).toBe(false)
-  expect(globalThis.document.getElementById('team-start-reason')?.textContent).toBe('Choose another agent for Reviews.')
+  expect(globalThis.document.getElementById('team-start-reason')?.textContent).toBe(footer)
   // The seat's own row says why.
   expect(globalThis.document.querySelector('[data-slot="fieldset"]')?.textContent).toContain('Delta cannot enforce local-only editing and commits.')
   expect(button('Start Team').disabled).toBe(true)
@@ -2315,4 +2333,109 @@ it('confirms every unreadable role separately and keeps those answers on a start
   await settle()
   expect(requests).toHaveBeenLastCalledWith('flow/start-goal', expect.objectContaining({ token: 'token-2' }))
   expect(onStarted).toHaveBeenCalledWith(EXECUTION)
+})
+
+it('previews a plugin selection with the exact project pin and no agent seats', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const provider = { id: 'demo', name: 'Demo', contributionId: 'print', version: '1', revision: 4 }
+  const pluginSource = { root: '/repo', id: 'print', plugin: 'demo', contributionId: 'print', revision: 4 }
+  const flow = emptyFlow('token')
+  const policy = { ...flow.compiled.document.flow as import('@harnessdesk/protocol').FlowPolicy,
+    seed: { role: 'print', title: 'Print report' }, roles: [{ id: 'print', kind: 'job' as const, job: { plugin: 'demo', kind: 'print', input: {}, timeout: 30 } }] }
+  const entry = ENTRY('print', 'Print', { origin: 'plugin', provider, policy })
+  const request = requestSpy(store, {
+    'flow/catalog': () => [entry], 'agent/list': () => [],
+    'authoring/read': () => ({ pluginSource, source: 'exact source' }),
+    'authoring/start/preview': () => previewOf({ ...flow, compiled: { ...flow.compiled, document: { format: 'agents', flow: policy } },
+      hostSteps: [{ role: 'print', kind: 'job', plugin: 'demo', version: '1', available: true, description: 'Print report', input: {}, timeout: 30, unresolved: [] }] }, { source: 'exact source' }),
+  })
+  render(store, undefined, { id: entry.id, origin: 'plugin' })
+  await settle()
+  expect(request).toHaveBeenCalledWith('authoring/start/preview', expect.objectContaining({ source: 'exact source', pluginSource }))
+  expect(document.body.textContent).toContain('Plugin · Demo')
+  expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe('token')
+  expect(document.body.textContent).toContain('Print report')
+  expect(button('Start Team').disabled).toBe(false)
+  const transport = store.transport as unknown as { handlers: { onNotification(notification: import('@harnessdesk/protocol').WireNotification): void } }
+  await act(async () => transport.handlers.onNotification({ method: 'flow/catalog/changed', params: { revision: 5 } }))
+  expect(store.getSnapshot().frontDoor?.preview).toBeNull()
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  expect(document.body.textContent).toContain('Choose the Flow again')
+  expect(request.mock.calls.filter(([method]) => method === 'authoring/read')).toHaveLength(1)
+})
+
+it('preserves an unrelated project draft across plugin catalogue changes', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const entry = ENTRY('print', 'Project Print')
+  requestSpy(store, {
+    'flow/catalog': () => [entry], 'agent/list': () => [], 'flow/source': () => 'my local draft',
+    'authoring/start/preview': () => previewOf(emptyFlow('token'), { source: 'my local draft' }),
+  })
+  render(store, undefined, { id: entry.id, origin: 'project' })
+  await settle()
+  const transport = store.transport as unknown as { handlers: { onNotification(notification: import('@harnessdesk/protocol').WireNotification): void } }
+  await act(async () => { transport.handlers.onNotification({ method: 'flow/catalog/changed', params: { revision: 8 } }); await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+  expect(document.body.textContent).not.toContain('Choose the Flow again')
+  expect(store.getSnapshot().frontDoor?.preview?.source).toBe('my local draft')
+})
+
+it('chooses who sits on a plugin Flow for one Run: the pinned text travels unchanged with the seats, to the preview and to Start', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  vi.spyOn(store, 'modelsFor').mockResolvedValue([{ id: 'small', displayName: 'Small', hidden: false, reasoningLevels: [] }] as never)
+  vi.spyOn(store, 'startModelFor').mockResolvedValue(null)
+  const provider = { id: 'demo', name: 'Demo', contributionId: 'write', version: '1', revision: 4 }
+  const pluginSource = { root: '/repo', id: 'write', plugin: 'demo', contributionId: 'write', revision: 4 }
+  const policy: import('@harnessdesk/protocol').FlowPolicy = { version: 2, name: 'Write', inputs: [], rules: [], seed: { role: 'writer', title: 'Go' }, messaging: 'board-only', wait: 240,
+    roles: [{ id: 'writer', kind: 'agent', uses: ['writer'], seats: [], isolate: false, grant: 'edit', independentOf: [] }] }
+  const entry = ENTRY('write', 'Write', { origin: 'plugin', provider, policy })
+  const plan = (runtime: string) => ({ id: 'writer', from: 'prefer' as const, winner: 0, blocked: null, ceiling: { level: 'edit' as const, hold: 'held' as const },
+    candidates: [{ seat: { runtime }, label: runtime, runtimeName: runtime, state: 'taken' as const, reason: null, fix: null }] })
+  let tokens = 0
+  const request = requestSpy(store, {
+    'flow/catalog': () => [entry], 'agent/list': () => [],
+    'authoring/read': () => ({ pluginSource, source: 'exact source' }),
+    'authoring/start/preview': params => {
+      const { seats } = params as { seats?: Record<string, readonly import('@harnessdesk/protocol').FlowSeat[]> }
+      return previewOf({ ...emptyFlow(`token-${++tokens}`), compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] },
+        seats: [{ role: 'writer', index: 0, agent: 'writer', isolate: false, reviews: false, plan: plan(seats?.['writer']?.[0]?.runtime ?? 'alpha') }],
+        ...(seats ? { overrides: { writer: { file: [], run: seats['writer']! } } } : {}) }, { source: 'exact source' })
+    },
+    'flow/start-goal': () => EXECUTION,
+  })
+  const { onStarted } = render(store, undefined, { id: entry.id, origin: 'plugin' })
+  await settle()
+  const configure = document.querySelector<HTMLButtonElement>('[aria-label^="Configure "]')!
+  await act(async () => configure.click())
+  const model = document.querySelector<HTMLButtonElement>('[aria-label^="Model for "]')!
+  await act(async () => model.click())
+  const choice = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].find(one => one.textContent?.includes('Small'))!
+  await act(async () => choice.click())
+  await settle()
+  expect(document.body.textContent).not.toContain('Customize a copy')
+  const seats = { writer: [{ runtime: 'alpha', model: 'small' }] }
+  expect(request).toHaveBeenCalledWith('authoring/start/preview', expect.objectContaining({ source: 'exact source', pluginSource, seats }))
+  expect(request.mock.calls.filter(([method]) => method === 'authoring/shape/render')).toHaveLength(0)
+  await act(async () => button('Start Team').click())
+  expect(request).toHaveBeenLastCalledWith('flow/start-goal', expect.objectContaining({ source: 'exact source', token: `token-${tokens}`, seats }))
+  expect(onStarted).toHaveBeenCalled()
+})
+
+it('holds the check command still while the Team is starting', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const policy: import('@harnessdesk/protocol').FlowPolicy = { version: 2, name: 'Check', inputs: [], rules: [], seed: { role: 'verify', title: 'Go' }, messaging: 'board-only', wait: 240,
+    roles: [{ id: 'verify', kind: 'check', check: { run: 'pnpm verify', exits: { '0': 'pass' }, otherwise: 'fail', timeout: 60 } }] }
+  const source = 'version: 2\nname: Check\n'
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('check', 'Check', { policy })], 'agent/list': () => [],
+    'flow/source': () => source,
+    'authoring/start/preview': () => previewOf({ ...emptyFlow('token'), compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] } }, { source }),
+    'flow/start-goal': () => new Promise(() => {}),
+  })
+  render(store, undefined, { id: 'check' })
+  await settle()
+  const command = () => [...document.querySelectorAll<HTMLInputElement>('input')].find(one => one.value === 'pnpm verify')!
+  expect(command().disabled).toBe(false)
+  await act(async () => button('Start Team').click())
+  expect(button('Starting…').disabled).toBe(true)
+  expect(command().disabled).toBe(true)
 })

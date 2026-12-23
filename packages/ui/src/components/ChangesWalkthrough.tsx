@@ -117,6 +117,16 @@ export const WalkthroughPanel = ({ view, active, busy, error, write, cancel, ret
             <Button variant="outline" size="sm" disabled={index === 0} onClick={() => choose(index - 1)}>Previous</Button>
             <Button variant="outline" size="sm" disabled={index === last} onClick={() => choose(index + 1)}>Next</Button>
           </InlineParts>
+          {/* Beside the steps, not over the diff: choosing one scrolls to its lines, and its words have to stay in view. */}
+          {stop && !(selection?.uncovered && picked) && <>
+            <SectionHead name={sanitizeText(stop.title)} />
+            <Text role="prose" as="p">{sanitizeText(stop.text)}</Text>
+            <InlineParts>
+              {stop.places.map((place, at) => place.available
+                ? <Button key={at} variant="outline" size="wrap" aria-pressed={location === place} onClick={() => select(place)}><Location place={place} named={named} /></Button>
+                : <Text key={at} role="meta"><Location place={place} named={named} /> · No longer available</Text>)}
+            </InlineParts>
+          </>}
           <Rows aria-label="Walkthrough stops">
             {result.stops.map((entry, at) => <RowButton key={at} chevron={false} title={<Text role="row" tone={at === index ? 'brand' : undefined}>{sanitizeText(entry.title)}</Text>}
               aria-current={at === index ? 'step' : undefined} onClick={() => choose(at)} />)}
@@ -124,15 +134,7 @@ export const WalkthroughPanel = ({ view, active, busy, error, write, cancel, ret
         </>}>
           <PageStack spacing="compact">
             {notes}
-            {stop && !(selection?.uncovered && picked) && <>
-              <SectionHead name={sanitizeText(stop.title)} />
-              <Text role="prose" as="p">{sanitizeText(stop.text)}</Text>
-              <InlineParts>
-                {stop.places.map((place, at) => place.available
-                  ? <Button key={at} variant="outline" size="wrap" aria-pressed={location === place} onClick={() => select(place)}><Location place={place} named={named} /></Button>
-                  : <Text key={at} role="meta"><Location place={place} named={named} /> · No longer available</Text>)}
-              </InlineParts>
-            </>}
+            {stop && !location && <Note>The lines this step explains have changed since it was written.</Note>}
             {file && location && <div ref={diffArea}>{renderFile(file, location, reveal)}</div>}
           </PageStack>
         </PageColumns>

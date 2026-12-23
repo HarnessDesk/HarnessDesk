@@ -58,7 +58,7 @@ export const ComposerTrack = ({
   contentSized = false,
   fitted = false,
   shrinkable = false,
-  reserveTurnActions = false,
+  countTurnActions = false,
   children,
 }: {
   name: ComposerTrackName
@@ -68,7 +68,7 @@ export const ComposerTrack = ({
   /** A content-sized model or agent gives up the spare room it keeps for longer names. */
   fitted?: boolean
   shrinkable?: boolean
-  reserveTurnActions?: boolean
+  countTurnActions?: boolean
   children?: ReactNode
 }) => (
   <div
@@ -77,7 +77,7 @@ export const ComposerTrack = ({
     data-folded={folded || undefined}
     data-tight={tight || undefined}
     data-fitted={fitted || undefined}
-    data-reserve-turn-actions={reserveTurnActions || undefined}
+    data-count-turn-actions={name === 'send' && countTurnActions || undefined}
     className={`${styles.track} ${wideTrackClass[name]} ${folded ? foldedTrackClass[name] ?? '' : ''} ${tight ? tightTrackClass[name] ?? '' : ''} ${contentSized ? styles.trackContentSized ?? '' : ''} ${shrinkable ? styles.trackShrinkable ?? '' : ''}`}
     style={name === 'context' ? { width: `var(--hd-composer-track-context-${tight ? 'tight' : folded ? 'folded' : 'wide'})` } : undefined}
   >

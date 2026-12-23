@@ -217,6 +217,23 @@ it('keeps each sentence-length explanation in its wrapped description, never squ
   for (const sentence of sentences) expect(values).not.toContain(sentence)
 })
 
+it('never promises a dollar limit for seats a plan pays for', async () => {
+  await rig(sceneArmPreview('plan-billed'))
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('Up to 3 rounds, 4 hours; stops after 2 rounds with no progress.')
+  expect(text).not.toContain('Up to $5')
+  expect(text).toContain('Alpha is billed by a plan. The run stops when the plan has no allowance left, or when what is left cannot be read. The $5 limit counts only a cost that is reported.')
+  expect(text).not.toContain('If a cost cannot be read')
+})
+
+it('keeps the dollar limit, and says an unread cost stops the run, when some seat is not paid by a plan', async () => {
+  await rig(triggerArmPreview({ planBilled: { names: ['Alpha'], every: false } }))
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('Up to $5, 3 rounds, 4 hours')
+  expect(text).toContain('Alpha is billed by a plan.')
+  expect(text).toContain('If a cost cannot be read, the run stops and waits for you.')
+})
+
 it('a request trigger says it hands the words to the Lead by the name chosen in settings, and who may ask', async () => {
   const definition = issueDefinition({ id: 'ask-desk', on: { kind: 'issue', events: ['mentioned'] }, opens: { lead: true }, again: null, from: 'collaborators' })
   const lead = { subscribe: () => () => {}, state: { revision: 1, settings: { name: 'dex' } }, readSettings: vi.fn(async () => {}) }

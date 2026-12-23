@@ -49,6 +49,7 @@ outcomes here.
 | You open a conversation with a job already running | The list is read on open, not waited for ✓ |
 | A running task prints to its known output file | The same card updates within about a second, even between turns |
 | A task ends while you are doing nothing | The card moves to *Completed* when it ends, not when you next type, and its output appears beneath the command ✓ |
+| The agent goes back to work because a task ended | A new turn opens with the line that says what ended, and streams, asks, stops and notifies like any other ✓ |
 | The task printed more than 64 KB | The card shows the tail, and notes that it is showing the end of a longer log ✓ |
 | The output file lands a moment after completion | The card says *Fetching what it printed…*, then displays the text ✓ |
 | The output file never appears | After about sixteen seconds the card says *Its output was never found.*, and the runtime stops looking ✓ |
@@ -92,6 +93,22 @@ The section's header displays the summary count (such as
 when a task needs attention) and a **Clear** button. **Clear** appears only when
 finished work exists. Clicking it removes completed, failed, and stopped cards;
 running work is never cleared or stopped by it.
+
+A plugin's job started in the conversation is a card here too, with the kind
+*Job*, its state in the job's own words (*Waiting*, *Running*, *Done*,
+*Failed*, *Stopped* or *Interrupted*), how far along it is, the plugin's
+current step under its name, the end of its log as its output, and the names
+of the files it made once it is done. Stop ends it and the programs it runs.
+Clear forgets its record but keeps what it made. Every job on the desk,
+whichever conversation or panel started it, is also on Activity's **Jobs**
+card ([extending.md](extending.md#jobs-and-artifacts)).
+
+A Flow can also start a plugin job without a conversation. Its Team card
+and Activity show the same job, progress, log and Stop control. Stopping
+the job prevents the next step. The Run keeps the job id, outcome and
+artifact facts. Live Runs protect the records they depend on. After release,
+normal cleanup can remove the files, and history can show an unavailable
+artifact. Check the destination of an interrupted job before trying again.
 
 ## What each agent actually does
 

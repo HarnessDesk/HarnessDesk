@@ -17,6 +17,9 @@
  * with `ELECTRON_RUN_AS_NODE=1`, against that same throwaway desk: the very
  * thing the launcher written by "Install command-line tool…" does.
  *
+ * Before launching anything it checks that the app carries the agent SDK binary
+ * for its own architecture, and only that one.
+ *
  * Last, the Node bundled for the Lead's child: it must be there, executable,
  * signed with the app's identity, and pass the Lead's capability probe run by
  * the probe code this build carries. The real restricted child must also load
@@ -38,7 +41,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { Cdp } from '../../../script/lib/desk.mjs'
 import { stopProcessesUnder } from '../../../script/mounted-processes.mjs'
 import { binaryArchs, runsTranslated } from '../../../script/smoke-artifacts.mjs'
-import { verifyAppInterface } from '../../../script/verify-app-contents.mjs'
+import { verifyAgentSdk, verifyAppArchive, verifyAppInterface } from '../../../script/verify-app-contents.mjs'
 import { verifyIosHelperUniqueness } from '../../../script/verify-ios-artifact.mjs'
 import { LEAD_NODE, LEAD_NODE_RESOURCE } from '../electron/lead-runtime.mjs'
 
@@ -97,6 +100,11 @@ let iosHelper
 try { iosHelper = verifyIosHelperUniqueness(appPath) }
 catch (error) { fail(error.message); process.exit(1) }
 console.log('smoke: bundled iOS input helper is unique')
+try { verifyAppArchive(join(appPath, 'Contents/Resources/app.asar')) }
+catch (error) { fail(error.message); process.exit(1) }
+console.log('smoke: the archive holds the app and nothing else')
+try { console.log(`smoke: the bundled agent binary is the app's own architecture (${verifyAgentSdk(appPath, { archsOf: binaryArchs })})`) }
+catch (error) { fail(error.message); process.exit(1) }
 try { warmIfTranslated(iosHelper, ['--version'], 'iOS input helper') }
 catch (error) { fail(error.message); process.exit(1) }
 const iosVersion = spawnSync(iosHelper, ['--version'], { encoding: 'utf8', timeout: 5000 })

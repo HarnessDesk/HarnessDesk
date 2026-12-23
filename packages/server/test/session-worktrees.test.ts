@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, realpath, rm, writeFile, access, mkdir } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, symlink, writeFile, access, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -25,9 +25,10 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, 
     GIT_COMMITTER_NAME: 'Jane Doe', GIT_COMMITTER_EMAIL: 'dev@example.com' },
 }).trim()
 const exists = async (path: string) => access(path).then(() => true, () => false)
-async function fixture(t: { after(fn: () => Promise<void>): void }, detached = false) {
+async function fixture(t: { after(fn: () => Promise<void>): void }, detached = false, linkedHome = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'hd-session-trees-')))
   const repo = join(root, 'repo'), home = join(root, 'home')
+  if (linkedHome) { await mkdir(join(root, 'data')); await symlink(join(root, 'data'), home, 'junction') }
   execFileSync('git', ['init', '-q', '-b', 'main', repo])
   await writeFile(join(repo, 'tracked.txt'), 'original\n')
   await writeFile(join(repo, '.gitignore'), '.env\nignored/\n')
@@ -65,6 +66,12 @@ describe('conversation-owned worktrees', { concurrency: 4 }, () => {
     await host.call('session/archive', { ...pointer, archived: false })
     assert.equal(await exists(tree.path), true)
     assert.equal(git(tree.path, 'branch', '--show-current'), tree.branch)
+  })
+
+  test('Archive removes the worktree when the data folder is reached through a link', async t => {
+    const { host, pointer, tree } = await fixture(t, false, true)
+    await host.call('session/archive', { ...pointer, archived: true })
+    assert.equal(await exists(tree.path), false)
   })
 
   test('Unarchive measures the restored worktree before the row returns, so it is not listed as gone (#2354)', async t => {

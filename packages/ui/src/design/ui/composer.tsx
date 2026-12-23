@@ -143,14 +143,58 @@ const ComposerText = ({ className, rows = 1, ...props }: React.ComponentProps<'t
  * on the left and commits on the right, and a send button that drifts left of a
  * model picker gets pressed before the model is chosen.
  */
-const ComposerTools = ({ className, ...props }: React.ComponentProps<'div'> & { 'data-composer-layout'?: 'draft' | 'live' }) => {
+const ComposerTools = ({ className, ref, ...props }: React.ComponentProps<'div'> & { 'data-composer-layout'?: 'draft' | 'live' }) => {
+  const wrapped = Boolean(props['data-composer-layout'])
+  const toolbar = useRef<HTMLDivElement>(null)
+  useImperativeHandle(ref, () => toolbar.current!, [wrapped])
+  useLayoutEffect(() => {
+    const tools = toolbar.current!
+    let releaseCorner: (() => void) | undefined
+    const enter = (event: PointerEvent) => {
+      if (event.pointerType === 'touch' || releaseCorner) return
+      const corner = tools.querySelector<HTMLElement>(':scope > [data-composer-track="send"]')
+      if (!corner) return
+
+      // Pin the width before actions can disappear. Observe further growth
+      // even when the pointer stays still.
+      let widest = 0
+      const holdWidth = () => {
+        const width = corner.getBoundingClientRect().width
+        if (width <= widest) return
+        widest = width
+        corner.style.minWidth = `${width}px`
+      }
+      holdWidth()
+      const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(holdWidth)
+      resize?.observe(corner)
+      releaseCorner = () => {
+        resize?.disconnect()
+        corner.style.removeProperty('min-width')
+      }
+    }
+    const leave = (event?: PointerEvent) => {
+      if (event?.pointerType === 'touch') return
+      releaseCorner?.()
+      releaseCorner = undefined
+    }
+    // Native boundary events follow the toolbar's DOM, including when
+    // the pointer leaves for a menu or tooltip rendered in a portal.
+    tools.addEventListener('pointerenter', enter)
+    tools.addEventListener('pointerleave', leave)
+    return () => {
+      leave()
+      tools.removeEventListener('pointerenter', enter)
+      tools.removeEventListener('pointerleave', leave)
+    }
+  }, [wrapped])
   const tools = <div
+    ref={toolbar}
     data-slot="composer-tools"
     data-surface=""
     className={cn(styles.tools, 'flex min-w-0 items-center gap-1 pt-1 pr-2 pb-2 pl-2.5', className)}
     {...props}
   />
-  return props['data-composer-layout'] ? <div className={styles.toolbarWidth}>{tools}</div> : tools
+  return wrapped ? <div className={styles.toolbarWidth}>{tools}</div> : tools
 }
 
 /**

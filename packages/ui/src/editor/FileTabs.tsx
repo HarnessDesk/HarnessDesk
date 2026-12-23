@@ -19,7 +19,7 @@ export const FileTabs = ({ tabs, active, preview, dirty, onSelect, onKeep, onClo
       const label = sanitizeText(tab.path.split('/').pop() ?? tab.path), unsaved = dirty.has(tab.path)
       return <DockPanelTab key={tab.path} value={tab.path} label={label} title={sanitizeText(tab.path)}
         aria-label={unsaved ? `${label}, unsaved` : label} unsaved={unsaved} closeOnHover
-        data-preview={preview === tab.path ? '' : undefined}
+        data-focus-ring="inset" data-preview={preview === tab.path ? '' : undefined}
         onDoubleClick={() => onKeep(tab.path)} onClose={() => onClose(tab.path)}
         className="group-data-[orientation=horizontal]/tabs:h-(--hd-file-tabs-h) border-t-(length:--hd-space-0-5) border-t-transparent group-[:is([data-variant=line],[data-variant=section])]/tabs-list:data-active:bg-(--hd-background) group-[:is([data-variant=line],[data-variant=section])]/tabs-list:data-active:after:opacity-0 data-active:border-t-(--hd-accent) data-preview:italic" />
     })}

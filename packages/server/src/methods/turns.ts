@@ -1,7 +1,7 @@
 import type { DispatchAdmission } from '../dispatch-admission.js'
 import { isDueQueued, recordDeskInput, approvalId as makeApprovalId, sessionId as makeSessionId } from '@harnessdesk/protocol'
 
-import type { AgentSession, HostParams, HostResult } from '@harnessdesk/protocol'
+import type { AgentSession, HostParams, HostResult, TurnId } from '@harnessdesk/protocol'
 import type { HostContext, MethodsUnder } from './context.js'
 
 /**
@@ -64,6 +64,13 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
   }
   admitLive?.assertDispatch?.()
   const message = ctx.registry.enqueue(record, ctx.queue.nextId(), recordDeskInput(params.input), effectStarted, admitLive, personSeat ?? undefined, params.sendAt)
+  // A refusal's reason is the answer to what the agent just asked, so it goes next: ahead of what was already waiting,
+  // and past the hold that a turn the refusal itself ended would put on the queue. An agent that carries on after a
+  // refusal is told why in the same turn where it takes a message during one; otherwise the turn's end sends it.
+  if (params.afterDeny === true && params.sendAt === undefined) {
+    const steer = ctx.runtimes.infoOf(ctx.runtimes.resolve(params)).capabilities.steer
+    return await ctx.queue.goesNext(record, message.id, { steer }) ? { queuedId: null, sent: true } : { queuedId: message.id, sent: false }
+  }
   ctx.queue.push(record)
   // A time already reached (the validator allows a few seconds' slack) has no
   // alarm to wait for: it goes as any due message does, now if nothing runs.
@@ -75,9 +82,14 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
  * A stop from the window is the person's; the Lead stops through lead/chat/stop and never reaches this. The record is
  * taken right before the interrupt, never waited on, and taken back if the interrupt fails.
  */
-async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/interrupt'>): Promise<void> {
+export async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/interrupt'>, expected?: TurnId): Promise<void> {
+  const record = expected === undefined ? undefined : ctx.registry.get(params.runtime, params.sessionId)
+  if (expected !== undefined && (!record?.live || !record.running.has(expected))) return
+  if (record && record.running.size !== 1) {
+    throw Object.assign(new Error('More than one turn is active in this conversation. Open it in the app to stop it.'), { wireCode: 'refused' })
+  }
   ctx.computerStop?.(params.runtime, params.sessionId)
-  const live = await ctx.sessions.live(params)
+  const live = record?.live ?? await ctx.sessions.live(params)
   let undo: unknown
   try { undo = ctx.personStopping(`${params.runtime}:${params.sessionId}`) } catch { /* A stop is never held up by the ledger. */ }
   // Pressing Stop withdraws open browser questions and a hand-off at once; what the turn was allowed lapses when it ends.
@@ -101,6 +113,9 @@ export const turnMethods = {
   },
 
   'turn/interrupt': async (ctx, params) => {
+    // The person's own Stop holds the queue, even a message that was to go next (a refusal's reason, say).
+    const record = ctx.registry.get(params.runtime, params.sessionId)
+    if (record) ctx.queue.stopHolds(record)
     await stopAsPerson(ctx, params)
     return null
   },
@@ -167,7 +182,9 @@ export const turnMethods = {
    */
   'tasks/list': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
-    const tasks = ctx.servers.merge(params, await runtime.tasks?.list(makeSessionId(params.sessionId)) ?? [])
+    const native = await runtime.tasks?.list(makeSessionId(params.sessionId)) ?? []
+    await ctx.jobs.readTails(params)
+    const tasks = ctx.jobs.merge(params, ctx.servers.merge(params, native))
     const record = ctx.registry.get(params.runtime, makeSessionId(params.sessionId))
     if (record) record.tasks = tasks
     return tasks
@@ -176,6 +193,7 @@ export const turnMethods = {
   'tasks/stop': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
     if (ctx.servers.hasTask(params.taskId)) return { stopped: await ctx.servers.stopTask(params, params.taskId) }
+    if (ctx.jobs.hasTask(params.taskId)) return { stopped: ctx.jobs.stopTask(params, params.taskId) }
     if (!runtime.tasks) return { stopped: false }
     const stopped = await runtime.tasks.stop(makeSessionId(params.sessionId), params.taskId)
     // Killing something the agent started is worth a line: the agent will
@@ -198,6 +216,7 @@ export const turnMethods = {
   'tasks/clear': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
     ctx.servers.clear(params)
+    ctx.jobs.clear(params)
     await runtime.tasks?.clear?.(makeSessionId(params.sessionId)).catch(() => undefined)
     const record = ctx.registry.get(params.runtime, makeSessionId(params.sessionId))
     if (record) {
@@ -214,6 +233,9 @@ export const turnMethods = {
   },
 
   'approval/respond': async (ctx, params) => {
+    const sessionId = makeSessionId(params.sessionId), approvalId = makeApprovalId(params.approvalId)
+    const expired = () => ctx.registry.approvalExpired(params.runtime, sessionId, approvalId)
+    if (expired()) return { outcome: 'expired' }
     // These host paths may settle an approval themselves. They mark entry into
     // delivery, so only a failure before that boundary proves nothing was sent.
     let delivering = false
@@ -226,7 +248,6 @@ export const turnMethods = {
       if (!delivering) throw Object.assign(error instanceof Error ? error : new Error('Approval preflight failed.'), { approvalNotDelivered: true })
       throw error
     }
-    const sessionId = makeSessionId(params.sessionId), approvalId = makeApprovalId(params.approvalId)
     const assertPending = (): void => {
       if (!ctx.registry.hasApproval(params.runtime, sessionId, approvalId)) {
         throw new Error(`No approval is pending with id ${params.approvalId}`)
@@ -241,11 +262,13 @@ export const turnMethods = {
         assertPending()
         return live
       } catch (error) {
+        if (expired()) return null
         // Host-only receipt: the runtime responder was never called. A responder
         // rejection below cannot make this guarantee and must remain uncertain.
         throw Object.assign(error instanceof Error ? error : new Error('Approval preflight failed.'), { approvalNotDelivered: true })
       }
     })()
+    if (!live || expired()) return { outcome: 'expired' }
     await live.respondToApproval(approvalId, params.decision)
     return null
   },

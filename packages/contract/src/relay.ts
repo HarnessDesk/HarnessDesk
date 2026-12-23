@@ -28,6 +28,19 @@ export const RelayLimits = {
   phoneTicketTtlSeconds: 300,
   deskTokenTtlSeconds: 3600,
   tokenLeewaySeconds: 60,
+  /**
+   * The longest a phone that can wait (`RelayHeaders.wait`) is held while no desk is connected. The relay then closes
+   * it with `DESK_OFFLINE`, as it would have at once without the hold, and the phone's own wait decides when it asks
+   * for a ticket again. A held phone counts against `maxPhonesPerDesk` as a connected one does.
+   */
+  maxHoldSeconds: 6 * 3600,
+  /** How often a held phone says `ping`. The relay answers it itself, without waking the room. */
+  holdPingSeconds: 25,
+  /**
+   * A held phone silent this long is taken for gone the next time the room looks (another phone arriving, the desk
+   * arriving, or a hold running out), and closed rather than handed to a desk.
+   */
+  holdSilenceSeconds: 90,
 } as const
 
 export const RelayHeaders = {
@@ -36,6 +49,11 @@ export const RelayHeaders = {
   /** Set by the Worker for the room; always stripped from client requests. */
   role: 'x-hd-role',
   device: 'x-hd-device',
+  /**
+   * Sent by a phone, with the value `1`, to say it can wait for its desk (`RelayToPhone`). Without it a phone that
+   * comes while no desk is connected is closed at once with `DESK_OFFLINE`, as before.
+   */
+  wait: 'x-hd-wait',
 } as const
 
 export const HEARTBEAT_PING = 'ping'
@@ -48,8 +66,45 @@ export const RelayToDesk = z.discriminatedUnion('t', [
   z.object({ t: z.literal('ready'), maxPhones: z.number().int(), maxFrame: z.number().int() }),
   z.object({ t: z.literal('open'), conn: Conn, dev: DeviceId }),
   z.object({ t: z.literal('gone'), conn: Conn, code: z.number().int() }),
+  /**
+   * The link of phone `dev` was revoked. Sent to the connected desk whether or not that phone is connected, so a desk
+   * learns of an unlink made elsewhere without asking the account. Additive: a desk that predates it ignores it.
+   */
+  z.object({ t: z.literal('revoked'), dev: DeviceId }),
 ])
 export type RelayToDesk = z.infer<typeof RelayToDesk>
+
+/** A `here`'s number: it counts up on each phone socket, so a `go` answers one `here` and no other. */
+const HereNumber = z.number().int().min(1).max(0xffffffff)
+
+/**
+ * relay -> phone, JSON text, only on a socket that sent `RelayHeaders.wait`. Binary frames on a phone socket are the
+ * desk's, as before; these words are the relay's own and say nothing about the desk beyond whether one is connected.
+ *
+ * The first message such a phone gets is one of these. `away`: no desk is connected; the relay keeps the socket and
+ * drops any binary frame the phone sends, so the phone sends none and waits. It says `ping` every `holdPingSeconds`
+ * meanwhile, and is closed with `DESK_OFFLINE` after `maxHoldSeconds`. `here`: a desk is connected and has been told
+ * this phone is there (`open`). The relay drops the phone's binary frames until the phone answers with `go` carrying
+ * the same `n`; frames after that reach the desk, so the phone sends `go` and then its handshake. A desk that leaves
+ * is said as `away` again, and the phone's session with it is over; a desk that comes or comes back is said as `here`,
+ * with a new `n`, and the phone starts a new handshake on the same socket. A frame the phone sent before it read
+ * `away` cannot reach the next desk: it arrives before the `go` that answers that desk's `here`.
+ *
+ * A relay that predates holding sends neither word. A phone that sent `RelayHeaders.wait` tells the two apart by
+ * saying `ping` as it opens: a relay that holds says its word before it can answer, so `pong` first means a relay
+ * that does not, and the phone starts its handshake at once, as before.
+ */
+export const RelayToPhone = z.discriminatedUnion('t', [
+  z.object({ t: z.literal('away') }),
+  z.object({ t: z.literal('here'), n: HereNumber }),
+])
+export type RelayToPhone = z.infer<typeof RelayToPhone>
+
+/** phone -> relay, JSON text, only from a phone that sent `RelayHeaders.wait`: the answer to `here`. */
+export const PhoneToRelay = z.discriminatedUnion('t', [
+  z.object({ t: z.literal('go'), n: HereNumber }),
+])
+export type PhoneToRelay = z.infer<typeof PhoneToRelay>
 
 /** desk -> relay, JSON text. */
 export const DeskToRelay = z.discriminatedUnion('t', [

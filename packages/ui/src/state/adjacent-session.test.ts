@@ -36,7 +36,7 @@ it('opens an adjacent transcript without asking the agent to resume it', async (
   await store.openAdjacentSession(id, runtime)
   expect(store.getSnapshot().sessions.get(sessionKey(runtime, id))?.title).toBe('a')
   expect(store.getSnapshot().adjacentSession).toMatchObject({ loading: false, error: null })
-  expect(request).not.toHaveBeenCalledWith('session/resume', { runtime, sessionId: id })
+  expect(request).not.toHaveBeenCalledWith('session/resume', expect.objectContaining({ runtime, sessionId: id }))
 })
 
 it.each([75, null])('keeps a quiet update (%s) received before the first adjacent read returns', async quietSince => {
@@ -50,7 +50,7 @@ it.each([75, null])('keeps a quiet update (%s) received before the first adjacen
   await opening
   expect(store.getSnapshot().adjacentSession?.error).toBeNull()
   expect(store.getSnapshot().sessions.get(sessionKey(runtime, id))?.quietSince).toBe(quietSince ?? undefined)
-  expect(request).not.toHaveBeenCalledWith('session/resume', { runtime, sessionId: id })
+  expect(request).not.toHaveBeenCalledWith('session/resume', expect.objectContaining({ runtime, sessionId: id }))
 })
 
 it('does not revive a removed conversation after its read completes', async () => {
@@ -500,7 +500,7 @@ it('moves the adjacent visibility lease when an index update closes its segment 
   expect(store.getSnapshot().adjacentSession?.key).toBe(nextKey)
   expect(leases.get(oldKey)).toBe(0)
   expect(leases.get(nextKey)).toBe(1)
-  expect(request).not.toHaveBeenCalledWith('session/resume', { runtime, sessionId: id })
+  expect(request).not.toHaveBeenCalledWith('session/resume', expect.objectContaining({ runtime, sessionId: id }))
   store.closeAdjacentSession()
   expect(leases.get(nextKey)).toBe(0)
   request.mockClear()
@@ -516,9 +516,9 @@ it('follows a lineage first discovered in the adjacent read without resuming eit
     method === 'session/read' ? { ...body('same', params.runtime), conversation } : body('same', params.runtime)) as never)
   await store.openAdjacentSession(id, runtime)
   expect(store.getSnapshot().adjacentSession).toMatchObject({ key: sessionKey(next, id), loading: false, error: null })
-  expect(request).not.toHaveBeenCalledWith('session/resume', { runtime, sessionId: id })
+  expect(request).not.toHaveBeenCalledWith('session/resume', expect.objectContaining({ runtime, sessionId: id }))
   expect(request).toHaveBeenCalledWith('session/read', { runtime: next, sessionId: id })
-  expect(request).not.toHaveBeenCalledWith('session/resume', { runtime: next, sessionId: id })
+  expect(request).not.toHaveBeenCalledWith('session/resume', expect.objectContaining({ runtime: next, sessionId: id }))
 })
 
 it('keeps the adjacent reader when the same conversation is open in both panes and switches elsewhere', async () => {

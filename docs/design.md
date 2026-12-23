@@ -768,7 +768,41 @@ submenu's `title`. A runtime that describes every choice well still gets one
 line per row, because the person opening the menu already knows what they came
 to pick, and a menu that explains itself on every row has explained nothing. The
 lines that stay are not explanations: a refusal (the reason a row is greyed),
-"Nothing matches" in a filter, and a model the agent can no longer serve.
+"Nothing matches" in a filter, and a model the agent can no longer serve. A
+permission level the adapter marks `risk: 'high'` wears a **Risky** chip on its
+label line rather than its sentence, and a fact the adapter states about a whole
+list (what Manual still runs without asking, or that Workspace write asks before
+each edit on a Windows desk whose sandbox is not ready) is one note under it.
+
+**A row that is only waiting says nothing.** A boolean `disabled` shows the
+row's `title` as its reason, which is right for a refusal and wrong for a row
+greyed because another of the menu's actions is running: the Git pane's More
+menu printed all five of its hovers the moment a fetch began, and every agent
+under *Installed on this Mac* printed its Add sentence while another was being
+added. Such a row is `busy`: out of reach, no line, its title still on hover.
+The row that is running already says what is happening ("Adding…",
+"Refreshing models…"), and a refusal the row has of its own still shows.
+
+**A refusal the whole group shares is said once.** A refusal is earned — it is
+the fact that varies — until every row in the group carries the same one. A
+wrapped Team's menus printed *"This Team is wrapped"* under Rename, Run again…
+and Stop run…, and under every action on a board card; a stopped Seat's menu
+printed *"This Seat is stopped. Open its conversation to read the kept
+history."* under six of its seven rows; a model the agent will not change while
+it works said so in a note and again under every model. Those rows go in a
+`MenuGroup` with that `refusal`: the group opens on the reason as one
+`MenuNote`, and its rows are dim with no line. The reason is still each row's —
+its hover, and, through the note, its accessible description — so the arrows
+still stop on a refused row and a screen reader still says why. A row the reason
+does not touch stays outside the group (a wrapped Team's **Open pull request**
+leads its menu; a stopped Seat's **Open conversation** sits above the note, and
+the group opens on a rule after it so the note does not read as that row's
+second line), and a reason only one row has stays on that row. The room composer says a member
+refusal once too when every member shares it, in words written for all of them
+("No member has a mode setting."). The top bar's More draws the rows a page adds
+as data, so it takes the reason as data too: a page's `moreRefusal`
+(`extraMoreRefusal` on `TopBar`) puts those rows in the group, which is how a
+wrapped Team's board says it once above **Hand out** and **Start with a team**.
 
 ### An earned line has to arrive whole
 
@@ -1083,6 +1117,19 @@ never a guess and never "Not recorded" in a value column; a Run's timeline
 still says "Time not recorded" for a step it did not time. A fact that needs
 its name at all ("Requested ceiling", "No progress") stays in a keyed list —
 the Run's record details keep their keys.
+A value that is a name — a folder, a branch, an Agent, a Flow — is an
+`InlineName`: one line, cut at its end, whole on hover.
+
+**A rail's running things are one line each.** `ToolRow` is the row: a mark, a
+name, one short reading, one small action, and whatever else there is to read
+behind the row itself. The name truncates and is whole on hover, and wraps once
+the row is open; the reading, the action and the chevron keep their columns, so
+rows in different cards end on the same edges. A reading is its largest unit
+("14h", with "14h 45m" on hover). A log, a command or a list of finished work
+never stands open on its own. Every row of a rail card is `--hd-panel-row-h`
+tall, in a conversation, a Team and Lead alike, and a card holds rows, never a
+bordered list inside its own border. A command in a row folds between its words
+(`CodeText wrap="words"`), so a flag is never parted from its dashes.
 
 **A page earns the rail by registering one.** A destination page has no work
 subject, so the shell draws a rail column for it only when the page registers

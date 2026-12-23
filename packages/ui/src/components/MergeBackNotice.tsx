@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { isBusy, type SessionKey, type WorktreeMergeBack, type WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { ActionError, ComposerNotice, DecisionNotice } from '../design'
-import { commitPrompt, mergeBackMark, mergeBackPendingView, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackView } from '../lib/merge-back'
+import { commitPrompt, mergeBackMark, mergeBackMergingView, mergeBackPendingView, mergeBackView, resolvePrompt, type MergeBackChoiceId, type MergeBackView } from '../lib/merge-back'
 import { offerMergeBack, type MergeBackOffer } from '../lib/merge-back-offer'
 import { useTreeRefresh } from '../lib/tree-refresh'
 import { useSnapshot, useStore } from '../state/context'
@@ -57,6 +57,7 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   const [state, setState] = useState<WorktreeMergeState | null>(remembered?.state ?? null)
   const [merged, setMerged] = useState<Merged | null>(remembered?.merged ?? null)
   const [working, setWorking] = useState(false)
+  const [mergingInto, setMergingInto] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(remembered?.error ?? null)
   const [removing, setRemoving] = useState(false)
   const [dismissed, setDismissed] = useState(() => remembered ? store.mergeBackDismissed(key, mergeBackMark(remembered.state)) : false)
@@ -102,9 +103,12 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   }, [store])
 
   const merge = useCallback(async (at: string, base: string): Promise<void> => {
-    const outcome = await store.mergeWorktreeBack(at, base)
-    if (outcome.kind === 'merged') setMerged(outcome)
-    await reread(at)
+    setMergingInto(base)
+    try {
+      const outcome = await store.mergeWorktreeBack(at, base)
+      if (outcome.kind === 'merged') setMerged(outcome)
+      await reread(at)
+    } finally { setMergingInto(null) }
   }, [store, reread])
 
   // A read on its own, the turn not in it: what the person did by hand.
@@ -177,6 +181,7 @@ export const MergeBackNotice = ({ sessionKey: key }: { sessionKey: SessionKey })
   // never the offer from before the turn beside the commit it already made.
   const armed = store.mergeBackArmedFor(key)
   if (armed !== null && !merged) return <MergeBackCard view={mergeBackPendingView(armed)} busy onChoose={() => {}} />
+  if (mergingInto !== null && !merged) return <MergeBackCard view={mergeBackMergingView(mergingInto)} busy onChoose={() => {}} />
   if (busy) return null
   const view = mergeBackView(state, merged)
   if (!view || (dismissed && !merged)) return null

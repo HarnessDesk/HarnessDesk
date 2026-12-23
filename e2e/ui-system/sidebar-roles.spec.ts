@@ -38,7 +38,8 @@ for (const theme of ['light', 'dark'] as const) {
   })
 }
 
-test('sidebar conversation names stay regular and keep their trailing words', async ({ page }) => {
+// A name that starts like another in its project shows its end instead: project-entry.spec.ts holds that.
+test('sidebar conversation names stay regular and read from their first word', async ({ page }) => {
   await page.goto('/preview.html')
   await page.locator('[data-frame-id="sidebar-column"]').getByRole('button', { name: 'Show more', exact: true }).first().click()
 
@@ -46,25 +47,24 @@ test('sidebar conversation names stay regular and keep their trailing words', as
     hasText: 'Pin the flaky inventory test after reconciling every retry branch',
   }).first()
   await expect(title).toBeVisible()
+  await expect(title.locator('bdi')).toHaveCount(0)
 
-  const style = await title.locator('bdi').evaluate((text) => {
-    const clippingBox = text.parentElement!
+  const style = await title.locator('[data-slot="sidebar-menu-label-content"]').evaluate((clippingBox) => {
     const bounds = clippingBox.getBoundingClientRect()
     const range = document.createRange()
-    range.selectNodeContents(text)
-    const ink = range.getBoundingClientRect()
+    range.selectNodeContents(clippingBox)
     const computed = getComputedStyle(clippingBox)
     return {
       weight: computed.fontWeight,
       mask: computed.maskImage,
       overflow: computed.textOverflow,
-      clippedStart: ink.left < bounds.left,
-      keepsEnd: Math.abs(ink.right - bounds.right) <= 1,
+      keepsStart: Math.abs(range.getBoundingClientRect().left - bounds.left) <= 1,
+      clippedEnd: clippingBox.scrollWidth > clippingBox.clientWidth,
     }
   })
   expect(style.weight).toBe('400')
-  expect(style.clippedStart).toBe(true)
-  expect(style.keepsEnd).toBe(true)
+  expect(style.keepsStart).toBe(true)
+  expect(style.clippedEnd).toBe(true)
   expect(style.mask).not.toContain('linear-gradient')
   expect(style.overflow).toBe('ellipsis')
 })

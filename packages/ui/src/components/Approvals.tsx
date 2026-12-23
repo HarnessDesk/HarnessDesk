@@ -1,7 +1,8 @@
+import { escapeControls } from '../lib/escape-controls'
 import { useApprovalKeys } from './use-approval-keys'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { splitSessionKey, TYPED_ANSWER_MAX, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
+import { declinedWithReason, networkDestination, splitSessionKey, TYPED_ANSWER_MAX, type ActionSentencePart, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
 
 import type { AppSnapshot } from '../state/snapshot'
 import { useAnswersApprovalKeys, useRuntime, useSessionKey, useSnapshot, useStore } from '../state/context'
@@ -22,8 +23,10 @@ import {
   ApprovalQuestionText,
   ApprovalReason,
   Button,
+  CodeText,
   ComposerChip,
   ComposerChips,
+  DisclosureChevron,
   ImageAttachmentDropHint,
   ImageAttachmentPreview,
   ImageAttachmentTiles,
@@ -87,20 +90,6 @@ const FolderMeta = ({ cwd, home, project }: { cwd: string; home: string | null; 
     {escapeControls(folderShown(cwd, home, project), { keepLayout: false })}
   </ApprovalMeta>
 )
-
-/**
- * Control and invisible characters as visible escapes, so a line cannot hide
- * part of itself from the person approving it: a terminal sequence that
- * sanitizing would drop, a bidi override that reorders what is drawn, a
- * zero-width character. A command keeps its line breaks and tabs as layout;
- * a folder has none.
- */
-const escapeControls = (value: string, { keepLayout }: { keepLayout: boolean }): string =>
-  value.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, (character) => {
-    if (keepLayout && (character === '\n' || character === '\t')) return character
-    const point = character.codePointAt(0)!
-    return point <= 0xffff ? `\\u${point.toString(16).padStart(4, '0')}` : `\\u{${point.toString(16)}}`
-  })
 
 /** The line a permission asks to run, as code, with anything invisible in it made visible. */
 const PermissionCommand = ({ line }: { line: string }) => {
@@ -178,6 +167,34 @@ const FileChangeBody = ({ approval }: { approval: Extract<Approval, { type: 'fil
   </>
 )
 
+/**
+ * A plugin step's sentence as the host built it: the plugin's own words as text, and each value filled in from the
+ * call — what the agent asked for — set apart as a value, so an argument can never read as part of the plugin's words.
+ */
+const StepSentence = ({ parts }: { parts: readonly ActionSentencePart[] }) => <>
+  {parts.map((part, index) => 'text' in part
+    ? <span key={index}>{sanitizeText(part.text)}</span>
+    : part.missing
+      ? <span key={index} data-step-value="missing">{sanitizeText(part.value)}</span>
+      : <CodeText key={index} data-step-value={sanitizeText(part.name)} title={sanitizeText(part.name)}>{sanitizeText(part.value)}</CodeText>)}
+</>
+
+/**
+ * A step's value that its card shows cut short or folded onto one line: the short form, and a control that opens every
+ * character of it — what runs is what the person can read before they allow it.
+ */
+const StepFact = ({ label, value, full }: { label: string; value: string; full: string }) => {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  return <div>
+    <ApprovalMeta label={label} wrap>{value}</ApprovalMeta>
+    <Button variant="ghost" size="xs" aria-expanded={open} aria-controls={id} onClick={() => setOpen(shown => !shown)}>
+      <DisclosureChevron open={open} size="xs" />{open ? 'Hide the full value' : 'Show the full value'}
+    </Button>
+    {open && <ApprovalCode id={id} aria-label={`${label}, in full`}>{sanitizeText(full)}</ApprovalCode>}
+  </div>
+}
+
 const PermissionBody = ({ approval, hideSummary = false, sentences, home, project }: {
   approval: Extract<Approval, { type: 'permission' }>
   hideSummary?: boolean
@@ -186,12 +203,19 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
   home: string | null
   project: string | null
 }) => {
+  if (approval.networkAccess) return (
+    <ApprovalReason className={styles.reason}>The agent’s command wants to reach this site, but the sandbox blocked it.</ApprovalReason>
+  )
   // A shell line to run is shown as one, where it runs beneath it, as a
   // command approval shows it.
   const line = approval.asks === 'command' ? approval.command : undefined
   return <>
     {/* A browser site question's summary is its title already (`docs/browser-control.md`). */}
-    {!hideSummary && !approval.facts?.length && !approval.browser && !(line !== undefined && repeatsLine(approval.summary, line)) &&
+    {/* A plugin's step leads with its sentence, filled from the plugin's own words, above the facts it names. */}
+    {approval.asks === 'action' && <ApprovalReason className={styles.reason}>
+      {approval.step?.parts?.length ? <StepSentence parts={approval.step.parts} /> : sanitizeText(approval.summary)}
+    </ApprovalReason>}
+    {!hideSummary && approval.asks !== 'action' && !approval.facts?.length && !approval.browser && !(line !== undefined && repeatsLine(approval.summary, line)) &&
       <ApprovalReason className={styles.reason}>{permissionSummary(approval.summary, sentences)}</ApprovalReason>}
     {line !== undefined && <PermissionCommand line={line} />}
     {line !== undefined && approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} />}
@@ -199,14 +223,17 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
         to run; a decision needs the sentence under it — "the file is outside
         the workspace" is the part that answers allow or reject. */}
     {approval.facts?.map(fact => {
-      const value = sanitizeText(fact.value)
-      if (fact.label === 'Command') return <ApprovalCode key={fact.label}>{value}</ApprovalCode>
+      const value = sanitizeText(fact.value), label = sanitizeText(fact.label)
+      // A plugin step's fact is keyed by its argument's own name: two that read alike are still two.
+      const key = fact.key ? `key:${fact.key}` : `label:${fact.label}`
+      if (approval.asks !== 'action' && fact.label === 'Command') return <ApprovalCode key={key}>{value}</ApprovalCode>
       if (fact.label === 'Expression' && approval.browser?.kind === 'browser') {
-        return <div key={fact.label}><ApprovalReason>{fact.label}</ApprovalReason><ApprovalCode>{value}</ApprovalCode></div>
+        return <div key={key}><ApprovalReason>{label}</ApprovalReason><ApprovalCode>{value}</ApprovalCode></div>
       }
-      return <ApprovalMeta key={fact.label} label={fact.label} title={value} wrap>{value}</ApprovalMeta>
+      if (approval.asks === 'action' && fact.full !== undefined) return <StepFact key={key} label={label} value={value} full={fact.full} />
+      return <ApprovalMeta key={key} label={label} title={value} wrap>{value}</ApprovalMeta>
     })}
-    {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
+    {approval.reason && <ApprovalReason className={styles.reason}>{sanitizeText(approval.reason)}</ApprovalReason>}
     {(approval.filesystem?.length ?? 0) > 0 && (
       <>
         <Text role="muted" as="div">Filesystem</Text>
@@ -353,8 +380,12 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const approval = request?.approval
   const TITLES = titles(runtime.presentation.name)
   const folder = (key && sessions.get(key)?.cwd) || workspace?.path || null
-  const title = approval?.type === 'permission' && approval.asks === 'command' ? TITLES.command
+  const title = approval?.type === 'permission' && approval.networkAccess
+    ? `Allow access to ${sanitizeText(networkDestination(approval.networkAccess))}?`
+    : approval?.type === 'permission' && approval.asks === 'command' ? TITLES.command
     : approval?.type === 'permission' && approval.asks === 'plan' ? 'Approve this plan?'
+    // A plugin's step: the sentence is the card's first line, so the title only asks.
+    : approval?.type === 'permission' && approval.asks === 'action' ? 'Approve this step?'
     : approval?.type === 'permission' && (approval.facts?.length || approval.browser) ? permissionTitle(approval, folder, sentences)
     : approval?.type === 'command' ? commandTitle(approval) : approval ? TITLES[approval.type] : ''
   const [answerDraft, pendingAnswer] = useAnswerDraft(request)
@@ -491,7 +522,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     return [...ordered.filter(option => placementOf(option) === 'safe'), ...ordered.filter(option => placementOf(option) === 'proceed')]
   }, [options, placementOf])
   /* A refusal can carry words where the approval offers one: the same deny
-     the Escape key gives, then the reason as the person's next message. */
+     the Escape key gives, then the reason in the person's own words: in this turn where the agent takes one, else next. */
   const denyOption = approval && (approval.type === 'command' || approval.type === 'fileChange' || approval.type === 'permission')
     ? options.find(option => option.intent === 'deny' && option.wantsReason) ?? options.find(option => option.intent === 'deny')
     : undefined
@@ -518,8 +549,9 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       return
     }
     unsentReasons.delete(request)
-    const content = [{ type: 'text' as const, text: `I declined that: ${text}` }]
-    const delivered = await store.queue(content, key)
+    const content = [{ type: 'text' as const, text: declinedWithReason(text) }]
+    // It goes next, even past the hold a turn the refusal itself ended puts on the queue.
+    const delivered = await store.queueDeclineReason(content, key)
     // A message that went nowhere is not lost: it waits to be restored.
     if (!delivered) store.addRecoverableDraft(key, {
       text: content[0]!.text,
@@ -530,9 +562,11 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   }, [approval, key, denyOption, reason, choose, store, request])
 
   const pick = useCallback((option: ApprovalOption) => {
-    if (!asksReason || option !== denyOption) choose(option)
+    if (option !== denyOption) choose(option)
+    // The field is open: what is typed in it goes with the deny, from the button as from Enter.
     else if (reasoning) void submitReason()
-    else setReasoning(true)
+    else if (asksReason) setReasoning(true)
+    else choose(option)
   }, [asksReason, denyOption, choose, reasoning, submitReason])
 
   const keyActions = useMemo(
@@ -540,7 +574,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     [actionOptions, pick],
   )
   useApprovalKeys(scope, Boolean(approval) && attachmentModal === null, docked, keyActions,
-    () => { const deny = options.find(option => option.intent === 'deny') ?? options.at(-1); if (deny) choose(deny) }, typedThrough,
+    () => { const deny = options.find(option => option.intent === 'deny') ?? options.at(-1); if (deny && deny === denyOption && reasoning) void submitReason(); else if (deny) choose(deny) }, typedThrough,
     !docked && focused)
 
   if (!approval) return null
@@ -562,7 +596,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   }, ...(option === denyOption && !reasoning && !asksReason ? [{
     id: 'deny-with-reason',
     label: 'Deny with a reason…',
-    description: 'Deny, and tell the agent why in your next message',
+    description: 'Deny, and tell the agent why',
     placement: 'safe' as const,
     onSelect: () => setReasoning(true),
   }] : [])])

@@ -1,4 +1,4 @@
-import { DESK_TOOL_CEILINGS, reaches, type CeilingLevel, type PluginInstance, type ToolContribution } from '@harnessdesk/protocol'
+import { DESK_HOST_TOOL_OWNER, DESK_TOOL_CEILINGS, reaches, type CeilingLevel, type PluginInstance, type ToolContribution } from '@harnessdesk/protocol'
 
 /** Server-facing name for the shared policy table used by the Claude bridge too. */
 export const DESK_TOOLS = DESK_TOOL_CEILINGS
@@ -34,8 +34,12 @@ export const TOOL_WORDS: Readonly<Record<string, { readonly doing: string; reado
  * The ceiling a tool needs. Unknown shipped tools fail closed at merge;
  * installed tools are placed from the powers their manifest was granted.
  */
-export const toolCeiling = (tool: Pick<ToolContribution, 'name'>, plugin: PluginInstance | undefined): CeilingLevel => {
-  if (!plugin) return 'merge'
+export const toolCeiling = (tool: Pick<ToolContribution, 'name'> & Partial<Pick<ToolContribution, 'owner'>>, plugin: PluginInstance | undefined): CeilingLevel => {
+  if (!plugin) {
+    // The host's own tools are placed by the same table; any other tool without a plugin fails closed.
+    const placed = tool.owner === DESK_HOST_TOOL_OWNER ? DESK_TOOLS['harnessdesk'] : undefined
+    return (placed && Object.hasOwn(placed, tool.name) ? placed[tool.name] : undefined) ?? 'merge'
+  }
   if (plugin.identity.source.kind === 'builtin') {
     const placed = DESK_TOOLS[plugin.identity.id]
     return (placed && Object.hasOwn(placed, tool.name) ? placed[tool.name] : undefined) ?? 'merge'
@@ -44,6 +48,27 @@ export const toolCeiling = (tool: Pick<ToolContribution, 'name'>, plugin: Plugin
   if (granted.shell || granted.computer || granted.forge || granted.network.hosts.length > 0 || granted.agents.invoke) return 'merge'
   if (granted.workspace.write || granted.editor) return 'edit'
   return 'read'
+}
+
+/** What a granted power lets a plugin do, by the level a Seat needs for it: the same powers `toolCeiling` places above. */
+const powersAt = (granted: PluginInstance['permissions'], needs: CeilingLevel): readonly string[] => needs === 'merge' ? [
+  ...(granted.shell ? ['run programs on this computer'] : []),
+  ...(granted.computer ? ['operate apps on this computer'] : []),
+  ...(granted.forge ? ['act on pull requests and issues'] : []),
+  ...(granted.network.hosts.length > 0 ? ['reach the network'] : []),
+  ...(granted.agents.invoke ? ['start other agents'] : []),
+] : granted.workspace.write || granted.editor ? ['change files in this project'] : []
+
+/**
+ * Why an installed plugin's tools are beyond a Seat or a conversation that
+ * may only `level`: the plugin's own name and the power it holds, never the
+ * level's name alone — "merge refused" says nothing about a tool that runs a
+ * program. Said by the tool gate, and before a start by a Flow's preview.
+ */
+export const installedPluginRefusal = (plugin: PluginInstance, level: CeilingLevel): string => {
+  const powers = powersAt(plugin.permissions, toolCeiling({ name: '' }, plugin))
+  const said = powers.length > 2 ? `${powers.slice(0, -1).join(', ')} and ${powers.at(-1)}` : powers.join(' and ')
+  return `${plugin.identity.name} can ${said}, so a seat that may only ${level} cannot use it.`
 }
 
 /**

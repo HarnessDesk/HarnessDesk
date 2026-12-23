@@ -41,6 +41,39 @@ afterEach(() => {
   container.remove()
 })
 
+it('shows the beginning unless a displayed conversation in the same project shares it', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const runtime = runtimeId('demo')
+  const titles = [
+    'Make a 12 second launch clip for the notes app',
+    'MAKE A 12 SECOND LAUNCH clip for the calendar app',
+    'Write the migration notes for the store',
+    'Build the release for the demo',
+    'Check the latest export',
+    'Build the release for the store',
+    'Write the migration notes for the library',
+  ]
+  const history = titles.map((title, index) => ({
+    id: sessionId(`chat-${index}`), runtime, title, preview: null,
+    cwd: index === 6 ? '/other' : '/project', status: { type: 'idle' },
+    createdAt: 1, updatedAt: titles.length - index, archived: false,
+  }) as SessionSummary)
+  Object.assign(store.getSnapshot(), { history, workspace: { path: '/project', name: 'project' } })
+  await act(async () => root.render(<StoreProvider store={store}><SessionTree now={20} /></StoreProvider>))
+  const row = (index: number) => [...container.querySelectorAll<HTMLButtonElement>('button[title]')]
+    .find(button => button.title.startsWith(`${titles[index]} · `))
+  expect(row(0)?.querySelector('bdi')?.textContent).toBe(titles[0])
+  expect(row(1)?.querySelector('bdi')?.textContent).toBe(titles[1])
+  expect(row(2)?.querySelector('bdi')).toBeNull()
+  expect(row(3)?.querySelector('bdi')).toBeNull()
+  expect(row(6)?.querySelector('bdi')).toBeNull()
+  expect(row(5)).toBeUndefined()
+  act(() => [...container.querySelectorAll('button')].find(button => button.textContent === 'Show more')!.click())
+  expect(row(3)?.querySelector('bdi')?.textContent).toBe(titles[3])
+  expect(row(5)?.querySelector('bdi')?.textContent).toBe(titles[5])
+  expect(row(2)?.title).toContain(titles[2])
+})
+
 it('opens the selected sidebar conversation beside the current subject', async () => {
   const store = new AppStore('ws://localhost:0/')
   const runtime = runtimeId('demo'), id = sessionId('secondary')
@@ -181,7 +214,7 @@ it('keeps one tab stop and moves row focus with arrows, Home, End, and type-ahea
   act(() => (document.activeElement as HTMLButtonElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })))
   expect(document.activeElement).toBe(charlie)
   act(() => charlie.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
-  expect(openSession).toHaveBeenCalledWith('three', { runtime: runtime.id })
+  expect(openSession).toHaveBeenCalledWith('three', { runtime: runtime.id, browsing: true })
   act(() => rows[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })))
   expect(toggleCollapsed).toHaveBeenCalled()
 })
@@ -772,6 +805,26 @@ it('draws a pinned conversation once in Pinned, preserving pin order and hiding 
   expect(rowTitles(view.container).filter((title) => title === 'session-first')).toHaveLength(1)
   expect(rowTitles(view.container).filter((title) => title === 'session-second')).toHaveLength(1)
   expect(view.container.querySelectorAll('[data-active="true"]')).toHaveLength(0)
+})
+
+it('compares visible pinned and unpinned titles in their own project', () => {
+  const first = summary({ id: 'notes', title: 'Prepare the launch notes for the web app' })
+  const second = summary({ id: 'desktop', title: 'Prepare the launch notes for the desktop app' })
+  const unrelated = summary({ id: 'mobile', title: 'Prepare the launch notes for the mobile app', cwd: '/other' })
+  const { store, update } = treeWith([], [first, second, unrelated])
+  const pin = (...rows: SessionSummary[]) => update({
+    listPrefs: { ...store.getSnapshot().listPrefs, pinnedSessions: rows.map(row => sessionKey(row.runtime, row.id)) },
+  })
+  const endings = () => [...container.querySelectorAll('[data-region="session-row"] bdi')].map(row => row.textContent)
+  expect(endings()).toEqual([first.title, second.title])
+  pin(first, unrelated)
+  const pinned = container.querySelector('[data-sidebar-band="pinned"]')!
+  expect(pinned.querySelector('bdi')?.textContent).toBe(first.title)
+  expect(endings()).toEqual([first.title, second.title])
+  pin(first, second, unrelated)
+  expect(endings()).toEqual([first.title, second.title])
+  update({ listPrefs: { ...store.getSnapshot().listPrefs, collapsed: ['/repo'], pinnedSessions: [sessionKey(first.runtime, first.id)] } })
+  expect(endings()).toEqual([])
 })
 
 it('reveals the active session in a collapsed project', () => {
@@ -1377,7 +1430,7 @@ it('keeps the first live conversation at its opened alias in the existing non-gi
   const row = view.container.querySelector<HTMLButtonElement>('[data-region="session-row"] button')!
   expect(row.getAttribute('aria-current')).toBe('page')
   act(() => row.click())
-  expect(view.store.openSession).toHaveBeenCalledWith(conversation.id, { runtime: conversation.runtime })
+  expect(view.store.openSession).toHaveBeenCalledWith(conversation.id, { runtime: conversation.runtime, browsing: true })
 
   const saved = { ...conversation, title: 'Review the notes', cwd: real }
   view.update({ history: [saved], historyIdentity: [saved] })
@@ -3332,11 +3385,11 @@ it('a Team menu opens the canonical Run again question and retains saved-Flow er
   expect(view.store.openTeamRoom).not.toHaveBeenCalled()
 })
 
-it('a running Team menu stops only after the canonical confirmation, including without kept Seats', async () => {
+it.each(['running', 'stalled'] as const)('a %s Team menu stops only after the canonical confirmation, including without kept Seats', async state => {
   const board = room({ id: 'stop-menu', name: 'Build' })
   const stopFlowExecution = vi.fn(async () => ({}) as never)
   const view = treeWith([board], [], [], {}, undefined, null, new Map([[board.id, triggerGoalView(board)]]), { stopFlowExecution })
-  view.update({ flowExecutions: new Map([['running-run', { id: 'running-run', goal: board.id, state: 'running', rounds: [],
+  view.update({ flowExecutions: new Map([['running-run', { id: 'running-run', goal: board.id, state, rounds: [],
     document: { format: 'agents', flow: { version: 2, name: 'Build', roles: [], rules: [], inputs: [], seed: { role: 'builder', title: 'Build' }, messaging: 'board-only', wait: 240 } },
   } as unknown as FlowExecution]]) })
   act(() => roomRow(view.container, board.name).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
@@ -3436,7 +3489,7 @@ it('selects sessions with Cmd and Shift, shows bulk actions and clears with Esca
   act(() => button('one').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
   act(() => button('two').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
   act(() => button('three').click())
-  expect(store.openSession).toHaveBeenCalledWith(rows[2]!.id, { runtime: rows[2]!.runtime })
+  expect(store.openSession).toHaveBeenCalledWith(rows[2]!.id, { runtime: rows[2]!.runtime, browsing: true })
   expect(tree.querySelector('[aria-label="Manage selected conversations"]')).toBeNull()
 })
 

@@ -240,6 +240,17 @@ it.each(['assign', 'release', 'wrap', 'cite'] as const)('keeps the acknowledged 
   expect(wire.mock.calls.slice(3).map(([method]) => method)).toEqual(action === 'release' ? ['goal/release', 'goal/read'] : [`goal/${action}`])
 })
 
+it('stops a Seat over its own method and reads the Team again, refused or not', async () => {
+  const wire = vi.spyOn(store.transport, 'request')
+    .mockRejectedValueOnce(new Error('The turn could not be ended.')).mockResolvedValueOnce(view('team', 2))
+    .mockResolvedValueOnce(null).mockResolvedValueOnce(view('team', 3))
+  await expect(store.stopSeat('team', 'seat-7')).rejects.toThrow('The turn could not be ended.')
+  expect(store.getSnapshot().goals.get('team')?.goal.revision).toBe(2)
+  await store.stopSeat('team', 'seat-7')
+  expect(store.getSnapshot().goals.get('team')?.goal.revision).toBe(3)
+  expect(wire.mock.calls.filter(([method]) => method === 'goal/seat/stop')).toEqual(Array(2).fill(['goal/seat/stop', { goal: 'team', seat: 'seat-7' }]))
+})
+
 it('refreshes a refused release to find its closed Seat even when no notification arrives', async () => {
   const failed = { ...view('team', 2), retryRelease: { seat: 'closed-7', label: 'Reviewer' }, problem: 'Card storage unavailable.' }
   const wire = vi.spyOn(store.transport, 'request')

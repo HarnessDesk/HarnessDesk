@@ -1,7 +1,7 @@
 import type { AgentItem, FileChange } from './items.js'
 import type { Session } from './session.js'
 import { currentTurn } from './reduce.js'
-import { bareToolName, toolSentence } from './tool-names.js'
+import { bareToolName, isPlanTool, toolSentence } from './tool-names.js'
 
 export const PATH_KEYS = ['file_path', 'filePath', 'path', 'target_file', 'notebook_path', 'file']
 const EDIT_KEYS = [
@@ -241,6 +241,9 @@ export function doingSentence(doing: SeatDoing, sentences: ReadonlyMap<string, s
     case 'search': return 'Searching files'
     case 'tool': return 'Using a tool'
   }
-  const sentence = toolSentence(generic ? tool.slice(GENERIC_TOOL_PREFIX.length) : tool, sentences)
+  const name = generic ? tool.slice(GENERIC_TOOL_PREFIX.length) : tool
+  // Every agent has a plan tool and none agree on its name, so the name is never the words.
+  if (isPlanTool(name)) return 'Updating the plan'
+  const sentence = toolSentence(name, sentences)
   return /[\n\r\x00-\x1f<>`$=]|:\/\//.test(sentence) ? 'Using a tool' : sentence
 }

@@ -10,6 +10,7 @@ import { compareClaimCheckouts } from '../claim-checkouts.js'
 import { evidenceRecordOf } from '../evidence/records.js'
 import type { RememberedMember } from './migration.js'
 import type { GoalOperation } from './operations.js'
+import { syncDirectory } from '../directory-sync.js'
 
 export interface GoalDocument {
   readonly version: 1
@@ -73,14 +74,7 @@ export const goalFile = (id: string): string => {
     : `h-${createHash('sha256').update(id).digest('hex')}.json`
 }
 
-export async function syncDirectory(folder: string): Promise<void> {
-  const handle = await open(folder, 'r')
-  try {
-    await handle.sync()
-  } finally {
-    await handle.close()
-  }
-}
+export { syncDirectory }
 
 /** A rename may already have landed when its directory sync fails. The caller must stop writing. */
 export async function atomicJson(file: string, value: unknown): Promise<void> {

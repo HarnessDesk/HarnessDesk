@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 
 import { HeldInput, interruptible, milliseconds, pause, type Motion, type MotionOptions, type SmallPicture } from './browser-input.js'
+import { prepareSignIn, type PreparedSignIn } from './browser-sign-in.js'
 import { HeldDownloads } from './browser-downloads.js'
 import { PAGE_HELPERS, callHelper } from './browser-page.js'
 import {
@@ -297,6 +298,9 @@ export const browserSettings = (): BrowserSettings => settings
  * `docs/browser-control.md`.
  */
 export interface BrowserAccess {
+  signIn?(page: PreparedSignIn, username: string | undefined, identity: BrowserIdentity, signal?: AbortSignal):
+    Promise<{ site: string; username: string; filled: readonly string[] }>
+  redactor?(identity: BrowserIdentity): (text: string) => string
   actionSignal?(identity: BrowserIdentity): AbortSignal | undefined
   /**
    * Resolves when the call may go on; rejects with a sentence the agent can
@@ -988,6 +992,19 @@ export class BrowserService extends Service {
       swept = true
       sweepAbandonedPdfFolders()
     }
+  }
+
+  async signIn(username?: string) {
+    this.runtime.owner(this.ctx).gate.assertBrowser()
+    if (currentActor() !== 'agent' || !access?.signIn || !installedEngine || settingsFor(scopes.current()).placement !== 'pane') {
+      throw new Error('Use a saved sign-in in the built-in browser.')
+    }
+    const identity = currentBrowserIdentity(true)!
+    const cdp = await this.reach({ inPlace: true })
+    const page = await prepareSignIn(cdp)
+    const result = await access.signIn(page, username, identity, cdp.actionSignal)
+    if (result.filled.length) await pause(250, cdp.actionSignal)
+    return result
   }
 
   /**

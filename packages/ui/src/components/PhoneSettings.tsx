@@ -227,19 +227,23 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
   const turning = actions.turning ?? null
   const missing = !screen.permissions.screenRecording || !screen.permissions.accessibility
   const session = screen.session
+  // A computer that cannot share its apps says why, on or off, and offers nothing to turn on; what is already on can
+  // still be turned off. Its Use apps list stays only while a phone still holds the permission.
+  const unsupported = screen.reason === 'macos'
+  const listed = unsupported ? devices.some(device => device.tiers.includes('screen')) : devices.length > 0
   return <Section title="This computer's apps">
     <Rows>
       {/* With phones listed, Turning on / off is said in the note above their switches, so this row keeps its height. */}
-      <Row title={SWITCH_LABEL} desc={devices.length > 0 ? SWITCH_DESC : turning === true ? SWITCH_TURNING_ON : turning === false ? SWITCH_TURNING_OFF
-        : screen.enabled ? SWITCH_NO_PHONE : screen.offWithLastPhone ? SWITCH_OFF_WITH_LAST_PHONE : SWITCH_DESC}
+      <Row title={SWITCH_LABEL} desc={listed ? SWITCH_DESC : turning === true ? SWITCH_TURNING_ON : turning === false ? SWITCH_TURNING_OFF
+        : unsupported ? SWITCH_DESC : screen.enabled ? SWITCH_NO_PHONE : screen.offWithLastPhone ? SWITCH_OFF_WITH_LAST_PHONE : SWITCH_DESC}
         control={<InlineParts>{turning != null && <Spinner size="sm" aria-hidden />}
-          <Switch aria-label={SWITCH_LABEL} aria-busy={turning != null} checked={turning ?? screen.enabled} disabled={busy} onCheckedChange={enabled => actions.onEnable(enabled)} /></InlineParts>} />
+          <Switch aria-label={SWITCH_LABEL} aria-busy={turning != null} checked={turning ?? screen.enabled} disabled={busy || (unsupported && !screen.enabled)} onCheckedChange={enabled => actions.onEnable(enabled)} /></InlineParts>} />
       {session && <Row title={`${session.deviceName} is using ${session.app}`} desc={session.title || undefined} truncateDesc
         control={<Button variant="outline" disabled={busy} onClick={actions.onStop}>Stop</Button>} />}
     </Rows>
     {/* Right under the desk's switch, and there whether or not it is on: turning the switch on enables these in place
         rather than adding a list that moves the page under the pointer. */}
-    {devices.length > 0 && <div>
+    {listed && <div>
       <SectionHead name="Use apps" level="label" />
       <Text role="meta" ink="secondary" aria-live="polite">{turning === true ? SWITCH_TURNING_ON : turning === false ? SWITCH_TURNING_OFF
         : screen.enabled ? USE_APPS_CHOOSE : devices.some(device => device.tiers.includes('screen')) ? USE_APPS_ONLY_THIS : USE_APPS_NEEDS_SWITCH}</Text>
@@ -248,12 +252,12 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
         // Named as the act on that phone, so it never reads as a second copy of
         // the computer's own switch above (blind test round 21).
         return <Row key={device.id} title={useAppsLabel(device.name)}
-          control={<Switch aria-label={useAppsLabel(device.name)} checked={allowed} disabled={busy || turning != null}
+          control={<Switch aria-label={useAppsLabel(device.name)} checked={allowed} disabled={busy || turning != null || (unsupported && !allowed)}
             onCheckedChange={next => next && !screen.enabled ? actions.onUseApps(device, true, true) : actions.onUseApps(device, next)} />} />
       })}</Rows>
     </div>}
-    {screen.enabled && screen.reason === 'macos' && <Banner tone="warning">This computer needs macOS 14 or later to share its apps with a phone.</Banner>}
-    {screen.enabled && screen.reason !== 'macos' && missing && <div>
+    {unsupported && <Banner tone="warning">This computer needs macOS 14 or later to share its apps with a phone.</Banner>}
+    {screen.enabled && !unsupported && missing && <div>
       <SectionHead name="macOS permissions" level="label" />
       <Rows>{(['screenRecording', 'accessibility'] as const).map(permission => {
         const granted = screen.permissions[permission]
@@ -426,6 +430,12 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
     }} />
 }
 
+/**
+ * The match code both screens show while a phone asks to join: the device id's first eight characters, as they are,
+ * in two groups of four parted by a thin space, the way the phone sets them, so the two read the same at a glance.
+ */
+export const phoneMatchCode = (deviceId: string): string => `${deviceId.slice(0, 4)}\u2009${deviceId.slice(4, 8)}`
+
 /** A phone is asking to join. Whatever page is open, the person at the desk is asked once. */
 export const PhoneAsk = () => {
   const { store, state, busy, run, error } = usePhone()
@@ -433,8 +443,9 @@ export const PhoneAsk = () => {
   if (!ask) return null
   return <ConfirmDialog title="Allow this phone?" confirmLabel="Allow" cancelLabel="Not now" busy={busy}
     onConfirm={() => void run(() => store.phone.allow(ask.id))} onCancel={() => void run(() => store.phone.deny(ask.id))}>
-    <Text role="prose">Match on both screens <strong>{ask.deviceId.slice(0, 8)}</strong></Text>
-    <Text role="prose">{ask.name} showed this desk's pairing code. {PHONE_ALLOW_WORDS}</Text>
+    <Text as="p" role="prose">{ask.name} showed this desk's pairing code. Match on both screens:</Text>
+    <Text as="p" role="page"><CodeText as="code" size="inherit">{phoneMatchCode(ask.deviceId)}</CodeText></Text>
+    <Text as="p" role="prose">{PHONE_ALLOW_WORDS}</Text>
     {error && <Banner role="alert" tone="warning">{error}</Banner>}
   </ConfirmDialog>
 }

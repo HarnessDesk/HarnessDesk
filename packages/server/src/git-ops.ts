@@ -336,6 +336,9 @@ export const reapplyTurn = async (root: string, turn: Turn): Promise<string[]> =
   (await applyTurn(root, turn, 'redo')).files
 
 const describeGit = (error: unknown): string => {
+  // No Git on this computer: say that, not the name of the call that failed.
+  const failure = error as NodeJS.ErrnoException | null
+  if (failure?.code === 'ENOENT' && failure.syscall === 'spawn git') return 'Git is not installed'
   const text = error instanceof Error ? error.message : String(error)
   // execFile puts git's stderr into the message after the command line; keep the reason.
   const line = text
@@ -477,8 +480,8 @@ export const topLevel = async (root: string, signal?: AbortSignal): Promise<stri
  * not of the folder. The confinement uses it to tell "inside what the user
  * opened" from "git led out to a repository nobody opened."
  */
-export const commonDir = async (root: string, signal?: AbortSignal): Promise<string | null> => {
-  const out = await repositoryPath(root, '--git-common-dir', signal)
+export const commonDir = async (root: string, signal?: AbortSignal, { requireGit = false } = {}): Promise<string | null> => {
+  const out = await repositoryPath(root, '--git-common-dir', signal, requireGit)
   if (out === null) return null
   try {
     const path = await realpath(out)
@@ -495,12 +498,21 @@ export const checkedTopLevel = (root: string, signal: AbortSignal): Promise<stri
 
 export const GIT_LOOKUP_RETRY = 'Git could not confirm which repository this folder belongs to. Try again.'
 
+class GitNotInstalledError extends Error {
+  readonly wireCode = 'gitNotInstalled'
+
+  constructor(cause: unknown) {
+    super('Git is not installed.', { cause })
+  }
+}
+
 /**
- * Only an absent root or Git's ordinary no-repository answer establishes absence.
- * A root this account may not enter is neither, and not a Git failure either: Git
- * is never run there, and the refusal says what the disk said (`folder-absence`).
+ * Folder operations can continue without Git. Operations that will run another
+ * Git command require a working Git to check the repository first.
+ * A root this account may not enter is refused before Git runs. The refusal
+ * says what the disk said (`folder-absence`).
  */
-const repositoryPath = async (root: string, field: string, signal?: AbortSignal): Promise<string | null> => {
+const repositoryPath = async (root: string, field: string, signal?: AbortSignal, requireGit = false): Promise<string | null> => {
   try {
     signal?.throwIfAborted()
     try {
@@ -524,6 +536,12 @@ const repositoryPath = async (root: string, field: string, signal?: AbortSignal)
     } catch (cause) {
       signal?.throwIfAborted()
       const failure = cause as { code?: unknown; stderr?: string }
+      // execFile runs without a shell. Node reports a missing binary as ENOENT
+      // on Windows as well, and Git's working folder is an argument, not spawn's cwd.
+      if (failure.code === 'ENOENT') {
+        if (requireGit) throw new GitNotInstalledError(cause)
+        return null
+      }
       if (failure.code === 128 &&
         failure.stderr?.trim().startsWith('fatal: not a git repository')) return null
       throw cause
@@ -534,7 +552,7 @@ const repositoryPath = async (root: string, field: string, signal?: AbortSignal)
     if (!isAbsolute(out)) throw new Error('Git did not return an absolute repository path.')
     return out
   } catch (cause) {
-    if (cause instanceof FolderAbsentError) throw cause
+    if (cause instanceof FolderAbsentError || cause instanceof GitNotInstalledError) throw cause
     throw new Error(GIT_LOOKUP_RETRY, { cause })
   }
 }

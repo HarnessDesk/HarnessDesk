@@ -49,8 +49,10 @@ content edges, and 12px between row text and a one-line trailing value.
 Action menus give every row an icon, including destructive rows in danger
 ink; choice menus have no row icons and put the selected check at the end.
 Agent/account lists show each entry's mark. Labels are unique and group
-labels have no icons. Permissions keep visible reasons only for Full access
-and Never ask; a model update is one row with its command in the title.
+labels have no icons. Permission levels are names with their sentence on
+hover, and the widest ones (`risk: 'high'`, such as Full access and Never
+ask) wear a Risky chip; a model update is one row with its command in the
+title.
 The popup-wall contract enforces the full rule in docs/design.md.
 
 ## Foundation
@@ -77,9 +79,9 @@ Geist carries the interface, bundled at packages/ui/src/assets/fonts and never f
 | `--hd-font-activity` | `-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif` |
 | `--hd-activity-label-weight` | `500` |
 | `--hd-activity-label-ink` | `color-mix(in srgb, rgb(27, 27, 27) 68%, rgb(255, 255, 255))` |
-| `--hd-font-code` | `ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei'` |
+| `--hd-font-code` | `ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', 'Noto Sans Mono', 'Ubuntu Mono', 'PingFang SC', 'Microsoft YaHei'` |
 | `--hdp-font-family` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
-| `--hdp-font-family-code` | `ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei'` |
+| `--hdp-font-family-code` | `ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', 'Noto Sans Mono', 'Ubuntu Mono', 'PingFang SC', 'Microsoft YaHei'` |
 | `--hd-font-display` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
 | `--hd-font-heading` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
 | `--hd-tracking-heading` | `-0.01em` |
@@ -1274,6 +1276,39 @@ start to now (or the last end). A working bar reaches the right edge and
 breathes; a finished one is its outcome's colour. Lanes are data geometry —
 their offsets are the measured times, not a layout.
 
+### `AppMark`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+An app's icon, drawn as a mask in the desk's own ink: a plugin names the
+shape, never the colour, so it sits in the sidebar like every other row and
+follows the theme. Without a drawable icon it draws `fallback`.
+
+### `AppStage`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+The whole main area under the desk's own top bar. `notice` is the desk's
+own line above the page, such as being offline, never the page's; the page
+fills the place below it, and a state the desk draws there covers the page
+and never the notice.
+
+### `AppGuest`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+The page itself, in Electron's guest tag (JSX has no type for it, so it is
+made by name, as `ToolPaneGuest` makes the browser pane's). `ref` reaches
+the tag, for the screen to learn which guest it is.
+
+### `AppCover`
+
+`packages/ui/src/design/patterns/AppScreen.tsx`
+
+A state the desk draws in the page's place: refused, stopped, starting, not
+answering, not available here. The page under it is not drawn
+(`AppGuest` with `under="cover"`), so nothing it paints sits beside it.
+
 ### `ApprovalReason`
 
 `packages/ui/src/design/patterns/ApprovalDialog.tsx`
@@ -1579,7 +1614,9 @@ that stays shown while the tick is up hears about it through
 
 Where the copy is the row's main action rather than a convenience beside
 some text, `caption` gives it words ("Copy link"), drawn as an outline
-button that reads "Copied" for the same moment.
+button that reads "Copied" for the same moment. Among a banner's actions it
+takes their shape instead: `action` is `primary` or `secondary`, drawn as
+`BannerAction` draws them, at the banner's small size.
 
 ### `CustomizeTabs`
 
@@ -1974,8 +2011,8 @@ find bar has taught people — so the pattern answers them and the screen only
 says what each one does to its own content. The browser pane and a
 conversation wear the same bar; what they look for is theirs.
 
-The count reads `n/total`, "No results" for a query nothing matches, and
-nothing at all before there is a query. It is a polite live region.
+The count reads `n/total` when the ordinal is known. A capped count gets a
+trailing plus sign. Empty queries and missing matches have their own states.
 
 ### `FixedShell`
 
@@ -2063,6 +2100,30 @@ The frozen Flow on the shared read-only canvas, with recorded state and an acces
 `packages/ui/src/design/patterns/FlowGraph.tsx`
 
 Editable seats inside a measured Flow node, with the same header and control edges for every role.
+
+### `FlowHostFacts`
+
+`packages/ui/src/design/patterns/FlowHostFacts.tsx`
+
+The host-owned part of a Task, including the job or decision and its result.
+
+### `FlowHostPreview`
+
+`packages/ui/src/design/patterns/FlowHostFacts.tsx`
+
+What the host will run and how the project's consent policy will apply.
+
+### `FlowConsentFacts`
+
+`packages/ui/src/design/patterns/FlowHostFacts.tsx`
+
+The recorded action and its target, with decisions offered only on a live question.
+
+### `FlowOutputFacts`
+
+`packages/ui/src/design/patterns/FlowHostFacts.tsx`
+
+The recorded outcome with result data and artifact availability.
 
 ### `words`
 
@@ -2303,6 +2364,26 @@ A complete short explanation for a record. Longer diagnostics stay available on 
 
 A single-line warning or error with an explanation on hover and in the accessible name.
 
+### `MenuGroup`
+
+`packages/ui/src/design/patterns/Menu.tsx`
+
+Rows refused for one reason, which the group says once (AGENTS.md rule 9).
+
+With a `refusal`, the group opens on it as one `MenuNote`, and every row
+inside — `MenuItem`, `MenuToggle`, `Submenu` — is off with no line of its
+own. The reason stays each row's: it is the row's hover, and the note is
+its accessible description, so the arrows still stop on a refused row and a
+screen reader still says why. Without one the group draws nothing and its
+rows are as they would be anywhere else, so a screen can wrap its rows in
+a group for the state that refuses them all and leave it there.
+
+While the group refuses, a row's own reason (`disabled`) is not shown: the
+group's is the one that holds. A group inside a refusing one adds nothing.
+A row the reason does not touch belongs outside the group; when one comes
+first, the group opens on a rule, so its note does not read as that row's
+second line.
+
 ### `MenuAccountGroup`
 
 `packages/ui/src/design/patterns/Menu.tsx`
@@ -2419,6 +2500,9 @@ The short status lines over a composer — who is working, what sending does
 besides send — as one tinted strip rather than loose sentences on the
 page's own ground. It styles its direct children, so any line can ride in
 it, and two or more join: no gap, only the outer corners round.
+
+`plain` draws no strip, for lines that read on from a transcript. `floating`
+puts them on one card as wide as their words, for a composer over tiles.
 
 ### `NoticeStrip`
 
@@ -3127,6 +3211,13 @@ One line of `DescLines`: a mark, the name, then what is true of it.
 
 Inline parts of one value, wrapped together with the shared chip gap.
 
+### `InlineName`
+
+`packages/ui/src/design/patterns/Settings.tsx`
+
+A folder, a branch or a Flow as a row's value: one line, cut at its end and whole on hover while it is cut. `trail`
+is a word about it (a "worktree" chip) that keeps its place beside the cut name.
+
 ### `SettingsBack`
 
 `packages/ui/src/design/patterns/Settings.tsx`
@@ -3245,6 +3336,19 @@ note (`ToolProse`), buttons (`ToolBodyControls`). A bare `Button`, `Text` or
 `packages/ui/src/design/patterns/ToolBody.tsx`
 
 The rest of a card behind one quiet line: "All facts", "Show all".
+
+### `ToolRow`
+
+`packages/ui/src/design/patterns/ToolBody.tsx`
+
+One thing in a card, on one line: its mark, its name, a short reading and an
+action, with whatever else there is to read behind the row.
+
+It is `ToolFold`'s row with a place for an action. The whole row opens it,
+and the chevron, the reading and the action keep the card's trailing edge, so
+the rows of every card end in the same columns. The name gives way first:
+it truncates, is whole on hover, and is whole on the row once that is open.
+`detail` is an earned second line, on the name's edge.
 
 ### `ToolGroup`
 
@@ -3367,7 +3471,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1900 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1898 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
@@ -3433,6 +3537,10 @@ before anyone edits the source.
 | `plugins-capabilities` | 14 | 1 | 0 |
 | `plugins-detail` | 5 | 1 | 0 |
 | `plugins-failed` | 4 | 1 | 0 |
+| `plugins-stopped` | 2 | 0 | 0 |
+| `plugins-secrets` | 2 | 0 | 0 |
+| `plugins-from-source` | 2 | 0 | 0 |
+| `plugins-project` | 2 | 0 | 0 |
 | `dashboard-overview` | 17 | 2 | 0 |
 | `dashboard-plans` | 9 | 5 | 0 |
 | `dashboard-spend` | 6 | 2 | 1 |
@@ -3474,4 +3582,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 727 | 162 | 11 |
+| **total** | 735 | 162 | 11 |

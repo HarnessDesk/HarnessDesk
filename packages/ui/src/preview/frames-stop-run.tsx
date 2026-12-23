@@ -6,6 +6,7 @@ import { previewStore } from './harness'
 import { useMemo, useRef, useState } from 'react'
 import { sessionKey, type FlowExecution } from '@harnessdesk/protocol'
 import { StopRunDialog, StopRunFailure, type StopRunSeat } from '../components/StopRunDialog'
+import { StopSeatDialog } from '../components/StopSeatDialog'
 import { RunWorkspace } from '../components/RunWorkspace'
 import { TeamOverview } from '../components/TeamOverview'
 import { runTimeline } from '../lib/run-timeline'
@@ -27,7 +28,7 @@ const SEATS: readonly StopRunSeat[] = [
 ]
 const CLEANUP_FAILURE = { reason: 'The brief changed.', message: 'The Run stopped, but one Seat could not be released. Try again to finish stopping it.' }
 
-export const STOP_RUN_DIALOG_STATES = ['default', 'cleanup'] as const
+export const STOP_RUN_DIALOG_STATES = ['default', 'cleanup', 'seat', 'seat-card'] as const
 type StopRunDialogScene = typeof STOP_RUN_DIALOG_STATES[number]
 
 /** The census sweeps this dial; a direct query opens either question on load. */
@@ -39,7 +40,9 @@ export const StopRunDialogFrames = ({ scene }: { scene?: StopRunDialogScene }) =
         {['off', ...STOP_RUN_DIALOG_STATES].map(state => <option key={state} value={state}>{state}</option>)}
       </NativeSelect>
     </label></div>
-    {shown && <StopRunDialog key={shown} seats={SEATS} ended={shown === 'cleanup'}
+    {(shown === 'seat' || shown === 'seat-card') && <StopSeatDialog key={shown} name="Alpha" busy interrupt card={shown === 'seat-card' ? 3 : null}
+      onStop={async () => {}} onClose={() => setShown(null)} />}
+    {(shown === 'default' || shown === 'cleanup') && <StopRunDialog key={shown} seats={SEATS} ended={shown === 'cleanup'}
       failure={shown === 'cleanup' ? CLEANUP_FAILURE : undefined}
       onStop={async () => {}} onClose={() => setShown(null)} />}
   </Boundary>

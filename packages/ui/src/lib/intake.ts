@@ -84,11 +84,18 @@ export const triggerRowWords = (definition: TriggerDefinition, leadName: string 
   return { title: `${triggerWhenWords(definition)}, ${action}`, facts: `${definition.id} · ${times}` }
 }
 
-/** A trigger's budget, in one line: "Up to $5, 3 rounds, 4 hours; stops after 2 rounds with no progress." */
-export const triggerBudgetWords = (budget: TriggerBudget): string => {
+/**
+ * A trigger's budget, in one line: "Up to $5, 3 rounds, 4 hours; stops after 2 rounds with no progress." With every
+ * seat paid by a plan the dollars are left out: that work may never have a figure, so they are no promise.
+ */
+export const triggerBudgetWords = (budget: TriggerBudget, everySeatByPlan = false): string => {
   const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
-  return `Up to $${budget.usd}, ${plural(budget.rounds, 'round')}, ${plural(budget.hours, 'hour')}; stops after ${plural(budget.withoutProgress, 'round')} with no progress.`
+  return `Up to ${everySeatByPlan ? '' : `$${budget.usd}, `}${plural(budget.rounds, 'round')}, ${plural(budget.hours, 'hour')}; stops after ${plural(budget.withoutProgress, 'round')} with no progress.`
 }
+
+/** What the dollar limit means for the seats a plan pays for, before a person arms the trigger. */
+export const triggerPlanWords = (budget: TriggerBudget, names: readonly string[]): string =>
+  `${names.join(' and ')} ${names.length === 1 ? 'is' : 'are'} billed by a plan. The run stops when the plan has no allowance left, or when what is left cannot be read. The $${budget.usd} limit counts only a cost that is reported.`
 
 /** What became of one firing, for a project's visible history — a duplicate is always named as such. */
 export const triggerSkipWords = (firing: TriggerFiring): string => {
@@ -139,7 +146,7 @@ export const originHoverWords = (status: TriggerGoalStatus, heading?: string): s
  * of it starts from.
  */
 export interface BudgetMeterWords {
-  /** Null when the host cannot read the spend — which is not nothing spent: the host stops the run on it. */
+  /** Null when the host cannot read the spend — which is not nothing spent: the host stops the run on it, unless a plan pays for it (`TriggerBudgetState.planBilled`). */
   readonly spentUsd: number | null
   readonly totalUsd: number
   readonly leftUsd: number | null

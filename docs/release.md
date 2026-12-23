@@ -108,7 +108,8 @@ node script/release.mjs bump <version>
 Run this on `development` before opening the release PR. It bumps exactly two
 `package.json` files — the root and
 `packages/desktop/package.json` — and rewrites the `DOWNLOAD` constant in
-`packages/ui/site-demo/fake-host.ts` to point at the new arm64 DMG.
+`packages/ui/site-demo/fake-host.ts` to point at the new arm64 DMG. A beta
+leaves that link on the last finished release: the website does not offer betas.
 
 Nothing else moves. Every other `packages/*/package.json` stays at whatever
 it says by convention and is not the app's version; neither is `store.ts`'s
@@ -243,6 +244,13 @@ pnpm --dir packages/desktop run dist:notarized
 
 runs the preflight check, `electron-builder --mac --publish never
 -c.mac.notarize=true` for both `arm64` and `x64`, then staples each DMG.
+pnpm installs the agent SDK's native binary for the build machine only, so
+`beforePack` stages the target's under `packages/desktop/.agent-sdk` before
+each architecture is packed: it copies the installed package when it matches,
+and otherwise downloads it from the npm registry and checks it against the
+integrity in `pnpm-lock.yaml`. The packaged smoke in step 5 fails an app whose
+agent binary is not its own architecture's.
+
 Roughly 20–30 minutes end to end, two notarization round trips with Apple.
 No password prompt: the identity and credentials are already in the
 keychain, found by `preflight-notarize.mjs` before the build starts.
@@ -275,7 +283,11 @@ independent check a person clicking the DMG will actually run. It then mounts
 each DMG read-only and requires the app inside to carry
 `Contents/Resources/ui/index.html` and to say, in its `Info.plist`'s
 `CFBundleShortVersionString`, the version `packages/desktop/package.json`
-says, before the iOS helper checks below.
+says, before the iOS helper checks below. The app's `app.asar` may hold only
+`electron`, `node_modules` and `package.json`: anything else means
+electron-builder packed the folder rather than the app, which is how the first
+0.8.0-beta.1 build grew by 250 MB. Compare the download sizes with the last
+release's too.
 
 `verify-artifacts` proves the artifacts are signed and notarized, not that the
 app runs: 0.7.1 passed every one of those checks. `smoke-artifacts` is the
@@ -375,6 +387,32 @@ gh api repos/HarnessDesk/HarnessDesk/releases/latest --jq .tag_name
 The second command must print `v<version>`: that endpoint is what installed
 apps update from.
 
+### A beta
+
+A beta is versioned `X.Y.Z-beta.N` (`node script/release.mjs bump 0.8.0-beta.1`)
+and goes through every step above, with the same gates. Only the last command
+differs: publish it as a prerelease, and leave the latest release where it is.
+
+```
+gh release edit v<version> --draft=false --prerelease --latest=false
+gh api repos/HarnessDesk/HarnessDesk/releases/latest --jq .tag_name
+```
+
+The second command must still print the last finished release. A beta reaches
+only an install whose **Settings › General › Updates to get** is Beta, or that
+was installed from a beta (`packages/desktop/electron/update-lines.mjs`). It is
+offered the highest version published, beta or finished, so a repair to the
+finished line does not hide a beta. The site's download links stay on the
+finished release.
+
+A beta is cut from the commit of `development` whose full CI run passed, not
+from a merge into `main`; `--target` names that commit. Every merge into `main`
+is still a finished release. A repair to the finished line is made on a branch
+from its tag, merged into `main`, released, and then merged into `development`.
+
+To withdraw a beta, delete its `latest-mac.yml` from the release and publish the
+next one: installs skip a version with no update file.
+
 **Never paste the raw `dist:notarized` build log anywhere public.** It
 prints the signing identity's organization name in the `electron-builder`
 "signing" line, and that name should not appear in a PR, an issue, or a
@@ -390,11 +428,18 @@ anything else, is to take the release out of that path:
 gh release edit v<version> --prerelease --latest=false
 ```
 
-That stops auto-update from offering it at once, and every download link
-keeps working, so a page or a post that points at it does not break.
+That stops auto-update from offering it on the finished line at once, and every
+download link keeps working, so a page or a post that points at it does not
+break. An install on the beta line reads the list of releases instead, so take
+the update file away as well; the re-upload below puts it back:
+
+```
+gh release delete-asset v<version> latest-mac.yml --yes
+```
 
 It does nothing for anyone who already installed the broken build, and
-neither does anything that follows: auto-update cannot reach them. A build
+neither does anything that follows: auto-update never moves an install back to
+an older version, whose build would refuse the newer session database. A build
 like 0.7.1 quits at the missing-interface check in
 `packages/desktop/electron/main.mjs` before `attachAppUpdates` ever runs, and
 even an app that does run its updater would not be offered the same version
@@ -458,7 +503,8 @@ without full Xcode warn and stay usable. Packaging requires a successful build
 for its selected architecture. `packages/desktop/script/before-pack.mjs` also preserves the
 existing pinned Lead runtime preparation. `HARNESSDESK_NO_DOWNLOADS=1` refuses
 packing if that verified Lead cache is absent. Last, it refuses packing when any
-`build.extraResources` source is missing or an empty directory, holds none of
+`build.extraResources` source, with the target platform's own `build.mac` or
+`build.win` entries, is missing or an empty directory, holds none of
 the literal paths its `filter` names, or when `packages/ui/dist` has no
 `index.html` (step 4 says why).
 
@@ -491,3 +537,110 @@ uniqueness checks still run for both artifacts. Artifact verification checks
 that the signed resource is the only helper in the bundle. If detach fails,
 verification retries once and retains the mount rather than removing a mounted
 volume; detach the reported verification mount before removing its empty folder.
+
+## Windows build (unsigned)
+
+The Windows app is an unsigned NSIS installer for x64,
+`HarnessDesk-<version>-x64-setup.exe`, installed per user with a choice of
+folder. It is not part of a release: `release.yml` and this document publish
+macOS only, and the updater stays off on Windows (`FEED_PLATFORMS` in
+`packages/desktop/electron/app-updates.mjs`) until a release carries a Windows
+feed.
+
+`.github/workflows/windows.yml` builds it on `windows-latest` when the shell,
+the host or another package the desk runs on its way to a window changes, and
+on demand, then runs
+`packages/desktop/script/smoke-windows-linux.mjs` against the packed app: the desk
+starts, a project opens, a conversation on a scripted agent answers and shows
+in the transcript, a setting changes, Settings › Mobile pairs a simulated
+phone over the network address, and the macOS-only features say they are off.
+The run's `harnessdesk-windows-x64` artifact holds the installer and the smoke
+record.
+
+It builds on Windows because pnpm installs only the host platform's copy of
+each agent SDK's native binary. On a Mac,
+`pnpm --filter @harnessdesk/desktop run pack:win` cross-packs a
+`release/win-unpacked` folder in under a minute without wine, which is enough
+to check the layout, but that app carries no Windows agent binary. On Windows,
+`pnpm --filter @harnessdesk/desktop run dist:win` makes the installer.
+
+`beforePack` fetches the pinned Node `win-x64` zip, checks its SHA-256 against
+`LEAD_NODE.sha256.win32.x64`, and keeps `node.exe` and `LICENSE` in
+`.lead-node/win32-x64`, packed as `resources\lead-node\node.exe`. The macOS
+helpers are not built or packed.
+
+**SmartScreen.** An unsigned installer meets *Windows protected your PC*: choose
+**More info**, then **Run anyway**. Expect that on every new build until it is
+signed.
+
+**Off on Windows, and why.** Computer use, the phone's view of this computer's
+apps and the iOS simulator need macOS helpers, and the host reports them
+unavailable with the reason. Keeping agents running in the menu bar is a macOS
+convention; on Windows closing the last window quits. The command-line
+launcher and the client door it talks to are not offered, because the door's
+access check relies on POSIX file ownership. For the same reason the tool
+gateway does not listen (`toolGatewayListens` in
+`packages/server/src/tool-gateway.ts`), so agents run without the desk's own
+tools, as they do when the tool bridge is missing; Codex's in-process tools
+are unaffected. Git steering's stand-ins are POSIX shell scripts, which Windows
+does not run from `PATH`, so it does not apply there. Notarization is macOS's.
+
+**A signed Windows release would still need** an Authenticode code-signing
+certificate (or a cloud signing service) wired into electron-builder's `win`
+signing options, a release step that builds on Windows and publishes the
+installer with its `latest.yml` and blockmap, and then `win32` added to
+`FEED_PLATFORMS` so the updater offers it.
+
+## Linux build (unsigned)
+
+The Linux app is an unsigned `.deb` for x64, `HarnessDesk-<version>-amd64.deb`.
+It installs to `/opt/HarnessDesk`, puts `harnessdesk` on the `PATH`, adds a
+desktop entry that opens `harnessdesk://` links, and on Ubuntu 24.04 and later
+installs the AppArmor profile Electron's sandbox needs there. Like the Windows
+build, it is not part of a release, and the updater stays off on Linux
+(`FEED_PLATFORMS`) until a release carries a Linux feed.
+
+`.github/workflows/linux.yml` builds it on `ubuntu-24.04` on the same changes
+as the Windows workflow, and on demand. It installs the package and runs
+`packages/desktop/script/smoke-windows-linux.mjs` against
+`/opt/HarnessDesk/harnessdesk` under `xvfb-run`, with the same nine checks as
+on Windows. It smokes the installed app, not `release/linux-unpacked`, because
+Ubuntu 24.04 restricts unprivileged user namespaces: without the profile the
+package installs, Electron's sandbox stops the app before its first window.
+The run's `harnessdesk-linux-x64` artifact holds the package and the smoke
+record.
+
+Build it on Linux, for the same reason as on Windows: pnpm installs only the
+host platform's agent SDK binary. `pnpm --filter @harnessdesk/desktop run
+dist:linux` makes the package; `pack:linux` makes only the
+`release/linux-unpacked` folder.
+
+`beforePack` fetches the pinned Node `linux-x64` archive, checks its SHA-256
+against `LEAD_NODE.sha256.linux.x64`, and keeps `bin/node` and `LICENSE` in
+`.lead-node/linux-x64`, packed as `resources/lead-node/bin/node`. The macOS
+helpers are not built or packed.
+
+**The keyring.** The desk encrypts what it stores with Electron's
+`safeStorage`, which on Linux needs an unlocked Secret Service keyring (GNOME
+Keyring or KWallet), chosen from the desktop the app starts in. A normal
+desktop sign-in unlocks it. Without one, agent credentials are kept with file
+permissions only (the host reports which), and signing in to a HarnessDesk account
+is refused with a sentence that names the keyring. The desk asks the keyring at
+start the asynchronous way, for three seconds at most (`packages/desktop/electron/keystore.mjs`),
+so a locked keyring that cannot ask for its password no longer holds the window
+for the 20 to 28 seconds the synchronous question waits. The question goes on
+after the wait: a keyring unlocked at its own prompt later is logged, Sign in
+then says to open HarnessDesk again, and the next start uses the keyring. A remote desktop session usually has no unlocked keyring until
+`pam_gnome_keyring` is in its PAM stack. The smoke passes
+`--password-store=basic` so that it never waits on one.
+
+**Off on Linux, and why.** Computer use, the phone's view of this computer's
+apps and the iOS simulator need macOS helpers, and the host reports them
+unavailable with the reason. The menu bar item is a macOS convention, so
+closing the last window quits, as on Windows. The command-line launcher, the
+desk's tool gateway and git steering all work, because they rely only on POSIX
+file ownership and shell scripts.
+
+**A Linux release would still need** a release step that builds on Linux and
+publishes the package with its `latest-linux.yml`, then `linux` added to
+`FEED_PLATFORMS` so the updater offers it.

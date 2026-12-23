@@ -507,6 +507,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const reviewing =
     busy && session !== null && (currentTurn(session)?.items.some((item) => item.type === 'review' && item.phase === 'entered') ?? false)
   const canSteer = runtime.capabilities.steer && !reviewing
+  const countTurnActions = !!session && runtime.capabilities.steer
   const agentName = brandOf(runtime.name)
   const { picker: filePicker, attach: attachImages, dragging, onPaste: pasteImages, dragHandlers } = useImageAttachments({
     acceptsImages,
@@ -587,10 +588,15 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
    * only way to deliver a correction was to type filler beside it.
    */
   const { currentPlan, pendingPlanNote } = usePendingPlan(key, session, planEdits)
+  // An agent whose account has no model to start on refuses every new
+  // conversation; the draft says so and keeps its words rather than send
+  // them into a refusal. The sentence is the runtime's own, naming it.
+  const noModels = !session && !awaitingConversation ? runtime.modelsUnavailable : undefined
   const canSend =
     canType &&
     (Boolean(session) || ready) &&
     !awaitingConversation &&
+    !noModels &&
     // A draft whose first message is still making its conversation holds the
     // next one: sent now, it would make a second conversation beside it.
     !draftStarting &&
@@ -627,11 +633,14 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     setActive(0)
   }, [trigger.kind, items.length])
 
+  // Pressing anything here, or typing, is going to need the agent.
+  const reach = useCallback(() => { if (key) store.reachFor(key) }, [store, key])
   const onChange = useCallback((value: string) => {
+    reach()
     recalled.current = null
     setText(value)
     setTrigger(detectTrigger(value))
-  }, [])
+  }, [reach])
 
   const runCommand = useCallback(
     (command: CommandDefinition) => {
@@ -1184,7 +1193,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const readinessTitle = draftReadiness === 'broken' && health?.state === 'unavailable'
     ? [health.message, health.remediation].filter(Boolean).join(' ')
     : draftReadiness === 'starting' ? 'Waiting for the runtime to start' : undefined
-  const sendTitle = readinessTitle ?? (awaitingConversation
+  const sendTitle = readinessTitle ?? noModels ?? (awaitingConversation
     ? switchingAgent ? 'Waiting for the agent switch to finish' : 'Waiting for the conversation to open'
     : !canSend
       ? undefined
@@ -1217,6 +1226,12 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
         {session && key && <MergeBackNotice key={key} sessionKey={key} />}
         {session && key && <SubagentStrip />}
         {!key && <PromptLinkMarker text={text} />}
+        {noModels && <ComposerNotice message={{
+          id: 'composer-no-models',
+          tone: 'warning',
+          title: noModels,
+          action: { label: 'Open Settings', onSelect: () => store.askSettings('runtimes', String(runtime.id)) },
+        }} />}
         {sendRefusal && sendRefusal.key === key && <ComposerNotice message={{
           id: 'composer-send-refused',
           tone: 'warning',
@@ -1258,6 +1273,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       </>} shell={{
         ...(dragging ? { 'data-dropping': '' } : {}),
         ...dragHandlers,
+        onPointerDownCapture: reach,
       }} after={<>
       <ImageAttachmentPreview images={images} index={preview} onClose={() => setPreview(null)} />
       {activePrompt && (activePrompt.chip?.suggests
@@ -1427,18 +1443,11 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
           <MoreControl />
           <ContextUsage />
           <ModelControl openRef={openModelRef} />
-          {/* The corner acts on the turn: it starts one, or it stops the one
-              running. Stop therefore takes the exact place the send button
-              just occupied, so the pointer that started a turn is already on
-              the control that ends it — and once a turn is running Stop does
-              not move again, whether or not the next message has been typed.
-
-              The message being written is a different kind of thing and is
-              drawn as a different weight, inboard of the corner: filled in
-              the ink colour for Stop, and the accent reserved for the send.
-              Two saturated coins side by side read as two competing primary
-              buttons, which is what this replaces. */}
-          <ComposerTrack name="send" reserveTurnActions={!!session && runtime.capabilities.steer}>
+          {/* Send and Stop share the trailing edge. Actions for the draft
+              grow into the toolbar gap, with folds already counting their
+              width. ComposerTools holds the corner under the pointer so
+              a departing action cannot expose the model picker. */}
+          <ComposerTrack name="send" countTurnActions={countTurnActions}>
           {/* A wrapped Team's conversation draws its refused send only while
               nothing is running: beside a running turn a dead coin would sit
               next to the Stop that works, and the placeholder already says

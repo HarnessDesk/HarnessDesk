@@ -12,6 +12,7 @@ import { sessionKey, splitSessionKey, type RuntimeId, type SessionKey } from '@h
 import { useLeadName } from '../components/use-lead-name'
 import { useLeadPresence } from '../components/LeadAway'
 import { afterPaint } from '../lib/after-paint'
+import { guestPainter } from '../lib/guest-paint'
 import { desktop, isDesktop, onOpenGoal, onOpenSession, onPromptLink, onShortcut, setWindowTitle } from '../lib/desktop'
 import { useFrontBrowserHandoffs } from '../lib/browser-handoff-front'
 import { windowTitleOf } from '../lib/window-title'
@@ -31,8 +32,10 @@ import { Workbench } from '../panels/Workbench'
 import { ShellProvider } from '../panels/views'
 import { Toaster } from '../design'
 import { Notices } from '../components/Notices'
+import { PluginReview } from '../components/PluginReview'
 import { conversationAttention, useConversationOrder } from '../components/SessionTree'
 import { PhoneAsk } from '../components/PhoneSettings'
+import { CommandQuestion } from '../components/CommandQuestion'
 import { CommandPalette } from '../components/CommandPalette'
 import { FolderPicker } from '../components/FolderPicker'
 import { chooseFolderWith } from '../lib/choose-folder'
@@ -96,6 +99,10 @@ export const App = () => {
   const { workspace, workbench, layout, settingsFor, settingsFocus, leadAvailable, seatFix,
     status, preferencesLoaded, runtimes, usage, accountsByRuntime, accountPrefs, health,
     activeRuntime, hideAccountAddresses, commitFor, newWorktreeFor, removeWorktreeFor, raceStart, seatRefusal } = snapshot
+  const { commandQuestion, activeSessionKey } = snapshot
+  useEffect(() => {
+    if (commandQuestion && commandQuestion.at !== activeSessionKey) store.dismissCommandQuestion(commandQuestion.ask.ask)
+  }, [store, commandQuestion, activeSessionKey])
   // Joined to a string, so the menu bar is re-sent when an agent first proves
   // itself, not on every streamed token that changes the session map.
   const provenKey = runtimes.filter(info => hasCompletedTurn(snapshot.sessions, info.id, accountsOnRuntime(accountsByRuntime[info.id], usage, info.id))).map(info => info.id).join('\n')
@@ -232,7 +239,7 @@ export const App = () => {
     const step = stepWalk(walk.current, delta)
     walk.current = step.walk
     const { runtime, id } = splitSessionKey(step.key as SessionKey)
-    void store.openSession(id, { runtime })
+    void store.openSession(id, { runtime, browsing: true })
   }, [store])
 
   // Menu commands and in-page shortcuts run the same handlers, so there is one
@@ -249,7 +256,7 @@ export const App = () => {
       const openConversation = (key: string | null): void => {
         if (!key) return
         const { runtime, id } = splitSessionKey(key as SessionKey)
-        void store.openSession(id, { runtime })
+        void store.openSession(id, { runtime, browsing: true })
       }
       const jump = /^conversation-(\d)$/.exec(name ?? '')
       if (jump) {
@@ -267,6 +274,9 @@ export const App = () => {
         if (next) openConversation(next)
         else store.notice('info', 'Nothing needs you right now.')
       }
+      // Read as the key is pressed: this handler can be a render behind, and a
+      // Forward straight after Back was dropped as if Settings were still open.
+      const page = store.getSnapshot().workbench.navigation.current.kind
       switch (name) {
         case 'conversation-needs-you':
           goToNeedsYou()
@@ -315,11 +325,11 @@ export const App = () => {
           store.toggleSidebar()
           return
         case 'nav-back':
-          if (workbench.navigation.current.kind === 'settings') void store.leaveSettings()
+          if (page === 'settings') void store.leaveSettings()
           else void store.navigateBack()
           return
         case 'nav-forward':
-          if (workbench.navigation.current.kind !== 'settings') void store.navigateForward()
+          if (page !== 'settings') void store.navigateForward()
           return
         case 'show-changes': {
           // Opening Changes by its key takes the keyboard to the file list; Escape there gives it back (#2398).
@@ -357,11 +367,11 @@ export const App = () => {
         case 'usage':
           // ⌘U toggles, and always across every agent on Overview — a scoped
           // view is something you ask for by pointing at one.
-          if (workbench.navigation.current.kind==='dashboard') store.returnToWork()
+          if (page === 'dashboard') store.returnToWork()
           else openUsage()
           return
         case 'close-pane':
-          if(workbench.navigation.current.kind!=='work')store.returnToWork()
+          if (page !== 'work') store.returnToWork()
           else closeFocused(store, document.activeElement, () => toggleTerminal(store))
           return
         case 'go-to-file': {
@@ -386,7 +396,7 @@ export const App = () => {
           return
       }
     },
-    [store, layout.focused, workspace, workbench.navigation.current, order, openFrontDoor, openSettingsAt, openUsage, chooseFolder, stepRecent],
+    [store, layout.focused, workspace, order, openFrontDoor, openSettingsAt, openUsage, chooseFolder, stepRecent],
   )
 
   useEffect(() => onShortcut(run), [run])
@@ -505,6 +515,13 @@ export const App = () => {
       store.focusDrivenBrowserTab(profile)
       afterPaint(() => bridge.browserFocused?.(request))
     }) ?? (() => {})
+    const painter = guestPainter()
+    const offPaint = bridge?.onBrowserPaint?.(({ request, webContentsId, on }) => {
+      const moved = painter.hold(webContentsId, on)
+      if (!on) return
+      if (moved) afterPaint(() => bridge.browserPainting?.(request, true))
+      else bridge.browserPainting?.(request, false)
+    }) ?? (() => {})
     // A download a page started lands in the Downloads folder; the notice
     // says so, and offers the file. Listened for here rather than in the
     // pane, because a download outlives the tab that began it.
@@ -522,6 +539,8 @@ export const App = () => {
       offShow()
       offClose()
       offFocus()
+      offPaint()
+      painter.releaseAll()
       offDownload()
     }
   }, [store])
@@ -600,8 +619,9 @@ export const App = () => {
     onOpenSettings={section=>openSettingsAt(section??'runtimes',null)} onOpenLibrary={()=>openSettingsAt('library',null)}
     onOpenAgents={()=>openAgents()} onOpenTeams={openTeams} onOpenFlows={()=>openPage({kind:'flows',root:null,id:null,origin:null})} onOpenUsage={openUsage} onBrowseFolders={chooseFolder}
     onSignIn={runtime=>setSignInOpen(runtime??true)} onSearch={()=>setPaletteOpen(true)}
-    activeDestination={pageActive && current.kind!=='settings' && current.kind!=='changes-review'?current.kind
+    activeDestination={pageActive && current.kind!=='settings' && current.kind!=='changes-review' && current.kind!=='app'?current.kind
       :null}
+    activeApp={pageActive && current.kind==='app'?current.id:null}
     settings={pageActive && settingsSection?{section:settingsSection,onSection:section=>openSettingsAt(section,null),
       onBack:()=>{void store.leaveSettings()}}:undefined}/>
   const frameOwner=(pageActive?`destination:${current.kind}`:null)
@@ -634,6 +654,11 @@ export const App = () => {
           notices are drawn where they are about — the composer, the strip
           above the panes, the sidebar's foot — never floated over a pane. */}
       <Notices />
+      {commandQuestion && commandQuestion.at === activeSessionKey && (
+        <CommandQuestion ask={commandQuestion.ask} label={commandQuestion.label} answer={yes => {
+          if (commandQuestion.at === store.getSnapshot().activeSessionKey) void store.answerCommand(commandQuestion.ask.ask, yes)
+        }} />
+      )}
       <PhoneAsk />
       <Toaster theme={theme} />
       {foldersOpen && <FolderPicker onChoose={path => store.openWorkspace(path, folderChoice.current?.options)} onClose={(chosen = false) => {
@@ -666,6 +691,8 @@ export const App = () => {
           onClose={cancelled => store.closeRaceStart(cancelled)}
         />
       )}
+      {/* A save from the command line whose plugin now asks for something new: the same dialog as any update. */}
+      <PluginReview />
       {/* One mount for the sheet every door that starts an Agent can raise. */}
       {seatRefusal && (
         <SeatSheet

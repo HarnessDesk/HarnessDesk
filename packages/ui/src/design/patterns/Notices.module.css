@@ -188,7 +188,7 @@
   display: contents;
 }
 
-.tail[data-slot='composer-tail']:not([data-variant='plain']) > * {
+.tail[data-slot='composer-tail'][data-variant='default'] > * {
   min-height: var(--hd-control-h);
   padding: var(--hd-inset-row);
   border-radius: var(--hd-radius);
@@ -211,6 +211,24 @@
 
 .tail > :last-child {
   margin-bottom: var(--hd-space-1-5);
+}
+
+/* Over content that shows through the dock, the lines share one card no wider
+   than their words, so they read over any page and cover little of it. */
+.tail[data-tail='floating'] {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: var(--hd-space-1-5);
+  pointer-events: auto;
+}
+
+.tail[data-tail='floating']:empty {
+  display: none;
+}
+
+.tail[data-tail='floating'] > :last-child {
+  margin-bottom: 0;
 }
 
 /* Over a composer the strip is one more bar in the stack, not a rule across
@@ -241,9 +259,8 @@
   align-items: center; /* desk: flex-start → center so a one-line notice shares the controls' midpoint */
   gap: var(--hd-space-2-5);
   min-height: var(--hd-space-10);
-  /* The send coin is start-aligned in its reserved track. Share its actual
-     trailing edge without changing the composer's recorded geometry. */
-  padding: var(--hd-space-1-5) calc(var(--hd-space-2) + var(--hd-composer-track-send) - var(--hd-composer-send-size)) var(--hd-space-1-5) var(--hd-space-2); /* desk: dismiss inset follows Send's track clearance */
+  /* The send coin ends its corner now, so the dismiss shares the toolbar's own inset. */
+  padding: var(--hd-space-1-5) var(--hd-space-2); /* desk: right inset 10 → 8, Send sits at its corner's trailing edge */
   border-radius: var(--hd-radius-xl);
   background: var(--hd-muted);
   font-size: var(--hd-text-sm);

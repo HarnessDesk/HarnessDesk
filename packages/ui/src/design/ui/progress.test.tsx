@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { Progress, ProgressRing, ProgressStack } from './progress'
+import { Progress, ProgressMark, ProgressStack } from './progress'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -45,16 +45,21 @@ describe('remaining progress', () => {
 })
 
 describe('progress variants', () => {
-  it('draws a labelled ring, including the unknown state', () => {
-    act(() => root.render(<ProgressRing value={66} size={28} tone="warning" label="Context window" />))
-    const ring = container.querySelector<HTMLElement>('[data-slot="progress-ring"]')
-    expect(ring?.getAttribute('role')).toBe('progressbar')
-    expect(ring?.getAttribute('aria-label')).toBe('Context window')
-    expect(ring?.getAttribute('aria-valuenow')).toBe('66')
-    expect(ring?.dataset['tone']).toBe('warning')
+  it('draws a mark: named when it stands alone, silent beside its figure, dashed when unknown', () => {
+    const bar = () => container.querySelector<HTMLElement>('[data-slot="progress-mark"] [data-slot="progress"]')
+    act(() => root.render(<button><ProgressMark value={66} tone="brand" label="Context window" /></button>))
+    expect(bar()?.tagName).toBe('SPAN')
+    expect(bar()?.getAttribute('role')).toBe('progressbar')
+    expect(bar()?.getAttribute('aria-label')).toBe('Context window')
+    expect(bar()?.getAttribute('aria-valuenow')).toBe('66')
+    expect(bar()?.dataset['tone']).toBe('brand')
 
-    act(() => root.render(<ProgressRing value={null} size={16} label="Context window unknown" />))
-    expect(container.querySelector<HTMLElement>('[data-slot="progress-ring"]')?.dataset['unknown']).toBe('')
+    act(() => root.render(<ProgressMark value={66} width="row" reading="66%" />))
+    expect(bar()?.getAttribute('aria-hidden')).toBe('true')
+    expect(container.textContent).toBe('66%')
+
+    act(() => root.render(<ProgressMark value={null} label="Context window unknown" />))
+    expect(bar()?.dataset['unknown']).toBe('')
   })
 
   it('draws a composed reading as named parts', () => {

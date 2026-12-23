@@ -1083,9 +1083,11 @@ export const railFloatsBeside = (windowWidth: number, column: number): boolean =
 export const sidebarCannotHaveColumn = (_workbench: Workbench, windowWidth: number): boolean =>
   windowWidth < FRAME.fold.sidebarFloats
 
+export const rightPanelFloats = (windowWidth: number): boolean => windowWidth < FRAME.fold.panelFloats
+
 /** Below the narrow boundary a pane replaces main and keeps its return control. */
 export const rightPanelOverlays = (workbench: Workbench, windowWidth: number): boolean =>
-  windowWidth < FRAME.fold.panelFloats && rightPanelDrawn(workbench)
+  rightPanelFloats(windowWidth) && rightPanelDrawn(workbench)
 
 /** A docked terminal stays available without taking over the work on resize. */
 export const tuckTerminalOnResize = (workbench: Workbench, before: number, width: number): Workbench => {
@@ -1336,6 +1338,18 @@ export const sidebarPlacement = (state: {
       : state.sidebarCollapsed
         ? 'away'
         : 'column'
+
+/** Use the same width when laying out Details and when revealing a file behind it. */
+export const railLayout = (state: Parameters<typeof sidebarPlacement>[0] & { readonly windowWidth: number }, paneActive = true) => {
+  const { workbench, windowWidth } = state
+  const placement = sidebarPlacement(state)
+  const standingSidebar = placement === 'column' ? workbench.sidebar.size : 0
+  const rightWidth = paneActive ? effectiveRightWidth(workbench, windowWidth, standingSidebar) : 0
+  const railColumn = windowWidth - (rightPanelOverlays(workbench, windowWidth) ? 0 : rightWidth)
+  // A floating sidebar still covers the reading column under a Details sheet.
+  const drawnSidebar = placement === 'away' ? 0 : workbench.sidebar.size
+  return { standingSidebar, rightWidth, railColumn, floats: railFloatsBeside(windowWidth, railColumn - drawnSidebar) }
+}
 
 // ------------------------------------------------------------- persistence
 

@@ -9,6 +9,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { diffRange, isAncestor } from './git-actions.js'
+import { emptyTree } from './git-history.js'
 import { diff, status } from './git.js'
 import { atomicJson } from './goals/store.js'
 
@@ -51,6 +52,16 @@ export async function captureWalkthrough(root: string, staged: boolean,
   }
   files.sort((a, b) => a.part.localeCompare(b.part) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   return { change: files.length > 0 ? hash([git.root, head, base, files]) : null, files, repository: git.root }
+}
+
+/** Everything a session changed, as one comparison a file: from where it began to the working tree, staged or not. */
+export async function captureSessionChange(root: string, start: () => Promise<string | null>): Promise<{ readonly files: readonly { readonly path: string; readonly diff: string }[]; readonly repository: string | null }> {
+  const git = await status(root, undefined, true)
+  if (!git) return { files: [], repository: null }
+  const head = git.headSha ?? null
+  const base = head ? await start() : null
+  const from = base && head && base !== head && await isAncestor(git.root, base, head) ? base : head ?? await emptyTree(git.root)
+  return { files: splitByFile(await diff(git.root, { from, strict: true })).filter(file => file.path), repository: git.root }
 }
 
 interface FileLines {
@@ -151,7 +162,7 @@ export function walkthroughView(snapshot: WalkthroughSnapshot, saved: Saved | nu
       return { ...place, available }
     }),
   }))
-  const uncovered: WalkthroughUncovered[] = []
+  let uncovered: WalkthroughUncovered[] = []
   for (const { part, path } of snapshot.files) {
     const key = fileKey({ part, path })
     const changed = lines.get(key)!.changed
@@ -169,6 +180,13 @@ export function walkthroughView(snapshot: WalkthroughSnapshot, saved: Saved | nu
       } else uncovered.push({ part, path, ...line })
     }
   }
+  // A blank line explains nothing and needs no explaining: one is reported only inside a run that says something.
+  uncovered = uncovered.filter(({ part, path, side, start, end }) => {
+    if (!side || !start || !end) return true
+    const text = lines.get(fileKey({ part, path }))![side]
+    for (let at = start; at <= end; at++) if (text.get(at)?.trim()) return true
+    return false
+  })
   return { change, files, result: { outOfDate: change !== saved.change, omitted: saved.omitted, stops }, uncovered }
 }
 

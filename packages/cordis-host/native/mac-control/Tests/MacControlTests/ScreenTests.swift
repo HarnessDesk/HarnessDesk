@@ -312,7 +312,16 @@ final class ScreenCommandTests: XCTestCase {
         XCTAssertEqual(start, ScreenRequest(id: 4, command: .start(.window(7), viewport: ScreenViewport(width: 390, height: 844, pixelScale: 3, textScale: 1), fps: 30, bitrate: 2_000_000)))
         XCTAssertEqual(try parse(["id": 5, "op": "start", "window": 7, "viewport": viewport, "fps": 15, "bitrate": 500_000]).command,
                        .start(.window(7), viewport: ScreenViewport(width: 390, height: 844, pixelScale: 3, textScale: 1), fps: 15, bitrate: 500_000))
-        XCTAssertEqual(try parse(["id": 6, "op": "viewport", "viewport": viewport]).command, .viewport(ScreenViewport(width: 390, height: 844, pixelScale: 3, textScale: 1)))
+        XCTAssertEqual(try parse(["id": 6, "op": "viewport", "viewport": viewport]).command, .viewport(ScreenViewport(width: 390, height: 844, pixelScale: 3, textScale: 1), region: nil, raise: false))
+        XCTAssertEqual(try parse(["id": 6, "op": "viewport", "viewport": viewport, "raise": true]).command,
+                       .viewport(ScreenViewport(width: 390, height: 844, pixelScale: 3, textScale: 1), region: nil, raise: true))
+        for raise: Any in [false, 1, "yes"] { XCTAssertThrowsError(try parse(["id": 6, "op": "viewport", "viewport": viewport, "raise": raise]), "\(raise)") }
+        XCTAssertEqual(try parse(["id": 6, "op": "viewport", "viewport": viewport, "region": ["x": 0.25, "y": 0, "width": 0.3, "height": 0.3]]).command,
+                       .viewport(ScreenViewport(width: 390, height: 844, pixelScale: 3, textScale: 1), region: ScreenRect(x: 0.25, y: 0, width: 0.3, height: 0.3), raise: false))
+        for region: [String: Any] in [["x": -0.1, "y": 0, "width": 0.5, "height": 0.5], ["x": 0, "y": 0, "width": 0.005, "height": 0.5],
+                                      ["x": 0, "y": 0, "width": 120, "height": 260], ["x": 0, "y": 0, "width": 0.5]] {
+            XCTAssertThrowsError(try parse(["id": 6, "op": "viewport", "viewport": viewport, "region": region]), "\(region)")
+        }
         XCTAssertEqual(try parse(["id": 7, "op": "credit", "n": 2]).command, .credit(2))
         XCTAssertEqual(try parse(["id": 8, "op": "keyframe"]).command, .keyframe)
         XCTAssertEqual(try parse(["id": 9, "op": "rate", "fps": 15]).command, .rate(fps: 15, bitrate: nil))
@@ -677,6 +686,40 @@ final class ScreenCatalogTests: XCTestCase {
         XCTAssertEqual(screenAppCatalog(running: running, installed: installed, neverAllowed: { _ in false }, limit: 1).count, 1)
     }
 
+    func testTheDockOrderIsReadFromItsPreferencesSkippingWhatIsNotAnApp() {
+        let preferences: [String: Any] = ["persistent-apps": [
+            ["tile-data": ["bundle-identifier": "com.apple.finder", "file-label": "Finder"], "tile-type": "file-tile"],
+            ["tile-data": [:] as [String: Any], "tile-type": "spacer-tile"],
+            ["tile-data": ["bundle-identifier": "com.example.Editor"]],
+            ["tile-data": ["bundle-identifier": "bad id"]],
+            ["tile-data": ["bundle-identifier": "COM.apple.Finder"]],
+            "not a tile",
+            ["tile-data": ["bundle-identifier": "com.example.Browser"]],
+        ] as [Any], "persistent-others": [["tile-data": ["bundle-identifier": "com.example.Other"]]]]
+        XCTAssertEqual(screenDockOrder(preferences), ["com.apple.finder", "com.example.Editor", "com.example.Browser"])
+        XCTAssertEqual(screenDockOrder([:]), [])
+        XCTAssertEqual(screenDockOrder(["persistent-apps": "nonsense"]), [])
+        let many = (0..<150).map { ["tile-data": ["bundle-identifier": "com.example.App\($0)"]] }
+        XCTAssertEqual(screenDockOrder(["persistent-apps": many]).count, 100)
+    }
+
+    func testTheCatalogSaysWhereEachAppSitsInTheDockAndWhenItWasLastUsed() {
+        let running = [CatalogApp(bundleId: "com.example.Zed", name: "Zed", running: true, lastUsed: 1_765_000_000_000)]
+        let installed = [CatalogApp(bundleId: "com.example.Atlas", name: "Atlas", running: false), CatalogApp(bundleId: "com.example.Browser", name: "Browser", running: false),
+                         CatalogApp(bundleId: "com.example.Calc", name: "Calc", running: false)]
+        let catalog = screenAppCatalog(running: running, installed: installed, neverAllowed: { _ in false },
+                                       dock: ["com.example.browser", "com.example.Zed"], lastUsed: ["com.example.atlas": 1_764_000_000_000.4, "com.example.calc": .nan])
+        XCTAssertEqual(catalog.map(\.bundleId), ["com.example.Zed", "com.example.Atlas", "com.example.Browser", "com.example.Calc"], "the order is still the names'")
+        XCTAssertEqual(catalog.map(\.dock), [1, nil, 0, nil])
+        XCTAssertEqual(catalog.map(\.lastUsed), [1_765_000_000_000, 1_764_000_000_000, nil, nil])
+        XCTAssertEqual(catalog[2].json["dock"] as? Int, 0)
+        XCTAssertNil(catalog[1].json["dock"])
+        XCTAssertNil(catalog[3].json["lastUsed"], "unknown is left out, never 0")
+        // Cut to two: the running app and the Dock's app are kept over an earlier name.
+        XCTAssertEqual(screenAppCatalog(running: running, installed: installed, neverAllowed: { _ in false }, limit: 2, dock: ["com.example.Browser"]).map(\.bundleId),
+                       ["com.example.Zed", "com.example.Browser"])
+    }
+
     func testNeverAllowedIsTheDenyTierOnly() throws {
         let policy = try AppPolicy.bundled()
         XCTAssertTrue(policy.neverAllowed("app.harnessdesk.desktop"))
@@ -969,7 +1012,7 @@ final class ScreenCoverTests: XCTestCase {
         XCTAssertEqual(verdict([layer(host, 0, menu, id: 44), layer(app, 0, window)], lookThrough: [41]), .coveredByApp)
     }
 
-    func testACoveredPointIsNeverPostedAndOnlyAPressRaises() {
+    func testACoveredPointIsNeverPostedAndOnlyAPressOrAScrollRaises() {
         for start in [PointerStart.press, .scroll, .hover] {
             for front in [true, false] {
                 for raised in [true, false] {
@@ -978,19 +1021,334 @@ final class ScreenCoverTests: XCTestCase {
                 }
             }
         }
-        // Another app's ordinary window: a press raises the streamed app once, and is refused if that did not clear it.
-        XCTAssertEqual(ScreenCover.step(.coveredByApp, front: true, start: .press, raised: false), .raise)
-        XCTAssertEqual(ScreenCover.step(.coveredByApp, front: true, start: .press, raised: true), .refuse)
-        // A press on an app that is not the front one brings it forward first, so the click presses the control.
-        XCTAssertEqual(ScreenCover.step(.clear, front: false, start: .press, raised: false), .raise)
-        XCTAssertEqual(ScreenCover.step(.clear, front: false, start: .press, raised: true), .post)
-        XCTAssertEqual(ScreenCover.step(.clear, front: true, start: .press, raised: false), .post)
-        // Moving the pointer or scrolling never raises anything: it never takes the focus at the desk.
-        for start in [PointerStart.scroll, .hover] {
-            XCTAssertEqual(ScreenCover.step(.clear, front: false, start: start, raised: false), .post)
-            XCTAssertEqual(ScreenCover.step(.coveredByApp, front: false, start: start, raised: false), .refuse)
-            XCTAssertEqual(ScreenCover.step(.coveredByApp, front: true, start: start, raised: false), .refuse)
+        // Another app's ordinary window: a press or a scroll raises the streamed app once a burst, and is refused if
+        // that did not clear it.
+        for start in [PointerStart.press, .scroll] {
+            XCTAssertEqual(ScreenCover.step(.coveredByApp, front: true, start: start, raised: false), .raise)
+            XCTAssertEqual(ScreenCover.step(.coveredByApp, front: false, start: start, raised: false), .raise)
+            XCTAssertEqual(ScreenCover.step(.coveredByApp, front: true, start: start, raised: true), .refuse)
         }
+        // A press on an app that is not the front one brings it forward first, so the click presses the control. Once the
+        // burst has raised, it is not raised again, but the press that finds the app not in front brings it forward itself.
+        XCTAssertEqual(ScreenCover.step(.clear, front: false, start: .press, raised: false), .raise)
+        XCTAssertEqual(ScreenCover.step(.clear, front: false, start: .press, raised: true), .checkThenPost)
+        XCTAssertEqual(ScreenCover.step(.clear, front: true, start: .press, raised: false), .post)
+        // A scroll where the app is in front at the point goes ahead without taking the focus at the desk.
+        XCTAssertEqual(ScreenCover.step(.clear, front: false, start: .scroll, raised: false), .post)
+        // Moving the pointer never raises anything.
+        XCTAssertEqual(ScreenCover.step(.clear, front: false, start: .hover, raised: false), .post)
+        XCTAssertEqual(ScreenCover.step(.coveredByApp, front: false, start: .hover, raised: false), .refuse)
+        XCTAssertEqual(ScreenCover.step(.coveredByApp, front: true, start: .hover, raised: false), .refuse)
+    }
+
+    func testAPressThatBringsTheAppForwardOnItsOwnIsCheckedBeforeItIsPosted() {
+        // A burst raises the app once, and a press at a point where the app is in front is posted as it is. When the app
+        // is not the front one by then (a password manager or a prompt came up since the raise, or the person at the
+        // desk took the front), macOS brings it forward with that press, all its windows together, over whatever is in
+        // front now: the refusal is read again before the press is posted, which only this combination asks for.
+        for start in [PointerStart.press, .scroll, .hover] {
+            for front in [true, false] {
+                for raised in [true, false] {
+                    XCTAssertEqual(ScreenCover.step(.clear, front: front, start: start, raised: raised) == .checkThenPost,
+                                   start == .press && !front && raised, "\(start), front \(front), raised \(raised)")
+                    // A covered point is raised or refused, never posted, checked or not.
+                    for covered in [ScreenCoverVerdict.coveredByApp, .coveredBySystem] {
+                        let step = ScreenCover.step(covered, front: front, start: start, raised: raised)
+                        XCTAssertTrue(step == .raise || step == .refuse, "\(covered), \(start), front \(front), raised \(raised): \(step)")
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(ScreenCover.step(.clear, front: false, start: .press, raised: true), .checkThenPost)
+    }
+
+    func testARaiseNeverGoesOverTheDeskAPasswordAppOrASecuritySurface() throws {
+        let neverAllowed = try AppPolicy.bundled().neverAllowed
+        XCTAssertTrue(ScreenRaise.mayRaise(over: "com.apple.TextEdit", ownedByDesk: false, neverAllowed: neverAllowed))
+        XCTAssertFalse(ScreenRaise.mayRaise(over: "com.apple.TextEdit", ownedByDesk: true, neverAllowed: neverAllowed), "the desk app's own window")
+        XCTAssertFalse(ScreenRaise.mayRaise(over: "app.harnessdesk.desktop", ownedByDesk: false, neverAllowed: neverAllowed), "the desk app by its bundle")
+        XCTAssertFalse(ScreenRaise.mayRaise(over: "com.apple.keychainaccess", ownedByDesk: false, neverAllowed: neverAllowed))
+        XCTAssertFalse(ScreenRaise.mayRaise(over: "com.apple.SecurityAgent", ownedByDesk: false, neverAllowed: neverAllowed))
+        XCTAssertFalse(ScreenRaise.mayRaise(over: nil, ownedByDesk: false, neverAllowed: neverAllowed), "an owner it cannot name")
+    }
+
+    func testARaiseIsRefusedByWhatItWouldCoverOrTheFrontAppItWouldDisplace() {
+        // 10 is the streamed app, 20 an ordinary app, 30 a password prompt, 40 the desk app: never covered, but left
+        // in front it may lose the front, since a raise beside it covers nothing of it.
+        let cover: (Int32) -> Bool = { $0 == 20 }, takeFront: (Int32) -> Bool = { $0 == 20 || $0 == 40 }
+        let refused = { (over: [Int32], front: Int32?) in ScreenRaise.refusedBy(pid: 10, over: over, front: front, mayCover: cover, mayTakeFront: takeFront) }
+        XCTAssertNil(refused([], nil))
+        XCTAssertNil(refused([], 10), "already the front app")
+        XCTAssertNil(refused([20], 20), "an ordinary app over it and in front")
+        XCTAssertEqual(refused([40], 20), 40, "the desk app's window over it")
+        XCTAssertNil(refused([], 40), "the desk app in front, beside it")
+        XCTAssertEqual(refused([40], 40), 40, "the desk app in front and over it")
+        XCTAssertEqual(refused([], 30), 30, "nothing over it, but a password prompt is the front app: a raise would take the front from it")
+        XCTAssertEqual(refused([20], 30), 30)
+        XCTAssertEqual(refused([30], 20), 30)
+        XCTAssertNil(refused([10], 20), "its own window is not over it")
+    }
+
+    // The rest of this group is the refusal of a raise: the window list as it is read, the open before it, and the steps of the raise itself.
+    private let target = ScreenRect(x: 100, y: 100, width: 480, height: 658)
+    private var mine: ScreenLayerWindow { layer(10, 0, target, id: 7) }
+    /// 10 is the streamed app, 20 an ordinary app, 30 a password manager, 40 the desk app, 50 a system prompt.
+    private let mayCover: (Int32) -> Bool = { $0 == 20 }
+    private let mayTakeFront: (Int32) -> Bool = { $0 == 20 || $0 == 40 }
+    private func refusal(_ windows: [ScreenLayerWindow], front: Int32? = nil, desk: Set<Int32> = []) -> Int32? {
+        ScreenRaise.refusedBy(pid: 10, over: ScreenRaise.overlapping(window: 7, pid: 10, windows: windows, desk: desk), front: front, mayCover: mayCover, mayTakeFront: mayTakeFront)
+    }
+
+    func testARaiseIsRefusedByAnyWindowOverTheTargetNotOnlyTheTopmostOne() {
+        let ordinary = layer(20, 0, ScreenRect(x: 0, y: 0, width: 1563, height: 924), id: 8)
+        let manager = layer(30, 0, ScreenRect(x: 300, y: 300, width: 400, height: 400), id: 9)
+        // An ordinary app's window over a password manager's over the target: the topmost may be raised over, the one under it not.
+        XCTAssertEqual(ScreenRaise.overlapping(window: 7, pid: 10, windows: [ordinary, manager, mine]), [20, 30])
+        XCTAssertEqual(refusal([ordinary, manager, mine], front: 20), 30)
+        XCTAssertNil(refusal([ordinary, mine], front: 20))
+        // A manager already behind the target is not covered by the raise: the target is over it either way.
+        XCTAssertNil(refusal([ordinary, mine, manager], front: 20))
+        XCTAssertEqual(ScreenRaise.overlapping(window: 7, pid: 10, windows: [ordinary, mine, manager]), [20])
+    }
+
+    func testAWindowOnAHigherLayerOverTheTargetIsSeenToo() {
+        // A password manager's quick-access panel floats (layer 3) and a system prompt sits higher (layer 8): neither
+        // is an ordinary window, and the read of the topmost ordinary window never saw them.
+        let panel = layer(30, 3, ScreenRect(x: 300, y: 150, width: 300, height: 200), id: 9)
+        let prompt = layer(50, 8, ScreenRect(x: 150, y: 400, width: 300, height: 200), id: 10)
+        XCTAssertEqual(ScreenRaise.overlapping(window: 7, pid: 10, windows: [prompt, panel, mine]), [50, 30], "front to back")
+        XCTAssertNil(ScreenRaise.over(window: 7, pid: 10, windows: [prompt, panel, mine]))
+        XCTAssertEqual(refusal([prompt, panel, mine]), 50)
+        XCTAssertEqual(refusal([panel, mine]), 30)
+        // The Dock floats over everything, and an app that may be covered does not stop a raise.
+        XCTAssertNil(refusal([layer(20, 20, ScreenRect(x: 0, y: 0, width: 3840, height: 1080), id: 11), mine]))
+    }
+
+    func testOnlyAnotherAppsVisibleWindowOverTheTargetCounts() {
+        let sheet = layer(10, 0, ScreenRect(x: 150, y: 120, width: 300, height: 200), id: 11)
+        let invisible = layer(30, 3, target, id: 12, alpha: 0)
+        let apart = layer(30, 0, ScreenRect(x: 900, y: 100, width: 200, height: 200), id: 13)
+        let touching = layer(30, 0, ScreenRect(x: 580, y: 100, width: 100, height: 100), id: 14)
+        let twice = [layer(20, 0, target, id: 16), layer(20, 3, target, id: 17)]
+        let behind = layer(30, 0, target, id: 15)
+        XCTAssertEqual(ScreenRaise.overlapping(window: 7, pid: 10, windows: [sheet, invisible, apart, touching] + twice + [mine, behind]), [20],
+                       "not its own sheet, an invisible window, one beside it or sharing an edge, one behind it; an app once")
+        XCTAssertEqual(ScreenRaise.overlapping(window: 99, pid: 10, windows: [layer(30, 3, target, id: 12), mine]), [], "a window that is not on screen has nothing over it")
+        XCTAssertNil(refusal([invisible, apart, touching, mine, behind]))
+    }
+
+    func testTheDesksOwnFloatingWindowsAreNotRaisedOverButItsOrdinaryWindowsAre() {
+        // The "is using your computer" strip floats above every ordinary window for the whole session, and a raise
+        // cannot go over what floats above it: it is not a reason to refuse every raise. The desk's ordinary window is
+        // one the person may be using.
+        let indicator = layer(40, 1000, ScreenRect(x: 0, y: 90, width: 600, height: 44), id: 41)
+        let menu = layer(40, 101, ScreenRect(x: 150, y: 150, width: 200, height: 300), id: 42)
+        let deskWindow = layer(40, 0, ScreenRect(x: 150, y: 150, width: 200, height: 300), id: 44)
+        XCTAssertEqual(ScreenRaise.overlapping(window: 7, pid: 10, windows: [indicator, menu, mine], desk: [40]), [])
+        XCTAssertNil(refusal([indicator, menu, mine], desk: [40]))
+        XCTAssertEqual(refusal([indicator, mine]), 40, "nobody named it as the desk's: it counts")
+        XCTAssertEqual(ScreenRaise.overlapping(window: 7, pid: 10, windows: [indicator, deskWindow, mine], desk: [40]), [40])
+        XCTAssertEqual(refusal([indicator, deskWindow, mine], desk: [40]), 40)
+        // Another app's floating window is not looked through for floating.
+        XCTAssertEqual(refusal([layer(30, 1000, ScreenRect(x: 0, y: 90, width: 600, height: 44), id: 45), indicator, mine], desk: [40]), 30)
+    }
+
+    // An owner with no bundle id (a helper process, or the window server itself) is one the raise cannot name, so it is
+    // refused for; what can be told of it, to see a refusal that was not for a password manager, is in these.
+    private let strip = ScreenRect(x: 0, y: 90, width: 3840, height: 30)
+    private let badge = ScreenRect(x: 560, y: 90, width: 28, height: 28)
+    private var windowsOverTheTarget: [ScreenLayerWindow] {
+        [layer(60, 2147483631, badge, id: 22), layer(40, 1000, ScreenRect(x: 0, y: 90, width: 600, height: 44), id: 41), layer(30, 3, target, id: 12, alpha: 0),
+         layer(10, 0, ScreenRect(x: 150, y: 120, width: 300, height: 200), id: 11), layer(60, 24, strip, id: 21),
+         layer(20, 0, ScreenRect(x: 0, y: 0, width: 1563, height: 924), id: 8), mine, layer(30, 0, target, id: 15)]
+    }
+
+    func testTheWindowsOverTheTargetKeepTheirLayerAndSizeAndAreWhatItsOwnersAreReadFrom() {
+        let windows = windowsOverTheTarget
+        // Front to back, each window, whoever owns it: another app's, seen, sharing some of the target's area, in front of it,
+        // and not the desk's floating ones. Not its own sheet, an invisible window, the desk's strip, one behind the target.
+        XCTAssertEqual(ScreenRaise.coveringWindows(window: 7, pid: 10, windows: windows, desk: [40]), [windows[0], windows[4], windows[5]])
+        // The owners a refusal reads are the owners of those windows, each once, and no other rule.
+        XCTAssertEqual(ScreenRaise.overlapping(window: 7, pid: 10, windows: windows, desk: [40]), [60, 20])
+        XCTAssertEqual(ScreenRaise.owners(of: ScreenRaise.coveringWindows(window: 7, pid: 10, windows: windows, desk: [40])), [60, 20])
+        XCTAssertEqual(ScreenRaise.coveringWindows(window: 7, pid: 10, windows: windows).map(\.id), [22, 41, 21, 8], "the desk's own floating window counts when nobody names the desk")
+        XCTAssertEqual(ScreenRaise.coveringWindows(window: 99, pid: 10, windows: windows), [], "a window that is not on screen has nothing over it")
+    }
+
+    func testARefusalForAnOwnerWithNoBundleIdIsLoggedByPidLayerAndSizeAlone() {
+        let windows = windowsOverTheTarget
+        let covering = ScreenRaise.coveringWindows(window: 7, pid: 10, windows: windows, desk: [40])
+        // The frontmost of the owner's windows over the target: here its small window on the highest layer, then, without it, its strip.
+        XCTAssertEqual(ScreenRaise.unnamedRefusalLine(owner: 60, covering: covering),
+                       "raise: refused for pid 60, which has no bundle id: its window over the app is on layer 2147483631, 28×28")
+        XCTAssertEqual(ScreenRaise.unnamedRefusalLine(owner: 60, covering: Array(covering.dropFirst())),
+                       "raise: refused for pid 60, which has no bundle id: its window over the app is on layer 24, 3840×30")
+        // The front app is the owner, with no window of its own over the target.
+        XCTAssertEqual(ScreenRaise.unnamedRefusalLine(owner: 61, covering: covering), "raise: refused for pid 61, which has no bundle id: it is the front app")
+        XCTAssertEqual(ScreenRaise.unnamedRefusalLine(owner: 61, covering: []), "raise: refused for pid 61, which has no bundle id: it is the front app")
+        // Sizes are rounded, and a size that is not a number is not written as one.
+        XCTAssertEqual(ScreenRaise.unnamedRefusalLine(owner: 62, covering: [layer(62, -3, ScreenRect(x: 0, y: 0, width: 28.4, height: 29.6))]),
+                       "raise: refused for pid 62, which has no bundle id: its window over the app is on layer -3, 28×30")
+        XCTAssertEqual(ScreenRaise.unnamedRefusalLine(owner: 62, covering: [layer(62, 0, ScreenRect(x: 0, y: 0, width: .nan, height: .infinity))]),
+                       "raise: refused for pid 62, which has no bundle id: its window over the app is on layer 0, ?×?")
+        XCTAssertEqual(ScreenRaise.unnamedRefusalLine(owner: 62, covering: [layer(62, 0, ScreenRect(x: 0, y: 0, width: 1e300, height: -1e300))]),
+                       "raise: refused for pid 62, which has no bundle id: its window over the app is on layer 0, ?×?")
+    }
+
+    func testARefusalForAnOwnerWithNoBundleIdIsWrittenOnceWhereOneRaiseReadsItSeveralTimes() {
+        let covering = ScreenRaise.coveringWindows(window: 7, pid: 10, windows: windowsOverTheTarget, desk: [40])
+        let line = "raise: refused for pid 60, which has no bundle id: its window over the app is on layer 2147483631, 28×28"
+        var log = UnnamedRefusalLog()
+        XCTAssertEqual(log.line(owner: 60, covering: covering, now: 100), line)
+        // The steps of one raise read the refusal one after the other, and each would write it again.
+        XCTAssertNil(log.line(owner: 60, covering: covering, now: 100.0))
+        XCTAssertNil(log.line(owner: 60, covering: covering, now: 101.9))
+        // Another owner, or the same owner's other window, is another refusal.
+        XCTAssertEqual(log.line(owner: 61, covering: covering, now: 101.95), "raise: refused for pid 61, which has no bundle id: it is the front app")
+        XCTAssertEqual(log.line(owner: 60, covering: covering, now: 101.96), line)
+        XCTAssertEqual(log.line(owner: 60, covering: Array(covering.dropFirst()), now: 101.97),
+                       "raise: refused for pid 60, which has no bundle id: its window over the app is on layer 24, 3840×30")
+        // The same refusal a little later is a new one: a person who keeps trying sees each in the log.
+        XCTAssertNil(log.line(owner: 60, covering: Array(covering.dropFirst()), now: 101.97 + UnnamedRefusalLog.repeatAfter - 0.01))
+        XCTAssertEqual(log.line(owner: 60, covering: Array(covering.dropFirst()), now: 101.97 + UnnamedRefusalLog.repeatAfter + 0.01),
+                       "raise: refused for pid 60, which has no bundle id: its window over the app is on layer 24, 3840×30")
+        // A clock that went back writes the line rather than hide it.
+        XCTAssertNotNil(log.line(owner: 60, covering: Array(covering.dropFirst()), now: 5))
+        // Reads that keep coming do not push the next line away: one in each `repeatAfter` seconds, from the line written.
+        var steady = UnnamedRefusalLog()
+        XCTAssertNotNil(steady.line(owner: 60, covering: covering, now: 0))
+        XCTAssertNil(steady.line(owner: 60, covering: covering, now: 1.5))
+        XCTAssertNotNil(steady.line(owner: 60, covering: covering, now: 2.5))
+    }
+
+    func testAnOpenIsRefusedWhereAnyRaiseOfTheAppWouldBe() {
+        let ordinary = layer(20, 0, ScreenRect(x: 0, y: 0, width: 1563, height: 924), id: 8)
+        let manager = layer(30, 0, ScreenRect(x: 300, y: 300, width: 400, height: 400), id: 9)
+        let before = { (app: Int32?, own: [UInt32], windows: [ScreenLayerWindow], front: Int32?) in
+            ScreenRaise.refusedBeforeOpening(app: app, windows: own, over: windows, desk: [40], front: front, mayCover: self.mayCover, mayTakeFront: self.mayTakeFront)
+        }
+        // An app that is not running has no window to go over anything: only the front app can refuse the open.
+        XCTAssertNil(before(nil, [], [], nil))
+        XCTAssertNil(before(nil, [], [ordinary], 20))
+        XCTAssertNil(before(nil, [], [], 40), "the desk app in front may lose the front")
+        XCTAssertEqual(before(nil, [], [manager], 30), 30, "a password manager in front is not taken from")
+        XCTAssertEqual(before(nil, [], [], 50), 50, "nor a system prompt")
+        // A running app is refused for what is over any of its windows, whoever is in front.
+        XCTAssertNil(before(10, [7], [ordinary, mine], 20))
+        XCTAssertEqual(before(10, [7], [ordinary, manager, mine], 20), 30)
+        XCTAssertEqual(before(10, [7], [layer(50, 8, target, id: 10), mine], nil), 50, "a prompt over it, though it is not the front app")
+        XCTAssertNil(before(10, [7], [mine], 10), "the app is the front app itself")
+        XCTAssertNil(before(10, [99], [manager, mine], 20), "a window that is not on screen has nothing over it")
+        let second = layer(10, 0, ScreenRect(x: 900, y: 100, width: 200, height: 200), id: 6)
+        XCTAssertEqual(before(10, [6, 7], [manager, second, mine], 20), 30, "any of its windows")
+    }
+
+    func testARaiseReadsTheRefusalBeforeEveryStepThatAsksForTheFront() async {
+        // A raise is a few asks with waits between, and a prompt can come up in any wait: the refusal is read right
+        // before the first ask, before the Launch Services activation and before the ask after it, and a step it
+        // refuses is not taken.
+        @MainActor func run(refusedFrom reads: Int, thereAfter asks: Int? = nil, reopens: Bool = true) async -> (ScreenRaiseOutcome, [String]) {
+            var log: [String] = [], read = 0, asked = 0
+            let outcome = await ScreenRaise.bringForward(
+                there: { if let asks { return asked >= asks } else { return false } },
+                refused: { read += 1; log.append("read"); return read >= reads },
+                ask: { asked += 1; log.append("ask") },
+                settle: { log.append("settle\($0)") },
+                reopen: { log.append("reopen"); return reopens })
+            return (outcome, log)
+        }
+        var (outcome, log) = await run(refusedFrom: 1)
+        XCTAssertEqual(outcome, .refused)
+        XCTAssertEqual(log, ["read"], "refused before the first ask: nothing is asked")
+        (outcome, log) = await run(refusedFrom: 2)
+        XCTAssertEqual(outcome, .refused)
+        XCTAssertEqual(log, ["read", "ask", "settle15", "read"], "a prompt while the first ask settled: the app is not opened again")
+        (outcome, log) = await run(refusedFrom: 3)
+        XCTAssertEqual(outcome, .refused)
+        XCTAssertEqual(log, ["read", "ask", "settle15", "read", "reopen", "read"], "a prompt while the app was opened again: it is not asked again")
+        (outcome, log) = await run(refusedFrom: 99, thereAfter: 2)
+        XCTAssertEqual(outcome, .reachedByReopening)
+        XCTAssertEqual(log, ["read", "ask", "settle15", "read", "reopen", "read", "ask", "settle30"])
+        (outcome, log) = await run(refusedFrom: 99, thereAfter: 1)
+        XCTAssertEqual(outcome, .reached)
+        XCTAssertEqual(log, ["read", "ask", "settle15"])
+        (outcome, log) = await run(refusedFrom: 99)
+        XCTAssertEqual(outcome, .ignored)
+        XCTAssertEqual(log, ["read", "ask", "settle15", "read", "reopen", "read", "ask", "settle30"])
+        (outcome, log) = await run(refusedFrom: 99, reopens: false)
+        XCTAssertEqual(outcome, .ignored)
+        XCTAssertEqual(log, ["read", "ask", "settle15", "read", "reopen"], "nothing to open again: no second ask")
+        // In front already: nothing is read, asked or opened.
+        var read = 0, asked = 0
+        let done = await ScreenRaise.bringForward(there: { true }, refused: { read += 1; return true }, ask: { asked += 1 }, settle: { _ in }, reopen: { true })
+        XCTAssertEqual(done, .reached)
+        XCTAssertEqual(read + asked, 0)
+    }
+
+    func testInFrontReadsTheWindowListNotTheRequest() {
+        let window = ScreenRect(x: 100, y: 100, width: 480, height: 658)
+        let mine = ScreenLayerWindow(id: 7, pid: 10, layer: 0, alpha: 1, frame: window)
+        let other = ScreenLayerWindow(id: 8, pid: 20, layer: 0, alpha: 1, frame: ScreenRect(x: 0, y: 0, width: 1563, height: 924))
+        let sheet = ScreenLayerWindow(id: 9, pid: 10, layer: 0, alpha: 1, frame: ScreenRect(x: 150, y: 120, width: 300, height: 200))
+        let floating = ScreenLayerWindow(id: 10, pid: 30, layer: 3, alpha: 1, frame: window)
+        let apart = ScreenLayerWindow(id: 11, pid: 20, layer: 0, alpha: 1, frame: ScreenRect(x: 900, y: 100, width: 200, height: 200))
+        XCTAssertFalse(ScreenRaise.inFront(window: 7, pid: 10, windows: [other, mine]), "another app's window over it: the raise did not take")
+        XCTAssertTrue(ScreenRaise.inFront(window: 7, pid: 10, windows: [mine, other]))
+        XCTAssertTrue(ScreenRaise.inFront(window: 7, pid: 10, windows: [sheet, floating, apart, mine, other]), "its own sheet, a floating panel, a window beside it")
+        XCTAssertFalse(ScreenRaise.inFront(window: 7, pid: 10, windows: [other]), "not on screen")
+        // What a refused raise names: the first other app's ordinary window over it.
+        XCTAssertEqual(ScreenRaise.over(window: 7, pid: 10, windows: [floating, sheet, other, mine]), 20)
+        XCTAssertNil(ScreenRaise.over(window: 7, pid: 10, windows: [sheet, floating, apart, mine, other]))
+        XCTAssertNil(ScreenRaise.over(window: 7, pid: 10, windows: [other]))
+    }
+
+    func testAFitShortOfItsTargetSaysWhy() {
+        XCTAssertNil(ScreenFit.shortfall(target: ScreenSize(width: 390, height: 844), actual: ScreenSize(width: 400, height: 850)))
+        // An app at its minimum size: asking again cannot help.
+        XCTAssertEqual(ScreenFit.shortfall(target: ScreenSize(width: 390, height: 600), actual: ScreenSize(width: 480, height: 658)), .minimumSize)
+        XCTAssertEqual(ScreenFit.shortfall(target: ScreenSize(width: 390, height: 844), actual: ScreenSize(width: 390, height: 900)), .minimumSize)
+        XCTAssertEqual(ScreenFit.shortfall(target: ScreenSize(width: 390, height: 844), actual: ScreenSize(width: 300, height: 700)), .refused)
+    }
+
+    func testAWindowAtItsMinimumIsGivenThePhonesShapeAtThatSize() {
+        let visible = ScreenRect(x: 0, y: 25, width: 1512, height: 920)
+        // Chrome's 500-point minimum width on a 390 × 700 phone: 500 × 897, not a 500 × 439 strip.
+        let target = ScreenRect(x: 100, y: 100, width: 390, height: 700)
+        XCTAssertEqual(ScreenFit.grown(target: target, actual: ScreenSize(width: 500, height: 700), visible: visible),
+                       ScreenRect(x: 100, y: 48, width: 500, height: 897), "nudged up only as far as the display needs")
+        // Taller than the visible frame: the height is capped, the width kept at the minimum.
+        XCTAssertEqual(ScreenFit.grown(target: ScreenRect(x: 0, y: 25, width: 390, height: 844), actual: ScreenSize(width: 500, height: 844), visible: visible),
+                       ScreenRect(x: 0, y: 25, width: 500, height: 920))
+        // A minimum height: the width grows with it.
+        XCTAssertEqual(ScreenFit.grown(target: ScreenRect(x: 0, y: 25, width: 400, height: 300), actual: ScreenSize(width: 400, height: 450), visible: visible),
+                       ScreenRect(x: 0, y: 25, width: 600, height: 450))
+        // Within the tolerance, or smaller: nothing to grow.
+        XCTAssertNil(ScreenFit.grown(target: target, actual: ScreenSize(width: 400, height: 700), visible: visible))
+        XCTAssertNil(ScreenFit.grown(target: target, actual: ScreenSize(width: 300, height: 600), visible: visible))
+    }
+
+    func testAFixedSizeWindowCountsAsFittedOnlyWhenItHasThePhonesShape() {
+        // Calculator's 230 × 408 on a 390 × 700 phone is already phone-shaped; on a landscape pane it is not.
+        XCTAssertTrue(ScreenFit.shaped(ScreenSize(width: 230, height: 408), like: ScreenSize(width: 390, height: 700)))
+        XCTAssertFalse(ScreenFit.shaped(ScreenSize(width: 230, height: 408), like: ScreenSize(width: 844, height: 390)))
+        XCTAssertFalse(ScreenFit.shaped(ScreenSize(width: 0, height: 408), like: ScreenSize(width: 390, height: 700)))
+        XCTAssertEqual(ScreenFitReason.fixedSize.rawValue, "fixedSize")
+    }
+
+    func testAZoomedRegionIsPlacedOnTheWindowAndKeptOnIt() {
+        let window = ScreenRect(x: 100, y: 50, width: 480, height: 658)
+        XCTAssertNil(ScreenFit.region(nil, window: window, area: window))
+        XCTAssertEqual(ScreenFit.region(ScreenRect(x: 0.25, y: 0.5, width: 0.3, height: 0.25), window: window, area: window),
+                       ScreenRect(x: 220, y: 379, width: 144, height: 164.5))
+        XCTAssertEqual(ScreenFit.region(ScreenRect(x: 0.75, y: 0.75, width: 0.5, height: 0.5), window: window, area: window),
+                       ScreenRect(x: 460, y: 543.5, width: 120, height: 164.5), "kept on the window")
+        XCTAssertNil(ScreenFit.region(ScreenRect(x: 0, y: 0, width: 1, height: 1), window: window, area: window), "all of it is the whole window")
+        XCTAssertNil(ScreenFit.region(ScreenRect(x: 1, y: 0, width: 0.5, height: 0.5), window: window, area: window), "nothing of it is left")
+        // And back, as the phone is told it: where on the window the video is.
+        XCTAssertEqual(ScreenFit.share(ScreenRect(x: 220, y: 379, width: 144, height: 164.5), of: window), ScreenRect(x: 0.25, y: 0.5, width: 0.3, height: 0.25))
+        // At 3.3× on a 390-point pane, the region is captured at the display's own pixels, no longer the pane's share of the window.
+        let viewport = ScreenViewport(width: 390, height: 658, pixelScale: 3, textScale: 1)
+        XCTAssertEqual(ScreenFit.pixels(window: ScreenSize(width: 145, height: 200), backingScale: 2, viewport: viewport), PixelSize(width: 290, height: 400))
     }
 }
 
@@ -1132,5 +1490,121 @@ final class ScreenFocusTests: XCTestCase {
                        .icons(["com.apple.calculator"], have: ["com.apple.calculator": 1796000000]))
         XCTAssertThrowsError(try parseScreenRequest(#"{"id":1,"op":"icons","bundleIds":["com.apple.calculator"],"have":{"bad id":1}}"#))
         XCTAssertThrowsError(try parseScreenRequest(#"{"id":1,"op":"icons","bundleIds":["com.apple.calculator"],"have":{"com.apple.calculator":"x"}}"#))
+    }
+}
+
+/// Source-level tripwires. `RealDesk` and `StreamSession` belong to the executable, which `swift test` does not link
+/// (these tests see `MacControlCore` only), so what they ask of macOS cannot be run here. These read the stream
+/// helper's source as text, comments removed, and hold every place an app can be brought in front to a short list:
+/// the open never activates, the activations of a raise are the steps `ScreenRaise.bringForward` takes after reading
+/// the refusal, and every raise reads `raiseRefusal` first. A new place has to be added here on purpose, with its
+/// refusal read before it.
+final class ScreenActivationSourceTests: XCTestCase {
+    private struct Missing: Error, CustomStringConvertible { let description: String }
+    private let screen = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Sources/MacControl/Screen")
+
+    /// A file's code with its line comments removed (whole lines and trailing ones), so a word in a comment is not a call.
+    private func code(_ name: String) throws -> String {
+        let text = try String(contentsOf: screen.appendingPathComponent(name), encoding: .utf8)
+        return text.components(separatedBy: "\n").map { line in line.range(of: "//").map { String(line[..<$0.lowerBound]) } ?? line }.joined(separator: "\n")
+    }
+    /// One function's text: from its signature through the brace that closes it.
+    private func body(_ signature: String, in text: String) throws -> String {
+        guard let found = text.range(of: signature) else { throw Missing(description: "no function starts \(signature)") }
+        var depth = 0, started = false, end = found.upperBound
+        for index in text[found.upperBound...].indices {
+            if text[index] == "{" { depth += 1; started = true } else if text[index] == "}" { depth -= 1 }
+            end = index
+            if started && depth == 0 { break }
+        }
+        return String(text[found.lowerBound...end])
+    }
+    private func count(_ needle: String, in text: String) -> Int { text.components(separatedBy: needle).count - 1 }
+
+    func testAnOpenNeverBringsTheAppInFront() throws {
+        let open = try body("func open(bundleId: String?, url: String?) async throws -> DeskWindow", in: try code("RealDesk.swift"))
+        XCTAssertTrue(open.contains("configuration.activates = false"), "the open is configured not to activate the app")
+        XCTAssertFalse(open.contains("activates = true"), "and nowhere in it is it switched on")
+        XCTAssertFalse(open.contains(".activate("))
+        XCTAssertTrue(open.contains("refusalBeforeOpening("), "what a raise would be refused for is read before anything is launched")
+    }
+
+    func testTheOnlyWaysToBringAnAppInFrontAreTheStepsOfTheRaiseThatReadsTheRefusal() throws {
+        let real = try code("RealDesk.swift")
+        let reopen = try body("func reopenActivating(", in: real), ask = try body("func askForward(", in: real), forward = try body("func bringForward(", in: real)
+        // The reopen through Launch Services is the one place an app is activated, the plain ask the one place it is told
+        // to come forward, and both are steps of the sequence that reads the refusal before each of them.
+        XCTAssertEqual(count("activates = true", in: real), 1, "one activation in the whole desk")
+        XCTAssertTrue(reopen.contains("activates = true"))
+        XCTAssertEqual(count(".activate(", in: real), 1)
+        XCTAssertTrue(ask.contains(".activate("))
+        for token in ["kAXRaiseAction", "kAXFrontmostAttribute"] {
+            XCTAssertEqual(count(token, in: real), 1, token)
+            XCTAssertTrue(ask.contains(token), token)
+        }
+        XCTAssertEqual(count("askForward(", in: real), 2, "its definition and one call")
+        XCTAssertTrue(forward.contains("askForward("))
+        XCTAssertEqual(count("reopenActivating(", in: real), 2, "its definition and one call")
+        XCTAssertTrue(forward.contains("reopenActivating("))
+        XCTAssertTrue(forward.contains("ScreenRaise.bringForward("), "taken through the sequence that reads the refusal before each step")
+        XCTAssertTrue(forward.contains("raiseRefusal(window)"))
+        // Nothing else of the stream helper asks for the front or opens an app.
+        let others = try FileManager.default.contentsOfDirectory(atPath: screen.path).filter { $0.hasSuffix(".swift") && $0 != "RealDesk.swift" }
+        XCTAssertTrue(others.contains("StreamSession.swift"))
+        for name in others {
+            let text = try code(name)
+            for token in ["activates", ".activate(", "openApplication(", "NSWorkspace.shared.open(", "kAXRaiseAction", "kAXFrontmostAttribute"] {
+                XCTAssertEqual(count(token, in: text), 0, "\(name) has \(token)")
+            }
+        }
+    }
+
+    func testAPressThatBringsTheAppForwardOnItsOwnReadsTheRefusalBeforeItIsPosted() throws {
+        // The real desk: the step for it reads the refusal and throws it, before the press is let through.
+        let clear = try body("func clear(", in: try code("RealDesk.swift"))
+        guard let found = clear.range(of: "case .checkThenPost:") else { return XCTFail("clear has no step for a press that brings the app forward on its own") }
+        let after = String(clear[found.upperBound...])
+        let step = after.range(of: "case .").map { String(after[..<$0.lowerBound]) } ?? after
+        XCTAssertTrue(step.contains("raiseRefusal(target.window)"), "the refusal is read again before the press is posted")
+        XCTAssertTrue(step.contains("throw"), "and a press it refuses goes nowhere")
+        XCTAssertFalse(step.contains("bringForward("), "the app is not raised a second time in a burst")
+        // The synthetic desk, which the helper's end-to-end tests run, takes the same step.
+        let synthetic = try body("func point(", in: try code("SyntheticDesk.swift"))
+        guard let there = synthetic.range(of: "step == .checkThenPost") else { return XCTFail("the synthetic desk has no step for it") }
+        let tail = String(synthetic[there.upperBound...])
+        let synthesised = tail.range(of: "break").map { String(tail[..<$0.lowerBound]) } ?? tail
+        XCTAssertTrue(synthesised.contains("raiseRefusal("))
+        XCTAssertTrue(synthesised.contains("throw"))
+    }
+
+    func testARefusalForAnOwnerWithNoBundleIdIsWrittenToTheLogByNumbersAlone() throws {
+        let read = try body("func raiseRefusal(", in: try code("RealDesk.swift"))
+        XCTAssertTrue(read.contains("ScreenRaise.coveringWindows("), "the windows the refusal was read from are the ones the log describes")
+        XCTAssertTrue(read.contains("bundleOf(refused) == nil"), "only an owner with no bundle id is written")
+        XCTAssertTrue(read.contains("unnamedRefusals.line(owner: refused, covering: covering"), "once per refusal, from the pure line")
+        XCTAssertEqual(count("streamLog(", in: read), 1)
+        for word in ["title", "localizedName", "ownerName", "kCGWindowName", "kCGWindowOwnerName", "bundleIdentifier"] {
+            XCTAssertFalse(read.contains(word), "the log carries no name or title: \(word)")
+        }
+    }
+
+    func testEveryRaiseReadsTheRefusalFirst() throws {
+        let real = try code("RealDesk.swift")
+        // The raise's callers in the desk read it themselves before they ask.
+        for signature in ["func clear(", "func bringFront("] {
+            let function = try body(signature, in: real)
+            guard let refusal = function.range(of: "raiseRefusal("), let raise = function.range(of: "bringForward(") else { return XCTFail("\(signature) does not read the refusal and raise") }
+            XCTAssertLessThan(refusal.lowerBound, raise.lowerBound, "\(signature) reads the refusal before it asks")
+        }
+        // The session's raises, line by line: the refusal is on the raise's own line or the line before it.
+        let session = try code("StreamSession.swift"), lines = session.components(separatedBy: "\n")
+        var raises = 0
+        for (index, line) in lines.enumerated() where line.contains("desk.raise(") {
+            raises += 1
+            XCTAssertTrue(line.contains("raiseRefusal(") || (index > 0 && lines[index - 1].contains("raiseRefusal(")), "StreamSession line \(index + 1) raises without a refusal read")
+        }
+        XCTAssertEqual(raises, 3, "the raises of the session: a viewport's, a start's and a shown window's")
+        XCTAssertEqual(count("desk.open(", in: session), 1, "a start is the only way an app is opened")
     }
 }

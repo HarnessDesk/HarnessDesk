@@ -109,6 +109,7 @@ const mount = (overrides: Partial<AppSnapshot> = {}, clock: { lowerMs: number; u
   const openHarnessDeskSignIn = vi.fn(async () => {})
   const cancelHarnessDeskSignIn = vi.fn(async () => {})
   const signOutOfHarnessDesk = vi.fn(async () => {})
+  const dismissStanding = vi.fn()
   const claudeAccount = signedIn('olivia@acme.dev')
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
@@ -131,7 +132,7 @@ const mount = (overrides: Partial<AppSnapshot> = {}, clock: { lowerMs: number; u
     selectRuntime,
     // A seat's press chooses the default through the store's own verb.
     chooseDefaultRuntime: selectRuntime,
-    signOutAgent, signInToHarnessDesk, openHarnessDeskSignIn, cancelHarnessDeskSignIn, signOutOfHarnessDesk,
+    signOutAgent, signInToHarnessDesk, openHarnessDeskSignIn, cancelHarnessDeskSignIn, signOutOfHarnessDesk, dismissStanding,
   } as unknown as AppStore
   act(() => {
     root.render(
@@ -140,8 +141,32 @@ const mount = (overrides: Partial<AppSnapshot> = {}, clock: { lowerMs: number; u
       </StoreProvider>,
     )
   })
-  return { selectRuntime, signOutAgent, onOpenSettings, onOpenUsage, onSignIn, signInToHarnessDesk, openHarnessDeskSignIn, cancelHarnessDeskSignIn, signOutOfHarnessDesk, loadUsage }
+  return { selectRuntime, signOutAgent, onOpenSettings, onOpenUsage, onSignIn, signInToHarnessDesk, openHarnessDeskSignIn, cancelHarnessDeskSignIn, signOutOfHarnessDesk, dismissStanding, loadUsage }
 }
+
+it('lets the notice about an account that cannot be opened be closed, and remembers it (#2834)', () => {
+  const error = 'Your encrypted account could not be opened, and the saved file was kept.'
+  const desk = { status: 'signedOut', desk: { name: 'Studio' }, error } as unknown as AppSnapshot['harnessDeskAccount']
+  const { dismissStanding } = mount({ harnessDeskAccount: desk })
+  expect(container.textContent).toContain(error)
+  click(container.querySelector('[aria-label="Dismiss"]')!)
+  expect(container.textContent).not.toContain(error)
+  const identity = dismissStanding.mock.calls[0]![0]
+  act(() => root.unmount()); root = createRoot(container)
+  mount({ harnessDeskAccount: desk, noticePolicy: afterDismiss(emptyNoticePolicy(), identity, Date.now()) })
+  expect(container.textContent, 'still away after a restart').not.toContain(error)
+})
+
+it('says again that the account cannot be reached when it happens again', () => {
+  const desk = (error?: string) => ({ status: 'signedIn', desk: { name: 'Studio' }, account: { name: 'Jane Doe' }, desks: [], devices: [], phones: [], ...(error ? { error } : {}) }) as unknown as AppSnapshot['harnessDeskAccount']
+  const error = 'Your account is unavailable. Retrying when connected.'
+  mount({ harnessDeskAccount: desk(error) })
+  click(container.querySelector('[aria-label="Dismiss"]')!)
+  expect(container.textContent).not.toContain(error)
+  mount({ harnessDeskAccount: desk() })
+  mount({ harnessDeskAccount: desk(error) })
+  expect(container.textContent).toContain(error)
+})
 
 it('marks old quota as historical and only asks for readings when Usage opens', () => {
   const old = { ...usageReport(CLAUDE, [lane({ id: 'weekly', usedPercent: 0 })]), fetchedAt: Date.now() - 10 * 86_400_000 }
@@ -248,9 +273,8 @@ it('does not present an unverified account percentage in the new-session picker'
 })
 
 it('keeps a current percentage in the new-session picker', () => {
-  const now = Date.now()
   const reading = usageReport(CLAUDE, [lane({ id: 'weekly', usedPercent: 20 })])
-  mount({ usage: [reading] }, { lowerMs: now, upperMs: now + 1 })
+  mount({ usage: [reading] }, { lowerMs: reading.fetchedAt, upperMs: reading.fetchedAt + 1 })
   click(row())
   click(document.querySelector('[role="menuitem"][data-current]')!)
   expect(seatNamed('olivia@acme.dev')?.textContent).toContain('80%')
@@ -1231,10 +1255,14 @@ it('with addresses hidden, the seat menu names accounts and never draws an addre
 })
 
 it('keeps the selected working account ready despite a stale sibling report', () => {
-  const now = Date.now()
-  const selected = { ...usageReport(keeper.id, [lane({ id: 'weekly', usedPercent: 20 })]), fetchedAt: now }
-  const sibling = { ...usageReport(keeper.id, [lane({ id: 'weekly', usedPercent: 90 })]), account: 'other@example.com', fetchedAt: now - 2_000_000 }
-  mount({ runtimes: [keeper], activeRuntime: keeper.id, accountsByRuntime: { [keeper.id]: { accounts: [], signInMethods: [] } }, usage: [sibling, selected] }, { lowerMs: now, upperMs: now + 1 })
+  const selected = usageReport(keeper.id, [lane({ id: 'weekly', usedPercent: 20 })])
+  const sibling = { ...usageReport(keeper.id, [lane({ id: 'weekly', usedPercent: 90 })]), account: 'other@example.com', fetchedAt: selected.fetchedAt - 2_000_000 }
+  mount({
+    runtimes: [keeper],
+    activeRuntime: keeper.id,
+    accountsByRuntime: { [keeper.id]: { accounts: [], signInMethods: [] } },
+    usage: [sibling, selected],
+  }, { lowerMs: selected.fetchedAt, upperMs: selected.fetchedAt + 1 })
   click(row())
   click(document.querySelector('[role="menuitem"][data-current]')!)
   const item = [...document.querySelectorAll('[role="menuitem"]')].find(el => /^Cline/.test(el.textContent?.trim() ?? ''))

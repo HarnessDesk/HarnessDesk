@@ -131,6 +131,18 @@ it('says the outcome word of a rule on its line, and marks a loop\'s word as a r
   expect(words.map(word => word.querySelector('[data-slot="flow-route-label"]')?.getAttribute('title'))).toEqual(['passes', 'approve', 'request-changes', 'landed'])
 })
 
+it('keeps the way back and its word under the line a working step shows', async () => {
+  // Two steps close together and a long word: there is no room for it between the cards, only under them.
+  const flow = policy([agent('write'), agent('review')], [rule('r1', 'write', 'review'), rule('r2', 'review', 'write', ['request-changes or approve with findings left open'])])
+  const model = flowModel(flow)
+  await act(async () => root.render(<FlowGraph model={model} overlay={{ steps: new Map(), rules: new Map() } as never} />))
+  const y = (el: HTMLElement): number => Number(/translate\([-.\d]+px, ?([-.\d]+)px\)$/.exec(el.style.transform)?.[1])
+  const cardBottom = Math.max(...[...container.querySelectorAll<HTMLElement>('.react-flow__node')].map(el => y(el) + 130))
+  const word = [...container.querySelectorAll<HTMLElement>('[data-slot="flow-word"]')].find(el => el.hasAttribute('data-retry'))!
+  expect(word.style.transform).toContain('translate(-50%, 0)')
+  expect(y(word)).toBeGreaterThanOrEqual(cardBottom + 32)
+})
+
 it('draws no word for a rule nothing guards', async () => {
   await draw(policy([agent('write'), agent('review')], [rule('r1', 'write', 'review')]))
   expect(container.querySelectorAll('[data-slot="flow-word"]')).toHaveLength(0)
@@ -600,4 +612,19 @@ it('labels a loop two rules share by the outcome that took it in a Run', async (
   await act(async () => root.render(<FlowGraph model={model} overlay={overlay} />))
   const loop = container.querySelector('[data-flow-edge-id="review>write"]')!
   expect(loop.textContent).toBe('approve + findings left open ×1')
+})
+
+it('shows only authoritative pending consent and never checks off a refusal', async () => {
+  const { flowOverlay } = await import('../../lib/flow-overlay')
+  const model = flowModel(policy([{ id: 'ask', kind: 'consent', consent: { plugin: 'demo', action: 'print', for: 'job', details: {}, timeout: 30 } }], []))
+  const identity = { run: 'run', role: 'ask', card: 1, operation: 'op', kind: 'consent' as const }
+  const start = { ...identity, phase: 'started' as const, consentId: 'request' }
+  const execution = { ...runFixture('stopped').execution, id: 'run', state: 'running' as const, steps: [start], rounds: [{ n: 1, role: 'ask', cards: [1], state: 'running' as const, seats: [], evidence: [], cause: 'seed' }] }
+  const pendingConsent = [{ id: 'request', run: 'run', role: 'ask', card: 1 }]
+  const overlay = flowOverlay({ execution, model, cards: [], pendingConsent })
+  expect(overlay.steps.get('ask')?.state).toBe('waiting')
+  const refused = flowOverlay({ execution: { ...execution, steps: [start, { ...identity, phase: 'terminal', output: { ...identity, outcome: 'refused', endedAt: 100, artifacts: [] } }] }, model, cards: [], pendingConsent })
+  await act(async () => root.render(<FlowGraph model={model} overlay={refused} />))
+  expect(container.textContent).toContain('Refused')
+  expect(container.querySelector('[data-slot="flow-complete"]')).toBeNull()
 })

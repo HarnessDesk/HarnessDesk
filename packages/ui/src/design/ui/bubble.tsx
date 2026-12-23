@@ -74,8 +74,9 @@ const bubbleContentVariants = cva('min-w-0', {
     variant: {
       /* Literal text, not Markdown: the sender's own line breaks are the
          only structure it has, so they are kept, and a long unbroken token
-         (a path, a URL) wraps rather than pushing the bubble wide. */
-      secondary: 'text-base leading-(--hd-line) whitespace-pre-wrap [overflow-wrap:anywhere]',
+         (a path, a URL) wraps rather than pushing the bubble wide. Lines it
+         quotes stand in a code block, a step apart from the words around it. */
+      secondary: 'text-base leading-(--hd-line) whitespace-pre-wrap [overflow-wrap:anywhere] [&>[data-slot=code-block]]:my-(--hd-space-1)',
       ghost: '',
     },
   },

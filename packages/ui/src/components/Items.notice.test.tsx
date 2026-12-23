@@ -1,7 +1,9 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { itemId, type AgentItem, type NoticeItem } from '@harnessdesk/protocol'
+import { APPROVAL_EXPIRED, itemId, turnId, type AgentItem, type NoticeItem } from '@harnessdesk/protocol'
+import { splitTurn } from '../lib/turn-view'
+import { emptyNoticePolicy, withSurface } from '../lib/notice-policy'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { ItemView } from './Items'
@@ -19,8 +21,8 @@ afterEach(() => {
   act(() => root.unmount())
   container.remove()
 })
-const render = (item: AgentItem) => {
-  const snapshot = emptySnapshot()
+const render = (item: AgentItem, noticePolicy = emptyNoticePolicy()) => {
+  const snapshot = { ...emptySnapshot(), noticePolicy }
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   act(() => root.render(<StoreProvider store={store}><ItemView item={item} /></StoreProvider>))
 }
@@ -96,6 +98,16 @@ it('keeps a short warning and a long error fully visible', () => {
   expect(container.querySelector('button')).toBeNull()
 })
 
+it('shows the fallback model in the conversation until that kind is turned off', () => {
+  const kind = 'conversation:model-unavailable'
+  const text = 'This conversation last ran on Model A, which the agent no longer offers. It is on Model B now. Choose a model to change it.'
+  const item = { id: itemId('unavailable-model'), type: 'notice', kind, text } satisfies NoticeItem
+  render(item)
+  expect(container.textContent).toContain(text)
+  render(item, withSurface(emptyNoticePolicy(), kind, null))
+  expect(container.textContent).not.toContain(text)
+})
+
 it('does not fold a long normal reply or a person’s brief-like message', () => {
   const text = 'Card #1, Goal and lane are words a person can also write. '.repeat(20)
   render({ id: itemId('person-message'), type: 'userMessage', content: [{ type: 'text', text }] })
@@ -114,4 +126,41 @@ it('says a prompt a button sent as the act, not as the person’s bubble', () =>
   // The words the agent was given stay on hover.
   expect(marker?.title).toBe(commitPrompt('main'))
   expect(container.textContent).not.toContain('Do not push')
+})
+
+it('drops a raw PascalCase identifier below its humanized label even in an open tool row', () => {
+  render({ id: itemId('tool'), type: 'toolCall', tool: 'InspectWorkspace', args: { detail: 'all' }, source: { kind: 'builtin' }, status: 'inProgress' })
+  expect(container.textContent).toContain('Inspect workspace')
+  expect(container.textContent).not.toContain('InspectWorkspace')
+})
+
+it.each([['completed', 'Accessed example.com'], ['declined', 'Access to example.com denied']] as const)('reads a %s site request as a sentence', (status, title) => {
+  render({ id: itemId('site'), type: 'toolCall', tool: 'SandboxNetworkAccess', args: { host: 'example.com' },
+    networkAccess: { host: 'example.com' }, source: { kind: 'builtin' }, status })
+  expect(container.textContent).toBe(title)
+  expect(container.textContent).not.toMatch(/SandboxNetworkAccess|host/)
+})
+
+it('keeps the expiry visible outside folded work', () => {
+  const { trailing } = splitTurn({ id: turnId('expired'), status: 'completed', items: [
+    { id: itemId('site'), type: 'toolCall', tool: 'Access example.com', source: { kind: 'builtin' }, args: null, status: 'failed' },
+    { id: itemId('expiry'), type: 'notice', kind: 'conversation:warning', text: APPROVAL_EXPIRED },
+  ] })
+  expect(trailing).toHaveLength(1)
+  render(trailing[0]!)
+  expect(container.textContent).toContain('Expired — the agent stopped waiting for an answer.')
+})
+
+it('draws the lines a sent message quotes as code, and keeps the rest as it was typed', () => {
+  const text = 'Please address this note on your changes.\n\n1. web/style.css:55–56\n```diff\n+.new { color: red }\n-.old {}\n```\nNote: **Mix** these.\nNot closed: ```js'
+  render({ id: itemId('note'), type: 'userMessage', content: [{ type: 'text', text }] } as AgentItem)
+  const code = container.querySelector('[data-slot="code-block-body"]')!
+  expect([...code.querySelectorAll('[data-line]')].map(line => [line.getAttribute('data-line'), line.textContent])).toEqual([
+    ['add', '+.new { color: red }\n'], ['remove', '-.old {}\n'],
+  ])
+  const shown = container.textContent!
+  expect(shown).not.toContain('```diff')
+  expect(shown).toContain('1. web/style.css:55–56')
+  expect(shown).toContain('Note: **Mix** these.')
+  expect(shown).toContain('Not closed: ```js')
 })

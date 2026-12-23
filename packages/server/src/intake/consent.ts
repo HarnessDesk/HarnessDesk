@@ -3,7 +3,7 @@ import { open, readFile, rename, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 
 import type {
-  FlowOrigin,
+  FlowOrigin, PluginFlowSource,
   FlowPreview,
   TriggerArmPreview,
   TriggerDefinition,
@@ -113,10 +113,10 @@ export class ClosureMissingError extends Error {
 
 /** The two reads a closure is frozen from, both owned elsewhere. */
 export interface TriggerClosureReads {
-  /** `FlowCatalog.resolve`: project, then user, then built-in, by id. */
-  flowSource(root: string, id: string): Promise<{ readonly source: string; readonly origin: FlowOrigin; readonly path: string }>
+  /** `FlowCatalog.resolve`: project, user, plugin, then built-in, by id. */
+  flowSource(root: string, id: string): Promise<{ readonly source: string; readonly origin: FlowOrigin; readonly path: string; readonly pluginSource?: PluginFlowSource }>
   /** `FlowPreviews.freeze`: the dry run with no start token, including a trigger's dependency-free `again` route. */
-  preview(root: string, source: string, againRole?: string | null): Promise<FlowPreview>
+  preview(root: string, source: string, againRole?: string | null, pluginSource?: PluginFlowSource): Promise<FlowPreview>
   /**
    * What one Agent attaches, as it resolves now: each skill's and MCP
    * server's identity — kind, name, content digest, source — so an arm
@@ -145,6 +145,7 @@ export class TriggerClosures implements TriggerPreviewPort {
       const source = 'Draft a plan for approval. No worker starts before the person approves.'
       return { source, digest: sha256(JSON.stringify({ version: 1, target: 'lead', definition, source })), preview: null, bindings: [], problems: [], availability: [] }
     }
+    let pluginSource: PluginFlowSource | undefined
     let text: string
     let flow: { readonly id: string; readonly origin: string; readonly path: string | null }
     if ('flow' in definition.opens) {
@@ -154,13 +155,15 @@ export class TriggerClosures implements TriggerPreviewPort {
       } catch (error) {
         throw new ClosureMissingError(error instanceof Error ? error.message : String(error))
       }
+      pluginSource = resolved.pluginSource
+      if (resolved.origin === 'plugin' && !pluginSource) throw new ClosureMissingError('The selected Flow provider is unavailable.')
       text = resolved.source
       flow = { id: definition.opens.flow, origin: resolved.origin, path: resolved.path }
     } else {
       text = agentFlowSource(definition.opens.agent)
       flow = { id: `agent:${definition.opens.agent}`, origin: 'trigger', path: null }
     }
-    const preview = await this.#port.preview(root, text, definition.again?.role ?? null)
+    const preview = await this.#port.preview(root, text, definition.again?.role ?? null, pluginSource)
     const availability: TriggerProblem[] = []
     for (const problem of preview.problems) {
       if (problem.level !== 'error') continue
@@ -207,11 +210,11 @@ export class TriggerClosures implements TriggerPreviewPort {
     }
     if (definition.forks === 'allow') {
       const document = compiled.document
-      const writes = document.format !== 'agents' || document.flow.roles.some((role) => role.kind === 'check' || (role.kind === 'agent' && role.grant !== 'read'))
+      const writes = document.format !== 'agents' || document.flow.roles.some((role) => role.kind === 'check' || role.kind === 'job' || (role.kind === 'agent' && role.grant !== 'read'))
       if (writes) {
         problems.push({
           at: 'forks',
-          text: 'A trigger that allows forks may only read: every role must have a read grant and none may run a command against a stranger’s pull request.',
+          text: 'A trigger that allows forks may only read. Agents need a read grant, and the Flow cannot run commands or plugin jobs.',
           fix: 'Set forks: never, or open a flow whose roles only read.',
         })
       }
@@ -220,6 +223,8 @@ export class TriggerClosures implements TriggerPreviewPort {
       version: 1,
       definition,
       flow: { ...flow, digest: sha256(text) },
+      ...(pluginSource ? { pluginSource, sourceProjectDigest: compiled.sourceProjectDigest } : {}),
+      ...(compiled.providers && Object.keys(compiled.providers).length ? { providers: compiled.providers } : {}),
       bindings,
       messaging: preview.messaging,
     }))

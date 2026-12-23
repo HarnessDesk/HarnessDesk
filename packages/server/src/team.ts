@@ -430,7 +430,8 @@ export interface TeamFlows {
    * every card that belongs to no run. Synchronous, because it decides
    * whether a completion is written at all.
    */
-  refuseOutcome(room: string, intent: Intent, outcome: string | null): string | null
+  refuseOutcome(room: string, intent: Intent, outcome: string | null, source?: 'agent'): string | null
+  verifyOutcome?(room: string, intent: Intent, outcome: string | null): Promise<string | null> | undefined
   /** A card finished. The engine may open the next round. */
   completed(room: string, intent: Intent): void
   /**
@@ -907,7 +908,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
  */
 export const cardsForWire = (intents: readonly Intent[]): readonly Intent[] =>
   intents.map((intent) => {
-    const { previousClaim: _previousClaim, ...publicIntent } = intent
+    const { previousClaim: _previousClaim, finishedBeside: _finishedBeside, ...publicIntent } = intent
     if (!intent.claim) return publicIntent
     const { dirtyPaths: _dirtyPaths, cwd: _cwd, checkoutMark: _checkoutMark, ...claim } = intent.claim
     return { ...publicIntent, claim }
@@ -1373,16 +1374,17 @@ export class Team {
   }
 
   /**
-   * A claimed card's own dirty-paths snapshot, straight off the stored
-   * claim — never through `stateFor`, which strips it (`cardsForWire`)
-   * before a board becomes a wire result. The one caller is
-   * `FlowExecutions.refuseDirty`, which needs the raw snapshot to diff a
-   * checkout's dirt now against dirt at claim time. `undefined` for a claim
+   * A card's own dirty-paths snapshot, straight off the stored claim, or what
+   * a finished card kept of it (`Intent.finishedBeside`) — never through
+   * `stateFor`, which strips it (`cardsForWire`) before a board becomes a
+   * wire result. Its callers diff a checkout's dirt now against dirt at claim
+   * time: a finish, a commit, a review and a recorded repair. `undefined` for a claim
    * written before this existed, exactly as `stateFor` would have answered
    * for the same card before this method existed.
    */
   dirtyPathsOf(room: string, card: number): readonly string[] | null | undefined {
-    return this.#boards.get(room)?.intents.find((intent) => intent.id === card)?.claim?.dirtyPaths
+    const found = this.#boards.get(room)?.intents.find((intent) => intent.id === card)
+    return found?.claim ? found.claim.dirtyPaths : found?.finishedBeside
   }
 
   /** Historical display data copied into a Goal document; never a membership source. */
@@ -1627,6 +1629,7 @@ export class Team {
     const board = this.#mutableBoardById(room)
     const intent = board.intents.find((entry) => entry.id === id)
     if (!intent) throw Object.assign(new Error(`There is no card #${id} on this board.`), { wireCode: 'cardMissing' })
+    if (intent.hostStep && !origin) throw Object.assign(new Error('Only the host may change this Flow card.'), { wireCode: 'refused' })
     /* The same answer to a card already answered that way is a retry (a
        person's pick answered once, a second press), not news: nothing is
        signalled or handed to its flow twice. A changed person answer and
@@ -1648,6 +1651,17 @@ export class Team {
     }
     if (client !== undefined && action === 'done' && !person!.outcomes.includes(outcome?.trim() ?? '')) {
       throw Object.assign(new Error('This outcome is not an answer the person role declares.'), { wireCode: 'refused' })
+    }
+    if (action === 'done') {
+      const verify = this.#flows?.verifyOutcome?.(board.id, intent, outcome?.trim() || null)
+      if (verify) {
+        const refusal = await verify
+        const current = this.#mutableBoardById(room)
+        if (current !== board || !current.intents.includes(intent) || writing()) {
+          throw Object.assign(new Error('This card changed while its answer was being checked. Open it again.'), { wireCode: 'refused' })
+        }
+        if (refusal) throw Object.assign(new Error(refusal), { wireCode: 'refused' })
+      }
     }
     const affected = action === 'done' ? board.intents.filter(one => one.id === id || one.state === 'blocked').map(one => one.id) : [id]
     const undo = this.#undoFor(board, affected)
@@ -1717,13 +1731,13 @@ export class Team {
       // The flow waits for the checkout revision recorded by this card's save.
       await this.awaitStops(board.id)
       // Its flow hears of it once it is saved, and not at all when it is not.
+      this.#port.settled?.(board.id, { ...intent, state: 'done', outcome: said })
       this.#flows?.completed(board.id, {
         ...intent,
         state: 'done',
         outcome: said,
         ...(context?.trim() ? { handoff: context.trim() } : {}),
       })
-      this.#port.settled?.(board.id, { ...intent, state: 'done', outcome: said })
       return
     } else {
       this.#patchIntent(board, id, { state: 'open', claim: null, blockedReason: null, blockedBy: null, blockedByAgent: null })
@@ -2471,6 +2485,7 @@ export class Team {
        * carrying it is returned rather than added again, and one carrying it
        * with different content is refused: a replay never forks a round.
        */
+      hostStep?: Intent['hostStep']
       dispatch?: string
     },
     by: TeamActor,
@@ -2479,7 +2494,7 @@ export class Team {
     if (args.dispatch) {
       const found = board.intents.find((intent) => intent.dispatch === args.dispatch)
       if (found) {
-        const same = found.title === args.title.trim() && (found.detail ?? null) === (args.detail?.trim() || null)
+        const same = found.hostStep === args.hostStep && found.title === args.title.trim() && (found.detail ?? null) === (args.detail?.trim() || null)
           && (found.role ?? null) === (args.role.trim() || null)
           && JSON.stringify([...found.dependsOn].sort((a, b) => a - b)) === JSON.stringify([...new Set(args.dependsOn ?? [])].filter((dep) => board.intents.some((intent) => intent.id === dep)).sort((a, b) => a - b))
         if (!same) throw new Error(`Card #${found.id} was already opened for this step with different content, so nothing was added.`)
@@ -2624,6 +2639,7 @@ export class Team {
     /* Addressed work, before anything else is decided about it. A card with
        no role reaches this and passes, which is every card on every board
        that has no flow. */
+    if (intent.hostStep) return 'Refused: only the host may claim this Flow card.'
     const misaddressed = this.#misaddressed(board, intent, caller)
     if (misaddressed) return misaddressed
 
@@ -2957,6 +2973,7 @@ export class Team {
     const held = (since?: number): { intent: Intent } | { refused: string } => {
       const intent = board.intents.find((entry) => entry.id === intentId)
       if (!intent) return { refused: `There is no card #${intentId}.` }
+      if (intent.hostStep) return { refused: 'Refused: only the host may complete this Flow card.' }
       if (
         intent.state !== 'claimed' ||
         !intent.claim ||
@@ -2977,7 +2994,7 @@ export class Team {
        will silently never fire, so it is refused here with the vocabulary
        spelled out rather than stored and puzzled over later. */
     const outcome = args.outcome?.trim() || null
-    const refusal = this.#flows?.refuseOutcome(board.id, first.intent, outcome) ?? null
+    const refusal = this.#flows?.refuseOutcome(board.id, first.intent, outcome, 'agent') ?? null
     if (refusal) return refusal
     /* A split is checked as it is recorded, so the agent that agreed it hears
        what is wrong while it can still fix it — not the round it was for. */
@@ -3036,8 +3053,8 @@ export class Team {
        round must not open the next card on a diff that has not
        yet learned where this one stopped. */
     await this.awaitStops(board.id)
-    this.#flows?.completed(board.id, { ...intent, state: 'done', outcome })
     this.#port.settled?.(board.id, { ...intent, state: 'done', outcome })
+    this.#flows?.completed(board.id, { ...intent, state: 'done', outcome })
     const unblocked =
       opened.length > 0
         ? ` That unblocked ${opened.map((id) => `#${id}`).join(', ')}.`
@@ -3063,6 +3080,7 @@ export class Team {
     if (this.#boardOf(this.#caller(scope)) !== board) return 'Refused: you left this room before the release could be made.'
     this.#assertMutable(board)
     const intent = board.intents.find((entry) => entry.id === intentId)
+    if (intent?.hostStep) return 'Refused: only the host may release this Flow card.'
     if (!intent) return `There is no card #${intentId}.`
     if (
       intent.state !== 'claimed' ||
@@ -4857,6 +4875,7 @@ export class Team {
       /** Who the card is for. Only a flow sets this; everything else adds open work. */
       role?: string
       /** The host's dispatch key, for a card a flow opened. */
+      hostStep?: Intent['hostStep']
       dispatch?: string
     },
     by: TeamActor,
@@ -4890,6 +4909,7 @@ export class Team {
          open to anybody rather than merely missing a field. */
       role: args.role?.trim() || null,
       ...(args.dispatch ? { dispatch: args.dispatch } : {}),
+      ...(args.hostStep ? { hostStep: args.hostStep } : {}),
       outcome: null,
       claim: null,
       blockedReason: null,

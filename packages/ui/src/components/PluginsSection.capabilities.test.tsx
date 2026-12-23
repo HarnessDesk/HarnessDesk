@@ -133,6 +133,9 @@ const makeStore = (
       here?.asked.push({ kind, scope })
       return (here?.answers ?? []).filter((one) => one.kind === kind)
     },
+    loadProjectPlugins: async () => {},
+    checkPluginUpdates: async () => {},
+    readPluginIndex: async () => {},
   } as unknown as AppStore
 }
 
@@ -392,4 +395,10 @@ it('E7 leaving Plugins dismisses its install dialog instead of retaining a porta
   expect(document.querySelector('[role="dialog"]')).toBeNull()
   mount(store)
   expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+it('names a Flow contribution without exposing its source', async () => {
+  const { describeContribution, contributionIcon } = await import('./PluginsSection')
+  expect(describeContribution({ ...tool('demo', 'print', ''), kind: 'flow', name: 'Print', source: 'private bytes' })).toBe('Print')
+  expect(contributionIcon('flow')).toBeTruthy()
 })

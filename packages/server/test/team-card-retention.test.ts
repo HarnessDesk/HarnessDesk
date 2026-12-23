@@ -95,6 +95,22 @@ for (const placement of ['package', 'package alias', 'linked worktree'] as const
   })
 }
 
+test('a finished card keeps what was dirty before its claim, across a restart, and drops it when it is reopened', async t => {
+  const r = await rig(t)
+  await r.team.joinRoom(r.room, r.scope.runtime, r.scope.sessionId)
+  r.team.addIntentAsUser(r.room, { title: 'Write it' })
+  r.setDirty(['node_modules/'])
+  await r.team.claim(1, r.scope)
+  await r.team.complete(1, {}, r.scope)
+  await r.team.flush()
+  assert.deepEqual(r.team.dirtyPathsOf(r.room, 1), ['node_modules/'])
+  assert.deepEqual((await r.restartFrom(r.stored())).dirtyPathsOf(r.room, 1), ['node_modules/'])
+  assert.equal('finishedBeside' in r.team.stateFor(r.room).intents[0]!, false, 'never on the board a window reads')
+  const done = r.stored().intents[0]!
+  const [reopened] = carryCardWork([done], [{ ...done, state: 'open' }])
+  assert.equal('finishedBeside' in reopened!, false)
+})
+
 test('host Agent and Goal claims store the physical checkout root when a worker starts in a package alias', async t => {
   const repo = await makeRepo('hd-durable-claim-root-')
   const pkg = join(repo.dir, 'pkg'), alias = join(tempDir('hd-package-link-'), 'package')

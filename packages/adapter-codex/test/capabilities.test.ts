@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { ExtensionKernel, type PluginManifest } from '@harnessdesk/cordis-host'
-import type { AgentEvent } from '@harnessdesk/protocol'
+import type { AgentEvent, CapabilityRegistry } from '@harnessdesk/protocol'
 
 import { ToolProjection } from '../src/capabilities.js'
 import { CodexRuntime } from '../src/index.js'
@@ -56,7 +56,7 @@ const loadPlugin = async (
 }
 
 const start = async (
-  kernel: ExtensionKernel,
+  kernel: CapabilityRegistry,
   mode = 'dynamic-tools',
 ): Promise<{ runtime: CodexRuntime; events: AgentEvent[] }> => {
   const runtime = new CodexRuntime({
@@ -201,6 +201,57 @@ for (const [mode, errorField] of [
   })
 }
 
+test('the adapter leaves pre-tool and post-tool checks to a managing registry', async t => {
+  const kernel = new ExtensionKernel()
+  let pre = 0, post = 0, calls = 0, explicitChecks = 0
+  await loadPlugin(kernel, 'demo', ctx => {
+    ctx.tools.register({ name: 'shout', description: '', inputSchema: {}, execute: () => { calls++; return 'checked' } })
+  })
+  const registry: CapabilityRegistry = {
+    handlesToolHooks: true,
+    list: kernel.list.bind(kernel),
+    plugins: kernel.plugins.bind(kernel),
+    resolveContext: kernel.resolveContext.bind(kernel),
+    subscribe: kernel.subscribe.bind(kernel),
+    runHooks: async () => { explicitChecks++; return { decision: 'allow' } },
+    invokeTool: async (id, args, scope) => {
+      pre++
+      const result = await kernel.invokeTool(id, args, scope)
+      post++
+      return result
+    },
+  }
+  const { runtime, events } = await start(registry)
+  t.after(async () => { await runtime.dispose(); await kernel.dispose() })
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'go' }])
+  await waitFor(() => notices(events).some(message => message.startsWith('TOOL_ANSWER')), 'the tool answer')
+  assert.deepEqual([pre, post, calls, explicitChecks], [1, 1, 1, 0])
+})
+
+test('an unresolved hook ask refuses the tool with a plain reply', async (t) => {
+  const kernel = new ExtensionKernel()
+  let calls = 0
+  await loadPlugin(kernel, 'demo', (ctx) => {
+    ctx.tools.register({
+      name: 'shout', description: '', inputSchema: {},
+      execute: () => { calls++; return 'ran' },
+    })
+    ctx.hooks.register({
+      event: 'preToolUse',
+      handle: () => ({ decision: 'ask', reason: 'Please check first' }),
+    })
+  })
+  const { runtime, events } = await start(kernel)
+  t.after(async () => { await runtime.dispose(); await kernel.dispose() })
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'go' }])
+  await waitFor(() => notices(events).some(message => message.startsWith('TOOL_ANSWER')), 'the refusal')
+  const answer = notices(events).find(message => message.startsWith('TOOL_ANSWER'))
+  assert.match(answer ?? '', /success=false.*The person did not allow .*shout\./)
+  assert.equal(calls, 0)
+})
+
 test('a tool from an unloaded plugin fails with a readable explanation', async (t) => {
   const kernel = new ExtensionKernel()
   await loadPlugin(kernel, 'demo', (ctx) => {
@@ -224,6 +275,54 @@ test('a tool from an unloaded plugin fails with a readable explanation', async (
   const answer = notices(events).find((m) => m.startsWith('TOOL_ANSWER'))
   assert.match(answer ?? '', /success=false/)
   assert.match(answer ?? '', /reloaded or removed/, 'says why, rather than a bare error')
+})
+
+test('an open thread says which plugin tools the desk has that it was never offered', async (t) => {
+  const kernel = new ExtensionKernel()
+  await loadPlugin(kernel, 'demo', (ctx) => {
+    ctx.tools.register({ name: 'shout', description: '', inputSchema: {}, execute: () => 'ok' })
+    ctx.tools.register({ name: 'held_back', description: '', inputSchema: {}, execute: () => 'ok' })
+  })
+  const { runtime } = await start(kernel)
+  t.after(async () => {
+    await runtime.dispose()
+    await kernel.dispose()
+  })
+
+  // Codex takes its tools once, at thread/start: a tool the desk withholds
+  // from this conversation was never offered, and never becomes missing.
+  const session = await runtime.createSession({ cwd: '/w', withheldTools: ['held_back'] })
+  assert.deepEqual(session.unofferedTools?.(), [], 'what it was offered is what the desk has')
+
+  await loadPlugin(kernel, 'quiet', () => {})
+  assert.deepEqual(session.unofferedTools?.(), [], 'a plugin with no tools adds nothing an agent could call')
+
+  await loadPlugin(kernel, 'late', (ctx) => {
+    ctx.tools.register({ name: 'wave', description: '', inputSchema: {}, execute: () => 'ok' })
+  })
+  assert.deepEqual(session.unofferedTools?.(), ['hd_late/wave'], 'a plugin installed while the thread is open does not reach it')
+
+  // A removed tool is not missing: a call to it is answered with why it failed.
+  await kernel.unload('demo')
+  await settle()
+  assert.deepEqual(session.unofferedTools?.(), ['hd_late/wave'])
+
+  await kernel.unload('late')
+  await settle()
+  assert.deepEqual(session.unofferedTools?.(), [], 'back within what it was offered')
+
+  // A thread opened again keeps what Codex gave it; what the desk has as it
+  // opens here is the line a later install is measured from.
+  await loadPlugin(kernel, 'early', (ctx) => {
+    ctx.tools.register({ name: 'bow', description: '', inputSchema: {}, execute: () => 'ok' })
+  })
+  await session.close()
+  const resumed = await runtime.resumeSession(session.id)
+  assert.deepEqual(resumed.unofferedTools?.(), [], 'nothing was installed while it was open')
+  await loadPlugin(kernel, 'later', (ctx) => {
+    ctx.tools.register({ name: 'nod', description: '', inputSchema: {}, execute: () => 'ok' })
+  })
+  assert.deepEqual(resumed.unofferedTools?.(), ['hd_later/nod'])
 })
 
 test('a session with no extension kernel behaves exactly as before', async (t) => {
@@ -350,6 +449,33 @@ test("a sub-agent's call to a plugin tool is its parent thread's: the scope name
     scopes.map((scope) => String((scope as { sessionId?: unknown }).sessionId)),
     [String(session.id)],
   )
+})
+
+test("the managed tool call receives a child signal that ends with the child's turn", async t => {
+  const kernel = new ExtensionKernel()
+  await loadPlugin(kernel, 'demo', ctx => {
+    ctx.tools.register({ name: 'inspect_fixture', description: 'Inspect', inputSchema: {}, execute: () => 'ordinary call' })
+  })
+  let entered: { scope: Parameters<CapabilityRegistry['invokeTool']>[2]; signal: AbortSignal } | undefined
+  const managed = Object.assign(kernel, {
+    handlesToolHooks: true as const,
+    async invokeDelegatedTool(_id: unknown, _args: unknown, scope: Parameters<CapabilityRegistry['invokeTool']>[2], signal: AbortSignal) {
+      entered = { scope, signal }
+      if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+      return { ok: false as const, error: 'Child call ended.' }
+    },
+  })
+  const { runtime, events } = await start(managed, 'delegated-tools-completes')
+  t.after(async () => { await runtime.dispose(); await kernel.dispose() })
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'delegate it' }])
+  await waitFor(() => !!entered || notices(events).some(message => message.startsWith('TOOL_ANSWER')), 'the delegated call')
+  assert.ok(entered)
+  assert.equal(entered.scope.sessionId, session.id)
+  assert.equal(entered.signal.aborted, false)
+  await runtime.readSession(session.id)
+  await waitFor(() => notices(events).some(message => message.includes('Child call ended.')), 'the cancelled reply')
+  assert.equal(entered.signal.aborted, true)
 })
 
 for (const [mode, expected] of [

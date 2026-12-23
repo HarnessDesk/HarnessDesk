@@ -54,7 +54,7 @@ const pointerFields = {
 }
 const typeFields = { text: string, ref, submit: boolean }
 const screenshotFields = { saveAs, fullPage: boolean, ref, shot }
-const instructions = 'Run up to 20 steps in 45 seconds. Use the matching tool fields, wait with ms or page conditions. Evaluate returns unredacted values. One final picture by default.'
+const instructions = 'Run up to 20 steps in 45 seconds. Use the matching tool fields, wait with ms or page conditions. Evaluate masks only saved sign-in secrets. One final picture by default.'
 const stepFields = {
   kind: { type: 'string', enum: ['key', 'pointer', 'click', 'type', 'wait', 'evaluate', 'screenshot'] },
   ...clickFields, ...pointerFields, ...keyFields, ...typeFields, ...screenshotFields,
@@ -74,7 +74,7 @@ const target = ({ ref, x, y }: Target): PointerTarget => {
 }
 
 export const aimNote = (factor: number): string =>
-  ` View only. Aim in full screenshot pixels (multiply x and y by ${Number(factor.toFixed(4))}).`
+  ` Scaled preview. Multiply x and y by ${Number(factor.toFixed(4))} for full screenshot coordinates.`
 
 const image = (url: string): ToolResultPart => ({ type: 'image', url, mimeType: 'image/png' })
 const line = (text: string): ToolResultPart => ({ type: 'text', text })

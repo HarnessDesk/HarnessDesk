@@ -130,9 +130,11 @@ it('keeps the panel variant compact and left-aligned', () => {
     </KeyValue>,
   )
   expect(list.className).toContain('text-sm')
-  // A key is the size of its value, on one line (the app-frame design).
+  // A key is the size of its value, in a column it cannot leave: a longer name
+  // widens it to half the list, then wraps (project-entry.spec.ts measures it).
   expect(list.querySelector('dt')?.className).toContain('text-sm')
-  expect(list.querySelector('dt')?.className).toContain('whitespace-nowrap')
+  expect(list.querySelector('dt')?.className).toContain('min-w-(--summary-key)')
+  expect(list.querySelector('dt')?.className).not.toContain('whitespace-nowrap')
   expect(list.querySelector('dt')?.className).not.toContain('min-w-20')
   expect(list.querySelector('dd')?.className).toContain('text-left')
 })
@@ -227,7 +229,8 @@ it('stands its facts on the row edge only when asked', () => {
 it('panel pairs inherit their compact grammar and bound long names without dropping the accessible value', () => {
   const name = 'Review assistant with a very long model and reasoning selection'
   const list = draw(<KeyValue variant="panel"><KeyValueRow label="Agent" kind="name">{name}</KeyValueRow></KeyValue>)
-  expect(list.className).toContain('var(--summary-key)')
+  expect(list.style.getPropertyValue('--summary-key')).toBe('92px')
+  expect(list.querySelector('dt')?.className).toContain('min-w-(--summary-key)')
   expect(list.querySelector('[data-slot="key-value-row"]')?.getAttribute('data-variant')).toBe('panel')
   expect(list.querySelector('[data-slot="middle-truncate"] .sr-only')?.textContent).toBe(name)
 })

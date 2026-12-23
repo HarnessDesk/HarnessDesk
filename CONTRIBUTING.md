@@ -17,6 +17,16 @@ pnpm app        # the Electron shell
 pnpm serve      # or headless, against a browser
 ```
 
+On Ubuntu 24.04, `pnpm app` can stop at Electron's sandbox helper ("The SUID
+sandbox helper binary was found, but is not configured correctly"): the system
+restricts unprivileged user namespaces, and a helper pnpm installs is not owned
+by root. Give it to root once, and again after an Electron update:
+
+```bash
+f=$(ls -d node_modules/.pnpm/electron@*/node_modules/electron/dist/chrome-sandbox)
+sudo chown root:root $f && sudo chmod 4755 $f
+```
+
 [docs/getting-started.md](docs/getting-started.md) covers signing in,
 registering ACP agents, and troubleshooting.
 
@@ -71,12 +81,12 @@ per-file timeout than the rest (Node 22 caps `--test-timeout` per file,
 cumulatively, where these legitimately run long), the host-retention test file
 in an invocation of its own (its heap and CPU workload runs without competing
 server fixtures), the Lead group (supervisor, service, client, assembly
-child and host repair) on its runtime, and the plugin-confinement file on the
-same runtime — the Swift simulator tests (macOS with Xcode 27; otherwise skipped),
+child and host repair) on its runtime, and the plugin-confinement and sandbox
+files on the same runtime — the Swift simulator tests (macOS with Xcode 27; otherwise skipped),
 Swift Mac Control tests (macOS with Swift 6), the UI typecheck, the layering rules,
 the half-applied-fixes check, a tracked-secrets scan, the
 reachable-methods check, the data-boundaries check, the third-party notices check, the design-system
-gates, the UI-system architecture gate, interface drift, the command-line reference check, the recorded-claims link, the doc-paths check, the
+gates, the UI-system architecture gate, interface drift, the command-line reference check, the plugin API surface check, the built-in plugins out of process (each packed with `plugin pack`, installed from the .tgz and started confined), the recorded-claims link, the doc-paths check, the
 check that holds this gate and CI to one list, Codex protocol drift, and the
 check that this paragraph names every step and AGENTS.md links here. CI runs
 these checks except protocol drift, which needs a real `codex` binary, and
@@ -196,12 +206,19 @@ the bounded cap. To inspect the uncapped impact selection with a downloaded
 `node script/ui-impact.mjs select --map ui-impact-map.json --fresh <paths>`.
 The recording runner is `script/ui-impact/test.ts`.
 
-Refresh `e2e/ui-system/durations.json` from full main-run logs, and
-`durations.pr.json` from local `UI_SYSTEM_MATRIX=pr` logs without coverage, using
-`node script/ci-browser-shards.mjs --refresh run.log …`. The existing PR table
-remains in use by bounded development and local selection and may take
-several runs to refresh across the suite. A missing PR time uses the full time scaled by the median PR/full
-ratio of shared specs; without overlap, it uses the full time.
+Refresh `e2e/ui-system/durations.json` from completed full-matrix recording
+runs and `durations.pr.json` from completed PR-matrix runs without coverage.
+`node script/ci-browser-shards.mjs --refresh run.log …` accepts both prefixed
+run logs and raw shard job logs. Merge partial refreshes into the existing
+table. Bounded development and local selection also use the PR table. The
+planner uses the full time scaled by the median PR/full ratio when a PR
+measurement is missing. With no overlap it uses the full time as recorded.
+
+The full table's split hover bounds entries use slower built-page timings as
+estimates until a full recording measures them. The split preview coverage
+entries use non-recording dev-server timings. The planner caps the PR matrix
+at twelve shards and the full recording matrix at twenty. The browser
+plan tests check the 25-minute planned wall-time budget for both.
 
 Non-recording browser shards share one build of `preview.html`, `design.html`,
 `narrow-overlay.html` and the embedded Seat page,

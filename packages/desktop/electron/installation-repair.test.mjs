@@ -47,13 +47,14 @@ test('no action or new dialog occurs after quit begins while the dialog is pendi
   assert.equal(await r.repair, 'stopped'); assert.equal(r.opens.length, 0); assert.equal(r.dialogs.length, 1)
 })
 
-test('the actual startup routes packaged missing UI to repair before Host construction', async () => {
+test('the actual startup routes packaged missing UI to repair before the keystore is asked and the Host is built', async () => {
   const { readFile } = await import('node:fs/promises')
   const source = await readFile(new URL('./main.mjs', import.meta.url), 'utf8')
   const start = source.indexOf('const start = async () => {')
+  const keystore = source.indexOf('  const keystore = await openKeystore(', start)
   const bootstrap = source.indexOf('  const bootstrap = createDefaultHost(', start)
-  assert.ok(start >= 0 && bootstrap > start)
-  const section = source.slice(start + 'const start = async () => {'.length, bootstrap)
+  assert.ok(start >= 0 && keystore > start && bootstrap > keystore)
+  const section = source.slice(start + 'const start = async () => {'.length, keystore)
   const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor
   const run = new AsyncFunction('app', 'existsSync', 'uiRoot', 'openInstallationRepair', `${section}\nreturn 'normal'`)
   let repairs = 0
@@ -98,7 +99,7 @@ test('the actual repair startup attaches the existing updater and does not reach
   const text = source.slice(helper, start) + source.slice(start, bootstrap) + "\nreturn 'host-reached'\n}\nreturn start()"
   const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor
   const run = new AsyncFunction('attachAppUpdates', 'repairMissingInterface', 'electronUpdater', 'app', 'existsSync', 'uiRoot', 'showMessage', 'shell', 'process', 'buildMenu', 'appUpdateBridge',
-    'let appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + text)
+    'let updateLine={get:()=>"stable",keep:async()=>{}}, appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + text)
   const updater = new EventEmitter(); let checks = 0, quits = 0, hostMenu = 0
   updater.checkForUpdates = () => { checks++; return Promise.resolve(null) }
   updater.quitAndInstall = () => {}; updater.setFeedURL = () => {}
@@ -141,7 +142,7 @@ test('the actual startup resumes repair after a failed install without overlappi
   const text = source.slice(helper, start) + source.slice(start, bootstrap) + "\nreturn 'host-reached'\n}\nreturn start()"
   const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor
   const run = new AsyncFunction('attachAppUpdates', 'repairMissingInterface', 'electronUpdater', 'app', 'existsSync', 'uiRoot', 'showMessage', 'shell', 'process', 'buildMenu', 'appUpdateBridge',
-    'let appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + text)
+    'let updateLine={get:()=>"stable",keep:async()=>{}}, appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + text)
   const updater = new EventEmitter(); let quits = 0, active = 0, maxActive = 0
   updater.checkForUpdates = () => Promise.resolve(null)
   updater.quitAndInstall = () => { throw new Error('synthetic') }; updater.setFeedURL = () => {}
@@ -183,7 +184,7 @@ for (const shutdown of [false, true]) test(`resumed repair owns a dialog rejecti
   const text = source.slice(helper, start) + source.slice(start, bootstrap) + "\nreturn 'host-reached'\n}\nreturn { start, stop: () => { repairStopping = true } }"
   const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor
   const make = new AsyncFunction('attachAppUpdates', 'repairMissingInterface', 'electronUpdater', 'app', 'existsSync', 'uiRoot', 'showMessage', 'shell', 'process', 'buildMenu', 'appUpdateBridge',
-    'let appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + text)
+    'let updateLine={get:()=>"stable",keep:async()=>{}}, appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + text)
   const updater = new EventEmitter(); let quits = 0, dialogs = 0, rejectResumed
   updater.checkForUpdates = () => Promise.resolve(null)
   updater.quitAndInstall = () => { throw new Error('synthetic install') }; updater.setFeedURL = () => {}
@@ -212,11 +213,21 @@ test('a rejected active repair does not restart a queued resume', async () => {
   assert.ok(helper >= 0 && start > helper)
   const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor
   const make = new AsyncFunction('attachAppUpdates', 'repairMissingInterface', 'electronUpdater', 'app', 'showMessage', 'shell', 'process',
-    'let appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + source.slice(helper, start) + '\nreturn openInstallationRepair')
+    'let updateLine={get:()=>"stable",keep:async()=>{}}, appUpdates=null, updateMenuItem=null, repairMode=false, repairStopping=false, repairActive=false, repairResume=false, repairCheckStatus=null, logger=null;\n' + source.slice(helper, start) + '\nreturn openInstallationRepair')
   let failed, calls = 0
   const open = await make(options => { failed = options.onInstallFailed; return {} }, async () => {
     calls++; failed(); throw new Error('synthetic active dialog rejection')
   }, {autoUpdater:{}}, {isPackaged:true,getVersion:()=> '1'}, async()=>0, {openExternal:async()=>{}}, {env:{}})
   await assert.rejects(open(), /synthetic active dialog rejection/)
   await tick(); assert.equal(calls, 1)
+})
+
+test('a broken beta is sent to its own copy, since the latest release could not open its conversations', async () => {
+  const opened = []
+  const once = (version) => repairMissingInterface({ updates: { menu: () => null }, version, quit: () => {},
+    openExternal: async url => { opened.push(url) }, showDialog: async () => opened.length % 2 === 0 ? 0 : 1, stopped: () => false })
+  await once('0.8.0-beta.2')
+  opened.push('-')
+  await once('0.8.0')
+  assert.deepEqual(opened, ['https://github.com/HarnessDesk/HarnessDesk/releases/tag/v0.8.0-beta.2', '-', 'https://github.com/HarnessDesk/HarnessDesk/releases/latest'])
 })

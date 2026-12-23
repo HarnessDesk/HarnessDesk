@@ -11,6 +11,7 @@ import { runtimeId, type ContributionId, type SessionId, type ToolResult } from 
 import {
   builtinPlugins,
   callSignature,
+  checkpointPlugin,
   filesPlugin,
   htmlToText,
   recoveryHint,
@@ -222,6 +223,24 @@ test('repeated identical calls escalate to the user, once', async (t) => {
   assert.equal((await call()).decision, 'allow')
 })
 
+test('reading a status again after doing something else is not a loop until it happens many times', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  await kernel.load(guardrailsPlugin)
+  await settle()
+  const call = (toolName: string, args: unknown) => kernel.runHooks({ event: 'preToolUse', toolName, arguments: args, scope: {} })
+
+  for (let round = 1; round < 12; round += 1) {
+    assert.equal((await call('server_list', {})).decision, 'allow', `status read ${round}`)
+    assert.equal((await call('browser_open', { url: `/${round}` })).decision, 'allow')
+  }
+  const late = await call('server_list', {})
+  assert.equal(late.decision, 'ask')
+  assert.match(late.decision === 'ask' ? late.reason : '', /12 times in this turn/)
+  assert.equal((await call('browser_open', { url: '/last' })).decision, 'allow')
+  assert.equal((await call('server_list', {})).decision, 'allow', 'asked once, not at every read after')
+})
+
 test('different arguments are not a repeat', async (t) => {
   const kernel = new ExtensionKernel()
   t.after(() => kernel.dispose())
@@ -253,6 +272,34 @@ test('a new turn forgets the previous turn′s repeats', async (t) => {
 
   await kernel.runHooks({ event: 'preTurn', scope: {} })
   assert.equal((await call()).decision, 'allow', 'asking again is the user, not a loop')
+})
+
+test('guardrails allow a tool call whose arguments cannot be normalized', async (t) => {
+  const warnings: string[] = []
+  const kernel = new ExtensionKernel({ logger: { warn: (message) => warnings.push(message) } })
+  t.after(() => kernel.dispose())
+  await kernel.load(guardrailsPlugin)
+  await settle()
+
+  const args: unknown = JSON.parse('['.repeat(20_000) + '0' + ']'.repeat(20_000))
+  assert.deepEqual(await kernel.runHooks({ event: 'preToolUse', toolName: 'read_file', arguments: args, scope: {} }), { decision: 'allow' })
+  assert.deepEqual(warnings, [], 'the guardrail handled the arguments itself')
+})
+
+test('an unavailable automatic checkpoint allows the tool call', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  kernel.setWorkspace({ root: process.cwd(), branch: null })
+  await kernel.load({ ...checkpointPlugin, manifest: { ...checkpointPlugin.manifest, permissions: {} } })
+  await settle()
+
+  const warnings: string[] = []
+  t.after(kernel.subscribe((event) => {
+    if (event.type === 'extension/log' && event.level === 'warn') warnings.push(event.message)
+  }))
+  assert.deepEqual(await kernel.runHooks({ event: 'preToolUse', toolName: 'write_file', scope: {} }), { decision: 'allow' })
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0] ?? '', /automatic checkpoint.*Permission denied: shell/i)
 })
 
 // ----------------------------------------------------------------------- web

@@ -3,6 +3,7 @@ import { Popover } from './Popover'
 import { NoticeHost } from '../primitives/Banner'
 import { CaretIcon } from '../../components/Icons'
 import { createContext, useContext, useId, forwardRef, type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { MiddleTruncate } from '../ui/key-value'
 import { Bar } from '../ui/bar'
 import { Button } from '../ui/button'
 import { SidebarMenu, SidebarMenuButton } from '../ui/sidebar'
@@ -84,7 +85,11 @@ export const LeftColumnRow = forwardRef<HTMLButtonElement, LeftColumnRowProps>((
   return <div data-left-row data-multi-selected={props.multiSelected ? '' : undefined} data-left-disclosable={props.disclosure ? '' : undefined} data-left-prefix={props.trailing?.kind === 'mark' && props.trailing.prefix ? '' : undefined} data-left-nested={props.nested ? '' : undefined} data-left-tree={props.tree ? '' : undefined} data-letter={props.tree?.letter ?? undefined} data-left-badged={props.badge != null ? '' : undefined} data-left-project={props.project ? '' : undefined} data-insert={props.insertion} data-current={props.current ? '' : undefined} data-dragging={props.dragging ? '' : undefined} className={styles.row} onContextMenu={props.onContextMenu}>
     <SidebarMenuButton data-draggable={props.project ? '' : undefined} ref={ref} className={styles.button}
       style={props.tree ? { '--tree-indent': `calc(${props.tree.depth} * var(--hd-space-4))` } as CSSProperties : undefined}
-      label={props.tree ? <span className={styles.treeLabel}><span className={styles.treeIcon}>{props.icon}</span><span className={styles.treeName}>{props.label}</span></span> : props.disclosure ? <span data-left-fold-name className={styles.foldName}>{props.label}</span> : props.expanded === undefined ? (
+      label={props.tree ? <span className={styles.treeLabel}><span className={styles.treeIcon}>{props.icon}</span><span className={styles.treeName}>
+        <MiddleTruncate at={props.tree.expanded === undefined ? 'word' : 'path'}
+          fit={props.tree.expanded !== undefined && props.label.length > 12 ? 'line' : undefined}
+          title={props.title ?? props.label}>{props.label}</MiddleTruncate>
+      </span></span> : props.disclosure ? <span data-left-fold-name className={styles.foldName}>{props.label}</span> : props.expanded === undefined ? (
         props.keepLabelEnd ? <span className={styles.labelEnd}><bdi>{props.label}</bdi></span> : props.label
       ) : <><span data-left-fold-name className={styles.foldName}>{props.label}</span><DisclosureChevron open={props.expanded} size="xs" className={styles.disclosure} /></>}
       labelEnd={props.trailing?.kind === 'mark' && props.trailing.prefix || props.badge != null ? <>
@@ -213,10 +218,13 @@ export const LeftColumnSeat = ({ above, menu, notifications, settingsOpen, onSet
   <Button variant="ghost" size="pattern" className={styles.topButton} aria-label="Settings" title="Settings (⌘,)"
     aria-pressed={settingsOpen} onClick={onSettings}><SettingsIcon size={16} /></Button>
 </div></Bar></>
-export const LeftColumn = ({ top, head, body, footer, active = true }: {
-  top: ReactNode; head: ReactNode; body: ReactNode; footer: ReactNode; active?: boolean
+export const LeftColumn = ({ top, head, body, panels, panelsHidden = false, footer, active = true }: {
+  top: ReactNode; head: ReactNode; body: ReactNode; panels?: ReactNode; footer: ReactNode; active?: boolean
+  /** Another list has the column. The panels stay mounted, so what was typed in one is there on return. */
+  panelsHidden?: boolean
 }) => <div data-left-column hidden={!active} inert={!active} className={active ? styles.column : styles.hidden}>
   <div data-region="sidebar-header">{top}{head}</div>{body}
+  {panels && <div className={styles.panels} hidden={panelsHidden} role="region" aria-label="Plugin panels">{panels}</div>}
   <div data-region="sidebar-footer" className={styles.footer}>{footer}</div>
 </div>
 

@@ -51,14 +51,25 @@ test('comparison advances when the judge picks between prose attempts at the sam
   }
   const [judge] = await claimed(d, run.goal, 'judge', 1)
   const scope = scopeOf(judge!)
-  const candidates = await d.host.teamPlane.reviewCandidates(judge!.id, scope)
-  assert.equal(candidates.length, 2)
+  const candidates = await whenChanged(d, async () => {
+    const offered = await d.host.teamPlane.reviewCandidates(judge!.id, scope)
+    return offered.length === 2 ? offered : null
+  }, 'both prose attempts to become reviewable')
   assert.equal(new Set(candidates.map(candidate => candidate.at)).size, 1)
   const picked = candidates.find(candidate => candidate.card === competitors[1]!.id)!
   await d.host.teamPlane.recordReview({ intent: judge!.id, candidate: picked.id, verdict: 'picked' }, scope)
   assert.doesNotMatch(await d.host.teamPlane.complete(judge!.id, { outcome: 'picked' }, scope), /^Refused/)
-  await person(d, run.goal, 'referee', 'merged')
-  assert.equal((await settled(d, run.id)).state, 'settled')
+  const referee = await whenChanged(d, async () => (await board(d, run.goal)).find(one => one.role === 'referee') ?? null, 'the referee')
+  assert.equal(referee.title, 'Accept the picked answer')
+  assert.match(referee.detail ?? '', new RegExp(`#${picked.card}.*made no changes`))
+  assert.deepEqual((await d.host.call('flow/person-card', { room: run.goal, card: referee.id }))?.outcomes, ['accepted'])
+  const answer = { room: run.goal, id: referee.id, action: 'done' as const, outcome: 'accepted' }
+  const cwd = cwdOf(d, competitors[1]!)
+  await writeFile(`${cwd}/unfinished.txt`, 'Untracked work')
+  await assert.rejects(d.host.call('team/intent', answer), /uncommitted or untracked/)
+  await git(cwd, 'clean', '-f', '--', 'unfinished.txt')
+  await d.host.call('team/intent', answer)
+  assert.deepEqual((await settled(d, run.id)).end, { kind: 'complete' })
 })
 
 test('comparison with picks at different revisions stops for the person', E2E, async t => {
@@ -80,6 +91,51 @@ test('comparison with picks at different revisions stops for the person', E2E, a
   assert.match(stopped.reason ?? '', /selected different revisions/)
 })
 
+for (const changed of [true, false]) test(`a person can keep the ${changed ? 'changed' : 'unchanged'} alternative to the judge’s unchanged pick`, E2E, async t => {
+  const d = await desk(t)
+  const run = await start(d, await comparison(d, 2, false), TASK)
+  const [a, b] = await claimed(d, run.goal, 'competitor', 2)
+  for (const card of changed ? [a!] : [a!, b!]) {
+    assert.doesNotMatch(await d.host.teamPlane.complete(card.id, { handoff: `Answer from #${card.id}` }, scopeOf(card)), /^Refused/)
+  }
+  if (changed) await write(d, b!, 'Alternative change')
+  const [judge] = await claimed(d, run.goal, 'judge', 1)
+  const scope = scopeOf(judge!)
+  const pick = await whenChanged(d, async () => {
+    const choices = await d.host.teamPlane.reviewCandidates(judge!.id, scope)
+    return choices.length === 2 ? choices.find(one => one.card === a!.id) ?? null : null
+  }, 'both attempts')
+  await d.host.teamPlane.recordReview({ intent: judge!.id, candidate: pick.id, verdict: 'picked' }, scope)
+  assert.doesNotMatch(await d.host.teamPlane.complete(judge!.id, { outcome: 'picked' }, scope), /^Refused/)
+  const referee = await whenChanged(d, async () => (await board(d, run.goal)).find(one => one.role === 'referee') ?? null, 'the referee')
+  const decision = await d.host.call('flow/person-card', { room: run.goal, card: referee.id })
+  const verdict = changed ? 'merged' : 'accepted'
+  assert.deepEqual(decision?.outcomes, ['accepted'])
+  assert.deepEqual(decision?.attempts?.find(one => one.card === b!.id)?.outcomes, [verdict])
+  await assert.rejects(d.host.call('team/intent', { room: run.goal, id: referee.id, action: 'done', outcome: 'merged' }), /made no changes/)
+  const candidates = await d.host.call('flow/review/candidates', { run: run.id, card: referee.id })
+  const alternative = candidates.find(one => one.card === b!.id)!
+  assert.ok(alternative)
+  const answer = { run: run.id, card: referee.id, candidate: alternative.id }
+  if (changed) {
+    await assert.rejects(d.host.call('flow/review/decide', { ...answer, verdict: 'accepted' }), /committed changes/)
+    const expectedBranch = await git(d.root, 'branch', '--show-current')
+    await d.host.call('flow/review/decide', { ...answer, verdict, expectedBranch, merge: true })
+    await git(d.root, 'merge-base', '--is-ancestor', alternative.at, 'HEAD')
+  } else {
+    await writeFile(`${cwdOf(d, b!)}/unfinished.txt`, 'Untracked work on B')
+    await assert.rejects(d.host.call('flow/review/decide', { ...answer, verdict }), /not committed|uncommitted|untracked/)
+    await git(cwdOf(d, b!), 'clean', '-f', '--', 'unfinished.txt')
+    await d.host.call('flow/review/decide', { ...answer, verdict })
+  }
+  assert.deepEqual((await settled(d, run.id)).end, { kind: 'complete' })
+  const facts = await d.host.call('evidence/board', { room: run.goal })
+  const saved = facts.cards.find(one => one.card === referee.id)?.facts.find(one => one.record.fact.kind === 'review')?.record
+  assert.ok(saved?.fact.kind === 'review')
+  assert.equal(saved.fact.verdict, verdict)
+  assert.equal(saved.checkout?.branch, alternative.branch, 'the durable verdict belongs to B even when the commits are identical')
+})
+
 test('an empty project check skips the check round and hands both attempts directly to the judge', E2E, async (t) => {
   const d = await desk(t)
   const run = await start(d, await comparison(d, 2, false), TASK)
@@ -90,7 +146,11 @@ test('an empty project check skips the check round and hands both attempts direc
   assert.equal((await board(d, run.goal)).some(card => card.role === 'verify'), false)
   assert.deepEqual(judge!.dependsOn, competitors.map(card => card.id), 'the judge reads the attempts themselves')
   await review(d, judge!, 'picked', heads[1]!)
-  const referee = await person(d, run.goal, 'referee', 'merged')
+  const referee = await whenChanged(d, async () => (await board(d, run.goal)).find(one => one.role === 'referee') ?? null, 'the referee')
+  assert.equal(referee.title, 'Merge the picked change')
+  await assert.rejects(d.host.call('team/intent', { room: run.goal, id: referee.id, action: 'done', outcome: 'accepted' }), /committed changes/)
+  assert.deepEqual((await d.host.call('flow/person-card', { room: run.goal, card: referee.id }))?.outcomes, ['merged'])
+  await person(d, run.goal, 'referee', 'merged')
   assert.match(referee.detail ?? '', new RegExp(heads[1]!))
   assert.equal((await settled(d, run.id)).state, 'settled')
 })
@@ -194,6 +254,33 @@ test('without an agent judge the referee offers both attempts and records the pe
   await git(d.root, 'merge-base', '--is-ancestor', chosen.at, `refs/heads/${destination}`)
   assert.equal((await board(d, run.goal)).find(one => one.id === referee.id)?.outcome, 'merged')
   assert.equal((await settled(d, run.id)).state, 'settled')
+})
+
+test('without an agent judge the person can accept only the selected unchanged attempt', E2E, async t => {
+  const d = await desk(t)
+  const source = (await comparison(d, 2, false))
+    .replace(/  judge:\n[\s\S]*?(?=  referee:)/, '')
+    .replace('  referee:\n    kind: person\n', '  referee:\n    kind: person\n    review: true\n')
+    .replace(/rules:\n[\s\S]*?(?=messaging:)/, 'rules:\n  - id: to-person\n    on: competitor\n    then: { role: referee, title: "Choose an attempt" }\n')
+  const run = await start(d, source, TASK)
+  const [answer, change] = await claimed(d, run.goal, 'competitor', 2)
+  assert.doesNotMatch(await d.host.teamPlane.complete(answer!.id, { handoff: 'Retry once after a gateway error.' }, scopeOf(answer!)), /^Refused/)
+  await write(d, change!, 'Changed attempt')
+  const referee = await whenChanged(d, async () => (await board(d, run.goal)).find(one => one.role === 'referee') ?? null, 'the referee')
+  const candidates = await d.host.call('flow/review/candidates', { run: run.id, card: referee.id })
+  const unchanged = candidates.find(one => one.card === answer!.id)!
+  const changed = candidates.find(one => one.card === change!.id)!
+  assert.equal(unchanged.unchanged, true)
+  assert.equal(changed.unchanged, undefined)
+  const decision = { run: run.id, card: referee.id, verdict: 'accepted' }
+  await assert.rejects(d.host.call('team/intent', { room: run.goal, id: referee.id, action: 'done', outcome: 'accepted' }), /Choose an attempt/)
+  await assert.rejects(d.host.call('flow/review/decide', { ...decision, candidate: changed.id }), /committed changes/)
+  const cwd = cwdOf(d, answer!)
+  await writeFile(`${cwd}/unfinished.txt`, 'Untracked work')
+  await assert.rejects(d.host.call('flow/review/decide', { ...decision, candidate: unchanged.id }), /not committed/)
+  await git(cwd, 'clean', '-f', '--', 'unfinished.txt')
+  await d.host.call('flow/review/decide', { ...decision, candidate: unchanged.id })
+  assert.deepEqual((await settled(d, run.id)).end, { kind: 'complete' })
 })
 
 /*

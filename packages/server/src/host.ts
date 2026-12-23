@@ -1,16 +1,17 @@
+import { pendingFlowCards } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
 import { cutTurn } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
-import type { ComputerInvocation } from '@harnessdesk/cordis-host'
+import { toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { localSessionCloseOrigin } from '@harnessdesk/protocol'
+import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
@@ -39,6 +40,14 @@ import { LeadChats, LeadChatBusyError } from './lead/chats.js'
 import { leadChatHandlesPort } from './lead/chat-handles.js'
 import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork } from './lead/work.js'
 import { LeadAutonomyStore } from './lead/autonomy.js'
+import { TurnSignals } from './consent/call-signal.js'
+import { CommandConsent } from './consent/commands.js'
+import { PendingConsent } from './consent/pending.js'
+import { ConsentGate } from './consent/gate.js'
+import { PhoneCards } from './phone-cards.js'
+import { PhoneNotes } from './phone-notes.js'
+import { ConsentPolicy, consentProject } from './consent/policy.js'
+import { ConsentPolicyStore, ConsentRecordLog } from './consent/store.js'
 import { LeadSlots } from './lead/slots.js'
 import { LeadPresenceStore, leadTurnContext, leadWaitingDecisions } from './lead/presence.js'
 import { createLeadDigestObserver } from './lead/digest-observer.js'
@@ -94,6 +103,7 @@ import {
   BROWSER_RETURNED,
   DESK_TOOL_CEILINGS,
   deskContextContent,
+  APPROVAL_EXPIRED,
   approvalId as makeApprovalId,
   FLOW_BOARD_TOOL_NAMES,
   ceilingOfPermission,
@@ -107,6 +117,7 @@ import {
   lanePreferences,
   questionWaitMs,
   questionWaitOf,
+  jobWakeOf,
   itemId,
   classifyNotice,
   runtimeNoticeKey,
@@ -138,6 +149,7 @@ import {
   reopenRefusedByAgent,
   SessionGoneError,
   SessionContinuationAvailableError,
+  SessionArchivedError,
   SessionBusyError,
   RuntimeFileTooLargeError,
   WORKSPACE_BINARY_LIMIT_BYTES,
@@ -190,6 +202,7 @@ import {
   type Approval,
   type ApprovalResolution,
   type ContributionId,
+  type CommandContribution,
   type ScopeQuery,
   type WorkspaceAdmission,
   type GoalSeatRequest,
@@ -219,6 +232,7 @@ import { noteLeftOnFailure, runningOf, type SeatRunning } from './agent-seating.
 import { AgentFileRoots } from './agent-file-roots.js'
 import { AgentWatch } from './agent-watch.js'
 import { Agents } from './agents.js'
+import { PluginFlows } from './plugin-flows.js'
 import { FlowCatalog } from './flow-catalog.js'
 import { LeadAdmission, leadPredecessorReadiness } from './lead/admission.js'
 import { LeadBudgets } from './lead/budgets.js'
@@ -234,7 +248,7 @@ import { LeadPlanner, leadQuietAt, leadDueTask } from './lead/planner.js'
 import type { FlowExecution, LeadProject } from '@harnessdesk/protocol'
 import { ExecutionFiles, FlowExecutions, sourceDigest, type SeatReplacement } from './flow-execution.js'
 import { FlowReview, PERSON_REVIEWER_ID } from './flow-evidence.js'
-import { FlowPreviews } from './flow-preview.js'
+import { FlowPreviews, FlowStepValidation } from './flow-preview.js'
 import { seatDefaultLabel, seatOptionsProblem } from './seat-options.js'
 import { sameCanonicalPath } from './path-identity.js'
 import { FlowUpdates, TreeQueue } from './flow-update.js'
@@ -270,6 +284,7 @@ import {
   type RemoteEventsSource,
 } from './ledger/index.js'
 import type { UsageMeter } from './usage/meter.js'
+import { planReadAtOf, planStandingOf } from './usage/plan-standing.js'
 import { UsageService } from './usage/service.js'
 import { PlanStore } from './usage/plan-store.js'
 import { suggestionFor } from './usage/plan-prices.js'
@@ -279,7 +294,7 @@ import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
 import * as gitHistory from './git-history.js'
 import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
-import { mergeVerified, verifyMerge } from './git-actions.js'
+import { hasGitHubRemote, mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
@@ -296,6 +311,8 @@ import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, type Se
 import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
 import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity } from './state.js'
+import { ProposedApiSwitch } from './proposed-api.js'
+import { PluginReloadSwitch } from './plugin-reload.js'
 import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
 import { EditorPlane } from './editor-plane.js'
 import { EvidencePlane } from './evidence/plane.js'
@@ -313,6 +330,12 @@ import { checkoutMarkOf, projectOf, revisionOf, tipOf, upstreamTipOf } from './e
 import { consultUsageOf, type SeatOpening } from './evidence/records.js'
 import { incarnationOf, SEEN_FILE } from './evidence/seen.js'
 import { DevelopmentServers } from './servers.js'
+import { PluginJobs } from './plugin-jobs.js'
+import { RunRecord } from './run-record.js'
+import { Deliveries } from './deliverables.js'
+import { readGit } from './git-read.js'
+import { JobNotices, JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, type NoticeStanding } from './job-notices.js'
+import { PluginToolsTold, PLUGIN_TOOLS_NOTICE, PLUGIN_TOOLS_NOTICE_KIND, PLUGIN_TOOLS_SETTLE_MS } from './plugin-tools-notice.js'
 import { Terminals } from './terminals.js'
 import { SeatHeldCards } from './seat-held-cards.js'
 import { SessionArchive } from './archive.js'
@@ -389,6 +412,9 @@ import { managedResumeAttempt } from './managed-resume-attempt.js'
 import { OpenUnavailableError, type OpenAuthority } from './open-coordinator.js'
 import { ownedResumePreparation } from './session-resume.js'
 
+/** Preferences that are a choice about this machine: a backup neither carries nor restores them. */
+const MACHINE_PREFERENCES: ReadonlySet<string> = new Set([ProposedApiSwitch.PREFERENCE, PluginReloadSwitch.PREFERENCE, PLUGIN_INDEX_PREFERENCE])
+
 /** The values an effort control has carried; a legacy pick on a vanished control with one is not a model. */
 const LEGACY_EFFORT_WORDS: ReadonlySet<string> = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
 
@@ -414,7 +440,10 @@ const folderReadDeadline = (root: string, startFolder?: string): number =>
 export interface ExtensionHost extends CapabilityRegistry {
   setEnabled(pluginId: string, enabled: boolean): Promise<void>
   reconfigure(pluginId: string, config: Readonly<Record<string, unknown>>): Promise<void>
-  runCommand(name: string, argument: string, scope: { sessionId?: SessionId }): Promise<boolean>
+  /** `owner`, a plugin's instance id, runs that plugin's command and no other's of the same name. */
+  runCommand(name: string, argument: string, scope: ScopeQuery, owner?: string, expected?: CommandContribution): Promise<boolean>
+  commandFor?(name: string, scope: ScopeQuery, owner?: string): CommandContribution | undefined
+  toolRefusal?(id: ContributionId, scope: ScopeQuery): Promise<string | null>
   resolveOne(
     id: ContributionId,
     ref: string | undefined,
@@ -428,9 +457,28 @@ export interface ExtensionHost extends CapabilityRegistry {
   setBrowserResolver?(resolve: (scope: ScopeQuery) => string | undefined): void
   setPictureEngine?(engine: import('@harnessdesk/cordis-host').PictureEngine): void
   setServerEngine?(engine: import('@harnessdesk/cordis-host').ServerEngine): void
+  /** The desk's record of plugin jobs and artifacts, to every plugin. */
+  setPluginWork?(work: import('@harnessdesk/cordis-host').PluginWork | null): void
+  /** What a plugin's `ctx.notify` becomes, to every plugin. */
+  setPluginNotes?(notes: import('@harnessdesk/cordis-host').PluginNotes | null): void
+  /** Runs a job where its plugin runs. */
+  runJob?(request: import('@harnessdesk/cordis-host').JobRunRequest, signal: AbortSignal): Promise<unknown>
   setShellWorkspaceResolver(resolve: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>): void
-  /** Reads a manifest for the consent dialog; imports nothing. */
-  inspectPlugin(specifier: string): Promise<{
+  /** Starts or stops the plugins that name proposed APIs, after Allow proposed APIs changed. */
+  reconsiderProposedApis?(): Promise<void>
+  /**
+   * The reload door: loads the plugin installed by path from `folder` again,
+   * from that folder, if its manifest is the one agreed to. Never installs,
+   * turns on, or changes what a plugin may do. Absent in a kernel with no
+   * installed plugins.
+   */
+  reloadPlugin?(folder: string, fingerprint: string): Promise<import('@harnessdesk/protocol').PluginReloadResult>
+  /**
+   * Reads a manifest for the consent dialog; imports nothing. `projectPlugin`:
+   * held to what the open project's `.harnessdesk/plugins.json` names for
+   * that plugin. `index`: the source for `index:` specifiers.
+   */
+  inspectPlugin(specifier: string, options?: { readonly projectPlugin?: string; readonly index?: string | null; readonly gitCommit?: string }): Promise<{
     id: string
     name: string
     description?: string
@@ -439,11 +487,30 @@ export interface ExtensionHost extends CapabilityRegistry {
     permissions: readonly string[]
     alreadyInstalled: boolean
     manifestDigest: string
+    refused?: string
+    packageDigest?: string
+    update?: import('@harnessdesk/protocol').PluginUpdateReview
+    proposedApi?: readonly string[]
+    secrets?: readonly { name: string; label: string; kind: string }[]
   }>
-  /** Installs what `inspectPlugin` showed, held to the digest it reported. */
-  installPlugin(specifier: string, manifestDigest: string): Promise<string>
+  /** Installs what `inspectPlugin` showed, held to the digests it reported and, for a project install, to the project's entry. */
+  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string }): Promise<string>
+  /** Asks the sources of installed plugins for newer versions; absent where plugins are not installed from a source. */
+  checkPluginUpdates?(options: { readonly pluginId?: string; readonly index: string | null }): Promise<import('@harnessdesk/protocol').PluginUpdatesResult>
+  /** Puts back the copy a plugin's last update replaced. */
+  rollbackPlugin?(pluginId: string): Promise<void>
+  /** The plugin index at `url`, read again when `refresh` or not yet read in this run. */
+  readPluginIndex?(url: string | null, refresh?: boolean): Promise<import('@harnessdesk/protocol').PluginIndexState>
+  /** The open project's plugins, as they stand here; absent where nothing reads a project's file. */
+  projectPlugins?(): Promise<import('@harnessdesk/protocol').ProjectPlugins | null>
+  /** Pins an installed plugin in the open project's file. */
+  pinToProject?(pluginId: string): Promise<import('@harnessdesk/protocol').ProjectPlugins>
   uninstallPlugin(pluginId: string): Promise<void>
+  /** An installed plugin's recent stderr and exits; absent where plugins run in no process of their own. */
+  pluginLog?(pluginId: string): readonly string[]
 }
+
+type StartInstalledPlugins = (configFor: (id: string) => Readonly<Record<string, unknown>> | null) => Promise<void>
 
 /**
  * A conversation opened on a seat, and what it is actually running.
@@ -683,12 +750,22 @@ export interface HostOptions {
   readonly credentialCipher?: CredentialCipher
   /** Opens the host-validated account approval page in the system browser. */
   readonly accountOpenExternal?: (url: string) => Promise<void>
-  /** HTTPS cloud origin; defaults to HARNESSDESK_CLOUD_URL or the production app. */
+  /**
+   * HTTPS cloud origin, which a launcher picks with `accountCloudUrl` (staging for a build run from source); absent,
+   * HARNESSDESK_CLOUD_URL or the production app.
+   */
   readonly accountCloudUrl?: string
+  /** A service the desk stays on instead, while it holds a finished sign-in there and none at `accountCloudUrl`
+   * (`accountStayCloudUrl`: production, for a build run from source). */
+  readonly accountStayCloudUrl?: string
   /** Desktop system ComputerName; headless hosts use the hostname. */
   readonly deskName?: string
   /** Optional: HarnessDesk runs fine with no extension kernel at all. */
   readonly extensions?: ExtensionHost
+  /** Allow proposed APIs; bootstrap builds one that also decides for the kernel. Absent, a released build's. */
+  readonly proposedApi?: ProposedApiSwitch
+  /** Reload from the command line (`plugin/reload`); bootstrap builds it with the build's packaging. Absent, a released build's. */
+  readonly pluginReload?: PluginReloadSwitch
   readonly state?: StateStore
   /** Bootstrap starts the shared tool socket only after this host owns the home. */
   readonly startToolGateway?: () => void
@@ -745,6 +822,8 @@ export interface HostOptions {
   readonly seatRestMs?: number
   /** How long a personal conversation stays quiet before its live handle is released. */
   readonly sessionRestMs?: number
+  /** The same for one opened only to be read, which nobody has asked anything of (`READ_REST_MS`). */
+  readonly readRestMs?: number
   /**
    * How long a direct send counts the conversation as busy while the agent
    * has not yet accepted it. See `SEND_ACCEPT_DEADLINE_MS`.
@@ -757,6 +836,8 @@ export interface HostOptions {
   readonly seatReadDeadlineMs?: number
   /** How long a desk-tool action held for the person waits for an answer. */
   readonly heldWaitMs?: number
+  /** The longest an agent's tool call made outside any turn lives, for tests. See `OUTSIDE_TURN_CALL_MS`. */
+  readonly outsideTurnCallMs?: number
   /**
    * The timers an unattended Seat's question deadline runs on, for tests
    * only: a suite fires the deadline when it says rather than when this
@@ -906,6 +987,14 @@ const REOPEN_REFUSALS_TO_LET_GO = 2
 const CONSULT_RETIRED_KEPT = 1024
 const IDLE_STOP_MS = 10 * 60_000
 const SEAT_REST_MS = IDLE_STOP_MS
+/**
+ * A conversation opened only to be read holds a whole agent for a person who
+ * may never ask it anything, so it is let go sooner, and at most this many
+ * are held at once: going through a sidebar never leaves an agent running
+ * for every conversation in it (#2472).
+ */
+const READ_REST_MS = 60_000
+const READ_HELD_MAX = 3
 const LIVE_RUNTIME_METHODS = new Set<PropertyKey>([
   'createSession', 'resumeSession', 'forkSession', 'readSession', 'sourceOf', 'searchSessions', 'archiveSession',
   'deleteSession', 'setOption', 'setSkillEnabled', 'login', 'cancelLogin', 'submitLoginCode',
@@ -1025,6 +1114,8 @@ export class Host {
   readonly #sessionActivity = new Map<string, number>()
   readonly #idleSince = new Map<string, number>()
   readonly #conversationQuietSince = new Map<string, { since: number; changedAt: number }>()
+  /** Conversations opened only to be read and not used since, the latest opened last. */
+  readonly #openedToRead = new Set<string>()
   /** Conversations whose pane closed while a turn ran: released once the work ends, never cut off (`#closePaneWhenQuiet`). */
   readonly #closeWhenQuiet = new Set<string>()
   readonly #seatQuietSince = new Map<string, { since: number; changedAt: number }>()
@@ -1057,6 +1148,9 @@ export class Host {
   readonly #logger: Logger
 
   readonly #extensions: ExtensionHost | null
+  #startInstalledPlugins: StartInstalledPlugins | null = null
+  readonly #proposedApi: ProposedApiSwitch
+  readonly #pluginReload: PluginReloadSwitch
   readonly #worktrees: Worktrees
   readonly #laneStore: LaneStore
   readonly #lanes: LaneAllocator
@@ -1088,6 +1182,13 @@ export class Host {
   #leadPresence: LeadPresenceStore | null = null
   #leadPacing: ReturnType<typeof pacingPort> | null = null
   #leadAutonomy: LeadAutonomyStore | null = null
+  /** The person's say over plugin steps: each project's table, the record, and the gate that reads them (`consent/`). */
+  #consentPolicy!: ConsentPolicy
+  #consentGate!: ConsentGate
+  readonly #pendingConsent: PendingConsent
+  #consentRecord!: ConsentRecordLog
+  /** Each conversation's live turn, as a signal its agent's tool calls carry (`consent/call-signal.ts`). */
+  readonly #turnSignals: TurnSignals
   #leadAutomatic: { readonly project: LeadProject; readonly owner: LeadAutomaticGoals } | null = null
   #leadRepeats: LeadRepeats | null = null
   #leadPlannerFiles: LeadPlanner | null = null
@@ -1186,6 +1287,8 @@ export class Host {
    * and is the only thing on this plane that spends anything.
    */
   readonly #flows: Flows
+  readonly #pluginFlows = new PluginFlows()
+  readonly #flowSteps: FlowStepValidation
   readonly #flowPreviews: FlowPreviews
   readonly #flowUpdates: FlowUpdates
   /** The one queue of configuration writes per tree: flow updates and authoring saves take it alike. */
@@ -1334,6 +1437,24 @@ export class Host {
    */
   readonly #topLevels = new Map<string, Promise<string | null>>()
   readonly #servers = new DevelopmentServers(() => this.#context)
+  readonly #jobs: PluginJobs
+  /** Tells an agent that a job it started ended (`job-notices.ts`). */
+  readonly #jobNotices: JobNotices
+  /** Plugins' cards for a paired phone (`phone-cards.ts`). */
+  readonly #commands: CommandConsent
+  readonly #handleLives = new WeakMap<AgentSession, AbortController>()
+  readonly #phoneCards: PhoneCards
+  readonly #phoneNotes: PhoneNotes
+  /** What each open conversation was told a plugin change did not bring it (`plugin-tools-notice.ts`). */
+  readonly #pluginToolsTold = new PluginToolsTold()
+  /** The look at open conversations a burst of plugin changes is waiting on. */
+  #pluginToolsLook: ReturnType<typeof setTimeout> | null = null
+  /** Each project's run record: jobs, answers, publications and each turn's files (`run-record.ts`). */
+  readonly #runRecord: RunRecord
+  /** The desk's `deliver_files` tool: a turn's finished files, kept as artifacts (`deliverables.ts`). */
+  readonly #deliveries: Deliveries
+  /** Run record lines still being written, which the quit waits for. */
+  readonly #runRecordWrites = new Set<Promise<void>>()
   readonly #terminals = new Terminals((notification) => this.#push(notification))
   /**
    * The editor plane. Held here, and not in the extension host, because it is
@@ -1413,6 +1534,7 @@ export class Host {
   }
 
   constructor(private readonly options: HostOptions) {
+    this.#turnSignals = new TurnSignals(options.outsideTurnCallMs)
     this.#quietRuns = new QuietRuns((key, since) => {
       const { runtime, id } = splitSessionKey(key)
       if (!this.registry.get(runtime, id) && !this.#sessionIndex.isOwn(runtime, id, true) && !this.#indexTeamOf(runtime, id)) return
@@ -1434,6 +1556,7 @@ export class Host {
         params: { runtime: record.runtime, event: { type: 'session/tasks', sessionId: record.session.id, tasks: [] } } })
     })
     this.registry.onDeleted(record => {
+      if (record.live) this.#handleLife(record.live).abort()
       this.#transcripts.unbindBase(record.session, record.bodyGeneration)
       this.#forgetRecoveredBody(record.runtime, record.session.id, true)
       // Its timed messages went with it; the alarm is set for what is left.
@@ -1444,6 +1567,19 @@ export class Host {
     this.#logger = options.logger.child('host')
     this.#state = options.state ?? new StateStore()
     this.#walkthroughs = new Walkthroughs(join(this.#state.directory, 'walkthroughs'))
+    {
+      const directory = join(this.#state.directory, 'consent')
+      const policy = new ConsentPolicyStore(directory)
+      this.#consentPolicy = new ConsentPolicy(policy, () => this.#extensions?.plugins() ?? [])
+      this.#consentRecord = new ConsentRecordLog(directory)
+      this.#consentGate = new ConsentGate({
+        policy: this.#consentPolicy,
+        record: this.#consentRecord,
+        projectOf: async scope => scope.workspaceRoot ? consentProject(scope.workspaceRoot) : null,
+        ask: (caller, question, waitMs, signal) => this.#askHeld(caller.runtime, caller.sessionId, question, waitMs, signal),
+        logger: this.#logger,
+      })
+    }
     this.#mentionBudget = new MentionObserverBudget({ file: join(this.#state.directory, 'lead', 'mention-observer-budget.json') })
     try { this.#consultAuthority = new ConsultAuthorityStore(join(this.#state.directory, 'consult-authority'), { afterCommit: options.consultAuthorityAfterCommit }) }
     catch (error) { this.#consultAuthorityFailed = true; this.#logger.warn('consult authority unavailable', { error: String(error) }) }
@@ -1499,7 +1635,7 @@ export class Host {
       }),
     })
     this.#harnessDeskAccount = new HarnessDeskAccount({
-      state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, deskName: options.deskName,
+      state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, staySignedInAt: options.accountStayCloudUrl, deskName: options.deskName,
       openExternal: options.accountOpenExternal,
       changed: (status) => {
         this.#push({ method: 'account/changed', params: { status } })
@@ -1529,6 +1665,7 @@ export class Host {
     this.#audit = new AuditLog(join(this.#state.directory, 'audit.ndjson'))
     this.#mcpStarts = new McpStarts(join(this.#state.directory, 'client-starts.json'))
     this.#browserSites = new BrowserAccessGate({
+      credentials: this.#credentials,
       path: join(this.#state.directory, 'browser-sites.json'),
       ask: (caller, question, signal, waitMs) => this.#askBrowser(caller, question, signal, waitMs),
       // An agent whose own client gives up on a tool call sooner than a
@@ -1669,6 +1806,7 @@ export class Host {
               this.#logger.warn('a flow could not re-read its evidence', { goal: board, error: error instanceof Error ? error.message : String(error) }))
           }
         },
+        watchingPullRequest: (room, cwd) => this.#flows?.watchingPullRequest(room, cwd) ?? false,
       },
     )
     // A conversation seen for the first time wears the Agent its Seat record names.
@@ -1843,7 +1981,11 @@ export class Host {
         const plugin = tools.plugins().find(entry => entry.identity.id === 'git' && entry.identity.source.kind === 'builtin')
         const tool = tools.list('tool', {}).find(entry => entry.name === name && entry.owner === plugin?.instanceId && entry.namespace === String(plugin.instanceId))
         if (!tool) return { ok: false, error: `No tool named ${name} is registered.` }
-        return tools.invokeTool(tool.id, args, { runtime: runtimeId(scope.runtime), sessionId: makeSessionId(scope.sessionId), workspaceRoot: scope.cwd, ...(scope.turn ? { turnId: scope.turn as TurnId } : {}) })
+        return withToolCallSignal(gitSteerContext.getStore()?.signal, () =>
+          new GatedRegistry(tools, () => null, this.hookApproval).invokeTool(tool.id, args, {
+            runtime: runtimeId(scope.runtime), sessionId: makeSessionId(scope.sessionId), workspaceRoot: scope.cwd,
+            ...(scope.activeTurn ? { turnId: scope.activeTurn } : {}),
+          }))
       },
       say: (scope, text, banner) => {
         if (!banner) this.#say(scope.runtime, scope.sessionId, text, 'git:steering')
@@ -2036,6 +2178,29 @@ export class Host {
       },
       now: () => Date.now(),
     })
+    const flowCatalogue = new FlowCatalog({
+      plugins: this.#pluginFlows,
+      userRoot: join(this.#state.directory, 'flows'),
+      builtinRoot: options.builtinFlows ?? builtinFlowRoot(),
+      confine: (root) => this.#confineRoom(root),
+    })
+    this.#flowSteps = new FlowStepValidation(this.#pluginFlows, async root => {
+      const folder = await readWorkspaceFolder(root)
+      const identity = await this.#teamProjectIdentity(root)
+      await readWorkspaceFolder(root, folder)
+      return JSON.stringify([folder, identity])
+    }, flowCatalogue, project => this.#consentPolicy.view(project))
+    this.#pendingConsent = new PendingConsent({
+      directory: join(this.#state.directory, 'consent', 'flows'),
+      gate: this.#consentGate,
+      validate: (...args) => this.#flowSteps.validate(...args),
+      provider: (plugin, id) => {
+        const provider = this.#pluginFlows.provider(plugin)
+        const action = provider?.plugin.actions?.find(one => one.id === id)
+        return provider && action ? { name: provider.plugin.identity.name, revision: provider.revision, action } : undefined
+      },
+      changed: run => this.#push({ method: 'consent/pending/changed', params: { run } }),
+    })
     this.#flows = new Flows(join(this.#state.directory, 'flows'), this.#team, {
       mergePersonAttempt: async (goal, revision, expectedBranch, prepare) => {
         const state = this.#goalState(goal)
@@ -2092,11 +2257,9 @@ export class Host {
         },
         seats: (room) => this.#evidence.seats.all().filter((seat) => seat.board === room),
       },
-    }, new FlowCatalog({
-      userRoot: join(this.#state.directory, 'flows'),
-      builtinRoot: options.builtinFlows ?? builtinFlowRoot(),
-      confine: (root) => this.#confineRoom(root),
-    }), new FlowExecutions(new ExecutionFiles(join(this.#state.directory, 'flows-v2')), this.#team, {
+    }, flowCatalogue, new FlowExecutions(new ExecutionFiles(join(this.#state.directory, 'flows-v2')), this.#team, {
+      hasGitHubRemote,
+      lookForPullRequest: (goal, subject, current) => this.#evidence.lookForPullRequest(goal, subject, current),
       reviewTarget: async (goal, card, number, checkout) => {
         if (number) {
           try {
@@ -2225,10 +2388,11 @@ export class Host {
       },
       publicationChanged: (goal) => this.#push({ method: 'finding/changed', params: { goal, revision: Date.now() } }),
       log: (message, details) => this.#logger.warn(message, details ?? {}),
+      settledDiffsFor: (goal) => this.#evidence.settledDiffsFor(goal),
       headOf: async (cwd) => {
         const revision = await revisionOf(cwd)
         return revision
-          ? { at: revision.head, branch: revision.branch, dirty: revision.dirty, dirtyFiles: revision.dirtyFiles, dirtyPaths: revision.dirtyPaths }
+          ? { at: revision.head, branch: revision.branch, dirty: revision.dirty, dirtyFiles: revision.dirtyFiles, dirtyPaths: revision.dirtyPaths, trackedDirty: revision.trackedDirty }
           : { at: null, dirty: false, dirtyFiles: null, dirtyPaths: null }
       },
       // The host commits a card's own work for its Seat, git hardened (`commit_work`, #1074).
@@ -2250,6 +2414,17 @@ export class Host {
        * order, each judged against git now, never the board's folded display
        * projection. The engine builds the subjects and judges them itself.
        */
+      hostSteps: {
+        consent: this.#pendingConsent,
+        validateRun: (...args) => this.#flowSteps.validateRun(...args),
+        validate: (...args) => this.#flowSteps.validate(...args),
+        reserve: request => this.#jobs.reserveFlow(request),
+        artifactFacts: job => this.#jobs.flowArtifactFacts(job),
+        available: fact => this.#jobs.flowArtifactAvailable(fact),
+        lookup: identity => this.#jobs.board.lookupFlow(identity.operation),
+        retain: (run, jobId) => this.#jobs.board.retainFlow(run, jobId),
+        release: run => this.#jobs.board.releaseFlow(run),
+      },
       lead: this.#leadBudgets,
       phoneDoneEnabled: () => this.#phoneDoneEnabled(),
       facts: async (goal) => {
@@ -2394,8 +2569,11 @@ export class Host {
       },
       headOf: async (cwd) => {
         const revision = await revisionOf(cwd)
-        return revision ? { at: revision.head, dirty: revision.dirty } : { at: null, dirty: false }
+        return revision
+          ? { at: revision.head, dirty: revision.dirty, dirtyPaths: revision.dirtyPaths, trackedDirty: revision.trackedDirty }
+          : { at: null, dirty: false }
       },
+      dirtyPathsOf: (goal, card) => this.#team.dirtyPathsOf(goal, card),
       now: () => Date.now(),
       changed: (goal) => {
         this.#evidence.announce(goal)
@@ -2507,6 +2685,17 @@ export class Host {
       ? await managedWorktreePath(root, this.#state.directory, 'lane-preview').catch(() => root)
       : root
     this.#flowPreviews = new FlowPreviews({
+      flowSteps: this.#flowSteps,
+      installedTools: (root) => {
+        const installed = new Map((this.#extensions?.plugins() ?? []).filter(one => one.identity.source.kind !== 'builtin').map(one => [one.instanceId, one]))
+        return (this.#extensions?.list('tool', { workspaceRoot: root }) ?? []).flatMap((tool) => {
+          const plugin = installed.get(tool.owner)
+          return plugin ? [{ name: tool.name, plugin }] : []
+        })
+      },
+      hasGitHubRemote,
+      readyRuntimes: () => [...this.#runtimes.values()].filter(runtime => runtime.health().state === 'ready').map(runtime => String(runtime.info.id)),
+      catalog: root => this.#flows.catalog(root),
       confine: (root) => this.#confineRoom(root),
       // `root` here is already a confined, real project path — the same one
       // that becomes the started Goal's own — so this reads that project's
@@ -2579,19 +2768,9 @@ export class Host {
       projectChecks: async (root) => (await this.#evidence.projectChecks(root)).checks.map((check) => check.run),
       now: () => Date.now(),
     })
-    // The catalogue a trigger's closure resolves its flow through: the same layers and rules as a person's.
-    const intakeCatalog = new FlowCatalog({
-      userRoot: join(this.#state.directory, 'flows'),
-      builtinRoot: options.builtinFlows ?? builtinFlowRoot(),
-      confine: (root) => this.#confineRoom(root),
-    })
     this.#flowUpdates = new FlowUpdates({
       stateDir: join(this.#state.directory, 'flow-updates'),
-      catalogue: new FlowCatalog({
-        userRoot: join(this.#state.directory, 'flows'),
-        builtinRoot: options.builtinFlows ?? builtinFlowRoot(),
-        confine: (root) => this.#confineRoom(root),
-      }),
+      catalogue: flowCatalogue,
       queue: this.#configQueue,
     })
     // The same `gh` the evidence plane reads pull requests with, so a rig's fake forge answers both.
@@ -2601,6 +2780,7 @@ export class Host {
        folder — the same roots the roster and the catalogue above read — so a
        save lands exactly where the next listing looks. */
     this.#authoring = new AuthoringPlane({
+      catalogue: flowCatalogue,
       home: this.#state.directory,
       journal: join(this.#state.directory, 'authoring'),
       builtinAgents: options.builtinAgents ?? builtinAgentRoot(),
@@ -2889,8 +3069,131 @@ export class Host {
       },
     })
     this.#extensions = options.extensions ?? null
+    this.#refreshPluginFlows()
+    this.#proposedApi = options.proposedApi ?? new ProposedApiSwitch({
+      preferences: () => this.#state.state.preferences,
+      save: (patch) => this.#state.setPreferences(patch),
+      reconsider: async () => { await this.#extensions?.reconsiderProposedApis?.() },
+    })
+    this.#pluginReload = options.pluginReload ?? new PluginReloadSwitch({
+      preferences: () => this.#state.state.preferences,
+      save: (patch) => this.#state.setPreferences(patch),
+    })
     this.#extensions?.setPictureEngine?.(this.#pictures)
     this.#extensions?.setServerEngine?.(this.#servers.manage)
+    this.#jobNotices = new JobNotices({
+      standing: (runtime, sessionId) => this.#jobNoticeStanding(runtime, sessionId),
+      // Into a running turn as relayed desk context, the way a Team message is steered.
+      steer: async (runtime, sessionId, text, refuse) => {
+        const at = { runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) }
+        await this.#holdDispatch(at, async () => {
+          const live = this.registry.get(at.runtime, at.sessionId)?.live
+          if (!live || !this.registry.get(at.runtime, at.sessionId)?.running.size) throw new Error('The turn ended before the notice went in.')
+          this.#assertDispatchable(at)
+          const reason = refuse()
+          if (reason) throw new Error(reason)
+          // Labelled desk context, as a wake is: a steer is recorded as a user message, and the label is what shows it as the desk's.
+          await live.steer([deskContextContent(wrapContext(JOB_NOTICE_SOURCE, text))], { relayed: true })
+        })
+      },
+      // A new turn as desk context, the way carry-on's continue is sent: the person's own message overtakes it at the boundary.
+      wake: async (runtime, sessionId, text, refuse) => {
+        const at = { runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) }
+        const check = (): void => {
+          const reason = refuse() ?? (() => { const standing = this.#jobNoticeStanding(runtime, sessionId); return standing.kind === 'quiet' ? standing.reason : null })()
+          if (reason) throw new Error(reason)
+        }
+        const admission = Object.assign(async () => { check() }, { assertDispatch: check })
+        await sendTurn(this.#context, { ...at, input: [deskContextContent(wrapContext(JOB_NOTICE_SOURCE, text))] }, admission)
+      },
+      say: (runtime, sessionId, text) => {
+        const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
+        // A released body has no turns to hold the note: it waits until the conversation opens again.
+        if (!record?.session.itemsLoaded) return false
+        return this.#say(runtime, sessionId, text, JOB_NOTICE_KIND)
+      },
+      wakeOn: () => jobWakeOf(this.#state.state.preferences),
+      warn: (message, data) => this.#logger.warn(message, data),
+    }, {
+      has: (id) => this.#jobs.hasTask(id),
+      logEnd: async (id, bytes) => (await this.#jobs.board.readLog(id, bytes)).text,
+      artifacts: (job) => this.#jobs.artifactsOf(job),
+      told: (ids) => this.#jobs.board.told(ids),
+    })
+    this.#runRecord = new RunRecord({
+      directory: join(this.#state.directory, 'run-record'),
+      consent: () => this.#consentRecord.all(),
+      // What left the machine is the git record's, for the repository the project is pinned to publish to.
+      published: async (project, limit) => {
+        const repository = await this.#gitGateway.pins.pinned(project)
+        return repository ? this.#gitGateway.record({ repository, limit }) : []
+      },
+      onError: (message, error) => this.#logger.warn(message, { error: describeError(error) }),
+    })
+    this.#jobs = new PluginJobs(() => this.#context, {
+      directory: this.#state.directory,
+      extensions: () => this.#extensions,
+      admit: async (scope) => {
+        const admitted = await this.#shellWorkspace(scope)
+        return typeof admitted === 'string' ? admitted : admitted?.root
+      },
+      ends: this.#jobNotices,
+      record: (job, commit) => { this.#runRecordWrite(this.#runRecord.job(job, commit)) },
+    })
+    this.#deliveries = new Deliveries({
+      offered: (runtime) => this.runtimeInfo(runtime)?.capabilities.pluginTools === true,
+      place: (scope) => this.#deliveryPlace(scope),
+      store: () => this.#jobs.store,
+      record: this.#runRecord,
+      commitOf: async (root) => {
+        const { stdout } = await readGit(root, ['rev-parse', '--verify', 'HEAD'], { timeout: 5_000 })
+        return /^[0-9a-f]{7,64}$/.test(stdout.trim()) ? stdout.trim() : null
+      },
+    })
+    this.#extensions?.setPluginWork?.(this.#jobs.work)
+    this.#commands = new CommandConsent({
+      signalFor: scope => this.toolCallSignal(scope),
+      handleCurrent: ({ runtime, sessionId }) => {
+        if (!runtime || !sessionId) return () => !this.#disposed
+        const live = this.registry.get(runtime, sessionId)?.live
+        return () => !!live && !this.#disposed && this.registry.get(runtime, sessionId)?.live === live
+      },
+      onClosed: ask => this.#push({ method: 'command/questionClosed', params: { ask } }),
+      targetFor: (name, scope, owner) => {
+        const extensions = this.#extensions
+        if (!extensions || this.#disposed) return undefined
+        const command = extensions.commandFor
+          ? extensions.commandFor(name, scope, owner)
+          : extensions.list('command', scope).find(entry => entry.name === name && (owner === undefined || String(entry.owner) === owner))
+        const plugin = command && extensions.plugins().find(plugin => plugin.instanceId === command.owner)
+        if (!command || !plugin?.enabled || plugin.state.type !== 'active') return undefined
+        const action = plugin.actions?.find(action => action.id === command.action)
+        return { command, plugin: plugin.identity.id, name: plugin.identity.name, ...(action ? { action } : {}) }
+      },
+      run: (command, argument, scope) => this.#extensions?.runCommand(command.name, argument, scope, String(command.owner), command) ?? Promise.resolve(false),
+      projectOf: async scope => {
+        if (!scope.runtime || !scope.sessionId) return null
+        const admitted = await this.#shellWorkspace(scope)
+        return admitted ? consentProject(typeof admitted === 'string' ? admitted : admitted.root) : null
+      },
+      modeFor: (project, plugin, action) => this.#consentPolicy.modeFor(project, plugin, action),
+      record: entry => this.#consentRecord.append(entry),
+    })
+    this.#phoneCards = new PhoneCards({
+      plugins: () => this.#disposed ? [] : this.#extensions?.plugins() ?? [],
+      commands: this.#commands,
+      readArtifact: request => this.#jobs.readArtifact(request),
+      log: (message, fields) => this.#logger.info(message, fields),
+    })
+    // Plugins' notes to the phone: kept here, handed to the phone link while it runs, which tells and pushes them.
+    this.#phoneNotes = new PhoneNotes({
+      plugins: () => this.#phoneCards.phonePlugins(),
+      paired: () => this.#phoneLink?.state().devices.map(device => device.id) ?? null,
+      deliver: (note, mutedOn) => this.#phoneLink?.notes(note, mutedOn),
+      file: join(this.#state.directory, 'phone-cards', 'mutes.json'),
+      log: (message, fields) => this.#logger.info(message, fields),
+    })
+    this.#extensions?.setPluginNotes?.((owner, note) => this.#phoneNotes.send(owner, note))
     this.#extensions?.setShellWorkspaceResolver((scope) => this.#shellWorkspace(scope))
     this.#extensions?.setBrowserResolver?.((scope) => {
       if (!scope.runtime || !scope.sessionId) return undefined
@@ -2937,9 +3240,9 @@ export class Host {
       },
       cipher: options.credentialCipher ?? plainCipher,
       confine: (root) => this.#confineGitRoot(root),
-      flowSource: (root, id) => intakeCatalog.resolve(root, id),
+      flowSource: (root, id) => flowCatalogue.resolve(root, id),
       // A trigger's closure is read as its Goal will be seated: unattended.
-      preview: (root, source, againRole) => this.#flowPreviews.freeze(root, source, { unattended: true, againRole }),
+      preview: (root, source, againRole, pluginSource) => this.#flowPreviews.freeze(root, source, { unattended: true, againRole, pluginSource }),
       // And what each Agent attaches, by content: an arm consents to the bytes a Seat would load.
       attachments: async (root, agent) => {
         const entry = await this.#agents.read(agent, root)
@@ -2986,7 +3289,9 @@ export class Host {
       goalWrapped: (goal) => this.#goalStore.standing(goal)?.state === 'wrapped',
       interrupt: (goal) => this.#interruptGoal(goal),
       lane: (goal) => this.#allowanceOf(goal),
-      refreshLanes: (goals) => this.#refreshAllowances(goals),
+      plan: (runtime) => planStandingOf(this.#usageService.cached(runtimeId(runtime)), Date.now()),
+      planReadAt: (runtime) => planReadAtOf(this.#usageService.cached(runtimeId(runtime))),
+      refreshLanes: (goals, runtimes) => this.#refreshAllowances(goals, runtimes),
       republish: (goal) => this.#publications.settleForWrap(goal),
       usage: options.intake?.usage ?? ((project, from, to) => this.#usageOf(project, from, to)),
       waits: (goal) => this.#triggerWaits(goal),
@@ -3483,6 +3788,7 @@ export class Host {
     this.options.installs?.forget?.(String(id))
     this.#invalidateDelegations(id)
     this.#settleHeld(id)
+    this.#expireApprovals(id)
     this.registry.detachAll(id)
     this.#quietRuns.runtimeExited(id)
     this.#recordDetachedTranscripts(id)
@@ -3670,6 +3976,11 @@ export class Host {
     }
   }
 
+  /** Registers the installed-plugin loader for startup. */
+  loadInstalledPluginsOnStart(start: StartInstalledPlugins): void {
+    this.#startInstalledPlugins = start
+  }
+
   async start(): Promise<void> {
     if (this.#disposed) return
     this.#startCalled = true
@@ -3679,12 +3990,37 @@ export class Host {
       return
     }
     this.#goalWriter = writer
+    await this.#state.load()
+    if (this.#disposed) return
+    const shellFolder = this.#state.state.workspaces[0]?.realPath ?? this.#state.state.workspaces[0]?.path
+    // Restore the captured grant before a plugin can start a job in the open project.
+    const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
+    this.#shellProject = isShellProjectIdentity(shellIdentity) ? shellIdentity.project : shellFolder ?? null
+    /* Plugins get the same project back: the window shows it as open without opening it again. Not awaited: a volume
+       that does not answer must not hold the agents, and an explicit open meanwhile wins. */
+    void this.#restorePluginWorkspace().catch((error: unknown) => this.#logger.warn('could not point plugins at the last project', { error: String(error) }))
+    // Before any plugin can start a job: what the last desk left running is recorded as interrupted first.
+    await this.#jobs.start().catch((error: unknown) => this.#logger.warn('the plugin jobs record could not be read', { error: String(error) }))
+    if (this.#disposed) return
+    // The gateway and startup recovery can invoke tools or send turns as soon
+    // as they start. Those calls need the installed tools and hooks in place.
+    this.#applyBrowserSettings()
+    this.#applyTeamSettings()
+    await this.#applyPluginSettings()
+    if (this.#disposed) return
+    await this.#startInstalledPlugins?.((id) => this.#storedPluginSettings(id))
+    if (this.#disposed) return
+    // Launchers can load built-in plugins before preferences. Apply the saved
+    // proposed API answer now that plugin jobs and settings have been restored.
+    await this.#proposedApi.reconsider().catch((error: unknown) => {
+      this.#logger.warn('could not apply the saved proposed API choice to plugins', { error: String(error) })
+    })
+    if (this.#disposed) return
     this.options.startToolGateway?.()
     if (this.#leadEnabled === true) await cleanupLeadClientDoors(this.#state.directory).catch(() => {
       this.#leadListenersAvailable = false
       this.#logger.warn('Lead listener cleanup is unavailable; ordinary desk startup continues')
     })
-    await this.#state.load()
     if (this.#disposed) return
     // Chat folders removed from disk leave the record that every window reads and scans (#1752).
     await pruneChatFolders(this.#state).then(count => {
@@ -3716,20 +4052,9 @@ export class Host {
         error: error instanceof Error ? error.message : String(error),
       })
     })
-    const shellFolder = this.#state.state.workspaces[0]?.realPath ?? this.#state.state.workspaces[0]?.path
-    // Restore the captured grant, never derive one from Git during startup.
-    const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
-    this.#shellProject = isShellProjectIdentity(shellIdentity) ? shellIdentity.project : shellFolder ?? null
     await this.#laneStore.load()
     // A carry-on claim that was mid-send is asked again, never resent; a wait for a reset re-arms.
     void this.#carryOn.restore().catch(() => { this.#logger.warn('Carry-on incidents could not be restored') })
-    // Everything that restores a stored setting runs here, after the file has
-    // been read, and never in the constructor. Until it did, a board left
-    // holding inbound messages came back accepting them, and every plugin's
-    // settings came back at their defaults (#258).
-    this.#applyBrowserSettings()
-    this.#applyTeamSettings()
-    await this.#applyPluginSettings()
     await this.#evidence.recoverProcesses()
     await this.#evidence.load().catch((error: unknown) => {
       this.#logger.error('the Seat records this desk keeps could not be read', {
@@ -3794,7 +4119,7 @@ export class Host {
        start" and quits — the way one silent runtime once held the whole app
        shut. The engine keeps the reason and refuses to start a flow with it,
        which is where somebody meets it; this line is the record. */
-    await this.#flows.load().catch((error: unknown) => {
+    await this.#flows.load().then(() => { if (this.#flows.cleanupReady()) this.#jobs.startCleanup() }).catch((error: unknown) => {
       this.#logger.error('the flow runs this desk keeps could not be read', {
         error: error instanceof Error ? error.message : String(error),
       })
@@ -4187,7 +4512,7 @@ export class Host {
   #startIdleReaper(): void {
     const delay = this.options.idleStopMs ?? IDLE_STOP_MS
     if (delay <= 0 || this.#idleReaper !== null) return
-    const cadence = Math.max(10, Math.min(1_000, delay, this.options.seatRestMs ?? SEAT_REST_MS, this.options.sessionRestMs ?? SEAT_REST_MS))
+    const cadence = Math.max(10, Math.min(1_000, delay, this.options.seatRestMs ?? SEAT_REST_MS, this.options.sessionRestMs ?? SEAT_REST_MS, this.options.readRestMs ?? READ_REST_MS))
     this.#idleReaper = setInterval(() => {
       for (const runtime of this.#runtimes.values()) void this.#reapIdleRuntime(runtime, delay)
     }, cadence)
@@ -4259,6 +4584,7 @@ export class Host {
           if (!this.#seatIsResting(seat) || record.live !== live) return
           await live.close()
           if (record.live === live) {
+            this.#handleLife(live).abort()
             record.live = null
             record.detached = false
             await this.#releaseSessionBody(record)
@@ -4332,6 +4658,7 @@ export class Host {
     // agent's process until the desk restarts (#2321).
     const seats = new Set<string>(this.#evidence.seats.all().filter(seat => seat.closed === null)
       .map(seat => sessionKey(seat.session.runtime, seat.session.sessionId)))
+    const surplus = this.#surplusReads(seats)
     for (const record of this.registry.all()) {
       if (record.runtime !== runtime.info.id) continue
       const key = recordKey(record)
@@ -4345,9 +4672,26 @@ export class Host {
         this.#conversationQuietSince.set(key, { since: Date.now(), changedAt })
         continue
       }
-      if (Date.now() - prior.since < delay || this.#restingSessions.has(key)) continue
+      const after = surplus.has(key) ? 0 : this.#openedToRead.has(key) ? Math.min(delay, this.options.readRestMs ?? READ_REST_MS) : delay
+      if (Date.now() - prior.since < after || this.#restingSessions.has(key)) continue
       await this.#releaseQuiet(record)
     }
+  }
+
+  /** Conversations held only to be read, past the few latest that are kept. */
+  #surplusReads(seats: ReadonlySet<string>): ReadonlySet<string> {
+    if (this.#openedToRead.size <= READ_HELD_MAX) return new Set()
+    const live = new Set(this.registry.all().filter((record) => record.live).map((record) => recordKey(record)))
+    const held = [...this.#openedToRead].filter((key) => live.has(key) && !seats.has(key))
+    return new Set(held.slice(0, Math.max(0, held.length - READ_HELD_MAX)))
+  }
+
+  /** A conversation already open is as it was: reading it asks nothing new of its agent. */
+  #noteOpening(runtime: RuntimeId, id: SessionId, reading: boolean): void {
+    const key = String(sessionKey(runtime, id))
+    if (reading && this.registry.get(runtime, id)?.live && !this.#openedToRead.has(key)) return
+    this.#openedToRead.delete(key)
+    if (reading) this.#openedToRead.add(key)
   }
 
   /**
@@ -4373,8 +4717,10 @@ export class Host {
           await live.close()
         } finally {
           if (record.live === live) {
+            this.#handleLife(live).abort()
             record.live = null
             record.detached = false
+            this.#openedToRead.delete(key)
             await this.#releaseSessionBody(record)
           }
         }
@@ -4403,6 +4749,7 @@ export class Host {
     if (live && live !== original) return
     const releaseBody = async () => {
       // Closing its pane keeps the conversation's durable Team membership.
+      if (live) this.#handleLife(live).abort()
       record.live = null
       record.detached = false
       record.cacheClosed = true
@@ -4582,6 +4929,8 @@ export class Host {
           const turn = record.session.turns.find((entry) => entry.id === id)
           if (turn) this.registry.apply(record.runtime, { type: 'turn/completed', sessionId: record.session.id, turn: cutTurn(turn, now) })
           record.running.delete(id)
+          // What it changed before the cut goes into the run record too; the quit waits for the line below.
+          if (turn) this.#recordTurnFiles(record, String(id))
         }
         if (!record.transcriptIncomplete && !this.#recoveredTranscriptBases.has(record.bodyGeneration)) {
           this.#transcripts.record(record.session, { now: true, insight: this.#turnInsight.forSession(record.runtime, record.session.id), generation: record.bodyGeneration, revision: record.bodyRevision, authorityEpoch: record.bodyAuthorityEpoch })
@@ -4600,6 +4949,13 @@ export class Host {
     // awaited once every runtime has been told the quit has begun (nothing here may yield before that).
     const phoneScreenGone = this.options.phoneScreen?.dispose().catch(() => {})
     const serversGone = this.#servers.dispose()
+    this.#jobNotices.dispose()
+    if (this.#pluginToolsLook) clearTimeout(this.#pluginToolsLook)
+    this.#pluginToolsLook = null
+    // Fence dispatch and withdraw questions before cancelling their jobs.
+    this.#flows.dispose()
+    const jobsGone = this.#jobs.dispose()
+    this.#phoneNotes.close()
     this.options.computer?.engine.dispose()
     try { this.#consultAuthority?.close() } catch { this.#consultAuthorityFailed = true }
     const featuresClosed = this.#features.close()
@@ -4635,9 +4991,6 @@ export class Host {
     this.#mcpConnectionTests?.dispose()
     this.#catalogs.stop()
     this.#agentWatch?.dispose()
-    // Cancels every v2 release still waiting on a Seat's turn to end: no
-    // timer of this class's own outlives the process (#1027).
-    this.#flows.dispose()
     // No carry-on retry or reset fallback fires into a closing desk.
     this.#carryOn.close()
     // No save preview survives the host: an apply from here on refuses, and one in flight finishes on its queue.
@@ -4706,6 +5059,10 @@ export class Host {
     for (const list of this.#runtimeSubscriptions.values()) for (const off of list) off()
     this.#runtimeSubscriptions.clear()
     await serversGone
+    await jobsGone.catch((error: unknown) => this.#logger.warn('the plugin jobs record was not closed', { error: String(error) }))
+    // The run record lines of the turns the quit cut and the jobs it stopped.
+    await Promise.all([...this.#runRecordWrites])
+    await this.#runRecord.settled()
     await this.#terminals.dispose()
     clearTimeout(this.#removalSweep)
     await this.#loadouts.close()
@@ -4833,11 +5190,12 @@ export class Host {
   async #setFeature(feature: 'lead' | 'mobile', enabled: boolean): Promise<void> {
     if (this.#disposed) throw new Error('The desk is closing.')
     if (feature === 'mobile') {
-      // The account's phone list is polled only while Mobile is on: each poll reads the account database.
-      // Off goes first, so a phone link that fails to close cannot leave the poll running.
+      // Mobile on reads the account's phone list once; after that the phone link reads it when something happened, and
+      // never on a timer. Off goes first, so a phone link that fails to close cannot leave a failed read retrying.
       if (enabled) {
         this.#mobileService ??= await startPhoneLink(this, this.#logger,
           { ...this.options.phoneLink, name: () => this.#harnessDeskAccount.deskName(), home: this.#state.directory, account: this.phoneRelayAccount(), available: () => !this.#disposed && !this.#features.read().problem,
+            leadOn: () => this.#features.read().lead && !this.#features.read().problem,
             threadVisible: (runtime, id) => this.#sessionIndex.isOwn(runtimeId(runtime), makeSessionId(id), true) || this.#phoneSeat(runtimeId(runtime), makeSessionId(id)),
             approvalRisk: (runtime, id, approval) => this.#phoneWorkView().pushRisk(runtime, id, approval),
             done: this.#phoneDone() })
@@ -5858,6 +6216,14 @@ export class Host {
       board: { id: document.goal.id }, members: goalMembers(document, seats) }))
   }
 
+  /** A greeting reads the adapter's catalogue without opening an ACP probe conversation. */
+  async clientRuntimeModels(runtime: RuntimeId): Promise<HostResult<'runtime/models'>> {
+    const agent = this.#runtimes.get(runtime)
+    const observed = this.#runtimeCache.get(String(runtime)).models
+    if (!agent || agent.health().state !== 'ready' || agent.knownModels) return observed ?? []
+    return this.call('runtime/models', { runtime }).catch(() => observed ?? [])
+  }
+
   /** Answers are a live per-desk choice, never a connection's cached grant.
    * Only the boolean true, or the explicit scripted-desk switch, enables it.
    * Like run, a tier constrains verbs; socket ownership authenticates the user. */
@@ -5870,7 +6236,7 @@ export class Host {
    * action tier is checked again here; wire params cannot spoof provenance. */
   async clientIntent(params: HostParams<'team/intent'>, client: string, surface?: 'mcp'): Promise<HostResult<'team/intent'>> {
     if (params.action !== 'done' && params.action !== 'abandon') throw Object.assign(new Error('This action is not on the client surface.'), { wireCode: 'notOnClientSurface' })
-    if (params.action === 'done' && !this.clientTiers().includes('answer')) throw Object.assign(new Error('This desk has not granted client answers.'), { wireCode: 'tierNotGranted' })
+    if (params.action === 'done' && !this.clientTiers().includes('answer')) throw Object.assign(new Error('Enable Let command-line clients answer for me in Settings › Permissions.'), { wireCode: 'tierNotGranted' })
     const before = this.#flows.executionsFor(params.room).find(run => run.rounds.some(round => round.cards.includes(params.id)))
     const round = before?.rounds.find(round => round.cards.includes(params.id))
     let routed!: () => void
@@ -5884,7 +6250,8 @@ export class Host {
       if (run.state !== 'running' || run.rounds.some(one => one.n > (round?.n ?? Infinity) && one.cards.length > 0)) routed()
     }) : () => {}
     try {
-      await this.#team.intentAction(params.room, params.id, params.action, params.reason, params.outcome, params.context, client, undefined, undefined, surface)
+      await this.#flows.withPersonAnswer(params.room, params.id, () =>
+        this.#team.intentAction(params.room, params.id, params.action, params.reason, params.outcome, params.context, client, undefined, undefined, surface))
       await this.#team.flush()
       if (params.action === 'done') return null
       if (before) await Promise.race([this.#flows.cardContinuation(before.id), routing])
@@ -6139,9 +6506,13 @@ export class Host {
     // and the phone's doors come through here; carry-on's own sends take the host's path and never count.
     if ((method === 'turn/send' || method === 'turn/queue' || method === 'turn/steer') && typeof address?.runtime === 'string' && typeof address.sessionId === 'string')
       void this.#carryOn.personSent(address.runtime, address.sessionId).catch(() => {})
+    // The person writing there starts the job-notice wake cap again; a relayed steer is not their words.
+    if ((method === 'turn/send' || method === 'turn/queue' || (method === 'turn/steer' && (params as { readonly relayed?: unknown }).relayed !== true)) &&
+        typeof address?.runtime === 'string' && typeof address.sessionId === 'string') this.#jobNotices.personSent(address.runtime, address.sessionId)
     if (method === 'workspace/session/send') {
       const chat = (params as { readonly id?: unknown }).id, at = typeof chat === 'string' ? chat.indexOf(':') : -1
       if (typeof chat === 'string' && at > 0) void this.#carryOn.personSent(chat.slice(0, at), chat.slice(at + 1)).catch(() => {})
+      if (typeof chat === 'string' && at > 0) this.#jobNotices.personSent(chat.slice(0, at), chat.slice(at + 1))
     }
     const changesSession = ['session/rollback', 'session/revertTurn', 'session/options/set', 'session/settings', 'session/grant/set', 'session/goal', 'session/memory', 'session/switchRecovery'].includes(method)
     const locksSwitch = changesSession || ['session/resume', 'session/close', 'session/remove', 'session/delete', 'session/archive'].includes(method)
@@ -6170,6 +6541,11 @@ export class Host {
     })() : null
     try {
       const result = await dispatch(context, method, params)
+      // Opened, or its body read: a job notice that waited for somewhere to go can go now.
+      if ((method === 'session/resume' || method === 'session/read') && typeof address?.runtime === 'string' && typeof address.sessionId === 'string') {
+        this.#jobNotices.nudge(address.runtime, address.sessionId)
+      }
+      if (method === 'approval/respond' && result !== null) return result
       if (declining) {
         try { this.#team.recordDeclined(declining.runtime, declining.sessionId, declining.request) }
         catch (error) { this.#logger.warn('a Team could not record a declined request', { error: error instanceof Error ? error.name : 'error' }) }
@@ -6616,6 +6992,8 @@ export class Host {
   }
 
   async #shellWorkspace(scope: ScopeQuery): Promise<WorkspaceAdmission | undefined> {
+    const flow = this.#jobs?.flowWorkspace(scope)
+    if (flow) return { root: await flow, enterCheckout: true }
     const record = scope.runtime && scope.sessionId ? this.registry.get(scope.runtime, scope.sessionId) : undefined
     const test = record && this.#sessionIndex.testCheckout(record.runtime, record.session.id)
     if (test) await this.#sessionWorktrees.verifyTest(test, record.session.cwd)
@@ -7212,6 +7590,7 @@ export class Host {
 
   async #interruptLive(runtime: RuntimeId, live: AgentSession): Promise<void> {
     const stopped = this.#quietRuns.stopped(sessionKey(runtime, live.id))
+    this.#turnSignals.stop(runtime, live.id)
     await live.interrupt()
     stopped()
   }
@@ -7264,15 +7643,21 @@ export class Host {
     return unknown ? 'unknown' : 'available'
   }
 
-  /** Reads the allowance of every runtime these Goals spend from again, where the last reading went stale. */
-  async #refreshAllowances(goals: readonly string[]): Promise<void> {
-    const runtimes = new Set(goals.flatMap((goal) => this.#spendingRuntimes(goal)))
+  /**
+   * Reads the allowance of every runtime these Goals spend from again, where the last reading went stale. An agent
+   * that does not answer in ten seconds keeps the reading it had, so one that hangs never holds up the meters of every Goal.
+   */
+  async #refreshAllowances(goals: readonly string[], also: readonly string[] = []): Promise<void> {
+    const runtimes = new Set([...goals.flatMap((goal) => this.#spendingRuntimes(goal)), ...also.map((id) => runtimeId(id))])
     const now = Date.now()
-    for (const runtime of runtimes) {
+    await Promise.all([...runtimes].map(async (runtime) => {
       const report = this.#usageService.cached(runtime)
-      if (report && now - report.fetchedAt < report.staleAfterMs / 2) continue
-      await this.#usageService.refresh(runtime).catch(() => undefined)
-    }
+      if (report && now - report.fetchedAt < report.staleAfterMs / 2) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, 10_000); timer.unref() })
+      await Promise.race([this.#usageService.refresh(runtime).catch(() => undefined), late])
+      clearTimeout(timer)
+    }))
   }
 
   /** Every usage sample the ledger holds for a project in a window, and whether it could read all of it. */
@@ -7932,23 +8317,30 @@ export class Host {
       lastPicks: this.#lastPicks,
       terminals: this.#terminals,
       servers: this.#servers,
-      allowServersOutsideSandbox: async (runtime, id, command, signal) => {
+      jobs: this.#jobs,
+      allowServersOutsideSandbox: async (runtime, id, command, asked) => {
+        // Stop ends the tool call that asks, and its card goes with it. A turn that ends by itself does not: a helper can outlast it.
+        const stopped = this.#turnSignals.stopSignalFor(runtime, id)
+        const signal = AbortSignal.any([asked, ...(stopped.aborted ? [] : [stopped])])
         const record = this.registry.get(runtime, id)
-        if (!record?.live || this.#disposed || signal.aborted) return false
-        if (this.#sessionIndex.serversAllowed(runtime, id)) return true
+        // A Stop already pressed on the turn still running answers the start it caught.
+        if (!record?.live || this.#disposed || signal.aborted || (stopped.aborted && record.running.size > 0)) return false
+        if (this.#sessionIndex.serversAllowed(runtime, id)) return 'always'
         const answer = await this.#askHeld(runtime, id, {
           gateway: true,
           summary: 'Run this conversation’s servers outside its sandbox?',
-          reason: 'Server commands can change files, listen on a port and reach the network. This applies to all servers in this conversation.',
+          reason: 'Server commands can change files, listen on a port and reach the network. Allow once is for this start only.',
           facts: [{ label: 'Command', value: command }],
           options: [
-            { id: HELD_ALLOW, label: 'Allow for this conversation', intent: 'approveAlways', grant: 'session-tool' },
+            { id: HELD_ALLOW, label: 'Allow once', intent: 'approve' },
+            { id: 'standing', label: 'Allow for this conversation', intent: 'approveAlways', grant: 'session-tool' },
             { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' },
           ],
         }, this.options.heldWaitMs ?? 10 * 60_000, signal)
-        if (answer !== 'allowed' || signal.aborted || this.#disposed || !record.live || this.registry.get(runtime, id) !== record) return false
+        if ((answer !== 'allowed' && answer !== 'standing') || signal.aborted || this.#disposed || !record.live || this.registry.get(runtime, id) !== record) return false
+        if (answer === 'allowed') return 'once'
         this.#flushSessionIndex(runtime, id)
-        return this.#sessionIndex.allowServers(runtime, id)
+        return this.#sessionIndex.allowServers(runtime, id) && 'always'
       },
       worktrees: this.#worktrees,
       sessionWorktrees: this.#sessionWorktrees,
@@ -7957,6 +8349,8 @@ export class Host {
       storage: this.#storage,
       team: this.#team,
       flows: this.#flows,
+      pluginFlows: this.#pluginFlows,
+      flowSteps: this.#flowSteps,
       flowPreviews: this.#flowPreviews,
       // These closures deliberately repeat the service's availability guard.
       features: this.#features,
@@ -7971,6 +8365,9 @@ export class Host {
       },
       phoneWorkspace: this.#phoneWorkspaceView(),
       phoneWork: this.#phoneWorkView(),
+      commands: this.#commands,
+      phoneCards: this.#phoneCards,
+      phoneNotes: this.#phoneNotes,
       leadWakesRead: async () => (await this.#leadWindow()).readWakes(),
       leadChatControl: {
         reset: () => this.#resetChatControl(),
@@ -7983,6 +8380,9 @@ export class Host {
       leadAutonomy: { view: () => this.leadAutonomy.view(), set: set => this.leadAutonomy.set(set), rules: () => this.leadAutonomy.rules(),
         updateRules: update => this.leadAutonomy.updateRules(update), setDeadline: set => this.leadAutonomy.setDeadline(set),
         proposeMode: params => this.leadAutonomy.proposeMode(params), proposeRules: params => this.leadAutonomy.proposeRules(params), decide: params => this.leadAutonomy.decide(params) },
+      pendingConsent: { read: run => this.#pendingFlowConsent(run), answer: choice => this.#pendingConsent.answer(choice) },
+      consent: { view: project => this.#consentPolicy.view(project), set: input => this.#consentPolicy.set(input),
+        propose: input => this.#consentPolicy.propose(input), decline: input => this.#consentPolicy.decline(input) },
       leadPresence: { read: (device, options) => this.leadPresence.read(device, options), dismiss: (device, digest) => this.leadPresence.dismiss(device, digest),
         brief: () => this.leadPresence.brief(), updateBrief: update => this.leadPresence.updateBrief(update) },
       // A read of the board is current: a stop that landed a moment ago is on it, named, before the debounced refresh
@@ -8132,6 +8532,7 @@ export class Host {
         publications: (input) => this.#findings.publications(input),
         publish: (input) => this.#findings.publish(input),
       },
+      runRecord: { read: (root, query) => this.#runRecord.read(root, query) },
       provenance: {
         read: (root, shas) => this.#provenance.read(root, shas),
         status: (root) => this.#provenance.status(root),
@@ -8170,6 +8571,8 @@ export class Host {
       },
       mcpConnectionTests: () => this.#mcpConnectionTests ??= new McpConnectionTests(this.options.libraryHome !== undefined ? { home: this.options.libraryHome } : {}),
       extensions: () => this.#requireExtensions(),
+      proposedApi: this.#proposedApi,
+      pluginReload: this.#pluginReload,
       suggestContext: (id, query, scope) => this.#suggestContext(id, query, scope),
       push: (notification) => this.#push(notification),
       runtimes: {
@@ -8273,6 +8676,7 @@ export class Host {
           const record = this.registry.get(params.runtime, makeSessionId(params.sessionId))
           if (record) await this.#releaseQuiet(record)
         },
+        opening: ({ runtime, sessionId, reading }) => this.#noteOpening(runtime, sessionId, reading),
         closePane: async (params) => {
           const record = this.registry.get(params.runtime, params.sessionId)
           if (record) {
@@ -8343,6 +8747,8 @@ export class Host {
         busy: (record) => this.#queueBusy(record),
         sendNow: (record, input, held, effectStarted, admitLive, personSeat) => this.#sendNow(record, input, held, effectStarted, admitLive, personSeat),
         sendQueuedNow: (record, id, how) => this.#sendQueuedNow(record, id, how),
+        goesNext: (record, id, how) => this.#refusalReasonNext(record, id, how.steer),
+        stopHolds: (record) => this.#personStopHolds(record),
       },
       accounts: {
         add: (runtime, gateway, name) => this.#addAccount(runtime, gateway, name),
@@ -8368,7 +8774,7 @@ export class Host {
         openRoots: (path, scope, spelling) => scope === 'repository' && path ? this.#repositoryRoots(spelling ?? path, path) : this.#openRoots(path),
         openedAlias: path => this.#openedAlias(path),
         fileRoots: (mode, path, runtime) => this.#fileRoots(mode, path, runtime),
-        confineGitRoot: (root, startFolder) => this.#confineGitRoot(root, startFolder),
+        confineGitRoot: (root, startFolder) => this.#confineGitRoot(root, { startFolder }),
         confineProjectRoot: (root) => this.#confineProjectRoot(root),
         topLevel: (path, signal) => gitOps.topLevel(path, signal),
         realPath: (path) => this.#realPath(path),
@@ -8878,7 +9284,7 @@ export class Host {
    * each open root rather than trusted from the wire, so this never widens
    * past repositories the user has actually opened part of.
    */
-  async #confineGitRoot(root: string, startFolder?: string): Promise<string> {
+  async #confineGitRoot(root: string, { startFolder, requireGit = true }: { startFolder?: string; requireGit?: boolean } = {}): Promise<string> {
     // Before anything resolves it. `realpath` reads a relative path against
     // this process's working directory, so `confine` below only ever saw an
     // absolute one and its own refusal could not fire: a relative root was
@@ -8894,13 +9300,13 @@ export class Host {
       signal.addEventListener('abort', expired, { once: true })
     })
     try {
-      return await Promise.race([this.#confineGitRootWithin(root, signal, startFolder), deadline])
+      return await Promise.race([this.#confineGitRootWithin(root, signal, requireGit, startFolder), deadline])
     } finally {
       signal.removeEventListener('abort', expired)
     }
   }
 
-  async #confineGitRootWithin(root: string, signal: AbortSignal, startFolder?: string): Promise<string> {
+  async #confineGitRootWithin(root: string, signal: AbortSignal, requireGit: boolean, startFolder?: string): Promise<string> {
     // Real paths on both sides. `confine` collapses `..` but cannot see a
     // symlink, so `opened/elsewhere -> /other/repo` passed a lexical test and
     // `git -C` then dutifully followed it into a repository the user never
@@ -8914,7 +9320,7 @@ export class Host {
       return [...new Set(await Promise.all(roots.map(entry => this.#realPath(entry))))]
     }
     if (direct.length && await confine(real, direct).then(() => true, () => false)) {
-      await this.#assertGitDatabaseOpen(real, direct, signal, { otherCheckouts: allOpen })
+      await this.#assertGitDatabaseOpen(real, direct, signal, { requireGit, otherCheckouts: allOpen })
       signal.throwIfAborted()
       return real
     }
@@ -8945,7 +9351,7 @@ export class Host {
     // and then every git verb runs against B — its refs, config and hooks — a
     // repository nobody opened. So the repository git actually resolves for
     // `real` is judged too, by where its database lives.
-    await this.#assertGitDatabaseOpen(real, opened, signal, { fallbackOpened })
+    await this.#assertGitDatabaseOpen(real, opened, signal, { requireGit, fallbackOpened })
     signal.throwIfAborted()
     return real
   }
@@ -8968,7 +9374,8 @@ export class Host {
     real: string,
     opened: readonly string[],
     signal: AbortSignal,
-    { fallbackOpened, otherCheckouts }: {
+    { requireGit, fallbackOpened, otherCheckouts }: {
+      requireGit: boolean
       fallbackOpened?: readonly string[]
       otherCheckouts?: () => Promise<readonly string[]>
     },
@@ -8980,7 +9387,7 @@ export class Host {
       signal.throwIfAborted()
       let read = databases.get(path)
       if (!read) {
-        read = gitOps.commonDir(path, signal)
+        read = gitOps.commonDir(path, signal, { requireGit })
         databases.set(path, read)
       }
       return read
@@ -9024,7 +9431,7 @@ export class Host {
   async #confineProjectRoot(root: string): Promise<string> {
     assertAbsolute(root)
     try {
-      const confined = await this.#confineGitRoot(root)
+      const confined = await this.#confineGitRoot(root, { requireGit: false })
       return (await this.#repoOf(confined))?.root ?? (await this.#topLevelOf(confined)) ?? confined
     } catch (refusal) {
       const real = await this.#projectPath(root)
@@ -9071,9 +9478,9 @@ export class Host {
     if ((await openRepositoryRoot(folder, opened).catch(() => null)) !== null) return
     // Where it leads, as the folder rule says it: a link in an open folder
     // otherwise reads as a folder inside it.
-    throw new Error(
-      `${await this.#realPath(folder)} is outside every folder and repository opened here. Open it first.`,
-    )
+    const path = await this.#realPath(folder)
+    throw Object.assign(new Error(`${path} is outside every folder and repository opened here. Open it first.`),
+      { wireCode: 'refused', wireData: { openProject: path } })
   }
 
   /**
@@ -9125,7 +9532,8 @@ export class Host {
       exportedAt: Date.now(),
       hostVersion: this.options.version ?? '0.1.0',
       agents: this.options.agents?.entries() ?? [],
-      preferences: this.#state.state.preferences,
+      // Allow proposed APIs, Reload from the command line and the plugin index are choices about this machine, and never travel.
+      preferences: Object.fromEntries(Object.entries(this.#state.state.preferences).filter(([key]) => !MACHINE_PREFERENCES.has(key))),
       transcripts: await this.#transcripts.exportAll(),
       ...(limits.length === 0 ? {} : { limits }),
       agentFolders: await exportAgentFolders(join(this.#state.directory, 'agents'), (message, details) =>
@@ -9257,8 +9665,9 @@ export class Host {
     }
 
     let preferences = featurePreferences
-    const patch =
-      typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {}
+    const patch = Object.fromEntries(Object.entries(
+      typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {},
+    ).filter(([key]) => !MACHINE_PREFERENCES.has(key)))
     if (Object.keys(patch).length > 0) {
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()
@@ -9620,21 +10029,95 @@ export class Host {
     return this.#extensions
   }
 
+  #refreshPluginFlows(): boolean {
+    const extensions = this.#extensions
+    return !!extensions && this.#pluginFlows.refresh(extensions.plugins(), extensions.list('flow'), extensions.list('job'), id => {
+      void this.#flows.providerLost(id).catch((error: unknown) =>
+        this.#logger.error('a Flow could not record its provider stop', { error: String(error) }))
+    })
+  }
+
   #onExtensionEvent(event: ExtensionEvent): void {
     this.#push({ method: 'extension', params: { event } })
-    // The plugin has just appeared, carrying whatever config the kernel has
-    // — which after a restart is nothing. Hand it what was stored, so the
-    // settings page shows the rules in force rather than an empty form
-    // beside a board that is holding messages. This covers a plugin that
-    // arrives after boot; the ones loaded before `start()` — which is every
-    // built-in — are caught by `#applyPluginSettings`.
-    if (event.type === 'plugin/added') {
+    // A plugin that stops or goes takes its notes with it.
+    this.#phoneNotes.settle()
+    if (event.type === 'plugin/added' || event.type === 'plugin/updated' || event.type === 'plugin/removed' || event.type === 'contributions/changed') {
+      this.#commands.registrationChanged(event)
+      if (this.#refreshPluginFlows()) this.#push({ method: 'flow/catalog/changed', params: { revision: this.#pluginFlows.revision } })
+      this.#lookForUnofferedTools()
+    }
+    // Restore settings for kernel plugins that arrive after boot. Installed
+    // plugins started by the launcher already get their settings on load.
+    if (event.type === 'plugin/added' &&
+      (event.plugin.identity.source.kind === 'builtin' || !this.#startInstalledPlugins)) {
       const id = event.plugin.identity.id
       const stored = this.#storedPluginSettings(id)
       if (stored && Object.keys(stored).length > 0) {
         void this.#extensions?.reconfigure(id, stored).catch(() => undefined)
       }
     }
+  }
+
+  /**
+   * After a plugin change, once its burst of registry events settles: one note
+   * in each open conversation whose agent took its tools as it opened and now
+   * misses one it was not told about (`plugin-tools-notice.ts`). The note is
+   * the person's; no turn starts. A conversation whose agent hears of the
+   * change itself has a runtime that does not answer, and is left alone.
+   */
+  #lookForUnofferedTools(): void {
+    if (this.#pluginToolsLook || this.#disposed) return
+    this.#pluginToolsLook = setTimeout(() => {
+      this.#pluginToolsLook = null
+      if (this.#disposed) return
+      const open = this.registry.all().flatMap((record) => {
+        const live = record.live
+        if (!live?.unofferedTools) return []
+        let unoffered: readonly string[]
+        try { unoffered = live.unofferedTools() } catch { return [] }
+        return [{ key: String(sessionKey(record.runtime, record.session.id)), unoffered, record }]
+      })
+      const tell = new Set(this.#pluginToolsTold.look(open))
+      for (const { key, record } of open) {
+        if (!tell.has(key)) continue
+        // Said already, with nothing but notes since: the line still standing covers this plugin too.
+        const items = record.session.turns.at(-1)?.items ?? []
+        let standing = false
+        for (let at = items.length - 1; at >= 0 && items[at]!.type === 'notice'; at--) {
+          if ((items[at] as { kind?: string }).kind === PLUGIN_TOOLS_NOTICE_KIND) standing = true
+        }
+        if (standing) continue
+        // Each note is its own line: a later plugin's is never folded into an earlier one's count.
+        this.#onEvent(record.runtime, {
+          type: 'notice', class: 'conversation', kind: PLUGIN_TOOLS_NOTICE_KIND, sessionId: record.session.id,
+          contentKey: `${PLUGIN_TOOLS_NOTICE_KIND}:${randomBytes(6).toString('hex')}`, level: 'info', message: PLUGIN_TOOLS_NOTICE,
+        })
+      }
+    }, PLUGIN_TOOLS_SETTLE_MS)
+    this.#pluginToolsLook.unref?.()
+  }
+
+  /**
+   * Points plugins at the project the last desk left open, when it is still the folder and the checkout the person
+   * opened. A project that changed, was never measured, or came from a backup waits for an explicit open.
+   */
+  async #restorePluginWorkspace(): Promise<void> {
+    const latest = this.#state.state.workspaces[0]
+    const folder = latest && savedWorkspaceBinding(latest)
+    const identity = latest?.shellIdentity
+    if (!latest || !folder || !isShellProjectIdentity(identity)) return
+    // By the name it was opened with, so a link that has since moved is not followed.
+    const checked = await measureWorkspaceFolder(latest.path, undefined, WORKSPACE_FOLDER_TIMEOUT_MS)
+    if (checked.settled !== 'value' || !sameWorkspaceFolder(checked.value, folder)) return
+    if (!await shellProjectUnchanged(folder.path, identity)) return
+    const git = await gitService.status(folder.path).catch(() => null)
+    // Opened again, or another project was, while this was read.
+    if (this.#disposed || this.#state.state.workspaces[0] !== latest) return
+    this.#shellProject = identity.project
+    this.#shellCheckoutRoot = identity.checkoutRoot
+    this.#extensions?.setWorkspace({
+      root: latest.path, branch: git?.branch ?? null, admitted: [identity.checkoutRoot, identity.project],
+    })
   }
 
   async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']) {
@@ -10034,6 +10517,16 @@ export class Host {
   }
 
   /** Where every server a Seat reaches runs: host-owned, under machine state — see `AttachmentGatewayHost`. */
+  invokeAttachedTool(
+    name: string, server: string, args: unknown, scope: ScopeQuery, current: () => boolean, invoke: (args: unknown, scope: ScopeQuery) => Promise<unknown>,
+  ): Promise<{ readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly reason: string }> {
+    return withToolCallSignal(this.toolCallSignal(scope), async () => {
+      const extensions = this.#extensions
+      if (!extensions) return { ok: true as const, result: await invoke(copyToolArguments(args), scope) }
+      return new GatedRegistry(extensions, () => null, this.hookApproval).invokeAttachedTool(name, server, args, scope, current, invoke)
+    })
+  }
+
   get attachmentRunDirectory(): string {
     return join(this.#state.directory, 'attachments', 'run')
   }
@@ -10118,7 +10611,7 @@ export class Host {
       if (authority && (priorLive || currentRecord?.live && currentRecord.live !== live || this.registry.opens(runtime.info.id, live.id).opened !== openedAtStart || ownsHandle?.(live) !== true || !authority.exclusive())) {
         withhold?.()
         const record = currentRecord
-        if (!priorLive && record?.live === live) { record.live = null; record.detached = true }
+        if (!priorLive && record?.live === live) { this.#handleLife(live).abort(); record.live = null; record.detached = true }
         throw new Error(`This conversation's approved attachments could not be re-applied: ${error instanceof Error ? error.message : String(error)}`)
       }
       const failure = new Error(
@@ -10233,7 +10726,7 @@ export class Host {
     causeOf: (runtime, sessionId, turnId) => this.#causeOf(runtime, sessionId, turnId),
     nameOf: (runtime, sessionId) => this.#conversationName(runtime, sessionId),
     say: (runtime, sessionId, text) => void this.#say(runtime, sessionId, text),
-    askPerson: (runtime, sessionId, question) => this.#askPerson(runtime, sessionId, question),
+    askPerson: (runtime, sessionId, question, signal) => this.#askPerson(runtime, sessionId, question, signal),
     embargoOf: (runtime, sessionId) => this.#findings?.embargoOf(runtime, sessionId) ?? null,
     grantOf: (runtime, sessionId) => this.#gateGrantOf(runtime, sessionId),
     whenPlaced: async (runtime, sessionId, timeoutMs) => {
@@ -10523,12 +11016,12 @@ export class Host {
     await this.#interruptLive(record.runtime, record.live).catch(() => {})
   }
 
-  async #askPerson(runtime: string, sessionId: string, question: HeldQuestion): Promise<'allowed' | 'refused' | 'unanswered'> {
+  async #askPerson(runtime: string, sessionId: string, question: HeldQuestion, signal?: AbortSignal): Promise<'allowed' | 'refused' | 'unanswered'> {
     // A turn record can outlive an eventless close. Only a live handle may
     // ask the person for a new tool approval.
     const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
     if (!record?.live) return 'unanswered'
-    const answer = await this.#askHeld(runtime, sessionId, question)
+    const answer = await this.#askHeld(runtime, sessionId, question, undefined, signal)
     return answer === 'standing' ? 'refused' : answer
   }
 
@@ -10548,6 +11041,8 @@ export class Host {
       reason: question.reason,
       ...(question.facts ? { facts: question.facts } : {}),
       ...(question.gateway ? { gateway: true } : {}),
+      ...(question.asks ? { asks: question.asks } : {}),
+      ...(question.step ? { step: question.step } : {}),
       options: question.options ?? [
         { id: HELD_ALLOW, label: 'Allow it once', intent: 'approve' },
         { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' },
@@ -10561,7 +11056,7 @@ export class Host {
     this.#push({ method: 'event', params: { runtime: record.runtime, event: requested } })
     const waitMs = gatewayWaitMs ?? this.options.heldWaitMs ?? waitFor(String(record.runtime), HELD_WAIT_SEC) * 1000
     return new Promise<'allowed' | 'standing' | 'refused' | 'unanswered'>((resolve) => {
-      const abort = () => answer('unanswered')
+      const abort = () => answer('unanswered', { outcome: 'abandoned', reason: 'The call ended before anyone answered.' })
       const answer = (said: 'allowed' | 'standing' | 'refused' | 'unanswered', resolution?: ApprovalResolution): void => {
         if (!this.#heldAnswers.delete(key)) return
         this.#heldOptions.delete(key)
@@ -10698,11 +11193,13 @@ export class Host {
       summary: words.summary,
       reason: words.reason,
       ...(words.facts.length ? { facts: words.facts } : {}),
-      browser: question.kind === 'handoff'
-        ? { kind: 'handoff', reason: question.reason }
-        : question.kind === 'browser'
-          ? { kind: 'browser' }
-          : { kind: question.kind, site: question.site.label },
+      browser: question.kind === 'signIn'
+        ? { kind: 'signIn', site: question.site.label, username: question.username }
+        : question.kind === 'handoff'
+          ? { kind: 'handoff', reason: question.reason }
+          : question.kind === 'browser'
+            ? { kind: 'browser' }
+            : { kind: question.kind, site: question.site.label },
       options: words.options,
     }
     const key = approvalKey(caller.runtime, caller.sessionId, id)
@@ -10749,6 +11246,103 @@ export class Host {
     return owner ? { runtime: String(owner.runtime), sessionId: String(owner.sessionId) } : null
   }
 
+  /** What decides a plugin step that waits for a person, installed into the extension host at bootstrap. */
+  get consentPort(): import('@harnessdesk/cordis-host').ConsentPort {
+    return this.#consentGate
+  }
+
+  /** Each project's run record, for the `ctx.runRecord` engine bootstrap installs. */
+  get runRecord(): RunRecord {
+    return this.#runRecord
+  }
+
+  /** The desk's `deliver_files` tool, for the registry every runtime is handed. */
+  get deliveries(): Deliveries {
+    return this.#deliveries
+  }
+
+  /**
+   * Where a running turn's `deliver_files` may take files from: the checkout
+   * its tool calls are admitted to, and its working folder. Nothing for a
+   * conversation the host does not hold, or a turn that is not running.
+   */
+  async #deliveryPlace(scope: ScopeQuery): Promise<{ readonly root: string; readonly cwd: string } | undefined> {
+    if (!scope.runtime || !scope.sessionId || !scope.turnId) return undefined
+    const record = this.registry.get(scope.runtime, scope.sessionId)
+    if (!record?.running.has(scope.turnId)) return undefined
+    const checkout = toolWorkspaceFor(scope)
+    if (checkout && !await checkout.recheck()) return undefined
+    const admitted = checkout ? checkout.scope.workspaceRoot : await this.#shellWorkspace(scope)
+    const root = typeof admitted === 'string' ? admitted : admitted?.root
+    return root ? { root, cwd: this.#turnFolder(record) } : undefined
+  }
+
+  /**
+   * The folder a conversation's agent names its paths from: the
+   * conversation's own, which may be a subfolder of its checkout, unless its
+   * tool calls were moved to a checkout that does not hold it.
+   */
+  #turnFolder(record: SessionRecord): string {
+    const own = record.session.cwd
+    const checkout = record.shellCheckout?.cwd
+    if (!checkout) return own
+    return isAbsolute(own) && pathWithin(canonicalPath(checkout), canonicalPath(own)) ? own : checkout
+  }
+
+  /**
+   * A turn this host saw run has ended, or was cut by the quit: the files its
+   * agent reported changing go into the project's run record.
+   */
+  #recordTurnFiles(record: SessionRecord, turnId: string): void {
+    const turn = record.session.turns.find((one) => String(one.id) === turnId)
+    if (!turn) return
+    const cwd = this.#turnFolder(record)
+    const write = async (): Promise<void> => {
+      // The project the conversation is admitted to, which `deliver_files` keeps the same turn's deliveries under.
+      const admitted = await this.#shellWorkspace({ runtime: record.runtime, sessionId: record.session.id }).catch(() => undefined)
+      const root = typeof admitted === 'string' ? admitted : admitted?.root
+      await this.#runRecord.turn({ runtime: String(record.runtime), sessionId: String(record.session.id), turnId }, { cwd, ...(root ? { root } : {}) }, turn.items)
+    }
+    this.#runRecordWrite(write()
+      .catch((error: unknown) => this.#logger.warn('a turn\'s changed files could not be added to the run record', { error: describeError(error) })))
+  }
+
+  /** A run record line on its way, held until it is written so the quit can wait for it. */
+  #runRecordWrite(write: Promise<void>): void {
+    const held = write.catch(() => {}).finally(() => this.#runRecordWrites.delete(held))
+    this.#runRecordWrites.add(held)
+  }
+
+  /**
+   * The life of the turn an agent's tool call belongs to: aborted when that
+   * conversation's turn ends or is interrupted, or the conversation goes. A
+   * call made while no turn runs has its own, capped at `outsideTurnCallMs`.
+   * A question the call put to the person goes with it.
+   */
+  readonly hookApproval = {
+    consent: () => this.#consentGate,
+    workspace: (scope: ScopeQuery) => this.#shellWorkspace(scope),
+    refusal: (id: ContributionId, scope: ScopeQuery) => this.#extensions?.toolRefusal?.(id, scope),
+    live: (scope: ScopeQuery) => this.hookCallerLive(scope),
+    signalFor: (scope: ScopeQuery, delegated?: true) => this.toolCallSignal(scope, delegated),
+  }
+
+  hookCallerLive(scope: ScopeQuery): boolean {
+    const { runtime, sessionId } = scope
+    return !this.#disposed && runtime !== undefined && sessionId !== undefined
+      && this.registry.get(runtime, sessionId)?.live != null && !this.#ceilingGate.closedFor(scope)
+  }
+
+  toolCallSignal(scope: ScopeQuery, delegated?: true): AbortSignal | undefined {
+    if (this.#disposed) return AbortSignal.abort()
+    if (!scope.sessionId) return undefined
+    if (!scope.runtime) return AbortSignal.abort()
+    const live = this.registry.get(scope.runtime, scope.sessionId)?.live
+    if (!live) return AbortSignal.abort()
+    const life = delegated ? this.#turnSignals.stopSignalFor(scope.runtime, scope.sessionId) : this.#turnSignals.signalFor(scope)!
+    return AbortSignal.any([this.#handleLife(live).signal, life])
+  }
+
   /**
    * The site gate an agent's browser calls go through, installed for the
    * browser service in this process (and answered for plugin processes by
@@ -10757,6 +11351,15 @@ export class Host {
    * conversation has nobody to answer for it, so it is refused, never waved on.
    */
   readonly browserAccess: BrowserAccess = {
+    redactor: identity => {
+      const caller = this.#browserCaller(identity)
+      return caller ? this.#browserSites.redactor(caller) : text => text
+    },
+    signIn: async (page, username, identity, signal) => {
+      const caller = this.#browserCaller(identity)
+      if (!caller) throw new BrowserRefusal(BROWSER_NO_CONVERSATION)
+      return this.#browserSites.signIn(caller, page, username, signal)
+    },
     actionSignal: identity => {
       const caller = this.#browserCaller(identity)
       return caller ? this.#browserSites.actionSignal(caller) : undefined
@@ -10793,7 +11396,36 @@ export class Host {
     return this.#browserSites.download({ runtime: String(owner.runtime), sessionId: String(owner.sessionId) }, url, signal)
   }
 
+  /** Withdraw the remaining agent requests before a lost handle clears its queue. */
+  #expireApprovals(runtime: RuntimeId, sessionId?: SessionId): void {
+    const records = sessionId === undefined ? this.registry.all() : [this.registry.get(runtime, sessionId)]
+    for (const record of records) {
+      if (record?.runtime !== runtime) continue
+      for (const approval of [...record.approvals.values()]) {
+        this.#onEvent(runtime, {
+          type: 'approval/resolved', sessionId: record.session.id, approvalId: approval.id,
+          resolution: { outcome: 'expired' },
+        })
+      }
+    }
+  }
+
+  #handleLife(live: AgentSession): AbortController {
+    let life = this.#handleLives.get(live)
+    if (!life) {
+      life = new AbortController()
+      this.#handleLives.set(live, life)
+    }
+    return life
+  }
+
   #settleHeld(runtime: string, sessionId?: string): void {
+    this.#turnSignals.end(runtime, sessionId)
+    for (const record of this.registry.all()) {
+      if (record.runtime === runtime && (sessionId === undefined || record.session.id === sessionId) && record.live) {
+        this.#handleLife(record.live).abort()
+      }
+    }
     for (const held of this.#heldAnswers.values()) {
       if (held.runtime === runtime && (sessionId === undefined || held.sessionId === sessionId)) {
         held.answer('unanswered', { outcome: 'abandoned', reason: 'The conversation closed before anyone answered.' })
@@ -12028,7 +12660,53 @@ export class Host {
     if (this.registry.get(runtimeId(runtime), makeSessionId(sessionId))?.live !== owner || this.#unfinalizedReopens.has(owner)) return null
     const cwd = record.shellCheckout?.cwd
     if (!cwd) return null
-    return { runtime, sessionId, owner, cwd, root: record.shellCheckout!.project, turn: String([...record.running].at(-1) ?? record.session.turns.at(-1)?.id ?? ''), name: this.#runtimes.get(runtimeId(runtime))?.info.presentation.name ?? 'Agent' }
+    const activeTurn = [...record.running].at(-1)
+    return { runtime, sessionId, owner, cwd, root: record.shellCheckout!.project, turn: String(activeTurn ?? record.session.turns.at(-1)?.id ?? ''), ...(activeTurn ? { activeTurn } : {}), name: this.#runtimes.get(runtimeId(runtime))?.info.presentation.name ?? 'Agent' }
+  }
+
+  /**
+   * Where a conversation stands for a job notice (`job-notices.ts`). Every
+   * state it is never woken in is read from what the desk already keeps:
+   * a closed pane (`cacheClosed`), an archived conversation, one removed,
+   * read-only or kept by a wrapped Team, one the Lead manages, one an open
+   * Seat of a Team run holds, one a carry-on incident is deciding, a paused
+   * queue, and a last turn that was stopped or failed. An approval or a
+   * question waiting is a running turn that waits on the person.
+   */
+  #jobNoticeStanding(runtime: string, sessionId: string): NoticeStanding {
+    const at = { runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) }
+    const record = this.registry.get(at.runtime, at.sessionId)
+    const agent = this.#runtimes.get(at.runtime)
+    if (!record || !agent) return { kind: 'unopened' }
+    const key = recordKey(record)
+    if (this.#switching.has(String(sessionKey(at.runtime, at.sessionId)))) return { kind: 'busy' }
+    if (record.running.size > 0) {
+      return { kind: 'running', steer: record.live !== null && agent.info.capabilities.steer === true, waiting: record.approvals.size > 0 }
+    }
+    if (this.#dispatching.has(key) || this.#draining.has(key) || this.#queueBusy(record) || this.#reattaching.has(key) || this.#restingSessions.has(key) ||
+        this.registry.opens(at.runtime, at.sessionId).pending > 0 || this.#carryOnDeciding.has(carryOnKey(runtime, sessionId)) ||
+        record.queue.messages.some((message) => isDueQueued(message, Date.now()))) return { kind: 'busy' }
+    const quiet = (reason: string): NoticeStanding => ({ kind: 'quiet', reason })
+    if (record.cacheClosed) return quiet('the conversation is closed')
+    if (record.session.archived || this.#sessionIndex.get(at.runtime, at.sessionId)?.archived) return quiet('the conversation is archived')
+    if (this.#sessionIndex.isRemoved(at.runtime, at.sessionId) || this.#sessionIndex.readOnly(at.runtime, at.sessionId) || this.#keptByWrappedTeam(at)) {
+      return quiet('the conversation no longer takes messages')
+    }
+    if (this.#leadOwnsWorker?.(runtime, sessionId, false) || (this.#leadChatProject &&
+        this.#leadChatControl?.current(this.#leadChatProject.path).chats.some((chat) => chat.id === `${runtime}:${sessionId}` && chat.holder === 'lead'))) {
+      return quiet('the Lead manages this conversation')
+    }
+    if (this.#evidence.seats.of(at.runtime, at.sessionId).some((seat) => !seat.closed)) return quiet('a Team run holds this conversation')
+    if (this.#carryOn.live(runtime, sessionId)) return quiet('a continuation waits on you here')
+    if (record.queue.status === 'paused') return quiet('its message queue is paused')
+    const last = record.session.turns.at(-1)
+    if (last?.status === 'interrupted') return quiet('you stopped its last turn')
+    if (last?.status === 'failed') return quiet('its last turn failed')
+    // A conversation the desk rested after it went quiet reopens on the next send; one never opened since the desk started waits.
+    const rested = !record.live && !record.detached && record.restedOptions !== undefined
+    if (!record.live && !record.detached && !rested) return { kind: 'unopened' }
+    if (!record.live && !agent.info.capabilities.resume) return quiet('its agent cannot reopen it')
+    return { kind: 'idle' }
   }
 
   /** Put a desk decision in the conversation's running or latest turn. */
@@ -12601,7 +13279,7 @@ export class Host {
           if (priorLive || current && current !== live || this.registry.opens(runtime.info.id, id).opened !== openedAtStart || !ownsHandle(live) || !authority.exclusive()) {
             withheld = true
             this.#withheldResumeEvents.set(key, owner!)
-            if (!priorLive && current === live) { const record = this.registry.get(runtime.info.id, id); if (record) { record.live = null; record.detached = true } }
+            if (!priorLive && current === live) { const record = this.registry.get(runtime.info.id, id); if (record) { this.#handleLife(live).abort(); record.live = null; record.detached = true } }
             return
           }
           authority.closeFailure(new Error(this.#cannotReopen(runtime, error)))
@@ -12727,6 +13405,8 @@ export class Host {
       }
       if (!current || error instanceof OpenUnavailableError) throw new OpenUnavailableError()
       if (isSessionBusy(error)) throw await this.#busyElsewhere(runtime, id, error)
+      // Already whole, and its code is what offers the way out.
+      if (error instanceof SessionArchivedError) throw error
       // These typed failures name the runtime process, not the conversation.
       // Keep the code so #teamLive can distinguish a stopped agent from a
       // conversation that the running agent refused to reopen.
@@ -13339,7 +14019,10 @@ export class Host {
         try { admitLive?.dispatchAccepted?.(String(turn), live) } catch { /* A receipt must never change send semantics. */ }
         return turn
       }
-      return await (held ? send(held) : this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, send))
+      const turn = await (held ? send(held) : this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, send))
+      // A message that joined a turn already going gets no `turn/started` of its own to take the mark off.
+      if (record.running.has(turn) || record.session.turns.some((one) => one.id === turn && one.status !== 'inProgress')) release()
+      return turn
     } catch (error) {
       release()
       if (sendStarted) await admitLive?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))
@@ -13410,7 +14093,73 @@ export class Host {
    */
   readonly #sendAfterStop = new Map<string, string>()
 
-  async #sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void> }): Promise<void> {
+  /**
+   * Refusals' reasons on their way into a running turn, by conversation: how many, and when the last one is through, so
+   * each goes in after the one before it. A Stop the person presses meanwhile takes the entry away, and that holds them.
+   */
+  readonly #reasonsJoining = new Map<string, { count: number; last: Promise<void> }>()
+
+  /** The person's own Stop holds everything that waits, even a message that was to go next. */
+  #personStopHolds(record: SessionRecord): void {
+    this.#sendAfterStop.delete(recordKey(record))
+    this.#reasonsJoining.delete(recordKey(record))
+  }
+
+  /**
+   * Gives a refusal's reason to the turn that asked, where the agent takes a message during one; true once it is there.
+   * Everywhere else, and when the turn would not take it, it goes first: at once on an idle conversation, else when the
+   * turn ends, however it ends. Never stops anything.
+   */
+  async #refusalReasonNext(record: SessionRecord, id: string, steer: boolean): Promise<boolean> {
+    if (steer && record.running.size > 0) {
+      const outcome = await this.#reasonJoins(record, id)
+      if (outcome !== 'refused') return outcome === 'joined'
+    }
+    await this.#sendQueuedNow(record, id, { steer: false, stop: async () => {} })
+    return false
+  }
+
+  async #reasonJoins(record: SessionRecord, id: string): Promise<'joined' | 'waits' | 'refused'> {
+    const key = recordKey(record)
+    const joining = this.#reasonsJoining.get(key) ?? { count: 0, last: Promise.resolve() }
+    this.#reasonsJoining.set(key, joining)
+    joining.count += 1
+    const before = joining.last
+    let through = (): void => {}
+    joining.last = new Promise((resolve) => { through = resolve })
+    const held = (): boolean => this.#reasonsJoining.get(key) !== joining
+    const waits = (): boolean => record.queue.messages.some((message) => message.id === id)
+    if (joining.count > 1) {
+      // Behind the reasons ahead of it, before what was typed earlier, and shown there while it waits.
+      this.registry.moveQueued(record, id, joining.count - 1)
+      this.#pushQueue(record)
+    }
+    try {
+      await before
+      if (held()) return waits() ? 'waits' : 'joined'
+      // The turn that asked is over, and nothing took its place: the reason starts the next one.
+      if (record.running.size === 0 && !this.#sendingNow.has(key)) return 'refused'
+      await this.#sendQueuedNow(record, id, { steer: true, stop: async () => {}, held })
+      if (waits()) return 'waits'
+      // The turn ended as it took the reason: what waited behind it is released, as when the reason goes first.
+      if (record.queue.status === 'paused' && !held()) {
+        this.registry.resumeQueue(record)
+        this.#pushQueue(record)
+        if (!this.#queueBusy(record)) void this.#drain(record)
+      }
+      return 'joined'
+    } catch (error) {
+      this.#logger.info('a refusal’s reason waits for the turn to end', { runtime: record.runtime, session: record.session.id, error: describeError(error) })
+      return held() ? 'waits' : 'refused'
+    } finally {
+      joining.count -= 1
+      if (joining.count === 0 && !held()) this.#reasonsJoining.delete(key)
+      through()
+    }
+  }
+
+  /** `held` says the person pressed Stop while the message was on its way: then it waits at the head with the rest. */
+  async #sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void>; readonly held?: () => boolean }): Promise<void> {
     const waiting = record.queue.messages.find((message) => message.id === id)
     // Gone or already going: either way it is on its way or out of reach.
     if (!waiting || waiting.state === 'sending') return
@@ -13437,12 +14186,18 @@ export class Host {
       if (!sending || sending.id !== id) return
       this.#pushQueue(record)
       try {
-        // The person's own waiting message: steered as theirs, never as relayed.
-        await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, (live) => live.steer(sending.input))
+        // The person's own waiting message: steered as theirs, never as relayed. Only into this turn: when it ended
+        // first, the queue decides what the message does next, so a Stop pressed meanwhile still holds it.
+        await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, (live) => live.steer(sending.input, { joinOnly: true }))
       } catch (error) {
         record.queue = {
           ...record.queue,
           messages: record.queue.messages.map((message) => message.id === id ? { ...message, state: 'queued' } : message),
+        }
+        if (how.held?.() && record.queue.messages.some((message) => message.id === id)) {
+          if (!turnRunning()) this.registry.pauseQueue(record, STOPPED_TURN)
+          this.#pushQueue(record)
+          throw error
         }
         if (!turnRunning() && record.queue.messages.some((message) => message.id === id)) {
           // The turn ended while the steer was on its way: nothing to add to,
@@ -14168,8 +14923,9 @@ export class Host {
     await live?.close().catch(() => {})
     const record = this.registry.get(runtime, id)
     if (!record) return
-    record.approvals.clear()
+    if (!live || record.live === live) this.#expireApprovals(runtime, id)
     if (live && record.live === live) {
+      this.#handleLife(live).abort()
       record.live = null
       record.detached = false
       await this.#releaseSessionBody(record)
@@ -14759,7 +15515,11 @@ export class Host {
     const existing = this.registry.get(runtime.info.id, id)
     if (existing) {
       if (existing.live !== live) {
-        if (existing.live) this.#unfinalizedApprovals.delete(existing.live)
+        if (existing.live) {
+          this.#handleLife(existing.live).abort()
+          this.#unfinalizedApprovals.delete(existing.live)
+        }
+        if (this.#handleLives.get(live)?.signal.aborted) this.#handleLives.delete(live)
         this.#loadoutHandles.delete(live)
       }
       existing.live = live
@@ -15329,7 +16089,10 @@ export class Host {
     }
     if (event.type === 'approval/requested') {
       this.#abandonedApprovals.delete(`${runtime}\u0000${event.approval.sessionId}\u0000${event.approval.id}`)
-    } else if (event.type === 'approval/resolved' && this.#abandonedApprovals.has(`${runtime}\u0000${event.sessionId}\u0000${event.approvalId}`)) {
+    } else if (event.type === 'approval/resolved' && (
+      this.#abandonedApprovals.has(`${runtime}\u0000${event.sessionId}\u0000${event.approvalId}`) ||
+      this.registry.approvalExpired(runtime, event.sessionId, event.approvalId)
+    )) {
       return
     }
     if (event.type === 'notice') {
@@ -15374,7 +16137,9 @@ export class Host {
     }
     if (event.type === 'session/title') this.#sessionIndex.setTitle(runtime, event.sessionId, event.title)
     this.#noteDelegation(runtime, event)
+    // The turn's tool calls share its life from here until it completes.
     if (event.type === 'turn/started') {
+      this.#turnSignals.begin(String(runtime), String(event.sessionId), String(event.turn.id))
       const owner = this.registry.get(runtime, event.sessionId)
       if (owner) {
         const turns = this.#seenTurnIds.has(owner) ? this.#seenTurnIds.get(owner)! : new Set<string>()
@@ -15399,6 +16164,8 @@ export class Host {
     if (event.type === 'turn/completed') this.#retiredPersonTurns.delete(this.#turnKey(String(runtime), String(event.sessionId), String(event.turn.id)))
     // What the person allowed for a turn, and a browser handed to them, end with it.
     if (event.type === 'turn/completed') this.#browserSites.endTurn({ runtime: String(runtime), sessionId: String(event.sessionId) })
+    // The turn's tool calls are over with it: a plugin step still asking the person is withdrawn.
+    if (event.type === 'turn/completed') this.#turnSignals.complete(String(runtime), String(event.sessionId), String(event.turn.id), event.turn.status === 'interrupted')
     if (event.type === 'session/closed' || event.type === 'session/detached') {
       const live = this.registry.get(runtime, event.sessionId)?.live
       if (live) this.#unfinalizedApprovals.delete(live)
@@ -15453,6 +16220,15 @@ export class Host {
           approval.options.find((option) => option.id === decision.optionId)?.intent === 'deny')
       if (denied) this.#team.noteDenial(runtime, String(event.sessionId))
     }
+    // A scoped notice survives the turn summary and is visible even with work folded.
+    if (event.type === 'approval/resolved' && event.resolution.outcome === 'expired') {
+      const pending = this.registry.get(runtime, event.sessionId)?.approvals.get(String(event.approvalId))
+      if (pending) this.#onEvent(runtime, {
+        type: 'notice', class: 'conversation', level: 'warning', sessionId: event.sessionId,
+        kind: 'conversation:warning', message: APPROVAL_EXPIRED,
+        contentKey: approvalKey(runtime, event.sessionId, event.approvalId),
+      })
+    }
     // One audit log, whichever agent. Recorded before fan-out so the
     // log holds what happened even if no window was open to see it.
     this.#audit.record(runtime, event, (sessionId) =>
@@ -15476,6 +16252,7 @@ export class Host {
     // that turn from the registry's live status.
     if (event.type === 'session/closed' || event.type === 'session/detached') {
       this.#settleHeld(runtime, event.sessionId)
+      this.#expireApprovals(runtime, event.sessionId)
       this.#browserSites.endConversation({ runtime: String(runtime), sessionId: String(event.sessionId) })
     }
     if (event.type === 'session/detached') {
@@ -15484,7 +16261,7 @@ export class Host {
     const eventSession = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId :
       'sessionId' in event ? event.sessionId : undefined
     const priorRecord = eventSession ? this.registry.get(runtime, eventSession) : undefined
-    // Read before the fold clears it: only a turn this host saw running moves the conversation's activity time.
+    // Read before the fold clears it: only a turn this host saw running puts its changed files in the run record.
     const ranHere = event.type === 'turn/completed' && priorRecord?.running.has(event.turn.id) === true
     // An idle status that differs from the idle before it only in
     // `subagentsRunning`, with no turn started since the last idle the host
@@ -15581,6 +16358,7 @@ export class Host {
       // The opened row already owns its Team facts. Promotion publishes it immediately;
       // ordinary metadata follows the settle window without another dispatch lookup.
       this.#sessionIndex.promote(runtime, record.session.id)
+      this.#openedToRead.delete(recordKey(record))
       this.#rememberPicks(record)
       this.#sendingNow.delete(recordKey(record))
       const seat = this.#evidence.seats.all().find((candidate) => candidate.session.runtime === runtime && candidate.session.sessionId === record.session.id && !candidate.closed && !candidate.restored)
@@ -15622,7 +16400,8 @@ export class Host {
     }
     // A native task snapshot replaces only the native part of the list.
     if (record && event.type === 'session/tasks') {
-      record.tasks = this.#servers.merge({ runtime: record.runtime, sessionId: event.sessionId }, event.tasks)
+      const owner = { runtime: record.runtime, sessionId: event.sessionId }
+      record.tasks = this.#jobs.merge(owner, this.#servers.merge(owner, event.tasks))
       outgoing = { ...event, tasks: record.tasks }
     }
     // What the host just folded in is what a read tomorrow will be missing.
@@ -15633,7 +16412,7 @@ export class Host {
       this.#recordSessionIndex(record.session, event.type === 'turn/completed' || event.type === 'session/started' || event.type === 'session/title')
       // last_completed_turn makes replayed completion observations inert.
       if (event.type === 'turn/completed') this.#sessionIndex.completed(runtime, record.session.id, Date.now(), String(event.turn.id))
-      if (ranHere) this.#sessionIndex.ranUntil(runtime, record.session.id, Date.now())
+      if (ranHere && event.type === 'turn/completed') this.#recordTurnFiles(record, String(event.turn.id))
     }
     // The numbers moved because a turn just spent some: re-read that agent
     // only, and only when someone could be looking. Cheaper and fresher than
@@ -15758,6 +16537,13 @@ export class Host {
           // Not a limit carry-on takes: the seat's own recovery runs, as it would have at the turn's end.
           if (!took && !this.#disposed && !this.#carryOn.live(at.runtime, at.sessionId)) this.#recoverSeat(runtime, at.sessionId)
         })
+    }
+    // A job notice waits for a turn to end, an answer, an open or a turn to steer into.
+    if (!this.#disposed) {
+      if (event.type === 'turn/completed') this.#jobNotices.turnEnded(String(runtime), String(event.sessionId), event.turn.status)
+      else if (event.type === 'turn/started' || event.type === 'approval/resolved' || (event.type === 'session/status' && event.status.type === 'idle' && !subagentsOnly)) {
+        this.#jobNotices.nudge(String(runtime), String(event.sessionId))
+      } else if (event.type === 'session/started') this.#jobNotices.nudge(String(runtime), String(event.session.id))
     }
     // A conversation that can take a transcript marker again gets the ones carry-on had to keep for it.
     if ((event.type === 'turn/started' || event.type === 'turn/completed' || event.type === 'session/started') && !this.#disposed) {
@@ -16906,6 +17692,7 @@ export class Host {
     if (health.state !== 'ready' && health.state !== 'idle') {
       this.#invalidateDelegations(runtime)
       this.#settleHeld(runtime)
+      this.#expireApprovals(runtime)
       const preserve = new Set<object>()
       if (health.state === 'starting') {
         const current = this.#startingRuntimes.get(id)
@@ -16942,6 +17729,13 @@ export class Host {
       Array.isArray(off) ? off.filter((id): id is RuntimeId => typeof id === 'string') : [], Date.now(), id => this.#usageService.asked(id))
   }
 
+  #pendingFlowConsent(run?: string) {
+    return this.#pendingConsent.read(run).map(row => {
+      const execution = this.#flows.executionOf(row.run)
+      return execution && pendingFlowCards(execution, [row]).has(row.card) ? { ...row, team: execution.goal } : row
+    })
+  }
+
   async #leadDeskSummary(params: HostParams<'lead/desk/summary'>, includeLead = true): Promise<LeadDeskSummary> {
     const summary = await this.#phoneWorkspaceView().deskSummary(params)
     const inbox = await this.#leadInboxRead(summary, includeLead).catch(() => null)
@@ -16951,6 +17745,7 @@ export class Host {
   /** One inbox for the bell, the phone and the Work list: the Lead's window, the desk's needs-you work, the kept notices. */
   async #leadInboxRead(summary?: LeadDeskSummary, includeLead = true): Promise<LeadInbox> {
     return leadInbox({
+      consent: this.#pendingFlowConsent(),
       window: includeLead && this.#leadEnabled && this.#leadReady && !this.#disposed && !this.#features.read().problem
         ? await this.#leadWindow().then(window => window.readThread()).catch(() => null) : null,
       desk: summary ?? await this.#phoneWorkspaceView().deskSummary({ limit: 20 }).catch(() => null),
@@ -17088,10 +17883,10 @@ export class Host {
         isOwn: (runtime, id) => this.#sessionIndex.isOwn(runtime, id),
         counts: () => this.#sessionIndex.phoneCounts(),
         touchedSince: (since) => this.#sessionIndex.touchedSince(since),
+        isTouchedSince: (runtime, id, since) => this.#sessionIndex.isTouchedSince(runtime, id, since),
         coldStoppedSince: (since, live) => this.#sessionIndex.coldStoppedSince(since, live),
         costliestSince: (since, limit) => this.#sessionIndex.costliestSince(since, limit)
           .map(row => ({ ...row, summary: this.#phoneSummary(row.summary) })),
-        lastRanAt: (runtime, id) => this.#sessionIndex.lastRanAt(runtime, id),
       },
       lastIssue: (runtime, id) => this.registry.get(runtime, id) ? undefined : this.#sessionIndex.lastTurnIssue(runtime, id),
       stopped: (runtime, id) => !this.registry.get(runtime, id) && this.#transcripts.lastTurnStopped(runtime, id),
@@ -17106,7 +17901,7 @@ export class Host {
           // A message the agent has been handed is work from that moment, not from its `turn/started`: a phone told
           // "Nothing running" in between is told something untrue.
           running: record.running.size > 0 || this.#sendingNow.has(recordKey(record)), waiting: record.approvals.size > 0,
-          stopped: record.session.turns.at(-1)?.status === 'interrupted', updatedAt: record.session.updatedAt,
+          stopped: record.session.turns.at(-1)?.status === 'interrupted',
           cost: cost && cost.currency === 'USD' ? cost.amount : null,
           preview: record.session.preview || firstAsk(record.session) }]
       }),
@@ -17149,6 +17944,7 @@ export class Host {
         return { name: leadDisplayName(state.name), ids, retrying: new Set([...ids].filter(id => this.#leadChats?.incidents?.waiting(id))), teams: leadOwnedTeams(state),
           get relayed() { return relayed ??= relays() }, wrapsOnDesk: (team: string) => this.#publications.unsettled(team) }
       },
+      flowConsentTeams: () => new Set(this.#pendingFlowConsent().flatMap(row => row.team ? [row.team] : [])),
       teams: async () => (await this.#goals.list()).map((view) => {
         const latest = this.#flows.executionSummaries({ team: view.goal.id, active: false })[0]
         const costs = [...view.members, ...(view.pastMembers ?? [])].map((seat) => {
@@ -17428,10 +18224,12 @@ export class Host {
       if (requiresLogin || (this.#signInRequired.get(id) !== false && this.#usageService.cached(id)?.error?.needsSignIn)) return 'Sign in on the computer.'
       const health = this.#runtimes.get(id)?.health()
       if (!health || (health.state === 'unavailable' && health.reason !== 'unknown')) return 'Unavailable on the computer.'
-      return undefined
+      return modelsUnavailable(id)
     }
+    const modelsUnavailable = (id: RuntimeId): string | undefined => this.#runtimes.get(id)?.info.modelsUnavailable || undefined
     return this.#phoneWork ??= new PhoneWork({
       agentProblem,
+      modelsUnavailable,
       checkAccount: async runtime => {
         const target = this.#runtimes.get(runtime)
         if (!target?.info.capabilities.account || !target.getAccountForPolling) return
@@ -17441,10 +18239,12 @@ export class Host {
       markPhone: (runtime, id) => this.#sessionIndex.markPhone(runtime, id),
       startTeam: async (root, goal) => (await this.call('goal/start', { root, sentence: `Phone · ${goal}`, checkout: 'isolated' })).goal.id,
       workspace: this.#phoneWorkspaceView(),
+      transcripts: this.#transcripts,
       noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,
       leadWork: () => readLead(async () => this.#leadWork ? await this.#leadWork.board() : null),
       leadInbox: () => readLead(async () => this.#leadWork ? await this.#leadInboxRead() : null),
       leadTeams: async () => (await this.#goals.list()).map(view => ({ goal: view.goal.id as string, room: view.board?.id ?? null })),
+      pluginJobs: () => this.#phoneCards.jobRows(this.#jobs.list(), run => this.#flows.executionOf(run)?.goal),
       leadAutonomy: () => readLead(async () => this.#leadAutonomy ? await this.#leadAutonomy.view() : null),
       leadMemory: () => readLead(async () => {
         if (!this.#leadWork) return null
@@ -17507,9 +18307,9 @@ export class Host {
         const record = this.registry.get(runtime, id)
         const key = `${runtime}:${id}`, project = this.#leadChatProject
         const retrying = project && this.#leadChatControl?.current(project.path).chats.some(chat => chat.id === key && chat.holder === 'lead') && this.#leadChats?.incidents?.waiting(key)
-        return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0 }
+        return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record?.queue.messages.length ? { queue: record.queue } : {}) }
       },
-      respond: async (params) => { await this.call('approval/respond', params) },
+      respond: (params) => this.call('approval/respond', params),
       options: (runtime, id) => {
         const record = this.registry.get(runtime, id)
         return record ? record.live?.options() ?? record.session.options ?? null : null
@@ -17571,7 +18371,7 @@ export class Host {
         this.#noteReach(params)
         await sendTurn(this.#context, params, this.#scopedLiveAdmission(params, admitCwd), false, effectStarted)
       },
-      queue: async (params, admit, effectStarted, admitCwd) => {
+      queue: async (params, admit, effectStarted, admitCwd, releases) => {
         if (!this.registry.get(params.runtime, params.sessionId)) {
           // A preload is not an explicit desk open: it must not undo a removal
           // or restore an archive while its transcript is being read.
@@ -17579,15 +18379,53 @@ export class Host {
           if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
           this.registry.upsert(session, this.registry.get(params.runtime, params.sessionId)?.live ?? null)
         }
-        if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
-        if (this.registry.get(params.runtime, params.sessionId)?.queue.status === 'paused') {
-          throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
+        // Held replies wait for the person. Their own reply releases them, behind them; a refusal's reason goes past
+        // them; anyone else (the Lead) is told to leave them to the person.
+        const held = (): void => {
+          if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
+          if (!releases && params.afterDeny !== true && this.registry.get(params.runtime, params.sessionId)?.queue.status === 'paused') {
+            throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
+          }
         }
+        held()
         await admit?.()
-        if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
-        if (this.registry.get(params.runtime, params.sessionId)?.queue.status === 'paused') throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
+        held()
         this.#noteReach(params)
-        return queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd))
+        const result = await queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd))
+        const record = this.registry.get(params.runtime, params.sessionId)
+        if (releases && !result.sent && record?.queue.status === 'paused') {
+          // In the order typed: the held ones go first, one per turn, and this one after them.
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
+          if (!this.#queueBusy(record)) void this.#drain(record)
+        }
+        return result
+      },
+      queueControl: async (params, effectStarted) => {
+        const record = this.registry.get(params.runtime, params.sessionId)
+        if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
+        // Nothing held here: nothing waits, so there is nothing to continue or discard.
+        if (!record || record.queue.messages.length === 0) return
+        if (params.action === 'continue') {
+          this.#assertDispatchable(params)
+          this.#noteReach(params)
+          effectStarted?.()
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
+          // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
+          if (!this.#queueBusy(record)) void this.#drain(record)
+          return
+        }
+        effectStarted?.()
+        if (params.reply === undefined) this.registry.clearQueue(record)
+        else {
+          const reply = record.queue.messages.find(message => message.id === params.reply)
+          // Gone already: it was sent or taken back, either way there is nothing to take back now.
+          if (!reply) return
+          if (reply.state === 'sending') throw new Error('That reply is already on its way to the agent.')
+          this.registry.cancelQueued(record, reply.id)
+        }
+        this.#pushQueue(record)
       },
       interrupt: async (params, effectStarted, admitCwd) => {
         this.#noteReach(params)
@@ -17596,12 +18434,19 @@ export class Host {
         await admission?.(live)
         admission?.assertDispatch?.()
         effectStarted?.()
-        // A phone's Stop and the Lead's both arrive here, past the recovery-only path.
+        // A phone's Stop and the Lead's both arrive here, past the recovery-only path. Either holds the queue, as the
+        // desk's Stop does, even a message that was to go next.
+        const record = this.registry.get(params.runtime, params.sessionId)
+        if (record) this.#personStopHolds(record)
         this.#browserTurnStopped(String(params.runtime), String(params.sessionId))
         this.options.computer?.engine.stop(JSON.stringify([String(params.runtime), String(params.sessionId)]))
         await this.#interruptLive(params.runtime, live)
       },
       hasSecret: (text) => leadContainsSecret(text),
+      folder: (runtime, id) => {
+        const row = this.#sessionIndex.get(runtime, id)
+        return row ? { cwd: row.cwd, ...(row.folderBinding !== undefined ? { folderBinding: row.folderBinding } : {}) } : null
+      },
       now: () => Date.now(),
     })
   }
@@ -17967,8 +18812,9 @@ const loggedId = (id: unknown): string => {
  * reading this has to be able to tell "I pressed Stop" from "the agent fell
  * over", because the two want different next moves.
  */
+const STOPPED_TURN = 'The turn was stopped.'
 const pauseReason = (turn: Turn): string => {
-  if (turn.status === 'interrupted') return 'The turn was stopped.'
+  if (turn.status === 'interrupted') return STOPPED_TURN
   return turn.error?.message ?? 'The turn did not finish.'
 }
 

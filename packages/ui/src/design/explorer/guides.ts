@@ -111,8 +111,9 @@ const paintsBox = (style: CSSStyleDeclaration) => paintedColor(style.backgroundC
   || ['left', 'right', 'top', 'bottom'].some(side => (parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0) > 0
     && !['none', 'hidden'].includes(style.getPropertyValue(`border-${side}-style`)) && paintedColor(style.getPropertyValue(`border-${side}-color`)))
 
+// A spinner is a glyph drawn in CSS: like an icon it is centred in its mark's slot, and starts no column of its own.
 const kindOf = (el: Element): Box['kind'] =>
-  el.matches('svg, img, [role="img"]') ? 'glyph' : el.matches(CONTROL) ? 'control' : el.matches(TEXT) ? 'text' : 'container'
+  el.matches('svg, img, [role="img"], [data-slot="spinner"]') ? 'glyph' : el.matches(CONTROL) ? 'control' : el.matches(TEXT) ? 'text' : 'container'
 
 /** An element is on the page only where every clipping ancestor lets it be. */
 const shown = (el: Element, r: DOMRect, root: Element) => {

@@ -23,7 +23,15 @@ describe('inboxWaiting', () => {
     expect(open.chat).toHaveBeenCalledWith('codex', 's1')
   })
 
-  it('says why a chat or a Team waits, in words, and leaves a reason it has no words for unsaid', () => {
+  it('shows the words the host says a chat or a Team waits for', () => {
+    const at = 1, rows = inboxWaiting({ version: 1, needsYou: 2, items: [
+      { id: 'chat:codex:s', kind: 'chat', title: 'Read the README', detail: 'Waits for your approval', at, needsYou: true, target: 'codex:s' },
+      { id: 'chat:codex:f', kind: 'chat', title: 'Fix it', detail: 'Its last turn failed', at, needsYou: true, target: 'codex:f' },
+    ] }, { lead: vi.fn(), team: vi.fn(), chat: vi.fn() })
+    expect(rows.map(row => row.detail)).toEqual(['Waits for your approval', 'Its last turn failed'])
+  })
+
+  it('reads an older host\'s stage reason in words, and leaves a reason it has no words for unsaid', () => {
     const at = 1, rows = inboxWaiting({ version: 1, needsYou: 3, items: [
       { id: 'team:t', kind: 'team', title: 'Approve the plan', detail: 'needs-you', at, needsYou: true, target: 't' },
       { id: 'chat:codex:s', kind: 'chat', title: 'Read the README', detail: 'worker-approval', at, needsYou: true, target: 'codex:s' },
@@ -141,4 +149,11 @@ it('lists background failures as outcomes, independently of needs-you rows', asy
   expect(rows).toMatchObject([{ title: 'Check the build', detail: 'Background task failed' }])
   rows[0]?.onOpen?.()
   expect(open).toHaveBeenCalledWith('agent', 'build')
+})
+
+it('opens a consent by pending ID, without treating it as a Team or conversation', () => {
+  const consent = vi.fn()
+  const [row] = inboxWaiting({ version: 1, needsYou: 1, items: [{ id: 'consent:req', kind: 'consent', title: 'Publish?', at: 1, needsYou: true, target: 'req' }] }, { consent, lead: vi.fn(), team: vi.fn(), chat: vi.fn() })
+  row!.onOpen?.()
+  expect(consent).toHaveBeenCalledWith('req')
 })

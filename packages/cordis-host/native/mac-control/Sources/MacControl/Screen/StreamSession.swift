@@ -31,6 +31,11 @@ final class StreamFlag: @unchecked Sendable {
     }
     private let limiter = InputRateLimiter()
     private var viewport: ScreenViewport?
+    /// The zoomed region the phone asked for, a share of the window (0–1), while the same window is shown.
+    private var region: ScreenRect?
+    /// The shown window's title as the phone last heard it, and when a `title` event last went.
+    private var toldTitle: (window: UInt32, title: String)?
+    private var titleToldAt = -Double.infinity
     private var target: CaptureTarget?
     private var stack = WindowStack()
     private var streaming = false
@@ -84,11 +89,27 @@ final class StreamFlag: @unchecked Sendable {
                 output.reply(request.id, ["icons": desk.icons(allowed.filter { !same.contains($0) }), "stamps": stamps, "same": same])
             case .start(let startTarget, let viewport, let fps, let bitrate):
                 try await start(request.id, startTarget, viewport: viewport, fps: fps, bitrate: bitrate)
-            case .viewport(let viewport):
+            case .viewport(let viewport, let region, let raise):
                 guard streaming, let current = target else { throw ControlFailure(ScreenCode.noStream, "No window is streaming.") }
+                // The phone's explicit "bring it to the front": refused (`covered`) where `raiseRefusal` says, never
+                // raised over a password manager or a security prompt; otherwise raised and read back, or `cannotRaise`
+                // naming what is in front.
+                if raise {
+                    if let refusal = desk.raiseRefusal(current.window) { throw refusal }
+                    if !(await desk.raise(current.window)) {
+                        // A prompt that came up while the raise ran stopped it: `covered`, not a raise macOS would not honour.
+                        if let refusal = desk.raiseRefusal(current.window) { throw refusal }
+                        throw ControlFailure(ScreenCode.cannotRaise, desk.inFrontOf(current.window).map { "cannotRaise:\($0)" } ?? "The app could not be brought to the front.")
+                    }
+                }
                 self.viewport = viewport
-                let shown = try await show(current.window, raise: false, announce: false)
-                output.reply(request.id, ["size": shown.frame.size.json, "pixels": shown.pixels.json])
+                self.region = region
+                var fit: StagePresented?
+                let shown = try await show(current.window, raise: false, announce: false, presented: { fit = $0 })
+                var reply: [String: Any] = ["size": shown.frame.size.json, "pixels": shown.pixels.json]
+                if let fit { reply.merge(fit.json) { $1 } }
+                if let shownRegion = shown.regionJSON { reply["region"] = shownRegion }
+                output.reply(request.id, reply)
                 pipeline.queue.async { [pipeline] in pipeline.release() }
             case .input(let events, let lookThrough):
                 guard streaming, let current = target else { throw ControlFailure(ScreenCode.noStream, "No window is streaming.") }
@@ -135,8 +156,14 @@ final class StreamFlag: @unchecked Sendable {
         self.viewport = viewport
         pipeline.queue.sync { [pipeline] in pipeline.setRate(fps: fps, bitrate: bitrate) }
         do {
-            let (frame, fitted) = await stage.present(window, viewport: viewport)
-            desk.raise(window)
+            let presented = await stage.present(window, viewport: viewport)
+            let frame = presented.frame
+            // Not in front is not a failure here: the picture is of the window whatever covers it, and input that
+            // finds it covered raises it again or says it could not (`cannotRaise`). Never over the desk app's
+            // window, or over or in front of a password manager or a security prompt (`raiseRefusal`): an app the
+            // open launched was not brought forward by the open (`Desk.open`), so this is the only raise it gets,
+            // and where the refusal holds it stays where it is and the first press or key says `covered`.
+            if desk.raiseRefusal(window) == nil { await desk.raise(window) }
             guard let display = desk.display(for: frame) else { throw ControlFailure(ScreenCode.failed, "The window's display is unavailable.") }
             let shown = desk.window(window.id) ?? window
             let next = CaptureTarget(window: shown, frame: frame, display: display, viewport: viewport)
@@ -145,7 +172,10 @@ final class StreamFlag: @unchecked Sendable {
             try await desk.startCapture(next, fps: fps, pipeline: pipeline)
             target = next; streaming = true
             stack.show(shown.id)
-            output.reply(id, ["size": frame.size.json, "pixels": pixels.json, "fitted": fitted, "window": shown.json(size: frame.size)])
+            var reply: [String: Any] = ["size": frame.size.json, "pixels": pixels.json, "window": shown.json(size: frame.size)]
+            reply.merge(presented.json) { $1 }
+            output.reply(id, reply)
+            toldTitle = (shown.id, shown.title)
             pipeline.queue.async { [pipeline] in pipeline.release() }
             // A field that has the keyboard as the window opens is told once, so the phone knows where it is
             // without taking it for something the person just did.
@@ -162,14 +192,21 @@ final class StreamFlag: @unchecked Sendable {
     /// Shows a window (a followed one, one returned to, or the same one after a
     /// viewport change or a resize at the desk): fit, video size, capture, keyframe.
     /// The pipeline holds frames until the caller has written the reply or event.
-    @discardableResult private func show(_ window: DeskWindow, raise: Bool, announce: Bool, refit: Bool = true) async throws -> CaptureTarget {
+    @discardableResult private func show(_ window: DeskWindow, raise: Bool, announce: Bool, refit: Bool = true,
+                                         presented: (StagePresented) -> Void = { _ in }) async throws -> CaptureTarget {
         guard let viewport else { throw ControlFailure(ScreenCode.noStream, "No window is streaming.") }
         let frame: ScreenRect
-        if refit { frame = await stage.present(window, viewport: viewport).frame } else { frame = window.frame }
-        if raise { desk.raise(window) }
+        if refit {
+            let fit = await stage.present(window, viewport: viewport)
+            presented(fit)
+            frame = fit.frame
+        } else { frame = window.frame }
+        if raise, desk.raiseRefusal(window) == nil { await desk.raise(window) }
         guard let display = desk.display(for: frame) else { throw ControlFailure(ScreenCode.failed, "The window's display is unavailable.") }
         let shown = desk.window(window.id) ?? window
-        let next = CaptureTarget(window: shown, frame: frame, display: display, viewport: viewport)
+        // A zoom is of one window: another window is shown whole, and the phone hears so in `resized`.
+        if let current = target, current.window.id != shown.id { region = nil }
+        let next = CaptureTarget(window: shown, frame: frame, display: display, viewport: viewport, region: region)
         let pixels = next.pixels
         try pipeline.queue.sync { [pipeline] in try pipeline.configure(pixels: pixels) }
         try await desk.retarget(next)
@@ -181,7 +218,10 @@ final class StreamFlag: @unchecked Sendable {
         target = next
         stack.show(shown.id)
         if announce {
-            output.event("resized", ["size": frame.size.json, "pixels": pixels.json, "window": shown.json(size: frame.size)])
+            var event: [String: Any] = ["size": frame.size.json, "pixels": pixels.json, "window": shown.json(size: frame.size)]
+            if let shownRegion = next.regionJSON { event["region"] = shownRegion }
+            output.event("resized", event)
+            toldTitle = (shown.id, shown.title)
             pipeline.queue.async { [pipeline] in pipeline.release() }
         }
         return next
@@ -240,6 +280,7 @@ final class StreamFlag: @unchecked Sendable {
                     try await show(window, raise: false, announce: true)
                 } else if let now = desk.window(current.window.id) {
                     try await followFrame(now, current: current)
+                    tellTitle(now)
                 }
             case .returnTo(let id), .follow(let id):
                 guard let window = desk.window(id) else { return }
@@ -255,12 +296,22 @@ final class StreamFlag: @unchecked Sendable {
             fail(ControlFailure(ScreenCode.failed, "The stream could not follow the window."))
         }
     }
+    /// The shown window was renamed at the desk (a document saved under a name, a page that loaded): the phone's
+    /// header follows with a `title` event, at most one a second, the last change always told.
+    private func tellTitle(_ window: DeskWindow) {
+        guard let told = toldTitle, told.window == window.id, told.title != window.title else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - titleToldAt >= 1 else { return }
+        titleToldAt = now
+        toldTitle = (window.id, window.title)
+        output.event("title", ["window": window.id, "title": window.title])
+    }
     /// The window moved or changed size by itself (the person at the desk, the
     /// app, full screen). A move only moves the capture; a new size is announced.
     private func followFrame(_ window: DeskWindow, current: CaptureTarget) async throws {
         guard !ScreenFit.same(window.frame, current.frame), let viewport else { return }
         guard let display = desk.display(for: window.frame) else { return }
-        let next = CaptureTarget(window: window, frame: window.frame, display: display, viewport: viewport)
+        let next = CaptureTarget(window: window, frame: window.frame, display: display, viewport: viewport, region: region)
         let sameSize = abs(window.frame.width - current.frame.width) <= ScreenFit.tolerance && abs(window.frame.height - current.frame.height) <= ScreenFit.tolerance
         if sameSize && next.pixels == current.pixels {
             try await desk.retarget(next)

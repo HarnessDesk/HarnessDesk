@@ -9,6 +9,7 @@ import { InfoCard, NativeSelect, SubjectActionsMenu } from '../design'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ReactNode, type RefObject } from 'react'
 
 import {
+  checkoutWait,
   endedOnPersonAnswer,
   flowStepOf,
   currentTurn,
@@ -36,7 +37,7 @@ import type { Tint } from '../design'
 import { brandForRuntime } from '../lib/brands'
 import { elapsedSince } from '../lib/clock'
 import { goalRunOf, namedGoalRun } from '../lib/goal-run'
-import { teamSeats, hasConversation, compactTeamSeatName, teamSeatModelChoice } from '../lib/team-seats'
+import { teamSeats, hasConversation, compactTeamSeatName, teamSeatModelChoice, recordedSeatModel } from '../lib/team-seats'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { teamOverviewOf } from '@harnessdesk/client/views'
 import { clientSnapshot } from '../lib/client-snapshot'
@@ -49,6 +50,7 @@ import { useShell } from '../panels/views'
 import { TeamRunView } from './TeamRunView'
 import { TeamRuns, teamTriggerLabel, useTeamTrigger } from './TeamRuns'
 import { StopRunFailure } from './StopRunDialog'
+import { StopSeatDialog } from './StopSeatDialog'
 import { useTeamActions } from './TeamActions'
 import { useCheckAttempts } from '../state/check-attempts'
 import { runTimelineOf } from '@harnessdesk/client/views'
@@ -137,7 +139,7 @@ import {
   PaneColumn, PaneTabsRow,
   PaneSurface,
   Popover,
-  ProgressRing,
+  ProgressMark,
   Text,
   ToolPaneNotice,
   TurnWorkLive,
@@ -396,7 +398,7 @@ export const TeamRoomPane = ({
     roomView?.framePage === 'room' ? grid.tiles.length : 0])
   const [chosenRun, setChosenRun] = useState<string | null>(null)
   const [retryCheck, setRetryCheck] = useState<{ run: string; card: number } | null>(null)
-  useEffect(() => { setRetryCheck(null); setChosenRun(null); setAddressedSeat(null) }, [room])
+  useEffect(() => { setRetryCheck(null); setChosenRun(null); setAddressedSeat(null); setStoppingSeat(null) }, [room])
   const [selectedRunRows, setSelectedRunRows] = useState<ReadonlyMap<string, string>>(new Map())
   const runs = useMemo(() => [...snapshot.flowExecutions.values()].filter(one => one.goal === room)
     .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0)), [snapshot.flowExecutions, room])
@@ -470,6 +472,7 @@ export const TeamRoomPane = ({
    * control the reader is not looking at.
    */
   const [railTrouble, setRailTrouble] = useState<{ room: string; message: string } | null>(null)
+  const [stoppingSeat, setStoppingSeat] = useState<string | null>(null)
 
   const show = (next: TeamFramePage | 'side-by-side' | SessionKey): void => {
     const tool = store.getSnapshot().workbench.frameTools[`team:${room}`]
@@ -1007,11 +1010,13 @@ export const TeamRoomPane = ({
     if (peers === null) return
     const present = new Set(roster.map((member) => member.key))
     setGrid((was) => forgetMissing(was, present))
-    // A member opened on its own who has left takes the body back to the chat.
+    // A member opened on its own who has left takes the body back to the chat. A stopped Seat has not left: its
+    // conversation is kept, and is what its row opens.
+    const kept = new Set(seats.map((seat) => seat.key))
     setOpen((was) =>
-      isFramePage(was) || was === 'side-by-side' || present.has(was as SessionKey) ? was : 'room',
+      isFramePage(was) || was === 'side-by-side' || present.has(was as SessionKey) || kept.has(was as SessionKey) ? was : 'room',
     )
-  }, [peers, roster])
+  }, [peers, roster, seats])
 
   /* The page's name: the Goal's own (`goalName` — for a trigger's Goal, its
      subject, "Issue #42", never the trigger's id the chip beside it already
@@ -1188,32 +1193,51 @@ export const TeamRoomPane = ({
     const refusal = key === null ? 'Conversation not kept' : member?.unavailable
     const nickname = member?.peer.nickname ?? seat.name
     const name = compactSeatName(seat)
-    const missingRuntime = key !== null && !stopped && !snapshot.runtimes.some(info => info.id === splitSessionKey(key).runtime)
+    const runtimeInfo = snapshot.runtimes.find(info => info.id === seat.record.session?.runtime)
+    const runtimeName = runtimeInfo?.presentation.name
+    const missingRuntime = key !== null && !stopped && !runtimeInfo
     const savedModel = goal?.receipt?.members?.find(one => one.seat === seat.record.id)?.model
+      ?? (stopped ? recordedSeatModel([...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === seat.record.id)?.seatLabel, runtimeName) : null)
     const model = missingRuntime ? null
       : liveSeatModel(seat) ?? (savedModel ? sanitizeText(savedModel) : member ? seatModelName(member.peer.runtime, member.peer.model) : null)
+    // A Seat that has stopped is no longer in the roster, and still has the agent it ran on.
+    const brand = member?.brand ?? (runtimeInfo ? brandForRuntime(runtimeInfo) : null)
     return {
       id: seat.record.id, selected: open === key, name,
-      detail: missingRuntime ? RUNTIME_NOT_ADDED : model && model !== name ? model : member?.runtime?.presentation.name !== name ? member?.runtime?.presentation.name ?? '' : '',
+      detail: missingRuntime ? RUNTIME_NOT_ADDED : model && model !== name ? model : runtimeName !== name ? runtimeName ?? '' : '',
       wrapDetail: missingRuntime,
-      mark: <MemberCard entry={member ?? null} side="bottom">{member?.brand ? <BrandMark brand={member.brand} size={20} /> : <AgentIcon size={20} />}</MemberCard>,
+      mark: <MemberCard entry={member ?? null} side="bottom">{brand ? <BrandMark brand={brand} size={20} /> : <AgentIcon size={20} />}</MemberCard>,
       context: nickname + ' · ' + (member ? [snapshot.runtimes.find(info => info.id === member.peer.runtime)?.presentation.name ?? 'Agent', model, member.ceiling ? seatCeilingWords(member.ceiling.ceiling) : null].filter(Boolean).join(' · ') + [
         !member.canUseBoard ? 'cannot take jobs — tools not reachable' : member.peer.inbound !== 'accept'
           ? member.peer.inbound === 'hold' ? 'messages held' : 'messages refused' : member.onTask ? `#${member.onTask.id} ${member.onTask.title}`
           : member.idleOnBoard && !idleShared ? 'has not used the board' : !member.here ? 'not open — a message opens it' : null,
         member.title && member.title !== member.peer.nickname && (member.title !== member.onTask?.title || member.peer.inbound !== 'accept' || !member.canUseBoard) ? member.title : null,
         !member.here && member.onTask ? 'not open — a message opens it' : null,
-      ].filter(Boolean).map(one => ` · ${one}`).join('') : seat.role ?? 'Recorded Seat'),
+      ].filter(Boolean).map(one => ` · ${one}`).join('') : [runtimeName, model].filter(Boolean).join(' · ') || (seat.role ?? 'Recorded Seat')),
       state: record ? 'Recorded' : missingRuntime ? 'Unavailable' : key && (snapshot.approvals.some(one => one.key === key) || seatAsked({ key })) ? 'Needs you' : stopped ? 'Stopped' : member?.busy ? 'Working' : member?.done ? 'Done' : member && !member.here ? 'Not open' : 'Idle',
       open: () => { if (key) show(key) }, watch: () => { if (key) watch(key) },
       message: () => { if (key) { show('room'); setAddressedSeat(key) } },
       inbound: member?.peer.inbound ?? 'accept', setInbound: mode => { if (key) setInbound(key, mode) },
-      remove: () => { if (key) leave(key) }, refusal,
-      watchRefusal: stoppedReason ?? (record ? RECORD_REASON : key && !canPlace(grid, key) ? 'No tile is free; unpin one first' : undefined),
-      messageRefusal: missingRuntime ? RUNTIME_NOT_ADDED : stoppedReason ?? (record ? RECORD_REASON : undefined), mutationRefusal: stoppedReason ?? (record ? RECORD_REASON : undefined),
-      removeRefusal: stoppedReason ?? (!goal ? 'This compatibility room is read-only' : undefined),
+      stop: stopped ? undefined : () => setStoppingSeat(seat.record.id), remove: () => { if (key) leave(key) }, refusal,
+      // A stopped Seat or a wrapped Team refuses every action but reading, for one reason the menu says once.
+      actionsRefusal: stoppedReason ?? (record ? RECORD_REASON : undefined),
+      watchRefusal: key && !canPlace(grid, key) ? 'No tile is free; unpin one first' : undefined,
+      messageRefusal: missingRuntime ? RUNTIME_NOT_ADDED : undefined,
+      removeRefusal: !goal ? 'This compatibility room is read-only' : undefined,
     }
   })
+  // Asked of one open Seat; it leaves the question on its own once the Seat is closed or the Team is wrapped.
+  const seatToStop = record ? undefined : seatsInOrder.find(seat => seat.record.id === stoppingSeat && seat.record.closed == null)
+  const stopSeatQuestion = goal && seatToStop && (() => {
+    const session = seatToStop.record.session
+    const held = intents.find(card => card.state !== 'done' && card.state !== 'abandoned' &&
+      session && card.claim?.runtime === session.runtime && card.claim.sessionId === session.sessionId)
+    return <StopSeatDialog key={seatToStop.record.id} name={compactSeatName(seatToStop)}
+      busy={roster.find(one => one.key === seatToStop.key)?.busy ?? false}
+      interrupt={snapshot.runtimes.find(info => info.id === session?.runtime)?.capabilities.interrupt === true}
+      card={held && (flowExecution?.state === 'running' || flowExecution?.state === 'stalled') && flowExecution.rounds.some(round => round.cards.includes(held.id)) ? held.id : null}
+      onStop={() => store.stopSeat(goal.goal.id, seatToStop.record.id)} onClose={() => setStoppingSeat(null)} />
+  })()
   const restoreSeatRuntimes = seatRows.some(row => row.detail === RUNTIME_NOT_ADDED)
     ? <Button variant="link" size="inline-link" onClick={openAddRuntime ?? openRuntimes}>Add a runtime</Button> : null
   const filteredSeats = seatRows.filter(one => !needle || `${one.name} ${one.detail} ${one.context ?? ''}`.toLowerCase().includes(needle))
@@ -1299,7 +1323,8 @@ export const TeamRoomPane = ({
     }
     const intent = intents.find(one => one.id === card)
     const execution = runs.find(run => run.rounds.some(round => round.cards.includes(card))) ?? flowExecution
-    if (intent && stepDoor(intent, execution)?.kind === 'review') {
+    const door = intent && stepDoor(intent, execution)
+    if (door && door.kind !== 'answer') {
       setDeciding({ room, card })
       return
     }
@@ -1346,6 +1371,7 @@ export const TeamRoomPane = ({
   return (
     <PaneSurface className={`${styles.pane} h-full`} data-slot="team-room">
       {actions.dialogs}
+      {stopSeatQuestion}
       <PaneTabsRow title={title ? sanitizeText(title) : undefined} controls={<>
         {(open === 'board' || open === 'findings') && <span data-slot="task-navigation"><Button variant="ghost" size="sm"
           disabled={!goal} aria-label={`Findings${findingCount ? ` ${findingCount}` : ''}`} aria-pressed={open === 'findings'}
@@ -1370,7 +1396,7 @@ export const TeamRoomPane = ({
       {comparison?.kind === 'waiting' && pickingComparison === comparison.id && <PersonStepDialog key={comparison.id}
         room={room} intent={comparison.card} role={comparison.step} mode="review" onClose={() => setPickingComparison(null)} />}
       {decidingCard && decidingStep && <PersonStepDialog key={`decide-${decidingCard.id}`}
-        room={room} intent={decidingCard} role={decidingStep} mode="review" onClose={() => setDeciding(null)} />}
+        room={room} intent={decidingCard} role={decidingStep} mode={decidingStep.review || decidingStep.unchanged ? 'review' : 'answer'} onClose={() => setDeciding(null)} />}
       {retryCheck && runs.some(one => one.id === retryCheck.run) && <RetryCheck run={retryCheck.run} card={retryCheck.card} onClose={() => setRetryCheck(null)} />}
 
       {goal ? <GoalHeader view={goal} coveredProblem={flowExecution?.reason ?? timelineRun?.reason} /> : null}
@@ -1475,7 +1501,7 @@ export const TeamRoomPane = ({
                 />)}
               </Rows>}
               checks={<>{comparisonTimeline?.rows.filter(one => one.kind === 'check').map(one => <Text key={one.id} role="meta" as="div">{one.on ? `${sanitizeText(one.on)}: ` : ''}{sanitizeText(one.title)} · {sanitizeText(one.status ?? 'Result not recorded')}</Text>)}</>}
-              judge={comparison?.kind === 'picked' && comparison.reason ? <Text role="prose">“{sanitizeText(comparison.reason)}”</Text> : <Text role="meta">Reason not recorded</Text>}
+              judge={comparison?.kind === 'picked' && comparison.reason ? <Text role="prose">“{sanitizeText(comparison.reason)}”</Text> : <Text role="meta">{comparison?.kind === 'picked' && comparison.judge.kind === 'person' ? 'Chosen by a person, who gave no reason' : 'Reason not recorded'}</Text>}
               onShowAttempts={() => setAttemptsShown(mergeReceipt.run)}
               onRaceAgain={flowExecution && goal?.goal.state === 'open' ? () => setAgain(flowExecution) : undefined}
             /> : <RoomMessagesHeld.Provider value={!messaging}><SideBySide
@@ -1753,7 +1779,9 @@ const RoomLiveLine = ({
   readonly suppressWorking?: boolean
 }) => {
   const store = useStore()
-  const runReason = includeRunReason && flowExecution?.reason ? sentence(runReasonWords(flowExecution.reason, flowExecution.document.flow.rules)) : null
+  const runReason = includeRunReason && flowExecution?.reason
+    ? checkoutWait(flowExecution)?.summary ?? sentence(runReasonWords(flowExecution.reason, flowExecution.document.flow.rules))
+    : null
   let reasonOnLiveLine = false
   /*
    * The primary line, exactly as before, wrapped so a pending release's own
@@ -1946,27 +1974,30 @@ const triggerRootOf = (snapshot: AppSnapshot, room: string): string | null =>
  */
 export const BudgetFooter = ({ state, now }: { readonly state: TriggerBudgetState; readonly now: number }) => {
   const words = budgetMeterWords(state, now)
-  /* Brand ink while there is plenty left, like the context ring: in grey a
-     full 14px ring was the track's own colour one step darker, and read as
-     an empty outline at the very moment it was full. */
+  /* Brand ink while there is plenty left, like the context bar: in grey a
+     full meter is its track's own colour one step darker, and reads as empty
+     at the very moment it is full. */
   const tone: Tone = words.percentLeft === null ? 'neutral' : words.percentLeft <= 0 ? 'danger' : words.percentLeft < 20 ? 'warning' : 'brand'
   /* A spend the host cannot read is not nothing spent: the host stops the run
-     on it (`budgetRefusal`), so the meter says so — an unfilled, dashed ring
-     and "Spend unknown" — rather than a full ring and the whole budget left. */
-  const reading = words.leftUsd === null ? 'Spend unknown' : `${formatMeterUsd(words.leftUsd)} left`
+     on it (`budgetRefusal`), so the meter says so — an unfilled, dashed bar
+     and "Spend unknown" — rather than a full bar and the whole budget left.
+     When a plan pays for the seats with no figure, the run goes on: the meter
+     says who pays, and that the dollar limit is not what will stop it. */
+  const byPlan = words.leftUsd === null && state.planBilled === true
+  const reading = byPlan ? 'Billed by plan' : words.leftUsd === null ? 'Spend unknown' : `${formatMeterUsd(words.leftUsd)} left`
   return (
     <div data-slot="room-budget" className="mt-2 flex items-center justify-end gap-(--hd-space-2)">
       <InfoCard
-        trigger={<Button variant="ghost" size="chip"><ProgressRing value={words.percentLeft} size={14} tone={tone} label="Budget left" /><Text role="meta">{reading}{words.roundNow !== null && ` · Round ${words.roundNow} of ${words.roundsTotal}`}</Text></Button>}
+        trigger={<Button variant="ghost" size="chip"><ProgressMark value={words.percentLeft} tone={tone} label="Budget left" /><Text role="meta">{reading}{words.roundNow !== null && ` · Round ${words.roundNow} of ${words.roundsTotal}`}</Text></Button>}
         title="Run budget"
         side="top"
         align="end"
         rows={[
-          { id: 'spend', label: 'Spend', value: `${words.spentUsd === null ? 'Unknown' : formatMeterUsd(words.spentUsd)} of ${formatMeterUsd(words.totalUsd)}` },
+          { id: 'spend', label: 'Spend', value: byPlan ? 'Not reported' : `${words.spentUsd === null ? 'Unknown' : formatMeterUsd(words.spentUsd)} of ${formatMeterUsd(words.totalUsd)}` },
           ...(words.roundNow === null ? [] : [{ id: 'round', label: 'Round', value: `${words.roundNow} of ${words.roundsTotal}` }]),
           { id: 'time', label: 'Time', value: `${words.minutesUsed} of ${words.minutesTotal} min` },
         ]}
-        notes={[words.spentUsd === null ? 'The run stops while its spend cannot be read.' : state.budget.withoutProgress === 1 ? 'Stops after a round with no progress.' : `Stops after ${state.budget.withoutProgress} rounds with no progress.`]}
+        notes={[byPlan ? 'A plan pays for this run, so the dollar limit counts only a cost that is reported. The plan’s allowance, the rounds and the time still stop it.' : words.spentUsd === null ? 'The run stops while its spend cannot be read.' : state.budget.withoutProgress === 1 ? 'Stops after a round with no progress.' : `Stops after ${state.budget.withoutProgress} rounds with no progress.`]}
       />
     </div>
   )

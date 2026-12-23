@@ -10,7 +10,8 @@
  * The behaviour it encodes:
  *
  * - Checks happen only in the packaged app, shortly after launch and every few
- *   hours after that. `HARNESSDESK_NO_UPDATE_CHECK=1` — the same switch that
+ *   hours after that, and only where a release publishes a feed
+ *   (`FEED_PLATFORMS`). `HARNESSDESK_NO_UPDATE_CHECK=1` — the same switch that
  *   silences agent-update advisories — turns them off entirely.
  * - A background check never interrupts. It speaks through one menu item,
  *   which reads "Check for Updates…" until an update is downloaded and
@@ -20,9 +21,14 @@
  * - `HARNESSDESK_UPDATE_FEED` points the updater somewhere else — a staging
  *   feed, or a local one in the verification rig — and is also the one door
  *   into checking from an unpackaged build.
- * - Downgrades are allowed on purpose: pulling a bad release means republishing
- *   the previous version as latest, and installs walk themselves back.
+ * - An update only goes forward. An older build refuses a newer build's session
+ *   database, so walking back would shut a person out of their conversations:
+ *   a bad release is answered with a higher version (docs/release.md).
+ * - Betas (`x.y.z-beta.n`) come only to an install that follows the beta line
+ *   (`update-lines.mjs`); the choice is read at every check.
  */
+
+import { STABLE_FEED, betaFeed, isBeta } from './update-lines.mjs'
 
 /** A first check soon after launch, but never in the way of it. */
 export const FIRST_CHECK_AFTER_MS = 30_000
@@ -37,13 +43,25 @@ export const feedOverride = (env) => {
 }
 
 /**
- * Whether this process should look for app updates at all. Packaged builds
- * do unless switched off; a dev build only when explicitly pointed at a feed,
- * which is how the updater is exercised without shipping anything.
+ * The platforms a release publishes an update feed for. A release builds,
+ * signs and uploads the macOS app alone (`docs/release.md`), so an installed
+ * Windows app would ask GitHub for a `latest.yml` no release carries and could
+ * only ever answer with an error. Add a platform here in the same change that
+ * makes a release publish its feed.
  */
-export const updatesAllowed = ({ packaged, env }) => {
+export const FEED_PLATFORMS = new Set(['darwin'])
+
+/**
+ * Whether this process should look for app updates at all. Packaged builds
+ * do unless switched off or no release publishes for their platform; a dev
+ * build only when explicitly pointed at a feed, which is how the updater is
+ * exercised without shipping anything — on any platform. `platform` is the
+ * shell's own; it defaults to the one a release covers.
+ */
+export const updatesAllowed = ({ packaged, env, platform = 'darwin' }) => {
   if (env['HARNESSDESK_NO_UPDATE_CHECK'] === '1') return false
-  return packaged || feedOverride(env) !== null
+  if (feedOverride(env) !== null) return true
+  return packaged && FEED_PLATFORMS.has(platform)
 }
 
 /** What the one menu item says and does in each phase. */
@@ -70,29 +88,41 @@ export const attachAppUpdates = ({
   updater,
   env,
   packaged,
+  platform = 'darwin',
   version,
   onMenu,
   showDialog,
   onInstallFailed = () => {},
   onCheckResult = () => {},
   log = () => {},
+  /** Which releases this install follows, and how to ask for the beta line's. */
+  line = () => 'stable',
+  fetch = globalThis.fetch,
 }) => {
-  if (!updatesAllowed({ packaged, env })) {
+  if (!updatesAllowed({ packaged, env, platform })) {
     onMenu(null)
-    return { check: () => {}, menu: () => null, installing: () => false, dispose: () => {} }
+    return { check: () => {}, menu: () => null, follow: () => {}, installing: () => false, checkedAt: () => null, ready: () => null, dispose: () => {} }
   }
 
   // Downloads start on their own; a downloaded update installs on quit even
-  // if the restart offer was declined. Downgrade is the rollback path.
+  // if the restart offer was declined. Never an older version.
   updater.autoDownload = true
+  // A partial download looks for a cancel only while someone listens to its progress (electron-updater 6.8.9).
+  updater.on('download-progress', () => {})
   updater.autoInstallOnAppQuit = true
-  updater.allowDowngrade = true
+  updater.allowDowngrade = false
+  // electron-updater turns this on by itself in a beta, and would then pick by date (`update-lines.mjs`).
+  updater.allowPrerelease = false
 
   const override = feedOverride(env)
   if (override) {
     // An unpackaged build has no app-update.yml; the override is its config.
     if (!packaged) updater.forceDevUpdateConfig = true
     updater.setFeedURL({ provider: 'generic', url: override })
+  } else {
+    // A beta marked as the latest release by mistake still goes only to those who asked for betas.
+    const supported = updater.isUpdateSupported
+    updater.isUpdateSupported = (info) => (line() === 'beta' || !isBeta(info?.version ?? '')) && (supported ? supported(info) : true)
   }
 
   let phase = 'idle'
@@ -104,6 +134,18 @@ export const attachAppUpdates = ({
   // answers a failed one with an `error` event, and nothing sets `interactive`
   // on the way to an install (review of #221, round 2).
   let installing = false
+  // When a check last found nothing newer, for Settings to say.
+  let checkedAt = null
+  // Whether the last check asked the beta line, so the next one on the finished line points the updater back.
+  let onBetaFeed = false
+  // The release list is being read for the beta line: nothing is asked of the updater yet.
+  let reading = false
+  // The line changed while the updater was checking the other one, so it is asked again when that ends.
+  let again = false
+  // The version found, and what stops its download.
+  let found = null
+  let download = null
+  let cancelled = false
   let checkGeneration = 0
   let reportedGeneration = -1
 
@@ -184,6 +226,7 @@ export const attachAppUpdates = ({
     onCheckResult('failed')
     log('app update check failed', { error: String(error?.message ?? error) })
     publish()
+    if (again) { again = false; check(interactive); return }
     if (interactive) {
       interactive = false
       ask({
@@ -218,9 +261,57 @@ export const attachAppUpdates = ({
        download did it, including the native updater refusing an app run from
        its read-only disk image. The event is the report; the rethrow is
        absorbed here. */
-    const absorbDownload = (result) => { result?.downloadPromise?.catch?.(() => {}) }
-    try { updater.checkForUpdates()?.then?.(absorbDownload, failed) }
-    catch (error) { failed(error) }
+    const absorbDownload = (result) => {
+      download = result?.cancellationToken ?? null
+      result?.downloadPromise?.catch?.(() => {}).then(() => {
+        if (!cancelled) return
+        cancelled = false
+        // It can have finished before the cancel reached it, and is then one that installs.
+        if (phase !== 'downloading') return
+        phase = 'idle'
+        check(false)
+      })
+    }
+    const poll = () => {
+      try { updater.checkForUpdates()?.then?.(absorbDownload, failed) }
+      catch (error) { failed(error) }
+    }
+    if (override || line() !== 'beta') {
+      if (onBetaFeed) { onBetaFeed = false; updater.setFeedURL(STABLE_FEED) }
+      poll()
+      return
+    }
+    // Held as a check from here, so a second one cannot start while the list is read.
+    phase = 'checking'
+    reading = true
+    onCheckResult('checking')
+    publish()
+    void betaFeed({ current: version, fetch }).then((feed) => {
+      if (generation !== checkGeneration) return
+      reading = false
+      if (!feed) { upToDate(); return }
+      onBetaFeed = true
+      updater.setFeedURL(feed)
+      poll()
+    }).catch((error) => {
+      if (generation === checkGeneration) reading = false
+      failed(error)
+    })
+  }
+
+  /** The person chose the other line: what was under way for the first one stops, and theirs is asked. */
+  const follow = () => {
+    if (reading) {
+      checkGeneration += 1
+      reading = false
+      phase = 'idle'
+      check(interactive)
+    } else if (phase === 'checking') again = true
+    else if (phase === 'downloading') {
+      if (line() === 'beta' || !isBeta(found ?? '') || !download) return
+      cancelled = true
+      download.cancel()
+    } else check(false)
   }
 
   updater.on('checking-for-update', () => {
@@ -231,15 +322,27 @@ export const attachAppUpdates = ({
 
   updater.on('update-available', (info) => {
     phase = 'downloading'
+    found = info?.version ?? null
+    checkedAt = null
+    again = false
     log('app update found', { version: info?.version })
     publish()
   })
 
-  updater.on('update-not-available', () => {
+  const upToDate = () => {
+    checkedAt = Date.now()
     reportedGeneration = checkGeneration
     onCheckResult('up-to-date')
     phase = 'idle'
     publish()
+    if (again) {
+      again = false
+      const wanted = interactive
+      interactive = false
+      // The updater says this from inside the check, and answers another one with that same check until it has ended.
+      setImmediate(() => check(wanted))
+      return
+    }
     if (interactive) {
       interactive = false
       ask({
@@ -248,7 +351,8 @@ export const attachAppUpdates = ({
         buttons: ['OK'],
       })
     }
-  })
+  }
+  updater.on('update-not-available', upToDate)
 
   updater.on('update-downloaded', (info) => {
     onCheckResult('ready')
@@ -282,9 +386,14 @@ export const attachAppUpdates = ({
 
   return {
     check,
+    follow,
     menu,
     /** An install was asked for: the quit that follows is not the person's to cancel. */
     installing: () => installing,
+    /** When a check last found nothing newer; null before one has. */
+    checkedAt: () => checkedAt,
+    /** The version downloaded and waiting for the next quit; null when there is none. */
+    ready: () => (phase === 'ready' ? readyVersion : null),
     dispose: () => {
       clearTimeout(first)
       clearInterval(every)
@@ -294,10 +403,10 @@ export const attachAppUpdates = ({
 
 
 /** Project the current native menu; the renderer receives facts, never updater authority. */
-export const attachAppUpdateBridge = ({ ipcMain, currentWindow, currentMenu }) => {
+export const attachAppUpdateBridge = ({ ipcMain, currentWindow, currentMenu, facts = () => ({}), setLine }) => {
   const fact = () => {
     const item = currentMenu()
-    return item === null ? null : { label: item.label, enabled: item.enabled }
+    return item === null ? null : { label: item.label, enabled: item.enabled, ...facts() }
   }
   const owns = (event) => {
     const window = currentWindow()
@@ -312,8 +421,15 @@ export const attachAppUpdateBridge = ({ ipcMain, currentWindow, currentMenu }) =
     const item = currentMenu()
     if (item?.enabled) item.click()
   })
-  return { publish: () => {
+  const publish = () => {
     const window = currentWindow()
     if (window && !window.isDestroyed()) window.webContents.send('harnessdesk:app-update', fact())
-  } }
+  }
+  ipcMain.handle('harnessdesk:app-update-line', async (event, line) => {
+    if (!owns(event)) throw new Error('Only the app window can choose updates')
+    await setLine(line)
+    publish()
+    return fact()
+  })
+  return { publish }
 }

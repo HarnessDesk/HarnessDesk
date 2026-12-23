@@ -199,7 +199,7 @@ export type SeatReason =
   | { readonly kind: 'spentModel'; readonly model: string }
   /** The seat names a model and the runtime's model list could not be read, so whether it offers it is unknown. */
   | { readonly kind: 'modelsUnread'; readonly model: string }
-  | { readonly kind: 'noModel'; readonly model: string }
+  | { readonly kind: 'noModel'; readonly model: string; readonly available?: readonly string[] }
   | { readonly kind: 'noEffort'; readonly effort: string }
   /** Asked for a conversation, and it failed to open one. */
   | { readonly kind: 'couldNotOpen'; readonly detail: string }

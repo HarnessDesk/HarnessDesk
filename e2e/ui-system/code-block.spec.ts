@@ -4,6 +4,7 @@ for (const theme of ['light', 'dark'] as const) test(`a command keeps its text i
   for (const width of [720, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto(`/preview.html?frame-wall=conversation&frame-status=tasks&theme=${theme}`)
+    await page.getByRole('button', { name: 'Log for Review the checkout', exact: true }).click()
     const command = page.locator('[data-slot="code-block-command"]')
     await expect(command).toBeVisible()
     await expect(command.locator('code')).toHaveText('node review.mjs')

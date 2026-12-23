@@ -78,6 +78,7 @@ const mount = (): void => {
     // each mount private, memory-only draft state instead of jsdom's shared
     // sessionStorage mirror.
     drafts: new Drafts(null),
+    reachFor: () => {},
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     transport: { request: vi.fn() },

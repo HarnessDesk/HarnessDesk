@@ -1,4 +1,6 @@
+import { FlowConsentDialog } from './FlowHostWork'
 import { LeadSidebarEntry } from './LeadSidebarEntry'
+import { SidebarApps } from './SidebarApps'
 import { defaultRuntimeOf } from '../state/snapshot'
 import { describeStrip, type StripMeter } from '../lib/plan-strip'
 import { SidebarUpdate } from './SidebarUpdate'
@@ -57,6 +59,7 @@ import type { Section } from './Settings'
 import { describeHostReport, formatMoney, reportNeedsYou, todaySpendTitle, workingAccount } from '../lib/usage'
 import { usageReadingTone } from '../lib/limits'
 import { usageAccount } from '../lib/usage-alerts'
+import { isSilenced, type NoticeIdentity } from '../lib/notice-policy'
 import { useInboxWaiting } from './use-inbox-waiting'
 import styles from './Sidebar.module.css'
 
@@ -93,6 +96,7 @@ export const Sidebar = ({
   onSignIn,
   onSearch,
   activeDestination = null,
+  activeApp = null,
   active = true, settings, listFilter, sessionsOwner = true,
 }: {
   onOpenSettings: (section?: Section) => void
@@ -112,13 +116,16 @@ export const Sidebar = ({
   listFilter?: { value: string; onChange: (value: string) => void }
   sessionsOwner?: boolean
   activeDestination?: 'teams' | 'flows' | 'agents' | 'library' | 'plugins' | 'dashboard' | 'lead' | null
+  /** The plugin whose own screen is in front, by id. */
+  activeApp?: string | null
 }) => {
   const collaboration = useContext(CollaborationSidebar)
   const layout = useContext(LeftColumnLayout)
   const store = useStore()
   const snapshot = useSnapshot()
   const { historyCursor, historyLoading, workspace } = snapshot
-  const inbox = useInboxMessages(), waiting = useInboxWaiting()
+  const [consent, setConsent] = useState<string | null>(null)
+  const inbox = useInboxMessages(), waiting = useInboxWaiting(setConsent)
   const destination = snapshot.workbench.navigation.current
   const explorerSession = effectiveWindowMode(snapshot.windowMode, snapshot.workbench) === 'editor' && destination.kind === 'work' && destination.view.kind === 'conversation' ? destination.view.session : null
   const explorerShown = explorerSession !== null && !settings
@@ -175,7 +182,7 @@ export const Sidebar = ({
     <HarnessMark size={14} />
     <Text role="wordmark" truncate title={snapshot.workspace?.path ?? undefined}>HarnessDesk</Text>
   </Bar>
-  const destinations = (
+  const destinations = (<>
       <LeftColumnGroup label="Main sections" heading={false}>
         {!collaboration && snapshot.leadAvailable && <LeadSidebarEntry selected={activeDestination === 'lead'} />}
         {pageDoors.map(door => <LeftColumnRow key={door.id} label={door.label} icon={door.icon}
@@ -184,7 +191,8 @@ export const Sidebar = ({
           trailing={door.count > 0 ? { kind: 'count', value: door.count,
             label: `${door.count} Runtimes need attention` } : undefined} />)}
       </LeftColumnGroup>
-  )
+      <SidebarApps selected={activeApp} />
+  </>)
   const sessionsHead = (
     <LeftColumnNavigation>
       {/* Usable before any folder is chosen: a conversation can start without
@@ -212,7 +220,7 @@ export const Sidebar = ({
       <SessionTree
         projectsHead={collaboration ? projectsHead : undefined}
         now={now}
-        suppressSelection={activeDestination !== null}
+        suppressSelection={activeDestination !== null || activeApp !== null}
         searching={searchQuery.length > 0}
         filter={searchQuery}
         searchEmptyState={searchQuery && !snapshot.historyLoading ? (
@@ -228,10 +236,12 @@ export const Sidebar = ({
     </LeftColumnBody>
   )
   return <>
+    {consent && <FlowConsentDialog id={consent} onClose={() => setConsent(null)} />}
     {teamRoot && <FrontDoor context={{ kind: 'project', root: teamRoot }} onClose={() => setTeamRoot(null)} onStarted={execution => { store.openGoal(execution.goal); setTeamRoot(null) }} />}
   <LeftColumn active={active} top={<>{top}{(layout === 'standard' || !explorerShown) && brand}</>} head={<LeftColumnModeHead hidden={Boolean(settings) || explorerShown}>{sessionsHead}</LeftColumnModeHead>}
     body={<>{sessionsBody}{explorerShown && <Explorer session={explorerSession} />}{settings && <SettingsNavigation section={settings.section} onSection={settings.onSection} onBack={settings.onBack} />}</>}
-    footer={<><Slot name="sidebar.panel" />{!settings && <SidebarNotices />}<SidebarUpdate /><AccountFooter notifications={<InboxPanel side="top" size="icon-sm" messages={inbox} waiting={waiting.rows} needs={waiting.needs} failures={waiting.failures}
+    panels={<Slot name="sidebar.panel" />} panelsHidden={Boolean(settings) || explorerShown}
+    footer={<>{!settings && <SidebarNotices />}<SidebarUpdate /><AccountFooter notifications={<InboxPanel side="top" size="icon-sm" messages={inbox} waiting={waiting.rows} needs={waiting.needs} failures={waiting.failures}
       onOpen={id => store.markInboxRead(id)} onMarkAllRead={() => store.markInboxRead(null)}
       onClear={() => store.clearInbox()} />}
       onOpenSettings={onOpenSettings}
@@ -430,6 +440,12 @@ export const AccountFooter = ({
   const deskAction = useHarnessDeskAccountAction()
   const deskAccount = snapshot.harnessDeskAccount
   const deskSignedIn = deskAccount?.status === 'signedIn'
+  // Settings › Account keeps the whole reason, so this can be put away: one a keystore will go on giving stays away
+  // after a restart, and one the desk is still retrying is said again the next time it happens.
+  const deskError = deskAccount?.status === 'pending' ? undefined : deskAccount?.error
+  const [errorPutAway, setErrorPutAway] = useState<string>()
+  if (!deskError && errorPutAway) setErrorPutAway(undefined)
+  const errorNotice: NoticeIdentity = { key: `account:error:${deskError ?? ''}`, kind: 'account:error', lifetime: deskSignedIn ? 'session' : 'occurrence' }
   const hide = snapshot.hideAccountAddresses
 
   const hostTime = store.hostTime?.() ?? null
@@ -583,7 +599,8 @@ export const AccountFooter = ({
   return (
     <>
     {deskAction.error && <Banner tone="danger" title="Could not sign in">{deskAction.error}</Banner>}
-    {deskAccount?.error && deskAccount.status !== 'pending' && <Banner tone="danger">{deskAccount.error}</Banner>}
+    {deskError && errorPutAway !== deskError && !isSilenced(snapshot.noticePolicy, errorNotice) && <Banner tone="danger"
+      onDismiss={() => { setErrorPutAway(deskError); store.dismissStanding(errorNotice) }}>{deskError}</Banner>}
     <LeftColumnSeat above={deskAccount?.status === 'pending' ? <HarnessDeskSignInPending /> : undefined} notifications={notifications} settingsOpen={settingsOpen} onSettings={onGear} menu={<div ref={accountRef}>
       <Popover
         title={[here ? `New sessions run as ${nextAs}` : 'Accounts and settings', quotaWarning].filter(Boolean).join(' · ')}

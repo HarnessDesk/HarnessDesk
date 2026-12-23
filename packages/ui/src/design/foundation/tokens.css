@@ -91,7 +91,8 @@ body {
   --hd-activity-label-weight: 500;
   --hd-activity-label-ink: color-mix(in srgb, var(--hd-foreground) 68%, var(--hd-background));
   --hd-font-code: ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas,
-    'Liberation Mono', 'PingFang SC', 'Microsoft YaHei';
+    'Liberation Mono', 'DejaVu Sans Mono', 'Noto Sans Mono', 'Ubuntu Mono',
+    'PingFang SC', 'Microsoft YaHei';
   --hdp-font-family: var(--hd-font-family);
   --hdp-font-family-code: var(--hd-font-code);
   /* Display face for the few surfaces that greet rather than inform — the

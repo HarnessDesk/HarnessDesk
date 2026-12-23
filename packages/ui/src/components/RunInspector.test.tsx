@@ -146,6 +146,20 @@ it('does not strip an instruction-shaped paragraph that is not the last one', ()
     expect(view.container.textContent).toContain('Then say what you changed.')
   } finally { view.close() }
 })
+it('shows that a checkout waits for you and how to proceed in Run Details', () => {
+  const fixture = runFixture('running')
+  const view = render({ input: { ...fixture, execution: {
+    ...fixture.execution,
+    rounds: fixture.execution.rounds.map((round, index, rounds) => index === rounds.length - 1 ? { ...round, state: 'waiting-evidence' } : round),
+    reason: 'Rule next: Waiting for card #3: its checkout has changes that are not committed.',
+  } } })
+  try {
+    expect(view.container.textContent).toContain('RunNeeds you')
+    expect(view.container.textContent).toContain('Commit or discard the changes in that checkout.')
+    expect(view.container.textContent).toContain('If the Run stays waiting, stop it and choose Run again.')
+  } finally { view.close() }
+})
+
 const findingsState = (extraRound: FindingRunState['extraRound']): FindingRunState => ({
   version: 1, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [1, 2, 3, 4], idleRounds: 1,
   progress: [], series: [], stopped: null, extraRound, overrides: [], lastDecision: null,

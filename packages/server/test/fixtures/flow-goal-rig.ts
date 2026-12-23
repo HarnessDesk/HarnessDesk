@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { DEFAULT_TRIGGER_BUDGET, type AgentEntry, type Evidence, type EvidenceRecord, type EvidenceView, type FlowExecution, type GoalOrigin, type Lane, type RuntimeId, type SeatRecord, type TeamState, type TriggerDefinition } from '@harnessdesk/protocol'
 
+import type { FlowHostSteps } from '../../src/flow-host-steps.js'
 import { FlowReview, type ReviewAppendOutcome, type ReviewSubjectPort } from '../../src/flow-evidence.js'
 import { ExecutionFiles, FlowExecutions, sourceDigest, type FlowExecutionPort, type StoredFlowExecution } from '../../src/flow-execution.js'
 import { compileFlowPolicy, parseFlowPolicy } from '../../src/flow-policy.js'
@@ -20,6 +21,12 @@ import { Team, type TeamPeer, type TeamPort } from '../../src/team.js'
  * host's authority, only while the run says that card's Seat is opening.
  * Nothing here spends; every step is recorded in `events`, in order.
  */
+
+export const validateFixtureProvider: FlowHostSteps['validate'] = async (_project, pins, role) => {
+  const pin = pins?.[role.id]
+  if (!pin) throw new Error('Missing fixture provider.')
+  return pin
+}
 
 export class Crash extends Error {
   constructor(where: string) { super(`simulated crash ${where}`) }
@@ -85,7 +92,7 @@ export interface GoalRig {
    * is claimed — so setting `heads` before a claim is what a test uses to
    * shape that snapshot, and setting it again afterward is new dirt since.
    */
-  readonly heads: Map<string, { readonly at: string | null; readonly dirty: boolean; readonly dirtyFiles?: number | null; readonly dirtyPaths?: readonly string[] | null }>
+  readonly heads: Map<string, { readonly at: string | null; readonly dirty: boolean; readonly dirtyFiles?: number | null; readonly dirtyPaths?: readonly string[] | null; readonly trackedDirty?: boolean }>
   /** Checkouts whose `headOf` throws instead of answering — a git read that failed outright. */
   readonly headOfFails: Set<string>
   /** Every `commit_work` the engine asked the host to make, in order; each answers a fixed commit. */
@@ -230,7 +237,7 @@ export const goalRig = async (
     team, dir, peers, events: [] as string[], seats: new Map<string, SeatRecord>(), lanes: new Map<string, Lane>(),
     digests: new Map<string, string>(), providers: new Map<string, string>(), presentations: new Map<string, string>(),
     readableProviders: new Set<string>(), goals: new Map<string, string>(),
-    heads: new Map<string, { at: string | null; dirty: boolean; dirtyFiles?: number | null; dirtyPaths?: readonly string[] | null }>(),
+    heads: new Map<string, { at: string | null; dirty: boolean; dirtyFiles?: number | null; dirtyPaths?: readonly string[] | null; trackedDirty?: boolean }>(),
     headOfFails: new Set<string>(),
     commits: [] as { cwd: string; before: readonly string[]; message: string }[],
     commitPaths: ['notes.md'],
@@ -331,7 +338,8 @@ export const goalRig = async (
             return { ...card, state: 'claimed', claim: { runtime: runtime as RuntimeId, sessionId, at: Date.now(), dirtyPaths: dirtyOf(cwd), head: rig.heads.get(cwd)?.at ?? null } }
           }
           const kept = team.dirtyPathsOf(input.goal, card.id)
-          return card.claim && kept !== undefined ? { ...card, claim: { ...card.claim, dirtyPaths: kept } } : card
+          if (kept === undefined) return card
+          return card.claim ? { ...card, claim: { ...card.claim, dirtyPaths: kept } } : { ...card, finishedBeside: kept ?? [] }
         }),
       })
     }
@@ -582,7 +590,15 @@ export const goalRig = async (
   rig.compile = (source, agents) => {
     const parsed = parseFlowPolicy(source)
     if (!parsed.document) throw new Error(JSON.stringify(parsed.problems))
-    return compileFlowPolicy(parsed.document, agents)
+    const compiled = compileFlowPolicy(parsed.document, agents)
+    if (parsed.document.format !== 'agents') return compiled
+    const hosts = parsed.document.flow.roles.filter(role => role.kind === 'job' || role.kind === 'consent')
+    if (!hosts.length) return compiled
+    const providers = Object.fromEntries(hosts.map(role => [role.id, {
+      plugin: role.kind === 'job' ? role.job.plugin : role.consent.plugin,
+      version: '1', digest: sourceDigest(role.id), sourceDigest: sourceDigest(source),
+    }]))
+    return { ...compiled, providers }
   }
   rig.start = (source, agents) => rig.flows.startGoal({
     root: '/repo', sentence: 'Finish the change', source, sourcePath: null, compiled: rig.compile(source, agents),
@@ -635,7 +651,9 @@ export const goalRig = async (
     for (const built of engines) built.dispose()
     await rig.flows.flush().catch(() => {})
     await team.flush()
-    await rm(dir, { recursive: true, force: true })
+    // A provider lost at the very end is stopped without the test waiting for
+    // it, so its last record can land while the folder is being removed.
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
   })
   return rig
 }
