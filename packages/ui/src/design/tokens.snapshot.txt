@@ -49,6 +49,7 @@
 --hd-btn-text = 13px
 --hd-btn-text-sm = 12px
 --hd-btn-weight = 400
+--hd-bubble-radius = 22px
 --hd-card = rgb(255, 255, 255)
 --hd-card-border = rgba(9, 12, 17, 0.12)
 --hd-card-divider = rgba(9, 12, 17, 0.05)
@@ -678,6 +679,7 @@
 --hd-btn-text = 13px
 --hd-btn-text-sm = 12px
 --hd-btn-weight = 400
+--hd-bubble-radius = 22px
 --hd-card = rgb(33, 33, 33)
 --hd-card-border = rgba(255, 255, 255, 0.16)
 --hd-card-divider = rgba(255, 255, 255, 0.05)
@@ -1307,6 +1309,7 @@
 --hd-btn-text = 13px
 --hd-btn-text-sm = 12px
 --hd-btn-weight = 400
+--hd-bubble-radius = 22px
 --hd-card = rgb(255, 255, 255)
 --hd-card-border = transparent
 --hd-card-divider = rgba(9, 12, 17, 0.12)
@@ -1941,6 +1944,7 @@
 --hd-btn-text = 13px
 --hd-btn-text-sm = 12px
 --hd-btn-weight = 400
+--hd-bubble-radius = 22px
 --hd-card = rgb(33, 33, 33)
 --hd-card-border = transparent
 --hd-card-divider = rgba(255, 255, 255, 0.16)
