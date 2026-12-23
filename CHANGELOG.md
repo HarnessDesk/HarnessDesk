@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **The message box has softer, rounder corners.** The send button now sits in the corner on the same curve. The Square and Round choices in Settings › Appearance change this corner too.
 - **The Dashboard shows an account's state in full.** In a narrower window, a state such as "May run out" was cut short. It now stays whole until the window is too small to hold it beside the account's name.
 
 ## 0.8.0-beta.1 — 2026-12-23

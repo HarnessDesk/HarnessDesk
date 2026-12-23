@@ -268,7 +268,9 @@ body {
      is a small mark — a chip, a tag, a swatch. `md` is a control: a button,
      an input, a segmented cell. The base is a container: a card, a panel, a
      menu. `lg` is a surface that floats over others, which is what the
-     transcript's message bubble is.
+     transcript's message bubble is. `2xl` is the one soft shape a person
+     writes in, the composer: its corner is the send button's half plus the
+     toolbar's inset, so the button sits in the corner on the same centre.
 
      A rung is named for what a thing IS, never for the one component that
      wears it: a rung named after a component is a second answer to a question
@@ -296,6 +298,7 @@ body {
   --hd-radius: 10px;
   --hd-radius-lg: 14px;
   --hd-radius-xl: 16px;
+  --hd-radius-2xl: 22px;
   --hd-radius-full: 9999px;
 
   /* Not a rung.
@@ -601,11 +604,11 @@ body {
   --hd-composer-min: 44px; /* One line and its room. */
   --hd-composer-max: 320px;
   --hd-composer-line: 20px; /* The interface line. */
-  --hd-composer-radius: 28px;
+  --hd-composer-radius: var(--hd-radius-2xl); /* desk: 28px, which nothing read → 22px, the corner the shell now draws */
   /* A danger notice marks its neutral composer plate with one narrow bar. */
   --hd-notice-bar: 3px;
   /* The box's edge is carried by its ring; the shadow is only a soft lift, the same at rest and in focus. */
-  --hd-composer-shell-shadow: 0 4px 20px rgba(0, 0, 0, 0.035);
+  --hd-composer-shell-shadow: 0 4px 16px rgba(0, 0, 0, 0.05); /* desk: 20px at 3.5% → 16px at 5%, a tighter lift */
   --hd-composer-shell-shadow-focus: var(--hd-composer-shell-shadow);
   /* The composer toolbar's decisions keep their places across agent shapes.
      The wide tracks fit the useful labels; each control's folded track keeps
@@ -634,7 +637,7 @@ body {
   --hd-composer-track-model-folded: 64px; /* desk: retain room for the model name and chevron after the mark and effort fold */
   --hd-composer-track-model-tight: 56px; /* desk: keep a truncated name and chevron at the smallest composer width */
   --hd-composer-track-send: 32px;
-  --hd-composer-send-size: 30px;
+  --hd-composer-send-size: 28px; /* desk: 30 → 28, half of it plus the toolbar's 8px inset is the composer's corner */
   --hd-composer-slots-preview-narrow: 560px;
   --hd-composer-slots-preview-tight: 360px;
 

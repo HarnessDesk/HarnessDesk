@@ -45,7 +45,7 @@ it('the feature stylesheet keeps only placement and truncation', () => {
 
 it('the shared shell owns its resting and focused surface', () => {
   for (const utility of [
-    'rounded-(--hd-radius-lg)',
+    'rounded-(--hd-composer-radius)',
     'bg-(--hd-card)',
     'shadow-(--hd-composer-shell-shadow)',
     'ring-(--hd-border-emphasis)',
@@ -68,5 +68,5 @@ it('the shared text and send roles keep the canonical measures', () => {
   ]) {
     expect(composerSystem).toContain(utility)
   }
-  expect(foundation).toMatch(/--hd-composer-send-size:\s*30px;/)
+  expect(foundation).toMatch(/--hd-composer-send-size:\s*28px;/)
 })

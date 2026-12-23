@@ -35,6 +35,7 @@ test('one foundation perturbation reaches unrelated surfaces, portals, and adapt
     style.setProperty('--hd-space-3', '24px')
     style.setProperty('--hd-radius', '2px')
     style.setProperty('--hd-radius-lg', '3px')
+    style.setProperty('--hd-radius-2xl', '3px')
     style.setProperty('--hd-btn-radius', '2px')
     style.setProperty('--hd-btn-primary-fill', 'rgb(123, 45, 67)')
     style.setProperty('--hd-btn-primary-hover', 'rgb(123, 45, 67)')
