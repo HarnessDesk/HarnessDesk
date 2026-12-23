@@ -1,7 +1,7 @@
 /**
  * The README's feature tiles that no other scene draws at tile size: the real transcript, review panel, approval
- * card and plugin panel at one narrow width, naming the shipped agents. `script/shots/readme-scenes.mjs` records them and
- * `script/shots/readme-film.mjs` frames them.
+ * card and plugin panel at one narrow width, naming the shipped agents. The README's
+ * picture scripts (see the shots README) record and frame them.
  *
  *   preview.html?readme-tile=switch|walkthrough|plugin|computer[&theme=dark]
  */
