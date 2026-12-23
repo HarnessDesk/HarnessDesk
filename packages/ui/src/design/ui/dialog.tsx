@@ -136,7 +136,7 @@ const DialogContent = forwardRef<
         data-slot="dialog-content"
         className={cn(
           modalMotion,
-          'bg-popover relative max-w-[calc(100%-2rem)] rounded-xl shadow-(--hd-surface-shadow)',
+          'bg-popover relative max-w-[calc(100%-2rem)] rounded-(--hd-surface-radius) border border-(--hd-border-strong) shadow-(--hd-surface-shadow)',
           SURFACE_FOCUS,
           bleed || 'grid w-full gap-4 p-(--hd-inset-dialog) sm:max-w-md',
           bleed && inset === 'dialog' && 'p-(--hd-inset-dialog)',

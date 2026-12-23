@@ -45,7 +45,7 @@ const AlertDialogContent = ({ className, children, ...props }: AlertDialogPrimit
         /* The named width is relative to the padded viewport interior,
            so a confirmation keeps the same side air on a phone. */
         'relative mx-auto grid w-full max-w-md gap-3',
-        'rounded-(--hd-surface-radius) bg-(--hd-surface-fill) p-(--hd-inset-dialog) shadow-(--hd-surface-shadow)',
+        'rounded-(--hd-surface-radius) border border-(--hd-border-strong) bg-(--hd-surface-fill) p-(--hd-inset-dialog) shadow-(--hd-surface-shadow)',
         /* The surface holds focus for Escape and never wears the ring; see
            `SURFACE_FOCUS` in dialog.tsx. */
         'outline-none focus-visible:outline-none',
