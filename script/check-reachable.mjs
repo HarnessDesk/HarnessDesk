@@ -109,6 +109,12 @@ const UNREACHED = {
     'the paired iOS app submits structured answers from ConversationReply.swift outside the scanned directories',
   'workspace/team/start':
     'the paired iOS app starts a Team from WorkStore.swift outside the scanned directories',
+  'workspace/team/flows':
+    'likewise — a paired phone lists the saved Flows it can start in a project; the window reads flow/catalog',
+  'workspace/team/preview':
+    'likewise — a paired phone asks what starting a saved Flow would do, and the host keeps the token; the window previews with flow/preview',
+  'workspace/team/receipt':
+    'likewise — a paired phone asks what became of a start whose answer never arrived; the window starts with flow/start-goal and holds the answer',
   'workspace/team/wrap':
     'likewise — the native phone wraps a Team whose Lead result the person accepted; the window wraps through goal/preview and goal/wrap',
   'team/rooms':
