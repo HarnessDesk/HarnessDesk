@@ -14061,13 +14061,16 @@ export class Host {
    */
   readonly #sendAfterStop = new Map<string, string>()
 
-  /** A refusal's reason on its way into the running turn, by conversation. A Stop the person presses meanwhile takes it out. */
-  readonly #reasonJoining = new Map<string, string>()
+  /**
+   * Refusals' reasons on their way into a running turn, by conversation: how many, and when the last one is through, so
+   * each goes in after the one before it. A Stop the person presses meanwhile takes the entry away, and that holds them.
+   */
+  readonly #reasonsJoining = new Map<string, { count: number; last: Promise<void> }>()
 
   /** The person's own Stop holds everything that waits, even a message that was to go next. */
   #personStopHolds(record: SessionRecord): void {
     this.#sendAfterStop.delete(recordKey(record))
-    this.#reasonJoining.delete(recordKey(record))
+    this.#reasonsJoining.delete(recordKey(record))
   }
 
   /**
@@ -14076,29 +14079,51 @@ export class Host {
    * turn ends, however it ends. Never stops anything.
    */
   async #refusalReasonNext(record: SessionRecord, id: string, steer: boolean): Promise<boolean> {
-    const key = recordKey(record)
     if (steer && record.running.size > 0) {
-      this.#reasonJoining.set(key, id)
-      const held = (): boolean => this.#reasonJoining.get(key) !== id
-      try {
-        await this.#sendQueuedNow(record, id, { steer: true, stop: async () => {}, held })
-        if (record.queue.messages.some((message) => message.id === id)) return false
-        // The turn ended as it took the reason: what waited behind it is released, as when the reason goes first.
-        if (record.queue.status === 'paused' && !held()) {
-          this.registry.resumeQueue(record)
-          this.#pushQueue(record)
-          if (!this.#queueBusy(record)) void this.#drain(record)
-        }
-        return true
-      } catch (error) {
-        this.#logger.info('a refusal’s reason waits for the turn to end', { runtime: record.runtime, session: record.session.id, error: describeError(error) })
-        if (held()) return false
-      } finally {
-        if (!held()) this.#reasonJoining.delete(key)
-      }
+      const outcome = await this.#reasonJoins(record, id)
+      if (outcome !== 'refused') return outcome === 'joined'
     }
     await this.#sendQueuedNow(record, id, { steer: false, stop: async () => {} })
     return false
+  }
+
+  async #reasonJoins(record: SessionRecord, id: string): Promise<'joined' | 'waits' | 'refused'> {
+    const key = recordKey(record)
+    const joining = this.#reasonsJoining.get(key) ?? { count: 0, last: Promise.resolve() }
+    this.#reasonsJoining.set(key, joining)
+    joining.count += 1
+    const before = joining.last
+    let through = (): void => {}
+    joining.last = new Promise((resolve) => { through = resolve })
+    const held = (): boolean => this.#reasonsJoining.get(key) !== joining
+    const waits = (): boolean => record.queue.messages.some((message) => message.id === id)
+    if (joining.count > 1) {
+      // Behind the reasons ahead of it, before what was typed earlier, and shown there while it waits.
+      this.registry.moveQueued(record, id, joining.count - 1)
+      this.#pushQueue(record)
+    }
+    try {
+      await before
+      if (held()) return waits() ? 'waits' : 'joined'
+      // The turn that asked is over, and nothing took its place: the reason starts the next one.
+      if (record.running.size === 0 && !this.#sendingNow.has(key)) return 'refused'
+      await this.#sendQueuedNow(record, id, { steer: true, stop: async () => {}, held })
+      if (waits()) return 'waits'
+      // The turn ended as it took the reason: what waited behind it is released, as when the reason goes first.
+      if (record.queue.status === 'paused' && !held()) {
+        this.registry.resumeQueue(record)
+        this.#pushQueue(record)
+        if (!this.#queueBusy(record)) void this.#drain(record)
+      }
+      return 'joined'
+    } catch (error) {
+      this.#logger.info('a refusal’s reason waits for the turn to end', { runtime: record.runtime, session: record.session.id, error: describeError(error) })
+      return held() ? 'waits' : 'refused'
+    } finally {
+      joining.count -= 1
+      if (joining.count === 0 && !held()) this.#reasonsJoining.delete(key)
+      through()
+    }
   }
 
   /** `held` says the person pressed Stop while the message was on its way: then it waits at the head with the rest. */
