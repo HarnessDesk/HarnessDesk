@@ -639,7 +639,7 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
         </Section>
       )}
 
-      {byKind.some(([kind]) => kind === 'tool' || kind === 'command') && <Section title="Display">
+      {byKind.some(([kind]) => kind === 'tool' || kind === 'command') && <Section level="heading" title="Display">
         <Rows><Row title="Tool names" control={<Switch aria-label="Show tool names" checked={wire} onCheckedChange={setWire} />} /></Rows>
       </Section>}
       {byKind.map(([kind, entries]) => (
@@ -683,7 +683,7 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
       <PluginSecrets plugin={plugin} />
 
       {plugin.configSchema && (
-        <Section title="Configuration">
+        <Section level="heading" title="Configuration">
           <Card radius="lg">
             <CardContent>
               <SchemaForm
