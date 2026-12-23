@@ -46,6 +46,11 @@ describe('contract', () => {
 
   it('validates the words a waiting phone and the relay say to each other', () => {
     assert.equal(RelayToPhone.safeParse({ t: 'away' }).success, true)
+    // When the relay saw the desk leave, in its own seconds: a whole number, never negative, and optional.
+    assert.equal(RelayToPhone.safeParse({ t: 'away', since: 1_800_000_000 }).success, true)
+    assert.equal(RelayToPhone.safeParse({ t: 'away', since: -1 }).success, false)
+    assert.equal(RelayToPhone.safeParse({ t: 'away', since: 1.5 }).success, false)
+    assert.equal(RelayToPhone.safeParse({ t: 'away', since: '1800000000' }).success, false)
     assert.equal(RelayToPhone.safeParse({ t: 'here', n: 1 }).success, true)
     assert.equal(RelayToPhone.safeParse({ t: 'here', n: 0xffffffff }).success, true)
     // A `here` always carries the number its `go` must repeat.
@@ -53,7 +58,7 @@ describe('contract', () => {
     assert.equal(RelayToPhone.safeParse({ t: 'here', n: 0 }).success, false)
     assert.equal(RelayToPhone.safeParse({ t: 'here', n: 1.5 }).success, false)
     assert.equal(RelayToPhone.safeParse({ t: 'here', n: 2 ** 32 }).success, false)
-    // Nothing about the desk travels in these words beyond away and here.
+    // Nothing about the desk travels in these words beyond away, when it left, and here.
     assert.equal(RelayToPhone.safeParse({ t: 'open', conn: 1, dev: 'A'.repeat(22) }).success, false)
     assert.equal(PhoneToRelay.safeParse({ t: 'go', n: 3 }).success, true)
     assert.equal(PhoneToRelay.safeParse({ t: 'go' }).success, false)
