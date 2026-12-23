@@ -106,13 +106,6 @@ test('a plugin with a screen keeps out of the sidebar, and shows beside the conv
   for (const title of ['Last build', 'Reports']) await expect(panels.getByText(title, { exact: true })).toBeVisible()
   // Opening it shows what is in it, even in the smallest window it opens in.
   await expect(panels.getByText('Passed', { exact: true })).toBeInViewport()
-  // A plugin's own names are any length: the value starts after the name, not on it.
-  const pair = await panels.locator('[data-slot="key-value-row"]', { hasText: 'Slowest test in the run' }).evaluate(row => {
-    const [name, value] = [...row.children].map(node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect() })
-    return { nameEnds: name!.right, valueStarts: value!.left, valueWidth: value!.width }
-  })
-  expect(pair.nameEnds).toBeLessThan(pair.valueStarts)
-  expect(pair.valueWidth).toBeGreaterThan(0)
   await expect(sidebar.getByText('Launch clip')).toHaveCount(0)
   const details = page.getByRole('complementary', { name: 'Details' })
   await expect(details.getByRole('button', { name: 'Open Clip Maker', exact: true })).toBeVisible()

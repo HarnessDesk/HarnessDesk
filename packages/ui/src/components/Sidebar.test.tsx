@@ -13,7 +13,6 @@ import {
 } from '@harnessdesk/protocol'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
-import { publishComponent } from '../slots/registry'
 import { Sidebar } from './Sidebar'
 import type { Destination } from '../state/destinations'
 
@@ -658,15 +657,4 @@ it.each([false, true])('shows the Lead navigation row only for capability=%s', e
   mount({ leadAvailable: enabled })
   const rows = [...container.querySelectorAll('button')]
   expect(rows.some(row => row.getAttribute('aria-label') === 'Dex')).toBe(enabled)
-})
-
-it('leaves the plugins’ panels out of the column while it lists the settings', () => {
-  publishComponent('fixture.sidebar-panel', () => <span data-testid="plugin-panel">Build monitor</span>)
-  const contributions = [{ kind: 'ui', id: 'fixture-panel', owner: 'fixture#installed', scope: { kind: 'global' }, revision: 1, slot: 'sidebar.panel',
-    label: 'Build monitor', component: 'fixture.sidebar-panel', order: 0, data: {} }] as unknown as AppSnapshot['contributions']
-  mount({ contributions })
-  expect(container.querySelector('[data-testid="plugin-panel"]')).not.toBeNull()
-  mount({ contributions }, null, {}, { section: 'general', onSection: () => {}, onBack: () => {} })
-  expect(container.querySelector('[aria-label="Settings"], [data-left-settings]')).not.toBeNull()
-  expect(container.querySelector('[data-testid="plugin-panel"]')).toBeNull()
 })

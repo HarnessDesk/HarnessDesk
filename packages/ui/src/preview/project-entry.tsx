@@ -51,7 +51,7 @@ const placedPanels = [
     { type: 'markdown', text: 'Three title cards, **four seconds** each.' },
     { type: 'progress', label: 'Rendering', fraction: 0.42, value: '42%' },
   ]),
-  placed('demo.builds', 'Last build', [{ type: 'keyValue', entries: [{ label: 'Result', value: 'Passed' }, { label: 'Slowest test in the run', value: '4.2 s' }] }]),
+  placed('demo.builds', 'Last build', [{ type: 'keyValue', entries: [{ label: 'Result', value: 'Passed' }] }]),
   placed('demo.builds', 'Reports', [{ type: 'list', items: [{ label: 'Coverage' }, { label: 'Bundle size' }] }]),
 ]
 const clipJob = { id: 'job_00000001', plugin: 'demo.clips', kind: 'render', title: 'Render the launch clip', state: 'running', createdAt: 1, startedAt: 1,

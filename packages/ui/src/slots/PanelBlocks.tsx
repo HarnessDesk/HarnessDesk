@@ -398,7 +398,7 @@ export const Block = ({ block, draft }: { block: UiBlock; draft?: CodeDraft }) =
       )
     case 'keyValue':
       return (
-        <KeyValue variant="panel" names="fit" inset={inTool ? 'row' : undefined} className={styles.keyValue}>
+        <KeyValue variant="panel" inset={inTool ? 'row' : undefined} className={styles.keyValue}>
           {block.entries.map((entry, index) => (
             <KeyValueRow key={index} variant="panel" label={entry.label}>{entry.value}</KeyValueRow>
           ))}
