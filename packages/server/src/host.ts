@@ -268,6 +268,8 @@ import { grantedSession, grantedSettings, NO_WORK_FOLDER } from './grants/settin
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { McpStarts } from './mcp-starts.js'
+import { PhoneStarts } from './phone-starts.js'
+import { PhoneFlowDoor } from './phone-flow-door.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
 
 /** An agent's browser call that no conversation owns: nobody can answer for it. */
@@ -1215,6 +1217,8 @@ export class Host {
   readonly #audit: AuditLog
   /** Whether MCP clients may start work, and today's count (`client-starts.json`). */
   readonly #mcpStarts: McpStarts
+  /** Whether a paired phone may start a saved Flow, today's count, and the keys phones sent. */
+  readonly #phoneStarts: PhoneStarts
   /** Which sites an agent's browser tools may act on, as the person answered (`browser-sites.json`). */
   readonly #browserSites: BrowserAccessGate
   /** Sidebar metadata; the transcript store continues to own conversation bodies. */
@@ -1664,6 +1668,7 @@ export class Host {
     })
     this.#audit = new AuditLog(join(this.#state.directory, 'audit.ndjson'))
     this.#mcpStarts = new McpStarts(join(this.#state.directory, 'client-starts.json'))
+    this.#phoneStarts = new PhoneStarts(join(this.#state.directory, 'phone-starts.json'))
     this.#browserSites = new BrowserAccessGate({
       credentials: this.#credentials,
       path: join(this.#state.directory, 'browser-sites.json'),
@@ -8140,6 +8145,15 @@ export class Host {
       harnessDeskAccount: this.#harnessDeskAccount,
       audit: this.#audit,
       mcpStarts: this.#mcpStarts,
+      phoneStarts: {
+        view: () => this.#phoneStarts.view(),
+        // The switch moves what the phone's snapshot says it may do, and no desk event says so: the link builds it again.
+        set: async (revision, patch) => {
+          const view = await this.#phoneStarts.set(revision, patch)
+          this.#phoneLink?.refresh()
+          return view
+        },
+      },
       browserSites: this.#browserSites,
       transcripts: this.#transcripts,
       archive: this.#archive,
@@ -18238,6 +18252,22 @@ export class Host {
       imageInput: id => this.#runtimes.get(id)?.info.capabilities.imageInput === true,
       markPhone: (runtime, id) => this.#sessionIndex.markPhone(runtime, id),
       startTeam: async (root, goal) => (await this.call('goal/start', { root, sentence: `Phone · ${goal}`, checkout: 'isolated' })).goal.id,
+      // The phone's own door to a saved Flow: the catalogue's text, the window's own preview and start, the phone's stamp.
+      flowDoor: new PhoneFlowDoor({
+        starts: this.#phoneStarts,
+        now: () => Date.now(),
+        deskName: () => this.#phoneLink?.state().deskName ?? '',
+        catalog: root => this.#flows.catalog(root),
+        source: (root, id) => this.#flows.catalogSource(root, id),
+        // Attended work with the Flow's own seats: a phone sends no seat choice, and no ceiling a seat cannot hold is waived.
+        preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
+        start: (request, startedBy) => startGoal(this.#context, { ...request, attended: true }, startedBy),
+        runOfRequest: (device, key) => this.#flows.startedFromPhone(device, key),
+        brand: runtime => {
+          const known = this.#runtimes.get(runtime)
+          return known ? brandForRuntime(this.#infoOf(known)) : null
+        },
+      }),
       workspace: this.#phoneWorkspaceView(),
       transcripts: this.#transcripts,
       noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,

@@ -4,6 +4,9 @@ import type { MethodsUnder } from './context.js'
 export const phoneMethods = {
   'phone/state': ctx => ctx.phone.state(),
   'phone/pairing': ctx => ctx.phone.pairing(),
+  // The window only: whether a paired phone may start a saved Flow here, and how many a day.
+  'phone/starts/get': ctx => ctx.phoneStarts.view(),
+  'phone/starts/set': (ctx, params) => ctx.phoneStarts.set(params.revision, params),
   'phone/allow': (ctx, params) => ctx.phone.allow(params.id, params.tiers),
   'phone/deny': (ctx, params) => ctx.phone.deny(params.id),
   'phone/revoke': (ctx, params) => ctx.phone.revoke(params.device),

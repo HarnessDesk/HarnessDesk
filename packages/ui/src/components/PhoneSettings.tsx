@@ -2,7 +2,7 @@ import { FeatureSettings } from './FeatureSettings'
 import { HarnessDeskMobileSection } from './HarnessDeskAccount'
 import { useSnapshot } from '../state/context'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneAlerts, type PhoneAlertsReason, type PhoneDeviceView, type PhoneLinkState, type PhoneRefusalReason, type PhoneRefusalView, type PhonePairing, type PhoneTier, type ScreenState } from '@harnessdesk/protocol'
+import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneAlerts, type PhoneAlertsReason, type PhoneDeviceView, type PhoneLinkState, type PhoneRefusalReason, type PhoneRefusalView, type PhonePairing, type PhoneStartsView, type PhoneTier, type ScreenState } from '@harnessdesk/protocol'
 import { Banner, Button, Chip, CodeText, ConfirmDialog, CopyButton, InlineParts, QrCode, Row, Rows, Section, SectionHead, Spinner, Switch, Text } from '../design'
 
 import { useStore } from '../state/context'
@@ -269,7 +269,26 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
   </Section>
 }
 
-export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, onCopyFailed, screen = null, screenActions, clock = SYSTEM_CLOCK }: {
+const STARTS_LABEL = 'Let paired phones start a saved Flow'
+const STARTS_DESC = 'A paired phone can start a Flow saved in an open project. It runs as a new Team, and its writers work in a checkout of their own.'
+
+/**
+ * The switch that lets a paired phone start a saved Flow as a Team run. Off until the person turns it on here; the
+ * number of starts left today is the one fact on the row that moves.
+ */
+const PhoneStartsSettings = ({ starts, busy, onChange }: {
+  readonly starts: PhoneStartsView
+  readonly busy: boolean
+  readonly onChange: (mayStart: boolean) => void
+}) => <Section title="Start work from a phone">
+  <Rows>
+    <Row title={STARTS_LABEL}
+      desc={starts.mayStart ? `${STARTS_DESC} ${starts.remaining} of ${starts.dailyStarts} starts left today.` : STARTS_DESC}
+      control={<Switch aria-label={STARTS_LABEL} checked={starts.mayStart} disabled={busy} onCheckedChange={checked => onChange(checked)} />} />
+  </Rows>
+</Section>
+
+export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, onCopyFailed, screen = null, screenActions, starts = null, onStarts, clock = SYSTEM_CLOCK }: {
   readonly state: PhoneLinkState
   readonly pairing: PhonePairing | null
   readonly error: string | null
@@ -280,6 +299,9 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
   readonly onCopyFailed?: () => void
   readonly screen?: ScreenState | null
   readonly screenActions?: PhoneScreenActions
+  /** Whether a paired phone may start a saved Flow, as the host holds it; the row is left out until it is read. */
+  readonly starts?: PhoneStartsView | null
+  readonly onStarts?: (mayStart: boolean) => void
   /** Where the countdown reads the time; the system clock unless a test hands it one. */
   readonly clock?: PairingClock
 }) => {
@@ -332,6 +354,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
         <Row key={device.id} title={device.name} titleChip={<Chip tone="neutral" title={tiersTitle(device.tiers)}>{tiersText(device.tiers)}</Chip>} desc={device.alerts ? `${connection(device, clock.now())}. ${alertsWhileClosed(device.alerts)}` : connection(device, clock.now())}
           control={<Button variant="destructive" disabled={busy} onClick={() => setRemoving(device)}>Remove</Button>} />)}</Rows>}
     </Section>
+    {starts && onStarts && <PhoneStartsSettings starts={starts} busy={busy} onChange={onStarts} />}
     {screenActions && <PhoneScreenSettings screen={screen} devices={state.devices} busy={busy} actions={screenActions} />}
     {removing && <ConfirmDialog title={`Remove ${removing.name}?`} confirmLabel="Remove phone" cancelLabel="Keep phone" tone="destructive" busy={busy}
       onConfirm={() => { onRevoke(removing); setRemoving(null) }} onCancel={() => setRemoving(null)}>
@@ -344,6 +367,7 @@ const usePhone = () => {
   const store = useStore()
   const state = useSyncExternalStore(store.phone.subscribe, () => store.phone.state)
   const screen = useSyncExternalStore(store.phone.subscribe, () => store.phone.screen)
+  const starts = useSyncExternalStore(store.phone.subscribe, () => store.phone.starts)
   const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [pairing, setPairing] = useState<PhonePairing | null>(null)
   // Subscribed, not read in passing: a reset that ends on the same state would otherwise let React bail out of the
   // render and skip the effects keyed on it.
@@ -353,7 +377,7 @@ const usePhone = () => {
     setBusy(true); setError(null)
     try { await action() } catch (cause) { setError(refusal(cause)) } finally { setBusy(false) }
   }
-  return { store, state, screen, error, setError, busy, pairing, setPairing, run, generation }
+  return { store, state, screen, starts, error, setError, busy, pairing, setPairing, run, generation }
 }
 
 const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
@@ -365,7 +389,7 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
   readonly codeAsked?: boolean
   readonly onCodeAsked?: () => void
 }) => {
-  const { store, state, screen, error, setError, busy, pairing, setPairing, run, generation } = usePhone(), active = useDestinationActive()
+  const { store, state, screen, starts, error, setError, busy, pairing, setPairing, run, generation } = usePhone(), active = useDestinationActive()
   const [turning, setTurning] = useState<boolean | null>(null)
   // The generation whose first read of the link has come back. Until then `state` can be an earlier one (another
   // page's, or a state pushed before this mount), whose phones are not yet this link's.
@@ -392,7 +416,8 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
     const read = (what: () => Promise<unknown>) => { void what().catch(cause => { if (current) setError(refusal(cause)) }) }
     read(() => store.phone.refresh().then(() => { if (current) setReadIn(generation) }))
     // Grants change in System Settings, outside this window: read them again whenever the window comes back.
-    const reread = () => read(() => store.phone.refreshScreen())
+    // The day's count moves while the window is away (a phone started something), so it is read again with the grants.
+    const reread = () => { read(() => store.phone.refreshScreen()); read(() => store.phone.refreshStarts()) }
     reread()
     window.addEventListener('focus', reread)
     return () => { current = false; window.removeEventListener('focus', reread) }
@@ -402,6 +427,7 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
     onPair={() => void run(async () => setPairing(await store.phone.pairing()))}
     onCopyFailed={() => store.notice('warning', 'Could not copy to the clipboard.')}
     onRevoke={device => void run(() => store.phone.revoke(device.id))}
+    starts={starts} onStarts={mayStart => void run(() => store.phone.setMayStart(mayStart))}
     screen={screen} screenActions={{
       turning,
       onEnable: enabled => { setTurning(enabled); void run(() => store.phone.setScreenEnabled(enabled)).finally(() => setTurning(null)) },

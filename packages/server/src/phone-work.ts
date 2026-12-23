@@ -19,6 +19,7 @@ import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scr
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
 import type { StateStore } from './state.js'
+import type { PhoneCallerDevice, PhoneFlowDoor } from './phone-flow-door.js'
 import type { PhoneWorkspace } from './phone-workspace.js'
 import type { TranscriptStore } from './transcripts.js'
 
@@ -118,6 +119,8 @@ export const deskPhoneProjectRoots = (state: StateStore, platform: NodeJS.Platfo
 export interface PhoneWorkPorts {
   readonly markPhone?: (runtime: RuntimeId, id: SessionId) => void
   readonly startTeam?: (root: string, goal: string) => Promise<string>
+  /** The phone's door to a saved Flow (`PhoneFlowDoor`): absent on a host that cannot start one for a phone. */
+  readonly flowDoor?: PhoneFlowDoor
   readonly checkAccount?: (id: RuntimeId) => Promise<void>
   readonly imageInput?: (id: RuntimeId) => boolean
   readonly agentProblem?: (id: RuntimeId) => string | undefined
@@ -726,6 +729,8 @@ export class PhoneWork {
     try { pluginJobs = this.#ports.pluginJobs?.() ?? null } catch { /* A jobs list that cannot be read shows no rows. */ }
     let projects: string[] = []
     try { projects = [...this.#projectNames()].filter(([, roots]) => roots.length === 1).map(([name]) => name).sort().slice(0, 50) } catch { /* Unreadable admission metadata is not a project choice. */ }
+    // The person's switch, read fresh: off is said as false, so a phone offers the plan path only and says why.
+    const startFlow = this.#ports.flowDoor ? await this.#ports.flowDoor.enabled().catch(() => false) && projects.length > 0 : undefined
     return {
       deskName: scrub(this.#ports.deskName(), 60) || 'Desk',
       items, projects,
@@ -738,7 +743,7 @@ export class PhoneWork {
       ...(pluginJobs ? { pluginJobs } : {}),
       models, agents, flows: this.#ports.startTeam && projects.length > 0 ? [{ id: 'plan', name: 'Plan on desktop', seats: [] }] : [], commands: [],
       ...(startDefaults && Object.keys(startDefaults).length ? { startDefaults } : {}),
-      capabilities: { ...CAPABILITIES, attach: ids.some(id => this.#ports.imageInput?.(id)), startTeam: !!this.#ports.startTeam && projects.length > 0, choosePermissions: this.#ports.setOption !== undefined && this.#ports.liveOptions !== undefined, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: agents.some(agent => agent.models.length > 0 || agent.loading) || models.length > 0, chooseAgent: agents.length > 1 },
+      capabilities: { ...CAPABILITIES, attach: ids.some(id => this.#ports.imageInput?.(id)), startTeam: !!this.#ports.startTeam && projects.length > 0, ...(startFlow === undefined ? {} : { startFlow }), choosePermissions: this.#ports.setOption !== undefined && this.#ports.liveOptions !== undefined, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: agents.some(agent => agent.models.length > 0 || agent.loading) || models.length > 0, chooseAgent: agents.length > 1 },
       threads: [],
     }
   }
@@ -945,10 +950,61 @@ export class PhoneWork {
   }
 
   async teamStart(params: HostParams<'workspace/team/start'>): Promise<HostResult<'workspace/team/start'>> {
+    // A saved Flow started as a Team run: any Flow but the plan path, and the plan path's name when it carries a key.
+    if (params.flow !== 'plan' || params.key !== undefined) return this.#flowStart(params)
     const roots = this.#projectNames().get(params.project)
-    if (!this.#ports.startTeam || params.flow !== 'plan' || roots?.length !== 1 || !params.goal.trim())
+    if (!this.#ports.startTeam || roots?.length !== 1 || !params.goal.trim())
       return refuse('Choose a current project and enter a team goal.')
     return guarded(async () => ({ id: await this.#ports.startTeam!(roots[0]!, params.goal.trim()) }))
+  }
+
+  /** The one admitted root a project name stands for now, or null when none or several do. */
+  #projectRoot(project: string): string | null {
+    try {
+      const roots = this.#projectNames().get(project)
+      return roots?.length === 1 ? roots[0]! : null
+    } catch { return null }
+  }
+
+  /**
+   * The paired phone a call came from, as the link filled it in: its own id and the name it is called. The window
+   * sends neither, and a saved Flow is not started this way from there.
+   */
+  #caller(params: { readonly device?: { readonly label: string }; readonly phone?: string }): PhoneCallerDevice {
+    if (!params.phone) return refuse('Only a paired phone starts a saved Flow this way.')
+    return { id: params.phone, name: params.device?.label ?? 'Phone' }
+  }
+
+  #door(): PhoneFlowDoor {
+    return this.#ports.flowDoor ?? refuse('This computer cannot start a saved Flow for a phone.')
+  }
+
+  static readonly #PROJECT_GONE = { problem: 'That project is not open on the computer now, or more than one has its name.', code: 'projectGone' as const }
+
+  async teamFlows(params: HostParams<'workspace/team/flows'>): Promise<HostResult<'workspace/team/flows'>> {
+    const door = this.#door(), root = this.#projectRoot(params.project)
+    // The switch is said first: an off desk says so whatever project the phone named.
+    if (!await door.enabled()) return door.flows('')
+    if (root === null) return { flows: [], ...PhoneWork.#PROJECT_GONE }
+    return door.flows(root)
+  }
+
+  async teamPreview(params: HostParams<'workspace/team/preview'>): Promise<HostResult<'workspace/team/preview'>> {
+    const door = this.#door(), device = this.#caller(params), root = this.#projectRoot(params.project)
+    if (root === null && await door.enabled()) return { key: params.key, ...PhoneWork.#PROJECT_GONE }
+    return door.preview(device, root ?? '', params.project, params)
+  }
+
+  async #flowStart(params: HostParams<'workspace/team/start'>): Promise<HostResult<'workspace/team/start'>> {
+    const door = this.#door(), device = this.#caller(params)
+    if (params.key === undefined) return refuse('A saved Flow starts from a preview: send the key it was previewed with.')
+    const root = this.#projectRoot(params.project)
+    // A key already answered is answered again whatever became of the project since.
+    return door.start(device, root, params.project, { flow: params.flow, goal: params.goal, key: params.key })
+  }
+
+  async teamReceipt(params: HostParams<'workspace/team/receipt'>): Promise<HostResult<'workspace/team/receipt'>> {
+    return this.#door().receipt(this.#caller(params), params.key)
   }
 
   #content(params: { text: string; images?: readonly string[] }): UserContent[] {

@@ -4,6 +4,7 @@ import { ActionError, Button, Chip, EmptyState, Menu, MenuLabel, MenuToggle, Sum
 import { elapsedSince } from '../lib/clock'
 import { formatMeterUsd, originSubject, triggerGroupingWords } from '../lib/intake'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
+import { runOrigin } from '../lib/run-origin'
 import { formatAge } from '../lib/usage'
 import type { FindingsListState } from '../lib/findings'
 import { usePane, useSnapshot, useStore } from '../state/context'
@@ -207,6 +208,7 @@ export const TeamRuns = ({ runs, findings, ledger, origin, triggerTeam, trigger,
               <Text role="subject" as="span" className="block" truncate title={title(run)}>
                 {/* Who started it is a state that fits in a word: a chip at the head of the title's own line, kept whole as the title gives way. */}
                 {run.startedBy?.via === 'mcp' && <><Chip tone="neutral" title={`Started by ${sanitizeText(run.startedBy.client)} through an MCP client`}>MCP</Chip>{' '}</>}
+                {run.startedBy?.via === 'phone' && <><Chip tone="neutral" title={runOrigin(run, undefined) ?? undefined}>Phone</Chip>{' '}</>}
                 {title(run)}
               </Text>
             </Button>

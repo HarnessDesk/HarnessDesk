@@ -600,6 +600,11 @@ export class ExecutionFiles {
 
 export const sourceDigest = (source: string): string => createHash('sha256').update(source).digest('hex')
 
+/** The origin stamp as a run keeps it: only the fields its door's stamp has, copied one by one, never a request's own object. */
+const startedByOf = (by: NonNullable<FlowExecution['startedBy']>): NonNullable<FlowExecution['startedBy']> => by.via === 'phone'
+  ? { via: 'phone', client: by.client, ...(by.name ? { name: by.name } : {}), ...(by.request ? { request: by.request } : {}) }
+  : { via: by.via, client: by.client }
+
 /** Same parsed value, same identity: object key order and YAML formatting are not revisions. Rule order is. */
 export const flowRevision = (document: FlowDocument): string => sourceDigest(JSON.stringify(document, (_key, raw: unknown) => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw
@@ -3352,7 +3357,7 @@ export class FlowExecutions {
       ...(request.requireHeld ? { requireHeld: true as const } : {}),
       ...(request.goal ? { reserving: { goal: request.goal.id, revision: request.goal.revision } } : {}),
       ...(request.target ? { target: request.target } : {}),
-      ...(request.startedBy ? { startedBy: { via: request.startedBy.via, client: request.startedBy.client } } : {}),
+      ...(request.startedBy ? { startedBy: startedByOf(request.startedBy) } : {}),
     }
     try {
       if (policy.base) run = await this.#fetchBase(run, request.cwd ?? request.root, policy.base)

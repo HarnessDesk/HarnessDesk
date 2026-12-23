@@ -791,3 +791,48 @@ it('a device-tried notice can be closed, stays closed on a later visit, and come
   again.render({ ...refused, refusals: [...refused.refusals, { reason: 'not-paired', at: Date.now(), name: null }] })
   expect(again.box.textContent).toContain('A device tried to connect')
 })
+
+const STARTS = 'Let paired phones start a saved Flow'
+const startsOff = { version: 1 as const, revision: 0, mayStart: false, dailyStarts: 10, day: '2026-12-23', started: 0, remaining: 10 }
+const mountStarts = (starts: typeof startsOff | null) => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box), onStarts = vi.fn()
+  act(() => root.render(<PhoneSettings state={{ ...linked, pending: [] }} pairing={null} error={null} busy={false} onPair={vi.fn()} onRevoke={vi.fn()} starts={starts} onStarts={onStarts} />))
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  return { box, onStarts }
+}
+
+it('starting a saved Flow from a phone is off until the person turns it on, and the row says what is left of the day once on', () => {
+  const off = mountStarts(startsOff)
+  const control = off.box.querySelector(`[aria-label="${STARTS}"]`)!
+  expect(control.getAttribute('aria-checked')).toBe('false')
+  expect(off.box.textContent).toContain('checkout of their own')
+  expect(off.box.textContent).not.toContain('starts left today')
+  toggle(STARTS, off.box)
+  expect(off.onStarts).toHaveBeenCalledWith(true)
+  const on = mountStarts({ ...startsOff, revision: 1, mayStart: true, started: 3, remaining: 7 })
+  expect(on.box.querySelector(`[aria-label="${STARTS}"]`)!.getAttribute('aria-checked')).toBe('true')
+  expect(on.box.textContent).toContain('7 of 10 starts left today.')
+  toggle(STARTS, on.box)
+  expect(on.onStarts).toHaveBeenCalledWith(false)
+  // Until the host's answer is read the row is left out: the page never shows a switch it has not read.
+  expect(mountStarts(null).box.querySelector(`[aria-label="${STARTS}"]`)).toBeNull()
+})
+
+it('the switch is saved against the revision the window read, and read again when the page comes back', async () => {
+  const sent: { method: string; params: unknown }[] = []
+  let held = { ...startsOff }
+  const phone = createPhoneState({ request: (async (method: string, params: unknown) => {
+    sent.push({ method, params })
+    if (method === 'phone/starts/set') held = { ...held, revision: held.revision + 1, mayStart: (params as { mayStart: boolean }).mayStart }
+    return held
+  }) as never })
+  expect(phone.starts).toBeNull()
+  await phone.refreshStarts()
+  expect(phone.starts?.mayStart).toBe(false)
+  await phone.setMayStart(true)
+  expect(sent.at(-1)).toEqual({ method: 'phone/starts/set', params: { revision: 0, mayStart: true } })
+  expect(phone.starts).toMatchObject({ revision: 1, mayStart: true })
+  phone.reset()
+  expect(phone.starts).toBeNull()
+})
