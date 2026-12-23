@@ -6,10 +6,11 @@ export type ProgramStream = 'stdout' | 'stderr'
 export type ProgramOutput = (text: string, stream: ProgramStream) => void | Promise<void>
 
 /**
- * Hands on what a program writes while it runs, in the order it came and in
- * whole characters. What comes while one piece is being taken is joined into
- * the next, so a program that writes a character at a time does not become a
- * message each, and a slow taker is not sent more than it can take.
+ * Hands on what a program writes while it runs, in whole characters and each
+ * stream in the order it came. What comes while one piece is being taken is
+ * joined into the next of its stream, so at most one piece of each waits: a
+ * program that writes a character at a time does not become a message each,
+ * and a slow taker cannot hold the program's answer back by more than that.
  */
 export class LiveOutput {
   readonly #decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') }
@@ -30,8 +31,8 @@ export class LiveOutput {
 
   #add(stream: ProgramStream, text: string): void {
     if (text === '') return
-    const last = this.#waiting.at(-1)
-    if (last?.stream === stream) last.text += text
+    const next = this.#waiting.find((one) => one.stream === stream)
+    if (next) next.text += text
     else this.#waiting.push({ stream, text })
     this.#taking ??= this.#drain()
   }

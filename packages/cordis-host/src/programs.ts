@@ -25,8 +25,9 @@ export interface ProgramRunOptions extends ShellOptions {
   readonly env?: Readonly<Record<string, string>>
   /**
    * Called with what the program writes, as it writes it: pieces of text, not
-   * lines. The answer still holds all of it. If this throws, it is not called
-   * again, and `run` throws the same once the program has ended.
+   * lines. The answer still holds all of it. A promise it returns is not
+   * waited for. If this throws, or that promise is rejected before the program
+   * has ended, it is not called again and `run` throws the same at the end.
    */
   readonly onOutput?: (text: string, stream: ProgramStream) => void
 }
@@ -53,10 +54,12 @@ defineProposal(
       // In the caller's own context: from another process the pieces arrive outside it.
       const take = onOutput && AsyncLocalStorage.bind((text: string, stream: ProgramStream): void => {
         if (thrown) return
+        const failed = (error: unknown): void => { thrown ??= { error } }
         try {
-          onOutput(text, stream)
+          // Its rejection is taken here, or it would end the process as one nobody handled.
+          Promise.resolve<unknown>(onOutput(text, stream)).catch(failed)
         } catch (error) {
-          thrown = { error }
+          failed(error)
         }
       })
       const broker = capabilityBroker()

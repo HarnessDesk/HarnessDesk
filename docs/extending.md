@@ -169,7 +169,7 @@ other program is refused, for `ctx.shell.run` and `ctx.programs.run` alike.
 
 - A program is a name, as in [`requires`](#what-a-plugin-needs-of-the-computer),
   never a path, and the desk looks it up on its own PATH. A file of that name
-  in the project is not found. On Windows it is an `.exe` or a `.com`; a `.cmd`
+  inside the project is passed over, even where the PATH leads to it. On Windows it is an `.exe` or a `.com`; a `.cmd`
   or `.bat` file needs `shell: true`.
 - What a named program goes on to start is not checked, and the review says so.
   Many can be told to start another: `sh`, `node` and `make` by design, `git`
@@ -204,8 +204,10 @@ async run(input, job) {
   the running job's own folder, which needs `storage`.
 - `onOutput(text, stream)` gets what the program writes while it runs, and
   `stream` is `stdout` or `stderr`. A piece is text, not a line: keep the end of
-  one that stops half way. A callback that throws is not called again, and
-  `run` throws the same error once the program has ended.
+  one that stops half way. Each stream comes in order; the two are not timed
+  against each other. A callback that throws, or whose promise is rejected
+  while the program runs, is not called again, and `run` throws the same error
+  once the program has ended.
 - The answer and its limits are those of `ctx.shell.run`: `{ stdout, stderr,
   exitCode }`, 30 seconds unless `timeoutMs` says otherwise, and 16 MB from each
   stream. Every piece has been handed over before it comes.

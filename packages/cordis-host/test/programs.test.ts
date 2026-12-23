@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -57,12 +57,16 @@ test('a grant that names programs runs those by name, and nothing else', posix, 
 })
 
 test('a named program is the one on the host’s own path, never one beside the project', posix, async (t) => {
-  const { project, bin, program, host } = await setup(t)
+  const { base, project, bin, program, host } = await setup(t)
   await program(project, 'render', 'echo planted')
   await program(join(project, 'tools'), 'render', 'echo planted')
   const plugin = host({ programs: ['render'] }, { path: ['', '.', 'tools', './tools', bin].join(delimiter) })
   assert.equal((await plugin.serve(run('render'), undefined) as Ran).stdout, 'render \n')
-  const without = host({ programs: ['render'] }, { path: ['', '.', 'tools'].join(delimiter) })
+  // A folder of the project on the path, written out or reached by a link from outside it, is passed over as well.
+  await symlink(join(project, 'tools', 'render'), join(base, 'jobs', 'render'))
+  const inside = host({ programs: ['render'] }, { path: [join(project, 'tools'), join(base, 'jobs'), bin].join(delimiter) })
+  assert.equal((await inside.serve(run('render'), undefined) as Ran).stdout, 'render \n')
+  const without = host({ programs: ['render'] }, { path: ['', '.', 'tools', join(project, 'tools')].join(delimiter) })
   const ran = await without.serve(run('render'), undefined) as Ran
   assert.equal(ran.exitCode, -1)
   assert.match(ran.stderr, /^render could not be run \(ENOENT\)$/)
@@ -173,7 +177,18 @@ test('a taker that is slow is sent one piece at a time, and one that fails stops
   live.write('stdout', Buffer.from('last'))
   await live.end()
   assert.equal(most, 1)
-  assert.deepEqual(taken, ['stdout:0;', `stdout:${Array.from({ length: 199 }, (_, at) => `${at + 1};`).join('')}`, 'stderr:warn', 'stdout:last'])
+  assert.deepEqual(taken, ['stdout:0;', `stdout:${Array.from({ length: 199 }, (_, at) => `${at + 1};`).join('')}last`, 'stderr:warn'])
+})
+
+test('a program that writes to both streams in turn leaves at most one piece of each waiting', async () => {
+  const taken: string[] = []
+  const live = new LiveOutput(async (text, stream) => {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    taken.push(`${stream}:${text}`)
+  })
+  for (let at = 0; at < 2000; at += 1) live.write(at % 2 ? 'stderr' : 'stdout', Buffer.from('x'))
+  await live.end()
+  assert.deepEqual(taken, ['stdout:x', `stderr:${'x'.repeat(1000)}`, `stdout:${'x'.repeat(999)}`])
 })
 
 test('a request that is not one is refused as malformed', async (t) => {
@@ -205,13 +220,15 @@ test('ctx.programs in a built-in plugin: the same runner, and a callback that th
   } as HarnessPlugin)
   const { programs } = seen!
   const heard: string[] = []
-  const ran = await programs.run('sh', ['-c', 'echo "$WORD"; exit 3'], { env: { WORD: 'said' }, onOutput: (text, stream) => heard.push(`${stream}:${text}`) })
+  const ran = await programs.run('sh', ['-c', 'echo "$WORD"; exit 3'], { env: { WORD: 'said' }, onOutput: (text, stream) => { heard.push(`${stream}:${text}`) } })
   assert.deepEqual(ran, { stdout: 'said\n', stderr: '', exitCode: 3 })
   assert.deepEqual(heard, ['stdout:said\n'])
   await assert.rejects(programs.run('git', ['status']), /this plugin may run only sh/)
   let calls = 0
   await assert.rejects(programs.run('sh', ['-c', 'echo a; sleep 0.1; echo b'], { onOutput: () => { calls += 1; throw new Error('mine') } }), /mine/)
   assert.equal(calls, 1)
+  await assert.rejects(programs.run('sh', ['-c', 'echo a; sleep 0.1; echo b'], { onOutput: async () => { calls += 1; throw new Error('mine too') } }), /mine too/)
+  assert.equal(calls, 2, 'a rejected promise is the same as a throw, and ends no process')
 })
 
 test('a manifest names programs and variables, and one that does not read is refused whole', () => {

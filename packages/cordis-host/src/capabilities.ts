@@ -473,14 +473,19 @@ const ownVariables = (owner: RegisteredPlugin, env: Readonly<Record<string, stri
 
 /**
  * Where a program a grant names is: the first of that name on the host's
- * PATH. An entry that is not a full path is passed over, since it would be
- * read from the folder the program runs in, which the plugin may write to.
+ * PATH that is in none of `folders`, which the plugin may write to. An entry
+ * that is not a full path is passed over too, since it would be read from
+ * the folder the program runs in.
  */
-const namedProgram = (command: string, env: NodeJS.ProcessEnv): string | null => {
+const namedProgram = (command: string, env: NodeJS.ProcessEnv, folders: readonly string[]): string | null => {
   const path = Object.entries(env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? ''
-  const full = path.split(delimiter).filter((entry) => isAbsolute(entry.replace(/^"(.*)"$/, '$1')))
-  // On Windows, only what starts without a shell.
-  return whichOnPath(command, { env: { PATH: full.join(delimiter), PATHEXT: '.COM;.EXE' } })
+  for (const entry of path.split(delimiter)) {
+    if (!isAbsolute(entry.replace(/^"(.*)"$/, '$1'))) continue
+    // On Windows, only what starts without a shell.
+    const found = whichOnPath(command, { env: { PATH: entry, PATHEXT: '.COM;.EXE' } })
+    if (found !== null && !folders.some((folder) => pathWithin(folder, found))) return found
+  }
+  return null
 }
 
 /** Runs a program for a plugin that declares `shell`. */
@@ -545,7 +550,9 @@ const runProgram = async (
   })
   // Gateway credential configuration is never inherited by a plugin shell.
   const env = Object.fromEntries(Object.entries(host.env ?? process.env).filter(([key]) => !/^(?:GH_TOKEN|GITHUB_TOKEN|GIT_ASKPASS|SSH_ASKPASS|GIT_CONFIG.*|GIT_CREDENTIAL.*)$/i.test(key)))
-  const program = covers === 'named' ? namedProgram(command, env) : command
+  const program = covers === 'named'
+    ? namedProgram(command, env, [root, runtime.workspace.root, cwd].filter((folder) => typeof folder === 'string'))
+    : command
   if (program === null) return without('', '', `${named} could not be run (ENOENT)`)
   const live = own?.output && new LiveOutput(own.output)
   // A program a job started ends with the job's Stop, as well as with its process.
