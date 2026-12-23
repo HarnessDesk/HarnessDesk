@@ -60,6 +60,7 @@ Every change is listed below.
 - Open conversation on a stopped seat opens that seat's conversation.
 - Long folder, branch, Agent and Flow names stay on one line in the side panel and show whole on hover.
 - The notice about an account that could not be opened can be closed.
+- The offer to unarchive a conversation names it, and an address inside a command you send stays as you typed it.
 - On Linux, a one-line commit from an agent keeps its co-author credit apart from its subject, and code uses a monospace font that is installed.
 - Opening a plugin, a skill, an agent or a flow from far down its list starts at the top of its page, and going back finds the list where you left it.
 - **A phone can answer when an agent wants to start a server.** Its Allow once was refused, so the agent waited until somebody reached the desk. The question now has an Allow once for that start, and the phone shows the command.

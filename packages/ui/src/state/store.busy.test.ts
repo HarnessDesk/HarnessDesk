@@ -124,6 +124,13 @@ describe('opening a conversation its agent has archived', () => {
     expect(asked.indexOf('session/archive')).toBeLessThan(asked.indexOf('session/resume'))
   })
 
+  it('names the conversation, since the notice stays while the person looks at another one', async () => {
+    answers['session/read'] = session({ title: 'Add a dark look' })
+    refusals['session/resume'] = Object.assign(new Error('This conversation is archived in Codex. Unarchive it to continue it.'), { code: 'sessionArchived' })
+    await store.openSession(ID, { runtime: RUNTIME })
+    expect(store.getSnapshot().notices.at(-1)?.message).toBe('“Add a dark look” is archived in Codex. Unarchive it to continue it.')
+  })
+
   it('makes the offer once however often it is opened, and takes it away when it opens', async () => {
     answers['session/read'] = session()
     refusals['session/resume'] = Object.assign(new Error('This conversation is archived in Codex.'), { code: 'sessionArchived' })
