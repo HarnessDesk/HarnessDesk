@@ -62,13 +62,14 @@ const click = async (): Promise<void> => {
 }
 
 describe('tables in prose', () => {
-  it('keeps focus on the same table when a list gains paragraph wrappers', () => {
+  it.each(['', '\n  | b.ts | 7 |'])('keeps focus on the same table when a list gains paragraph wrappers after %j', row => {
     const start = '- Results\n  ' + TABLE.replaceAll('\n', '\n  ')
     render(start)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
     copyButton()!.focus()
     expect(document.activeElement).toBe(copyButton())
-    render(start + '\n\n- Next step')
+    render(start + row + '\n\n- Next step')
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(row ? 3 : 2)
     expect(container.querySelector('li > p')?.textContent).toBe('Results')
     expect(copyButton()).not.toBeNull()
     expect(document.activeElement).toBe(copyButton())

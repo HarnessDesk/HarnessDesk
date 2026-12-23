@@ -372,7 +372,7 @@ const patchMarkdown = (host: ParentNode, before: ParentNode, after: ParentNode):
 // every following block in that item. Identify the action by what it
 // opens or copies, independently of links resolved elsewhere in the reply.
 const markdownFocusTarget = (
-  host: HTMLElement, focused: Element, beforeLinks: readonly string[], afterLinks: readonly string[],
+  host: HTMLElement, focused: Element, beforeLinks: readonly string[], afterLinks: readonly string[], appending: boolean,
 ): (() => HTMLElement | undefined) | undefined => {
   let selector: string
   let matches: (candidate: HTMLElement) => boolean
@@ -399,16 +399,16 @@ const markdownFocusTarget = (
     selector = 'button[data-copy-code]'
     const source = (button: Element) => button.closest('[data-code-block]')?.querySelector('pre code')?.textContent
     const code = source(focused)
-    matches = candidate => code != null && source(candidate) === code
+    matches = candidate => appending || (code != null && source(candidate) === code)
   } else if (focused.matches('button[data-copy-table]')) {
     selector = 'button[data-copy-table]'
     const table = (button: Element) => button.closest('[data-table-block]')?.querySelector('table')
     const original = table(focused)
-    matches = candidate => original?.isEqualNode(table(candidate) ?? null) === true
+    matches = candidate => appending || original?.isEqualNode(table(candidate) ?? null) === true
   } else return undefined
 
-  // A parent gaining a paragraph can replace an entire nested list.
-  // Appending bullets preserves the order of the preceding list items.
+  // Appending to the same source preserves the order of the blocks in
+  // each item. A table can gain rows in the very update that rewraps it.
   const item = focused.closest('li')
   const itemIndex = item ? Array.from(host.querySelectorAll('li')).indexOf(item) : -1
   const controls = (scope: HTMLElement) => Array.from(scope.querySelectorAll<HTMLElement>(selector))
@@ -493,7 +493,7 @@ export const Markdown = ({
   const theme = useTheme()
   const [grammars, setGrammars] = useState(0)
   const prose = useRef<HTMLDivElement>(null)
-  const previousMarkup = useRef<{ html: string; links: string[]; hasDiagrams: boolean; streaming: boolean } | undefined>(undefined)
+  const previousMarkup = useRef<{ text: string; html: string; links: string[]; hasDiagrams: boolean; streaming: boolean } | undefined>(undefined)
   const restoreReadingPosition = useRef<(() => void) | undefined>(undefined)
   const [mounts, setMounts] = useState<HTMLDivElement[]>([])
   const mountedSlots = useRef(mounts)
@@ -543,7 +543,7 @@ export const Markdown = ({
     const host = prose.current
     if (!host) return
     const previous = previousMarkup.current
-    previousMarkup.current = { html: markup, links, hasDiagrams: diagrams.length > 0, streaming }
+    previousMarkup.current = { text, html: markup, links, hasDiagrams: diagrams.length > 0, streaming }
     if (previous?.html === markup) return
     if (previous?.streaming && !streaming && diagrams.length > 0) {
       restoreReadingPosition.current = keepReadingPosition(host)
@@ -569,7 +569,7 @@ export const Markdown = ({
       const after = host.ownerDocument.createElement('template')
       before.innerHTML = previous.html
       after.innerHTML = markup
-      const findTarget = focused && markdownFocusTarget(host, focused, previous.links, links)
+      const findTarget = focused && markdownFocusTarget(host, focused, previous.links, links, text.startsWith(previous.text))
       const reveal = focused && findTarget && keepFocusVisible(focused)
       patchMarkdown(host, before.content, after.content)
       const active = host.ownerDocument.activeElement
@@ -589,7 +589,7 @@ export const Markdown = ({
       mountedSlots.current = slots
       setMounts(slots)
     }
-  }, [markup, diagrams.length, streaming, links])
+  }, [text, markup, diagrams.length, streaming, links])
 
   useLayoutEffect(() => {
     if (mounts !== mountedSlots.current) return

@@ -667,6 +667,8 @@ const useFloatingRail = (floating: boolean, shell: RefObject<HTMLDivElement | nu
     element.addEventListener('pointerdown', press)
     element.addEventListener('focusin', focus)
     element.addEventListener('focusout', blur)
+    // Narrowing the window can float Details over an already focused link.
+    focus()
     return () => {
       blur()
       element.removeEventListener('pointerdown', press)

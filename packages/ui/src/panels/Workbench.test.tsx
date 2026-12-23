@@ -206,7 +206,11 @@ const rig = (build: (start: Model) => Model = (start) => start, extra: Partial<A
     ...actions,
     workSubject: () => fixedSubject(snapshot.layout),
   } as unknown as AppStore
-  return { store, actions, get snapshot() { return snapshot } }
+  const resizeWindow = (windowWidth: number) => {
+    snapshot = { ...snapshot, windowWidth }
+    for (const listener of listeners) listener()
+  }
+  return { store, actions, resizeWindow, get snapshot() { return snapshot } }
 }
 
 const render = (store: AppStore): void => {
@@ -1549,8 +1553,8 @@ it('a page rail floats when the terminal pane the page keeps leaves the column t
   }
 })
 
-it('puts floating Details away only when it covers the keyboard target in a conversation', async () => {
-  const harness = rig(start => ({ ...start, navigation: { ...start.navigation, current: { kind: 'lead' } } }), { windowWidth: 900 })
+it.each([900, 1440])('puts floating Details away only when it covers the keyboard target starting at %ipx', async windowWidth => {
+  const harness = rig(start => ({ ...start, navigation: { ...start.navigation, current: { kind: 'lead' } } }), { windowWidth })
   const Page = () => {
     useWorkDetails('destination:lead', <div>Details</div>)
     return <div data-live-transcript><a href="/guide">Guide</a><a href="/report">Report</a></div>
@@ -1572,9 +1576,12 @@ it('puts floating Details away only when it covers the keyboard target in a conv
     draw()
   }
   try {
+    expect(shell.dataset.railFloats).toBe(String(windowWidth === 900))
     await focus(guide, guide)
     expect(shell.dataset.railOpen).toBe('true')
     await focus(report, report)
+    if (windowWidth > 900) act(() => harness.resizeWindow(900))
+    expect(shell.dataset.railFloats).toBe('true')
     expect(shell.dataset.railOpen).toBe('true')
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => rail })
     await act(async () => {
