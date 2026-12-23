@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Cards share one corner.** Cards in Settings, the right panel, the Dashboard, boards and Flows are slightly rounder and now all the same. In Settings › Appearance, each theme picture sits evenly inside its card.
 - **Dialogs match the menus.** They have the same corner and a lighter shadow, and the thin line around a dialog no longer stops at its buttons. The Square and Round choices in Settings › Appearance change them too.
 - **Menus have softer, rounder corners.** The row under the pointer now follows the same curve as the menu around it, and the shadow is lighter. The Square and Round choices in Settings › Appearance change both.
 - **The message box and your messages have softer, rounder corners.** Both now share one corner, and the send button sits in it on the same curve. The Square and Round choices in Settings › Appearance change it too.

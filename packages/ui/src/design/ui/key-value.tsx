@@ -359,7 +359,7 @@ const SummaryList = ({ className, children, surface = 'card', keys = 'label', st
       className={cn('group/summary m-0 grid min-w-0 overflow-hidden text-(length:--hd-text-sm) leading-(--hd-line-sm)',
         surface === 'panel'
           ? cn('grid-cols-[var(--summary-key)_minmax(0,1fr)_auto] px-(--hd-inset-row) border-0 bg-transparent', keys === 'icon' ? 'gap-x-(--hd-space-2)' : 'gap-x-(--hd-bar-gap)')
-          : 'grid-cols-[auto_minmax(0,1fr)_auto] rounded-[var(--hd-card-radius,var(--hd-radius-lg))] border-0 shadow-[inset_0_0_0_var(--hd-border-width)_var(--hd-card-border,var(--hd-border))] bg-[var(--hd-card-fill,var(--hd-card))] @max-md/summary:grid-cols-[minmax(0,1fr)_auto]')}
+          : 'grid-cols-[auto_minmax(0,1fr)_auto] rounded-[var(--hd-card-radius,var(--hd-plate-radius))] border-0 shadow-[inset_0_0_0_var(--hd-border-width)_var(--hd-card-border,var(--hd-border))] bg-[var(--hd-card-fill,var(--hd-card))] @max-md/summary:grid-cols-[minmax(0,1fr)_auto]')}
       {...props}>{children}</dl>
   </div>
 </SummaryKeys.Provider></SummarySurface.Provider>

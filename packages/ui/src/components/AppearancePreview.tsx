@@ -76,7 +76,7 @@ const Mini = ({ dark, both }: { dark: boolean; both?: boolean }) => {
     )
   }
   return (
-    <Card as="span" variant="flush" radius="lg" className={styles.mini}>
+    <Card as="span" variant="flush" radius="sm" className={styles.mini}>
       <svg className={styles.miniArt} viewBox="0 0 240 160" aria-hidden="true">
       {both ? (
         <>
@@ -133,7 +133,7 @@ export const EditorSample = () => {
   const dark = useResolvedDark()
   const appearance = useMemo(() => editorLook(editorPrefs), [editorPrefs])
   return (
-    <Card variant="flush" radius="lg" aria-label="Code editor preview">
+    <Card variant="flush" aria-label="Code editor preview">
       <CardViewport size="lines">
         <Suspense fallback={<CardViewport size="editor" />}>
           <CodeView

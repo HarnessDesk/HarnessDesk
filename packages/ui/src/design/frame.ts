@@ -20,7 +20,7 @@ export const FRAME = {
   rail: { rowHeight: 32, rowPitch: 34, settingsRowHeight: 32, inset: 8, icon: 16, gap: 8, label: 13, settingsLabel: 14, line: 20, groupWeight: 400 },
   menu: { min: 200, max: 340, padding: 6, radius: 16, rowHeight: 30, rowRadius: 10 },
   infoCard: { width: 288, padding: 12 },
-  panel: { pad: 8, cardGap: 8, cardPadY: 10, cardPadX: 12, cardRadius: 10, headHeight: 20, rowHeight: 28, foldedCard: 42, chevronGap: 4, rowIcon: 16, rowGap: 8 },
+  panel: { pad: 8, cardGap: 8, cardPadY: 10, cardPadX: 12, cardRadius: 12, headHeight: 20, rowHeight: 28, foldedCard: 42, chevronGap: 4, rowIcon: 16, rowGap: 8 },
   summaryKey: { page: 132, panel: 92, infoCard: 96, icon: 16 },
 } as const
 

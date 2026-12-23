@@ -169,7 +169,7 @@ export const DockDropTarget = ({
     data-slot="dock-drop-target"
     {...(active ? { 'data-over': '' } : {})}
     className={cn(
-      'group/drop absolute inset-0 grid place-items-center rounded-(--hd-radius) border-2 border-dashed border-transparent',
+      'group/drop absolute inset-0 grid place-items-center rounded-(--hd-plate-radius) border-2 border-dashed border-transparent',
       'transition-[background,border-color] data-[over]:border-(--hd-accent) data-[over]:bg-(--hd-accent-dim)',
       className,
     )}
