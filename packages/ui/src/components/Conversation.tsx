@@ -556,6 +556,7 @@ export const Conversation = ({
   const focusedPaneNow = useRef(focusedPane)
   focusedPaneNow.current = focusedPane || keyboardHere === true
   const followTranscript = useRef<() => void>(() => {})
+  const lastTop = useRef(0)
   const scrollIntent = useRef(false)
   const scrollIntentTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const clearScrollIntent = useCallback(() => {
@@ -631,6 +632,9 @@ export const Conversation = ({
   const onScroll = useCallback(() => {
     const element = scroll.current
     if (!element) return
+    const top = element.scrollTop
+    const movedUp = top < lastTop.current
+    lastTop.current = top
     // Scroll anchoring and late transcript layout also emit scroll. Only an
     // input gesture can release follow; opening a long history never does.
     if (!scrollIntent.current) return
@@ -638,9 +642,12 @@ export const Conversation = ({
     delete element.dataset.autoscrolling
     // Showing Jump to latest can itself change the scroll range. Allow
     // only rounding at the bottom so successive small gestures add up.
-    const distance = element.scrollHeight - element.clientHeight - element.scrollTop
-    setPinned(distance <= BOTTOM_TOLERANCE_PX)
-  }, [markScrollIntent])
+    const distance = element.scrollHeight - element.clientHeight - top
+    if (distance <= BOTTOM_TOLERANCE_PX) setPinned(true)
+    // A downward gesture can trail a growing reply. Keep the current
+    // follow state until the reader reaches the end or scrolls up.
+    else if (movedUp) setPinned(false)
+  }, [markScrollIntent, setPinned])
 
   // A reader who is selecting a word out of a streaming answer must not have
   // it yanked out from under the cursor by the next token — release follow
@@ -735,6 +742,7 @@ export const Conversation = ({
       if (scrollIntent.current || !pinnedNow.current) return
       element.dataset.autoscrolling = 'true'
       element.scrollTop = element.scrollHeight
+      lastTop.current = element.scrollTop
       // A no-op assignment fires no event; do not swallow the reader's next scroll.
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => delete element.dataset.autoscrolling)

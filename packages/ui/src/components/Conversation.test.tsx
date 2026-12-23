@@ -1800,10 +1800,45 @@ it.each(['earlier', 'latest'])('map navigation to the %s reply preserves follow 
   } finally { geometry.mockRestore(); vi.unstubAllGlobals() }
 })
 
+// jsdom mounts a zero-height thread. Model the first layout and its
+// non-gesture scroll to the end before delivering any user input.
+const startAtEnd = (scroll: HTMLElement, range = 1200) => {
+  Object.defineProperties(scroll, { scrollHeight: { value: range + 400 }, clientHeight: { value: 400 } })
+  scroll.scrollTop = range
+  scroll.dispatchEvent(new Event('scroll'))
+}
+
+it.each(['scrollend', 'timeout'])('keeps following during downward momentum as content grows until %s', async end => {
+  vi.useFakeTimers()
+  try {
+    render(rig(transcriptSession()).store)
+    const scroll = container.querySelector<HTMLElement>('[data-live-transcript]')!
+    let height = 1600, top = 1200
+    Object.defineProperties(scroll, {
+      scrollHeight: { get: () => height }, clientHeight: { value: 400 },
+      scrollTop: { get: () => top, set: value => { top = Math.min(value, height - 400) } },
+    })
+    act(() => scroll.dispatchEvent(new Event('scroll')))
+    act(() => {
+      scroll.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 2 }))
+      height += 20
+      scroll.scrollTop += 2
+      scroll.dispatchEvent(new Event('scroll'))
+    })
+    expect(jumpToLatest()).toBeUndefined()
+    act(() => {
+      if (end === 'scrollend') scroll.dispatchEvent(new Event('scrollend'))
+      else vi.advanceTimersByTime(151)
+    })
+    expect(scroll.scrollTop).toBe(1220)
+    await act(async () => {})
+  } finally { vi.useRealTimers() }
+})
+
 it('a window PageUp releases follow through native scroll events in the keyboard pane', async () => {
   render(rig(transcriptSession()).store, KEY, {}, true)
   const scroll = container.querySelector<HTMLElement>('[data-live-transcript]')!
-  Object.defineProperties(scroll, { scrollHeight: { value: 1600 }, clientHeight: { value: 400 } })
+  startAtEnd(scroll)
   act(() => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
     scroll.scrollTop = 100
@@ -1816,9 +1851,9 @@ it('a window PageUp releases follow through native scroll events in the keyboard
 it.each([80, 210, 239, 240, 1200])('keeps small scrolls separate from follow with %d px of overflow', async range => {
   render(rig(transcriptSession()).store)
   const scroll = container.querySelector<HTMLElement>('[data-live-transcript]')!
-  Object.defineProperties(scroll, { scrollHeight: { value: range + 400 }, clientHeight: { value: 400 } })
-  const move = (distance: number) => act(() => {
-    scroll.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: distance ? -20 : 40 }))
+  startAtEnd(scroll, range)
+  const move = (distance: number, deltaY = -20) => act(() => {
+    scroll.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY }))
     scroll.scrollTop = range - distance
     scroll.dispatchEvent(new Event('scroll', { bubbles: true }))
     scroll.dispatchEvent(new Event('scrollend', { bubbles: true }))
@@ -1828,7 +1863,9 @@ it.each([80, 210, 239, 240, 1200])('keeps small scrolls separate from follow wit
   move(40)
   expect(scroll.scrollTop).toBe(range - 40)
   expect(jumpToLatest()).toBeDefined()
-  move(0)
+  move(20, 20)
+  expect(jumpToLatest()).toBeDefined()
+  move(0, 20)
   expect(jumpToLatest()).toBeUndefined()
   await act(async () => {})
 })
@@ -1836,7 +1873,7 @@ it.each([80, 210, 239, 240, 1200])('keeps small scrolls separate from follow wit
 it('keeps gesture intent through a near-bottom first frame and a distant last frame', async () => {
   render(rig(transcriptSession()).store)
   const scroll = container.querySelector<HTMLElement>('[data-live-transcript]')!
-  Object.defineProperties(scroll, { scrollHeight: { value: 1600 }, clientHeight: { value: 400 } })
+  startAtEnd(scroll)
   act(() => {
     scroll.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 }))
     scroll.scrollTop = 1199
@@ -1857,7 +1894,7 @@ it.each(['textarea', 'input', 'div'])('ignores scroll keys while an editable %s 
   if (tag === 'div') { editor.setAttribute('contenteditable', 'true'); editor.tabIndex = 0 }
   container.append(editor)
   const scroll = container.querySelector<HTMLElement>('[data-live-transcript]')!
-  Object.defineProperties(scroll, { scrollHeight: { value: 1600 }, clientHeight: { value: 400 } })
+  startAtEnd(scroll)
   act(() => {
     editor.focus()
     editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
@@ -1873,7 +1910,7 @@ it.each(['scrollend', 'timeout'])('expires gesture intent on %s before a later l
   try {
     render(rig(transcriptSession()).store)
     const scroll = container.querySelector<HTMLElement>('[data-live-transcript]')!
-    Object.defineProperties(scroll, { scrollHeight: { value: 1600 }, clientHeight: { value: 400 } })
+    startAtEnd(scroll)
     act(() => {
       scroll.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 }))
       scroll.scrollTop = 1199
@@ -1939,7 +1976,7 @@ it.each([
 it('ignores a scroll key when the keyboard is elsewhere in a side by side grid', async () => {
   render(rig(transcriptSession()).store, KEY, {}, false)
   const scroll = container.querySelector<HTMLElement>('[data-live-transcript]')!
-  Object.defineProperties(scroll, { scrollHeight: { value: 1600 }, clientHeight: { value: 400 } })
+  startAtEnd(scroll)
   act(() => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
     scroll.scrollTop = 100
@@ -1995,7 +2032,7 @@ it('a window PageUp reaches only the focused pane when two are visible and the p
   act(() => root.render(<StoreProvider store={store}><TopBarProvider>{pane('a')}{pane('b')}</TopBarProvider></StoreProvider>))
   const scrolls = [...container.querySelectorAll<HTMLElement>('[data-live-transcript]')]
   expect(scrolls).toHaveLength(2)
-  for (const scroll of scrolls) Object.defineProperties(scroll, { scrollHeight: { value: 1600 }, clientHeight: { value: 400 } })
+  for (const scroll of scrolls) startAtEnd(scroll)
   act(() => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
     scrolls[0]!.scrollTop = 100
@@ -2023,7 +2060,7 @@ it('routes window scroll keys only to the last transcript touched by the pointer
   </TopBarProvider></StoreProvider>))
   const scrolls = [...container.querySelectorAll<HTMLElement>('[data-live-transcript]')]
   expect(scrolls).toHaveLength(2)
-  for (const scroll of scrolls) Object.defineProperties(scroll, { scrollHeight: { value: 1600 }, clientHeight: { value: 400 } })
+  for (const scroll of scrolls) startAtEnd(scroll)
   act(() => {
     scrolls[0]!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
     scrolls[1]!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
