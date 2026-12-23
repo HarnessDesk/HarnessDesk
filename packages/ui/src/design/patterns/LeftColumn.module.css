@@ -128,6 +128,9 @@
 /* The pinned band's hairline is already part of the following group's air. */
 .body [data-sidebar-band='pinned'] + [data-project-root] .row[data-left-project] { margin-block-start: calc(var(--hd-sidebar-group-space) - (var(--hd-left-row-h) - var(--hd-line-sm)) / 2 - var(--hd-border-width)); }
 
+/* Explorer rows with no trailing control can use its full slot for the
+   filename. Keep the same text edge and reserve space when an action exists. */
+.row[data-left-tree]:has(> .trailing:empty) .button [data-slot='sidebar-menu-label'] { padding-inline-end: 0; }
 .treeLabel { display: flex; align-items: center; gap: var(--hd-space-2); min-width: 0; }
 .treeIcon { display: inline-flex; flex: none; width: var(--hd-space-4); height: var(--hd-space-4); }
 .treeName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

@@ -470,7 +470,8 @@ it('remembers the Markdown Source / Preview choice and opens the next file on it
 })
 it('previews CSV as a table, switches to editable source, and does not remember it as a Markdown choice', async () => {
   disk = text('name,note\nAda,"a, b"\n'); await render('/work/data.csv')
-  expect([...container.querySelectorAll('th')].map(one => one.textContent)).toEqual(['name', 'note'])
+  expect([...container.querySelectorAll('thead th')].map(one => one.textContent)).toEqual(['#', 'name', 'note'])
+  expect(container.querySelector('tbody th[scope=row]')?.textContent).toBe('1')
   expect(container.querySelector('textarea')).toBeNull()
   await click('Source'); expect(container.querySelector('textarea')?.readOnly).toBe(false)
   expect(store.setEditorPrefs).not.toHaveBeenCalled()

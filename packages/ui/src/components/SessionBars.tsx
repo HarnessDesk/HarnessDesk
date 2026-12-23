@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 
 import { allItems, currentTurn, unwrapGitCommand, type FileChangeItem, type Session } from '@harnessdesk/protocol'
 
+import { taskElapsed } from '../lib/tasks'
 import { elapsedSince } from '../lib/clock'
 import { namedServerUrl } from '../lib/conversation-servers'
 import { sanitizeText } from '../lib/sanitize'
@@ -152,8 +153,8 @@ export const JobsBar = () => {
         <Text as="div" role="meta">Turn finished · {lingering.length === 1 ? 'this is' : 'these are'} still running</Text>
         {lingering.map((task) => {
           const label = sanitizeText(task.server?.name ?? task.command ?? task.label)
-          const stop = task.stoppable && <Button variant="ghost" size="xs" aria-label={`Stop ${label}`} onClick={() => { void store.stopTask(task.id, key) }}>Stop</Button>
-          const duration = <Text role="meta" numeric className={styles.jobElapsed}>{elapsed(task.startedAt, now)}</Text>
+          const stop = task.stoppable && <Button variant={task.server ? "destructive" : "ghost"} size="xs" aria-label={`Stop ${label}`} onClick={() => { void store.stopTask(task.id, key) }}>Stop</Button>
+          const duration = <Text role="meta" numeric className={styles.jobElapsed}>{taskElapsed(task, now)}</Text>
           if (task.server) {
             const url = namedServerUrl(task)
             return <PanelRow
@@ -161,7 +162,8 @@ export const JobsBar = () => {
               mark={<TerminalIcon size={12} />}
               title={<Text role="row" truncate>{label}</Text>}
               tooltip={sanitizeText(task.command ?? label)}
-              sub={url && <ServerAddress owner={key} url={url} />}
+              ask={url && <ServerAddress owner={key} url={url} />}
+              askLines="all"
               chip={duration}
               trail={stop}
             />

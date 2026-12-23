@@ -9,6 +9,11 @@ move is real work and is not news to a person weighing an upgrade.
 
 - **The side panel is a tidy column again.** Every row is one line, counts and times end on the same edge, and a long server name no longer breaks into pieces. A running server is listed once. Its log, and a background task's, open when you press the row, and finished tasks share one line. Team and Lead panels use the same rows.
 - **How full the context is shows as a blue bar, beside the model and in the side panel.** It turns red from 90%. The ring it replaces looked like something loading. Hover over the bar for the exact figures.
+- **Approval buttons stay under the pointer.** In Team Chat, the first click on Allow could miss when keyboard shortcuts appeared.
+- **Short conversations stay where you scroll.** Read the first line in a small window, then use Jump to latest to return to the end.
+- **Go to file highlights what Return will open.** Use the arrow keys to choose another match. You can also open a file from the empty Editor with the sidebar hidden. Long names in Explorer keep their endings.
+- **CSV and TSV files open as tables.** Scroll across wide tables to read whole identifiers, or choose Source to edit the text.
+- **Server addresses are easier to click and copy.** A long-running server shows hours and minutes in the conversation. After you stop it, its row in Background tasks says **Stopped**. Hover over the row for the full duration.
 - **A phone can open everything a session changed.** The desk reads the change from the session's folder, so one an agent made with a script is there too. A request only the desk can allow now says so on the phone, with Deny still there.
 - A phone shows which files an agent asks to change, and the first lines of the change, before Allow, for every agent that says so.
 - A walkthrough reads as its words on a phone, without the data Review draws.

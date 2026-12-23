@@ -155,11 +155,11 @@ const storeFor = (destination: Destination): AppStore => {
         }] }) })
       }
       if (new URLSearchParams(location.search).has('frame-servers')) {
-        const tasks: readonly BackgroundTask[] = [{ id: 'owned-server', label: 'storefront', server: { name: 'storefront', url: 'http://localhost:5733/' }, kind: 'command', state: 'running', command: 'pnpm dev', output: 'Local: http://localhost:5733/\n', stoppable: true }]
+        const long = new URLSearchParams(location.search).get('frame-servers') === 'long'
+        const name = long ? 'terminal-find-preview' : 'storefront'
+        const tasks: readonly BackgroundTask[] = [{ id: 'owned-server', label: name, ...(long ? { startedAt: Date.now() - 432_060_000 } : {}), server: { name, url: 'http://localhost:5733/' }, kind: 'command', state: 'running', command: 'pnpm dev', output: 'Local: http://localhost:5733/\n', stoppable: true }]
         Object.assign(store.getSnapshot(), { tasks: new Map([[PREVIEW_SESSION_KEY, tasks]]),
           runtimes: store.getSnapshot().runtimes.map(info => ({ ...info, capabilities: { ...info.capabilities, backgroundTasks: true } })) })
-        store.refreshTasks = async () => 'loaded'
-        store.stopTask = async () => { Object.assign(store.getSnapshot(), { tasks: new Map() }); store.notice('info', 'Server stopped.') }
       }
       // Every card a conversation's rail can hold at once, with names as long as real ones are: a server that has run for
       // hours, work still going, one failure among what is over. `frame-context` sets how full the window is.

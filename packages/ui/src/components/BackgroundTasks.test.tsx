@@ -201,6 +201,8 @@ describe('BackgroundTasksView', () => {
   it('keeps a stopped server out of the warning count and removes its Open action', () => {
     const server = { name: 'web', url: 'http://localhost:5733/' }
     mount([done('server:1', 'web', { server, state: 'stopped', exitCode: 143 })], { card: true })
+    expect(rows()[0]?.querySelector('[data-tool-row-reading]')?.textContent).toBe('Stopped')
+    expect(rows()[0]?.querySelector('[aria-label="Stop web"]')).toBeNull()
     expect(container.querySelector('[data-slot="tool-section-value"]')?.textContent).toBe('1')
     expect(container.querySelector('[data-slot="tool-section-value"]')?.getAttribute('title')).toBe('1 finished')
     expect(container.querySelector('[data-tone="warning"]')).toBeNull()

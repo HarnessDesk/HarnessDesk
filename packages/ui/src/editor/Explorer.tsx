@@ -3,6 +3,7 @@ import { splitSessionKey, type FileMatch, type GitStatus, type RuntimeId, type S
 import { Button, Dialog, FileChangeChip, LeftColumnBody, LeftColumnEmpty, LeftColumnExplorerFoot, LeftColumnExplorerHead, LeftColumnRow, NavigationList, Search } from '../design'
 import { FileIcon, FolderIcon } from '../components/Icons'
 import { useSnapshot, useStore } from '../state/context'
+import { railLayout, rightPanelOverlays, workRailOpen } from '../state/workbench'
 import { editorConversation, effectiveExplorerFilter } from './state'
 import { explorerChanges, explorerPath, explorerRows, type ExplorerEntry } from './explorer-tree'
 import { branchFiles, committedStatus, useBranchChanges } from '../lib/branch-changes'
@@ -25,6 +26,11 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
   const [git, setGit] = useState<GitStatus | null>(null)
   const [gitError, setGitError] = useState(false)
   const [finding, setFinding] = useState(false)
+  const opener = useRef<Element | null>(null)
+  const findFile = useCallback(() => {
+    opener.current = document.activeElement
+    setFinding(true)
+  }, [])
   const live = useRef(false), browsing = useRef(new Set<string>()), gitBusy = useRef(false)
   const expanded = useRef(state.expanded)
   expanded.current = state.expanded
@@ -70,16 +76,31 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
       const here = anchor.current
       if (onOpen && (!here?.isConnected || here.parentElement?.closest('[hidden], [data-hidden], [inert]'))) return
       one.preventDefault()
-      setFinding(true)
+      findFile()
     }
     window.addEventListener(event, open)
     return () => window.removeEventListener(event, open)
-  }, [onOpen])
+  }, [onOpen, findFile])
   const branch = useBranchChanges(session ?? null, root, git?.headSha)
   const committed = useMemo(() => branchFiles(branch).map(file => ({ path: file.path, status: committedStatus(file.diff) })), [branch])
   const changes = explorerChanges(root, git, committed)
   const filter = git ? effectiveExplorerFilter(state.filter, changes.size > 0) : 'all'
   const rows = explorerRows(root, listings, state.expanded, filter, changes)
+  const openFile = (path: string, keep = false) => {
+    if (onOpen) { onOpen(path); return false }
+    const opened = keep ? store.openEditorFile(subject, path, { keep: true }) : store.openEditorFile(subject, path)
+    if (!opened) return false
+    // Keep Explorer available for a second click. Reveal the file without
+    // closing the pane's tabs or disturbing a side-by-side conversation.
+    if (rightPanelOverlays(snapshot.workbench, snapshot.windowWidth)) store.toggleWorkPanel()
+    // After a swap, Close Chat tucks the entire main region even on a wide
+    // screen. Swap back only if it is hidden. The tool stays mounted.
+    else if (anchor.current?.closest('[data-slot="fixed-shell"][data-main-hidden="true"]')) store.swapWorkPane()
+    // A docked Conversation can leave too little room for Details even on a wide desk.
+    const current = store.getSnapshot()
+    if (workRailOpen(current.workbench) && railLayout(current).floats) store.toggleWorkRail()
+    return true
+  }
   return <>
     <LeftColumnExplorerHead name={root.split('/').pop() || root} path={root} filter={filter} changes={git ? changes.size : null}
       onFilter={value => store.setEditorExplorerFilter(subject, value)} />
@@ -92,16 +113,33 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
         badge={row.status ? <FileChangeChip status={row.status} /> : undefined}
         onClick={() => row.kind === 'directory'
           ? store.setEditorExpandedFolders(subject, state.expanded.includes(row.path) ? state.expanded.filter(path => path !== row.path) : [...state.expanded, row.path])
-          : onOpen ? onOpen(row.path) : store.openEditorFile(subject, row.path)}
-        onDoubleClick={() => { if (row.kind === 'file') { if (onOpen) onOpen(row.path); else store.openEditorFile(subject, row.path, { keep: true }) } }} />)}
+          : openFile(row.path)}
+        onDoubleClick={() => { if (row.kind === 'file') openFile(row.path, true) }} />)}
       {rows.length === 0 && !errors.has(root) && <LeftColumnEmpty>{!listings.has(root) && !errors.has(root) ? 'Loading files…' : filter === 'changed' ? 'No changed files.' : 'No files in this folder.'}</LeftColumnEmpty>}
       {[...errors].map(([path, message]) => <LeftColumnEmpty key={path}>{path.split('/').pop()}: {message}{' '}
         <Button variant="muted" size="sm" onClick={() => browse(path)}>Retry</Button></LeftColumnEmpty>)}
     </LeftColumnBody>
     <span ref={anchor} hidden />
-    <LeftColumnExplorerFoot onClick={() => setFinding(true)} />
-    {finding && <GoToFile root={root} runtime={runtime} onClose={() => setFinding(false)} onChoose={path => {
-      if (onOpen) onOpen(path); else store.openEditorFile(subject, path, { keep: true }); setFinding(false)
+    <LeftColumnExplorerFoot onClick={findFile} />
+    {finding && <GoToFile root={root} runtime={runtime} onClose={() => {
+      setFinding(false)
+      const back = opener.current
+      requestAnimationFrame(() => {
+        if (back instanceof HTMLElement && back.isConnected && document.activeElement === document.body) back.focus({ preventScroll: true })
+      })
+    }} onChoose={path => {
+      const opened = openFile(path, true)
+      setFinding(false)
+      if (!opened) return
+      // Selection leaves the picker for the file. Dismiss a floating Explorer
+      // before focusing the tab so its content is no longer inert.
+      store.closeFloatingSidebar()
+      // The dialog can unmount before the new file tab has joined the tab list.
+      requestAnimationFrame(() => {
+        const shell = anchor.current?.closest('[data-slot="fixed-shell"]')
+        const tab = shell?.querySelector<HTMLElement>('[data-frame-region="main"] [data-slot="file-tabs"] [role="tab"][aria-selected="true"]')
+        tab?.focus({ preventScroll: true })
+      })
     }} />}
   </>
 }
@@ -110,6 +148,9 @@ const GoToFile = ({ root, runtime, onClose, onChoose }: {
 }) => {
   const store = useStore()
   const [query, setQuery] = useState('')
+  const [highlight, setHighlight] = useState(0)
+  const [searchFocused, setSearchFocused] = useState(true)
+  const activeRow = useRef<HTMLButtonElement>(null)
   const [result, setResult] = useState<{ query: string; files: readonly FileMatch[]; error: boolean } | null>(null)
   const needle = query.trim()
   useEffect(() => {
@@ -123,13 +164,29 @@ const GoToFile = ({ root, runtime, onClose, onChoose }: {
     return () => { current = false; window.clearTimeout(timer) }
   }, [needle, root, runtime, store])
   const visible = result?.query === needle ? result : null
-  const chooseFirst = () => { const first = visible?.files[0]; if (first) { const path = explorerPath(root, first.path); if (path) onChoose(path) } }
+  const matches = visible?.files ?? []
+  const active = Math.min(highlight, matches.length - 1)
+  useEffect(() => { activeRow.current?.scrollIntoView?.({ block: 'nearest' }) }, [visible, active])
+  const choose = (file: FileMatch | undefined) => {
+    const path = file && explorerPath(root, file.path)
+    if (path) onChoose(path)
+  }
   return <Dialog title="Go to file" size="md" onClose={onClose}>
-    <Search autoFocus label="Find a file" placeholder="Find a file" value={query} onChange={setQuery}
-      onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); chooseFirst() } }} />
+    <Search autoFocus label="Find a file" placeholder="Find a file" value={query}
+      onChange={value => { setQuery(value); setHighlight(0) }}
+      onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || active < 0) return
+        if (event.key === 'Enter') { event.preventDefault(); choose(matches[active]) }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          setHighlight(Math.max(0, Math.min(matches.length - 1, active + (event.key === 'ArrowDown' ? 1 : -1))))
+        }
+      }} />
     <NavigationList>
-      {visible?.files.map(file => <LeftColumnRow key={file.path} label={file.relativePath ?? file.path.slice(root.length + 1)}
-        icon={<FileIcon size={16} />} title={file.path} onClick={() => { const path = explorerPath(root, file.path); if (path) onChoose(path) }} />)}
+      {matches.map((file, index) => <LeftColumnRow key={file.path} label={file.relativePath ?? file.path.slice(root.length + 1)}
+        selected={searchFocused && active === index} ref={active === index ? activeRow : null}
+        icon={<FileIcon size={16} />} title={file.path} onClick={() => choose(file)} />)}
       <LeftColumnEmpty>{needle.length < 2 ? 'Type at least two characters.' : !visible ? 'Searching…' : visible.error ? 'Files could not be searched.' : visible.files.length === 0 ? 'No files match.' : ''}</LeftColumnEmpty>
     </NavigationList>
   </Dialog>

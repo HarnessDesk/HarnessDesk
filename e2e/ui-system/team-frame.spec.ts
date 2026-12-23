@@ -336,6 +336,19 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(approval.getByRole('heading', { name: 'Grant additional access?', exact: true })).toBeVisible()
     await expect(approval.locator('[data-slot="approval-meta"][data-kind="person"]')).toContainText('Beta')
     await expect(approval.locator('[data-slot="approval-reason"]')).toHaveText('Beta asks to edit the checkout file before retrying the payment; choose whether to keep the original payment method so this review can continue.')
+    // Focusing the card reveals its shortcuts between pointer down and up.
+    // The very first click must still land on the same choice.
+    const allow = approval.getByRole('button', { name: 'Allow', exact: true })
+    await expect(allow).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    await page.evaluate(() => {
+      window.addEventListener('preview:approval', event => {
+        document.body.dataset.answer = JSON.stringify((event as CustomEvent).detail)
+      }, { once: true })
+    })
+    await allow.click()
+    await expect(approval).toHaveCount(0)
+    await expect(page.locator('body')).toHaveAttribute('data-answer', JSON.stringify({ type: 'option', optionId: 'once' }))
   })
 }
 

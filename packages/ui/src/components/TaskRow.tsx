@@ -89,6 +89,10 @@ export const TaskRow = ({ task: given, now, name: called, detail, onStop, reserv
 }) => {
   const task = shownTask(given), name = called ?? task.label
   const done = isFinishedTask(task), elapsed = taskElapsed(task, now)
+  // The square is also the Stop action on a running server. Name the
+  // stopped state in the reading column and keep the duration on hover.
+  const stoppedServer = task.server && task.state === 'stopped'
+  const state = taskStateWord(task)
   const percent = task.job && !done ? jobPercent(task.job.progress) : ''
   const made = task.job ? jobSub(task.job, done) : undefined
   const reason = task.job ? jobReason(task.job, done, task.summary) : undefined
@@ -97,11 +101,11 @@ export const TaskRow = ({ task: given, now, name: called, detail, onStop, reserv
     <ToolRow
       data-slot="task-row"
       data-state={task.state}
-      mark={<><TaskMark task={task} /><span className="sr-only">{taskStateWord(task)}</span></>}
+      mark={<><TaskMark task={task} />{!stoppedServer && <span className="sr-only">{state}</span>}</>}
       name={name}
-      title={[taskTooltip(task), [taskKindWord(task), taskStateWord(task), elapsed].filter(Boolean).join(' · ')].join('\n')}
+      title={[taskTooltip(task), [taskKindWord(task), state, elapsed].filter(Boolean).join(' · ')].join('\n')}
       quiet={done}
-      reading={percent || shortElapsed(elapsed) || undefined}
+      reading={stoppedServer ? state : percent || shortElapsed(elapsed) || undefined}
       action={canStop ? <StopTask name={name} onStop={onStop} /> : undefined}
       reserveAction={reserveStop}
       detail={detail ?? (made || reason ? <>

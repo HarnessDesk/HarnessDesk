@@ -5,7 +5,7 @@ export const applyEditorModeFrameActions = async (page: Page, id: string) => {
   if (!id.startsWith('editor-')) return
   const main = page.locator('[data-slot="editor-main"]'), right = page.locator('[data-frame-region="right"]')
   const revealMain = async () => {
-    const back = page.getByRole('button', { name: /^Back to (conversation|work)$/ })
+    const back = page.getByRole('button', { name: /^Back to (conversation|editor|work)$/ })
     if (!await main.isVisible() && await back.isVisible()) await back.click()
   }
   if (id === 'editor-settings') {
