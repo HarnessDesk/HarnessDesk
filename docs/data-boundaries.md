@@ -1106,7 +1106,7 @@ So that a computer that is off can be called offline, and since when, the relay
 keeps two times for each desk: when it last connected, and when the relay last
 saw its connection end. They hold no content and no address. They are told to
 that desk's own account: its signed-in pages, and its linked phones as `since`
-above.
+above. Removing the computer from the account deletes both.
 
 The relay is also how the desk hears of account changes, since nothing reads the
 account on a timer. When the account ends a phone's link, the relay closes that
@@ -1145,7 +1145,7 @@ Cancel or startup using the desk key, best effort.
 
 **Retention:** the cloud keeps the account's desk registration and phone-link
 revocation records, and the relay keeps the two connection times above for each
-desk until the next ones replace them; signing out revokes this desk and its links rather than
+desk until the next ones replace them or the computer is removed; signing out revokes this desk and its links rather than
 deleting the cloud account. Settings › Mobile can unlink a phone; Settings › Account can sign out
 of HarnessDesk. Sign-out clears the local key, token and cached account
 identity and drops any account read waiting to retry; it keeps the record id
