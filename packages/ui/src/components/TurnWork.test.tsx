@@ -684,6 +684,20 @@ describe('a turn of described steps', () => {
     expect(fold()?.getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('keeps a focused command mounted as the turn finishes without scrolling', () => {
+    const running: Turn = {
+      id: turnId('long'), status: 'inProgress', startedAt: Date.now() - 20_000,
+      items: sentences.map((sentence, index) => shell(`s${index}`, sentence, index === sentences.length - 1 ? { status: 'inProgress' } : {})),
+    }
+    draw(running)
+    const step = container.querySelector<HTMLButtonElement>('[data-slot="turn-work-body"] button')!
+    act(() => step.focus())
+    expect(document.activeElement).toBe(step)
+    draw(long())
+    expect(fold()?.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(step)
+  })
+
   it('keeps a long turn open as it finishes when the person scrolled back and is reading it', () => {
     const running = (): Turn => ({
       id: turnId('read'), status: 'inProgress', startedAt: Date.now() - 20_000,

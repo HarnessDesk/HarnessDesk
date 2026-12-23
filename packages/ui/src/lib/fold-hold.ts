@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
 /**
  * Whether a transcript fold is in front of someone reading it: on screen in a
@@ -27,13 +27,16 @@ export const beingRead = (node: HTMLElement | null): boolean => {
  * reader's viewport keeps its place by the browser's own scroll anchoring.
  * Work that starts again lets go of the hold, so the next end decides afresh.
  *
- * `settling || held` is what the caller adds to its own "open while it runs".
+ * Attach bodyRef to the part that disappears. Closing over a focused row
+ * loses keyboard focus even when the reader did not have to scroll to it.
+ * The header stays mounted, so focus there does not prevent closing.
  */
 export const useSettledHold = (
   ref: RefObject<HTMLElement | null>,
   running: boolean,
   { auto, keep = false }: { readonly auto: boolean; readonly keep?: boolean },
-): boolean => {
+) => {
+  const bodyRef = useRef<HTMLDivElement>(null)
   const [was, setWas] = useState(running)
   const [settling, setSettling] = useState(false)
   const [held, setHeld] = useState(false)
@@ -45,7 +48,8 @@ export const useSettledHold = (
   useLayoutEffect(() => {
     if (!settling) return
     setSettling(false)
-    if (keep || beingRead(ref.current)) setHeld(true)
+    const body = bodyRef.current
+    if (keep || body?.contains(body.ownerDocument.activeElement) || beingRead(ref.current)) setHeld(true)
   }, [settling, keep, ref])
-  return settling || held
+  return { held: settling || held, bodyRef }
 }
