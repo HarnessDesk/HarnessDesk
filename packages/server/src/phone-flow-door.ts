@@ -88,7 +88,7 @@ const refused = (code: PhoneStartRefusal, problem: string): PhoneStartRefused =>
 const OFF = refused('off', PHONE_STARTS_OFF)
 const CHANGED = 'This Flow changed on the computer. Look at it again before you start.'
 const PREVIEW_GONE = 'Look at this Flow again before you start: the computer holds no current look at it for this request.'
-const RESTARTED = 'The computer restarted before this start finished. Nothing was started.'
+const RESTARTED = 'The computer stopped or restarted before this start finished. Nothing was started.'
 const STILL_FINISHING = 'The computer is still finishing this start. Check what became of it in a moment.'
 
 /**
@@ -335,8 +335,9 @@ export class PhoneFlowDoor {
         return answer
       }
       // Journaled and still running with no Team yet: the desk may finish making it, now or after a restart. The key
-      // stays as starting, so nothing can be started in its place, and a receipt says what it became.
-      if (made?.running) return { id: '', ...refused('failed', STILL_FINISHING) }
+      // stays as starting, so nothing can be started in its place, and a receipt says what it became. The answer is
+      // `keyUsed`, never `failed`: a phone told it failed would start the same work again under a new key.
+      if (made?.running) return { id: '', ...refused('keyUsed', STILL_FINISHING) }
       // An admitted key is used for good, so its failure is `failed` whatever caused it: the phone starts again as a
       // new request, never by previewing under this key.
       const answer = refused('failed', wireCodeOf(error) === 'refused'
@@ -365,7 +366,8 @@ export class PhoneFlowDoor {
   #answerOf(record: PhoneKeyRecord): { readonly id: string; readonly run?: string } & Partial<PhoneStartRefused> {
     if (record.kind !== 'start') return { id: '', ...refused('keyUsed', 'That key was used to stop a Run. Use a new one.') }
     if (record.state === 'started' && record.id && record.run) return { id: record.id, run: record.run }
-    if (record.state === 'starting') return { id: '', ...refused('failed', STILL_FINISHING) }
+    // Not settled yet, so not a failure: the phone keeps the request as sent and asks its receipt.
+    if (record.state === 'starting') return { id: '', ...refused('keyUsed', STILL_FINISHING) }
     return { id: '', problem: record.problem ?? RESTARTED, code: record.code ?? 'failed' }
   }
 

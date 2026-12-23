@@ -76,6 +76,8 @@ const door = async (home?: string) => {
     reviewerLane: 'always' as 'always' | 'may' | undefined,
     /** What the next start does instead of making a Run. */
     failStart: null as Error | null,
+    /** The next start journals its Run and then fails before the Team is made, as a desk interrupted there would. */
+    halfMade: null as Error | null,
     /** Held by a test to keep a start in flight. */
     gate: null as Promise<void> | null,
     plans: [] as string[],
@@ -121,6 +123,12 @@ const door = async (home?: string) => {
     start: async (request, by) => {
       state.starts.push({ request, by })
       await state.gate
+      if (state.halfMade) {
+        const error = state.halfMade
+        state.halfMade = null
+        state.runs.push({ id: `run-${state.starts.length}`, goal: '', device: by.client, key: by.via === 'phone' ? by.request ?? '' : '', running: true })
+        throw error
+      }
       if (state.failStart) throw state.failStart
       const run = { id: `run-${state.starts.length}`, goal: `goal-${state.starts.length}`, device: by.client, key: by.via === 'phone' ? by.request ?? '' : '', running: true }
       state.runs.push(run)
@@ -492,7 +500,13 @@ test('keys are remembered across a restart, and a start the restart cut short is
     // A Run the desk journaled and is still making has no Team yet: the key waits, and nothing starts in its place.
     second.state.runs.push({ id: 'run-8', goal: '', device: id!, key: key(4), running: true })
     assert.deepEqual((await phone.request('workspace/team/receipt', { key: key(4) })).result, { state: 'starting' })
-    assert.equal((await phone.request('workspace/team/start', go(4))).result.id, '')
+    const waiting = (await phone.request('workspace/team/start', go(4))).result
+    assert.deepEqual([waiting.id, waiting.code], ['', 'keyUsed'], 'not settled is not failed: a phone told it failed would start the work again')
+    assert.deepEqual((await phone.request('workspace/team/receipt', { key: key(4) })).result, { state: 'starting' }, 'asking changed nothing')
+    // The desk finishes making the Team: the same key now answers with that Run, from the receipt and from a start.
+    second.state.runs[second.state.runs.length - 1] = { id: 'run-8', goal: 'goal-8', device: id!, key: key(4), running: true }
+    assert.deepEqual((await phone.request('workspace/team/receipt', { key: key(4) })).result, { state: 'started', id: 'goal-8', run: 'run-8' })
+    assert.deepEqual((await phone.request('workspace/team/start', go(4))).result, { id: 'goal-8', run: 'run-8' })
     // One the desk gave up on, with no Team, started nothing: the key says so and stops waiting.
     second.state.runs.push({ id: 'run-9', goal: '', device: id!, key: key(5), running: false })
     assert.equal((await phone.request('workspace/team/receipt', { key: key(5) })).result.state, 'failed')
@@ -726,4 +740,37 @@ test('a rig opens the door with a launch default, and a choice saved in Settings
     try { assert.equal(await new PhoneStarts(join(plain, 'phone-starts.json'), clock, () => false).enabled(), false) }
     finally { await rm(plain, { recursive: true, force: true }) }
   } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('a start that fails with its Run journaled and no Team yet is still starting, never failed, and makes one Run', async () => {
+  const d = await door()
+  try {
+    await d.allowStarts()
+    const phone = await d.pair()
+    await phone.request('workspace/team/preview', look(1))
+    // The desk journals the Run and then the start throws before the Team exists; it may still finish making it.
+    d.state.halfMade = new Error('The desk was interrupted while it made the Team.')
+    const answer = (await phone.request('workspace/team/start', go(1))).result
+    assert.deepEqual([answer.id, answer.code], ['', 'keyUsed'], 'the phone keeps the request as sent and asks its receipt')
+    assert.match(answer.problem, /still finishing/)
+    assert.deepEqual((await phone.request('workspace/team/receipt', { key: key(1) })).result, { state: 'starting' })
+    assert.deepEqual((await phone.request('workspace/team/start', go(1))).result, answer, 'sent again, it is told the same and starts nothing')
+    assert.equal((await phone.request('workspace/team/preview', look(1))).result.code, 'keyUsed', 'and the key cannot be looked at again')
+    assert.equal(await d.started(), 1, 'its count is kept: a Run may yet come of it')
+    // The desk finishes making the Team. The key's answer is that Run, and it stays so.
+    d.state.runs[0] = { ...d.state.runs[0]!, goal: 'goal-1' }
+    assert.deepEqual((await phone.request('workspace/team/receipt', { key: key(1) })).result, { state: 'started', id: 'goal-1', run: 'run-1' })
+    assert.deepEqual((await phone.request('workspace/team/start', go(1))).result, { id: 'goal-1', run: 'run-1' })
+    assert.equal(d.state.starts.length, 1, 'one request, one Run')
+    assert.equal(d.state.runs.length, 1)
+    // Had the desk given the Run up instead, the receipt would say failed, and only then is a new key in order.
+    await phone.request('workspace/team/preview', look(2))
+    d.state.halfMade = new Error('The desk was interrupted while it made the Team.')
+    assert.equal((await phone.request('workspace/team/start', go(2))).result.code, 'keyUsed')
+    d.state.runs[1] = { ...d.state.runs[1]!, running: false }
+    const gone = (await phone.request('workspace/team/receipt', { key: key(2) })).result
+    assert.deepEqual([gone.state, gone.code], ['failed', 'failed'])
+    assert.equal((await phone.request('workspace/team/start', go(2))).result.code, 'failed', 'settled now, and the same from every later call')
+    phone.close()
+  } finally { await d.done() }
 })

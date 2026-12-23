@@ -1202,7 +1202,10 @@ export type PhoneStartRefusal =
   | 'agentUnavailable'
   /** No live preview for this key and these exact inputs (never taken, expired, or the inputs differ): preview again. */
   | 'previewGone'
-  /** The key already started, or failed to start, a Run: ask `workspace/team/receipt`; a new draft takes a new key. */
+  /**
+   * The key already started, failed to start, or is still starting a Run: ask `workspace/team/receipt`, which says
+   * which. Only a receipt of `failed` frees the person to start again, under a new key.
+   */
   | 'keyUsed'
   /** Today's starts from phones are used. */
   | 'limitReached'

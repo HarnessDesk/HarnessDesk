@@ -63,8 +63,10 @@ and its own count, and a Run it starts says a phone started it).
    admitted leaves the key free. An admitted key is written to disk before the
    start begins and is used for good: its answer, a Run or a failure, is what
    every later call with it gets, across a restart too. A desk that stopped
-   mid-start finds the Run by the request stamped on it. Keys are kept 48
-   hours.
+   mid-start finds the Run by the request stamped on it. While such a start is
+   not settled yet (its Run is journaled and its Team not made), the key
+   answers `keyUsed` and its receipt `starting`, never `failed`: a phone told
+   it failed would start the same work again. Keys are kept 48 hours.
 8. **The plan path is unchanged.** `workspace/team/start` with `flow: 'plan'`
    and no key starts an isolated Goal for the person to plan at the desk, as
    before, and the snapshot's `flows` list is as it was.
