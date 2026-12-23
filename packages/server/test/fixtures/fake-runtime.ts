@@ -1120,7 +1120,7 @@ export class FakeSession implements AgentSession {
     })
   }
 
-  async steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean }): Promise<void> {
+  async steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean; readonly joinOnly?: boolean }): Promise<void> {
     if (!this.#activeTurn) throw new Error('no turn is currently running')
     this.steers.push({ input, relayed: opts?.relayed === true })
     const first = input[0]

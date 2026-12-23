@@ -5270,6 +5270,7 @@ export class AppStore {
       // A conversation that reopened is the only evidence its refusal — gone
       // folder or not — no longer holds.
       this.#lastResumeRefusal.delete(key)
+      this.#dropArchivedNotice(key)
       this.#retainMovedFolderSession(key, folderGone === true)
       this.#recordSessionFolder(this.#snapshot.sessions.get(key) ?? live, folderGone)
     } catch (error) {
@@ -5367,6 +5368,15 @@ export class AppStore {
           label: 'Open a copy',
           run: () => void this.forkSession(key),
         })
+      } else if (isArchivedByAgent(error)) {
+        this.#dropArchivedNotice(key)
+        // Named, because the notice outlives the visit: “this conversation” would soon be a different one.
+        const known = painted ?? this.#snapshot.sessions.get(key) ?? savedIdentity
+        const title = sessionLabel(known?.title, known?.preview, '')
+        this.resultNotice('error', title ? describe(error).replace(/^This conversation\b/, () => `“${shortLabel(title, 60)}”`) : describe(error), {
+          label: 'Unarchive',
+          run: () => void this.unarchiveSession(id, runtime).then(back => back ? this.openSession(id, { ...options, runtime }) : false),
+        }, undefined, `unarchive:${key}`)
       } else if (isFolderGone(error) && painted) {
         /* A state, not an occurrence — so it is drawn and nothing is
            announced. The conversation is on screen and whole; what is gone is
@@ -5404,6 +5414,12 @@ export class AppStore {
       releaseTranscript()
     }
     return readSucceeded
+  }
+
+  /** One offer to unarchive per conversation, and none once it is open. */
+  #dropArchivedNotice(key: SessionKey): void {
+    const notices = this.#snapshot.notices.filter(notice => notice.subject !== `unarchive:${key}`)
+    if (notices.length !== this.#snapshot.notices.length) this.#patch({ notices })
   }
 
   /** Conversations whose agent was started only because they are on screen. */
@@ -11114,10 +11130,12 @@ export class AppStore {
   }
 
   /**
-   * The reason for a refusal the person just gave, as their next message. It
-   * goes next — ahead of anything waiting, and past the hold a turn that the
-   * refusal itself ended would put on the queue — because it is the answer to
-   * what the agent asked. False when it did not get anywhere, as `queue`.
+   * The reason for a refusal the person just gave, in their own words. The
+   * host adds it to the running turn where the agent takes a message during
+   * one; otherwise it goes next — ahead of anything waiting, and past the hold
+   * a turn that the refusal itself ended would put on the queue — because it
+   * is the answer to what the agent asked. False when it did not get anywhere,
+   * as `queue`.
    */
   async queueDeclineReason(input: readonly UserContent[], key: SessionKey): Promise<boolean> {
     return this.#queue(input, key, undefined, undefined, true)
@@ -13809,6 +13827,10 @@ const pinsFromHost = (pins: unknown): string[] | null => Array.isArray(pins)
  */
 const isHeldElsewhere = (error: unknown): boolean =>
   error instanceof Error && (error as { code?: unknown }).code === 'sessionBusy'
+
+/** A conversation its agent keeps in its archive, refused until it is taken out. */
+const isArchivedByAgent = (error: unknown): boolean =>
+  error instanceof Error && (error as { code?: unknown }).code === 'sessionArchived'
 
 /**
  * A conversation whose folder is no longer on the machine.

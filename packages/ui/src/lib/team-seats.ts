@@ -91,6 +91,12 @@ const shortenedSeatName = (
   return label
 }
 
+/** What a Seat ran on, from its own record without the agent's name; null when it names no more than the agent. */
+export const recordedSeatModel = (seatLabel: string | null | undefined, runtimeName: string | undefined): string | null => {
+  if (!seatLabel || seatLabel === runtimeName) return null
+  return runtimeName && seatLabel.startsWith(`${runtimeName} · `) ? seatLabel.slice(runtimeName.length + 3) : seatLabel
+}
+
 /** Shorten only when the visible name remains unique across all Team members. */
 export const seatDisplayName = (
   record: Parameters<typeof shortenedSeatName>[0], nickname: string, runtimeName: string | undefined,

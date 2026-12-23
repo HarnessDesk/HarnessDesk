@@ -664,9 +664,9 @@ jobs:
     strategy:
       fail-fast: false
       # The planner balances built-page work into at most twelve complete
-      # shards, all eligible at once. Recording keeps its seventeen-shard cap.
+      # shards, all eligible at once. Recording keeps its twenty-shard cap.
       matrix:
-        # Up to twelve complete PR-matrix bins, or seventeen recording bins.
+        # Up to twelve complete PR-matrix bins, or twenty recording bins.
         # PR selections target 600 two-worker-equivalent seconds; the complete
         # suite may carry more at the cap. The dealer accounts for static and
         # dev worker counts. script/ci-changes.mjs counts them; development pushes

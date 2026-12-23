@@ -10715,3 +10715,24 @@ says nothing about what it cost then.
   new setting for every project, and the plan running out already stops the run.
 - **Rejected:** a switch on the trigger to run with unknown spend. It would
   also let a Seat billed by the token run with nothing counting its cost.
+
+## A refusal's reason joins the turn that asked — 2026-12-22
+
+This amends "A refusal's reason goes next, and a phone can see and release held
+replies". There, a deny's reason always waited in the queue for the turn to end.
+An agent that carries on after a refusal then worked on without it: it guessed
+at another way, and read the reason once the work was done.
+
+Where the agent takes a message during a turn (`capabilities.steer`, never the
+runtime's id), the reason is added to the running turn at once, as the person's
+own message. The turn is not interrupted. Otherwise nothing changes: the reason
+goes next, ahead of what was waiting and past the hold the refusal's own end
+of turn would put on the queue.
+
+- **Falling back is part of the same path.** A turn that ends first, or an
+  agent that declines the message, puts the reason next. It is never sent twice
+  and never dropped.
+- **A Stop still wins.** A Stop pressed before the reason is delivered holds
+  it, with the reason first in the queue.
+- **Rejected:** interrupting the turn to deliver it. A refusal is an answer to
+  one request, not a request to stop.

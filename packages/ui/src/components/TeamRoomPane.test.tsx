@@ -3303,6 +3303,33 @@ it('stops one Seat only after its question, and keeps it on the Team', async () 
   expect(document.body.querySelector('[role="alertdialog"]')).toBeNull()
 })
 
+const stoppedGoal = (): GoalView => ({ ...GOAL, members: [
+  { id: 'seat-1', openedAt: 1, closed: null, session: { runtime: 'codex', sessionId: 'c1' }, agent: { name: 'Writer' } },
+  { id: 'seat-2', openedAt: 2, closed: { at: 3 }, session: { runtime: 'claude', sessionId: 'k1' }, agent: { name: 'Reviewer' }, seatLabel: 'Claude Code · Haiku' },
+] } as unknown as GoalView)
+
+it('opens the kept conversation of a stopped Seat, not the Team’s Chat (#2830)', async () => {
+  const { store, says } = rig([CODEX], undefined, {}, stoppedGoal())
+  await render(store)
+  await seatAction('Reviewer', 'Open conversation')
+  // The Team goes on; news from it does not take the reader back to the Chat.
+  await says('Still working.')
+  expect(row('Reviewer').closest('[data-slot="list-row"]')?.getAttribute('aria-current')).toBe('true')
+  expect(container.querySelector('[data-columns="1"]')).not.toBeNull()
+  expect(store.openTeamMemberChat).toHaveBeenCalledWith(ROOM, sessionKey('claude', 'k1'))
+})
+
+it('keeps a stopped Seat’s agent on its row, and does not offer to stop it again (#2830)', async () => {
+  const { store } = rig([CODEX], undefined, {}, stoppedGoal())
+  await render(store)
+  expect(row('Reviewer').textContent).toContain('Haiku')
+  expect(row('Reviewer').closest('[data-slot="list-row"]')?.querySelector('svg.brand')?.getAttribute('class')).toContain('brand-claude')
+  expect(row('Reviewer').closest('[data-slot="list-row"]')?.getAttribute('aria-label')).toBe('Reviewer · Claude Code · Haiku · Stopped')
+  seatMenu(row('Reviewer'))
+  expect(menuRow('Open conversation').disabled).toBe(false)
+  expect(menuRows().some(one => one.textContent?.includes('Stop this seat'))).toBe(false)
+})
+
 it('keeps the question open and says why when a Seat could not be stopped', async () => {
   const { store } = rig(undefined, undefined, {}, seatGoal())
   vi.mocked(store.stopSeat).mockRejectedValueOnce(new Error('Card storage unavailable.'))

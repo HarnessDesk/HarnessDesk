@@ -99,7 +99,9 @@ safe reopen.
 
 Steering uses `_session/steering`, negotiated through initialize's
 `_meta.steering.supported`. It opts into `promptRequired` so a turn that ended
-just before injection gets a new host-tracked prompt. Goals use `_session/goal`
+just before injection gets a new host-tracked prompt, except for a message from
+the host's queue: that one is refused, and the queue sends it next or holds it
+if the person pressed Stop. Goals use `_session/goal`
 and the versioned `_meta.jetbrains.air.goal` declaration (set and clear), with
 state updates mapped to the host goal model. Busy and idle goal requests both
 use the structured control method; the adapter never builds a slash command.

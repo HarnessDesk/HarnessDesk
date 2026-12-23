@@ -44,7 +44,7 @@ const SPEC = /\.spec\.[cm]?[jt]sx?$/
 // recording suite carries more per shard. A selection
 // needs fewer runners; each unnecessary shard repeats that setup.
 export const SHARD_SECONDS = 1500
-export const MAX_SHARDS = 17
+export const MAX_SHARDS = 20
 // Keep every planned PR shard within the runner budget.
 export const PR_MATRIX_MAX_SHARDS = 12
 export const PR_MATRIX_SHARD_SECONDS = 600

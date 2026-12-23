@@ -20,8 +20,8 @@ export interface SeatListRow {
   readonly message: () => void
   readonly inbound: 'accept' | 'hold' | 'refuse'
   readonly setInbound: (mode: 'accept' | 'hold' | 'refuse') => void
-  /** Asks to end the Seat's turn and close it; its conversation stays. */
-  readonly stop: () => void
+  /** Asks to end the Seat's turn and close it; its conversation stays. None for a Seat that has stopped: its row is left out. */
+  readonly stop?: () => void
   readonly remove: () => void
   /** Refuses every action, opening the conversation too; the menu says it once. */
   readonly refusal?: string
@@ -55,7 +55,7 @@ export const SeatList = ({ rows }: { rows: readonly SeatListRow[] }) => <ListRow
             checked={one.inbound === mode} onChange={() => { one.setInbound(mode); close() }} />)}
           <MenuSeparator />
           <MenuGroup refusal={one.removeRefusal}>
-            <MenuItem icon={<StopIcon size={16} />} label="Stop this seat…" onSelect={() => { one.stop(); close() }} />
+            {one.stop && <MenuItem icon={<StopIcon size={16} />} label="Stop this seat…" onSelect={() => { one.stop?.(); close() }} />}
             <MenuItem icon={<TrashIcon size={16} />} label="Remove from Team" danger onSelect={() => { one.remove(); close() }} />
           </MenuGroup>
         </MenuGroup>

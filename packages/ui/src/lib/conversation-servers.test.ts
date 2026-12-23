@@ -24,6 +24,10 @@ it('reads the first loopback address a dev server printed, once it is printed wh
   expect(firstLocalUrl('  Local: https://evil.com/localhost:80\n')).toBeNull()
   expect(firstLocalUrl('open https://evil.com/?next=127.0.0.1:8080 now\n')).toBeNull()
   expect(firstLocalUrl('(http://[::1]:5734/)\n')).toBe('http://[::1]:5734/')
+  // A server listening on every address is opened on this machine's own.
+  expect(firstLocalUrl('Serving HTTP on :: port 8000 (http://[::]:8000/) ...\n')).toBe('http://localhost:8000/')
+  expect(firstLocalUrl('Listening on http://0.0.0.0:8000/app\n')).toBe('http://127.0.0.1:8000/app')
+  expect(firstLocalUrl('see https://evil.com/0.0.0.0:80 and http://0.0.0.0@evil.example:80/\n')).toBeNull()
 })
 it('reads the address a serve command names when none was printed', () => {
   // The runtime carried no output while the server ran: the command's own port opens it.

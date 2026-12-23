@@ -1990,8 +1990,9 @@ Escape, Tab or a click outside leave it on the picker.
   offers **Deny with a reason…** beside Deny (no number key). The field opens
   below the request and above the buttons. Enter with words answers with the
   same refusal Deny gives, then adds **I declined
-  that: <reason>** as the person's next message, on the conversation's queue
-  when a turn is running, so it stays visible and editable there. Enter on an
+  that: <reason>** in the person's words. An agent that takes a message during a
+  turn gets it at once, in the turn that asked; for any other it goes next, on
+  the conversation's queue, visible and editable there. Enter on an
   empty field is plain Deny; Escape closes the field and answers nothing; keys
   typed in the field are text. If the refusal does not go through, no message is
   sent; if the message cannot be queued it waits to be restored from the

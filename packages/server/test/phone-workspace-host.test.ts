@@ -16,9 +16,9 @@ import { silent, until } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
 /** A real host over a fake agent and an index seeded the way a desk's own is, asked the phone's way. */
-const desk = async (t: TestContext, bulk = false, interrupt = true, startTimes?: boolean, metered = false, deleteHistory: false | 'trash' | 'erase' = 'trash', autoCleanup = true) => {
+const desk = async (t: TestContext, bulk = false, interrupt = true, startTimes?: boolean, metered = false, deleteHistory: false | 'trash' | 'erase' = 'trash', autoCleanup = true, steer = true) => {
   const root = tempDir('hd-phone-host-')
-  const runtime = new FakeRuntime({ capabilities: { archiveHistory: false, interrupt, metered, deleteHistory, ...(startTimes === undefined ? {} : { startTimes }) } })
+  const runtime = new FakeRuntime({ capabilities: { archiveHistory: false, interrupt, metered, deleteHistory, steer, ...(startTimes === undefined ? {} : { startTimes }) } })
   const row = (id: string, over: Partial<SessionSummary>): SessionSummary =>
     ({ runtime: runtime.info.id, id: sessionId(id), title: id, cwd: join(root, 'acme-api'), createdAt: 10, updatedAt: 20, status: { type: 'notLoaded' }, archived: false, ...over })
   const index = new SessionIndex(join(root, 'sessions.sqlite'))
@@ -567,9 +567,26 @@ test('a phone sees the waiting replies with their words, and continues or discar
   }
 })
 
+// An agent that takes no message during a turn, so a refusal's reason waits for the turn's end.
+const waitingDesk = (t: TestContext) => desk(t, false, true, undefined, false, 'trash', true, false)
+
+test('a refusal’s reason from the phone joins the turn that asked, where the agent takes a message during one', async t => {
+  const { host, runtime } = await desk(t)
+  const created = await host.call('workspace/session/start', { text: 'First' })
+  const id = sessionId(created.id.split(':').slice(1).join(':'))
+  const live = runtime.sessions.get(id)!
+  assert.deepEqual(await host.call('workspace/session/send', { id: created.id, text: 'Queued reply' }), { queued: true })
+  void live.askApproval(approvalId('ap-deny'))
+  assert.deepEqual(await host.call('workspace/approval/decide', { id: 'ap-deny', session: created.id, allow: false, reason: 'use the staging database' }), {})
+  assert.deepEqual(live.steers.map(one => one.input[0]?.type === 'text' ? one.input[0].text : ''), ['I declined that: use the staging database'])
+  const record = host.registry.get(runtime.info.id, id)!
+  assert.equal(record.running.size, 1)
+  assert.deepEqual(waitingTexts(record), ['Queued reply'])
+})
+
 test('a refusal’s reason from the phone goes next, past the hold the refusal’s own end of the turn puts on the queue', async t => {
   for (const ends of ['with the answer', 'after the reason'] as const) {
-    const { host, runtime } = await desk(t)
+    const { host, runtime } = await waitingDesk(t)
     const created = await host.call('workspace/session/start', { text: 'First' })
     const id = sessionId(created.id.split(':').slice(1).join(':'))
     const live = runtime.sessions.get(id)!
@@ -596,7 +613,7 @@ test('a refusal’s reason from the phone goes next, past the hold the refusal�
 })
 
 test('a phone’s Stop after a refusal’s reason holds it at the head of the queue', async t => {
-  const { host, runtime } = await desk(t)
+  const { host, runtime } = await waitingDesk(t)
   const created = await host.call('workspace/session/start', { text: 'First' })
   const id = sessionId(created.id.split(':').slice(1).join(':'))
   const live = runtime.sessions.get(id)!

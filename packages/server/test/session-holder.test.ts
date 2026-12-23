@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import {
   runtimeId,
+  SessionArchivedError,
   SessionBusyError,
   SessionFolderGoneError,
   sessionId,
@@ -246,6 +247,22 @@ test('a folder that is gone keeps its code, and is not introduced twice', async 
   assert.doesNotMatch(failure.message, /could not reopen/)
   assert.equal(failure.message.match(/cannot open this conversation/g)?.length, 1)
   assert.match(failure.message, /folder no longer exists/)
+})
+
+test('a conversation its agent archived keeps its code and its sentence', async (t) => {
+  const rig = await twoAccounts()
+  t.after(() => close(rig))
+  const client = await Client.connect(rig.server)
+  t.after(() => client.close())
+
+  rig.primary.resumeFailure = new SessionArchivedError('This conversation is archived in Fake Runtime. Unarchive it to continue it.')
+  const failure = await client
+    .call('session/resume', { runtime: PRIMARY, sessionId: sessionId('shelved') })
+    .then(() => null, (error: unknown) => error as Error & { code?: string })
+
+  assert.ok(failure)
+  assert.equal(failure.code, 'sessionArchived')
+  assert.equal(failure.message, 'This conversation is archived in Fake Runtime. Unarchive it to continue it.')
 })
 
 test('a refusal that is not about writers keeps its own explanation', async (t) => {

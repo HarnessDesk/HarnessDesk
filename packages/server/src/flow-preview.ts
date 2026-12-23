@@ -693,6 +693,14 @@ export class FlowPreviews {
             // ahead, warned, and the run decides when the step is reached —
             // independence is judged at that step, not in the opening plan.
             if (!reason || reason.kind === 'unknownProvider') {
+              /* The plan stops at the first candidate it can seat, so one below it was never looked at: it may be an
+                 agent this desk does not have. It is planned on its own before it is picked. */
+              const own = candidate.state === 'untried' ? await planOf(entry, { ...binding, seats: [candidate.seat] }) : null
+              const refused = own && !own.blocked && own.winner === null ? own.candidates[0] : undefined
+              if (refused?.reason) {
+                candidates[index] = { ...candidate, state: 'passed', reason: refused.reason, fix: refused.fix }
+                continue
+              }
               if (reason) warnUnknown(candidate.label, candidate.runtimeName)
               winner = index
               break

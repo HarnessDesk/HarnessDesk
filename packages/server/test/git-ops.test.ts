@@ -44,6 +44,22 @@ const fileChange = (dir: string, changes: FileChange[]): AgentItem =>
 
 const turnOf = (items: AgentItem[], diff?: string): Turn => ({ id: turnId('t1'), items, status: 'completed', diff: diff ?? null })
 
+test('undoing a turn without Git on the computer says that Git is not installed', async (t) => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'hd-no-git-')))
+  const path = process.env.PATH
+  t.after(async () => {
+    process.env.PATH = path
+    await rm(dir, { recursive: true, force: true })
+  })
+  await writeFile(join(dir, 'notes.txt'), 'after\n')
+  const patch = '@@ -1 +1 @@\n-before\n+after\n'
+  const changed = fileChange(dir, [{ path: 'notes.txt', kind: { type: 'update', movePath: null }, diff: patch }])
+  process.env.PATH = dir
+  await assert.rejects(revertTurn(dir, turnOf([changed], `--- a/notes.txt\n+++ b/notes.txt\n${patch}`)),
+    { message: 'Could not put the files back: Git is not installed. Nothing was changed.' })
+  assert.equal(await readFile(join(dir, 'notes.txt'), 'utf8'), 'after\n')
+})
+
 test('unsupported per-file turn changes explain the workspace platform requirement', async (t) => {
   const dir = await repo()
   t.after(() => rm(dir, { recursive: true, force: true }))

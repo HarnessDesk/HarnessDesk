@@ -65,11 +65,11 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
   admitLive?.assertDispatch?.()
   const message = ctx.registry.enqueue(record, ctx.queue.nextId(), recordDeskInput(params.input), effectStarted, admitLive, personSeat ?? undefined, params.sendAt)
   // A refusal's reason is the answer to what the agent just asked, so it goes next: ahead of what was already waiting,
-  // and past the hold that a turn the refusal itself ended would put on the queue. Some agents end the turn on a
-  // refusal and some carry on; either way the reason is what follows.
+  // and past the hold that a turn the refusal itself ended would put on the queue. An agent that carries on after a
+  // refusal is told why in the same turn where it takes a message during one; otherwise the turn's end sends it.
   if (params.afterDeny === true && params.sendAt === undefined) {
-    await ctx.queue.goesNext(record, message.id)
-    return { queuedId: message.id, sent: false }
+    const steer = ctx.runtimes.infoOf(ctx.runtimes.resolve(params)).capabilities.steer
+    return await ctx.queue.goesNext(record, message.id, { steer }) ? { queuedId: null, sent: true } : { queuedId: message.id, sent: false }
   }
   ctx.queue.push(record)
   // A time already reached (the validator allows a few seconds' slack) has no

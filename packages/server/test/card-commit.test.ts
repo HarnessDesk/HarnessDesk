@@ -661,6 +661,43 @@ test('Git older than 2.32 is refused before staging rather than placing credit b
   assert.equal(await git(root, 'diff', '--cached', '--name-only'), '', 'the refusal happens before staging')
 })
 
+/* Git 2.43, which Ubuntu 24.04 ships, puts the credit on the line under a message with no final newline: the credit
+   becomes part of the subject, and nothing reads it as a co-author. This stand-in does that on any Git. */
+test('a one-line message keeps its subject apart from the credit on a Git that does not end the message itself', async (t) => {
+  const root = await repo(t)
+  const before = await snapshot(root)
+  await writeFile(join(root, 'notes.md'), 'x\n')
+  const bin = join(root, '..', 'bin')
+  await mkdir(bin)
+  const realGit = (await run('which', ['git'])).stdout.trim()
+  const wrapper = join(bin, 'git')
+  await writeFile(wrapper, `#!/bin/sh
+for arg do
+  if [ "$arg" = interpret-trailers ]; then
+    message=$(mktemp)
+    cat > "$message"
+    if [ -n "$(tail -c 1 "$message")" ]; then
+      cat "$message"
+      printf '\\n%s\\n' '${coauthor}'
+    else
+      '${realGit}' "$@" < "$message"
+    fi
+    rm -f "$message"
+    exit
+  fi
+done
+exec '${realGit}' "$@"
+`)
+  await chmod(wrapper, 0o755)
+  const savedPath = process.env.PATH
+  process.env.PATH = `${bin}:${savedPath}`
+  t.after(() => { process.env.PATH = savedPath })
+  const done = await commitCardWork(root, before, 'Write the notes')
+  assert.ok('commit' in done, JSON.stringify(done))
+  assert.equal((await git(root, 'log', '-1', '--format=%s')).trim(), 'Write the notes')
+  assert.equal(await git(root, 'log', '-1', '--format=%B'), `Write the notes\n\n${coauthor}\n\n`)
+})
+
 /* A status reread keeps repository programs off even when file metadata changes. */
 test('the host’s own git reads leave configured programs off on a stat-dirty file', async (t) => {
   const root = await repo(t)

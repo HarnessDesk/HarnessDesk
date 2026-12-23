@@ -1140,6 +1140,16 @@ export const FrameWall = () => {
         ...(detailsCase === 'asked' ? { settings: { ...session.settings, cwd: session.cwd, model: session.settings?.model ?? 'model-a', ceiling: { level: 'read', hold: 'asked' } } } : {}),
       }) })
     }
+    // A Side by side attempt: its folder and its branch are both a lane's own id, longer than a rail is wide.
+    if (destination === 'conversation' && session && query.get('frame-lane') === '1') {
+      const lane = 'lane-6f0d2c1e-93b7-4a58-b1c4-2e7d9a5f3c08'
+      const cwd = `/work/storefront/.worktrees/${lane}`
+      Object.assign(snapshot, {
+        sessions: new Map(snapshot.sessions).set(PREVIEW_SESSION_KEY, { ...session, cwd, git: { branch: lane } }),
+        history: snapshot.history.map(one => one.id === session.id && one.runtime === session.runtime ? { ...one, cwd, repo: { root: '/work/storefront', worktree: true } } : one),
+        worktrees: [{ ...gitWorktrees()[1]!, path: cwd, branch: lane, locked: null }],
+      })
+    }
     if (destination === 'conversation' && session && query.get('frame-failed-test') === '1') {
       const output = ['✖ compares the title', 'ℹ tests 1', 'ℹ fail 1', '', '✖ failing tests:', '',
         'AssertionError: expected two, received one', ...Array.from({ length: 40 }, (_, at) => `    at test case ${at + 1}`)].join('\n')

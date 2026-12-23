@@ -274,6 +274,9 @@ export const App = () => {
         if (next) openConversation(next)
         else store.notice('info', 'Nothing needs you right now.')
       }
+      // Read as the key is pressed: this handler can be a render behind, and a
+      // Forward straight after Back was dropped as if Settings were still open.
+      const page = store.getSnapshot().workbench.navigation.current.kind
       switch (name) {
         case 'conversation-needs-you':
           goToNeedsYou()
@@ -322,11 +325,11 @@ export const App = () => {
           store.toggleSidebar()
           return
         case 'nav-back':
-          if (workbench.navigation.current.kind === 'settings') void store.leaveSettings()
+          if (page === 'settings') void store.leaveSettings()
           else void store.navigateBack()
           return
         case 'nav-forward':
-          if (workbench.navigation.current.kind !== 'settings') void store.navigateForward()
+          if (page !== 'settings') void store.navigateForward()
           return
         case 'show-changes': {
           // Opening Changes by its key takes the keyboard to the file list; Escape there gives it back (#2398).
@@ -364,11 +367,11 @@ export const App = () => {
         case 'usage':
           // ⌘U toggles, and always across every agent on Overview — a scoped
           // view is something you ask for by pointing at one.
-          if (workbench.navigation.current.kind==='dashboard') store.returnToWork()
+          if (page === 'dashboard') store.returnToWork()
           else openUsage()
           return
         case 'close-pane':
-          if(workbench.navigation.current.kind!=='work')store.returnToWork()
+          if (page !== 'work') store.returnToWork()
           else closeFocused(store, document.activeElement, () => toggleTerminal(store))
           return
         case 'go-to-file': {
@@ -393,7 +396,7 @@ export const App = () => {
           return
       }
     },
-    [store, layout.focused, workspace, workbench.navigation.current, order, openFrontDoor, openSettingsAt, openUsage, chooseFolder, stepRecent],
+    [store, layout.focused, workspace, order, openFrontDoor, openSettingsAt, openUsage, chooseFolder, stepRecent],
   )
 
   useEffect(() => onShortcut(run), [run])
