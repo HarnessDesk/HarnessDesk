@@ -10736,3 +10736,48 @@ of turn would put on the queue.
   it, with the reason first in the queue.
 - **Rejected:** interrupting the turn to deliver it. A refusal is an answer to
   one request, not a request to stop.
+
+## A phone starts a saved Flow through a door of its own — 2026-12-23
+
+A paired phone could ask this computer for a plan and nothing more. Work that
+needed a Flow waited for the person to be back at the desk. The MCP door
+already starts a saved Flow carefully, and it was the model: off until the
+person turns it on, a count with a refund, attended work, a new Team, and only
+the text a catalogue holds.
+
+The phone gets the same care through its own door (`docs/phone-team.md`), not
+by passing through that one.
+
+- **Its own switch, count and stamp.** Who started a Run is a fact people act
+  on. A phone start recorded as an MCP start would be a false one, and one
+  counter for two doors would let either use up the other's day. The Run says
+  `via: 'phone'`, with the device the link proved.
+- **The phone names a Flow and sends a goal.** It sends no Flow text, seats or
+  commands, and the validators refuse the fields. The host reads the saved
+  text, previews it as the window does, and keeps the token under the device
+  and the request's key.
+- **One request, one Run, decided at admission.** The relay keeps no buffer, so
+  a phone that hears nothing must be able to send again safely. The key is
+  written as starting, and the day's count taken, in one step before anything
+  starts; a Run carries the request it was started by, so a desk that stopped
+  between the two can still say which it was. A refusal before admission leaves
+  the key free, so a Flow edited since the preview is looked at again under the
+  same draft.
+- **Only a Flow that isolates its writers.** A Flow's Goal shares the project's
+  checkout unless a role says `isolate`. The person may have that checkout open
+  with work of their own, and they are not there to see it change. The door
+  offers only a Flow whose writing roles have a checkout of their own.
+- **A result is read from records, and the page says which commit.** A phone
+  shows less than a desk, so what it shows must not need checking against a
+  transcript. A check counts by its recorded exit status and a review by its
+  recorded verdict, each only for the commit the change is on now.
+- **Rejected:** forcing every seat of a phone start into its own checkout,
+  whatever the Flow says. A reviewer must read the writer's commit, which the
+  engine arranges from the Flow's own roles; a second rule beside it would be a
+  second place to get that wrong.
+- **Rejected:** letting the same key retry after a failed start. The answer a
+  key got would then depend on when it was asked.
+- **Rejected:** a `readOnly` refusal code. The link refuses a phone without the
+  tier before the host sees the call, so the host has nothing to answer.
+- **Not yet:** merging from a phone. The merge stays at the desk.
+

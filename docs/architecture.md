@@ -1467,6 +1467,14 @@ and delete accept archived ids; rename and pin require active conversations.
 Team-owned session ids are refused. Delete is offered per row only when that
 agent moves conversations to the Trash. Approval
 decisions retain the separate Answer grant and the existing approval path.
+A paired phone can also start a Flow saved in an open project as a Team run
+(`workspace/team/flows`, `workspace/team/preview`, `workspace/team/start` with a
+key, `workspace/team/receipt`), read the Run from what the host recorded
+(`workspace/team/run/read`, `workspace/team/changes`) and stop it
+(`workspace/team/stop`). It is a door of its own, off until the person turns it
+on in Settings › Mobile, with its own count and the phone's own stamp on the
+Run; `docs/phone-team.md` has its rules. `workspace/team/start` with
+`flow: 'plan'` and no key is the plan path it always was.
 `workspace/team/wrap` needs Run, as stopping does, and wraps only a Team the Lead started
 whose result the person accepted, once every card on it is finished or
 dropped; the desk writes the receipt from the board, and wrapping keeps every

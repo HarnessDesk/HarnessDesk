@@ -7,6 +7,9 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **Start a saved Flow from your phone.** With the phone app paired, you can start a Flow saved in an open project as a new Team, see what it will do before it starts, follow it, and stop it. It is off until you turn it on in Settings › Mobile › Let paired phones start a saved Flow, and it allows ten starts a day. Only a Flow whose writers work in a checkout of their own can be started this way, so your project's own files are not touched. Sending the same request twice starts one run.
+- **The phone shows whether a Team's work can be trusted.** For each run it lists the checks with the command, its exit status and the commit it ran at, and each review with the commit it read. A check or a review of an older commit is marked as out of date and does not count. The merge is still decided at the computer.
+- **A run started from a phone says so.** The run's details and the runs list name the phone and show the same Run ID the phone shows.
 - **Dialogs match the menus.** They have the same corner and a lighter shadow, and the thin line around a dialog no longer stops at its buttons. The Square and Round choices in Settings › Appearance change them too.
 - **Menus have softer, rounder corners.** The row under the pointer now follows the same curve as the menu around it, and the shadow is lighter. The Square and Round choices in Settings › Appearance change both.
 - **The message box and your messages have softer, rounder corners.** Both now share one corner, and the send button sits in it on the same curve. The Square and Round choices in Settings › Appearance change it too.

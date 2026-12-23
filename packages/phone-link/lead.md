@@ -115,7 +115,7 @@ and job progress arrives separately.
 `workspace/read.pluginJobs` still lists up to two queued or running jobs
 with the remainder in `more`. A row may include `flow: {run, team?, role, card}`.
 These are identifiers only. A missing Team gives no navigation target.
-`workspace/team/start` still accepts only `flow: 'plan'`.
+`workspace/team/start` with `flow: 'plan'` and no `key` starts a plan, as before. With any other `flow` it starts a saved Flow as a Team run and needs the `key` of a `workspace/team/preview`; `docs/phone-team.md` in the desktop repository has the calls and their rules.
 
 ## Read schedule and run history
 

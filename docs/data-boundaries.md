@@ -396,7 +396,28 @@ has an opaque runtime id, the adapter's own scrubbed name and that agent's
 model list; none carries a path or account. A snapshot never starts an agent
 for this. An agent other than the default shows the models the desk already
 holds, or none if the read is slow or fails. A start may name one of those
-agents; its model and effort are checked against that agent's own catalogue. It can also send to the Lead, stop or resume
+agents; its model and effort are checked against that agent's own catalogue. With Settings › Mobile › **Let paired phones start a saved Flow** on (it starts
+off), a phone with Run can start a Flow saved in an open project as a Team run
+(`docs/phone-team.md`). It sends the project's name, the Flow's catalogue id, a
+revision, a goal of at most 2,000 characters and a key it made; never Flow
+text, seats or commands. It is sent, for the Flows it can start, each one's id,
+name, summary, role names with their ceilings, check names and person steps;
+and for a preview the desk's name, the agent and model each seat would get,
+each check's command as the Flow file has it, the Flow's loop limit and the
+starts left today. The desk keeps the switch, the day's count and, for 48
+hours, each key with the device id that sent it and its outcome (the Team and
+Run ids, or the refusal's sentence) in `phone-starts.json` in its state
+directory; the goal's text is not kept there. A Run started this way records
+the phone's device id and name. With Read, a phone can read a Team's latest
+Flow run: the Run id, the Flow's name, the name of the phone that started it,
+each round's role and answer word, each check's command, exit status, commit
+and the last 2,000 characters of its output scrubbed as a thread's text is,
+each reviewing seat's agent, verdict word and commit, the writing checkout's
+current commit and branch name, and what the Run waits on (a seat's request,
+by the id the phone's answer takes). It can read the writing seat's change as
+it reads a session's, and with Run stop the Run. No path, account or token is
+in any of it. The notification for a Team that needs its person is the
+Inbox's existing one and carries nothing new. It can also send to the Lead, stop or resume
 it, answer its cards and permitted worker questions, and request required
 checks. Approval decisions require Answer, as does setting or turning off the
 Lead's spending limit; the phone never changes the Lead's other settings,
