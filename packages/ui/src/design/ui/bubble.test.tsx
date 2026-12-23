@@ -14,7 +14,7 @@ describe('Bubble', () => {
     expect(secondary).toContain('max-w-[66.6667%]')
     expect(secondary).toContain('items-start')
     expect(secondary).toContain('bg-(--hd-muted)')
-    expect(secondary).toContain('rounded-(--hd-radius-xl)')
+    expect(secondary).toContain('rounded-(--hd-bubble-radius)')
   })
 
   it('drops the cap and stretches its content for an unframed answer', () => {
