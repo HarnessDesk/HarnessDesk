@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { realpathSync } from 'node:fs'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, sep } from 'node:path'
+import { join, parse, sep } from 'node:path'
 import { test } from 'node:test'
 
 import { ExtensionKernel, hostAllowed, pathWithin, PermissionDenied, PermissionGate, setTeamEngine, type TeamEngine } from '../src/index.js'
@@ -239,6 +239,23 @@ test('a link to something not there yet leads where it says, not where it is', a
   assert.ok(performance.now() - started < 1_000)
 })
 
+test('a name that is only beside a link is not taken for the one the link leads to', async (t) => {
+  const fixture = await linkedFixture()
+  if (!fixture) return t.skip('this filesystem does not make symlinks')
+  const { base, root } = fixture
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const inner = join(root, 'inner')
+  await mkdir(inner)
+  await symlink('..', join(inner, 'back'))
+  await symlink('back/..', join(inner, 'far'))
+  await writeFile(join(inner, 'name'), 'beside it')
+  // `far` leads two folders up, where there is no `name` yet; a write there makes one.
+  assert.equal(pathWithin(inner, join(inner, 'far', 'name')), false)
+  await writeFile(join(inner, 'far', 'name'), 'written')
+  assert.equal(await readFile(join(base, 'name'), 'utf8'), 'written')
+  assert.equal(await readFile(join(inner, 'name'), 'utf8'), 'beside it')
+})
+
 test('a link out of the root leads out of it where `realpathSync.native` cannot answer', async (t) => {
   /*
    * The musl case the fallback in `resolved` exists for, which nothing reached.
@@ -263,10 +280,11 @@ test('a link out of the root leads out of it where `realpathSync.native` cannot 
 
   const native = realpathSync.native
   let refusals = 0
-  /* Scoped to the fixture, so everything else on this machine — the module
-     loader included — goes on getting the real answer. */
+  /* Scoped to the fixture and the disk's own root, which such a machine cannot
+     answer for either and `resolved` asks about to tell it from an absent path.
+     Everything else — the module loader included — goes on getting the real answer. */
   realpathSync.native = ((path: string) => {
-    if (!path.startsWith(base)) return native(path)
+    if (!path.startsWith(base) && path !== parse(path).root) return native(path)
     refusals += 1
     const error = new Error(`ENOENT: no such file or directory, realpath '${path}'`) as NodeJS.ErrnoException
     error.code = 'ENOENT'

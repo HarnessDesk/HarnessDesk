@@ -116,30 +116,27 @@ export const hostAllowed = (allowed: readonly string[], host: string): boolean =
  *
  * The JS one is kept as a fallback rather than dropped because `.native` is
  * documented to need `/proc` mounted when Node is linked against musl. Losing
- * it there should cost the ordering of `..`, which no caller here can even
- * produce — every one of them resolves before calling — and not cost the
- * following of links, which is the whole point.
+ * it there should cost the ordering of `..`, and not cost the following of
+ * links, which is the whole point.
  *
- * **Every native failure falls through to the fallback, `ENOENT` included.**
- * This used to return on that code, reading it as "absent for both, so never pay
- * for the second ask" — but `ENOENT` is precisely what musl without `/proc`
- * reports for a path that is plainly there: `uv_fs_realpath` opens the path and
- * reads its name back through `/proc/self/fd`, so the missing thing it names is
- * `/proc`, not the path. Returning on it made the fallback unreachable in the
- * one environment it exists for. `canonical` then saw `null` at every level,
- * climbed to its lexical bailout, and containment was a string comparison
- * again — a symlink out of the workspace reading as inside it, which is #110
- * itself. An absent path is asked about twice now, and the second ask is what it
- * costs: measured here, ~11µs for `.native` to fail and ~15µs more for the JS
- * one to fail behind it, so a write guard on a path four levels below an
- * existing directory goes from 65µs to 128µs. A path that exists is untouched at
- * ~16µs, because the first ask answers it. That is the price of the answer being
- * right on a machine this code cannot detect it is running on.
+ * **It is asked only where `.native` cannot answer at all**, which is what its
+ * failure on the path's own root says: that is always there. The code of the
+ * first failure cannot say it, since `ENOENT` is also what musl without `/proc`
+ * reports for a path that is plainly there. Asked after any failure, as it once
+ * was, the JS one answered for paths that are *not* there: with `b -> ..` and
+ * `d -> b/..` it finds `d/name` beside them, where the disk goes two folders up
+ * and finds nothing, so the path read as inside a root a write then left.
  */
 const resolved = (path: string): string | null => {
   try {
     return realpathSync.native(path)
   } catch {
+    try {
+      realpathSync.native(parse(path).root)
+      return null
+    } catch {
+      // Not on this machine: the JS one follows links too.
+    }
     try {
       return realpathSync(path)
     } catch {
