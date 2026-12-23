@@ -637,8 +637,8 @@ const useFloatingRail = (floating: boolean, shell: RefObject<HTMLDivElement | nu
       if (!(event.target instanceof Element) || event.target.closest(RAIL_OWN_PRESS)) return
       held.current()
     }
-    // A streamed table can move a link without replacing it. While the
-    // transcript has keyboard focus, check again after its content changes.
+    // A streamed table can move a link without replacing it. Resizing the
+    // window can move Details over it without changing the reply at all.
     const check = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
@@ -653,15 +653,19 @@ const useFloatingRail = (floating: boolean, shell: RefObject<HTMLDivElement | nu
       })
     }
     const changes = new MutationObserver(check)
+    const sizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(check)
     const blur = () => {
       cancelAnimationFrame(frame)
       changes.disconnect()
+      sizes?.disconnect()
     }
     const focus = () => {
       blur()
       const transcript = transcriptKeyboardFocus(element)?.closest('[data-live-transcript]')
       if (!transcript) return
       changes.observe(transcript, { childList: true, characterData: true, subtree: true })
+      sizes?.observe(transcript)
+      sizes?.observe(element)
       check()
     }
     element.addEventListener('pointerdown', press)

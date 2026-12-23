@@ -1553,7 +1553,16 @@ it('a page rail floats when the terminal pane the page keeps leaves the column t
   }
 })
 
-it.each([900, 1440])('puts floating Details away only when it covers the keyboard target starting at %ipx', async windowWidth => {
+it.each([
+  [900, 'content'], [1440, 'content'], [900, 'resize'],
+] as const)('puts floating Details away only when it covers the keyboard target starting at %ipx after %s', async (windowWidth, change) => {
+  const sizes = new Map<Element, () => void>()
+  if (change === 'resize') vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly notify: () => void) {}
+    observe(target: Element) { sizes.set(target, this.notify) }
+    unobserve(target: Element) { sizes.delete(target) }
+    disconnect() { for (const [target, notify] of sizes) if (notify === this.notify) sizes.delete(target) }
+  })
   const harness = rig(start => ({ ...start, navigation: { ...start.navigation, current: { kind: 'lead' } } }), { windowWidth })
   const Page = () => {
     useWorkDetails('destination:lead', <div>Details</div>)
@@ -1585,13 +1594,18 @@ it.each([900, 1440])('puts floating Details away only when it covers the keyboar
     expect(shell.dataset.railOpen).toBe('true')
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => rail })
     await act(async () => {
-      report.parentElement!.append(document.createTextNode('More results'))
+      if (change === 'resize') {
+        harness.resizeWindow(850)
+        sizes.get(report.parentElement!)?.()
+      } else report.parentElement!.append(document.createTextNode('More results'))
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     })
     draw()
     expect(shell.dataset.railOpen).toBe('false')
     expect(document.activeElement).toBe(report)
+    expect(sizes.has(report.parentElement!)).toBe(false)
   } finally {
+    if (change === 'resize') vi.unstubAllGlobals()
     if (previous) Object.defineProperty(document, 'elementFromPoint', previous)
     else Reflect.deleteProperty(document, 'elementFromPoint')
   }
