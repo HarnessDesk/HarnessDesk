@@ -8,6 +8,7 @@ move is real work and is not news to a person weighing an upgrade.
 ## Unreleased
 
 - **The Dashboard shows an account's state in full.** In a narrower window, a state such as "May run out" was cut short. It now stays whole until the window is too small to hold it beside the account's name.
+- **On Windows a project is named by its folder.** The sidebar, headings and menus showed the full path, such as `C:\work\demo-api`; they now say `demo-api`, as on a Mac.
 
 ## 0.8.0-beta.1 — 2026-12-23
 

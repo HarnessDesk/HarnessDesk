@@ -3,6 +3,7 @@ import { fileLink, filePathInRoot } from '../lib/file-link'
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { editorConversation, QuoteReply } from '../editor'
+import { folderName } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
@@ -223,7 +224,7 @@ const ConversationEmpty = ({
   const key = useSessionKey()
   const unavailableSessionMessage = sessionUnavailable(snapshot, session)
   const folderPath = session?.cwd || snapshot.workspace?.path || null
-  const folder = folderPath ? folderPath.split('/').filter(Boolean).pop() ?? null : null
+  const folder = folderPath && !/^\/+$/.test(folderPath) ? folderName(folderPath) : null
   const [startingTeam, setStartingTeam] = useState(false)
   const installed = useInstalledAgents(store, snapshot.runtimes)
   // The sidebar index leaves archived conversations out, so a new draft on a
@@ -1058,7 +1059,7 @@ export const GitControl = ({
   const elsewhere = pointedAway || armed !== null
   const cwd = session?.cwd ?? pointed ?? armed?.root ?? snapshot.workspace?.path ?? null
   if (!cwd) return null
-  const folder = cwd.split('/').filter(Boolean).at(-1) ?? cwd
+  const folder = folderName(cwd)
   // The workspace's branch is read fresh by the host and follows a switch;
   // the session's is what the runtime recorded when the thread began. ACP
   // agents report no git at all, so the workspace is the usual source —

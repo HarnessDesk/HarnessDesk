@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Chip, CodeText, Dialog, EmptyState, Field, Input, Note, Rows, Search, Text } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { projectActionFolder, workspaceFolderAt } from '../lib/chats'
+import { folderName } from '../lib/projects'
 import { slugify } from '../lib/worktree-branch'
 import { handOverToComposer } from '../lib/compose'
 import { BranchIcon, CheckIcon } from './Icons'
@@ -145,7 +146,7 @@ export const NewWorktree = ({
   return (
     <Dialog
       title="New worktree"
-      titleAside={<Chip tone="neutral" title={root}>{root.split('/').filter(Boolean).at(-1) ?? root}</Chip>}
+      titleAside={<Chip tone="neutral" title={root}>{folderName(root)}</Chip>}
       size="md"
       onClose={onClose}
       finalFocus={() => !armed.current}

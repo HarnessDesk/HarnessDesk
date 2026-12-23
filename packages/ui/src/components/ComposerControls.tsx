@@ -9,6 +9,7 @@ import { runtimeLabel } from '../lib/accounts'
 import { isChatFolder } from '../lib/chats'
 import { useInstalledAgents } from '../lib/first-run'
 import { CARRY_OPTIONS, type Carry } from '../lib/handoff'
+import { folderName } from '../lib/projects'
 import { worktreeBranch } from '../lib/worktree-branch'
 import { startWords, useWorktreeStart } from '../lib/worktree-start'
 import { laneNames, lanesAwaitingRuns, sessionBranches, tellApart, type LaneName } from '../lib/session-branches'
@@ -1962,7 +1963,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
     .map(project => [project.path, project] as const))
   const pickedFolder = carried ?? source
   const folderPath = pickedFolder ?? workspace?.path
-  const folderLabel = pickedFolder ? pickedFolder.split('/').filter(Boolean).at(-1) ?? pickedFolder : workspace?.name ?? 'No folder'
+  const folderLabel = pickedFolder ? folderName(pickedFolder) : workspace?.name ?? 'No folder'
   const folderPicker = <Popover title={folderPath ?? `Starts in ${snapshot.chatsFolder}`} aria-label={folderLabel} drop="up" align="left"
     label={<><FolderOpenIcon size={13} /><Text role="row" truncate data-composer-folder-name data-composer-yields className={sheet.word}>{folderLabel}</Text></>}>
     {close => <Menu close={close}>
@@ -1986,7 +1987,7 @@ export const PlaceControl = ({ onChooseProject: chooseProject }: { onChooseProje
   const sessions = sessionBranches(snapshot.history, snapshot.activeSessionKey)
   const checking = place === null && !carried && workspace.repo !== null && workspace.git == null && !keepsWorkspacePlace(workspace)
   const automatic = isAutomaticWorktreeDraft(snapshot)
-  const folder = workspace.path.split('/').filter(Boolean).at(-1) ?? workspace.path
+  const folder = folderName(workspace.path)
   const branch = workspace.git?.branch ?? null
   const linked = workspace.repo?.worktree === true
   const testing = place?.kind === 'test' ? place : null
