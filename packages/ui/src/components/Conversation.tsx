@@ -156,7 +156,7 @@ const BOTTOM_TOLERANCE_PX = 1
 // but stop before the next automatic scroll would clip the focused control.
 const wouldHideFocus = (scroller: HTMLElement): boolean => {
   const focused = scroller.ownerDocument.activeElement
-  if (!focused || focused === scroller || !scroller.contains(focused)) return false
+  if (!focused || focused === scroller || !scroller.contains(focused) || !focused.matches(':focus-visible')) return false
   const distance = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
   if (distance <= 0) return false
   const view = scroller.getBoundingClientRect(), box = focused.getBoundingClientRect()
@@ -905,7 +905,8 @@ export const Conversation = ({
             onFocusCapture={event => {
               // Tabbing from the composer can scroll an earlier control into view
               // without a wheel or scroll key. Only actual movement releases follow.
-              if (event.target !== event.currentTarget && event.currentTarget.contains(event.target)) markScrollIntent()
+              if (event.target !== event.currentTarget && event.currentTarget.contains(event.target)
+                && event.target.matches(':focus-visible')) markScrollIntent()
             }}
             onWheelCapture={markScrollIntent}
             onTouchMoveCapture={markScrollIntent}

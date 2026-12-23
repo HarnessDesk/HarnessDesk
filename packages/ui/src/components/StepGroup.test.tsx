@@ -101,7 +101,10 @@ it('folds a group whose work went well once it finishes, for a transcript riding
 it('keeps a focused command mounted when it succeeds without scrolling', () => {
   draw([command('a', 'inProgress', null)], true)
   const step = container.querySelector<HTMLButtonElement>(`.${own.body} button`)!
-  act(() => step.focus())
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    step.focus()
+  })
   expect(document.activeElement).toBe(step)
   draw([command('a', 'completed', 0)], false)
   expect(isOpen()).toBe(true)
@@ -111,7 +114,10 @@ it('keeps a focused command mounted when it succeeds without scrolling', () => {
 it('still folds a successful group when focus is on its persistent header', () => {
   draw([command('a', 'inProgress', null)], true)
   const header = container.querySelector<HTMLButtonElement>('button[aria-expanded]')!
-  act(() => header.focus())
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    header.focus()
+  })
   draw([command('a', 'completed', 0)], false)
   expect(isOpen()).toBe(false)
   expect(document.activeElement).toBe(header)

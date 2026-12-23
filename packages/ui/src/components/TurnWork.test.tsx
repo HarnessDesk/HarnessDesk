@@ -691,7 +691,10 @@ describe('a turn of described steps', () => {
     }
     draw(running)
     const step = container.querySelector<HTMLButtonElement>('[data-slot="turn-work-body"] button')!
-    act(() => step.focus())
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+      step.focus()
+    })
     expect(document.activeElement).toBe(step)
     draw(long())
     expect(fold()?.getAttribute('aria-expanded')).toBe('true')

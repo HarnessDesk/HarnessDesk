@@ -67,11 +67,10 @@ afterEach(() => {
   finally { restoreBarGeometry() }
 })
 
-// jsdom does not track keyboard/pointer modality across these rendered rigs.
+// jsdom tracks the input modality but does not move focus for Tab.
 const keyboardFocus = (element: HTMLElement) => {
-  const matches = element.matches.bind(element)
-  vi.spyOn(element, 'matches').mockImplementation((selector) => selector === ':focus-visible' ? true : matches(selector))
-  act(() => element.focus())
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+  element.focus()
 }
 
 const KEY = sessionKey('codex', sessionId('s-1'))
@@ -1817,7 +1816,7 @@ it.each(['scrollend', 'timeout'])('keeps a control scrolled into view by focus a
     const control = document.createElement('button')
     scroll.appendChild(control)
     act(() => {
-      control.focus()
+      keyboardFocus(control)
       scroll.scrollTop = 600
       scroll.dispatchEvent(new Event('scroll'))
       if (end === 'scrollend') scroll.dispatchEvent(new Event('scrollend'))
@@ -1853,7 +1852,7 @@ it.each([20, 300])('follows a reply growing by %d px only while the focused row 
     scroll.getBoundingClientRect = () => new DOMRect(0, 100, 600, 400)
     control.getBoundingClientRect = () => new DOMRect(50, 250, 90, 28)
     act(() => {
-      control.focus()
+      keyboardFocus(control)
       grow(growth)
       vi.advanceTimersByTime(151)
     })

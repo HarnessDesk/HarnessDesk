@@ -27,9 +27,9 @@ export const beingRead = (node: HTMLElement | null): boolean => {
  * reader's viewport keeps its place by the browser's own scroll anchoring.
  * Work that starts again lets go of the hold, so the next end decides afresh.
  *
- * Attach bodyRef to the part that disappears. Closing over a focused row
- * loses keyboard focus even when the reader did not have to scroll to it.
- * The header stays mounted, so focus there does not prevent closing.
+ * Attach bodyRef to the part that disappears. Keep a keyboard user's
+ * place even when tabbing there did not scroll. A click can leave focus
+ * on a row without a focus ring and should still allow it to fold.
  */
 export const useSettledHold = (
   ref: RefObject<HTMLElement | null>,
@@ -49,7 +49,8 @@ export const useSettledHold = (
     if (!settling) return
     setSettling(false)
     const body = bodyRef.current
-    if (keep || body?.contains(body.ownerDocument.activeElement) || beingRead(ref.current)) setHeld(true)
+    const focused = body?.ownerDocument.activeElement
+    if (keep || (focused && body?.contains(focused) && focused.matches(':focus-visible')) || beingRead(ref.current)) setHeld(true)
   }, [settling, keep, ref])
   return { held: settling || held, bodyRef }
 }
