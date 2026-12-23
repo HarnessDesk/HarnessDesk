@@ -206,7 +206,11 @@ const rig = (build: (start: Model) => Model = (start) => start, extra: Partial<A
     ...actions,
     workSubject: () => fixedSubject(snapshot.layout),
   } as unknown as AppStore
-  return { store, actions, get snapshot() { return snapshot } }
+  const resizeWindow = (windowWidth: number) => {
+    snapshot = { ...snapshot, windowWidth }
+    for (const listener of listeners) listener()
+  }
+  return { store, actions, resizeWindow, get snapshot() { return snapshot } }
 }
 
 const render = (store: AppStore): void => {
@@ -1546,6 +1550,73 @@ it('a page rail floats when the terminal pane the page keeps leaves the column t
     const shell = container.querySelector<HTMLElement>('[data-slot="fixed-shell"]')!
     expect(shell.dataset.rightOpen, String(terminal)).toBe(String(terminal))
     expect(shell.dataset.railFloats, String(terminal)).toBe(String(floats))
+  }
+})
+
+it.each([
+  [900, 'content'], [1440, 'content'], [900, 'resize'], [900, 'clipping'],
+] as const)('puts floating Details away only when it covers the keyboard target starting at %ipx after %s', async (windowWidth, change) => {
+  const sizes = new Map<Element, () => void>()
+  if (change === 'resize') vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly notify: () => void) {}
+    observe(target: Element) { sizes.set(target, this.notify) }
+    unobserve(target: Element) { sizes.delete(target) }
+    disconnect() { for (const [target, notify] of sizes) if (notify === this.notify) sizes.delete(target) }
+  })
+  const harness = rig(start => ({ ...start, navigation: { ...start.navigation, current: { kind: 'lead' } } }), { windowWidth })
+  const Page = () => {
+    useWorkDetails('destination:lead', <div>Details</div>)
+    return <div data-live-transcript>
+      <a href="/guide">Guide</a>
+      <div data-table-scroll={change === 'clipping' ? '' : undefined}><a href="/report">Report</a></div>
+    </div>
+  }
+  const draw = () => act(() => root.render(<StoreProvider store={harness.store}><Workbench sidebar={null} pageActive pages={<Page />} /></StoreProvider>))
+  draw()
+  const shell = container.querySelector<HTMLElement>('[data-slot="fixed-shell"]')!
+  const rail = shell.querySelector('[data-frame-region="rail"]')!
+  const guide = shell.querySelector<HTMLAnchorElement>('a[href="/guide"]')!
+  const report = shell.querySelector<HTMLAnchorElement>('a[href="/report"]')!
+  const transcript = report.closest('[data-live-transcript]')!
+  transcript.getBoundingClientRect = () => new DOMRect(0, 0, 850, 500)
+  guide.getBoundingClientRect = () => new DOMRect(20, 80, 60, 20)
+  report.getBoundingClientRect = () => new DOMRect(740, 80, 90, 20)
+  report.parentElement!.getBoundingClientRect = () => new DOMRect(40, 45, 732, 100)
+  const previous = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
+  const focus = async (target: HTMLElement, front: Element) => {
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => front })
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+      target.focus()
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    draw()
+  }
+  try {
+    expect(shell.dataset.railFloats).toBe(String(windowWidth === 900))
+    await focus(guide, guide)
+    expect(shell.dataset.railOpen).toBe('true')
+    await focus(report, report)
+    if (windowWidth > 900) act(() => harness.resizeWindow(900))
+    expect(shell.dataset.railFloats).toBe('true')
+    expect(shell.dataset.railOpen).toBe('true')
+    const front = (x: number) => change === 'clipping' && (x < 740 || x >= 772) ? transcript : rail
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: front })
+    await act(async () => {
+      if (change === 'resize') {
+        harness.resizeWindow(850)
+        sizes.get(transcript)?.()
+      } else report.parentElement!.append(document.createTextNode('More results'))
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    })
+    draw()
+    expect(shell.dataset.railOpen).toBe('false')
+    expect(document.activeElement).toBe(report)
+    expect(sizes.has(transcript)).toBe(false)
+  } finally {
+    if (change === 'resize') vi.unstubAllGlobals()
+    if (previous) Object.defineProperty(document, 'elementFromPoint', previous)
+    else Reflect.deleteProperty(document, 'elementFromPoint')
   }
 })
 

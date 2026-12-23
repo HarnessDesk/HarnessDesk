@@ -18,6 +18,7 @@ import { separateListReferences } from '../lib/markdown-list-references'
 import { sanitizeHtml } from '../lib/sanitize'
 import { tableToTsv } from '../lib/table-copy'
 import { FindQueryContext, textMatches } from '../lib/transcript-find'
+import { keepFocusVisible, transcriptKeyboardFocus } from '../lib/transcript-focus'
 import { useStore } from '../state/context'
 import { useTheme } from '../state/theme'
 import { CopyIcon } from './Icons'
@@ -298,8 +299,8 @@ const renderCodeBlocks = (html: string, dark: boolean, marker?: string) => {
   return { html: template.innerHTML, diagrams }
 }
 
-/** Gives each table a plate with one copy control, the way a code block has. */
-const renderTables = (html: string): string => {
+/** Add the table copy controls and collect link identities in final DOM order. */
+const finishMarkup = (html: string, linkSources: ReadonlyMap<string, string>) => {
   const template = document.createElement('template')
   template.innerHTML = html
   for (const table of template.content.querySelectorAll('table')) {
@@ -330,7 +331,17 @@ const renderTables = (html: string): string => {
     scroll.append(table)
     plate.append(header, scroll)
   }
-  return template.innerHTML
+  // Only surviving anchors count. An HTML link has no Markdown source,
+  // and text in a comment or a discarded subtree has no anchor at all.
+  const links = Array.from(template.content.querySelectorAll('a'), anchor => {
+    const marker = anchor.previousSibling
+    if (marker?.nodeType !== Node.COMMENT_NODE) return ''
+    const source = linkSources.get(marker.nodeValue ?? '')
+    if (source === undefined) return ''
+    marker.remove()
+    return source
+  })
+  return { markup: template.innerHTML, links }
 }
 
 /**
@@ -355,6 +366,65 @@ const patchMarkdown = (host: ParentNode, before: ParentNode, after: ParentNode):
     }
   }
   for (const extra of current.slice(next.length)) extra.parentNode!.removeChild(extra)
+}
+
+// A blank line between bullets can wrap prose in a paragraph and shift
+// every following block in that item. Identify the action by what it
+// opens or copies, independently of links resolved elsewhere in the reply.
+const markdownFocusTarget = (
+  host: HTMLElement, focused: Element, beforeLinks: readonly string[], afterLinks: readonly string[], appending: boolean,
+): (() => HTMLElement | undefined) | undefined => {
+  let selector: string
+  let matches: (candidate: HTMLElement) => boolean
+  let action: string | undefined
+  const codeCopy = `button.${styles.codeCopy}`
+  if (focused.matches('a[href]')) {
+    selector = 'a[href]'
+    const href = focused.getAttribute('href')
+    const label = focused.textContent
+    matches = candidate => candidate.getAttribute('href') === href && candidate.textContent === label
+    // Resolving an earlier reference can reuse this very node for a
+    // different link, even one with the same destination and label.
+    // Count occurrences of the original Markdown spelling in source order.
+    const anchors = Array.from(host.querySelectorAll('a'))
+    const index = anchors.findIndex(anchor => anchor === focused)
+    const raw = anchors.length === beforeLinks.length ? beforeLinks[index] : undefined
+    if (raw !== undefined) {
+      const occurrence = beforeLinks.slice(0, index).filter(link => link === raw).length
+      return () => {
+        const links = host.querySelectorAll('a')
+        const target = Array.from(links).filter((_, i) => afterLinks[i] === raw)[occurrence]
+        return target && matches(target) ? target : undefined
+      }
+    }
+  } else if (focused.matches(`${codeCopy}, pre[data-scroll-affordance]`)) {
+    // Match the plate before its action. A diagram is still one fence,
+    // even when it no longer shows a scrollable code sample.
+    selector = '[data-code-block]'
+    action = focused.matches(codeCopy) ? codeCopy : 'pre[data-scroll-affordance]'
+    const source = (plate: Element) => plate.querySelector('pre code')?.textContent
+    const code = focused.closest(selector)?.querySelector('pre code')?.textContent
+    matches = candidate => appending || (code != null && source(candidate) === code)
+  } else if (focused.matches('button[data-copy-table], [data-table-scroll]')) {
+    selector = '[data-table-block]'
+    action = focused.matches('[data-table-scroll]') ? '[data-table-scroll]' : 'button[data-copy-table]'
+    const original = focused.closest(selector)?.querySelector('table')
+    matches = candidate => appending || original?.isEqualNode(candidate.querySelector('table')) === true
+  } else return undefined
+
+  // Appending to the same source preserves the order of the blocks in
+  // each item. A table can gain rows in the very update that rewraps it.
+  const item = focused.closest('li')
+  const itemIndex = item ? Array.from(host.querySelectorAll('li')).indexOf(item) : -1
+  const controls = (scope: HTMLElement) => Array.from(scope.querySelectorAll<HTMLElement>(selector))
+    .filter(control => control.closest('li') === scope.closest('li') && matches(control))
+  const original = focused.closest(selector)
+  const index = controls(item && host.contains(item) ? item : host).findIndex(control => control === original)
+  return () => {
+    const scope = itemIndex < 0 ? host : host.querySelectorAll('li')[itemIndex]
+    const match = scope && controls(scope)[index]
+    return action ? match?.querySelector<HTMLElement>(action) ?? undefined : match
+  }
 }
 
 /**
@@ -430,8 +500,8 @@ export const Markdown = ({
   const theme = useTheme()
   const [grammars, setGrammars] = useState(0)
   const prose = useRef<HTMLDivElement>(null)
-  const previousMarkup = useRef<{ html: string; hasDiagrams: boolean; streaming: boolean } | undefined>(undefined)
-  const restoreReadingPosition = useRef<(() => void) | undefined>(undefined)
+  const previousMarkup = useRef<{ text: string; html: string; links: string[]; hasDiagrams: boolean; streaming: boolean } | undefined>(undefined)
+  const restoreAfterMount = useRef<(() => void) | undefined>(undefined)
   const [mounts, setMounts] = useState<HTMLDivElement[]>([])
   const mountedSlots = useRef(mounts)
   const heldSlots = useRef(new Set<number>())
@@ -442,14 +512,25 @@ export const Markdown = ({
     return onHighlighterReady(() => setGrammars((value) => value + 1))
   }, [])
 
-  const { markup, diagrams } = useMemo(() => {
+  const { markup, diagrams, links } = useMemo(() => {
     let marker: string | undefined
-    let renderer: Renderer | undefined
+    const renderer = new Renderer()
+    const linkSources = new Map<string, string>()
+    let linkPrefix: string | undefined
+    renderer.link = function (token) {
+      // Carry an opaque key through sanitization, never the source text.
+      // Remove it before comparing or mounting the finished markup.
+      const link = Renderer.prototype.link.call(this, token)
+      if (!link.startsWith('<a ')) return link
+      linkPrefix ??= `link-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`
+      const key = `${linkPrefix}-${linkSources.size}`
+      linkSources.set(key, token.raw)
+      return `<!--${key}-->${link}`
+    }
     if (!streaming && /mermaid/i.test(text)) {
       // Only the parser can mark a completed fence. Raw reply HTML cannot
       // mint the per-parse class or the post-sanitization portal slots.
       const language = marker = `diagram-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`
-      renderer = new Renderer()
       renderer.code = function (token) {
         const source = closedDiagramSource(token)
         if (source === undefined) return Renderer.prototype.code.call(this, token)
@@ -459,7 +540,7 @@ export const Markdown = ({
     }
     const parsed = (document ? markedDocument : marked).parse(separateListReferences(text), { async: false, renderer }) as string
     const rendered = renderCodeBlocks(sanitizeHtml(parsed), theme === 'dark', marker)
-    return { markup: renderTables(rendered.html), diagrams: rendered.diagrams }
+    return { ...finishMarkup(rendered.html, linkSources), diagrams: rendered.diagrams }
     /* `grammars` is read by nothing here, and it is the point: a grammar that
        lands after the first paint has to rebuild this HTML, or a finished
        message — whose text never changes again — keeps its code plain. */
@@ -469,45 +550,68 @@ export const Markdown = ({
     const host = prose.current
     if (!host) return
     const previous = previousMarkup.current
-    previousMarkup.current = { html: markup, hasDiagrams: diagrams.length > 0, streaming }
+    previousMarkup.current = { text, html: markup, links, hasDiagrams: diagrams.length > 0, streaming }
     if (previous?.html === markup) return
+    const focused = transcriptKeyboardFocus(host)
+    let restorePosition: (() => void) | undefined
     if (previous?.streaming && !streaming && diagrams.length > 0) {
-      restoreReadingPosition.current = keepReadingPosition(host)
+      restorePosition = keepReadingPosition(host)
       const transcript = host.closest<HTMLElement>('[data-transcript]')
       const viewportTop = Math.max(0, transcript?.getBoundingClientRect().top ?? 0)
       const oldPlates = host.querySelectorAll('[data-code-block]')
       heldSlots.current = new Set(diagrams.flatMap(({ blockIndex }, index) => {
         const plate = oldPlates[blockIndex]
         if (!plate?.classList.contains(styles.diagramPlate!)) return []
+        if (focused?.matches('pre') && plate.contains(focused)) return [index]
         const { top, bottom } = plate.getBoundingClientRect()
         return top < viewportTop && bottom > viewportTop ? [index] : []
       }))
       if (transcript && heldSlots.current.size > 0) {
         const position = transcript.scrollTop
-        restoreReadingPosition.current ??= () => { transcript.scrollTop = position }
+        restorePosition ??= () => { transcript.scrollTop = position }
       }
     }
-    if (previous && (previous.hasDiagrams || diagrams.length > 0)) {
+    // Replacing the whole reply would discard keyboard focus on an
+    // unchanged link or copy button when the next paragraph arrives.
+    let restoreFocus: (() => void) | undefined
+    if (previous && (previous.hasDiagrams || diagrams.length > 0 || focused)) {
       const before = host.ownerDocument.createElement('template')
       const after = host.ownerDocument.createElement('template')
       before.innerHTML = previous.html
       after.innerHTML = markup
+      const findTarget = focused && markdownFocusTarget(host, focused, previous.links, links, text.startsWith(previous.text))
+      const reveal = focused && findTarget && keepFocusVisible(focused)
       patchMarkdown(host, before.content, after.content)
+      if (findTarget) restoreFocus = () => {
+        const active = host.ownerDocument.activeElement
+        if (active !== focused && active !== host.ownerDocument.body) return
+        const target = findTarget()
+        if (target) {
+          if (target !== active) target.focus({ preventScroll: true })
+          reveal?.(target)
+        }
+      }
     } else {
       host.innerHTML = markup
     }
 
     const slots = diagrams.length ? Array.from(host.querySelectorAll<HTMLDivElement>('[data-diagram-slot]')) : []
     if (slots.length !== mountedSlots.current.length || slots.some((slot, index) => slot !== mountedSlots.current[index])) {
+      // Resolve the fence position only after every diagram has its copy
+      // button and the surrounding transcript has regained its position.
+      restoreAfterMount.current = () => {
+        restorePosition?.()
+        restoreFocus?.()
+      }
       mountedSlots.current = slots
       setMounts(slots)
-    }
-  }, [markup, diagrams.length, streaming])
+    } else restoreFocus?.()
+  }, [text, markup, diagrams.length, streaming, links])
 
   useLayoutEffect(() => {
     if (mounts !== mountedSlots.current) return
-    restoreReadingPosition.current?.()
-    restoreReadingPosition.current = undefined
+    restoreAfterMount.current?.()
+    restoreAfterMount.current = undefined
   }, [mounts])
 
   const copyCode = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
