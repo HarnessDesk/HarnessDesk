@@ -74,6 +74,32 @@ test('rewrapping a list keeps the current column of a wide table in view', async
   await expect(next).toBeFocused()
 })
 
+test('a table link scrolled sideways out of sight no longer holds up new replies', async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 1000 })
+  const reply = await streamingReply(page)
+  const start = [
+    '| Details | Reference |', '| --- | --- |',
+    '| [Report](/report) | ' + 'identifier'.repeat(32) + ' |',
+  ].join('\n')
+  await reply(start)
+  const transcript = page.locator('[data-live-transcript]')
+  const table = transcript.locator('[data-table-scroll]')
+  const report = table.getByRole('link', { name: 'Report' })
+  await expect(report).toBeVisible()
+  await page.keyboard.press('Tab')
+  await report.focus()
+  await expect(report).toBeInViewport()
+  await table.hover()
+  await page.mouse.wheel(500, 0)
+  await expect(report).not.toBeInViewport()
+  await expect(report).toBeFocused()
+  await expect(transcript).toHaveAttribute('data-following-end', '')
+  await reply(start + '\n\n' + 'A new line of output.\n'.repeat(60) + '\nDone.')
+  await expect(transcript.getByText('Done.', { exact: true })).toBeInViewport()
+  await expect.poll(() => transcript.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1)
+  await expect(transcript).toHaveAttribute('data-following-end', '')
+})
+
 test('rewrapping a list keeps a focused link visible until the reader scrolls away', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 725 })
   const reply = await streamingReply(page)

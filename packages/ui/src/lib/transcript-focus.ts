@@ -11,6 +11,10 @@ export const focusOutset = (element: Element): number => {
   return Math.max(0, (parseFloat(style.outlineWidth) || 0) + (parseFloat(style.outlineOffset) || 0))
 }
 
+export const visibleInTranscript = (box: DOMRect, view: DOMRect, columns?: DOMRect): boolean =>
+  box.bottom > view.top && box.top < view.bottom &&
+  (!columns || (box.right > columns.left && box.left < columns.right))
+
 // Rewrapping earlier text can move the current action out of view even
 // when following is off. Leave a reader who scrolled away where they are.
 export const keepFocusVisible = (focused: Element): ((target: HTMLElement) => void) | undefined => {
@@ -21,8 +25,7 @@ export const keepFocusVisible = (focused: Element): ((target: HTMLElement) => vo
   const table = focused.closest<HTMLElement>('[data-table-scroll]')
   const columns = table?.getBoundingClientRect()
   const left = table?.scrollLeft
-  const visible = before.bottom > view.top && before.top < view.bottom &&
-    (!columns || (before.right > columns.left && before.left < columns.right))
+  const visible = visibleInTranscript(before, view, columns)
   return target => {
     if (target !== scroller.ownerDocument.activeElement || !scroller.contains(target)) return
     // A list reflow can replace a wide table and reset its own scrollbar.

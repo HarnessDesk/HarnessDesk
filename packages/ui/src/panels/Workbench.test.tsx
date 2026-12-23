@@ -1574,7 +1574,14 @@ it('puts floating Details away only when it covers the keyboard target in a conv
   try {
     await focus(guide, guide)
     expect(shell.dataset.railOpen).toBe('true')
-    await focus(report, rail)
+    await focus(report, report)
+    expect(shell.dataset.railOpen).toBe('true')
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => rail })
+    await act(async () => {
+      report.parentElement!.append(document.createTextNode('More results'))
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    })
+    draw()
     expect(shell.dataset.railOpen).toBe('false')
     expect(document.activeElement).toBe(report)
   } finally {

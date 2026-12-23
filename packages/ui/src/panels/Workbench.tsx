@@ -637,27 +637,41 @@ const useFloatingRail = (floating: boolean, shell: RefObject<HTMLDivElement | nu
       if (!(event.target instanceof Element) || event.target.closest(RAIL_OWN_PRESS)) return
       held.current()
     }
-    // A reflow can restore focus before the table has restored its column.
-    // Wait for layout and dismiss only a sheet covering the current action.
-    const focus = (event: FocusEvent) => {
+    // A streamed table can move a link without replacing it. While the
+    // transcript has keyboard focus, check again after its content changes.
+    const check = () => {
       cancelAnimationFrame(frame)
-      const target = event.target
-      if (!(target instanceof Element)) return
-      const transcript = target.closest<HTMLElement>('[data-live-transcript]')
-      if (!transcript) return
       frame = requestAnimationFrame(() => {
-        if (transcriptKeyboardFocus(transcript) !== target || !element.contains(target)) return
+        const target = transcriptKeyboardFocus(element)
+        if (!target?.closest('[data-live-transcript]')) return
         const box = target.getBoundingClientRect()
-        const front = element.ownerDocument.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+        const x = box.left + box.width / 2, y = box.top + box.height / 2
+        const columns = target.closest('[data-table-scroll]')?.getBoundingClientRect()
+        if (columns && (x < columns.left || x >= columns.right)) return
+        const front = element.ownerDocument.elementFromPoint(x, y)
         if (front && element.querySelector('[data-frame-region="rail"]')?.contains(front)) held.current()
       })
     }
+    const changes = new MutationObserver(check)
+    const blur = () => {
+      cancelAnimationFrame(frame)
+      changes.disconnect()
+    }
+    const focus = () => {
+      blur()
+      const transcript = transcriptKeyboardFocus(element)?.closest('[data-live-transcript]')
+      if (!transcript) return
+      changes.observe(transcript, { childList: true, characterData: true, subtree: true })
+      check()
+    }
     element.addEventListener('pointerdown', press)
     element.addEventListener('focusin', focus)
+    element.addEventListener('focusout', blur)
     return () => {
-      cancelAnimationFrame(frame)
+      blur()
       element.removeEventListener('pointerdown', press)
       element.removeEventListener('focusin', focus)
+      element.removeEventListener('focusout', blur)
     }
   }, [floating, shell])
 }

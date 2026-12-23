@@ -6,7 +6,7 @@ import { editorConversation, QuoteReply } from '../editor'
 import { sanitizeText } from '../lib/sanitize'
 import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
-import { focusOutset, transcriptKeyboardFocus } from '../lib/transcript-focus'
+import { focusOutset, transcriptKeyboardFocus, visibleInTranscript } from '../lib/transcript-focus'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
 import { addInstalledTitle, isFirstRun, needsDeskWorkedCheck, useInstalledAgents } from '../lib/first-run'
@@ -161,7 +161,8 @@ const focusAtRisk = (scroller: HTMLElement): Element | null => {
   const distance = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
   if (distance <= 0) return null
   const view = scroller.getBoundingClientRect(), box = focused.getBoundingClientRect()
-  return box.bottom > view.top && box.top < view.bottom && box.top - distance - focusOutset(focused) < view.top ? focused : null
+  const columns = focused.closest('[data-table-scroll]')?.getBoundingClientRect()
+  return visibleInTranscript(box, view, columns) && box.top - distance - focusOutset(focused) < view.top ? focused : null
 }
 
 /**
