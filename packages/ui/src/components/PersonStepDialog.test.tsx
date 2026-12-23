@@ -443,3 +443,16 @@ it('offers Accept for a clean empty attempt and records its answer without mergi
   expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'accepted')
   expect(r.request.mock.calls.every(([method]) => method !== 'git/merge')).toBe(true)
 })
+
+it('arrives with the only attempt chosen, kept short until it is pressed, and still waits for an answer', async () => {
+  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, true)
+  await reopen(r, [{ id: 'only', card: 2, at: SHAPE_REV[1]!, branch: 'lane-2', evidence: [] }], async () => {})
+  const attempt = () => document.querySelector<HTMLElement>('[aria-label="Attempts"] [role="radio"]')!
+  expect(attempt().getAttribute('aria-checked')).toBe('true')
+  expect(attempt().querySelector('[data-whole]')).toBeNull()
+  expect(document.querySelector('[aria-label="Answer"] [aria-checked="true"]')).toBeNull()
+  expect(button('Record answer').disabled).toBe(true)
+  await act(async () => attempt().click())
+  expect(attempt().querySelector('[data-whole]')).not.toBeNull()
+  expect(r.decideFlowReview).not.toHaveBeenCalled()
+})
