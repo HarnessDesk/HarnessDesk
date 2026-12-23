@@ -336,6 +336,9 @@ export const reapplyTurn = async (root: string, turn: Turn): Promise<string[]> =
   (await applyTurn(root, turn, 'redo')).files
 
 const describeGit = (error: unknown): string => {
+  // No Git on this computer: say that, not the name of the call that failed.
+  const failure = error as NodeJS.ErrnoException | null
+  if (failure?.code === 'ENOENT' && failure.syscall === 'spawn git') return 'Git is not installed'
   const text = error instanceof Error ? error.message : String(error)
   // execFile puts git's stderr into the message after the command line; keep the reason.
   const line = text

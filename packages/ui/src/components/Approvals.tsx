@@ -562,9 +562,11 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   }, [approval, key, denyOption, reason, choose, store, request])
 
   const pick = useCallback((option: ApprovalOption) => {
-    if (!asksReason || option !== denyOption) choose(option)
+    if (option !== denyOption) choose(option)
+    // The field is open: what is typed in it goes with the deny, from the button as from Enter.
     else if (reasoning) void submitReason()
-    else setReasoning(true)
+    else if (asksReason) setReasoning(true)
+    else choose(option)
   }, [asksReason, denyOption, choose, reasoning, submitReason])
 
   const keyActions = useMemo(
@@ -572,7 +574,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     [actionOptions, pick],
   )
   useApprovalKeys(scope, Boolean(approval) && attachmentModal === null, docked, keyActions,
-    () => { const deny = options.find(option => option.intent === 'deny') ?? options.at(-1); if (deny) choose(deny) }, typedThrough,
+    () => { const deny = options.find(option => option.intent === 'deny') ?? options.at(-1); if (deny && deny === denyOption && reasoning) void submitReason(); else if (deny) choose(deny) }, typedThrough,
     !docked && focused)
 
   if (!approval) return null
