@@ -453,6 +453,18 @@ test('a spec the map has not seen run runs, whatever else changed', () => {
   assert.ok(JSON.parse(run.specs).includes(`e2e/ui-system/${unseen}`), unseen)
 })
 
+test('one spec longer than the whole budget runs, rather than a shard of nothing', () => {
+  const map = impactMap()
+  const long = 'preview-coverage.spec.ts'
+  const index = map.specs.indexOf(long)
+  const changed = 'packages/ui/src/components/BringHome.tsx'
+  for (const entry of Object.values(map.files)) for (const kind of ['loaded', 'ran']) if (Array.isArray(entry[kind])) entry[kind] = entry[kind].filter(one => one !== index)
+  map.files[changed] = { ...map.files[changed], loaded: [index], ran: [index] }
+  const run = planWith([changed], current(map))
+  assert.deepEqual(JSON.parse(run.specs), [`e2e/ui-system/${long}`])
+  assert.deepEqual([run.count, JSON.parse(run.shards).length], [1, 1])
+})
+
 test('only a run of the whole suite in both themes records what each spec ran', () => {
   const ui = ['packages/ui/src/App.tsx']
   for (const event of ['push', 'workflow_dispatch']) assert.equal(plan(ui, { CI_REF_NAME: 'main' }, event).record, 'true', event)

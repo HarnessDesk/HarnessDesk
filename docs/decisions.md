@@ -10755,8 +10755,8 @@ browser shards are what a run waits for, and those two gain nothing by moving.
 Each machine that is on and idle takes one shard. A pull request that runs the
 whole suite is cut into one more shard for each, on top of the twelve hosted
 ones, so it finishes sooner without taking more of the account's twenty hosted
-slots. A smaller selection and a recording run keep their shard count and leave
-hosted slots free instead.
+slots. A selection that needs fewer shards than that, and a recording run, keep their
+count and leave hosted slots free instead.
 The doubts that answered "hosted" still do. The count stops at 18:00 Pacific by
 default (`SELF_HOSTED_UNTIL`), an hour before the machines switch off, because a
 browser shard starts later in a run and takes longer than the old two jobs did.

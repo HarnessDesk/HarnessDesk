@@ -204,6 +204,8 @@ function boundedSpecs(root, candidates, inputs, impact, graph, rotationKey = nul
     if (fits([...selected, spec])) selected.push(spec)
     else deferred.push(spec)
   }
+  // One spec can be longer than the whole budget. A run of nothing proves nothing, so it runs.
+  if (selected.length === 0 && deferred.length > 0) selected.push(deferred.shift())
   let count = shardCount(specNames(selected), seconds, { target: PR_SHARD_SECONDS, max: PR_MAX_SHARDS })
   while (count < PR_MAX_SHARDS && count < selected.length && Math.max(...deal(specNames(selected), seconds, count).map(shard => shard.load)) > PR_SHARD_SECONDS) count++
   return { selected: selected.sort(), deferred: deferred.sort(), count, overBudget }
