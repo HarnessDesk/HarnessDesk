@@ -1609,6 +1609,14 @@ export const InlineParts = ({ children, className, wrap = true, actionHeight, ..
   <span {...props} className={cx(styles.inlineParts, className)} data-slot="inline-parts" data-nowrap={!wrap || undefined} data-action-height={actionHeight || undefined}>{children}</span>
 )
 
+/**
+ * A folder, a branch or a Flow as a row's value: one line, cut at its end and whole on hover while it is cut. `trail`
+ * is a word about it (a "worktree" chip) that keeps its place beside the cut name.
+ */
+export const InlineName = ({ children, trail }: { readonly children: ReactNode; readonly trail?: ReactNode }) => (
+  <InlineParts wrap={false} className="max-w-full align-bottom"><Clipped truncate className="min-w-0">{children}</Clipped>{trail}</InlineParts>
+)
+
 export const AccountMark = ({
   as = 'span',
   size,

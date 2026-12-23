@@ -79,9 +79,9 @@ Geist carries the interface, bundled at packages/ui/src/assets/fonts and never f
 | `--hd-font-activity` | `-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif` |
 | `--hd-activity-label-weight` | `500` |
 | `--hd-activity-label-ink` | `color-mix(in srgb, rgb(27, 27, 27) 68%, rgb(255, 255, 255))` |
-| `--hd-font-code` | `ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei'` |
+| `--hd-font-code` | `ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', 'Noto Sans Mono', 'Ubuntu Mono', 'PingFang SC', 'Microsoft YaHei'` |
 | `--hdp-font-family` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
-| `--hdp-font-family-code` | `ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei'` |
+| `--hdp-font-family-code` | `ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', 'Noto Sans Mono', 'Ubuntu Mono', 'PingFang SC', 'Microsoft YaHei'` |
 | `--hd-font-display` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
 | `--hd-font-heading` | `'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', 'Helvetica Neue', Helvetica, Arial, sans-serif` |
 | `--hd-tracking-heading` | `-0.01em` |
@@ -3210,6 +3210,13 @@ One line of `DescLines`: a mark, the name, then what is true of it.
 `packages/ui/src/design/patterns/Settings.tsx`
 
 Inline parts of one value, wrapped together with the shared chip gap.
+
+### `InlineName`
+
+`packages/ui/src/design/patterns/Settings.tsx`
+
+A folder, a branch or a Flow as a row's value: one line, cut at its end and whole on hover while it is cut. `trail`
+is a word about it (a "worktree" chip) that keeps its place beside the cut name.
 
 ### `SettingsBack`
 

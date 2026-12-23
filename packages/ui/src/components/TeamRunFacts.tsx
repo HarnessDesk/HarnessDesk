@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { RunComparison } from './RunComparison'
-import { Button, Text, SummaryList, SummaryItem, ChangeStats, ToolGroup, ToolProse, ToolFold } from '../design'
+import { Button, InlineName, Text, SummaryList, SummaryItem, ChangeStats, ToolGroup, ToolProse, ToolFold } from '../design'
 import { reviewRound, teamRunFacts } from '../lib/team-run-facts'
 import { runTimeline, currentRunEnd, type RunTimelineInput } from '../lib/run-timeline'
 import { sanitizeText } from '../lib/sanitize'
@@ -51,7 +51,7 @@ export const TeamRunFacts = ({ input, number, chooser, at, flowFile, pullRequest
      round limit is in Progress, so a budget row would only say it again. */
   return <>
     <SummaryList surface="panel" keys="icon" aria-label="Team Run facts">
-      <SummaryItem label="Flow" icon={<FlowIcon />} action={<>{chooser ?? (number > 0 && <Text role="meta">Run {number}</Text>)}{flowFile}</>}>{facts.flow}</SummaryItem>
+      <SummaryItem label="Flow" icon={<FlowIcon />} action={<>{chooser ?? (number > 0 && <Text role="meta">Run {number}</Text>)}{flowFile}</>}><InlineName>{facts.flow}</InlineName></SummaryItem>
       {recordedResult && <SummaryItem label={execution.state === 'settled' || execution.state === 'stopped' ? 'Result' : 'State'} icon={<CheckAllIcon />}>{recordedResult}</SummaryItem>}
       {!recordedResult && <SummaryItem label="Progress" icon={<RefreshIcon />}>{progress}</SummaryItem>}
       {trigger && <SummaryItem label="Trigger" icon={<ZapIcon />}>{trigger}</SummaryItem>}

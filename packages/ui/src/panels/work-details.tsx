@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { currentTurn, sessionKey, type Session } from '@harnessdesk/protocol'
 import {
   BoardMenuButton, Button, ChangeStats, Checklist, ChecklistItem, Chip, DropdownMenu, DropdownMenuContent,
-  DropdownMenuItem, DropdownMenuTrigger, ListRow, ListRows, SummaryItem, SummaryList, Text,
+  DropdownMenuItem, DropdownMenuTrigger, InlineName, ListRow, ListRows, SummaryItem, SummaryList, Text,
   ToolBody, ToolBodySections, ToolFold, ToolFooterSuppressed, ToolProse, ToolSection,
 } from '../design'
 import { AgentIcon, BranchIcon, CheckIcon, CommitIcon, DiffIcon, FolderIcon, PlanIcon, ShieldIcon, TeamIcon, UsageIcon } from '../components/Icons'
@@ -123,7 +123,7 @@ export const ConversationDetails = ({ session, placeAction }: {
   return <ToolBody><ToolBodySections><ToolFooterSuppressed>
     {session && changes && <ToolSection label="Changes" value={changes.count === null ? 'Latest turn' : `Latest turn · ${changes.count} ${changes.count === 1 ? 'file' : 'files'}`}>
       <ListRows surface="panel"><ListRow as="button" interactive density="compact" aria-label="Open latest turn changes"
-        lead={branch ? <BranchIcon /> : <DiffIcon />} title={<Text role="prose" ink="primary">{branch ? sanitizeText(branch) : 'View patch'}</Text>} wrapTitle
+        lead={branch ? <BranchIcon /> : <DiffIcon />} title={<Text role="prose" ink="primary">{branch ? <InlineName>{sanitizeText(branch)}</InlineName> : 'View patch'}</Text>}
         trail={<ChangeStats added={changes.added} removed={changes.removed} />} onClick={() => {
           leave()
           store.openDetailsTab('changes')
@@ -149,11 +149,11 @@ export const ConversationDetails = ({ session, placeAction }: {
             yet — rather than the project folder and its branch, which is
             where it will *not* run (the composer's chip said New worktree). */}
         <SummaryItem label="Folder" icon={<FolderIcon />} action={cwd ? placeAction : undefined} title={cwd ?? undefined}>
-          {cwd ? automaticWorktree ? <>{folderName(cwd)} <Chip size="sm" tone="neutral" title={NEW_WORKTREE_TITLE}>new worktree</Chip></>
-            : inWorktree ? <>{folderName(cwd)} <Chip size="sm" tone="neutral" title={WORKTREE_TITLE}>worktree</Chip></> : folderName(cwd) : 'Not chosen'}
+          {cwd ? <InlineName trail={automaticWorktree ? <Chip size="sm" tone="neutral" title={NEW_WORKTREE_TITLE}>new worktree</Chip>
+            : inWorktree ? <Chip size="sm" tone="neutral" title={WORKTREE_TITLE}>worktree</Chip> : undefined}>{folderName(cwd)}</InlineName> : 'Not chosen'}
         </SummaryItem>
         {branch && <SummaryItem label="Branch" icon={<BranchIcon />} action={armed || automaticWorktree ? <Chip size="sm" tone="neutral">Planned</Chip> : undefined}
-          title={automaticWorktree ? 'Named from the first message when it goes' : undefined}>{automaticWorktree ? 'New branch' : sanitizeText(branch)}</SummaryItem>}
+          title={automaticWorktree ? 'Named from the first message when it goes' : undefined}>{automaticWorktree ? 'New branch' : <InlineName>{sanitizeText(branch)}</InlineName>}</SummaryItem>}
         {start && start.from !== null && <SummaryItem label="From" icon={<CommitIcon />} title={start.from ? `The new worktree starts at ${start.from.name}, commit ${start.from.sha}` : undefined}>
           {/* The row's icon alone left "main · bcbef71" unexplained beside a folder and a branch whose names say
               what they are (UX round 12-15), so the word rides with the value. */}
@@ -171,7 +171,7 @@ export const ConversationDetails = ({ session, placeAction }: {
       }} /></DropdownMenuContent>
     </DropdownMenu>}>
       <SummaryList surface="panel" keys="icon" aria-label="Conversation facts">
-        <SummaryItem label={seated?.name ? 'Agent' : 'Runtime'} icon={<AgentIcon />}>{agentName}</SummaryItem>
+        <SummaryItem label={seated?.name ? 'Agent' : 'Runtime'} icon={<AgentIcon />}><InlineName>{agentName}</InlineName></SummaryItem>
         {session && !shown && (session.archived || session.settings?.agent) && <SummaryItem label="Ceiling" icon={<ShieldIcon />}>Permission ceiling not reported</SummaryItem>}
       </SummaryList>
       {shown && <ToolFold icon={<ShieldIcon />} title={ceilingDetail} label={`${ceilingWords(shown.ceiling.level)} · ${shown.ceiling.hold === 'held' ? 'Held' : 'Asked, not held'}`}>

@@ -522,7 +522,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     return [...ordered.filter(option => placementOf(option) === 'safe'), ...ordered.filter(option => placementOf(option) === 'proceed')]
   }, [options, placementOf])
   /* A refusal can carry words where the approval offers one: the same deny
-     the Escape key gives, then the reason as the person's next message. */
+     the Escape key gives, then the reason in the person's own words: in this turn where the agent takes one, else next. */
   const denyOption = approval && (approval.type === 'command' || approval.type === 'fileChange' || approval.type === 'permission')
     ? options.find(option => option.intent === 'deny' && option.wantsReason) ?? options.find(option => option.intent === 'deny')
     : undefined
@@ -594,7 +594,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   }, ...(option === denyOption && !reasoning && !asksReason ? [{
     id: 'deny-with-reason',
     label: 'Deny with a reason…',
-    description: 'Deny, and tell the agent why in your next message',
+    description: 'Deny, and tell the agent why',
     placement: 'safe' as const,
     onSelect: () => setReasoning(true),
   }] : [])])
