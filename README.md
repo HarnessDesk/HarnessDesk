@@ -14,24 +14,22 @@
 
 <p align="center">
   <strong>Where your agents work, whoever made them.</strong><br/>
-  Run coding agents in Teams. Set the rules with Flows, follow each Run, and step in where the work needs you.
+  Run Codex, Claude Code, Cursor and OpenCode as one team on your Mac:<br/>
+  one agent writes, an agent from another vendor reviews, and you approve the merge.
 </p>
 
 <h3 align="center"><a href="https://github.com/HarnessDesk/HarnessDesk/releases/latest"><ins>Download for macOS</ins></a> · <a href="docs/README.md"><ins>Documentation</ins></a></h3>
 
-
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-race-dark.gif" />
+    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-race-dark.webp" />
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-race-dark-poster.png" />
-    <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-race-light.gif" />
-    <img src="docs/images/app/readme-race-light-poster.png" width="960" alt="Side by side: Codex and Claude Code each build a self-playing runner game in their own browser, Moonberry Express and Lantern Hop. Codex finishes first, Claude Code follows, the judge picks Codex’s attempt, and Merge waits for you." />
+    <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-race-light.webp" />
+    <img src="docs/images/app/readme-race-light-poster.png" width="960" alt="Side by side: Codex on Astra 6.3 and Claude Code on Opus 5.6 each build a 3D game that plays itself, in a browser of their own. Both start as grey blocks. Codex finishes Sky Rally, a stunt plane over an alpine lake; Claude Code finishes Ninth Wave, an axolotl surfing a giant wave. The judge picks Ninth Wave, and a person presses Merge." />
   </picture>
 </p>
 
-<p align="center"><sub>Two agents, one brief, a browser each. The judge picks; you merge.</sub></p>
-
-<p align="center"><sub>Works with the agents you already run</sub></p>
+<p align="center"><sub>Two agents, one brief, a browser each. Both games are exactly as the agents wrote them. The judge picks; you merge.<br/>A race between two vendors starts from the <a href="docs/cli.md#harnessdesk-flow-start">command line</a> today; in the app, Side by side races Codex agents.</sub></p>
 
 <p align="center">
   <picture>
@@ -42,163 +40,108 @@
 
 <p align="center">…or any agent that speaks ACP. <a href="docs/agent-capabilities.md">What each one can do →</a></p>
 
-## See what each agent did, step by step
+## Agents that check each other
 
-Write, check, review, fix, land: every Run follows the Flow you set. When a check fails or a reviewer asks for a change, you watch it loop back, and you see the one step waiting on you.
+Codex writes, Claude Code reviews, and a failed check goes back to be fixed. You decide the merge. [Teams →](docs/multi-agent.md) · [Flows →](docs/flows.md)
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-run-dark.gif" />
+    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-run-dark.webp" />
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-run-dark-poster.png" />
-    <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-run-light.gif" />
-    <img src="docs/images/app/readme-run-light-poster.png" width="100%" alt="The path a Run took: Write, Check passing on its third try, Review asking for one change, Fix, Review approving, Land, and a step waiting for you to merge." />
+    <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-run-light.webp" />
+    <img src="docs/images/app/readme-run-light-poster.png" width="100%" alt="The path a Run took: Codex writes, a check passes, Claude Code reviews and asks for a change, Codex fixes it, Claude Code approves, the change lands, and the last step waits for you." />
   </picture>
 </p>
 
-## Twelve jobs, one glance
-
-Skip the tour of agent terminals. See what is working, what is in review and what is blocked on you, with the checks, the diff and the pull request on each card.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-board-dark.gif" />
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-board-dark-poster.png" />
-    <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-board-light.gif" />
-    <img src="docs/images/app/readme-board-light-poster.png" width="100%" alt="A Team’s board with columns for Needs you, Working, In review, To do and Ready." />
-  </picture>
-</p>
-
-## Know what several agents cost you
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-dashboard-dark.gif" />
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-dashboard-dark-poster.png" />
-    <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-dashboard-light.gif" />
-    <img src="docs/images/app/readme-dashboard-light-poster.png" width="720" alt="The Dashboard’s three bands in turn: what each agent spent over 30 days, how much each account has left, and a year of activity. The still shows spending." />
-  </picture>
-</p>
-
-<p align="center"><sub>Which agent spent what · Before a limit stops you · Where the work went. <a href="docs/usage-dashboard.md">Docs →</a></sub></p>
-
-## Run many agents without losing track
+## And one desk for the rest
 
 <table>
 <tr>
 <td width="50%" valign="top">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-tour-teams-dark.png" />
-    <img src="docs/images/app/readme-tour-teams-light.png" width="100%" alt="The Teams page: Teams that need you first, each with its progress, project and Seats." />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-limits-dark.png" />
+    <img src="docs/images/app/readme-limits-light.png" width="100%" alt="What is left on six accounts: one may run out and shows 22%, the others are ready." />
   </picture>
 
-**Every Team, one board**<br/>
-See what needs your answer, what is working and what is ready, across every agent in the Team. [Docs →](docs/interface.md#the-teams-page)
+**Keep going past a usage limit**<br/>
+See what every account has left. When one runs out, the work carries on with another account or another agent. [Docs →](docs/usage-dashboard.md)
 
 </td>
 <td width="50%" valign="top">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-tour-run-dark.png" />
-    <img src="docs/images/app/readme-tour-run-light.png" width="100%" alt="A Run’s page: the path it took so far, its state and round, and its two Seats." />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-switch-dark.png" />
+    <img src="docs/images/app/readme-switch-light.png" width="100%" alt="One conversation that started with Codex and switched to Claude Code, which finds a problem in the change and fixes it." />
   </picture>
 
-**Follow each step**<br/>
-Watch write, check, review and fix as they happen, and see where a Run waits for you. [Docs →](docs/interface.md#a-teams-run)
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-  <picture>
-    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-flows-dark.gif" />
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-flows-dark-poster.png" />
-    <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/app/readme-flows-light.gif" />
-    <img src="docs/images/app/readme-flows-light-poster.png" width="100%" alt="The Flows page: Alignment draws Propose, Align and Build; Side by side draws Competitor, Judge and Referee." />
-  </picture>
-
-**Set the process once**<br/>
-Set the steps, rules and triggers once, such as who checks, who reviews and what lands after both. [Docs →](docs/flows.md)
-
-</td>
-<td width="50%" valign="top">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-tour-library-dark.png" />
-    <img src="docs/images/app/readme-tour-library-light.png" width="100%" alt="A skill’s page: its SKILL.md, the three agents that load it, its source, its files and its cost per turn." />
-  </picture>
-
-**See what each skill costs**<br/>
-Open a skill from Customize in the sidebar to see who loads it, where it came from and what it costs, then trim the dead weight. [Docs →](docs/interface.md#settings)
+**Change agent, keep the conversation** <sup>Beta</sup><br/>
+The next agent gets a handoff you can read, and the chat stays in one place. [Docs →](docs/interface.md#the-composer)
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-tour-runtimes-dark.png" />
-    <img src="docs/images/app/readme-tour-runtimes-light.png" width="100%" alt="Runtimes: one needs attention and says why; the ready ones show the account each is signed in as." />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-flows-dark.png" />
+    <img src="docs/images/app/readme-flows-light.png" width="100%" alt="A built-in Flow, Write and review: a writer, a reviewer who can send it back, and a person who decides." />
   </picture>
 
-**Every runtime, ready or not**<br/>
-See which agents are ready, which need attention and why, and which account each signs in with. [Docs →](docs/runtimes.md)
+**Decide the steps once**<br/>
+A Flow says who writes, who reviews and where you step in. Start from a built-in one or draw your own. [Docs →](docs/flows.md)
 
 </td>
 <td width="50%" valign="top">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-tour-chats-dark.png" />
-    <img src="docs/images/app/readme-tour-chats-light.png" width="100%" alt="A chat started without a project: the answer, and the folder of its own it was given." />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-walkthrough-dark.png" />
+    <img src="docs/images/app/readme-walkthrough-light.png" width="100%" alt="A walkthrough’s first step, Follow the retry, above the three lines of code it explains." />
   </picture>
 
-**Ask first, pick a folder later**<br/>
-Start a chat before you choose a project: it gets a folder of its own and waits under Chats. [Docs →](docs/interface.md#the-sidebar)
+**Have a change explained** <sup>Beta</sup><br/>
+The agent that wrote it walks you through the diff, one step at a time. [Docs →](docs/interface.md#reading-changes)
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-computer-dark.png" />
+    <img src="docs/images/app/readme-computer-light.png" width="100%" alt="An agent asks to use TextEdit: Deny, or Allow for this conversation." />
+  </picture>
+
+**Let an agent use a Mac app** <sup>Beta</sup><br/>
+One app at a time, and only the apps you allow. [Docs →](docs/computer-use.md)
+
+</td>
+<td width="50%" valign="top">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-plugin-dark.png" />
+    <img src="docs/images/app/readme-plugin-light.png" width="100%" alt="A plugin’s own panel: a build on its way to testers, sessions without a crash, and testers a day." />
+  </picture>
+
+**Build the tool you are missing** <sup>Beta</sup><br/>
+A plugin can draw its own panel, give every agent a new tool, and stop for your yes. [Docs →](docs/extending.md)
 
 </td>
 </tr>
 </table>
 
-## The same Run, from your terminal
+<sub>**Beta** is in [0.8.0-beta.1](https://github.com/HarnessDesk/HarnessDesk/releases/tag/v0.8.0-beta.1) and comes to everyone with 0.8.0. Everything else is in the latest release.</sub>
 
-Use `harnessdesk --help` to find commands and `harnessdesk run start --help` to see how to start a brief. Use `flows` to choose a workflow and `flow preview` to check its seats and prerequisites. Use `waiting` to see what needs you, including pull requests a flow is waiting for, and `run show` to read its timeline. [Command-line reference](docs/cli.md)
+## Also in the box
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference)" srcset="docs/images/app/anim-cli-dark.svg" />
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/anim-cli-dark-poster.png" />
-    <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/app/anim-cli-light.svg" />
-    <img src="docs/images/app/anim-cli-light-poster.png" width="100%" alt="An illustrated split screen: a terminal starts the comparison Flow and HarnessDesk follows the same Run to the merge step." />
-  </picture>
-</p>
+- **[A browser for each agent](docs/browser-control.md)** that you can watch and take over.
+- **[A worktree for each job](docs/interface.md)**, so two agents can change the same files without colliding.
+- **[One place for every skill](docs/interface.md#settings)**: which agents load it, where it came from and what it costs each turn.
+- **[A command line](docs/cli.md)** to start a Team or answer a question from your terminal.
+- **[Other machines](docs/machines.md)** over SSH, in the same window. <sup>Beta</sup>
+- **Plugins.** Fifteen built in. HarnessDesk projects its 124 built-in plugin tools into each agent’s tool interface. [Write your own →](docs/extending.md)
 
-## Bring your agents. Keep your setup.
+[Lead](docs/interface.md#lead), one conversation that plans work and follows it, is optional and off until you turn it on. The phone app is still in testing and not in the App Store yet.
 
-- **No new bill.** Each agent keeps its own sign-in, so the plans you already pay for keep working. HarnessDesk is free and adds nothing on top.
-- **Your code stays with you.** Agents work in your own folders, and the desk keeps its records on your machine. [Data boundaries →](docs/data-boundaries.md)
-- **Read it before you trust it.** HarnessDesk is open source under the MIT license. [Read the source on GitHub.](https://github.com/HarnessDesk/HarnessDesk)
+## Free, open, and on your machine
 
-**Also in the box:**
-
-- **[Hand-off](docs/multi-agent.md#2-hand-offs-passing-the-baton):** pass a conversation to another agent with a packet it can pick up.
-- **[A browser per Seat](docs/browser-control.md):** each agent opens, clicks and reads its own pages.
-- **[Agents](docs/agents.md):** reusable briefs and ceilings, with ten built-in roles to start from.
-- **Plugins.** Fifteen built in. HarnessDesk projects its 124 built-in plugin tools into each agent’s tool interface. [Docs →](docs/extending.md)
-- **[One policy, one audit log](docs/architecture.md):** the same rules, whichever agent asked.
-
-## Account, phone and Lead
-
-Settings › Account opens sign-in in your system browser. Approve the named desk
-and matching code there; return to manage its name, sign out, or delete the
-account. Agent sign-ins and local work remain separate. The host's requests and
-stored data are listed in [data boundaries](docs/data-boundaries.md#harnessdesk-account--only-after-you-choose-sign-in).
-
-With local phone access enabled, Settings › Phone shows a code to scan on the
-same network. Allow the phone on the desk; pairing needs no account link.
-Settings › Permissions controls Git write steering and its project overrides;
-the Git record shows gateway writes and observed outside heads.
-
-Lead is an optional conversation for planning work, approving its allowances
-and following workers, checks and reviews. It needs the startup opt-in
-`HARNESSDESK_LEAD=1` and a runtime whose permission model blocks the network for
-its child: a standalone host on Node 26, or the desktop app, which carries one.
-Where no runtime passes, Lead shows as unavailable with the reason; ordinary
-sessions remain usable. See [the interface](docs/interface.md#lead).
+- **No new bill.** HarnessDesk is free. Each agent keeps its own sign-in and the plan you already pay for.
+- **No account needed, and no analytics.** HarnessDesk keeps its records on your Mac; each agent talks to its own provider, as it always did. [Every request, listed →](docs/data-boundaries.md)
+- **Open source, MIT.** [Read how it works →](docs/architecture.md)
 
 ## Install
 

@@ -5,7 +5,11 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
-## 0.8.0-beta.1 — 2026-12-24
+## Unreleased
+
+- **The Dashboard shows an account's state in full.** In a narrower window, a state such as "May run out" was cut short. It now stays whole until the window is too small to hold it beside the account's name.
+
+## 0.8.0-beta.1 — 2026-12-23
 
 This is the first beta of 0.8.0. It is for people who want to try the new parts early; the finished 0.8.0 follows once they have had some use. If you are on 0.7.3 you are not offered this version: download it by hand, and later betas then arrive by themselves. To go back to finished releases only, choose Stable in Settings › General › Updates to get; the version you are running stays until a newer finished one is out.
 

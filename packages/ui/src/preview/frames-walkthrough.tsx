@@ -31,7 +31,7 @@ const files: readonly WalkthroughFile[] = [
 ]
 
 const idle: WalkthroughView = { change: 'checkout', files, state: 'idle', uncovered: [], result: null }
-const written: WalkthroughView = { ...idle, uncovered: [
+export const written: WalkthroughView = { ...idle, uncovered: [
   { part: 'working', path: 'docs/checkout.md', side: 'after', start: 9, end: 9 },
 ], result: { outOfDate: false, omitted: 0, stops: [
   { title: 'Follow the retry', text: 'A timed-out checkout is tried once more. Every other result returns from the first call.',
@@ -54,6 +54,20 @@ const frames = [
 
 const noop = () => {}
 
+/** The production panel over the same diff cards the review pane draws. */
+export const PreviewWalkthrough = ({ view, active }: { readonly view: WalkthroughView; readonly active: boolean }) =>
+  <WalkthroughPanel view={view} active={active} write={noop} cancel={noop} renderFile={(file, place, reveal) =>
+    <Card as="article" variant="flush">
+      <PatchHeader>
+        <Text role="row" truncate title={file.path}>{file.path}</Text>
+        <ToolbarGap />
+        <Button variant="quiet" size="content">Open</Button>
+      </PatchHeader>
+      <DiffView diff={file.diff} unfolded options={false} reveal={reveal}
+        {...(place.side && place.start !== undefined && place.end !== undefined
+          ? { highlight: { side: place.side, start: place.start, end: place.end } } : {})} />
+    </Card>} />
+
 export const WalkthroughFrames = ({ selected, narrow }: { readonly selected: string | null; readonly narrow: boolean }) => {
   useTheme()
   return <Page width="canvas" topInset="compact">
@@ -66,17 +80,7 @@ export const WalkthroughFrames = ({ selected, narrow }: { readonly selected: str
               <PageOptions actionLast action={{ label: 'Back to the conversation', run: noop }}>
                 <ReviewViews value="walkthrough" change={noop} />
               </PageOptions>
-              <WalkthroughPanel view={view} active={!!selected} write={noop} cancel={noop} renderFile={(file, place, reveal) =>
-                <Card as="article" variant="flush">
-                  <PatchHeader>
-                    <Text role="row" truncate title={file.path}>{file.path}</Text>
-                    <ToolbarGap />
-                    <Button variant="quiet" size="content">Open</Button>
-                  </PatchHeader>
-                  <DiffView diff={file.diff} unfolded options={false} reveal={reveal}
-                    {...(place.side && place.start !== undefined && place.end !== undefined
-                      ? { highlight: { side: place.side, start: place.start, end: place.end } } : {})} />
-                </Card>} />
+              <PreviewWalkthrough view={view} active={!!selected} />
             </PageStack>
           </Page>
         </Card>

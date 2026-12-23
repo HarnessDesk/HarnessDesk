@@ -62,6 +62,11 @@ background square is removed and Kimi's white letter is drawn in the text
 colour. The logos are their owners' trademarks, used to identify those
 products only.
 
+**three.js — MIT** (`licenses/MIT-three.txt`), Copyright (c) 2010-2026 three.js
+authors. `packages/ui/site-demo/public/race/three.js` is r188 and eleven of its
+own add-ons, bundled and minified without changes. It draws the two games of the
+website's race and the README's film; it is not part of the desktop app.
+
 ## Modifications, as Apache-2.0 §4(b) asks
 
 `packages/claude-acp` builds on Zed's Claude Code bridge. HarnessDesk patches

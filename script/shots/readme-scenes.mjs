@@ -2,9 +2,13 @@
  * The README's feature pictures: the website's own scenes (packages/ui/site-demo, the views
  * harnessdesk.app embeds live), opened headlessly at device scale 2 in both themes. A scene that
  * plays a loop is recorded as frames over one pass of it; every scene also gets its reduced-motion
- * still, which is the poster. Frames only; encode as script/shots/README.md says.
+ * still, which is the poster. Frames only; script/shots/readme-film.mjs turns them into the README's pictures.
  *
- *   node script/shots/readme-scenes.mjs --out /tmp/hd-scenes [--scene showcase-run] [--theme dark]
+ * The README's tiles the website has no scene for (a switch, a walkthrough, computer use, a plugin's panel) are stills of the
+ * shipped screens as the preview page composes them over synthetic stores (packages/ui/preview.html):
+ * README_STILLS names each one's view and crop. Same device scale, same clock, same audit.
+ *
+ *   node script/shots/readme-scenes.mjs --out /tmp/hd-scenes [--scene showcase-run] [--still switch] [--theme dark]
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -14,24 +18,32 @@ import { parseArgs } from 'node:util'
 import { COLLECT, textReasons, USER } from './audit.mjs'
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '../..')
-const { values } = parseArgs({ options: { out: { type: 'string' }, scene: { type: 'string', multiple: true }, theme: { type: 'string' },
+const { values } = parseArgs({ options: { out: { type: 'string' }, scene: { type: 'string', multiple: true }, still: { type: 'string', multiple: true }, theme: { type: 'string' },
   fps: { type: 'string', default: '10' } } })
 if (!values.out) throw new Error('--out is required')
 const fps = Number(values.fps)
 
-/* Seconds of motion to record from the start of each loop; a scene without one is a still. The Run's
-   last step lands at 6.6 s and the board's at 6 s (site-demo/showcase.tsx); the Flows page draws its
-   cards until they are whole and then clears them (site-demo/flows-loop.ts), so it is recorded until
-   the drawing starts over. */
+/* Seconds of motion to record from the start of the loop; a scene without one is a still. The Run's last step lands at
+   6.6 s (site-demo/showcase.tsx). */
 export const README_SCENES = {
   'showcase-run': { seconds: 9.4 },
-  'showcase-board': { seconds: 9 },
-  'tour-flows': { untilRestart: true, toDrawing: true },
-  'tour-run': { fit: true },
-  'tour-teams': {}, 'tour-library': {}, 'tour-runtimes': {}, 'tour-chats': {},
-  'dashboard-spend': {}, 'dashboard-limits': {}, 'dashboard-activity': {},
+  'close-limits': { view: 'dashboard-limits', close: [580, 420] },
+  'close-flows': { view: 'tour-flows', close: [464, 384], flow: 'Write and review' },
 }
 
+/* The preview page's view (its query) for each still, the element it is cropped to, and the camera's
+   width. Every person, phone and app on them is the fixture's placeholder. */
+export const README_STILLS = {
+  switch: { query: 'readme-tile=switch', crop: '[data-readme-tile]', width: 560, height: 800 },
+  walkthrough: { query: 'readme-tile=walkthrough', crop: '[data-readme-tile]', width: 560, height: 800 },
+  plugin: { query: 'readme-tile=plugin', crop: '[data-readme-tile]', width: 560, height: 800 },
+  computer: { query: 'readme-tile=computer', crop: '[data-readme-tile]', width: 560, height: 800 },
+}
+
+const scenesAsked = values.scene ?? [], stillsAsked = values.still ?? []
+const scenes = scenesAsked.length || stillsAsked.length ? scenesAsked : Object.keys(README_SCENES)
+const stills = scenesAsked.length || stillsAsked.length ? stillsAsked : Object.keys(README_STILLS)
+const themes = values.theme ? [values.theme] : ['light', 'dark']
 const require = createRequire(join(app, 'packages/ui/package.json'))
 const { createServer } = await import(pathToFileURL(require.resolve('vite')))
 const playwright = await import(pathToFileURL(createRequire(join(app, 'package.json')).resolve('@playwright/test')))
@@ -42,10 +54,10 @@ await server.listen()
 const origin = server.resolvedUrls.local[0]
 const browser = await chromium.launch({ headless: true })
 try {
-  for (const name of values.scene?.length ? values.scene : Object.keys(README_SCENES)) {
+  for (const name of scenes) {
     const scene = README_SCENES[name]
     if (!scene) throw new Error(`No README scene named ${name}`)
-    for (const theme of values.theme ? [values.theme] : ['light', 'dark']) {
+    for (const theme of themes) {
       const out = join(values.out, name, theme)
       mkdirSync(out, { recursive: true })
       const open = async motion => {
@@ -55,21 +67,25 @@ try {
         page.on('pageerror', error => errors.push(error.message))
         await page.clock.install({ time: new Date('2026-10-20T17:00:00Z') })
         await page.emulateMedia({ colorScheme: theme })
-        await page.goto(`${origin}index.html?view=${name}&theme=${theme}${motion === 'reduce' ? '&motion=reduce' : ''}`)
+        await page.goto(`${origin}index.html?view=${scene.view ?? name}&theme=${theme}${motion === 'reduce' ? '&motion=reduce' : ''}`)
         const frame = page.locator('[data-site-scene]')
         await frame.waitFor()
+        /* A close-up is the same page in a narrow window, so its type stays readable in a tile half the README wide. */
+        if (scene.close) await frame.evaluate((node, [width, height]) => {
+          const whole = node.style.width
+          for (const one of [node, ...node.querySelectorAll('[style]')]) if (one.style.width === whole) one.style.width = `${width}px`
+          node.style.height = `${height}px`
+        }, scene.close)
         // A still settles first; a loop is recorded from where it starts, so it does not wait.
         if (motion === 'reduce') await page.clock.runFor(2500)
-        /* The Run's graph opens fitted to a pane narrower than the scene's; its own Fit control fits it to this one. */
-        /* The Flows page opens on the one Flow with no steps; bring the first one that draws to the top. */
-        if (scene.toDrawing) await frame.evaluate(scene => {
-          const graph = [...scene.querySelectorAll('[data-slot="flow-mini-graph"]')].find(one => one.querySelector('[data-step]'))
-          let pane = graph?.parentElement
+        /* The Flows page is a long list; bring the one this picture is about to the top. */
+        if (scene.flow) await frame.evaluate((node, title) => {
+          const heading = [...node.querySelectorAll('*')].find(one => !one.childElementCount && one.textContent.trim() === title)
+          let pane = heading?.parentElement
           while (pane && !(pane.scrollHeight > pane.clientHeight && /auto|scroll/.test(getComputedStyle(pane).overflowY))) pane = pane.parentElement
-          if (!graph || !pane) throw new Error('No Flow on the page draws its steps')
-          pane.scrollTop += graph.getBoundingClientRect().top - pane.getBoundingClientRect().top - 72
-        })
-        if (scene.fit) { await frame.getByRole('button', { name: /^(Fit|Center) plan$/ }).click(); await page.clock.runFor(1000) }
+          if (!heading || !pane) throw new Error(`No Flow on the page is called ${title}`)
+          pane.scrollTop += heading.getBoundingClientRect().top - pane.getBoundingClientRect().top - 38
+        }, scene.flow)
         // The App hands focus to its first control as it opens; the scene blurs it after a beat.
         await page.mouse.move(0, 899)
         const audit = async () => {
@@ -86,33 +102,13 @@ try {
         await frame.screenshot({ path: join(out, 'poster.png') })
         await page.close()
       }
-      if (!scene.seconds && !scene.untilRestart) continue
+      if (!scene.seconds) continue
       const { page, frame, audit } = await open('motion')
       /* Hold time still, so a frame's capture never costs the loop any of its own time. */
       await page.clock.pauseAt(await page.evaluate(() => Date.now() + 50))
-      const pending = () => page.evaluate(() => document.querySelectorAll('[data-flow-pending]').length)
       const step = () => page.clock.runFor(1000 / fps)
-      /* A drawing loop is recorded from the moment it clears to the next: seek one restart first. */
-      const restarted = async () => {
-        let whole = false
-        for (let n = 0; n < 60 * fps; n++) {
-          const left = await pending()
-          if (left === 0) whole = true
-          else if (whole) return true
-          await step()
-        }
-        throw new Error(`${name}: the drawing never started over`)
-      }
-      if (scene.untilRestart) await restarted()
       let n = 0
-      let whole = false
-      for (; n < 60 * fps; n++) {
-        if (scene.seconds && n >= scene.seconds * fps) break
-        if (scene.untilRestart) {
-          const left = await pending()
-          if (left === 0) whole = true
-          else if (whole) break
-        }
+      for (; n < scene.seconds * fps; n++) {
         if (n % fps === 0) await audit()
         await frame.screenshot({ path: join(out, `f${String(n).padStart(4, '0')}.png`) })
         await step()
@@ -120,6 +116,38 @@ try {
       await audit()
       writeFileSync(join(out, 'frames.json'), JSON.stringify({ scene: name, theme, fps, frames: n }, null, 2))
       await page.close()
+    }
+  }
+  if (stills.length) {
+    const preview = await createServer({ root: join(app, 'packages/ui'), server: { host: '127.0.0.1', port: 0, strictPort: true }, logLevel: 'error' })
+    await preview.listen()
+    try {
+      for (const name of stills) {
+        const still = README_STILLS[name]
+        if (!still) throw new Error(`No README still named ${name}`)
+        for (const theme of themes) {
+          const out = join(values.out, `still-${name}`, theme)
+          mkdirSync(out, { recursive: true })
+          const page = await browser.newPage({ deviceScaleFactor: 2, viewport: { width: still.width, height: still.height },
+            timezoneId: 'America/Los_Angeles', reducedMotion: 'reduce' })
+          const errors = []
+          page.on('pageerror', error => errors.push(error.message))
+          await page.clock.install({ time: new Date('2026-11-10T18:00:00Z') })
+          await page.emulateMedia({ colorScheme: theme })
+          await page.goto(`${preview.resolvedUrls.local[0]}preview.html?${still.query}&theme=${theme}`)
+          const crop = page.locator(still.crop).first()
+          await crop.waitFor()
+          await page.clock.runFor(2500)
+          await page.mouse.move(0, still.height - 1)
+          const reasons = textReasons(await page.evaluate(COLLECT), { user: USER })
+          if (reasons.length) throw new Error(`${name}: unpublishable frame: ${reasons.join('\n')}`)
+          if (errors.length) throw new Error(`${name}: page errors: ${errors.join('\n')}`)
+          await crop.screenshot({ path: join(out, 'poster.png') })
+          await page.close()
+        }
+      }
+    } finally {
+      await preview.close()
     }
   }
 } finally {

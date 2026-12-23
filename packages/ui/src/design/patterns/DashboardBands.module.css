@@ -55,7 +55,6 @@
 /* As the pane narrows, give room back to the account before shortening a
    plan name. The table's own disclosure still owns the reset below 640px. */
 @container (max-width: 800px) {
-  .table[data-dashboard-table='plans'] :is(th,td):nth-child(2) { width: calc(var(--hd-space-16) + var(--hd-space-12)); }
   .table[data-dashboard-table='plans'] :is(th,td):nth-child(3) { width: 20%; }
   .table[data-dashboard-table='plans'] :is(th,td):nth-child(4) { width: calc(var(--hd-space-16) + var(--hd-space-8)); }
   .table[data-dashboard-table='plans'] :is(th,td):nth-child(5) { width: var(--hd-space-12); padding-inline-start: 0; }
@@ -63,7 +62,7 @@
 }
 @container (max-width: 480px) {
   .table[data-dashboard-table='ranked']:not([data-compact]) th { white-space: normal; }
-  .table[data-dashboard-table='plans'] :is(th,td):nth-child(2) { width: calc(var(--hd-space-18) + var(--hd-space-6)); }
+  .table[data-dashboard-table='plans'] :is(th,td):nth-child(2) { width: calc(var(--hd-space-16) + var(--hd-space-16)); }
   .table[data-dashboard-table='plans'] :is(th,td):first-child:not([colspan]) { padding-inline-end: var(--hd-space-1-5); }
   .table[data-dashboard-table='plans'] :is(th,td):nth-child(3) { width: var(--hd-space-18); white-space: normal; }
   .table[data-dashboard-table='plans'] :is(th,td):nth-child(5) { width: calc(var(--hd-btn-h-sm) + var(--hd-inset-row)); padding-inline-start: 0; }
@@ -76,6 +75,10 @@
   .planReading > :last-child { width: auto; }
 }
 
+/* Too narrow for the longest state whole beside a readable name: the chip keeps its one line and says the rest on hover. */
+@container (max-width: 400px) {
+  .table[data-dashboard-table='plans'] :is(th,td):nth-child(2) { width: calc(var(--hd-space-18) + var(--hd-space-6)); }
+}
 @container (max-width: 335px) {
   .table[data-dashboard-table='plans'] :is(th,td):nth-child(3) { width: calc(var(--hd-space-12) + var(--hd-space-2)); }
 }
