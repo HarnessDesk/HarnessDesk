@@ -65,6 +65,8 @@ it('agent output still takes a lone newline as a line break', () => {
 it.each([
   ['an earlier duplicate', '[Guide](https://example.com/guide)', ''],
   ['a newly resolved reference', 'See [details][ref].', '\n\n[ref]: https://example.com/details'],
+  ['text and gain an HTML link after the list', 'Links', '\n\n<a href="https://example.com/next">Next</a>'],
+  ['text with a dropped HTML anchor', 'Links', '\n\n<script><a href="/ignored">ignored</a></script>\n\n[Next](/next)'],
 ])('keeps the list link focused when loose paragraphs follow %s', (_, prefix, suffix) => {
   const link = '[Guide](https://example.com/guide)'
   const start = prefix + '\n\n- ' + link
@@ -112,6 +114,21 @@ it.each([
   expect(links).toHaveLength(3)
   expect(document.activeElement).toBe(links[1])
   expect(links[2]?.textContent).toBe('Next')
+})
+
+it.each([
+  ['Markdown', '[Guide](https://example.com/guide)'],
+  ['HTML', '<a href="https://example.com/guide">Guide</a>'],
+])('tracks a %s link when a same-label reference resolves alongside an HTML anchor', (_, guide) => {
+  const start = '- See [Guide][ref], then ' + guide + '.'
+  render(<Markdown text={start} streaming />)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+  container.querySelector<HTMLAnchorElement>('a')!.focus()
+  const more = '\n\n- Details\n\n[ref]: https://example.com/guide\n\n<a href="https://example.com/next">Next</a>'
+  render(<Markdown text={start + more} streaming />)
+  const links = container.querySelectorAll('a')
+  expect(links).toHaveLength(3)
+  expect(document.activeElement).toBe(links[1])
 })
 
 it('does not transfer keyboard focus to a replacement destination with the same label', () => {

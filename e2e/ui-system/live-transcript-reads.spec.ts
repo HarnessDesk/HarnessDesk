@@ -22,14 +22,14 @@ test('Tab continues from the same link when a streamed reference resolves before
       ...snapshot.sessions.get(sessionKey)!, status: { type: 'active' }, turns: [turn],
     }) })
   }, text)
-  const start = '- See [Guide][ref], then [Guide](https://example.com/guide) and [Next](https://example.com/next).'
+  const start = '- See [Guide][ref], then [Guide](https://example.com/guide).'
   await reply(start)
   const transcript = page.locator('[data-live-transcript]')
   const guides = transcript.getByRole('link', { name: 'Guide', exact: true })
   await expect(guides).toHaveCount(1)
   await page.keyboard.press('Tab')
   await guides.first().focus()
-  await reply(start + '\n\n- More details\n\n[ref]: https://example.com/guide')
+  await reply(start + '\n\n- More details\n\n[ref]: https://example.com/guide\n\n<a href="https://example.com/next">Next</a>')
   await expect(guides).toHaveCount(2)
   await expect(guides.nth(1)).toBeFocused()
   await page.keyboard.press('Tab')

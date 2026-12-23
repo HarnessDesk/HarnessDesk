@@ -366,7 +366,9 @@ const markdownFocusTarget = (
 ): (() => HTMLElement | undefined) | undefined => {
   let selector: string
   let matches: (candidate: HTMLElement) => boolean
+  let sourceLink: { raw: string; occurrence: number } | undefined
   if (focused.matches('a[href]')) {
+    selector = 'a[href]'
     const href = focused.getAttribute('href')
     const label = focused.textContent
     matches = candidate => candidate.getAttribute('href') === href && candidate.textContent === label
@@ -376,17 +378,7 @@ const markdownFocusTarget = (
     const anchors = Array.from(host.querySelectorAll('a'))
     const index = anchors.findIndex(anchor => anchor === focused)
     const raw = anchors.length === beforeLinks.length ? beforeLinks[index] : undefined
-    if (raw !== undefined) {
-      const occurrence = beforeLinks.slice(0, index).filter(link => link === raw).length
-      return () => {
-        const links = host.querySelectorAll('a')
-        if (links.length !== afterLinks.length) return undefined
-        const target = Array.from(links).filter((_, i) => afterLinks[i] === raw)[occurrence]
-        return target && matches(target) ? target : undefined
-      }
-    }
-    // Raw HTML can add anchors outside the Markdown link renderer.
-    selector = 'a[href]'
+    if (raw !== undefined) sourceLink = { raw, occurrence: beforeLinks.slice(0, index).filter(link => link === raw).length }
   } else if (focused.matches('button[data-copy-code]')) {
     selector = 'button[data-copy-code]'
     const source = (button: Element) => button.closest('[data-code-block]')?.querySelector('pre code')?.textContent
@@ -407,6 +399,16 @@ const markdownFocusTarget = (
     .filter(control => control.closest('li') === scope.closest('li') && matches(control))
   const index = controls(item && host.contains(item) ? item : host).findIndex(control => control === focused)
   return () => {
+    // Sanitization and HTML parsing can remove or add anchors. Only use
+    // source order when it agrees with both DOMs, otherwise use the item.
+    if (sourceLink) {
+      const links = host.querySelectorAll('a')
+      if (links.length === afterLinks.length) {
+        const { raw, occurrence } = sourceLink
+        const target = Array.from(links).filter((_, i) => afterLinks[i] === raw)[occurrence]
+        return target && matches(target) ? target : undefined
+      }
+    }
     const scope = itemIndex < 0 ? host : host.querySelectorAll('li')[itemIndex]
     return scope && controls(scope)[index]
   }
@@ -504,6 +506,12 @@ export const Markdown = ({
     renderer.link = function (token) {
       links.push(token.raw)
       return Renderer.prototype.link.call(this, token)
+    }
+    // HTML anchors occupy positions in the rendered sequence too. Leave
+    // their slots empty so they never stand in for a Markdown link.
+    renderer.html = function (token) {
+      for (const _ of token.raw.matchAll(/<a(?=[\s>])/gi)) links.push('')
+      return Renderer.prototype.html.call(this, token)
     }
     if (!streaming && /mermaid/i.test(text)) {
       // Only the parser can mark a completed fence. Raw reply HTML cannot
