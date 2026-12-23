@@ -543,6 +543,8 @@ interface ReopenTrack {
   connection?: AcpConnection
   abandoned?: boolean
   effectStarted?: boolean
+  /** The agent answered the open with an error, so none of it is still under way. */
+  refused?: boolean
   owner?: object
   id?: SessionId
   replay?: AcpSession
@@ -1147,7 +1149,8 @@ export class AcpRuntime implements AgentRuntime {
       if (state.published) this.#resumeEventFence.forget(id, token)
       else this.#trackOwnedReplay(track)
       await result.catch(() => {})
-      if (!track.effectStarted) {
+      // An open the agent refused left nothing to retire. What it still says of the replay stays fenced (`ResumeEventFence`).
+      if (!track.effectStarted || track.refused) {
         if (owner.track === track) owner.track = undefined
         return
       }
@@ -4217,10 +4220,12 @@ export class AcpRuntime implements AgentRuntime {
         if (!canOpen()) throw new Error('The reopen was given up.')
       }
       this.assertTransportCurrent()
-      if (track) track.effectStarted = true
+      if (track) { track.effectStarted = true; track.refused = false }
       try {
         return await connection.request<T>(method, extend({ ...params, mcpServers }))
       } catch (error) {
+        // Only the agent's own reply carries a code; a timeout or a lost connection says nothing about the open.
+        if (track && error instanceof AcpError && error.code !== undefined) track.refused = true
         if (method === 'session/new' && error instanceof AcpError && error.code === -32601) {
           throw new AcpError(`${this.#name} is missing the ACP session/new method. Select an ACP agent version that can open conversations.`, error.code)
         }

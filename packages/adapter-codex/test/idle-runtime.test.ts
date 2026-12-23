@@ -743,6 +743,27 @@ test('retired Codex resume cannot publish a late thread and keeps a sibling aliv
   await d.runtime.dispose(); await retirement
 })
 
+test('an open Codex refused is over at once, and the conversation opens again in the same process', async t => {
+  const archived = join(tmpdir(), `hd-resume-refused-${process.pid}.archived`)
+  t.after(() => rm(archived, { force: true }))
+  const d = await rig(t, 'hold', { FAKE_CODEX_ARCHIVED: archived })
+  const old = await d.runtime.createSession({ cwd: d.dir }), sibling = await d.runtime.createSession({ cwd: d.dir })
+  await old.close(); await writeFile(archived, '')
+  const owner = d.runtime.resumeOwner(old.id), before = await d.servers()
+  const attempt = d.runtime.beginResumeAttempt(old.id, { cwd: d.dir }, owner)
+  await assert.rejects(attempt.result, /is archived/)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([attempt.retire({ published: false }), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('the refused open never ended')), 1000) })])
+  } finally { clearTimeout(timer) }
+  assert.equal(d.runtime.resumeOwner(old.id), owner, 'the process, and so its owner, is the same')
+  await rm(archived)
+  const reopened = await d.runtime.beginResumeAttempt(old.id, { cwd: d.dir }, owner).result
+  assert.equal(reopened.id, old.id)
+  assert.equal(d.runtime.session(sibling.id), sibling)
+  assert.deepEqual(await d.servers(), before)
+})
+
 test('retirement preserves events from an already published Codex handle', async t => {
   const d = await rig(t, 'hold', released), old = await d.runtime.createSession({ cwd: d.dir })
   await old.close()
