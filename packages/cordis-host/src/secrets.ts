@@ -307,8 +307,57 @@ const ESCAPES: readonly ((char: string) => readonly string[])[] = [
   (char) => [`&#0*(?:${char.codePointAt(0)}|[xX]0*${inHex(char.codePointAt(0) ?? 0, 1)});`, ...(HTML_NAMED[char] ? [HTML_NAMED[char]] : [])],
 ]
 
-/** Finds every hidden string, escaped or not, and its base64. `held` is how the searched text holds a string. */
-const patternOf = (hidden: readonly string[], held: (text: string) => string): RegExp | null => {
+/** One such character in every form `escapes` writes it, and as it is: that form last, or first when `plainly`. */
+const formsOf = (char: string, escapes: (char: string) => readonly string[], held: (text: string) => string, plainly: boolean): string => {
+  // JSON always doubles a backslash, so there it is never as it is.
+  const itself = char === '\\' && escapes === ESCAPES[0] ? '\\\\\\\\' : literally(held(char))
+  return `(?:${(plainly ? [itself, ...escapes(char)] : [...escapes(char), itself]).join('|')})`
+}
+
+/** Reads one hidden value at a place in the text, and answers where it ends, or -1. */
+type Reader = (text: string, at: number) => number
+
+const readerOf = (value: string, escapes: (char: string) => readonly string[], held: (text: string) => string, plainly: boolean): Reader => {
+  let parts: readonly (string | RegExp)[] | undefined
+  const split = (): readonly (string | RegExp)[] => {
+    const forms = new Map<string, RegExp>()
+    return (value.match(/[A-Za-z0-9]+|[^A-Za-z0-9]/gu) ?? []).map((part) => {
+      if (/^[A-Za-z0-9]/.test(part)) return part
+      const form = forms.get(part) ?? new RegExp(formsOf(part, escapes, held, plainly), 'y')
+      forms.set(part, form)
+      return form
+    })
+  }
+  return (text, at) => {
+    parts ??= split()
+    let place = at
+    for (const part of parts) {
+      if (typeof part === 'string') {
+        if (!text.startsWith(part, place)) return -1
+        place += part.length
+      } else {
+        part.lastIndex = place
+        if (!part.test(text)) return -1
+        place = part.lastIndex
+      }
+    }
+    return place
+  }
+}
+
+/** How much of a value is looked for first. Only where that is found is the rest read. */
+const OPENING = 12
+
+/**
+ * Takes every hidden string out of a text, escaped or not, and its base64.
+ * `held` is how the text holds a string.
+ *
+ * One pattern finds where a value may start, from its first characters, and
+ * the rest is read a character at a time. So nothing here grows with a key:
+ * a pattern of a whole one can be more than the runtime takes, and the error
+ * it throws then quotes the pattern.
+ */
+const hide = (text: string, hidden: readonly string[], held: (text: string) => string): string => {
   const values = new Set<string>()
   for (const one of hidden) {
     if (!one) continue
@@ -318,14 +367,34 @@ const patternOf = (hidden: readonly string[], held: (text: string) => string): R
     values.add(Buffer.from(one).toString('base64').replace(/=+$/, ''))
     values.add(Buffer.from(one).toString('base64url'))
   }
-  if (values.size === 0) return null
-  // Longest first, so a password inside a longer encoded form goes with it.
-  const patterns = [...values].sort((a, b) => b.length - a.length).flatMap((value) => ESCAPES.map((escapes) => value.replace(/[^A-Za-z0-9]/gu, (char) => {
-    // JSON always doubles a backslash. As it is too, a run of them could be read many ways.
-    const itself = char === '\\' && escapes === ESCAPES[0] ? '\\\\\\\\' : literally(held(char))
-    return `(?:${[...escapes(char), itself].join('|')})`
-  })))
-  return new RegExp([...new Set(patterns)].join('|'), 'g')
+  if (values.size === 0) return text
+  const openings = new Set<string>()
+  const readers: Reader[] = []
+  for (const value of values) {
+    const opening = [...value.slice(0, OPENING * 2)].slice(0, OPENING).join('')
+    for (const escapes of ESCAPES) {
+      openings.add(opening.replace(/[^A-Za-z0-9]/gu, (char) => formsOf(char, escapes, held, false)))
+      readers.push(readerOf(value, escapes, held, false))
+      // `%25` is a percent sign written for an address, or one followed by 25.
+      if (/[%&]/.test(value)) readers.push(readerOf(value, escapes, held, true))
+    }
+  }
+  const starts = new RegExp([...openings].join('|'), 'g')
+  let out = ''
+  let from = 0
+  for (let start = starts.exec(text); start; start = starts.exec(text)) {
+    // The longest, so a password inside a longer encoded form goes with it.
+    let end = -1
+    for (const read of readers) end = Math.max(end, read(text, start.index))
+    if (end < 0) {
+      starts.lastIndex = start.index + 1
+      continue
+    }
+    out += `${text.slice(from, start.index)}[secret]`
+    from = end
+    starts.lastIndex = end
+  }
+  return from === 0 ? text : out + text.slice(from)
 }
 
 /**
@@ -336,22 +405,27 @@ const patternOf = (hidden: readonly string[], held: (text: string) => string): R
  */
 // It runs on the whole answer, read to its end before the plugin sees any of
 // it, so a value the network split across chunks is whole again here.
-export const redact = (text: string, hidden: readonly string[]): string => {
-  const pattern = patternOf(hidden, (one) => one)
-  return pattern ? text.replace(pattern, '[secret]') : text
-}
+export const redact = (text: string, hidden: readonly string[]): string => hide(text, hidden, (one) => one)
 
 /** The same for bytes. Read as Latin-1, where a character is a byte, so every other byte comes back as it was. */
 export const redactBytes = (bytes: Uint8Array, hidden: readonly string[]): Uint8Array => {
-  const pattern = patternOf(hidden, (one) => Buffer.from(one).toString('latin1'))
-  if (!pattern) return bytes
+  if (!hidden.some(Boolean)) return bytes
   const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1')
-  const out = text.replace(pattern, '[secret]')
+  const out = hide(text, hidden, (one) => Buffer.from(one).toString('latin1'))
   return out === text ? bytes : new Uint8Array(Buffer.from(out, 'latin1'))
 }
 
 /** What every runtime the host runs on undoes before an answer is read. */
 const UNDONE_ENCODINGS = new Set(['gzip', 'x-gzip', 'deflate', 'br'])
+
+/** Whether the body of an answer is in the clear by the time it is read here. */
+const inTheClear = (response: Response): boolean => {
+  const listed = (header: string): readonly string[] => (response.headers.get(header) ?? '').split(',').map((one) => one.trim().toLowerCase())
+  // A runtime undoes sending in pieces, and no other way an answer is packed for the trip.
+  if (!listed('transfer-encoding').every((one) => ['', 'identity', 'chunked'].includes(one))) return false
+  const encodings = listed('content-encoding')
+  return ['', 'identity'].includes(encodings.join()) || encodings.every((one) => UNDONE_ENCODINGS.has(one))
+}
 
 /**
  * An answer to a signed request is looked through for the credential, so it
@@ -359,11 +433,9 @@ const UNDONE_ENCODINGS = new Set(['gzip', 'x-gzip', 'deflate', 'br'])
  * bytes only the plugin reads.
  */
 const assertReadable = async (response: Response): Promise<void> => {
-  const encoding = response.headers.get('content-encoding')?.trim().toLowerCase()
-  if (!response.body || !encoding || encoding === 'identity') return
-  if (encoding.split(',').every((one) => UNDONE_ENCODINGS.has(one.trim()))) return
+  if (!response.body || inTheClear(response)) return
   await response.body.cancel()
-  throw new Error(`The answer came in an encoding (${encoding.slice(0, 40)}) that cannot be read here, so it was not passed on: an answer to a signed request is searched for the credential first.`)
+  throw new Error('The answer came in an encoding that cannot be read here, so it was not passed on: an answer to a signed request is searched for the credential first.')
 }
 
 /** Names a local dev server answers on; a request to one never leaves the machine. */
@@ -427,17 +499,19 @@ export const signedExchange = async <T>(
   const pluginId = pluginIdOf(owner)
   const declared = owner.gate.assertSecretHost(auth.secret, url)
   assertCarriesSafely(url)
-  const value = await storedValue(pluginId, declared)
   return withDeadline(init.timeoutMs, stopped, async (signal) => {
     let hidden: readonly string[] = []
     try {
+      // Read under the deadline, so a Stop while the key is read ends the request before it is sent.
+      const value = await storedValue(pluginId, declared)
+      signal.throwIfAborted()
       const signedWith = await signatureOf(pluginId, declared, value, auth, signal)
       hidden = [...signedWith.hidden, ...(signedWith.header ? [signedWith.header[1]] : [])]
       const target = signedWith.query ? withQuery(url, ...signedWith.query) : url
       const headers: Record<string, string> = {}
       const own = signedWith.header?.[0].toLowerCase()
       // Which compression to accept is left to the runtime, which asks for what it undoes.
-      for (const [key, one] of Object.entries(init.headers ?? {})) if (![own, 'accept-encoding'].includes(key.toLowerCase())) headers[key] = one
+      for (const [key, one] of Object.entries(init.headers ?? {})) if (![own, 'accept-encoding', 'te'].includes(key.toLowerCase())) headers[key] = one
       if (signedWith.header) headers[signedWith.header[0]] = signedWith.header[1]
       const response = await fetch(target, {
         method: init.method ?? 'GET',

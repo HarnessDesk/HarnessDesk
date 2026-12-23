@@ -136,18 +136,24 @@ test('a signed answer is searched in the clear, and refused when it cannot be', 
   const words = Buffer.from(`you sent ${token} `.repeat(200))
   const server = await serve(t, (request, response) => {
     const encoding = request.url!.slice(1)
+    if (encoding === 'packed') {
+      // As `TE: gzip` asks for: the answer is packed for the trip, and its content says nothing of it.
+      const packed = gzipSync(words)
+      response.socket!.end(Buffer.concat([Buffer.from(`HTTP/1.1 200 OK\r\ntransfer-encoding: gzip, chunked\r\nconnection: close\r\n\r\n${packed.length.toString(16)}\r\n`), packed, Buffer.from('\r\n0\r\n\r\n')]))
+      return
+    }
     if (encoding) response.setHeader('content-encoding', encoding)
     response.end(encoding === 'gzip' ? gzipSync(words) : encoding === 'br' ? brotliCompressSync(words) : words)
   })
   const host = hostFor(['binary', 'secrets'], [{ name: 'deploy', label: 'Deploy', kind: 'bearer' }])
-  const signed = { auth: { secret: 'deploy' }, headers: { 'Accept-Encoding': 'zstd' } }
+  const signed = { auth: { secret: 'deploy' }, headers: { 'Accept-Encoding': 'zstd', TE: 'gzip' } }
   for (const path of ['', 'gzip', 'br', 'identity']) {
     const answer = await send(host, `${server.origin}/${path}`, signed)
     assert.equal(answer.bytes.toString(), 'you sent [secret] '.repeat(200), path)
   }
-  assert.ok(server.seen.every((one) => !String(one.headers['accept-encoding']).includes('zstd')), 'what the plugin asked for is not passed on')
+  assert.ok(server.seen.every((one) => !String(one.headers['accept-encoding']).includes('zstd') && one.headers.te === undefined), 'what the plugin asked for is not passed on')
   // What no runtime undoes reaches the host as it was sent, whatever it was asked for.
-  for (const path of ['zstd', 'compress', 'gzip,%20aes']) {
+  for (const path of ['zstd', 'compress', 'gzip,%20aes', 'packed']) {
     await assert.rejects(send(host, `${server.origin}/${path}`, signed), /cannot be read here, so it was not passed on/, path)
     await assert.rejects(host.serve({ kind: 'http', url: `${server.origin}/${path}`, init: signed }, undefined), /cannot be read here/, path)
   }
@@ -162,6 +168,26 @@ test('a job that was stopped can still send the request that cancels its work el
   job.abort()
   assert.equal((await send(hostFor(), `${server.origin}/renders/1`, { method: 'DELETE' }, job.signal)).bytes.toString(), 'cancelled')
   assert.equal(server.seen[0]?.method, 'DELETE')
+})
+
+test('a job stopped while its key is being read sends nothing', async (t) => {
+  let give: () => void = () => undefined
+  let asked: () => void = () => undefined
+  const reading = new Promise<void>((resolve) => { asked = resolve })
+  setPluginSecretVault({
+    status: async () => ({ set: true, owner: 'person' }),
+    value: () => new Promise((resolve) => { give = () => resolve({ kind: 'bearer', token: 'tok-binary-slow-0123456789' }); asked() }), // hd-secrets-ok: a stand-in generated for this test
+  })
+  t.after(() => setPluginSecretVault(null))
+  const server = await serve(t, (_, response) => { response.end('published') })
+  const host = hostFor(['binary', 'secrets'], [{ name: 'deploy', label: 'Deploy', kind: 'bearer' }])
+  const job = new AbortController()
+  const call = assert.rejects(send(host, server.origin, { method: 'POST', body: 'AAEC', encoding: 'base64', auth: { secret: 'deploy' } }, job.signal), /abort/i)
+  await reading
+  job.abort()
+  give()
+  await call
+  assert.equal(server.seen.length, 0)
 })
 
 test('a request that is not one is refused as malformed', async () => {

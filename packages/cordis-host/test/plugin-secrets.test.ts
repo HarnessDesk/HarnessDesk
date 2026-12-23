@@ -255,6 +255,25 @@ test('a credential is hidden however a service escapes it', async (t) => {
   for (const [at, line] of answer.body.split('\n').entries()) assert.equal(line, '<[secret]>', `echoed as ${echoes[at]}`)
 })
 
+test('the longest key is hidden in every form it comes back in, and no error says it', { timeout: 20_000 }, async (t) => {
+  for (const [kind, made] of [['words', 'Ab0-_9zQ'], ['signs', '%&+/"\\<~']] as const) {
+    const token = made.repeat(2048) // hd-secrets-ok: a stand-in generated for this test
+    assert.equal(token.length, 16_384, 'as long as a key may be')
+    use(t, memoryVault({ 'acme-deploy/deploy': { value: { kind: 'bearer', token }, owner: 'person', role: '' } }))
+    const each = (as: (code: number) => string) => token.replace(/\W/g, (char) => as(char.charCodeAt(0)))
+    const echoes = [token, JSON.stringify(token).slice(1, -1), encodeURIComponent(token), each((code) => `&#${code};`), Buffer.from(token).toString('base64')]
+    // A server takes 16 KB of headers unless it is told otherwise.
+    const server = createServer({ maxHeaderSize: 1 << 20 }, (_, response) => { response.end(echoes.map((one) => `<${one}>`).join('\n')) })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    t.after(() => { server.closeAllConnections(); server.close() })
+    const { port } = server.address() as { port: number }
+    const host = hostFor(declare({ name: 'deploy', label: 'Deploy', kind: 'bearer', header: 'X-Api-Key' }))
+    const answer = await fetchVia(host, `http://127.0.0.1:${port}/`, { secret: 'deploy' })
+    assert.deepEqual(answer.body.split('\n'), echoes.map(() => '<[secret]>'), kind)
+    await assert.rejects(fetchVia(host, 'http://127.0.0.1:1/', { secret: 'deploy' }), (error: Error) => error.message.length < 200 && !error.message.includes(token.slice(0, 16)), kind)
+  }
+})
+
 test('a value echoed back in base64, or its Basic username, is hidden too', async (t) => {
   const token = 'tok-base64-echo-0123456789' // hd-secrets-ok: a stand-in generated for this test
   const password = 'pw-base64-echo-98765' // hd-secrets-ok: a stand-in generated for this test
