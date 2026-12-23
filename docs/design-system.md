@@ -186,7 +186,7 @@ Measured from the app rather than invented: a 4px base with half-steps, which is
 
 ### Shape
 
-Four radii carry the whole interface, and a fifth name says "pill". `sm` is a small mark — a chip, a tag, a swatch. `md` is a control: a button, an input, a segmented cell. The base is a container: a card, a panel, a menu. `lg` is a surface that floats over others, which is what the transcript's message bubble is. A rung is named for what a thing IS, never for the one component that wears it: a rung named after a component is a second answer to a question the ladder already answers, which is the failure this file exists to prevent. So the transcript's bubble picks `lg` by being a thing that floats, and the corners dial moves four values rather than five. The ladder is deliberately the shadcn one, a step at a time: `sm` is its `rounded-md`, `md` its `rounded-lg` minus two, the base is `rounded-lg` rounded up by two, and `lg` is its `rounded-xl` plus two. A component picks its rung by what it *is* — a mark, a control, a container, a floating surface — which is what makes a screen read as one system. A page that reaches for `rounded-xl` on a button and `rounded-md` on the card beside it does not. `md` is the rung the ladder was missing, and without it a button and the chip beside it are the same shape. A button is 8px and a tag is 6: one rung apart, which is what stops a row of controls reading as a row of labels. Everything that was on `sm` and is a *control* moves up a rung; everything that is a mark stays.
+Four radii carry the whole interface, and a fifth name says "pill". `sm` is a small mark — a chip, a tag, a swatch. `md` is a control: a button, an input, a segmented cell. The base is a container: a card, a panel, a menu. `lg` is a surface that floats over others, which is what the transcript's message bubble is. `2xl` is the one soft shape a person writes in, the composer: its corner is the send button's half plus the toolbar's inset, so the button sits in the corner on the same centre. A rung is named for what a thing IS, never for the one component that wears it: a rung named after a component is a second answer to a question the ladder already answers, which is the failure this file exists to prevent. So the transcript's bubble picks `lg` by being a thing that floats, and the corners dial moves four values rather than five. The ladder is deliberately the shadcn one, a step at a time: `sm` is its `rounded-md`, `md` its `rounded-lg` minus two, the base is `rounded-lg` rounded up by two, and `lg` is its `rounded-xl` plus two. A component picks its rung by what it *is* — a mark, a control, a container, a floating surface — which is what makes a screen read as one system. A page that reaches for `rounded-xl` on a button and `rounded-md` on the card beside it does not. `md` is the rung the ladder was missing, and without it a button and the chip beside it are the same shape. A button is 8px and a tag is 6: one rung apart, which is what stops a row of controls reading as a row of labels. Everything that was on `sm` and is a *control* moves up a rung; everything that is a mark stays.
 
 | token | value |
 | --- | --- |
@@ -197,6 +197,7 @@ Four radii carry the whole interface, and a fifth name says "pill". `sm` is a sm
 | `--hd-radius` | `10px` |
 | `--hd-radius-lg` | `14px` |
 | `--hd-radius-xl` | `16px` |
+| `--hd-radius-2xl` | `22px` |
 | `--hd-radius-full` | `9999px` |
 | `--hd-radius-matted` | `calc(14px - 2px)` |
 | `--hd-face-radius` | `9999px` |
@@ -311,10 +312,10 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-composer-min` | `44px` |
 | `--hd-composer-max` | `320px` |
 | `--hd-composer-line` | `20px` |
-| `--hd-composer-radius` | `28px` |
+| `--hd-composer-radius` | `22px` |
 | `--hd-notice-bar` | `3px` |
-| `--hd-composer-shell-shadow` | `0 4px 20px rgba(0, 0, 0, 0.035)` |
-| `--hd-composer-shell-shadow-focus` | `0 4px 20px rgba(0, 0, 0, 0.035)` |
+| `--hd-composer-shell-shadow` | `0 4px 16px rgba(0, 0, 0, 0.05)` |
+| `--hd-composer-shell-shadow-focus` | `0 4px 16px rgba(0, 0, 0, 0.05)` |
 | `--hd-composer-track-add` | `32px` |
 | `--hd-composer-track-work-in` | `84px` |
 | `--hd-composer-track-work-in-folded` | `48px` |
@@ -338,7 +339,7 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-composer-track-model-folded` | `64px` |
 | `--hd-composer-track-model-tight` | `56px` |
 | `--hd-composer-track-send` | `32px` |
-| `--hd-composer-send-size` | `30px` |
+| `--hd-composer-send-size` | `28px` |
 | `--hd-composer-slots-preview-narrow` | `560px` |
 | `--hd-composer-slots-preview-tight` | `360px` |
 | `--hd-dialog-max-height` | `calc(100dvh - 2 * 24px)` |

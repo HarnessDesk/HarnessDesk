@@ -392,6 +392,7 @@ body[data-hd-corners='square'] {
   --hd-radius: 6px;
   --hd-radius-lg: 8px;
   --hd-radius-xl: 0;
+  --hd-radius-2xl: 10px;
 }
 
 body[data-hd-corners='round'] {
@@ -401,6 +402,7 @@ body[data-hd-corners='round'] {
   --hd-radius: 12px;
   --hd-radius-lg: 16px;
   --hd-radius-xl: 18px;
+  --hd-radius-2xl: 26px;
 }
 
 /*

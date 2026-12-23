@@ -90,7 +90,7 @@ const ComposerShell = ({ className, reading = false, inline = false, ...props }:
   <div
     data-slot="composer"
     className={cn(
-      'flex flex-col rounded-(--hd-radius-lg) bg-(--hd-card)',
+      'flex flex-col rounded-(--hd-composer-radius) bg-(--hd-card)',
       'shadow-(--hd-composer-shell-shadow) ring-1 ring-(--hd-border-emphasis) ring-inset',
       'data-[dropping]:shadow-(--hd-shadow-raised) data-[dropping]:ring-2 data-[dropping]:ring-(--hd-primary)',
       // The focused shadow carries `--hd-composer-ring` ahead of it, exactly as
@@ -225,7 +225,7 @@ const ComposerSend = ({ className, ...props }: React.ComponentProps<'button'>) =
 
          The queued weight below stays mixed from the **accent**, and that is
          a decision rather than an oversight. Three states have to be told
-         apart at 30px: `nothing` is a flat grey plate, `later` is queued, and
+         apart at 28px: `nothing` is a flat grey plate, `later` is queued, and
          `now` is ink. Mixing `later` from the ink at 22% lands on a light
          grey — which is what `nothing` already is, and what a disabled
          control looks like everywhere else in the app. Worse, the coin that
