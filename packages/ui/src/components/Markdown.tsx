@@ -361,14 +361,32 @@ const patchMarkdown = (host: ParentNode, before: ParentNode, after: ParentNode):
 // A blank line between bullets can wrap prose in a paragraph and shift
 // every following block in that item. Identify the action by what it
 // opens or copies, independently of links resolved elsewhere in the reply.
-const rememberMarkdownFocus = (host: HTMLElement, focused: Element): (() => void) | undefined => {
+const markdownFocusTarget = (
+  host: HTMLElement, focused: Element, beforeLinks: readonly string[], afterLinks: readonly string[],
+): (() => HTMLElement | undefined) | undefined => {
   let selector: string
   let matches: (candidate: HTMLElement) => boolean
   if (focused.matches('a[href]')) {
-    selector = 'a[href]'
     const href = focused.getAttribute('href')
     const label = focused.textContent
     matches = candidate => candidate.getAttribute('href') === href && candidate.textContent === label
+    // Resolving an earlier reference can reuse this very node for a
+    // different link, even one with the same destination and label.
+    // Count occurrences of the original Markdown spelling in source order.
+    const anchors = Array.from(host.querySelectorAll('a'))
+    const index = anchors.findIndex(anchor => anchor === focused)
+    const raw = anchors.length === beforeLinks.length ? beforeLinks[index] : undefined
+    if (raw !== undefined) {
+      const occurrence = beforeLinks.slice(0, index).filter(link => link === raw).length
+      return () => {
+        const links = host.querySelectorAll('a')
+        if (links.length !== afterLinks.length) return undefined
+        const target = Array.from(links).filter((_, i) => afterLinks[i] === raw)[occurrence]
+        return target && matches(target) ? target : undefined
+      }
+    }
+    // Raw HTML can add anchors outside the Markdown link renderer.
+    selector = 'a[href]'
   } else if (focused.matches('button[data-copy-code]')) {
     selector = 'button[data-copy-code]'
     const source = (button: Element) => button.closest('[data-code-block]')?.querySelector('pre code')?.textContent
@@ -389,9 +407,8 @@ const rememberMarkdownFocus = (host: HTMLElement, focused: Element): (() => void
     .filter(control => control.closest('li') === scope.closest('li') && matches(control))
   const index = controls(item && host.contains(item) ? item : host).findIndex(control => control === focused)
   return () => {
-    if (index < 0 || focused.isConnected || host.ownerDocument.activeElement !== host.ownerDocument.body) return
     const scope = itemIndex < 0 ? host : host.querySelectorAll('li')[itemIndex]
-    if (scope) controls(scope)[index]?.focus({ preventScroll: true })
+    return scope && controls(scope)[index]
   }
 }
 
@@ -468,7 +485,7 @@ export const Markdown = ({
   const theme = useTheme()
   const [grammars, setGrammars] = useState(0)
   const prose = useRef<HTMLDivElement>(null)
-  const previousMarkup = useRef<{ html: string; hasDiagrams: boolean; streaming: boolean } | undefined>(undefined)
+  const previousMarkup = useRef<{ html: string; links: string[]; hasDiagrams: boolean; streaming: boolean } | undefined>(undefined)
   const restoreReadingPosition = useRef<(() => void) | undefined>(undefined)
   const [mounts, setMounts] = useState<HTMLDivElement[]>([])
   const mountedSlots = useRef(mounts)
@@ -480,14 +497,18 @@ export const Markdown = ({
     return onHighlighterReady(() => setGrammars((value) => value + 1))
   }, [])
 
-  const { markup, diagrams } = useMemo(() => {
+  const { markup, diagrams, links } = useMemo(() => {
     let marker: string | undefined
-    let renderer: Renderer | undefined
+    const renderer = new Renderer()
+    const links: string[] = []
+    renderer.link = function (token) {
+      links.push(token.raw)
+      return Renderer.prototype.link.call(this, token)
+    }
     if (!streaming && /mermaid/i.test(text)) {
       // Only the parser can mark a completed fence. Raw reply HTML cannot
       // mint the per-parse class or the post-sanitization portal slots.
       const language = marker = `diagram-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`
-      renderer = new Renderer()
       renderer.code = function (token) {
         const source = closedDiagramSource(token)
         if (source === undefined) return Renderer.prototype.code.call(this, token)
@@ -497,7 +518,7 @@ export const Markdown = ({
     }
     const parsed = (document ? markedDocument : marked).parse(separateListReferences(text), { async: false, renderer }) as string
     const rendered = renderCodeBlocks(sanitizeHtml(parsed), theme === 'dark', marker)
-    return { markup: renderTables(rendered.html), diagrams: rendered.diagrams }
+    return { markup: renderTables(rendered.html), diagrams: rendered.diagrams, links }
     /* `grammars` is read by nothing here, and it is the point: a grammar that
        lands after the first paint has to rebuild this HTML, or a finished
        message — whose text never changes again — keeps its code plain. */
@@ -507,7 +528,7 @@ export const Markdown = ({
     const host = prose.current
     if (!host) return
     const previous = previousMarkup.current
-    previousMarkup.current = { html: markup, hasDiagrams: diagrams.length > 0, streaming }
+    previousMarkup.current = { html: markup, links, hasDiagrams: diagrams.length > 0, streaming }
     if (previous?.html === markup) return
     if (previous?.streaming && !streaming && diagrams.length > 0) {
       restoreReadingPosition.current = keepReadingPosition(host)
@@ -533,9 +554,13 @@ export const Markdown = ({
       const after = host.ownerDocument.createElement('template')
       before.innerHTML = previous.html
       after.innerHTML = markup
-      const restoreFocus = focused && rememberMarkdownFocus(host, focused)
+      const findTarget = focused && markdownFocusTarget(host, focused, previous.links, links)
       patchMarkdown(host, before.content, after.content)
-      restoreFocus?.()
+      const active = host.ownerDocument.activeElement
+      if (findTarget && (active === focused || active === host.ownerDocument.body)) {
+        const target = findTarget()
+        if (target && target !== active) target.focus({ preventScroll: true })
+      }
     } else {
       host.innerHTML = markup
     }
@@ -545,7 +570,7 @@ export const Markdown = ({
       mountedSlots.current = slots
       setMounts(slots)
     }
-  }, [markup, diagrams.length, streaming])
+  }, [markup, diagrams.length, streaming, links])
 
   useLayoutEffect(() => {
     if (mounts !== mountedSlots.current) return

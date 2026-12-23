@@ -8,6 +8,34 @@ type Preview = {
   sessionKey: SessionKey
 }
 
+test('Tab continues from the same link when a streamed reference resolves before it', async ({ page }) => {
+  await page.goto('/preview.html')
+  await page.waitForFunction(() => '__hdPreview' in window)
+  const reply = (text: string) => page.evaluate(text => {
+    const { store, sessionKey } = (window as unknown as { __hdPreview: Preview }).__hdPreview
+    const snapshot = store.getSnapshot()
+    const turn: Turn = {
+      id: 'links' as Turn['id'], status: 'inProgress',
+      items: [{ id: 'answer' as AgentItem['id'], type: 'assistantMessage', phase: 'final', text }],
+    }
+    store.patch({ sessions: new Map(snapshot.sessions).set(sessionKey, {
+      ...snapshot.sessions.get(sessionKey)!, status: { type: 'active' }, turns: [turn],
+    }) })
+  }, text)
+  const start = '- See [Guide][ref], then [Guide](https://example.com/guide) and [Next](https://example.com/next).'
+  await reply(start)
+  const transcript = page.locator('[data-live-transcript]')
+  const guides = transcript.getByRole('link', { name: 'Guide', exact: true })
+  await expect(guides).toHaveCount(1)
+  await page.keyboard.press('Tab')
+  await guides.first().focus()
+  await reply(start + '\n\n- More details\n\n[ref]: https://example.com/guide')
+  await expect(guides).toHaveCount(2)
+  await expect(guides.nth(1)).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(transcript.getByRole('link', { name: 'Next', exact: true })).toBeFocused()
+})
+
 for (const [theme, width, focusFirst] of [['light', 1024, false], ['dark', 1440, false], ['light', 1024, true]] as const) {
   test(`live file reads stay folded and their output remains reachable in ${theme}${focusFirst ? ' after clicking a keyboard-focused row' : ''}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 })

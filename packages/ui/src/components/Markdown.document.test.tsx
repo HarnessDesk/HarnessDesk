@@ -99,6 +99,21 @@ it('keeps focus inside a nested list when its parent gains a paragraph', () => {
   expect(document.activeElement).toBe(container.querySelector('li li a'))
 })
 
+it.each([
+  ['a reused anchor', 'See [Overview][ref], then ', ''],
+  ['an identical link in the same list item', '- See [Guide][ref], then ', '\n\n- More details'],
+])('keeps focus on the inline link after resolving %s', (_, prefix, suffix) => {
+  const start = prefix + '[Guide](https://example.com/guide) and [Next](https://example.com/next).'
+  render(<Markdown text={start} streaming />)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+  container.querySelector<HTMLAnchorElement>('a')!.focus()
+  render(<Markdown text={start + suffix + '\n\n[ref]: https://example.com/guide'} streaming />)
+  const links = container.querySelectorAll('a')
+  expect(links).toHaveLength(3)
+  expect(document.activeElement).toBe(links[1])
+  expect(links[2]?.textContent).toBe('Next')
+})
+
 it('does not transfer keyboard focus to a replacement destination with the same label', () => {
   render(<Markdown text="- [Guide](https://example.com/guide)" streaming />)
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
