@@ -754,7 +754,8 @@ one row there, folded to its heading until the person opens it. A plugin with
 several panels shows them in that one row, under the plugin's name. The desk
 remembers each fold. An editor with focus or unsaved text stays open when
 another panel arrives. Folding it by hand keeps the draft until the panel is
-removed.
+removed. While Settings or the file explorer has the column, the panels are put
+away; on return they are as they were left, drafts included.
 
 A plugin with a screen of its own has no panel in the sidebar. Its row under
 **Apps** shows **Needs you** while it waits for an answer, and how far along its
