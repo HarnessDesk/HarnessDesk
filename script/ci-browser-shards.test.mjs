@@ -289,7 +289,7 @@ test('the gate check waits for every part of the gate and packaging waits for it
   for (const [part, key] of GATE_PARTS) {
     assert.ok(gate.includes(`${key}: \${{ needs.${part}.result }}`), key)
     // Each part builds what it runs against: none of them borrows another's checkout.
-    if (part === 'ios-native-tests') { assert.match(job(part), /runs-on: xcode-27/); assert.match(job(part), /run: node script\/test-ios-control\.mjs/); assert.match(job(part), /run: node script\/test-mac-control\.mjs/); continue }
+    if (part === 'ios-native-tests') { assert.match(job(part), /runs-on: xcode-27/); assert.match(job(part), /run: node script\/test-ios-control\.mjs\n        env:\n          SWIFT_TESTS_REQUIRED: '1'/); assert.match(job(part), /run: node script\/test-mac-control\.mjs/); continue }
     if (part !== 'ui-tests') assert.match(job(part), part === 'node-tests' || part === 'plugins' ? /^      - name: Build\n        run: pnpm run build:node$/m : /^      - name: Build\n        run: pnpm run build$/m, `${part} builds`)
     else assert.match(job(part), /^    needs: \[changes, ui-typecheck, ui-unit-tests\]$/m, 'UI tests aggregates jobs that build their own inputs')
   }

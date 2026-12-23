@@ -7,6 +7,7 @@ test('Swift gate skips Linux and unavailable or older Xcode with a reason', () =
     testIosControl({platform,log:m=>messages.push(m),run:(bin,args)=>{calls.push([bin,...args]);return {status:version?0:1,stdout:version}}})
     assert.match(messages.join(' '),/skip.*macOS|skip.*Xcode 27/i)
     assert.equal(calls.some(c=>c[0]==='swift'),false)
+    assert.throws(()=>testIosControl({platform,required:true,log:()=>{},run:()=>({status:version?0:1,stdout:version})}),/did not run/)
   }
 })
 test('Swift gate runs the native suite on Xcode 27 and propagates failure', () => {

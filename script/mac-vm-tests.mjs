@@ -35,9 +35,13 @@ export const installScript = (sha, template = readFileSync(new URL('./mac-vm-tes
   return template.replace('__COMMIT__', sha)
 }
 
-/** The last verdict in a log. The script's own text never matches: it holds variables. */
+/**
+ * The last verdict in a log. The script's own text never matches: it holds variables.
+ * Only a finished line counts, because a page of the log can end inside one and
+ * a cut list of failed steps would read as fewer failures.
+ */
 export const verdict = (log) => {
-  const found = [...log.matchAll(/HDRESULT (pass|fail) sha=([0-9a-f]{40}) steps=(\S+)/g)].at(-1)
+  const found = [...log.matchAll(/HDRESULT (pass|fail) sha=([0-9a-f]{40}) steps=([a-z,-]+)[ \t\r]*\n/g)].at(-1)
   return found ? { passed: found[1] === 'pass', sha: found[2], steps: found[3] } : null
 }
 
@@ -47,7 +51,7 @@ export const halves = (result) => {
   const failed = result.passed ? [] : result.steps.split(',')
   const has = (...steps) => steps.some((step) => failed.includes(step))
   return {
-    swift: has('swift-ios', 'swift-mac') ? 'fail' : 'pass',
+    swift: has('swift-ios', 'swift-mac') ? 'fail' : has('skipped') ? 'unproven' : 'pass',
     app: has('build', 'smoke') ? 'fail' : has('install') ? 'unproven' : 'pass',
   }
 }
@@ -143,7 +147,7 @@ export async function runOnMac({ sha, environment, minutes = 45, key, api = API,
       log += page.text
       if (page.text) print(page.text.trimEnd())
       cursor = page.nextCursor
-      const result = verdict(log)
+      const result = verdict(page.complete ? `${log}\n` : log)
       // The disk is saved after the verdict; nothing here needs to wait for it.
       if (result) return result
       if (page.complete) return null
