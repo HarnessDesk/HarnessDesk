@@ -18,7 +18,7 @@ import { separateListReferences } from '../lib/markdown-list-references'
 import { sanitizeHtml } from '../lib/sanitize'
 import { tableToTsv } from '../lib/table-copy'
 import { FindQueryContext, textMatches } from '../lib/transcript-find'
-import { transcriptKeyboardFocus } from '../lib/transcript-focus'
+import { keepFocusVisible, transcriptKeyboardFocus } from '../lib/transcript-focus'
 import { useStore } from '../state/context'
 import { useTheme } from '../state/theme'
 import { CopyIcon } from './Icons'
@@ -570,11 +570,15 @@ export const Markdown = ({
       before.innerHTML = previous.html
       after.innerHTML = markup
       const findTarget = focused && markdownFocusTarget(host, focused, previous.links, links)
+      const reveal = focused && findTarget && keepFocusVisible(focused)
       patchMarkdown(host, before.content, after.content)
       const active = host.ownerDocument.activeElement
       if (findTarget && (active === focused || active === host.ownerDocument.body)) {
         const target = findTarget()
-        if (target && target !== active) target.focus({ preventScroll: true })
+        if (target) {
+          if (target !== active) target.focus({ preventScroll: true })
+          reveal?.(target)
+        }
       }
     } else {
       host.innerHTML = markup

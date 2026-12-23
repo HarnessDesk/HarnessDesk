@@ -6,7 +6,7 @@ import { editorConversation, QuoteReply } from '../editor'
 import { sanitizeText } from '../lib/sanitize'
 import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
-import { transcriptKeyboardFocus } from '../lib/transcript-focus'
+import { focusOutset, transcriptKeyboardFocus } from '../lib/transcript-focus'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
 import { addInstalledTitle, isFirstRun, needsDeskWorkedCheck, useInstalledAgents } from '../lib/first-run'
@@ -152,11 +152,6 @@ const STATUS_PILL_TONE: Record<PaneStatus, Tone> = {
  */
 
 const BOTTOM_TOLERANCE_PX = 1
-
-const focusOutset = (element: Element): number => {
-  const style = getComputedStyle(element)
-  return Math.max(0, (parseFloat(style.outlineWidth) || 0) + (parseFloat(style.outlineOffset) || 0))
-}
 
 // Tabbing to a visible row need not scroll at all. Follow small updates,
 // but stop before the next automatic scroll would clip the focused control.

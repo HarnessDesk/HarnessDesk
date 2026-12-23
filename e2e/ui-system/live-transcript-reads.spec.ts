@@ -1,5 +1,5 @@
 import type { AgentItem, SessionKey, Turn } from '@harnessdesk/protocol'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 import type { AppStore } from '../../packages/ui/src/state/store'
 
@@ -8,10 +8,10 @@ type Preview = {
   sessionKey: SessionKey
 }
 
-test('Tab continues from the same link when a streamed reference resolves before it', async ({ page }) => {
+const streamingReply = async (page: Page) => {
   await page.goto('/preview.html')
   await page.waitForFunction(() => '__hdPreview' in window)
-  const reply = (text: string) => page.evaluate(text => {
+  return (text: string) => page.evaluate(text => {
     const { store, sessionKey } = (window as unknown as { __hdPreview: Preview }).__hdPreview
     const snapshot = store.getSnapshot()
     const turn: Turn = {
@@ -22,6 +22,10 @@ test('Tab continues from the same link when a streamed reference resolves before
       ...snapshot.sessions.get(sessionKey)!, status: { type: 'active' }, turns: [turn],
     }) })
   }, text)
+}
+
+test('Tab continues from the same link when a streamed reference resolves before it', async ({ page }) => {
+  const reply = await streamingReply(page)
   const start = '- See [Guide][ref], then [Guide](https://example.com/guide).'
   await reply(start)
   const transcript = page.locator('[data-live-transcript]')
@@ -37,6 +41,44 @@ test('Tab continues from the same link when a streamed reference resolves before
   await expect(guides.nth(1)).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(transcript.getByRole('link', { name: 'Next', exact: true })).toBeFocused()
+})
+
+test('rewrapping a list keeps a focused link visible until the reader scrolls away', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 725 })
+  const reply = await streamingReply(page)
+  const list = Array.from({ length: 52 }, (_, i) => `- [Guide ${i + 1}](/guide-${i + 1})`).join('\n')
+  await reply(list)
+  const transcript = page.locator('[data-live-transcript]')
+  const top = () => transcript.evaluate(el => el.scrollTop)
+  await expect.poll(top).toBeGreaterThan(300)
+  await transcript.hover()
+  await page.mouse.wheel(0, -4000)
+  await expect.poll(top).toBe(0)
+  await expect(page.getByRole('button', { name: 'Jump to latest' })).toBeVisible()
+  await page.evaluate(async () => { await document.fonts.ready })
+  const guides = transcript.getByRole('link', { name: /^Guide / })
+  const bottom = await transcript.evaluate(el => el.getBoundingClientRect().bottom)
+  const index = await guides.evaluateAll((links, end) => links.findLastIndex(el => el.getBoundingClientRect().bottom <= end - 5), bottom)
+  expect(index).toBeGreaterThan(0)
+  const guide = guides.nth(index)
+  await page.keyboard.press('Tab')
+  await guide.focus()
+  await expect(guide).toBeInViewport({ ratio: 1 })
+
+  const updated = list + '\n\n- More details'
+  await reply(updated)
+  await expect(transcript.getByText('More details', { exact: true })).toBeVisible()
+  await expect(guide).toBeFocused()
+  await expect(guide).toBeInViewport({ ratio: 1 })
+  await expect(transcript).not.toHaveAttribute('data-following-end', '')
+
+  await page.mouse.wheel(0, 800)
+  await expect(guide).not.toBeInViewport()
+  const reading = await top()
+  await reply(updated + '\n\n- Last entry')
+  await expect(transcript.getByText('Last entry', { exact: true })).toBeVisible()
+  await expect(guide).not.toBeInViewport()
+  expect(await top()).toBe(reading)
 })
 
 for (const [theme, width, focusFirst] of [['light', 1024, false], ['dark', 1440, false], ['light', 1024, true]] as const) {
