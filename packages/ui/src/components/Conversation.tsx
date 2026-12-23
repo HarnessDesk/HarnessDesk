@@ -569,7 +569,7 @@ export const Conversation = ({
   const focusedPaneNow = useRef(focusedPane)
   focusedPaneNow.current = focusedPane || keyboardHere === true
   const followTranscript = useRef<() => void>(() => {})
-  const keepInView = useRef<Element | null>(null)
+  const keepInView = useRef<{ focused: Element; bottom: number } | null>(null)
   const lastTop = useRef(0)
   const scrollIntent = useRef(false)
   const scrollIntentTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -747,11 +747,15 @@ export const Conversation = ({
   // Jump to latest takes space from the transcript. After it mounts, move
   // only enough to reveal the control that stopped automatic following.
   useLayoutEffect(() => {
-    const focused = keepInView.current
+    const held = keepInView.current
     keepInView.current = null
     const element = scroll.current
-    if (pinned || !focused || !element?.contains(focused) || focused !== element.ownerDocument.activeElement) return
-    const clipped = focused.getBoundingClientRect().bottom + focusOutset(focused) - element.getBoundingClientRect().bottom
+    if (pinned || !held || !element?.contains(held.focused) || held.focused !== element.ownerDocument.activeElement) return
+    const box = held.focused.getBoundingClientRect(), view = element.getBoundingClientRect()
+    const ring = focusOutset(held.focused)
+    // The dock can cover only the previously visible lines. Never chase
+    // the end of a growing snippet or push its first line off the top.
+    const clipped = Math.min(Math.min(held.bottom, box.bottom + ring) - view.bottom, box.top - ring - view.top)
     if (clipped > 0) element.scrollTop += Math.ceil(clipped)
   }, [pinned])
 
@@ -767,7 +771,7 @@ export const Conversation = ({
       if (scrollIntent.current || !pinnedNow.current) return
       const focused = focusAtRisk(element)
       if (focused) {
-        keepInView.current = focused
+        keepInView.current = { focused, bottom: element.getBoundingClientRect().bottom }
         setPinned(false)
         return
       }
