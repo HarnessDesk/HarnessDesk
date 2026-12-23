@@ -150,7 +150,7 @@ const STATUS_PILL_TONE: Record<PaneStatus, Tone> = {
  * the single most irritating failure mode in a chat UI.
  */
 
-const NEAR_BOTTOM_PX = 120
+const BOTTOM_TOLERANCE_PX = 1
 
 /**
  * A first message on its way: the message as sent, and that the session is
@@ -636,11 +636,10 @@ export const Conversation = ({
     if (!scrollIntent.current) return
     markScrollIntent()
     delete element.dataset.autoscrolling
-    // When the follow zone would take up most of a short thread, even
-    // small scrolls must accumulate. Resume follow only at the bottom.
-    const range = element.scrollHeight - element.clientHeight
-    const distance = range - element.scrollTop
-    setPinned(distance <= 1 || (range >= NEAR_BOTTOM_PX * 2 && distance < NEAR_BOTTOM_PX))
+    // Showing Jump to latest can itself change the scroll range. Allow
+    // only rounding at the bottom so successive small gestures add up.
+    const distance = element.scrollHeight - element.clientHeight - element.scrollTop
+    setPinned(distance <= BOTTOM_TOLERANCE_PX)
   }, [markScrollIntent])
 
   // A reader who is selecting a word out of a streaming answer must not have

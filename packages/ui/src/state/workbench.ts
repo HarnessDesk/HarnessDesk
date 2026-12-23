@@ -1083,8 +1083,9 @@ export const railFloatsBeside = (windowWidth: number, column: number): boolean =
 export const sidebarCannotHaveColumn = (_workbench: Workbench, windowWidth: number): boolean =>
   windowWidth < FRAME.fold.sidebarFloats
 
-/** Below the narrow boundary a pane replaces main and keeps its return control. */
 export const rightPanelFloats = (windowWidth: number): boolean => windowWidth < FRAME.fold.panelFloats
+
+/** Below the narrow boundary a pane replaces main and keeps its return control. */
 export const rightPanelOverlays = (workbench: Workbench, windowWidth: number): boolean =>
   rightPanelFloats(windowWidth) && rightPanelDrawn(workbench)
 

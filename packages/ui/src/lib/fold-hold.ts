@@ -1,8 +1,5 @@
 import { useLayoutEffect, useState, type RefObject } from 'react'
 
-/** Within this of the end, a transcript is riding its end rather than being read; `Conversation`'s own follow distance. */
-const FOLLOWING_PX = 120
-
 /**
  * Whether a transcript fold is in front of someone reading it: on screen in a
  * transcript the person has scrolled away from its end.
@@ -14,8 +11,7 @@ const FOLLOWING_PX = 120
  */
 export const beingRead = (node: HTMLElement | null): boolean => {
   const scroller = node?.closest<HTMLElement>('[data-live-transcript]')
-  if (!node || !scroller) return false
-  if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < FOLLOWING_PX) return false
+  if (!node || !scroller || scroller.hasAttribute('data-following-end')) return false
   const box = node.getBoundingClientRect(), view = scroller.getBoundingClientRect()
   return box.bottom > view.top && box.top < view.bottom
 }

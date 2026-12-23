@@ -64,7 +64,9 @@ it needs and the size this panel has.
 **Open on the right** in a conversation's sidebar menu opens one transient,
 read-only transcript beside the current work. Its title and agent identify the
 conversation; Close or Escape returns to the previously selected tool. Selecting
-another tool or changing the main subject dismisses it. The main composer,
+another tool or changing the main subject dismisses it. Opening a file in
+Editor mode also dismisses the reader when it would cover the file. A docked
+reader stays open beside the file. The main composer,
 workspace and keyboard commands still belong to the main subject. The reader
 has no composer or session actions. It reads the saved body and then resumes the
 conversation for live updates; resuming can reopen a runtime or restore a

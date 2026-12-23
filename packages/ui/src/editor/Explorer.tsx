@@ -150,6 +150,9 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
     }} />}
   </>
 }
+
+const FILE_LIMIT = 40
+
 const GoToFile = ({ root, runtime, onClose, onChoose }: {
   root: string; runtime: RuntimeId; onClose: () => void; onChoose: (path: string) => void
 }) => {
@@ -164,7 +167,7 @@ const GoToFile = ({ root, runtime, onClose, onChoose }: {
     if (needle.length < 2) return
     let current = true
     const timer = window.setTimeout(() => {
-      void store.transport.request('workspace/files', { root, runtime, query: needle, limit: 40 }).then(files => {
+      void store.transport.request('workspace/files', { root, runtime, query: needle, limit: FILE_LIMIT }).then(files => {
         if (current) setResult({ query: needle, files: files.filter(file => file.kind !== 'directory' && explorerPath(root, file.path) !== null), error: false })
       }).catch(() => { if (current) setResult({ query: needle, files: [], error: true }) })
     }, 80)
@@ -174,6 +177,10 @@ const GoToFile = ({ root, runtime, onClose, onChoose }: {
   const matches = visible?.files ?? []
   const active = Math.min(highlight, matches.length - 1)
   const selected = matches[active]
+  const message = needle.length < 2 ? 'Type at least two characters.' : !visible ? 'Searching…' : visible.error ? 'Files could not be searched.' : visible.files.length === 0 ? 'No files match.' : ''
+  const announcement = selected
+    ? `${active + 1} of ${matches.length}${visible?.files.length === FILE_LIMIT ? ' shown' : ''}, ${selected.relativePath ?? selected.path.slice(root.length + 1)}`
+    : message
   useEffect(() => { activeRow.current?.scrollIntoView?.({ block: 'nearest' }) }, [visible, active])
   const choose = (file: FileMatch | undefined) => {
     const path = file && explorerPath(root, file.path)
@@ -192,13 +199,13 @@ const GoToFile = ({ root, runtime, onClose, onChoose }: {
         }
       }} />
     <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-      {searchFocused && selected ? `${active + 1} of ${matches.length}, ${selected.relativePath ?? selected.path.slice(root.length + 1)}` : ''}
+      {searchFocused ? announcement : ''}
     </span>
     <NavigationList>
       {matches.map((file, index) => <LeftColumnRow key={file.path} label={file.relativePath ?? file.path.slice(root.length + 1)}
         selected={searchFocused && active === index} ref={active === index ? activeRow : null}
         icon={<FileIcon size={16} />} title={file.path} onClick={() => choose(file)} />)}
-      <LeftColumnEmpty>{needle.length < 2 ? 'Type at least two characters.' : !visible ? 'Searching…' : visible.error ? 'Files could not be searched.' : visible.files.length === 0 ? 'No files match.' : ''}</LeftColumnEmpty>
+      <LeftColumnEmpty>{message}</LeftColumnEmpty>
     </NavigationList>
   </Dialog>
 }
