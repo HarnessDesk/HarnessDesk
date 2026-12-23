@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { NotProven, installScript, parseArgs, runOnMac, verdict } from './mac-vm-tests.mjs'
 
@@ -137,6 +140,15 @@ test('arguments name one full commit and one environment', () => {
   for (const args of [[], ['--sha', 'main', '--environment', environment], ['--sha', sha], ['--sha', sha, '--environment', 'x'], ['--key', 'x']]) {
     assert.throws(() => parseArgs(args), NotProven)
   }
+})
+
+test('run through a linked folder it still runs, instead of exiting 0 in silence', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mac-vm-link-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  symlinkSync(fileURLToPath(new URL('.', import.meta.url)), join(folder, 'script'))
+  const result = spawnSync(process.execPath, [join(folder, 'script', 'mac-vm-tests.mjs')], { encoding: 'utf8' })
+  assert.equal(result.status, 3)
+  assert.match(result.stderr, /NOT PROVEN/)
 })
 
 test('the workflow gives the key only to this repository and never blocks a merge', () => {

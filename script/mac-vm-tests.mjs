@@ -15,8 +15,7 @@
  * always did in an environment with no repository attached, so attach one.
  */
 
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readFileSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -154,7 +153,9 @@ export async function runOnMac({ sha, environment, minutes = 45, key, api = API,
   throw new NotProven('three builds in a row tested another commit')
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Real paths: through a linked folder a plain comparison fails, and the command
+// would do nothing and exit 0, which reads as a pass.
+if (process.argv[1] != null && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     const options = parseArgs(process.argv.slice(2))
     const result = await runOnMac({ ...options, key: process.env.GROK_API_KEY, print: (line) => console.log(line) })
