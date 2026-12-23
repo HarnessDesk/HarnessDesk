@@ -97,6 +97,7 @@ test('the list says who needs a sign-in and never whose account an agent holds',
   assert.equal(refusal(await start()), 'signedIn')
   s.needs = true
   assert.equal((await row()).state, 'needed', 'an account its service no longer accepts')
+  assert.equal(refusal(await start()), 'signedIn', 'an account the agent still lists is renewed on the computer')
   s.needs = false
   s.status = { accounts: [], signInMethods: [], unchecked: true }
   assert.equal((await row()).state, 'unknown')

@@ -274,7 +274,7 @@ export class PhoneSignIns {
     if (!this.#stillOpen(attempt)) return
     // An agent that cannot say may hold a sign-in that works, and a new one would replace it.
     if (!status || status.unchecked) throw new Refused('agentUnavailable', `${name} did not say whether it is signed in. Try again.`)
-    if (status.accounts.length > 0 && !this.ports.needsSignIn(known.runtime)) throw new Refused('signedIn', `${name} is signed in already.`)
+    if (status.accounts.length > 0) throw new Refused('signedIn', `${name} is signed in already.`)
     const way = status.signInMethods.find(method => method.id === attempt.way)
     if (!way || !finishesOnPhone(way)) throw new Refused('notFromPhone', `${name} cannot be signed in this way from a phone.`)
     this.ports.log('phone sign-in started', { id: attempt.id, device: attempt.phone, runtime: attempt.runtime, way: attempt.way })

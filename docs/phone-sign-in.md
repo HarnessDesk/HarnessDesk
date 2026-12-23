@@ -19,7 +19,7 @@ harnessdesk-host phone sign-ins <id> off
 
 Taking it back, removing the phone or turning phone access off ends a sign-in that phone has open, on the connection it already holds.
 
-A phone cannot sign an agent out, add a second account or store an API key. Those stay on the computer. The computer starts the agent and asks it before each sign-in, and goes no further with one that says it is signed in, unless its service has since refused it, or with one that cannot say. A check of Claude Code or Cursor that fails reads as signed out, so there a start goes ahead.
+A phone cannot sign an agent out, add a second account or store an API key. Those stay on the computer. The computer starts the agent and asks it before each sign-in, and goes no further with one that says it is signed in, or that cannot say. So a sign-in the service has stopped accepting, but the agent still lists, is renewed on the computer. A check of Claude Code or Cursor that fails reads as signed out, so there a start goes ahead.
 
 ## Which agents
 
@@ -86,7 +86,7 @@ Every agent on the computer, in the computer's order.
 
 | `state` | Meaning |
 | --- | --- |
-| `signedIn` | It has an account, and nothing has said it stopped working |
+| `signedIn` | The agent says it has an account. Its service may still have stopped accepting it |
 | `needed` | It has none, or its service asked for a new sign-in |
 | `unknown` | The computer has not asked it yet, or it did not answer. A start is refused with `agentUnavailable` until it does |
 | `untracked` | The agent keeps its sign-in to itself, so the computer cannot say |
@@ -193,7 +193,7 @@ A wrong code can also end the attempt as `failed`: that is the agent's choice. S
 | `code` | Meaning | What helps |
 | --- | --- | --- |
 | `busy` | Another phone is signing this agent in | Wait, or finish there |
-| `signedIn` | It is signed in already | Read the list again |
+| `signedIn` | The agent says it is signed in already | Read the list again. If its service has stopped accepting it, sign in on the computer |
 | `notFromPhone` | This agent, or this way, cannot be signed in from a phone | Show `note` and `command` |
 | `agentUnavailable` | The agent is missing, will not start or did not answer | Try again, or look at the computer |
 | `ended` | That sign-in is over, or was never this phone's | Start again |
