@@ -14154,8 +14154,9 @@ export class Host {
       if (!sending || sending.id !== id) return
       this.#pushQueue(record)
       try {
-        // The person's own waiting message: steered as theirs, never as relayed.
-        await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, (live) => live.steer(sending.input))
+        // The person's own waiting message: steered as theirs, never as relayed. Only into this turn: when it ended
+        // first, the queue decides what the message does next, so a Stop pressed meanwhile still holds it.
+        await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, (live) => live.steer(sending.input, { joinOnly: true }))
       } catch (error) {
         record.queue = {
           ...record.queue,

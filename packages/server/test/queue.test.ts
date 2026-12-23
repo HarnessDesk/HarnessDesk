@@ -778,12 +778,15 @@ test('a Stop pressed while a refusal’s reason is on its way into the turn hold
   const { session, live } = await busySession(client, harness)
   await queueTwo(client, session.id)
   let refuse: (error: Error) => void = () => {}
+  let joinOnly: boolean | undefined
   const reached = new Promise<void>(resolve => {
-    live.steer = () => new Promise<void>((_, reject) => { refuse = reject; resolve() })
+    live.steer = (_input, opts) => new Promise<void>((_, reject) => { joinOnly = opts?.joinOnly; refuse = reject; resolve() })
   })
 
   const reason = queueReason(client, session.id)
   await reached
+  // The queue holds these words, so the agent's side must not open a turn with them once the turn is over.
+  assert.equal(joinOnly, true)
   await client.call('turn/interrupt', { runtime: FAKE_RUNTIME_ID, sessionId: session.id })
   await client.until(() => client.events.some(event => event.type === 'turn/completed'))
   refuse(new Error('The turn has ended.'))

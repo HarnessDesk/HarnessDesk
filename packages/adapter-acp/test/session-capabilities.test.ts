@@ -238,6 +238,23 @@ test('steering promptRequired races fall back to a tracked prompt', async t => {
   assert.equal((await runtime.readSession(session.id)).turns.length, 2)
 })
 
+test('a steer that may only join its turn is refused when the turn ended first, and starts nothing', async t => {
+  const prompts = join(mkdtempSync(join(tmpdir(), 'acp-steer-join-')), 'prompts.jsonl')
+  const runtime = make({ FAKE_ACP_STEER: 'race', FAKE_ACP_PROMPT_REQUESTS: prompts })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const events: AgentEvent[] = []
+  runtime.subscribe(event => events.push(event))
+  const session = await runtime.createSession({ cwd: '/tmp' })
+  await session.send([{ type: 'text', text: 'wait for steer' }])
+  await until(() => events.some(event => event.type === 'item/started'))
+  await assert.rejects(session.steer([{ type: 'text', text: 'only into this turn' }], { joinOnly: true }), /ended before/)
+  // Refused once the turn is over, so the caller can decide what the words do next.
+  assert.equal(events.filter(event => event.type === 'turn/completed').length, 1)
+  assert.equal((await runtime.readSession(session.id)).turns.length, 1)
+  assert.deepEqual(readFileSync(prompts, 'utf8').trim().split('\n').map(line => (JSON.parse(line) as { text: string }).text), ['wait for steer'])
+})
+
 test('a relayed steer that races the turn\'s end keeps its mark on the fallback prompt; the person\'s own does not gain one', async t => {
   const prompts = join(mkdtempSync(join(tmpdir(), 'acp-steer-race-')), 'prompts.jsonl')
   const runtime = make({ FAKE_ACP_STEER: 'race', FAKE_ACP_PROMPT_REQUESTS: prompts })

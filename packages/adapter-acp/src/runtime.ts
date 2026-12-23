@@ -7062,8 +7062,8 @@ class AcpSession implements AgentSession {
     })
   }
 
-  async steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean }): Promise<void> {
-    return this.#steer(input, 'user', opts?.relayed === true)
+  async steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean; readonly joinOnly?: boolean }): Promise<void> {
+    return this.#steer(input, 'user', opts?.relayed === true, opts?.joinOnly === true)
   }
 
   /**
@@ -7071,7 +7071,7 @@ class AcpSession implements AgentSession {
    * words no person typed into this conversation. An agent that tells the
    * two apart marks them so; one that does not ignores the key.
    */
-  async #steer(input: readonly UserContent[], recordAs: 'user' | 'notice', relayed = false): Promise<void> {
+  async #steer(input: readonly UserContent[], recordAs: 'user' | 'notice', relayed = false, joinOnly = false): Promise<void> {
     if (!this.#host.info.capabilities.steer) throw new Error(`${this.#host.agentName} cannot steer a running turn; interrupt it instead.`)
     const turn = this.#currentTurn
     if (!turn || !this.busy) throw new Error('There is no running turn to steer.')
@@ -7083,6 +7083,7 @@ class AcpSession implements AgentSession {
     })
     if (response.outcome === 'promptRequired') {
       await completion?.catch(() => {})
+      if (joinOnly) throw new Error('The turn ended before it could take the message.')
       // The turn ended first, so the words open a turn of their own. Relayed
       // words stay relayed there: the prompt carries the same mark, as
       // `_meta.harnessdesk.synthetic`, and an agent that tells the two apart
