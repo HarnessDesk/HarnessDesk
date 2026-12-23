@@ -231,3 +231,9 @@ it('panel pairs inherit their compact grammar and bound long names without dropp
   expect(list.querySelector('[data-slot="key-value-row"]')?.getAttribute('data-variant')).toBe('panel')
   expect(list.querySelector('[data-slot="middle-truncate"] .sr-only')?.textContent).toBe(name)
 })
+
+it('gives names it did not choose room beside their values', () => {
+  const list = draw(<KeyValue variant="panel" names="fit"><KeyValueRow label="Slowest test in the run">4.2 s</KeyValueRow></KeyValue>)
+  expect(list.className).toContain('grid-cols-[fit-content(60%)_minmax(0,1fr)]')
+  expect(list.className).toContain('[&_dt]:whitespace-normal')
+})

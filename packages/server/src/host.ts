@@ -3993,6 +3993,9 @@ export class Host {
     // Restore the captured grant before a plugin can start a job in the open project.
     const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
     this.#shellProject = isShellProjectIdentity(shellIdentity) ? shellIdentity.project : shellFolder ?? null
+    /* Plugins get the same project back: the window shows it as open without opening it again. Not awaited: a volume
+       that does not answer must not hold the agents, and an explicit open meanwhile wins. */
+    void this.#restorePluginWorkspace().catch((error: unknown) => this.#logger.warn('could not point plugins at the last project', { error: String(error) }))
     // Before any plugin can start a job: what the last desk left running is recorded as interrupted first.
     await this.#jobs.start().catch((error: unknown) => this.#logger.warn('the plugin jobs record could not be read', { error: String(error) }))
     if (this.#disposed) return
@@ -10091,6 +10094,29 @@ export class Host {
       }
     }, PLUGIN_TOOLS_SETTLE_MS)
     this.#pluginToolsLook.unref?.()
+  }
+
+  /**
+   * Points plugins at the project the last desk left open, when it is still the folder and the checkout the person
+   * opened. A project that changed, was never measured, or came from a backup waits for an explicit open.
+   */
+  async #restorePluginWorkspace(): Promise<void> {
+    const latest = this.#state.state.workspaces[0]
+    const folder = latest && savedWorkspaceBinding(latest)
+    const identity = latest?.shellIdentity
+    if (!latest || !folder || !isShellProjectIdentity(identity)) return
+    // By the name it was opened with, so a link that has since moved is not followed.
+    const checked = await measureWorkspaceFolder(latest.path, undefined, WORKSPACE_FOLDER_TIMEOUT_MS)
+    if (checked.settled !== 'value' || !sameWorkspaceFolder(checked.value, folder)) return
+    if (!await shellProjectUnchanged(folder.path, identity)) return
+    const git = await gitService.status(folder.path).catch(() => null)
+    // Opened again, or another project was, while this was read.
+    if (this.#disposed || this.#state.state.workspaces[0] !== latest) return
+    this.#shellProject = identity.project
+    this.#shellCheckoutRoot = identity.checkoutRoot
+    this.#extensions?.setWorkspace({
+      root: latest.path, branch: git?.branch ?? null, admitted: [identity.checkoutRoot, identity.project],
+    })
   }
 
   async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']) {

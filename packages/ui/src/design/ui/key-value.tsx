@@ -205,12 +205,15 @@ const KeyValue = ({
   className,
   columns = 1,
   variant = 'default',
+  names,
   inset,
   style,
   ...props
 }: React.ComponentProps<'dl'> & {
   columns?: 1 | 2
   variant?: 'default' | 'panel'
+  /** `fit`, for a panel whose names nobody here chose (a plugin's): the name column grows to its longest name, and past three fifths of the panel a name wraps. */
+  names?: 'fit'
   /** `row`: the facts stand on the row edge, as a panel card's rows and headings do. */
   inset?: 'row'
 }) => (
@@ -224,13 +227,14 @@ const KeyValue = ({
       /* The panel gutter is SummaryList's, so a card's summary and its Details put their values on one line. */
       variant === 'panel' && 'gap-x-(--hd-bar-gap) gap-y-0.5 text-sm',
       inset === 'row' && 'px-(--hd-inset-row)',
+      names === 'fit' && '[&_dt]:min-w-(--summary-key) [&_dt]:whitespace-normal',
       /* `minmax(0, 1fr)` says outright that the value column may be narrower
          than its content — the value's own `min-w-0` already let it. That is
          not what kept the path in the dialog: the path was one unbreakable
          word painted past its box. What holds a value inside is the value
          itself — `break-words` wraps a long word, and `kind="path"` cuts
          the middle of a path. */
-      variant === 'panel' ? columns === 2 ? 'grid-cols-[var(--summary-key)_minmax(0,1fr)_var(--summary-key)_minmax(0,1fr)]' : 'grid-cols-[var(--summary-key)_minmax(0,1fr)]' : columns === 2 ? 'grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]' : 'grid-cols-[auto_minmax(0,1fr)]',
+      variant === 'panel' ? names === 'fit' ? 'grid-cols-[fit-content(60%)_minmax(0,1fr)]' : columns === 2 ? 'grid-cols-[var(--summary-key)_minmax(0,1fr)_var(--summary-key)_minmax(0,1fr)]' : 'grid-cols-[var(--summary-key)_minmax(0,1fr)]' : columns === 2 ? 'grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]' : 'grid-cols-[auto_minmax(0,1fr)]',
       className,
     )}
     {...props}
