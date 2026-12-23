@@ -35,6 +35,8 @@ export interface CapabilityLease {
   readonly enterCheckout: boolean
   /** The own folder of the job the call belongs to, when it belongs to one (`files.ts`). */
   readonly jobFolder?: string
+  /** Whether that job is still running; a call can outlast it. */
+  readonly jobRunning?: () => boolean
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -262,7 +264,8 @@ export class PluginCapabilityHost {
       return Promise.reject(new Error('Refused: a plugin reaches Android devices only while one of its calls runs, not in the background.'))
     }
     const root = lease?.root
-    return this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => inJobSignal(job, () => inJobFolder(lease?.jobFolder, () => this.#run(request)))), lease?.enterCheckout ?? false)
+    const folder = lease?.jobFolder === undefined ? undefined : { path: lease.jobFolder, owner: this.#owner, running: lease.jobRunning ?? (() => true) }
+    return this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => inJobSignal(job, () => inJobFolder(folder, () => this.#run(request)))), lease?.enterCheckout ?? false)
   }
 
   async #run(request: CapabilityRequest): Promise<unknown> {

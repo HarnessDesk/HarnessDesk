@@ -1,5 +1,5 @@
-import { realpathSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from 'node:path'
+import { readlinkSync, realpathSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, parse, resolve, sep, win32 } from 'node:path'
 
 import type { PluginPermissions, PluginSecretDeclaration } from '@harnessdesk/protocol'
 
@@ -148,6 +148,40 @@ const resolved = (path: string): string | null => {
   }
 }
 
+/** What a link says, or null for anything that is not one. */
+const linkAt = (path: string): string | null => {
+  try {
+    return readlinkSync(path)
+  } catch {
+    return null
+  }
+}
+
+/** As many links as a system follows for one path before it gives up on it. */
+const MOST_LINKS = 40
+
+/**
+ * Where a link in `folder`, a real one, leads when what it names is not there:
+ * a part at a time, as the disk would go, since a `..` after a link inside it
+ * leaves from where that link leads. `left` is counted over the whole path,
+ * so links that lead to each other end.
+ */
+const leadsTo = (folder: string, link: string, left = { links: MOST_LINKS }): string => {
+  let at = isAbsolute(link) ? parse(link).root : folder
+  for (const part of link.slice(isAbsolute(link) ? at.length : 0).split(process.platform === 'win32' ? /[\\/]/ : '/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') {
+      at = dirname(at)
+      continue
+    }
+    const next = join(at, part)
+    const real = resolved(next)
+    const further = real === null && left.links-- > 0 ? linkAt(next) : null
+    at = real ?? (further === null ? next : leadsTo(at, further, left))
+  }
+  return at
+}
+
 /**
  * A path as the filesystem sees it: symlinks followed, and any part that does
  * not exist yet carried along unchanged.
@@ -165,8 +199,9 @@ const resolved = (path: string): string | null => {
  * - **It answers for a path that does not exist yet**, which is exactly what a
  *   write guard is asked about. The walk stops at the nearest ancestor that
  *   does exist and re-attaches the missing tail: if that ancestor is inside the
- *   root then anything created below it is too, and a component that does not
- *   exist cannot be a symlink.
+ *   root then anything created below it is too. A component that is a link to
+ *   something not there yet does not resolve either, and a write follows it,
+ *   so the walk does too (`leadsTo`).
  *
  * A path that cannot be resolved at all — a parent no one may read, a link that
  * loops — walks up to the filesystem root and falls back to the lexical answer.
@@ -182,6 +217,9 @@ const canonical = (path: string): string => {
   for (;;) {
     const real = resolved(walk)
     if (real !== null) return isWinPath ? win32.join(real, ...missing.reverse()) : join(real, ...missing.reverse())
+    const link = linkAt(walk)
+    const folder = link === null ? null : resolved(dirname(walk))
+    if (link !== null && folder !== null) return join(leadsTo(folder, link), ...missing.reverse())
     const up = isWinPath ? win32.dirname(walk) : dirname(walk)
     // The root resolves on any sane filesystem; this is the belt to that brace.
     if (up === walk) {

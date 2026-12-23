@@ -530,7 +530,15 @@ export class JobWiring {
       if (this.kinds.get(key) !== defined || (request.registrationId !== undefined && request.registrationId !== defined.id)) {
         throw new Error(`The job "${request.kind}" registration changed before it could run.`)
       }
-      return currentJob.run(running, () => inJobSignal(signal, () => inJobFolder(request.workDir, () => defined.spec.run(input, handleFor(reads)))))
+      let over = false
+      const folder = { path: request.workDir, owner: defined.owner, running: () => !over }
+      return currentJob.run(running, () => inJobSignal(signal, () => inJobFolder(folder, async () => {
+        try {
+          return await defined.spec.run(input, handleFor(reads))
+        } finally {
+          over = true
+        }
+      })))
     })
   }
 }

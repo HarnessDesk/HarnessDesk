@@ -28,7 +28,7 @@ import { agentBaseEnvironment, agentEnvSettings, agentSettingsEnv } from './agen
 import { CredentialBroker, unavailableCipher } from './credentials.js'
 import { pluginSecretVault } from './plugin-secrets.js'
 import { consentProject } from './consent/policy.js'
-import { syncDirectory } from './directory-sync.js'
+import { ensureDirectory, syncDirectory } from './directory-sync.js'
 import { Host, type AccountFactory, type HostOptions } from './host.js'
 import { ClaudeFileMeter, claudeAccountFile } from './usage/claude-file.js'
 import { corpusRoot, type CorpusKind, type RemoteEventsSource } from './ledger/index.js'
@@ -919,6 +919,7 @@ export const createDefaultHost = (
     directory: join(stateDir, 'plugin-store'),
     projectOf: consentProject,
     syncDirectory,
+    ensureDirectory: (directory) => ensureDirectory(directory),
     onDamaged: (report) => logger.warn('what a plugin kept could not be read; a copy is beside it and the store starts again empty', { ...report }),
   }))
   host.onDispose(() => setPluginStore(null))

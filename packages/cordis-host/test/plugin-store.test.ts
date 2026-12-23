@@ -77,6 +77,8 @@ test('a key, a value and a whole store each have a limit, and a refused write ch
   }
   await assert.rejects(store.set('one', '/work', 'big', JSON.stringify('x'.repeat(PLUGIN_STORE_LIMITS.valueBytes))), /at most 256 KB/)
   await assert.rejects(store.set('one', '/work', 'bad', '{not json'), /JSON values only/)
+  // Measured as it is kept: each of these is written out in 21 digits.
+  await assert.rejects(store.set('one', '/work', 'big', `[${Array(50_000).fill('1e20').join(',')}]`), /at most 256 KB/)
 
   const block = JSON.stringify('x'.repeat(PLUGIN_STORE_LIMITS.valueBytes - 2))
   for (let index = 0; index < 15; index += 1) await store.set('one', '/work', `block-${index}`, block)
@@ -130,6 +132,35 @@ test('only the person who runs the desk can read the record', { skip: process.pl
   await new PluginStore({ directory }).set('one', '/work', 'key', '1')
   const [file] = await files(directory)
   assert.equal((await stat(file!)).mode & 0o777, 0o600)
+})
+
+test('a write still finding its project when the plugin is cleared does not bring anything back', async (t) => {
+  const directory = await folder(t)
+  let find: (project: string) => void = () => undefined
+  const found = new Promise<string>((resolve) => { find = resolve })
+  let slow = false
+  const store = new PluginStore({ directory, projectOf: (checkout) => (slow ? found : Promise.resolve(checkout)) })
+  await store.set('one', '/work', 'key', '1')
+  slow = true
+  const late = [store.set('one', '/work', 'key', '2'), store.set('one', '/work', 'key', '3')]
+  const cleared = store.clear('one')
+  slow = false
+  // Another plugin does not wait for it.
+  await store.set('two', '/work', 'key', '1')
+  find('/work')
+  await Promise.all([...late, cleared])
+  assert.equal((await files(directory)).length, 1, 'only the other plugin’s')
+  assert.equal(await store.get('one', '/work', 'key'), undefined)
+})
+
+test('two writes keep the order they were made in, however long each takes to find its project', async (t) => {
+  const waits = [30, 0]
+  const store = new PluginStore({
+    directory: await folder(t),
+    projectOf: async (checkout) => { await new Promise((resolve) => setTimeout(resolve, waits.shift() ?? 0)); return checkout },
+  })
+  await Promise.all([store.set('one', '/work', 'key', '"first"'), store.set('one', '/work', 'key', '"second"')])
+  assert.equal(await store.get('one', '/work', 'key'), '"second"')
 })
 
 test('clearing a plugin forgets every project of its own and nothing of another’s', async (t) => {

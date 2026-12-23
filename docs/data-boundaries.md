@@ -71,10 +71,11 @@ does.
 A plugin with the `storage` permission can also keep small values of its own
 between runs. They are in `plugin-store/` in the same state folder: one folder
 for each plugin and one file for each project, readable only by the account
-that runs the desk, in plain text and up to 4 MB. No other plugin, agent or
-window call reads them, nothing sends them anywhere, and uninstalling the
-plugin removes them. A file that cannot be read is copied aside beside it
-before a new one is started.
+that runs the desk, in plain text and up to 4 MB. No call gives them to
+another plugin, an agent or the window, nothing sends them anywhere, and
+uninstalling the plugin removes them. They are files, so an open project that
+contains the state folder, such as the home folder, contains them too. A file
+that cannot be read is copied aside beside it before a new one is started.
 
 ## Insight observations
 

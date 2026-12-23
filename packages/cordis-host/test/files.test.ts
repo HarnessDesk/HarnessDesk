@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -109,6 +110,37 @@ test('a job’s folder is refused without the grant, without the proposal, to an
   await symlink(other, join(job, 'link'))
   await assert.rejects(plugin.serve(write(join(job, 'link/one.png')), inJob), /Permission denied/)
   await assert.rejects(plugin.serve({ kind: 'fs', method: 'read', path: join(job, 'link/one.png') }, inJob), /Permission denied/)
+})
+
+test('a job’s folder is closed to what is left of the job once it has ended, and is not made again', async (t) => {
+  const { job, host, inJob } = await setup(t)
+  const plugin = host({ ...WRITES, storage: true })
+  let running = true
+  const lease = { ...inJob, jobRunning: () => running }
+  await plugin.serve(write(join(job, 'one.png')), lease)
+  running = false
+  await rm(job, { recursive: true })
+  await assert.rejects(plugin.serve(write(join(job, 'late/two.png'), { folders: true }), lease), /Permission denied/)
+  await assert.rejects(stat(job), /ENOENT/)
+  // Ended between the check and the folder being made: nothing of it stays.
+  let asked = 0
+  const ending = { ...inJob, jobRunning: () => (asked += 1) <= 2 }
+  await assert.rejects(plugin.serve(write(join(job, 'late/two.png'), { folders: true }), ending), /Permission denied/)
+  await assert.rejects(stat(job), /ENOENT/)
+})
+
+test('a link in the checkout to a file outside it that is not there yet is not written through', async (t) => {
+  const { base, project, host } = await setup(t)
+  await symlink(join(base, 'made.png'), join(project, 'out.png'))
+  await assert.rejects(host(WRITES).serve(write('out.png'), undefined), /outside the open workspace/)
+  await assert.rejects(host(WRITES, []).serve({ kind: 'fs', method: 'write', path: 'out.png', content: 'text' }, undefined), /outside the open workspace/)
+  await assert.rejects(stat(join(base, 'made.png')), /ENOENT/)
+})
+
+test('a named pipe is refused rather than waited on', { skip: process.platform === 'win32' }, async (t) => {
+  const { project, host } = await setup(t)
+  execFileSync('mkfifo', [join(project, 'pipe')])
+  await assert.rejects(host(WRITES).serve({ kind: 'fs', method: 'readBytes', path: 'pipe' }, undefined), /is not a file/)
 })
 
 test('one write and one read each move at most 64 MB', async (t) => {

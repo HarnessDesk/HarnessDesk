@@ -616,12 +616,13 @@ export class PluginHostProcess {
     }
     const lifetime: ForgeLease = { controller: new AbortController(), resume: AsyncLocalStorage.snapshot(), hold: () => () => {},
       scope: { ...request.scope, actor: request.startedBy === 'agent' ? 'agent' : 'human' } }
+    let settled = false
     let capabilityLease: string | undefined
     if (this.#capabilities) {
       capabilityLease = randomUUID()
       const root = request.scope.workspaceRoot
       this.#capabilityLeases.set(capabilityLease, {
-        lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true, jobFolder: request.workDir },
+        lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true, jobFolder: request.workDir, jobRunning: () => !settled },
         hold: () => lifetime.hold(),
         // A job this job starts is started by whoever started this one, as it
         // is in the host's own process: an agent's job stays an agent's.
@@ -640,7 +641,6 @@ export class PluginHostProcess {
     }, lifetime)
     const release = lifetime.hold()
     const child = this.#child
-    let settled = false
     let overdue: ReturnType<typeof setTimeout> | null = null
     const end = (why: string): void => {
       if (settled || !child || this.#child !== child) return
@@ -4162,6 +4162,8 @@ export class SupervisedExtensionHost {
     let previous: ConsentEntry | undefined
     try {
       previous = await this.#consent.entry(id)
+      // A plugin that is new here starts with nothing kept: what an uninstall could not remove is another package's.
+      if (!existing && !previous) await this.#clearStore(id)
       await this.#consent.record(id, manifestDigest)
     } catch (error) {
       if (existing?.enabled) await this.#start(existing)
@@ -4410,13 +4412,15 @@ export class SupervisedExtensionHost {
       this.#logger.error?.('the plugin consent record could not forget an uninstalled plugin', { plugin: pluginId, error: String(error) }),
     )
     // What it kept in `ctx.store` goes with it: a package installed later
-    // under the same id may be another's. A built-in of the same id, which
-    // this copy was superseded by, keeps what it holds there now.
-    if (!this.#kernel.plugins().some((plugin) => plugin.identity.id === pluginId)) {
-      await clearPluginStore(pluginId).catch((error: unknown) =>
-        this.#logger.error?.('the data an uninstalled plugin kept could not be removed', { plugin: pluginId, error: String(error) }),
-      )
-    }
+    // under the same id may be another's. That install tries again when this fails.
+    await this.#clearStore(pluginId).catch((error: unknown) =>
+      this.#logger.error?.('the data an uninstalled plugin kept could not be removed', { plugin: pluginId, error: String(error) }),
+    )
+  }
+
+  /** Forgets what an installed plugin kept. A built-in of the same id, which superseded it, keeps what it holds there now. */
+  async #clearStore(pluginId: string): Promise<void> {
+    if (!this.#kernel.plugins().some((plugin) => plugin.identity.id === pluginId)) await clearPluginStore(pluginId)
   }
 
   // ------------------------------------------------- updates, rollback and the index

@@ -67,6 +67,8 @@ export interface PluginStoreOptions {
   readonly now?: () => number
   /** Makes a rename durable, where the host has a way to. */
   readonly syncDirectory?: (directory: string) => Promise<void>
+  /** Makes a plugin's folder, and the link to it durable. A plain `mkdir` when left out. */
+  readonly ensureDirectory?: (directory: string) => Promise<void>
   /** Told of a record that was not whole, and where its copy was saved before the store started again empty. */
   readonly onDamaged?: (report: { readonly plugin: string; readonly file: string; readonly saved: string }) => void
 }
@@ -104,7 +106,7 @@ interface Loaded {
 export class PluginStore {
   readonly #options: PluginStoreOptions
   readonly #loaded = new Map<string, Loaded>()
-  #serial: Promise<unknown> = Promise.resolve()
+  readonly #serial = new Map<string, Promise<void>>()
 
   constructor(options: PluginStoreOptions) {
     this.#options = options
@@ -122,16 +124,19 @@ export class PluginStore {
   /** `json` is the value's JSON text, read here again: it may have come from a plugin's process. */
   async set(plugin: string, checkout: string | null, key: string, json: string): Promise<void> {
     checkKey(key)
-    const bytes = Buffer.byteLength(json)
-    if (bytes > PLUGIN_STORE_LIMITS.valueBytes) {
+    const checkSize = (value: string): void => {
+      if (Buffer.byteLength(value) <= PLUGIN_STORE_LIMITS.valueBytes) return
       throw new Error(`A value in ctx.store is at most ${formatBytes(PLUGIN_STORE_LIMITS.valueBytes)} of JSON. Put a file in ctx.artifacts instead.`)
     }
+    checkSize(json)
     let text: string
     try {
       text = JSON.stringify(JSON.parse(json))
     } catch {
       throw new Error('ctx.store keeps JSON values only.')
     }
+    // Again as it is kept: 1e20 is written out in full.
+    checkSize(text)
     await this.#on(plugin, checkout, async (store) => {
       if (store.entries.get(key) === text) return
       const next = new Map(store.entries).set(key, text)
@@ -156,10 +161,11 @@ export class PluginStore {
   /**
    * Forgets everything a plugin kept, for every project: what uninstalling it
    * does, so a different package installed later under the same id starts
-   * with nothing of it.
+   * with nothing of it. A call made before it is finished first, so none
+   * writes after it.
    */
   async clear(plugin: string): Promise<void> {
-    await this.#serially(async () => {
+    await this.#serially(plugin, async () => {
       const folder = this.#folder(plugin)
       for (const [file, store] of this.#loaded) if (store.folder === folder) this.#loaded.delete(file)
       await rm(folder, { recursive: true, force: true })
@@ -172,15 +178,23 @@ export class PluginStore {
   }
 
   async #on<T>(plugin: string, checkout: string | null, work: (store: Loaded) => Promise<T>): Promise<T> {
-    const project = checkout === null ? null : this.#options.projectOf ? await this.#options.projectOf(checkout) : checkout
-    if (checkout !== null && project === null) throw new Error('The desk could not tell which project this folder belongs to, so it has no store for it.')
-    return this.#serially(async () => work(await this.#load(plugin, project)))
+    // The place in the queue is taken now, before the project is known: two
+    // writes keep the order they were made in, and `clear` waits for both.
+    const finding = checkout === null ? Promise.resolve(null) : this.#options.projectOf ? this.#options.projectOf(checkout) : Promise.resolve(checkout)
+    finding.catch(() => undefined)
+    return this.#serially(plugin, async () => {
+      const project = await finding
+      if (checkout !== null && project === null) throw new Error('The desk could not tell which project this folder belongs to, so it has no store for it.')
+      return work(await this.#load(plugin, project))
+    })
   }
 
-  /** One at a time: two writes racing on one record would lose one of them. */
-  #serially<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.#serial.then(work, work)
-    this.#serial = next.then(() => undefined, () => undefined)
+  /** One at a time for each plugin: two writes racing on one record would lose one of them. */
+  #serially<T>(plugin: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.#serial.get(plugin) ?? Promise.resolve()).then(work)
+    const settled = next.then(() => undefined, () => undefined)
+    this.#serial.set(plugin, settled)
+    void settled.then(() => { if (this.#serial.get(plugin) === settled) this.#serial.delete(plugin) })
     return next
   }
 
@@ -213,7 +227,7 @@ export class PluginStore {
 
   /** The whole record, written beside itself and renamed over: a crash leaves the old one or the new one. */
   async #write(store: Loaded, entries: ReadonlyMap<string, string>): Promise<void> {
-    await mkdir(store.folder, { recursive: true, mode: 0o700 })
+    await (this.#options.ensureDirectory?.(store.folder) ?? mkdir(store.folder, { recursive: true, mode: 0o700 }))
     const temporary = `${store.file}.${randomUUID()}.tmp`
     const values = Object.fromEntries([...entries].map(([key, json]) => [key, JSON.parse(json) as unknown]))
     try {

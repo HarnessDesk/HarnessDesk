@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { mkdir, open, readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { mkdir, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, resolve } from 'node:path'
 
 import { Service, type Context } from '@deepseek-ai/cordis'
@@ -92,7 +93,7 @@ export const capabilityBroker = (): CapabilityBroker | null => broker
  */
 const inJobFolder = (owner: RegisteredPlugin, target: string): boolean => {
   const folder = currentJobFolder()
-  return folder !== undefined && owner.proposedApi.has(FILES_PROPOSAL) && pathWithin(folder, target)
+  return folder !== undefined && folder.owner === owner && folder.running() && owner.proposedApi.has(FILES_PROPOSAL) && pathWithin(folder.path, target)
 }
 
 const assertRead = (owner: RegisteredPlugin, target: string): void =>
@@ -103,7 +104,10 @@ const assertWrite = (owner: RegisteredPlugin, target: string): void =>
 
 /** Makes a folder a write was already allowed in, then asks again: what the path leads to is decided by the disk as it is now. */
 const makeFolder = async (owner: RegisteredPlugin, folder: string, target: string): Promise<void> => {
+  const job = inJobFolder(owner, target) ? currentJobFolder() : undefined
   await mkdir(folder, { recursive: true })
+  // The job ended meanwhile and its folder went with it: this one is not left in its place.
+  if (job && !job.running()) await rm(job.path, { recursive: true, force: true })
   assertWrite(owner, target)
 }
 
@@ -140,7 +144,8 @@ export const fsReadBytes = async (runtime: HostRuntime, owner: RegisteredPlugin,
   if (!Number.isSafeInteger(offset) || offset < 0 || (range.length !== undefined && (!Number.isSafeInteger(range.length) || range.length < 0))) {
     throw new Error('A range is { offset, length } in whole bytes.')
   }
-  const handle = await open(target, 'r')
+  // Without waiting: a pipe opened to be read holds the open until something writes to it.
+  const handle = await open(target, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
   try {
     const info = await handle.stat()
     if (!info.isFile()) throw new Error(`${path} is not a file.`)

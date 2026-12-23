@@ -213,6 +213,32 @@ test('path containment follows symlinks, so a link out of the root leads out of 
   assert.equal(pathWithin(root, join(root, 'a', 'b', 'c.txt')), true, 'a branch about to be created')
 })
 
+test('a link to something not there yet leads where it says, not where it is', async (t) => {
+  const fixture = await linkedFixture()
+  if (!fixture) return t.skip('this filesystem does not make symlinks')
+  const { base, root } = fixture
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const link = async (name: string, target: string): Promise<string> => {
+    await symlink(target, join(root, name))
+    return join(root, name)
+  }
+  // Opened to be written, each of these makes the file it names.
+  assert.equal(pathWithin(root, await link('away', join(base, 'new.txt'))), false)
+  assert.equal(pathWithin(root, await link('up', '../new.txt')), false)
+  assert.equal(pathWithin(root, await link('chained', 'away')), false, 'through another link')
+  assert.equal(pathWithin(root, join(root, 'away', 'below.txt')), false, 'and what would be below it')
+  // `..` after a link leaves from where the link leads: beside the folder outside, not inside the root.
+  assert.equal(pathWithin(root, await link('around', 'link/../new.txt')), false)
+  assert.equal(pathWithin(root, await link('soon', 'sub/new.txt')), true, 'one that stays inside is inside')
+  assert.equal(pathWithin(root, await link('soon-up', 'sub/../new.txt')), true)
+  // Links that lead only to each other open nothing, and are answered at once.
+  await link('one', 'two/../two/../two')
+  await link('two', 'one/../one/../one')
+  const started = performance.now()
+  pathWithin(root, join(root, 'one'))
+  assert.ok(performance.now() - started < 1_000)
+})
+
 test('a link out of the root leads out of it where `realpathSync.native` cannot answer', async (t) => {
   /*
    * The musl case the fallback in `resolved` exists for, which nothing reached.

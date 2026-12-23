@@ -1420,8 +1420,9 @@ async run(input, job) {
 }
 ```
 
-Only the job itself reaches that folder, and only while it runs. Another job,
-another plugin and a call outside the job are refused.
+The folder is there while the job runs, and only for the job's own calls.
+Another job, another plugin and code still going after the job has ended are
+refused.
 
 ### A screen of its own
 

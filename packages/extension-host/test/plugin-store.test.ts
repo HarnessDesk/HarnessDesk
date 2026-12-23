@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -165,6 +165,26 @@ test('uninstalling a plugin removes what it kept in every project, and no other 
   assert.equal(await stored.get('keeper', projects[0], 'state'), undefined)
   assert.equal(await stored.get('keeper', projects[1], 'state'), undefined)
   assert.equal(await stored.get('other', projects[0], 'state'), '2')
+})
+
+test('what an uninstall could not remove is not there for a package installed under the same id later', async (t) => {
+  const { base, projects, host, stored, call } = await setup(t)
+  await call('keeper', 'set', { key: 'state', value: 1 })
+  const source = join(base, 'later')
+  await cp(join(base, 'plugins', 'keeper'), source, { recursive: true })
+  const clear = stored.clear.bind(stored)
+  stored.clear = () => Promise.reject(new Error('the disk said no'))
+  await host.uninstallPlugin('keeper')
+  assert.equal(await stored.get('keeper', projects[0], 'state'), '1')
+  const { manifestDigest } = await host.inspectPlugin(source)
+  await assert.rejects(host.installPlugin(source, manifestDigest), /the disk said no/)
+  stored.clear = clear
+  await host.installPlugin(source, manifestDigest)
+  assert.deepEqual(await call('keeper', 'get', { key: 'state' }), { keys: [] })
+  // Installed again over itself, it keeps what it has.
+  await call('keeper', 'set', { key: 'state', value: 2 })
+  await host.installPlugin(source, manifestDigest)
+  assert.deepEqual(await call('keeper', 'get', { key: 'state' }), { value: 2, keys: ['state'] })
 })
 
 test('removing a copy a built-in has taken over leaves the data the built-in keeps under that id', async (t) => {
