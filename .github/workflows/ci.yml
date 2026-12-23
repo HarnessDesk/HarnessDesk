@@ -515,23 +515,71 @@ jobs:
       - name: Steps are documented
         run: node script/check-verify-steps.mjs
 
+  # The Mac tests run on a hosted Mac VM first. This job runs on Linux: it asks
+  # for the VM, follows its log and reports one verdict for the Swift suites and
+  # one for the app (build and native smoke): pass, fail or unproven. Only an
+  # unproven one sends its tests to a GitHub Mac below, so a VM that is busy,
+  # down or not set up (a fork's pull request has no key) costs time and never
+  # reads as a pass, and a test that failed is not asked again elsewhere.
+  mac-vm:
+    name: Mac tests on a hosted VM
+    needs: changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    outputs:
+      swift: ${{ steps.vm.outputs.swift }}
+      app: ${{ steps.vm.outputs.app }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Test this commit on a Mac VM
+        id: vm
+        env:
+          GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
+          MAC_VM_ENVIRONMENT: ${{ vars.MAC_VM_ENVIRONMENT }}
+          NATIVE: ${{ needs.changes.outputs.native }}
+        run: |
+          rc=0
+          node script/mac-vm-tests.mjs --sha "$GITHUB_SHA" --environment "$MAC_VM_ENVIRONMENT" --minutes 20 || rc=$?
+          if [ "$rc" = 3 ]; then
+            echo "::warning::The Mac VM proved nothing for this commit; GitHub's Macs run the tests instead."
+            exit 0
+          fi
+          # The app part decides only when this change reaches it.
+          if [ "$rc" = 1 ] && [ "$NATIVE" != "true" ] && ! grep -qx 'swift=fail' "$GITHUB_OUTPUT"; then
+            echo "::warning::The app part failed on the Mac VM. This change does not touch its inputs, so it does not decide."
+            exit 0
+          fi
+          exit "$rc"
+
+  # Only when the Mac VM proved nothing. xcode-27, because on an older Xcode the
+  # simulator suite skips itself and exits 0.
   ios-native-tests:
-    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci') && needs.mac-vm.outputs.swift != 'pass' && needs.mac-vm.outputs.swift != 'fail' }}
     name: Swift simulator tests
-    runs-on: macos-15
-    timeout-minutes: 10
+    needs: mac-vm
+    runs-on: xcode-27
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Require Xcode 27
+        run: xcodebuild -version | grep -E '^Xcode (2[7-9]|[3-9][0-9])'
       - run: node script/test-ios-control.mjs
       - run: node script/test-mac-control.mjs
 
   verify:
     name: "${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && 'Label ignored: Build, typecheck, test' || 'Build, typecheck, test' }}"
     runs-on: ubuntu-latest
-    needs: [changes, node-tests, ui-tests, gates, ios-native-tests, plugins]
+    needs: [changes, node-tests, ui-tests, gates, mac-vm, ios-native-tests, plugins]
     if: always() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci')
     timeout-minutes: 5
 
@@ -542,6 +590,7 @@ jobs:
           UI_TESTS_RESULT: ${{ needs.ui-tests.result }}
           GATES_RESULT: ${{ needs.gates.result }}
           IOS_NATIVE_RESULT: ${{ needs.ios-native-tests.result }}
+          MAC_VM_SWIFT: ${{ needs.mac-vm.outputs.swift }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           PLUGINS_SELECTED: ${{ needs.changes.outputs.plugins }}
           PLUGINS_RESULT: ${{ needs.plugins.result }}
@@ -551,6 +600,10 @@ jobs:
           # counts only when the planner ran and said the change is off its path.
           if [ "$CHANGES_RESULT" = "success" ] && [ "$PLUGINS_SELECTED" = "false" ] && [ "$PLUGINS_RESULT" = "skipped" ]; then
             PLUGINS_RESULT=success
+          fi
+          # A GitHub Mac runs the Swift suites only when the Mac VM did not.
+          if [ "$MAC_VM_SWIFT" = "pass" ] && [ "$IOS_NATIVE_RESULT" = "skipped" ]; then
+            IOS_NATIVE_RESULT=success
           fi
           for part in "node-tests:$NODE_TESTS_RESULT" "ui-tests:$UI_TESTS_RESULT" "gates:$GATES_RESULT" "ios-native-tests:$IOS_NATIVE_RESULT" "plugins:$PLUGINS_RESULT"; do
             if [ "${part#*:}" != "success" ]; then
@@ -565,7 +618,8 @@ jobs:
     runs-on: macos-15
     needs: verify
     timeout-minutes: 30
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    # Not the implicit success(): it reads the skipped Mac fallback behind a green gate as a reason to skip.
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
 
     steps:
       - uses: actions/checkout@v7
@@ -904,10 +958,11 @@ jobs:
           echo "Browser selection/results did not agree ($BROWSER/$SHARDS_RESULT/$SERVER_RESULT)."
           exit 1
 
+  # Only when the Mac VM proved nothing about the app.
   ui-system-native:
     name: UI system native smoke
-    needs: changes
-    if: needs.changes.outputs.native == 'true'
+    needs: [changes, mac-vm]
+    if: ${{ !cancelled() && needs.changes.outputs.native == 'true' && needs.mac-vm.outputs.app != 'pass' && needs.mac-vm.outputs.app != 'fail' }}
     runs-on: macos-15
     timeout-minutes: 20
 
@@ -939,7 +994,7 @@ jobs:
   ui-system-native-integration:
     name: "${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && 'Label ignored: UI system native integration' || 'UI system native integration' }}"
     runs-on: ubuntu-latest
-    needs: [changes, ui-system-native]
+    needs: [changes, mac-vm, ui-system-native]
     if: always() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci')
     timeout-minutes: 5
 
@@ -949,12 +1004,17 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           NATIVE: ${{ needs.changes.outputs.native }}
           SMOKE_RESULT: ${{ needs.ui-system-native.result }}
+          MAC_VM_APP: ${{ needs.mac-vm.outputs.app }}
         run: |
           if [ "$CHANGES_RESULT" != "success" ]; then
             echo "UI integration input selection did not succeed ($CHANGES_RESULT)."
             exit 1
           fi
           if [ "$SMOKE_RESULT" = "success" ]; then
+            exit 0
+          fi
+          if [ "$MAC_VM_APP" = "pass" ] && [ "$SMOKE_RESULT" = "skipped" ]; then
+            echo "The Mac VM ran the native smoke."
             exit 0
           fi
           if [ "$NATIVE" = "false" ] && [ "$SMOKE_RESULT" = "skipped" ]; then

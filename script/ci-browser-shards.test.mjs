@@ -152,7 +152,7 @@ for (const [name, resultKey, flagKey, heavy] of [
 ]) {
   test(`${name} always concludes and receives the decision and heavy-job result`, () => {
     const aggregate = job(name)
-    assert.match(aggregate, new RegExp(`^    needs: \\[changes, ${heavy}\\]$`, 'm'))
+    assert.match(aggregate, new RegExp(`^    needs: \\[changes, mac-vm, ${heavy}\\]$`, 'm'))
     assert.match(aggregate, /^    if: always\(\) && \(github\.event_name != 'pull_request' \|\| github\.event\.action != 'labeled' \|\| github\.event\.label\.name == 'full-ci'\)$/m)
     assert.match(aggregate, /^    runs-on: ubuntu-latest$/m)
     assert.ok(aggregate.includes(`${flagKey}: \${{ needs.changes.outputs.${flagKey.toLowerCase()} }}`))
@@ -227,10 +227,10 @@ test('server specs run in one Ubuntu job using the discovered paths', () => {
 })
 
 test('only heavy UI jobs are conditional; required check names stay conclusive', () => {
-  for (const [name, flag, mode] of [['ui-system-server', 'browser', 'server'], ['ui-system-native', 'native', 'true']]) {
-    assert.match(job(name), /^    needs: changes$/m)
-    assert.ok(job(name).includes(`    if: needs.changes.outputs.${flag} == '${mode}'`))
-  }
+  assert.match(job('ui-system-server'), /^    needs: changes$/m)
+  assert.ok(job('ui-system-server').includes("    if: needs.changes.outputs.browser == 'server'"))
+  assert.match(job('ui-system-native'), /^    needs: \[changes, mac-vm\]$/m)
+  assert.ok(job('ui-system-native').includes("needs.changes.outputs.native == 'true'"))
   // The shards and the page build they serve from run together, under the same condition.
   for (const name of ['ui-system-build', 'ui-system-browser']) assert.ok(job(name).includes("    if: needs.changes.outputs.browser == 'all'\n"), name)
   assert.match(job('ui-system-native'), /^    name: UI system native smoke$/m)
@@ -258,12 +258,12 @@ const GATE_PARTS = [['node-tests', 'NODE_TESTS_RESULT'], ['ui-tests', 'UI_TESTS_
 test('the gate check waits for every part of the gate and packaging waits for it', () => {
   const gate = job('verify')
   assert.ok(gate.includes("|| 'Build, typecheck, test'"))
-  assert.match(gate, /^    needs: \[changes, node-tests, ui-tests, gates, ios-native-tests, plugins\]$/m)
+  assert.match(gate, /^    needs: \[changes, node-tests, ui-tests, gates, mac-vm, ios-native-tests, plugins\]$/m)
   assert.match(gate, /^    runs-on: ubuntu-latest$/m)
   for (const [part, key] of GATE_PARTS) {
     assert.ok(gate.includes(`${key}: \${{ needs.${part}.result }}`), key)
     // Each part builds what it runs against: none of them borrows another's checkout.
-    if (part === 'ios-native-tests') { assert.match(job(part), /runs-on: macos-15/); assert.match(job(part), /run: node script\/test-ios-control\.mjs/); continue }
+    if (part === 'ios-native-tests') { assert.match(job(part), /runs-on: xcode-27/); assert.match(job(part), /run: node script\/test-ios-control\.mjs/); assert.match(job(part), /run: node script\/test-mac-control\.mjs/); continue }
     if (part !== 'ui-tests') assert.match(job(part), part === 'node-tests' || part === 'plugins' ? /^      - name: Build\n        run: pnpm run build:node$/m : /^      - name: Build\n        run: pnpm run build$/m, `${part} builds`)
     else assert.match(job(part), /^    needs: \[changes, ui-typecheck, ui-unit-tests\]$/m, 'UI tests aggregates jobs that build their own inputs')
   }
@@ -280,6 +280,27 @@ test('the gate check passes only when every part succeeded', () => {
       assert.match(output.stdout, new RegExp(`${part} did not succeed`))
     }
   }
+})
+
+test('the Swift suites pass on the Mac VM or on a GitHub Mac, and nowhere else', () => {
+  const all = Object.fromEntries(GATE_PARTS.map(([, key]) => [key, 'success']))
+  const status = (vm, github) => runAggregate('verify', { ...all, MAC_VM_SWIFT: vm, IOS_NATIVE_RESULT: github }).status
+  assert.equal(status('pass', 'skipped'), 0, 'the VM proved them, so GitHub was not asked')
+  for (const vm of ['unproven', '']) assert.equal(status(vm, 'success'), 0, `a GitHub Mac stands in for "${vm}"`)
+  for (const vm of ['fail', 'unproven', '']) assert.equal(status(vm, 'skipped'), 1, `"${vm}" with no GitHub run proves nothing`)
+  for (const result of ['failure', 'cancelled', '']) assert.equal(status('pass', result), 1, `a GitHub run that ended "${result}" is not overruled`)
+})
+
+test('the native smoke passes on the Mac VM or on a GitHub Mac, and nowhere else', () => {
+  const status = (vm, github) => runAggregate('ui-system-native-integration', { NATIVE: 'true', CHANGES_RESULT: 'success', MAC_VM_APP: vm, SMOKE_RESULT: github }).status
+  assert.equal(status('pass', 'skipped'), 0)
+  for (const vm of ['unproven', '']) assert.equal(status(vm, 'success'), 0)
+  for (const vm of ['fail', 'unproven', '']) assert.equal(status(vm, 'skipped'), 1)
+  for (const result of ['failure', 'cancelled', '']) assert.equal(status('pass', result), 1)
+})
+
+test('a green gate still packages when the Mac fallback behind it was skipped', () => {
+  assert.match(job('package'), /^    if: \$\{\{ !cancelled\(\) && needs\.verify\.result == 'success' && \(github\.ref == 'refs\/heads\/main'/m)
 })
 
 test('the plugins part may be left out only when the planner ran and left it out', () => {

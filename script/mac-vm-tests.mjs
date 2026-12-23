@@ -13,9 +13,12 @@
  * Only the HDRESULT line decides. A build can end as failed after the tests
  * passed, because saving the VM's disk comes afterwards and can fail alone: it
  * always did in an environment with no repository attached, so attach one.
+ *
+ * In a GitHub job it also writes what was proven about the Swift suites and
+ * about the app (build and smoke) as step outputs; ci.yml reads them.
  */
 
-import { readFileSync, realpathSync } from 'node:fs'
+import { appendFileSync, readFileSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -36,6 +39,17 @@ export const installScript = (sha, template = readFileSync(new URL('./mac-vm-tes
 export const verdict = (log) => {
   const found = [...log.matchAll(/HDRESULT (pass|fail) sha=([0-9a-f]{40}) steps=(\S+)/g)].at(-1)
   return found ? { passed: found[1] === 'pass', sha: found[2], steps: found[3] } : null
+}
+
+/** What a result says about each half of the Mac tests: pass, fail or unproven. */
+export const halves = (result) => {
+  if (!result) return { swift: 'unproven', app: 'unproven' }
+  const failed = result.passed ? [] : result.steps.split(',')
+  const has = (...steps) => steps.some((step) => failed.includes(step))
+  return {
+    swift: has('swift-ios', 'swift-mac') ? 'fail' : 'pass',
+    app: has('build', 'smoke') ? 'fail' : has('install') ? 'unproven' : 'pass',
+  }
 }
 
 export const parseArgs = (args) => {
@@ -156,13 +170,20 @@ export async function runOnMac({ sha, environment, minutes = 45, key, api = API,
 // Real paths: through a linked folder a plain comparison fails, and the command
 // would do nothing and exit 0, which reads as a pass.
 if (process.argv[1] != null && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  const report = (result) => {
+    if (!process.env.GITHUB_OUTPUT) return
+    const { swift, app } = halves(result)
+    appendFileSync(process.env.GITHUB_OUTPUT, `swift=${swift}\napp=${app}\n`)
+  }
   try {
     const options = parseArgs(process.argv.slice(2))
     const result = await runOnMac({ ...options, key: process.env.GROK_API_KEY, print: (line) => console.log(line) })
+    report(result)
     console.log(result.passed ? `PASS ${result.sha}` : `FAIL ${result.sha}: ${result.steps}`)
     process.exitCode = result.passed ? 0 : 1
   } catch (error) {
     if (!(error instanceof NotProven)) throw error
+    report(null)
     console.error(`NOT PROVEN: ${error.message}`)
     process.exitCode = 3
   }
