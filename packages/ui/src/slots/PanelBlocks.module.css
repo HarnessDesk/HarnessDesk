@@ -30,7 +30,10 @@
 
 .keyValue {
   margin: 0;
+  /* A plugin names its own facts, so the name column grows to its longest name, and past three fifths of the panel a name wraps. */
+  grid-template-columns: fit-content(60%) minmax(0, 1fr);
 }
+.keyValue dt { min-width: var(--summary-key); white-space: normal; }
 
 /* Items a row's breath apart, by the gap between them rather than a height
    each label claims; the list keeps the same breath above and below. */
