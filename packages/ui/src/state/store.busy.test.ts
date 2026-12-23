@@ -131,6 +131,13 @@ describe('opening a conversation its agent has archived', () => {
     expect(store.getSnapshot().notices.at(-1)?.message).toBe('“Add a dark look” is archived in Codex. Unarchive it to continue it.')
   })
 
+  it('names one that was never given a title by its first words, as its row does', async () => {
+    answers['session/read'] = session({ title: null, preview: 'Make a launch clip' })
+    refusals['session/resume'] = Object.assign(new Error('This conversation is archived in Codex. Unarchive it to continue it.'), { code: 'sessionArchived' })
+    await store.openSession(ID, { runtime: RUNTIME })
+    expect(store.getSnapshot().notices.at(-1)?.message).toBe('“Make a launch clip” is archived in Codex. Unarchive it to continue it.')
+  })
+
   it('makes the offer once however often it is opened, and takes it away when it opens', async () => {
     answers['session/read'] = session()
     refusals['session/resume'] = Object.assign(new Error('This conversation is archived in Codex.'), { code: 'sessionArchived' })

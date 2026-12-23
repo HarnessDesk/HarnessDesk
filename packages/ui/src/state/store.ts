@@ -5371,7 +5371,8 @@ export class AppStore {
       } else if (isArchivedByAgent(error)) {
         this.#dropArchivedNotice(key)
         // Named, because the notice outlives the visit: “this conversation” would soon be a different one.
-        const title = (painted?.title ?? this.#snapshot.sessions.get(key)?.title)?.trim()
+        const known = painted ?? this.#snapshot.sessions.get(key) ?? savedIdentity
+        const title = sessionLabel(known?.title, known?.preview, '')
         this.resultNotice('error', title ? describe(error).replace(/^This conversation\b/, () => `“${shortLabel(title, 60)}”`) : describe(error), {
           label: 'Unarchive',
           run: () => void this.unarchiveSession(id, runtime).then(back => back ? this.openSession(id, { ...options, runtime }) : false),

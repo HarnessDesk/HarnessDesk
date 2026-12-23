@@ -1361,7 +1361,9 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
         return undefined
     }
   })()
-  const said = toolSentence(item.tool, sentences, detail)
+  // A command still going, or still asking, has not run: the same words a command step uses.
+  const said = detail?.kind === 'command' && item.status === 'inProgress'
+    ? waiting ? detail.command : `Running ${detail.command}` : toolSentence(item.tool, sentences, detail)
   // An identifier that only repeats the sentence's own verb — an agent's
   // bare `read` under "Read README.md", its `bash` under the command, its
   // plan tool under "Updated the plan" — is dropped. Any other name stays,
