@@ -6,6 +6,7 @@ import { editorConversation, QuoteReply } from '../editor'
 import { sanitizeText } from '../lib/sanitize'
 import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
+import { transcriptKeyboardFocus } from '../lib/transcript-focus'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
 import { addInstalledTitle, isFirstRun, needsDeskWorkedCheck, useInstalledAgents } from '../lib/first-run'
@@ -160,8 +161,8 @@ const focusOutset = (element: Element): number => {
 // Tabbing to a visible row need not scroll at all. Follow small updates,
 // but stop before the next automatic scroll would clip the focused control.
 const focusAtRisk = (scroller: HTMLElement): Element | null => {
-  const focused = scroller.ownerDocument.activeElement
-  if (!focused || focused === scroller || !scroller.contains(focused) || !focused.matches(':focus-visible')) return null
+  const focused = transcriptKeyboardFocus(scroller)
+  if (!focused) return null
   const distance = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
   if (distance <= 0) return null
   const view = scroller.getBoundingClientRect(), box = focused.getBoundingClientRect()
@@ -924,8 +925,7 @@ export const Conversation = ({
             onFocusCapture={event => {
               // Tabbing from the composer can scroll an earlier control into view
               // without a wheel or scroll key. Only actual movement releases follow.
-              if (event.target !== event.currentTarget && event.currentTarget.contains(event.target)
-                && event.target.matches(':focus-visible')) markScrollIntent()
+              if (transcriptKeyboardFocus(event.currentTarget)) markScrollIntent()
             }}
             onWheelCapture={markScrollIntent}
             onTouchMoveCapture={markScrollIntent}

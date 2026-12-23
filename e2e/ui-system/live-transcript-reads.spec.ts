@@ -8,8 +8,8 @@ type Preview = {
   sessionKey: SessionKey
 }
 
-for (const [theme, width] of [['light', 1024], ['dark', 1440]] as const) {
-  test(`live file reads stay folded and their output remains reachable in ${theme}`, async ({ page }) => {
+for (const [theme, width, focusFirst] of [['light', 1024, false], ['dark', 1440, false], ['light', 1024, true]] as const) {
+  test(`live file reads stay folded and their output remains reachable in ${theme}${focusFirst ? ' after clicking a keyboard-focused row' : ''}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 })
     await page.goto('/preview.html')
     await page.waitForFunction(() => '__hdPreview' in window)
@@ -52,6 +52,11 @@ for (const [theme, width] of [['light', 1024], ['dark', 1440]] as const) {
     const currentRead = work.getByRole('button', { name: /Read page-4\.ts/ })
     await expect(currentRead).toHaveAttribute('aria-expanded', 'false')
     await expect(work.getByText('Fixture file 4 contents', { exact: false })).toHaveCount(0)
+    if (focusFirst) {
+      // Chromium can keep :focus-visible on the same button after the click.
+      await currentRead.focus()
+      await expect(currentRead).toBeFocused()
+    }
     await currentRead.click()
     await expect(work.getByText(/Fixture file 4 contents/)).toBeVisible()
     expect(await work.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThan(foldedHeight * 2)

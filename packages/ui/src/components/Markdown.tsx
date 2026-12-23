@@ -18,6 +18,7 @@ import { separateListReferences } from '../lib/markdown-list-references'
 import { sanitizeHtml } from '../lib/sanitize'
 import { tableToTsv } from '../lib/table-copy'
 import { FindQueryContext, textMatches } from '../lib/transcript-find'
+import { transcriptKeyboardFocus } from '../lib/transcript-focus'
 import { useStore } from '../state/context'
 import { useTheme } from '../state/theme'
 import { CopyIcon } from './Icons'
@@ -489,14 +490,24 @@ export const Markdown = ({
     }
     // Replacing the whole reply would discard keyboard focus on an
     // unchanged link or copy button when the next paragraph arrives.
-    const focused = host.ownerDocument.activeElement
-    const keepFocus = focused && host.contains(focused) && focused.matches(':focus-visible')
-    if (previous && (previous.hasDiagrams || diagrams.length > 0 || keepFocus)) {
+    const focused = transcriptKeyboardFocus(host)
+    if (previous && (previous.hasDiagrams || diagrams.length > 0 || focused)) {
       const before = host.ownerDocument.createElement('template')
       const after = host.ownerDocument.createElement('template')
       before.innerHTML = previous.html
       after.innerHTML = markup
+      // A blank line between bullets can wrap a previously bare link in
+      // a paragraph. Restore only that same link in this reply, even if
+      // its address and label occur more than once.
+      const link = focused instanceof HTMLAnchorElement ? focused : null
+      const index = link ? [...host.querySelectorAll('a[href]')].indexOf(link) : -1
       patchMarkdown(host, before.content, after.content)
+      if (link && index >= 0 && !link.isConnected && host.ownerDocument.activeElement === host.ownerDocument.body) {
+        const replacement = host.querySelectorAll<HTMLAnchorElement>('a[href]')[index]
+        if (replacement && replacement.getAttribute('href') === link.getAttribute('href') && replacement.textContent === link.textContent) {
+          replacement.focus({ preventScroll: true })
+        }
+      }
     } else {
       host.innerHTML = markup
     }

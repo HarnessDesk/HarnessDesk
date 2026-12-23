@@ -62,6 +62,29 @@ it('agent output still takes a lone newline as a line break', () => {
   expect(container.querySelectorAll('br').length).toBeGreaterThan(0)
 })
 
+it('keeps the same list link focused when a second bullet changes the paragraph wrappers', () => {
+  const link = '[Guide](https://example.com/guide)'
+  const start = link + '\n\n- ' + link
+  render(<Markdown text={start} streaming />)
+  const first = container.querySelector<HTMLAnchorElement>('li > a')!
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+  first.focus()
+  expect(document.activeElement).toBe(first)
+  render(<Markdown text={start + '\n\n- More details'} streaming />)
+  const updated = container.querySelector('li > p > a')
+  expect(updated).not.toBeNull()
+  expect(document.activeElement).toBe(updated)
+})
+
+it('does not transfer keyboard focus to a replacement destination with the same label', () => {
+  render(<Markdown text="- [Guide](https://example.com/guide)" streaming />)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+  container.querySelector<HTMLAnchorElement>('li > a')!.focus()
+  render(<Markdown text={'- [Guide](https://example.com/other)\n\n- More details'} streaming />)
+  expect(container.querySelector('li > p > a')?.getAttribute('href')).toBe('https://example.com/other')
+  expect(container.contains(document.activeElement)).toBe(false)
+})
+
 it('a document still gets every other GFM feature', () => {
   render(<Markdown text={'# Head\n\n1. one\n2. two\n\n- bullet'} document />)
   expect(container.querySelector('h1')?.textContent).toBe('Head')

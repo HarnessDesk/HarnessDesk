@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { transcriptKeyboardFocus } from './transcript-focus'
 
 /**
  * Whether a transcript fold is in front of someone reading it: on screen in a
@@ -48,9 +49,7 @@ export const useSettledHold = (
   useLayoutEffect(() => {
     if (!settling) return
     setSettling(false)
-    const body = bodyRef.current
-    const focused = body?.ownerDocument.activeElement
-    if (keep || (focused && body?.contains(focused) && focused.matches(':focus-visible')) || beingRead(ref.current)) setHeld(true)
+    if (keep || transcriptKeyboardFocus(bodyRef.current) || beingRead(ref.current)) setHeld(true)
   }, [settling, keep, ref])
   return { held: settling || held, bodyRef }
 }
