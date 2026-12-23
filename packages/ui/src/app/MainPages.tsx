@@ -7,6 +7,16 @@ import type { PageDestination } from '../state/destinations'
 import { MAIN_PAGE_ENTRIES } from './main-page-entries'
 export const MIGRATED_PAGE_KINDS = Object.keys(MAIN_PAGE_ENTRIES) as PageDestination['kind'][]
 export const isMainPage = (kind: string, leadAvailable = false): boolean => (kind !== 'lead' || leadAvailable) && Object.hasOwn(MAIN_PAGE_ENTRIES, kind)
+/** Which page of a destination is showing, for the ones that swap a list for one of its items in the same scroll area. */
+const pageWithin = (page: PageDestination): string | undefined => {
+  switch (page.kind) {
+    case 'settings': return page.route.kind === 'section' && page.route.focus ? undefined : JSON.stringify(page.route)
+    case 'agents': return JSON.stringify([page.id])
+    case 'plugins': case 'library': return JSON.stringify([page.section, page.id ?? null])
+    case 'flows': return JSON.stringify([page.root, page.id, page.origin])
+    default: return undefined
+  }
+}
 export const MainPages = ({onSignIn,onNewTeam,onChooseFolder=()=>{},libraryImportIntent,suspended=false}: {
   readonly onSignIn:(runtime:RuntimeId)=>void;readonly onNewTeam:(root?:string)=>void;readonly libraryImportIntent:number;readonly suspended?:boolean
   /** The app's one folder chooser, offered where a page needs a project and none is open. */
@@ -27,7 +37,7 @@ export const MainPages = ({onSignIn,onNewTeam,onChooseFolder=()=>{},libraryImpor
     const visit=(target:PageDestination):void=>{if(owns())store.openDestination(target)}
     const replace=(target:PageDestination):void=>{if(owns())store.replaceDestination(target)}
     return <DestinationBody key={page.kind} id={page.kind} active={active} stableGutter={page.kind === 'settings' || page.kind === 'dashboard'}
-      scrollKey={page.kind === 'settings' && !(page.route.kind === 'section' && page.route.focus) ? JSON.stringify(page.route) : undefined}>
+      scrollKey={pageWithin(page)} scrollReturn={page.kind !== 'settings'}>
       <DestinationPageScope owner={`destination:${page.kind}`} active={active}>
         <Suspense fallback={active ? <Page width="reading"><Text as="p" role="meta"><span role="status">Loading page…</span></Text></Page> : null}>
           {MAIN_PAGE_ENTRIES[page.kind]?.({page,visit,replace,onSignIn,onNewTeam,onChooseFolder,libraryImportIntent})}

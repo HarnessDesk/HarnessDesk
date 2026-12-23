@@ -449,7 +449,8 @@ const UserMessageFooter = ({ text, at }: { text: string; at: number | undefined 
   )
 }
 
-const WEB_URL = /\bhttps?:\/\/[^\s<>"'`]+/gi
+/** An address, or a run typed as code, which is matched first so that a command keeps its address as it was typed. */
+const CODE_OR_URL = /`[^`\n]+`|\bhttps?:\/\/[^\s<>"'`]+/gi
 
 /** Sentence punctuation belongs to the sentence, not to the link before it. */
 const splitUrlEnd = (candidate: string): { readonly url: string; readonly suffix: string } => {
@@ -474,9 +475,10 @@ const splitUrlEnd = (candidate: string): { readonly url: string; readonly suffix
 const linkedText = (text: string): ReactNode[] => {
   const parts: ReactNode[] = []
   let cursor = 0
-  for (const match of text.matchAll(WEB_URL)) {
+  for (const match of text.matchAll(CODE_OR_URL)) {
     const start = match.index ?? cursor
     const whole = match[0] ?? ''
+    if (whole.startsWith('`')) continue
     const { url, suffix } = splitUrlEnd(whole)
     let parsed: URL
     try {
@@ -1359,7 +1361,9 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
         return undefined
     }
   })()
-  const said = toolSentence(item.tool, sentences, detail)
+  // A command still going, or still asking, has not run: the same words a command step uses.
+  const said = detail?.kind === 'command' && item.status === 'inProgress'
+    ? waiting ? detail.command : `Running ${detail.command}` : toolSentence(item.tool, sentences, detail)
   // An identifier that only repeats the sentence's own verb — an agent's
   // bare `read` under "Read README.md", its `bash` under the command, its
   // plan tool under "Updated the plan" — is dropped. Any other name stays,

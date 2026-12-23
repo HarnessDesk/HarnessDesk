@@ -4142,6 +4142,23 @@ test('retired ACP resume discards a gated replay without touching a sibling', as
   await runtime.dispose(); await retirement
 })
 
+test('an open the ACP agent refused is over at once, and can be asked again on the same connection', async t => {
+  const { runtime } = await storedAgent(t, root => ({ target: { cwd: root }, sibling: { cwd: root } }), { FAKE_ACP_UNLOADABLE: 'target' }, true)
+  const sibling = await runtime.resumeSession(sessionId('sibling'))
+  const id = sessionId('target'), owner = runtime.resumeOwner(id), pids = runtime.resourceProcessIds()
+  for (const ask of ['first', 'second']) {
+    const attempt = runtime.beginResumeAttempt(id, {}, owner)
+    await assert.rejects(attempt.result, /could not be read|Internal error/, ask)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([attempt.retire({ published: false }), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`the ${ask} refused open never ended`)), 1000) })])
+    } finally { clearTimeout(timer) }
+  }
+  assert.equal(runtime.resumeOwner(id), owner)
+  assert.deepEqual(runtime.resourceProcessIds(), pids)
+  await sibling.send([{ type: 'text', text: 'still available' }])
+})
+
 test('retirement preserves events from an already published ACP handle', async t => {
   const { runtime } = await storedAgent(t, root => ({ target: { cwd: root } }), {}, true)
   const tape = record(runtime), id = sessionId('target'), owner = runtime.resumeOwner(id)

@@ -27,6 +27,7 @@ import {
   findOption,
   NO_CAPABILITIES,
   refuseOptionValue,
+  SessionArchivedError,
   SessionBusyError,
   type CapabilityRegistry,
   type AgentEvent,
@@ -279,7 +280,7 @@ export const installCommandFor = (path: string | null | undefined): string => {
   return /node_modules\/@openai\/codex\//.test(real) ? 'npm i -g @openai/codex' : 'brew install codex'
 }
 
-type ResumeTrack = { abandoned: boolean; published: boolean; effect: boolean; handle?: AgentSession }
+type ResumeTrack = { abandoned: boolean; published: boolean; effect: boolean; refused?: boolean; handle?: AgentSession }
 type ResumeOwner = { readonly token: object; readonly death: Promise<void>; readonly died: () => void; track?: ResumeTrack }
 
 export class CodexRuntime implements AgentRuntime {
@@ -325,6 +326,12 @@ export class CodexRuntime implements AgentRuntime {
       retire: async state => {
         track.abandoned = true; track.published = state.published
         if (!track.effect) {
+          if (owner.track === track) delete owner.track
+          return
+        }
+        await Promise.race([result.then(() => {}, () => {}), owner.death])
+        // Codex said no, so nothing of this attempt is left in its process: the next open may ask again.
+        if (track.refused) {
           if (owner.track === track) delete owner.track
           return
         }
@@ -1517,6 +1524,11 @@ export class CodexRuntime implements AgentRuntime {
         excludeTurns: true,
       })
     } catch (error) {
+      if (track && error instanceof CodexRpcError) track.refused = true
+      // Codex's own words: "session <id> is archived. Run `codex unarchive <id>` to unarchive it first."
+      if (error instanceof CodexRpcError && /\bis archived\b/.test(error.message)) {
+        throw new SessionArchivedError(`This conversation is archived in ${this.#name}. Unarchive it to continue it.`)
+      }
       throw (await this.#busyOr(error, id)) ?? error
     }
     check()

@@ -166,3 +166,16 @@ it('counts a write and its review as one round, the way the Flow and its start d
   expect(progress(['fixer', 'reviewer', 'fixer', 'reviewer', 'fixer', 'reviewer'])).toBe('Round 3 of 3')
   expect(progress(['fixer', 'reviewer', 'fixer', 'reviewer', 'fixer', 'reviewer', 'fixer'])).toBe('Round 3 of 3')
 })
+
+it('keeps the Flow on one line beside the run picker, whole on hover while it is cut (#2831)', () => {
+  const container = document.createElement('div'), root = createRoot(container)
+  try {
+    act(() => root.render(<TeamRunFacts input={runFixture()} number={1} at={null} />))
+    const row = [...container.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Flow')!
+    const name = row.querySelector<HTMLElement>('[data-slot="summary-value"] .truncate')
+    expect(name).not.toBeNull()
+    Object.defineProperties(name!, { scrollWidth: { value: 200 }, clientWidth: { value: 80 } })
+    act(() => { name!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })) })
+    expect(name!.title).toBe(name!.textContent)
+  } finally { act(() => root.unmount()) }
+})

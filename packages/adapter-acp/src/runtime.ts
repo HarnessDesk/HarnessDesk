@@ -543,6 +543,8 @@ interface ReopenTrack {
   connection?: AcpConnection
   abandoned?: boolean
   effectStarted?: boolean
+  /** The agent answered the open with an error, so none of it is still under way. */
+  refused?: boolean
   owner?: object
   id?: SessionId
   replay?: AcpSession
@@ -1147,7 +1149,8 @@ export class AcpRuntime implements AgentRuntime {
       if (state.published) this.#resumeEventFence.forget(id, token)
       else this.#trackOwnedReplay(track)
       await result.catch(() => {})
-      if (!track.effectStarted) {
+      // An open the agent refused left nothing to retire. What it still says of the replay stays fenced (`ResumeEventFence`).
+      if (!track.effectStarted || track.refused) {
         if (owner.track === track) owner.track = undefined
         return
       }
@@ -4217,10 +4220,12 @@ export class AcpRuntime implements AgentRuntime {
         if (!canOpen()) throw new Error('The reopen was given up.')
       }
       this.assertTransportCurrent()
-      if (track) track.effectStarted = true
+      if (track) { track.effectStarted = true; track.refused = false }
       try {
         return await connection.request<T>(method, extend({ ...params, mcpServers }))
       } catch (error) {
+        // Only the agent's own reply carries a code; a timeout or a lost connection says nothing about the open.
+        if (track && error instanceof AcpError && error.code !== undefined) track.refused = true
         if (method === 'session/new' && error instanceof AcpError && error.code === -32601) {
           throw new AcpError(`${this.#name} is missing the ACP session/new method. Select an ACP agent version that can open conversations.`, error.code)
         }
@@ -6940,6 +6945,12 @@ class AcpSession implements AgentSession {
    */
   #ownTurnFor(update: AcpSessionUpdate): MutableTurn | null {
     const ended = this.#ended
+    // How a held step goes on is held with it: put back without its end, it would run for ever and keep the turn open.
+    if (update.sessionUpdate === 'tool_call_update' && this.#held.some((held) => held.update.sessionUpdate === 'tool_call' && held.update.toolCallId === update.toolCallId)) {
+      const ends = update.status === 'completed' || update.status === 'failed'
+      if (ends || this.#held.length < OWN_TURN_HELD_MAX) this.#held.push({ at: Date.now(), update })
+      return null
+    }
     if (this.#replaying || this.#host.saysOwnTurns || !ended || !OWN_TURN_UPDATES.has(update.sessionUpdate)) return null
     if (update.sessionUpdate === 'tool_call') {
       if (this.#turns.some((turn) => turn.items.some((item) => item.id === update.toolCallId))) return null
@@ -7062,8 +7073,8 @@ class AcpSession implements AgentSession {
     })
   }
 
-  async steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean }): Promise<void> {
-    return this.#steer(input, 'user', opts?.relayed === true)
+  async steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean; readonly joinOnly?: boolean }): Promise<void> {
+    return this.#steer(input, 'user', opts?.relayed === true, opts?.joinOnly === true)
   }
 
   /**
@@ -7071,7 +7082,7 @@ class AcpSession implements AgentSession {
    * words no person typed into this conversation. An agent that tells the
    * two apart marks them so; one that does not ignores the key.
    */
-  async #steer(input: readonly UserContent[], recordAs: 'user' | 'notice', relayed = false): Promise<void> {
+  async #steer(input: readonly UserContent[], recordAs: 'user' | 'notice', relayed = false, joinOnly = false): Promise<void> {
     if (!this.#host.info.capabilities.steer) throw new Error(`${this.#host.agentName} cannot steer a running turn; interrupt it instead.`)
     const turn = this.#currentTurn
     if (!turn || !this.busy) throw new Error('There is no running turn to steer.')
@@ -7083,6 +7094,7 @@ class AcpSession implements AgentSession {
     })
     if (response.outcome === 'promptRequired') {
       await completion?.catch(() => {})
+      if (joinOnly) throw new Error('The turn ended before it could take the message.')
       // The turn ended first, so the words open a turn of their own. Relayed
       // words stay relayed there: the prompt carries the same mark, as
       // `_meta.harnessdesk.synthetic`, and an agent that tells the two apart

@@ -150,6 +150,25 @@ it('denies, then queues the reason as the person\'s own words, once, only after 
   expect(store.calls).toEqual(['respond', 'queue'])
 })
 
+it('the deny button sends the words in the open field, as Enter does, and an empty field stays a plain deny', async () => {
+  const deny = () => [...container.querySelectorAll('button')].find(button => button.textContent?.includes("Don't run it"))!
+  const store = mount(command)
+  reveal()
+  type('use the port that is already open')
+  await act(async () => { deny().click() })
+  expect(store.respondToApproval).toHaveBeenCalledTimes(1)
+  expect(store.respondToApproval).toHaveBeenCalledWith(KEY, 'ask-1', DENY)
+  expect(store.queueDeclineReason).toHaveBeenCalledWith([{ type: 'text', text: 'I declined that: use the port that is already open' }], KEY)
+
+  act(() => root.unmount())
+  root = createRoot(container)
+  const plain = mount(command)
+  reveal()
+  await act(async () => { deny().click() })
+  expect(plain.respondToApproval).toHaveBeenCalledTimes(1)
+  expect(plain.queueDeclineReason).not.toHaveBeenCalled()
+})
+
 it('an empty field and Enter is plain Deny, with no message', async () => {
   const store = mount(command)
   reveal()

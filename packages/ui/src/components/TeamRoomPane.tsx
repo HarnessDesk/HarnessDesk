@@ -37,7 +37,7 @@ import type { Tint } from '../design'
 import { brandForRuntime } from '../lib/brands'
 import { elapsedSince } from '../lib/clock'
 import { goalRunOf, namedGoalRun } from '../lib/goal-run'
-import { teamSeats, hasConversation, compactTeamSeatName, teamSeatModelChoice } from '../lib/team-seats'
+import { teamSeats, hasConversation, compactTeamSeatName, teamSeatModelChoice, recordedSeatModel } from '../lib/team-seats'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { teamOverviewOf } from '@harnessdesk/client/views'
 import { clientSnapshot } from '../lib/client-snapshot'
@@ -1010,11 +1010,13 @@ export const TeamRoomPane = ({
     if (peers === null) return
     const present = new Set(roster.map((member) => member.key))
     setGrid((was) => forgetMissing(was, present))
-    // A member opened on its own who has left takes the body back to the chat.
+    // A member opened on its own who has left takes the body back to the chat. A stopped Seat has not left: its
+    // conversation is kept, and is what its row opens.
+    const kept = new Set(seats.map((seat) => seat.key))
     setOpen((was) =>
-      isFramePage(was) || was === 'side-by-side' || present.has(was as SessionKey) ? was : 'room',
+      isFramePage(was) || was === 'side-by-side' || present.has(was as SessionKey) || kept.has(was as SessionKey) ? was : 'room',
     )
-  }, [peers, roster])
+  }, [peers, roster, seats])
 
   /* The page's name: the Goal's own (`goalName` — for a trigger's Goal, its
      subject, "Issue #42", never the trigger's id the chip beside it already
@@ -1191,27 +1193,32 @@ export const TeamRoomPane = ({
     const refusal = key === null ? 'Conversation not kept' : member?.unavailable
     const nickname = member?.peer.nickname ?? seat.name
     const name = compactSeatName(seat)
-    const missingRuntime = key !== null && !stopped && !snapshot.runtimes.some(info => info.id === splitSessionKey(key).runtime)
+    const runtimeInfo = snapshot.runtimes.find(info => info.id === seat.record.session?.runtime)
+    const runtimeName = runtimeInfo?.presentation.name
+    const missingRuntime = key !== null && !stopped && !runtimeInfo
     const savedModel = goal?.receipt?.members?.find(one => one.seat === seat.record.id)?.model
+      ?? (stopped ? recordedSeatModel([...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === seat.record.id)?.seatLabel, runtimeName) : null)
     const model = missingRuntime ? null
       : liveSeatModel(seat) ?? (savedModel ? sanitizeText(savedModel) : member ? seatModelName(member.peer.runtime, member.peer.model) : null)
+    // A Seat that has stopped is no longer in the roster, and still has the agent it ran on.
+    const brand = member?.brand ?? (runtimeInfo ? brandForRuntime(runtimeInfo) : null)
     return {
       id: seat.record.id, selected: open === key, name,
-      detail: missingRuntime ? RUNTIME_NOT_ADDED : model && model !== name ? model : member?.runtime?.presentation.name !== name ? member?.runtime?.presentation.name ?? '' : '',
+      detail: missingRuntime ? RUNTIME_NOT_ADDED : model && model !== name ? model : runtimeName !== name ? runtimeName ?? '' : '',
       wrapDetail: missingRuntime,
-      mark: <MemberCard entry={member ?? null} side="bottom">{member?.brand ? <BrandMark brand={member.brand} size={20} /> : <AgentIcon size={20} />}</MemberCard>,
+      mark: <MemberCard entry={member ?? null} side="bottom">{brand ? <BrandMark brand={brand} size={20} /> : <AgentIcon size={20} />}</MemberCard>,
       context: nickname + ' · ' + (member ? [snapshot.runtimes.find(info => info.id === member.peer.runtime)?.presentation.name ?? 'Agent', model, member.ceiling ? seatCeilingWords(member.ceiling.ceiling) : null].filter(Boolean).join(' · ') + [
         !member.canUseBoard ? 'cannot take jobs — tools not reachable' : member.peer.inbound !== 'accept'
           ? member.peer.inbound === 'hold' ? 'messages held' : 'messages refused' : member.onTask ? `#${member.onTask.id} ${member.onTask.title}`
           : member.idleOnBoard && !idleShared ? 'has not used the board' : !member.here ? 'not open — a message opens it' : null,
         member.title && member.title !== member.peer.nickname && (member.title !== member.onTask?.title || member.peer.inbound !== 'accept' || !member.canUseBoard) ? member.title : null,
         !member.here && member.onTask ? 'not open — a message opens it' : null,
-      ].filter(Boolean).map(one => ` · ${one}`).join('') : seat.role ?? 'Recorded Seat'),
+      ].filter(Boolean).map(one => ` · ${one}`).join('') : [runtimeName, model].filter(Boolean).join(' · ') || (seat.role ?? 'Recorded Seat')),
       state: record ? 'Recorded' : missingRuntime ? 'Unavailable' : key && (snapshot.approvals.some(one => one.key === key) || seatAsked({ key })) ? 'Needs you' : stopped ? 'Stopped' : member?.busy ? 'Working' : member?.done ? 'Done' : member && !member.here ? 'Not open' : 'Idle',
       open: () => { if (key) show(key) }, watch: () => { if (key) watch(key) },
       message: () => { if (key) { show('room'); setAddressedSeat(key) } },
       inbound: member?.peer.inbound ?? 'accept', setInbound: mode => { if (key) setInbound(key, mode) },
-      stop: () => setStoppingSeat(seat.record.id), remove: () => { if (key) leave(key) }, refusal,
+      stop: stopped ? undefined : () => setStoppingSeat(seat.record.id), remove: () => { if (key) leave(key) }, refusal,
       // A stopped Seat or a wrapped Team refuses every action but reading, for one reason the menu says once.
       actionsRefusal: stoppedReason ?? (record ? RECORD_REASON : undefined),
       watchRefusal: key && !canPlace(grid, key) ? 'No tile is free; unpin one first' : undefined,

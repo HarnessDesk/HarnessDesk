@@ -236,7 +236,8 @@ export class DevelopmentServers {
       if (server.stopping) { this.#finish(server, -1); return }
       const child = await provider.processes.spawn({
         cwd: server.cwd, command: serverCommand(server.command), tty: false,
-        env: { PORT: String(server.port), ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
+        // Python holds back what it prints to a pipe, and the address with it, until its buffer fills.
+        env: { PORT: String(server.port), PYTHONUNBUFFERED: '1', ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
         ...(approved && provider.processes === approved ? { outsideSandbox: true } : provider.own ? { session: server.owner.sessionId } : {}),
       })
       const cancelled = Boolean(server.stopping)

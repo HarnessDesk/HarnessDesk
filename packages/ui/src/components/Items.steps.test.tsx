@@ -53,6 +53,14 @@ describe('step sentences', () => {
     expect(titles().map(title => title.textContent)).toEqual(['Started node serve.mjs in the background'])
   })
 
+  it('says a tool’s command is running until it has run', () => {
+    const call = (status: string) => [{ id: 'serve', type: 'toolCall', tool: 'server_start', source: { kind: 'builtin' }, status, args: { command: 'python3 -m http.server' } }] as unknown as AgentItem[]
+    render(call('inProgress'))
+    expect(titles().map((title) => title.textContent)).toEqual(['Running python3 -m http.server'])
+    render(call('completed'))
+    expect(titles().map((title) => title.textContent)).toEqual(['Ran python3 -m http.server'])
+  })
+
   it('renders reads, searches, edits, failures, and unknown tools as interface sentences', () => {
     const items = [
       {

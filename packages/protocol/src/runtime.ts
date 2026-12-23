@@ -1547,8 +1547,12 @@ export interface AgentSession {
    * reads a mid-turn message as the person's own unless it is marked
    * synthetic) passes it on; one that cannot ignores it. Omitted is the
    * person's own text.
+   *
+   * `joinOnly: true` says these words may only join the turn in flight. If it
+   * ended first, the call rejects once the turn is over and starts nothing:
+   * the caller still holds the words, and a Stop pressed meanwhile holds them.
    */
-  steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean }): Promise<void>
+  steer(input: readonly UserContent[], opts?: { readonly relayed?: boolean; readonly joinOnly?: boolean }): Promise<void>
   interrupt(): Promise<void>
 
   respondToApproval(id: ApprovalId, decision: ApprovalDecision): Promise<void>

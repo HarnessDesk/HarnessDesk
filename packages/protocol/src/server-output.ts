@@ -17,10 +17,13 @@ export const isLoopback = (url: URL): boolean =>
 export const firstLocalUrl = (output: string): string | null => {
   // An address starts a word: `https://evil.com/localhost:80` has a
   // loopback-looking path, not a loopback host, and is never read as one.
-  for (const match of plainServerOutput(output).matchAll(/(?<![^\s<>"'(])(?:https?:\/\/)?(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]):\d{2,5}[^\s<>"']*(?=\s)/gi)) {
+  for (const match of plainServerOutput(output).matchAll(/(?<![^\s<>"'(])(?:https?:\/\/)?(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1?\]):\d{2,5}[^\s<>"']*(?=\s)/gi)) {
     try {
       const text = match[0].replace(/[.,;)]+$/, '')
       const url = new URL(/^https?:\/\//i.test(text) ? text : `http://${text}`)
+      // Listening on every address includes this machine's own, which is the one to open.
+      if (url.hostname === '0.0.0.0') url.hostname = '127.0.0.1'
+      else if (url.hostname === '[::]') url.hostname = 'localhost'
       if (isLoopback(url)) return url.href
     } catch { /* A partial printed URL is not an address yet. */ }
   }

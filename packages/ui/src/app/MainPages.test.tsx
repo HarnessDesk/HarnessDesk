@@ -54,3 +54,19 @@ it('rejects captured visit and replace after leaving, returning, suspending or u
     const mounted=captured;act(()=>root.unmount());mounted.replace(target);expect(store.getSnapshot().workbench.navigation.current).toEqual(page)
   }finally{if(box.childNodes.length)act(()=>root.unmount());box.remove()}
 })
+
+it('opens an item at its top and finds the list where it was left',async()=>{
+  const box=document.createElement('div');document.body.append(box);const root=createRoot(box),store=new AppStore('ws://localhost:0/')
+  MAIN_PAGE_ENTRIES.plugins=({page})=><span>{page.kind==='plugins'?page.id??'list':null}</span>
+  const open=(page:Parameters<typeof store.openDestination>[0])=>act(async()=>{store.openDestination(page);await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))})
+  const list={kind:'plugins',section:'installed',id:null} as const,item={...list,id:'video'} as const
+  try{
+    await act(async()=>root.render(<StoreProvider store={store}><MainPages onSignIn={()=>{}} onNewTeam={()=>{}} libraryImportIntent={0}/></StoreProvider>))
+    await open(list);const body=box.querySelector<HTMLElement>('[data-page-destination="plugins"]')!
+    const scroll=(top:number)=>act(()=>{body.scrollTop=top;body.dispatchEvent(new Event('scroll'))})
+    scroll(240);await open(item)
+    expect(body.textContent).toBe('video');expect(body.scrollTop).toBe(0)
+    scroll(90);await open(list);expect(body.scrollTop).toBe(240)
+    await open({...item,id:'arena'});expect(body.scrollTop,'an item not opened before starts at its top').toBe(0)
+  }finally{act(()=>root.unmount());box.remove()}
+})

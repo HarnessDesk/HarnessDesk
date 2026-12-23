@@ -350,8 +350,9 @@ tagged identifiers; predictable inputs can still be guessed. An approval alias
 is matched against the target session’s pending requests on the desk, and an
 ambiguous alias or legacy ID is refused. A deny may carry the person's typed
 reason (`reason`, up to 10,000 characters); after the refusal the desk sends it
-to that session as the person's next message, the way a deny with a reason on
-the desk's own card does, and refuses one on a Team seat's request.
+to that session as the person's own message, in the running turn where the agent
+takes one and otherwise next, the way a deny with a reason on the desk's own
+card does, and refuses one on a Team seat's request.
 A thread read of an ordinary session carries the replies waiting in its queue:
 each one's id, its words scrubbed like transcript text and cut to 600
 characters (a photo is counted, never sent), its send time and whether it is

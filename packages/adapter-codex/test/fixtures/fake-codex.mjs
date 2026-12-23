@@ -1708,6 +1708,11 @@ rl.on('line', (line) => {
         send({ id, error: { code: -32600, message: `thread ${params.threadId} not found` } })
         return
       }
+      /* FAKE_CODEX_ARCHIVED names a file; while it exists every reopen is refused the way Codex refuses an archived thread. */
+      if (method === 'thread/resume' && process.env.FAKE_CODEX_ARCHIVED && existsSync(process.env.FAKE_CODEX_ARCHIVED)) {
+        send({ id, error: { code: -32600, message: `session ${params.threadId} is archived. Run \`codex unarchive ${params.threadId}\` to unarchive it first.` } })
+        return
+      }
       // Codex's own words (seen in the 0.160.0 build) for a thread it is in the middle of closing.
       if (method === 'thread/resume' && loadedThreads.get(params?.threadId)?.closing) {
         send({ id, error: { code: -32600, message: `thread ${params.threadId} is closing; retry thread/resume after the thread is closed` } })

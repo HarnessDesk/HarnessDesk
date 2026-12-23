@@ -44,6 +44,14 @@ describe('long transcript content stays inside the conversation column', () => {
     expect(container.querySelector('[data-slot="bubble-content"]')?.className).toContain('[overflow-wrap:anywhere]')
   })
 
+  it('leaves an address typed as code as it was typed, and opens one written in the sentence', () => {
+    const typed = 'Run `curl -sI https://example.com/a?b=1` and read https://example.com/docs.'
+    renderItem({ id: itemId('code-address'), type: 'userMessage', content: [{ type: 'text', text: typed }] } as UserMessageItem)
+    const body = container.querySelector('[data-slot="bubble-content"]')!
+    expect(body.textContent).toContain('`curl -sI https://example.com/a?b=1`')
+    expect([...body.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual(['https://example.com/docs'])
+  })
+
   it('wraps a 600-character assistant prose token', () => {
     const item: AssistantMessageItem = { id: itemId('long-answer'), type: 'assistantMessage', text: token }
     renderItem(item)

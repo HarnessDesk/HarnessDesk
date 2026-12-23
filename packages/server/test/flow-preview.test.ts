@@ -488,6 +488,71 @@ rules:
   assert.match(refusal.text, /claude-code cannot enforce read-only access\. Choose another agent that supports this access\./)
 })
 
+/** A Write and review desk where the reviewer's candidates are Codex, then Claude Code and Cursor, and only `installed` are there. */
+const reviewDesk = (installed: readonly string[]) => {
+  const state = rig()
+  const reviewers = ['codex', 'claude-code', 'cursor']
+  state.agentsRoster = [
+    AGENT('writer'),
+    { ...AGENT('reviewer'), definition: { ...AGENT('reviewer').definition!, prefer: reviewers.map(runtime => ({ runtime })) } },
+  ]
+  const asked: string[][] = []
+  const port: FlowPreviewPort = {
+    ...state.port,
+    // As the desk plans: the first candidate that can be seated is taken, and none below it is looked at.
+    previewAgent: async ({ id: agent }, seats, grant) => {
+      const list = agent === 'writer' ? [{ runtime: 'codex' }] : seats.length ? seats : reviewers.map(runtime => ({ runtime }))
+      asked.push(list.map(seat => seat.runtime))
+      const winner = list.findIndex(seat => installed.includes(seat.runtime))
+      return {
+        id: agent, from: 'prefer', winner: winner < 0 ? null : winner, blocked: null, ceiling: { level: grant, hold: 'asked' },
+        candidates: list.map((seat, index) => ({
+          seat, label: seat.runtime, runtimeName: seat.runtime,
+          ...(winner < 0 || index < winner
+            ? { state: 'passed' as const, reason: { kind: 'notInstalled' as const, added: false }, fix: { kind: 'add' as const, runtime: seat.runtime } }
+            : { state: index === winner ? 'taken' as const : 'untried' as const, reason: null, fix: null }),
+        })),
+      }
+    },
+    providerOf: async runtime => runtime === 'codex' ? 'openai' : runtime === 'claude-code' ? 'anthropic' : null,
+  }
+  return { port, asked }
+}
+const REVIEW_BY_ANOTHER = `
+version: 2
+name: Write and review
+roles:
+  writer: { kind: agent, uses: writer, grant: edit }
+  reviewer: { kind: agent, uses: reviewer, grant: read, independentOf: [writer] }
+seed: { role: writer, title: Write }
+rules:
+  - { id: review, on: writer, when: { every: [done] }, then: { role: reviewer, title: Review } }
+`
+
+test('a reviewer of another kind that is not installed is passed over before Start, not picked (#2829)', async () => {
+  const desk = reviewDesk(['codex'])
+  const preview = await new FlowPreviews(desk.port).preview('/repo', REVIEW_BY_ANOTHER, {}, undefined, undefined, { independent: [] })
+  const reviewer = preview.seats.find(seat => seat.role === 'reviewer')!.plan
+  assert.equal(reviewer.winner, null)
+  assert.deepEqual(reviewer.candidates.map(one => [one.state, one.reason?.kind]),
+    [['passed', 'sameProvider'], ['passed', 'notInstalled'], ['passed', 'notInstalled']])
+  assert.deepEqual(reviewer.candidates[1]!.fix, { kind: 'add', runtime: 'claude-code' })
+  assert.equal(preview.token, null, 'nothing starts')
+  const refusal = preview.problems.find(problem => problem.at === 'roles.reviewer.seat[0]' && problem.level === 'error')
+  assert.match(refusal?.text ?? '', /claude-code is not installed/)
+  assert.ok(!preview.problems.some(problem => problem.confirm), 'nobody is asked about an agent that is not here')
+})
+
+test('a reviewer passed over as not installed leaves the seat to the next one that is there (#2829)', async () => {
+  const desk = reviewDesk(['codex', 'cursor'])
+  const preview = await new FlowPreviews(desk.port).preview('/repo', REVIEW_BY_ANOTHER, {}, undefined, undefined, { independent: [] })
+  const reviewer = preview.seats.find(seat => seat.role === 'reviewer')!.plan
+  assert.equal(reviewer.winner, 2)
+  assert.deepEqual(reviewer.candidates.map(one => one.state), ['passed', 'passed', 'taken'])
+  const question = preview.problems.find(problem => problem.confirm)
+  assert.match(question?.text ?? '', /cursor/i)
+})
+
 test('a refused seat explains account and runtime availability in the blocking problem', async () => {
   const state = rig()
   const reasons: readonly SeatReason[] = [

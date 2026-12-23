@@ -28,7 +28,8 @@
   --hdp-font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   --hdp-font-family-code: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas,
-    'Liberation Mono', 'PingFang SC', 'Microsoft YaHei';
+    'Liberation Mono', 'DejaVu Sans Mono', 'Noto Sans Mono', 'Ubuntu Mono',
+    'PingFang SC', 'Microsoft YaHei';
 }
 
 @keyframes hd-spin {

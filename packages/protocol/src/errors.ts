@@ -56,6 +56,19 @@ export class SessionBusyError extends Error {
 
 export const isSessionBusy = (error: unknown): boolean => wireCodeOf(error) === 'sessionBusy'
 
+/**
+ * The agent keeps the conversation in its archive and will not reopen it from
+ * there. A type because it has a way out: take it out of the archive, and the
+ * same request is answered.
+ */
+export class SessionArchivedError extends Error {
+  readonly wireCode = 'sessionArchived'
+  constructor(message: string) {
+    super(message)
+    this.name = 'SessionArchivedError'
+  }
+}
+
 /** What is holding a busy conversation, when the thrower could find out. */
 export const holderOf = (error: unknown): string | null => {
   const holder = error instanceof Error ? (error as { holder?: unknown })['holder'] : null

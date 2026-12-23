@@ -238,7 +238,10 @@ describe('live activity', () => {
     // A step in progress still names itself.
     expect(liveActivity([item('command', 'c', { status: 'inProgress', command: 'npm test' })], { writing: false })).toBe('Running npm test')
     expect(activityLabel(item('command', 'c', { command: "/bin/zsh -lc 'npm test'" }))).toBe('Running npm test')
-    expect(activityLabel(item('toolCall', 't', { tool: 'read_file' }))).toBe('read_file')
+    // Words, never the name on the wire; a call that runs a command says the command, as its card does.
+    expect(activityLabel(item('toolCall', 't', { tool: 'read_file' }))).toBe('Read file')
+    expect(activityLabel(item('toolCall', 't', { tool: 'server_start', args: { command: 'python3 -m http.server 8137' } }))).toBe('Running python3 -m http.server 8137')
+    expect(activityLabel(item('toolCall', 't', { tool: 'Bash', args: { command: 'npm test', description: 'Run the tests' } }))).toBe('Run the tests')
     // A browser step says what it is doing, as its card does.
     expect(activityLabel(item('toolCall', 't', { tool: 'mcp__harnessdesk__browser_click' }))).toBe('Clicking')
   })

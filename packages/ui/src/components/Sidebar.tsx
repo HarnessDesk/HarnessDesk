@@ -59,6 +59,7 @@ import type { Section } from './Settings'
 import { describeHostReport, formatMoney, reportNeedsYou, todaySpendTitle, workingAccount } from '../lib/usage'
 import { usageReadingTone } from '../lib/limits'
 import { usageAccount } from '../lib/usage-alerts'
+import { isSilenced, type NoticeIdentity } from '../lib/notice-policy'
 import { useInboxWaiting } from './use-inbox-waiting'
 import styles from './Sidebar.module.css'
 
@@ -439,6 +440,12 @@ export const AccountFooter = ({
   const deskAction = useHarnessDeskAccountAction()
   const deskAccount = snapshot.harnessDeskAccount
   const deskSignedIn = deskAccount?.status === 'signedIn'
+  // Settings › Account keeps the whole reason, so this can be put away: one a keystore will go on giving stays away
+  // after a restart, and one the desk is still retrying is said again the next time it happens.
+  const deskError = deskAccount?.status === 'pending' ? undefined : deskAccount?.error
+  const [errorPutAway, setErrorPutAway] = useState<string>()
+  if (!deskError && errorPutAway) setErrorPutAway(undefined)
+  const errorNotice: NoticeIdentity = { key: `account:error:${deskError ?? ''}`, kind: 'account:error', lifetime: deskSignedIn ? 'session' : 'occurrence' }
   const hide = snapshot.hideAccountAddresses
 
   const hostTime = store.hostTime?.() ?? null
@@ -592,7 +599,8 @@ export const AccountFooter = ({
   return (
     <>
     {deskAction.error && <Banner tone="danger" title="Could not sign in">{deskAction.error}</Banner>}
-    {deskAccount?.error && deskAccount.status !== 'pending' && <Banner tone="danger">{deskAccount.error}</Banner>}
+    {deskError && errorPutAway !== deskError && !isSilenced(snapshot.noticePolicy, errorNotice) && <Banner tone="danger"
+      onDismiss={() => { setErrorPutAway(deskError); store.dismissStanding(errorNotice) }}>{deskError}</Banner>}
     <LeftColumnSeat above={deskAccount?.status === 'pending' ? <HarnessDeskSignInPending /> : undefined} notifications={notifications} settingsOpen={settingsOpen} onSettings={onGear} menu={<div ref={accountRef}>
       <Popover
         title={[here ? `New sessions run as ${nextAs}` : 'Accounts and settings', quotaWarning].filter(Boolean).join(' · ')}

@@ -108,7 +108,8 @@ node script/release.mjs bump <version>
 Run this on `development` before opening the release PR. It bumps exactly two
 `package.json` files — the root and
 `packages/desktop/package.json` — and rewrites the `DOWNLOAD` constant in
-`packages/ui/site-demo/fake-host.ts` to point at the new arm64 DMG.
+`packages/ui/site-demo/fake-host.ts` to point at the new arm64 DMG. A beta
+leaves that link on the last finished release: the website does not offer betas.
 
 Nothing else moves. Every other `packages/*/package.json` stays at whatever
 it says by convention and is not the app's version; neither is `store.ts`'s
