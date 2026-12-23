@@ -186,7 +186,7 @@ Measured from the app rather than invented: a 4px base with half-steps, which is
 
 ### Shape
 
-Four radii carry the whole interface, and a fifth name says "pill". `sm` is a small mark — a chip, a tag, a swatch. `md` is a control: a button, an input, a segmented cell. The base is a container: a card, a panel, a menu. `lg` is a surface that floats over others. `2xl` is the soft shape of a person's own words: the composer they are written in and the message bubble they become. Its corner is the send button's half plus the toolbar's inset, so the button sits in the corner on the same centre. A rung is named for what a thing IS, never for the one component that wears it: a rung named after a component is a second answer to a question the ladder already answers, which is the failure this file exists to prevent. So the transcript's bubble and the composer share `2xl` by being the same thing, and the corners dial moves the rung, not either of them. The ladder is deliberately the shadcn one, a step at a time: `sm` is its `rounded-md`, `md` its `rounded-lg` minus two, the base is `rounded-lg` rounded up by two, and `lg` is its `rounded-xl` plus two. A component picks its rung by what it *is* — a mark, a control, a container, a floating surface — which is what makes a screen read as one system. A page that reaches for `rounded-xl` on a button and `rounded-md` on the card beside it does not. `md` is the rung the ladder was missing, and without it a button and the chip beside it are the same shape. A button is 8px and a tag is 6: one rung apart, which is what stops a row of controls reading as a row of labels. Everything that was on `sm` and is a *control* moves up a rung; everything that is a mark stays.
+Four radii carry the whole interface, and a fifth name says "pill". `sm` is a small mark — a chip, a tag, a swatch. `md` is a control: a button, an input, a segmented cell. The base is a container: a card or a panel. `lg` is a surface that floats over others, and `xl` is a menu, the small one you opened over whatever was there. `2xl` is the soft shape of a person's own words: the composer they are written in and the message bubble they become. Its corner is the send button's half plus the toolbar's inset, so the button sits in the corner on the same centre. A rung is named for what a thing IS, never for the one component that wears it: a rung named after a component is a second answer to a question the ladder already answers, which is the failure this file exists to prevent. So the transcript's bubble and the composer share `2xl` by being the same thing, and the corners dial moves the rung, not either of them. The ladder is deliberately the shadcn one, a step at a time: `sm` is its `rounded-md`, `md` its `rounded-lg` minus two, the base is `rounded-lg` rounded up by two, and `lg` is its `rounded-xl` plus two. A component picks its rung by what it *is* — a mark, a control, a container, a floating surface — which is what makes a screen read as one system. A page that reaches for `rounded-xl` on a button and `rounded-md` on the card beside it does not. `md` is the rung the ladder was missing, and without it a button and the chip beside it are the same shape. A button is 8px and a tag is 6: one rung apart, which is what stops a row of controls reading as a row of labels. Everything that was on `sm` and is a *control* moves up a rung; everything that is a mark stays.
 
 | token | value |
 | --- | --- |
@@ -301,7 +301,8 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-menu-min` | `200px` |
 | `--hd-submenu-max-height` | `60dvh` |
 | `--hd-popover-width-wide` | `340px` |
-| `--hd-menu-row-radius` | `calc(10px - 6px)` |
+| `--hd-menu-radius` | `16px` |
+| `--hd-menu-row-radius` | `calc(16px - 6px)` |
 | `--hd-info-card-width` | `288px` |
 | `--hd-fade-edge` | `16px` |
 | `--hd-fade` | `linear-gradient(to right, #000 calc(100% - 16px), transparent)` |
@@ -373,14 +374,14 @@ Motion says where a thing came from and where it went, and nothing else. Three c
 
 ### Elevation
 
-What floats, and how far. A menu sits just off the surface; a dialog sits over the whole window and earns a deeper shadow because it has taken the window's attention. These three are the app's own values, counted rather than chosen: every one of its six dialogs already draws the same `0 24px 60px / 0.3`, and the menus cluster on `0 6px 24px / 0.16`. The scale was named after what the app does, so adopting it moves nothing.
+What floats, and how far. A menu sits just off the surface; a dialog sits over the whole window and earns a deeper shadow because it has taken the window's attention. The dialog's is counted rather than chosen: every one of the app's six dialogs already drew the same `0 24px 60px / 0.3`. The menu's is wider and lighter than the `0 6px 24px / 0.16` the menus once clustered on, so the edge it draws stays soft around a rounder corner.
 
 | token | value |
 | --- | --- |
 | `--hd-shadow-xs` | `0 1px 2px rgba(0, 0, 0, 0.05)` |
 | `--hd-shadow-sm` | `0 1px 2px rgba(0, 0, 0, 0.08)` |
 | `--hd-shadow-raised` | `0 2px 10px rgba(0, 0, 0, 0.08)` |
-| `--hd-shadow` | `0 6px 24px rgba(0, 0, 0, 0.16)` |
+| `--hd-shadow` | `0 8px 28px rgba(0, 0, 0, 0.12)` |
 | `--hd-shadow-notice` | `0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 30px rgba(0, 0, 0, 0.08)` |
 | `--hd-shadow-lg` | `0 24px 60px rgba(0, 0, 0, 0.3)` |
 

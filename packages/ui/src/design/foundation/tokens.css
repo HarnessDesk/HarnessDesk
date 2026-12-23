@@ -266,9 +266,10 @@ body {
   /* --- shape ---------------------------------------------------------------
      Four radii carry the whole interface, and a fifth name says "pill". `sm`
      is a small mark — a chip, a tag, a swatch. `md` is a control: a button,
-     an input, a segmented cell. The base is a container: a card, a panel, a
-     menu. `lg` is a surface that floats over others. `2xl` is the soft shape
-     of a person's own words: the composer they are written in and the message
+     an input, a segmented cell. The base is a container: a card or a
+     panel. `lg` is a surface that floats over others, and `xl` is a menu, the
+     small one you opened over whatever was there. `2xl` is the soft shape of
+     a person's own words: the composer they are written in and the message
      bubble they become. Its corner is the send button's half plus the
      toolbar's inset, so the button sits in the corner on the same centre.
 
@@ -564,9 +565,10 @@ body {
   --hd-menu-min: 200px;
   --hd-submenu-max-height: 60dvh;
   --hd-popover-width-wide: 340px; /* desk: 320 → 340, the app frame's wide menu */
-  /* A menu row's corner runs parallel to the menu's: the surface's radius
-     less the 6px it is padded by. */
-  --hd-menu-row-radius: calc(var(--hd-radius) - var(--hd-space-1-5)); /* desk: 6px → 4px, row corners track the plate inset */
+  /* A menu's plate, and the row inside it: the row's corner is the plate's
+     less the 6px it is padded by, so the two curves run parallel. */
+  --hd-menu-radius: var(--hd-radius-xl);
+  --hd-menu-row-radius: calc(var(--hd-menu-radius) - var(--hd-space-1-5)); /* desk: 4px → 10px, the plate went from 10px to 16px and the row keeps its inset */
   /* The info card: facts only, opened by hover or focus on a fact. */
   --hd-info-card-width: 288px;
 
@@ -706,10 +708,10 @@ body {
      over the whole window and earns a deeper shadow because it has taken the
      window's attention.
 
-     These three are the app's own values, counted rather than chosen: every
-     one of its six dialogs already draws the same `0 24px 60px / 0.3`, and
-     the menus cluster on `0 6px 24px / 0.16`. The scale was named after what
-     the app does, so adopting it moves nothing. */
+     The dialog's is counted rather than chosen: every one of the app's six
+     dialogs already drew the same `0 24px 60px / 0.3`. The menu's is wider
+     and lighter than the `0 6px 24px / 0.16` the menus once clustered on, so
+     the edge it draws stays soft around a rounder corner. */
   /* The rung below `sm`: not "this floats" but "this is a thing you can
      press or type into". The reference puts it on every input and every
      secondary button, and it is the difference between a control that sits
@@ -725,7 +727,7 @@ body {
      dropdown, a trigger's panel. Six places drew this and four of them drew it
      differently — 8px/24px/.14, 8px/28px/.18, 10px/30px/.2 and 8px/24px/18% —
      which is four answers to one question nobody had asked out loud. */
-  --hd-shadow: 0 6px 24px rgba(0, 0, 0, 0.16);
+  --hd-shadow: 0 8px 28px rgba(0, 0, 0, 0.12); /* desk: 0 6px 24px at .16 → 0 8px 28px at .12, a rounder plate needs a softer edge */
   /* A notice laid over the page. Softer than a menu on purpose: a menu is
      something you opened and are looking at, a notice is something that
      arrived while you were looking elsewhere, and a shadow that insists is

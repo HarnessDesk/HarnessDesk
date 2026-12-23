@@ -391,7 +391,7 @@ body[data-hd-corners='square'] {
   --hd-radius-md: 5px;
   --hd-radius: 6px;
   --hd-radius-lg: 8px;
-  --hd-radius-xl: 0;
+  --hd-radius-xl: 8px;
   --hd-radius-2xl: 10px;
 }
 
