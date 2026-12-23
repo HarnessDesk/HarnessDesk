@@ -82,6 +82,23 @@ test('a build that ends without a verdict proves nothing', async t => {
   await assert.rejects(run(), error => error instanceof NotProven && /TERMINAL_FAILURE/.test(error.message))
 })
 
+test('skipped Mac tests are not a pass', async t => {
+  const { run } = await service(t, { end: `Skipping iOS control tests\nHDRESULT skipped sha=${sha} steps=none\n` })
+  await assert.rejects(run(), NotProven)
+})
+
+test('the VM script calls a skipped suite skipped', () => {
+  for (const file of ['test-ios-control.mjs', 'test-mac-control.mjs']) {
+    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /log\('Skipping /, 'the word the VM script looks for')
+  }
+  const script = installScript(sha)
+  const tail = script.slice(script.indexOf('if [ -n "$FAILED" ]'), script.indexOf('cd "$HOME"'))
+  const say = (failed, skipped) => spawnSync('bash', [], { input: `COMMIT=${sha}\nFAILED="${failed}"\nSKIPPED="${skipped}"\n${tail}`, encoding: 'utf8' }).stdout
+  assert.equal(verdict(say('', '')).passed, true)
+  assert.equal(verdict(say('', 'Skipping iOS')), null)
+  assert.equal(verdict(say('build', 'Skipping iOS')).passed, false)
+})
+
 test('a build that tested another commit is never taken for this one', async t => {
   let raced = false
   const once = await service(t, { afterPatch: state => {

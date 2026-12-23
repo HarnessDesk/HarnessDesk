@@ -7,6 +7,7 @@ URL=https://github.com/HarnessDesk/HarnessDesk.git
 LOGS="$HOME/hd-logs"
 WORK="$HOME/hd-work"
 FAILED=""
+SKIPPED=""
 rm -rf "$LOGS" "$WORK"
 mkdir -p "$LOGS" "$WORK"
 
@@ -32,10 +33,13 @@ git init -q . && git remote add origin "$URL"
 if step fetch git fetch -q --depth 1 origin "$COMMIT" && step checkout git checkout -q --detach "$COMMIT"; then
   step swift-ios node script/test-ios-control.mjs
   step swift-mac node script/test-mac-control.mjs
+  # Both scripts exit 0 when the Mac cannot run them. That proves nothing.
+  SKIPPED=$(grep -hi '^skipping' "$LOGS/swift-ios.log" "$LOGS/swift-mac.log")
   step install pn install --frozen-lockfile && step build pn run build && step smoke pn test:ui-system:native
 fi
 
-if [ -z "$FAILED" ]; then VERDICT=pass; else VERDICT=fail; fi
+if [ -n "$FAILED" ]; then VERDICT=fail; elif [ -n "$SKIPPED" ]; then VERDICT=skipped; else VERDICT=pass; fi
+[ -z "$SKIPPED" ] || echo "$SKIPPED"
 echo "HDRESULT $VERDICT sha=$COMMIT steps=${FAILED:-none}"
 cd "$HOME" && rm -rf "$WORK" "$LOGS"
 [ -z "$FAILED" ]
