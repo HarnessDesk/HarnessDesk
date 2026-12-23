@@ -87,7 +87,7 @@ const door = async (home?: string) => {
     responded: [] as unknown[],
   }
   let attached: PhoneLinkControl | null = null
-  const starts = new PhoneStarts(join(dir, 'phone-starts.json'), { now: () => state.now, localDay: ms => new Date(ms).toISOString().slice(0, 10) })
+  const starts = new PhoneStarts(join(dir, 'phone-starts.json'), { now: () => state.now, localDay: ms => new Date(ms).toISOString().slice(0, 10) }, () => false)
   const entry = (): FlowEntry => ({
     id: FLOW, origin: 'project', path: `.harnessdesk/flows/${FLOW}.yml`, name: 'Write, check and review', description: null,
     summary: 'One writes, the checks run, a fresh reviewer reads.', format: 'agents', problem: state.problem, policy: policyOf(state.source), shadows: [],
@@ -699,4 +699,31 @@ test('a start the desk refuses after admitting it is failed for good, whatever t
     assert.equal(await d.started(), 0)
     phone.close()
   } finally { await d.done() }
+})
+
+test('a rig opens the door with a launch default, and a choice saved in Settings stands over it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-phone-starts-'))
+  try {
+    const clock = { now: () => Date.parse('2026-12-23T10:00:00'), localDay: (ms: number) => new Date(ms).toISOString().slice(0, 10) }
+    const file = join(dir, 'phone-starts.json')
+    // Launched with the default (HARNESSDESK_PHONE_STARTS=1) and no saved choice: on, with nobody clicking.
+    const rig = new PhoneStarts(file, clock, () => true)
+    assert.deepEqual([(await rig.view()).mayStart, await rig.enabled()], [true, true])
+    assert.equal((await rig.claim('device-1', key(1), FLOW)).state, 'claimed')
+    // Admitting a start writes the file; that is not the person choosing. The same home without the default is off.
+    assert.equal(await new PhoneStarts(file, clock, () => false).enabled(), false)
+    assert.equal((await new PhoneStarts(file, clock, () => false).claim('device-1', key(2), FLOW)).state, 'refused')
+    // The person turns it off in Settings: it stays off, whatever the desk is launched with.
+    const view = await rig.view()
+    assert.equal((await rig.set(view.revision, { mayStart: false })).mayStart, false)
+    assert.equal(await new PhoneStarts(file, clock, () => true).enabled(), false)
+    // And a choice saved on stays on without the default.
+    const again = new PhoneStarts(file, clock, () => false)
+    await again.set((await again.view()).revision, { mayStart: true })
+    assert.equal(await new PhoneStarts(file, clock, () => false).enabled(), true)
+    // A shipped desk, launched plainly, with no saved choice: off.
+    const plain = await mkdtemp(join(tmpdir(), 'hd-phone-starts-'))
+    try { assert.equal(await new PhoneStarts(join(plain, 'phone-starts.json'), clock, () => false).enabled(), false) }
+    finally { await rm(plain, { recursive: true, force: true }) }
+  } finally { await rm(dir, { recursive: true, force: true }) }
 })

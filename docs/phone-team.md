@@ -17,7 +17,12 @@ and its own count, and a Run it starts says a phone started it).
    `phone-starts.json` in the desk's state directory. No phone method reads or
    changes the switch. While it is off the snapshot says
    `capabilities.startFlow: false`, every call of the door answers `code: 'off'`,
-   and the phone offers the plan path it always had.
+   and the phone offers the plan path it always had. A desk launched with
+   `HARNESSDESK_PHONE_STARTS=1` starts with it on, which is how a test rig
+   opens the door with nobody at the desk. Like the launch defaults of Mobile
+   and the Lead it applies only while no choice is saved: the switch in
+   Settings shows it, and turning the switch off, or on, is the choice that
+   stands from then on.
 2. **The phone is its own origin.** The host stamps the Run
    `startedBy: { via: 'phone', client, name, request }`: the paired device's
    id and name as the link proved them, and the key of the request. No wire

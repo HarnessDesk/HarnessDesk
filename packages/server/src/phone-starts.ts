@@ -13,7 +13,11 @@ import { localDay, type McpStartsClock } from './mcp-starts.js'
  * phones have had today, and what became of each start key a phone sent.
  *
  * The switch is the person's, off until they turn it on in Settings › Mobile,
- * and kept here beside the feature's other choices in the state directory. The
+ * and kept here beside the feature's other choices in the state directory. A
+ * desk launched with `HARNESSDESK_PHONE_STARTS=1` starts with it on, as a rig
+ * needs: that is a default for a desk with no saved choice, as the launch
+ * defaults of Mobile and the Lead are, and a choice saved in Settings stands
+ * over it either way. The
  * count is starts per local day, as the MCP door counts: exact at admission,
  * the one moment a gate can act. It is the phone door's own count and shares
  * nothing with the MCP door's.
@@ -78,7 +82,10 @@ export type PhoneKeyRecord =
 interface PhoneStartsState {
   readonly version: 1
   readonly revision: number
+  /** The person's saved choice; read only where `chosen` is true. */
   readonly mayStart: boolean
+  /** Whether the person has saved a choice. Until then the launch default decides. */
+  readonly chosen: boolean
   readonly dailyStarts: number
   /** The local day `started` counts, `YYYY-MM-DD`. It never moves backward. */
   readonly day: string
@@ -131,14 +138,19 @@ const recordOf = (raw: unknown): PhoneKeyRecord | null => {
 export class PhoneStarts {
   readonly #path: string
   readonly #clock: McpStartsClock
+  readonly #launchDefault: () => boolean
   #state: PhoneStartsState | null = null
   /** Every read and change goes through one chain, so two admissions never see the same count or the same free key. */
   #chain: Promise<unknown> = Promise.resolve()
 
-  constructor(path: string, clock: McpStartsClock = systemClock) {
+  constructor(path: string, clock: McpStartsClock = systemClock, launchDefault: () => boolean = () => process.env['HARNESSDESK_PHONE_STARTS'] === '1') {
     this.#path = path
     this.#clock = clock
+    this.#launchDefault = launchDefault
   }
+
+  /** Whether the door is on: the person's saved choice, and the launch default only while there is none. */
+  #on(state: PhoneStartsState): boolean { return state.chosen ? state.mayStart : this.#launchDefault() }
 
   view(): Promise<PhoneStartsView> {
     return this.#transact(state => ({ next: null, value: this.#viewOf(state) }))
@@ -154,7 +166,8 @@ export class PhoneStarts {
       const next: PhoneStartsState = {
         ...state,
         revision: state.revision + 1,
-        ...(patch.mayStart !== undefined ? { mayStart: patch.mayStart } : {}),
+        // Saved from Settings: from here on it is the person's choice, whatever the desk was launched with.
+        ...(patch.mayStart !== undefined ? { mayStart: patch.mayStart, chosen: true } : {}),
         ...(patch.dailyStarts !== undefined ? { dailyStarts: patch.dailyStarts } : {}),
       }
       return { next, value: this.#viewOf(next) }
@@ -163,7 +176,7 @@ export class PhoneStarts {
 
   /** Whether the person's switch is on. Read fresh: turning it off refuses the very next call. */
   enabled(): Promise<boolean> {
-    return this.#transact(state => ({ next: null, value: state.mayStart }))
+    return this.#transact(state => ({ next: null, value: this.#on(state) }))
   }
 
   /** What this desk remembers of a key this device sent, or null. */
@@ -180,7 +193,7 @@ export class PhoneStarts {
     return this.#transact<PhoneStartClaim>((state, now) => {
       const record = state.keys.find(one => sameKey(one, device, key))
       if (record) return { next: null, value: { state: 'used', record } }
-      if (!state.mayStart) return { next: null, value: { state: 'refused', code: 'off', problem: PHONE_STARTS_OFF } }
+      if (!this.#on(state)) return { next: null, value: { state: 'refused', code: 'off', problem: PHONE_STARTS_OFF } }
       if (state.started >= state.dailyStarts) {
         return { next: null, value: { state: 'refused', code: 'limitReached', problem: `Today's ${state.dailyStarts} starts from phones are used. They reset at midnight.` } }
       }
@@ -222,7 +235,7 @@ export class PhoneStarts {
 
   #viewOf(state: PhoneStartsState): PhoneStartsView {
     return {
-      version: 1, revision: state.revision, mayStart: state.mayStart, dailyStarts: state.dailyStarts, day: state.day, started: state.started,
+      version: 1, revision: state.revision, mayStart: this.#on(state), dailyStarts: state.dailyStarts, day: state.day, started: state.started,
       remaining: Math.max(0, state.dailyStarts - state.started),
     }
   }
@@ -250,7 +263,7 @@ export class PhoneStarts {
   }
 
   async #load(now: number): Promise<PhoneStartsState> {
-    const fresh: PhoneStartsState = { version: 1, revision: 0, mayStart: false, dailyStarts: PHONE_DAILY_STARTS_DEFAULT, day: this.#clock.localDay(now), started: 0, keys: [] }
+    const fresh: PhoneStartsState = { version: 1, revision: 0, mayStart: false, chosen: false, dailyStarts: PHONE_DAILY_STARTS_DEFAULT, day: this.#clock.localDay(now), started: 0, keys: [] }
     let raw: string
     try { raw = await readFile(this.#path, 'utf8') }
     catch (error) {
@@ -265,7 +278,9 @@ export class PhoneStarts {
       if (value.version === 1 && integer(value.revision, 0) && typeof value.mayStart === 'boolean' && integer(value.dailyStarts, 1, PHONE_DAILY_STARTS_MAX) &&
           typeof value.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.day) && integer(value.started, 0) && Array.isArray(value.keys)) {
         const keys = value.keys.flatMap((one: unknown) => { const record = recordOf(one); return record ? [record] : [] })
-        return { version: 1, revision: value.revision, mayStart: value.mayStart, dailyStarts: value.dailyStarts, day: value.day, started: value.started, keys }
+        // A file from before `chosen` was kept: a switch saved on was the person's choice; one that reads off may never have been set.
+        const chosen = (value as { chosen?: unknown }).chosen === true || ((value as { chosen?: unknown }).chosen === undefined && value.mayStart)
+        return { version: 1, revision: value.revision, mayStart: value.mayStart, chosen, dailyStarts: value.dailyStarts, day: value.day, started: value.started, keys }
       }
     } catch { /* an unreadable file reads as the defaults */ }
     return fresh
