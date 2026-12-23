@@ -42,9 +42,9 @@ test('checkout marks ignore commits, detect a switch and return, and stay local 
 test('a revision is the commit, the branch, and whether the tree holds changes not committed', async () => {
   const { dir, git } = await makeRepo()
   const head = await git('rev-parse', 'HEAD')
-  assert.deepEqual(await revisionOf(dir), { head, branch: 'main', dirty: false, dirtyFiles: 0, dirtyPaths: [] })
+  assert.deepEqual(await revisionOf(dir), { head, branch: 'main', dirty: false, dirtyFiles: 0, dirtyPaths: [], trackedDirty: false })
   await writeFile(join(dir, 'new.txt'), 'x\n')
-  assert.deepEqual(await revisionOf(dir), { head, branch: 'main', dirty: true, dirtyFiles: 1, dirtyPaths: ['new.txt'] })
+  assert.deepEqual(await revisionOf(dir), { head, branch: 'main', dirty: true, dirtyFiles: 1, dirtyPaths: ['new.txt'], trackedDirty: false })
   await writeFile(join(dir, 'second.txt'), 'y\n')
   const both = await revisionOf(dir)
   assert.equal(both?.dirtyFiles, 2, 'each untracked file counts')

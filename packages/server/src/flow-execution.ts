@@ -58,7 +58,7 @@ import type {
 import { blockedByCaller } from './card-claims.js'
 import { ConfinedTree } from './confined-tree.js'
 import { sameCanonicalPath } from './path-identity.js'
-import { pathsAddedSince } from './evidence/revision.js'
+import { committedSince, pathsAddedSince } from './evidence/revision.js'
 import { cardVars, guardHolds } from './flow.js'
 import { SeatBusyRefusal } from './goals/plane.js'
 import {
@@ -449,6 +449,7 @@ export interface FlowExecutionPort {
     readonly dirty: boolean
     readonly dirtyFiles?: number | null
     readonly dirtyPaths?: readonly string[] | null
+    readonly trackedDirty?: boolean
   }>
   /**
    * Commits a card's own work in its Seat's checkout, for the Seat
@@ -2205,7 +2206,9 @@ export class FlowExecutions {
         else unsettled.push({ card, why: 'its checkout switched branches after this card finished; return to its final branch before reviewing',
           checkout: { cwd: seat.checkout.cwd, branch: stopped } })
       }
-      else if (head.dirty) unsettled.push({ card, why: 'its checkout has changes that are not committed', checkout: seat.checkout, dirty: true })
+      // A file nobody on this card made, untracked since before its claim, is not
+      // work left out of the commit: the same line the finish check draws.
+      else if (!committedSince(head, this.#team.dirtyPathsOf(run.goal, card))) unsettled.push({ card, why: 'its checkout has changes that are not committed', checkout: seat.checkout, dirty: true })
       else subjects.push({ card, round: round.n, checkout: { cwd: seat.checkout.cwd,
         branch: head.branch === undefined ? seat.checkout.branch : head.branch }, at: head.at })
     }

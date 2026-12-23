@@ -91,6 +91,8 @@ export interface Revision {
    * nothing to diff against and must never refuse on its account.
    */
   readonly dirtyPaths: readonly string[] | null
+  /** Whether a file git tracks is changed, staged or not, from that same read. True when the read failed: unknown is never clean. */
+  readonly trackedDirty: boolean
 }
 
 /**
@@ -129,6 +131,20 @@ export const pathsAddedSince = (now: readonly string[], before: readonly string[
   const seen = new Set(before)
   return now.filter((path) => !seen.has(path))
 }
+
+/**
+ * Whether a checkout's commit is all of a card's work, given what was dirty
+ * when the card was claimed: nothing is dirty now, or the only leftovers are
+ * untracked files that were already there. A tracked file with changes is
+ * never passed over, even one already changed at claim, because the commit
+ * and what the checkout shows are then two versions of the same file. With no
+ * snapshot, or no list to hold against it, dirty stays dirty.
+ */
+export const committedSince = (
+  now: { readonly dirty: boolean; readonly dirtyPaths?: readonly string[] | null; readonly trackedDirty?: boolean },
+  before: readonly string[] | null | undefined,
+): boolean =>
+  !now.dirty || (now.trackedDirty === false && !!now.dirtyPaths && !!before && pathsAddedSince(now.dirtyPaths, before).length === 0)
 
 /**
  * The append-only Git logs whose unchanged identity proves a checkout did not
@@ -173,7 +189,8 @@ export const headOf = async (cwd: string): Promise<Sha | null> => {
 export const revisionAt = async (cwd: string, head: Sha): Promise<Revision> => {
   const branch = (await gitOr(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']))?.trim() || null
   const status = await gitOr(cwd, ['status', '--porcelain=v1', '--untracked-files=normal'])
-  const paths = status === null ? null : status.split('\n').filter((line) => line.trim() !== '').map(pathOfStatusLine)
+  const lines = status === null ? null : status.split('\n').filter((line) => line.trim() !== '')
+  const paths = lines && lines.map(pathOfStatusLine)
   return {
     head,
     branch,
@@ -181,6 +198,7 @@ export const revisionAt = async (cwd: string, head: Sha): Promise<Revision> => {
     dirtyFiles: paths?.length ?? null,
     // Past the cap, the count above stays real; only the list itself is dropped (DIRTY_PATHS_CAP).
     dirtyPaths: paths === null || paths.length > DIRTY_PATHS_CAP ? null : paths,
+    trackedDirty: lines === null || lines.some((line) => !line.startsWith('??')),
   }
 }
 

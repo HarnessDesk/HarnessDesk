@@ -92,7 +92,7 @@ export interface GoalRig {
    * is claimed — so setting `heads` before a claim is what a test uses to
    * shape that snapshot, and setting it again afterward is new dirt since.
    */
-  readonly heads: Map<string, { readonly at: string | null; readonly dirty: boolean; readonly dirtyFiles?: number | null; readonly dirtyPaths?: readonly string[] | null }>
+  readonly heads: Map<string, { readonly at: string | null; readonly dirty: boolean; readonly dirtyFiles?: number | null; readonly dirtyPaths?: readonly string[] | null; readonly trackedDirty?: boolean }>
   /** Checkouts whose `headOf` throws instead of answering — a git read that failed outright. */
   readonly headOfFails: Set<string>
   /** Every `commit_work` the engine asked the host to make, in order; each answers a fixed commit. */
@@ -237,7 +237,7 @@ export const goalRig = async (
     team, dir, peers, events: [] as string[], seats: new Map<string, SeatRecord>(), lanes: new Map<string, Lane>(),
     digests: new Map<string, string>(), providers: new Map<string, string>(), presentations: new Map<string, string>(),
     readableProviders: new Set<string>(), goals: new Map<string, string>(),
-    heads: new Map<string, { at: string | null; dirty: boolean; dirtyFiles?: number | null; dirtyPaths?: readonly string[] | null }>(),
+    heads: new Map<string, { at: string | null; dirty: boolean; dirtyFiles?: number | null; dirtyPaths?: readonly string[] | null; trackedDirty?: boolean }>(),
     headOfFails: new Set<string>(),
     commits: [] as { cwd: string; before: readonly string[]; message: string }[],
     commitPaths: ['notes.md'],
@@ -338,7 +338,8 @@ export const goalRig = async (
             return { ...card, state: 'claimed', claim: { runtime: runtime as RuntimeId, sessionId, at: Date.now(), dirtyPaths: dirtyOf(cwd), head: rig.heads.get(cwd)?.at ?? null } }
           }
           const kept = team.dirtyPathsOf(input.goal, card.id)
-          return card.claim && kept !== undefined ? { ...card, claim: { ...card.claim, dirtyPaths: kept } } : card
+          if (kept === undefined) return card
+          return card.claim ? { ...card, claim: { ...card.claim, dirtyPaths: kept } } : { ...card, finishedBeside: kept ?? [] }
         }),
       })
     }

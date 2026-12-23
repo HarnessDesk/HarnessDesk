@@ -26,7 +26,8 @@ export const carryCardWork = (before: readonly Intent[], next: readonly Intent[]
       const shared = old.claim.cwd && next.some((other) => other.id !== card.id && other.claim?.cwd && confirmed(other) &&
         sameCheckout(other.claim.cwd, old.claim!.cwd!))
       return { ...card, previousClaim: !shared && (card.state === 'open' || card.state === 'blocked')
-        ? { ...old.claim, releasedAt: Date.now() } : null }
+        ? { ...old.claim, releasedAt: Date.now() } : null,
+      ...(card.state === 'done' && old.claim.dirtyPaths?.length ? { finishedBeside: old.claim.dirtyPaths } : {}) }
     }
     if (!old.claim && card.claim) {
       const previous = old.previousClaim
@@ -44,7 +45,11 @@ export const carryCardWork = (before: readonly Intent[], next: readonly Intent[]
   }).map((card) => card.previousClaim && (card.state === 'done' || card.state === 'abandoned' ||
     retainedWorkExpired(card.previousClaim) || (card.previousClaim.cwd && claimed.some((one) =>
       one.id !== card.id && one.claim?.cwd && sameCheckout(one.claim.cwd, card.previousClaim!.cwd!),
-    ))) ? { ...card, previousClaim: null } : card)
+    ))) ? { ...card, previousClaim: null } : card).map((card) => {
+    if (!card.finishedBeside || card.state === 'done') return card
+    const { finishedBeside: _finishedBeside, ...open } = card
+    return open
+  })
   return carried.every((card, index) => card === next[index]) ? next : carried
 }
 
