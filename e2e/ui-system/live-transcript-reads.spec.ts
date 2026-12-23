@@ -91,14 +91,23 @@ test('a wide code block keeps keyboard scrolling when a list rewraps', async ({ 
   await page.mouse.wheel(0, -4000)
   await expect.poll(() => transcript.evaluate(el => el.scrollTop)).toBe(0)
   await snippet.evaluate(el => { el.scrollLeft = 170 })
-  const position = () => snippet.evaluate(el => el.getBoundingClientRect().top)
-  const top = await position()
-  expect(top).toBeGreaterThan(await transcript.evaluate(el => el.getBoundingClientRect().top))
+  const position = () => snippet.evaluate(el => {
+    // A slow run can show Thinking above the reply until more text arrives.
+    // Exclude that row's height when measuring movement from list reflow.
+    const view = el.closest('[data-live-transcript]')!
+    const work = view.querySelector('[data-testid="turn-work"]')!
+    const top = el.getBoundingClientRect().top - view.getBoundingClientRect().top
+    return { top, offset: top - work.getBoundingClientRect().height }
+  })
+  const before = await position()
+  expect(before.top).toBeGreaterThan(0)
   await reply(start + '\n\n- Continue')
   await expect(transcript.locator('li > p').first()).toBeVisible()
   await expect(snippet).toBeFocused()
   expect(await snippet.evaluate(el => el.scrollLeft)).toBe(170)
-  expect(Math.abs(await position() - top)).toBeLessThanOrEqual(1)
+  const after = await position()
+  expect(after.top).toBeGreaterThan(0)
+  expect(Math.abs(after.offset - before.offset)).toBeLessThanOrEqual(1)
   await page.keyboard.press('ArrowRight')
   await expect.poll(() => snippet.evaluate(el => el.scrollLeft)).toBeGreaterThan(170)
 })
