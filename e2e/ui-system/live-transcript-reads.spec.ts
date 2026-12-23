@@ -43,6 +43,27 @@ test('Tab continues from the same link when a streamed reference resolves before
   await expect(transcript.getByRole('link', { name: 'Next', exact: true })).toBeFocused()
 })
 
+test('a wide code block keeps keyboard scrolling when a list rewraps', async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 720 })
+  const reply = await streamingReply(page)
+  const start = ['- Run these commands', '  ```sh', '  echo ' + 'sample '.repeat(90), '  ```'].join('\n')
+  await reply(start)
+  const transcript = page.locator('[data-live-transcript]')
+  const snippet = transcript.locator('li pre')
+  await expect(snippet).toBeVisible()
+  await page.keyboard.press('Tab')
+  await transcript.getByRole('button', { name: 'Copy this code' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(snippet).toBeFocused()
+  await snippet.evaluate(el => { el.scrollLeft = 170 })
+  await reply(start + '\n\n- Continue')
+  await expect(transcript.locator('li > p').first()).toBeVisible()
+  await expect(snippet).toBeFocused()
+  expect(await snippet.evaluate(el => el.scrollLeft)).toBe(170)
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(() => snippet.evaluate(el => el.scrollLeft)).toBeGreaterThan(170)
+})
+
 test('rewrapping a list keeps the current column of a wide table in view', async ({ page }) => {
   await page.setViewportSize({ width: 920, height: 720 })
   const reply = await streamingReply(page)

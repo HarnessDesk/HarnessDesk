@@ -22,21 +22,21 @@ export const keepFocusVisible = (focused: Element): ((target: HTMLElement) => vo
   if (!scroller) return undefined
   const view = scroller.getBoundingClientRect()
   const before = focused.getBoundingClientRect()
-  const table = focused.closest<HTMLElement>('[data-table-scroll]')
+  const horizontal = '[data-table-scroll], pre[data-scroll-affordance]'
+  const table = focused.closest<HTMLElement>(horizontal)
   const columns = table?.getBoundingClientRect()
   const left = table?.scrollLeft
   const visible = visibleInTranscript(before, view, columns)
   return target => {
     if (target !== scroller.ownerDocument.activeElement || !scroller.contains(target)) return
-    // A list reflow can replace a wide table and reset its own scrollbar.
-    // Restore the reader's column before measuring the new cell position.
-    const current = target.closest<HTMLElement>('[data-table-scroll]')
+    // Rewrapping a list can replace the table or code scroller itself.
+    const current = target.closest<HTMLElement>(horizontal)
     if (current && current !== table && left !== undefined) current.scrollLeft = left
     if (!visible) return
     const box = target.getBoundingClientRect()
     const edge = scroller.getBoundingClientRect()
     const ring = focusOutset(target)
-    if (current && columns) {
+    if (current && current !== target && columns) {
       const bounds = current.getBoundingClientRect()
       const start = bounds.left - box.left + ring
       const end = box.right - bounds.right + ring

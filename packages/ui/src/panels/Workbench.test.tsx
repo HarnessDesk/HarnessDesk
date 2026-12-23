@@ -1554,7 +1554,7 @@ it('a page rail floats when the terminal pane the page keeps leaves the column t
 })
 
 it.each([
-  [900, 'content'], [1440, 'content'], [900, 'resize'],
+  [900, 'content'], [1440, 'content'], [900, 'resize'], [900, 'clipping'],
 ] as const)('puts floating Details away only when it covers the keyboard target starting at %ipx after %s', async (windowWidth, change) => {
   const sizes = new Map<Element, () => void>()
   if (change === 'resize') vi.stubGlobal('ResizeObserver', class {
@@ -1566,7 +1566,10 @@ it.each([
   const harness = rig(start => ({ ...start, navigation: { ...start.navigation, current: { kind: 'lead' } } }), { windowWidth })
   const Page = () => {
     useWorkDetails('destination:lead', <div>Details</div>)
-    return <div data-live-transcript><a href="/guide">Guide</a><a href="/report">Report</a></div>
+    return <div data-live-transcript>
+      <a href="/guide">Guide</a>
+      <div data-table-scroll={change === 'clipping' ? '' : undefined}><a href="/report">Report</a></div>
+    </div>
   }
   const draw = () => act(() => root.render(<StoreProvider store={harness.store}><Workbench sidebar={null} pageActive pages={<Page />} /></StoreProvider>))
   draw()
@@ -1574,6 +1577,11 @@ it.each([
   const rail = shell.querySelector('[data-frame-region="rail"]')!
   const guide = shell.querySelector<HTMLAnchorElement>('a[href="/guide"]')!
   const report = shell.querySelector<HTMLAnchorElement>('a[href="/report"]')!
+  const transcript = report.closest('[data-live-transcript]')!
+  transcript.getBoundingClientRect = () => new DOMRect(0, 0, 850, 500)
+  guide.getBoundingClientRect = () => new DOMRect(20, 80, 60, 20)
+  report.getBoundingClientRect = () => new DOMRect(740, 80, 90, 20)
+  report.parentElement!.getBoundingClientRect = () => new DOMRect(40, 45, 732, 100)
   const previous = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
   const focus = async (target: HTMLElement, front: Element) => {
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => front })
@@ -1592,18 +1600,19 @@ it.each([
     if (windowWidth > 900) act(() => harness.resizeWindow(900))
     expect(shell.dataset.railFloats).toBe('true')
     expect(shell.dataset.railOpen).toBe('true')
-    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => rail })
+    const front = (x: number) => change === 'clipping' && (x < 740 || x >= 772) ? transcript : rail
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: front })
     await act(async () => {
       if (change === 'resize') {
         harness.resizeWindow(850)
-        sizes.get(report.parentElement!)?.()
+        sizes.get(transcript)?.()
       } else report.parentElement!.append(document.createTextNode('More results'))
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     })
     draw()
     expect(shell.dataset.railOpen).toBe('false')
     expect(document.activeElement).toBe(report)
-    expect(sizes.has(report.parentElement!)).toBe(false)
+    expect(sizes.has(transcript)).toBe(false)
   } finally {
     if (change === 'resize') vi.unstubAllGlobals()
     if (previous) Object.defineProperty(document, 'elementFromPoint', previous)

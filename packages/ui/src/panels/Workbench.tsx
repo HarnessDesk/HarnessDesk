@@ -643,12 +643,15 @@ const useFloatingRail = (floating: boolean, shell: RefObject<HTMLDivElement | nu
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
         const target = transcriptKeyboardFocus(element)
-        if (!target?.closest('[data-live-transcript]')) return
+        const view = target?.closest('[data-live-transcript]')?.getBoundingClientRect()
+        if (!target || !view) return
         const box = target.getBoundingClientRect()
-        const x = box.left + box.width / 2, y = box.top + box.height / 2
-        const columns = target.closest('[data-table-scroll]')?.getBoundingClientRect()
-        if (columns && (x < columns.left || x >= columns.right)) return
-        const front = element.ownerDocument.elementFromPoint(x, y)
+        // A wide link can have its midpoint outside the visible column.
+        const clip = target.closest('[data-table-scroll]')?.getBoundingClientRect() ?? view
+        const left = Math.max(box.left, view.left, clip.left), right = Math.min(box.right, view.right, clip.right)
+        const top = Math.max(box.top, view.top, clip.top), bottom = Math.min(box.bottom, view.bottom, clip.bottom)
+        if (left >= right || top >= bottom) return
+        const front = element.ownerDocument.elementFromPoint((left + right) / 2, (top + bottom) / 2)
         if (front && element.querySelector('[data-frame-region="rail"]')?.contains(front)) held.current()
       })
     }

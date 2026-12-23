@@ -376,7 +376,8 @@ const markdownFocusTarget = (
 ): (() => HTMLElement | undefined) | undefined => {
   let selector: string
   let matches: (candidate: HTMLElement) => boolean
-  const codeCopy = `[data-code-block] button.${styles.codeCopy}`
+  let action: string | undefined
+  const codeCopy = `button.${styles.codeCopy}`
   if (focused.matches('a[href]')) {
     selector = 'a[href]'
     const href = focused.getAttribute('href')
@@ -396,18 +397,19 @@ const markdownFocusTarget = (
         return target && matches(target) ? target : undefined
       }
     }
-  } else if (focused.matches(codeCopy)) {
-    // A completed diagram uses the live CopyButton in place of the static
-    // button. It still occupies the same fence in the reply.
-    selector = codeCopy
-    const source = (button: Element) => button.closest('[data-code-block]')?.querySelector('pre code')?.textContent
-    const code = source(focused)
+  } else if (focused.matches(`${codeCopy}, pre[data-scroll-affordance]`)) {
+    // Match the plate before its action. A diagram is still one fence,
+    // even when it no longer shows a scrollable code sample.
+    selector = '[data-code-block]'
+    action = focused.matches(codeCopy) ? codeCopy : 'pre[data-scroll-affordance]'
+    const source = (plate: Element) => plate.querySelector('pre code')?.textContent
+    const code = focused.closest(selector)?.querySelector('pre code')?.textContent
     matches = candidate => appending || (code != null && source(candidate) === code)
-  } else if (focused.matches('button[data-copy-table]')) {
-    selector = 'button[data-copy-table]'
-    const table = (button: Element) => button.closest('[data-table-block]')?.querySelector('table')
-    const original = table(focused)
-    matches = candidate => appending || original?.isEqualNode(table(candidate) ?? null) === true
+  } else if (focused.matches('button[data-copy-table], [data-table-scroll]')) {
+    selector = '[data-table-block]'
+    action = focused.matches('[data-table-scroll]') ? '[data-table-scroll]' : 'button[data-copy-table]'
+    const original = focused.closest(selector)?.querySelector('table')
+    matches = candidate => appending || original?.isEqualNode(candidate.querySelector('table')) === true
   } else return undefined
 
   // Appending to the same source preserves the order of the blocks in
@@ -416,10 +418,12 @@ const markdownFocusTarget = (
   const itemIndex = item ? Array.from(host.querySelectorAll('li')).indexOf(item) : -1
   const controls = (scope: HTMLElement) => Array.from(scope.querySelectorAll<HTMLElement>(selector))
     .filter(control => control.closest('li') === scope.closest('li') && matches(control))
-  const index = controls(item && host.contains(item) ? item : host).findIndex(control => control === focused)
+  const original = focused.closest(selector)
+  const index = controls(item && host.contains(item) ? item : host).findIndex(control => control === original)
   return () => {
     const scope = itemIndex < 0 ? host : host.querySelectorAll('li')[itemIndex]
-    return scope && controls(scope)[index]
+    const match = scope && controls(scope)[index]
+    return action ? match?.querySelector<HTMLElement>(action) ?? undefined : match
   }
 }
 
@@ -548,6 +552,7 @@ export const Markdown = ({
     const previous = previousMarkup.current
     previousMarkup.current = { text, html: markup, links, hasDiagrams: diagrams.length > 0, streaming }
     if (previous?.html === markup) return
+    const focused = transcriptKeyboardFocus(host)
     let restorePosition: (() => void) | undefined
     if (previous?.streaming && !streaming && diagrams.length > 0) {
       restorePosition = keepReadingPosition(host)
@@ -557,6 +562,7 @@ export const Markdown = ({
       heldSlots.current = new Set(diagrams.flatMap(({ blockIndex }, index) => {
         const plate = oldPlates[blockIndex]
         if (!plate?.classList.contains(styles.diagramPlate!)) return []
+        if (focused?.matches('pre') && plate.contains(focused)) return [index]
         const { top, bottom } = plate.getBoundingClientRect()
         return top < viewportTop && bottom > viewportTop ? [index] : []
       }))
@@ -567,7 +573,6 @@ export const Markdown = ({
     }
     // Replacing the whole reply would discard keyboard focus on an
     // unchanged link or copy button when the next paragraph arrives.
-    const focused = transcriptKeyboardFocus(host)
     let restoreFocus: (() => void) | undefined
     if (previous && (previous.hasDiagrams || diagrams.length > 0 || focused)) {
       const before = host.ownerDocument.createElement('template')
