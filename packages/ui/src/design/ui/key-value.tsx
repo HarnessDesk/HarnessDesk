@@ -230,7 +230,10 @@ const KeyValue = ({
          word painted past its box. What holds a value inside is the value
          itself — `break-words` wraps a long word, and `kind="path"` cuts
          the middle of a path. */
-      variant === 'panel' ? columns === 2 ? 'grid-cols-[var(--summary-key)_minmax(0,1fr)_var(--summary-key)_minmax(0,1fr)]' : 'grid-cols-[var(--summary-key)_minmax(0,1fr)]' : columns === 2 ? 'grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]' : 'grid-cols-[auto_minmax(0,1fr)]',
+      /* A panel's key column keeps its drawn width (the key's own floor) and
+         grows for a longer name, up to half the list. A plugin or a tool names
+         its own facts, so no fixed column can hold every one of them. */
+      variant === 'panel' ? columns === 2 ? 'grid-cols-[fit-content(25%)_minmax(0,1fr)_fit-content(25%)_minmax(0,1fr)]' : 'grid-cols-[fit-content(50%)_minmax(0,1fr)]' : columns === 2 ? 'grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]' : 'grid-cols-[auto_minmax(0,1fr)]',
       className,
     )}
     {...props}
@@ -280,9 +283,11 @@ const KeyValueRow = ({
       className={cn(
         KEY_CLASS,
         variant === 'default' && 'min-w-20',
-        /* A key is the size of its value, one line: a smaller, wrapping key on
-           a taller value is what made a card's facts unreadable as pairs. */
-        variant === 'panel' && 'text-sm whitespace-nowrap',
+        /* A key is the size of its value, and one line for as long as half the
+           list holds it: a smaller, wrapping key on a taller value is what made
+           a card's facts unreadable as pairs. Past that it wraps, inside a long
+           word too, because the other end is on top of its value. */
+        variant === 'panel' && 'min-w-(--summary-key) text-sm wrap-anywhere',
         emphasis && 'font-medium text-(--hd-foreground)',
       )}
     >
