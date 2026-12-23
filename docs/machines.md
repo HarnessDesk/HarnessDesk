@@ -56,7 +56,8 @@ computer control and simulator control are unavailable in background mode.
 ## Reach it from your phone
 
 A phone can use this machine with no window open anywhere. It is off until you
-turn it on, on the machine, and stays as you left it when the host starts again.
+turn it on, and stays as you left it when the host starts again. Restoring a
+backup onto a background host changes neither this nor `account reachable`.
 
 ```sh
 harnessdesk-host phone on

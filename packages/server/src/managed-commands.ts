@@ -131,6 +131,8 @@ const pick = <T extends { readonly id: string }>(entries: readonly T[], id: stri
   return found[0]
 }
 
+/** How long a phone the person allowed has to be kept: it is one write away. */
+const PAIRED_WITHIN_MS = 30_000
 const NOT_PAIRED = 'No paired phone has that id. "harnessdesk-host phone list" shows them.'
 const withSignIn = (tiers: readonly PhoneTier[], on: boolean): PhoneTier[] => [...tiers.filter(tier => tier !== 'signIn'), ...(on ? ['signIn' as const] : [])]
 
@@ -165,19 +167,23 @@ const pair = async (host: HostConnection, io: CommandIo): Promise<number> => {
     }
     io.write('\nWaiting for the phone. Press Ctrl-C to stop waiting; the code stays valid.\n')
     const answered = new Set<string>()
-    let allowed: string | null = null
+    let allowed: { readonly id: string; readonly before: number | undefined; readonly at: number } | null = null
     for (;;) {
       if (gone) throw new Error('The host stopped.')
       if (!state.enabled) throw new Error('Phone access was turned off.')
-      const paired = allowed === null ? undefined : state.devices.find(device => device.id === allowed)
+      // A phone that pairs again is in the list from last time until its new record is kept, with what it could do then.
+      const paired = allowed === null ? undefined : state.devices.find(device => device.id === allowed?.id && device.createdAt !== allowed.before)
       if (paired) {
         io.write(`Paired "${printable(paired.name) || 'Phone'}".\n`)
         if (yes(await io.ask('Let it sign this machine\'s agents in too? [y/N] '))) {
-          await host.call('phone/device/update', { device: paired.id, tiers: withSignIn(paired.tiers, true) })
+          const kept = state.devices.find(device => device.id === paired.id)
+          if (!kept) { io.write('That phone was removed meanwhile.\n'); return 1 }
+          await host.call('phone/device/update', { device: kept.id, tiers: withSignIn(kept.tiers, true) })
           io.write('It can sign agents in. Take that back with "harnessdesk-host phone sign-ins <id> off".\n')
         }
         return 0
       }
+      if (allowed !== null && now() - allowed.at > PAIRED_WITHIN_MS) throw new Error('The phone went away before it was paired. Make a new code and try again.')
       const asking: PhoneLinkState['pending'][number] | undefined = state.pending.find(one => !answered.has(one.id))
       if (asking) {
         answered.add(asking.id)
@@ -185,9 +191,10 @@ const pair = async (host: HostConnection, io: CommandIo): Promise<number> => {
         const agreed = yes(await io.ask(`Allow "${printable(asking.name) || 'Phone'}"${again}? It can read, run and answer what agents do here. [y/N] `))
         // The phone's own wait may have ended while the question stood.
         if (!state.pending.some(one => one.id === asking.id)) { io.write('That phone stopped waiting. Make a new code and try again.\n'); return 1 }
+        const before = state.devices.find(device => device.id === asking.deviceId)?.createdAt
         state = await host.call(agreed ? 'phone/allow' : 'phone/deny', { id: asking.id })
         if (!agreed) { io.write('Not allowed.\n'); return 1 }
-        allowed = asking.deviceId
+        allowed = { id: asking.deviceId, before, at: now() }
         continue
       }
       const used = state.usedCodes.includes(code.id)

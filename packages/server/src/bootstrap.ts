@@ -850,6 +850,7 @@ export const createDefaultHost = (
     } } : {}),
     leadEnabled: options.leadEnabled === true,
     mobileEnabled: options.mobileEnabled === true,
+    headlessMachine: options.headlessMachine === true,
     ...(options.phoneLink ? { phoneLink: options.phoneLink } : {}),
     ...(options.leadMessagesTransport ? { leadMessagesTransport: options.leadMessagesTransport } : {}),
     ...(options.leadRuntimes ? { leadRuntimes: options.leadRuntimes } : {}),

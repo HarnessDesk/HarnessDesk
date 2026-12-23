@@ -45,6 +45,11 @@ const refuses = async (cipher, said) => {
     await host.call('app/features/set', { feature: 'mobile', enabled: true })
     assert.equal((await host.call('phone/state', {})).enabled, true)
     await host.call('app/features/set', { feature: 'mobile', enabled: false })
+    // A backup from a computer that phones reach does not open this one to them.
+    await host.call('backup/import', { backup: { kind: 'harnessdesk-backup', version: 1, exportedAt: 1, hostVersion: 'test', agents: [], transcripts: [], agentFolders: [],
+      preferences: { accountReachable: true, theme: 'dark' }, features: { version: 1, choices: { mobile: true } } } })
+    const { preferences } = await host.call('backup/export', {})
+    assert.deepEqual([(await host.call('app/features/read', {})).mobile, preferences.accountReachable, preferences.theme], [false, undefined, 'dark'])
   } finally { await host.dispose() }
 }
 if (process.env.HD_CASE === 'refused') {

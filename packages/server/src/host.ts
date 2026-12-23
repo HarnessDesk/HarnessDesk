@@ -418,6 +418,9 @@ import { ownedResumePreparation } from './session-resume.js'
 /** Preferences that are a choice about this machine: a backup neither carries nor restores them. */
 const MACHINE_PREFERENCES: ReadonlySet<string> = new Set([ProposedApiSwitch.PREFERENCE, PluginReloadSwitch.PREFERENCE, PLUGIN_INDEX_PREFERENCE])
 
+/** What a backup leaves alone on a background host besides: its person opens it to phones on the machine itself, never by restoring a file. */
+const REACH_PREFERENCES: ReadonlySet<string> = new Set(['accountReachable'])
+
 /** The values an effort control has carried; a legacy pick on a vanished control with one is not a model. */
 const LEGACY_EFFORT_WORDS: ReadonlySet<string> = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
 
@@ -725,6 +728,8 @@ export interface HostOptions {
   /** Launch default only; an explicit saved feature choice takes precedence. */
   readonly leadEnabled?: boolean
   readonly mobileEnabled?: boolean
+  /** A background host, with no window of its own. Restoring a backup never changes who can reach it. */
+  readonly headlessMachine?: boolean
   readonly phoneLink?: Omit<PhoneLinkOptions, 'home' | 'account'>
   /** Replaces the fixed provider destination for the Lead's model requests; tests script it, the app never sets it. */
   readonly leadMessagesTransport?: MessagesTransport
@@ -9636,6 +9641,8 @@ export class Host {
       }
       featureChoices = payload['choices']
     }
+    const headless = this.options.headlessMachine === true
+    if (headless) featureChoices = featureChoices.lead === undefined ? {} : { lead: featureChoices.lead }
     for (const feature of ['lead', 'mobile'] as const) {
       const enabled = featureChoices[feature]
       if (enabled !== undefined) await this.#features.set(feature, enabled)
@@ -9673,7 +9680,7 @@ export class Host {
     let preferences = featurePreferences
     const patch = Object.fromEntries(Object.entries(
       typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {},
-    ).filter(([key]) => !MACHINE_PREFERENCES.has(key)))
+    ).filter(([key]) => !MACHINE_PREFERENCES.has(key) && !(headless && REACH_PREFERENCES.has(key))))
     if (Object.keys(patch).length > 0) {
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()

@@ -100,7 +100,9 @@ backup import can replace it. Explicit Lead and Mobile choices live in
 travel only when the person exports a backup: the optional `features` sidecar
 contains acknowledged partial booleans, never launch defaults, pending intents,
 repair markers, provider keys or phone identities. Unknown or transitioning
-choices are omitted. Import validates the sidecar before any writes and applies
+choices are omitted. A background host leaves its own Mobile choice, and whether
+its account can be reached, as they are when a backup is restored onto it.
+Import validates the sidecar before any writes and applies
 choices through the live host lifecycle, so restoring an explicit On may open
 the corresponding lane below. Feature controls are desktop-only; phones and
 agent tools cannot change them. Local phone access adds a

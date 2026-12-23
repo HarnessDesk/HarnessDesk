@@ -105,6 +105,15 @@ test('the list says who needs a sign-in and never whose account an agent holds',
   assert.deepEqual([unread.state, unread.note], ['unknown', undefined])
 })
 
+test('an agent that cannot say whether it is signed in is not signed in again, unless it asked to be', async () => {
+  const { s, row, start } = rig({ status: { ...signedOut(DEVICE), unchecked: true } })
+  assert.equal((await row()).state, 'unknown')
+  assert.equal(refusal(await start()), 'agentUnavailable')
+  assert.deepEqual(s.logins, [])
+  s.needs = true
+  assert.equal(attemptOf(await start()).step, 'open')
+})
+
 test('an agent that has not run is started only when it is asked about alone', async () => {
   const { s, service } = rig({ agents: [agent({ resting: true })] })
   s.account = async () => { if (!s.started) throw new Error('Start the agent first.'); return s.status }

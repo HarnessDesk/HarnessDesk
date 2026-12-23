@@ -3,7 +3,7 @@ import { readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { plainCipher, unavailableCipher } from '../src/credentials.js'
+import { CredentialBroker, plainCipher, unavailableCipher } from '../src/credentials.js'
 import { HOST_KEY_FILE, accountCipher, hasHostKey, hostKeyCipher, lockedHostCipher, openHostKey } from '../src/host-key.js'
 import { tempDir } from './scratch.js'
 
@@ -89,4 +89,31 @@ test('a keystore whose sentence changes while it runs keeps saying the current o
   const seen = accountCipher(live)
   reason = 'Second reason.'
   assert.equal(seen?.unavailable, 'Second reason.')
+})
+
+test('a locked host refuses a new secret and keeps the one it holds', async () => {
+  const home = tempDir('hd-key-')
+  const file = join(home, 'credentials.json')
+  const key = await openHostKey(home, PASSPHRASE)
+  const open = new CredentialBroker(file, hostKeyCipher(key))
+  await open.put('agent-key', 'placeholder-key', 'alpha')
+  await open.put('other', 'placeholder-other', 'alpha')
+  await open.storeLead('anthropic', 'placeholder-lead')
+
+  const locked = new CredentialBroker(file, await lockedHostCipher(home))
+  await assert.rejects(locked.put('agent-key', 'placeholder-new', 'alpha'), /--unlock/)
+  await assert.rejects(locked.storeLead('anthropic', 'placeholder-new'), /--unlock/)
+  await assert.rejects(locked.addSignIn({ site: 'https://example.com', username: 'jane', password: 'placeholder' }), /--unlock/)
+  const secret = { name: 'token', label: 'Token', kind: 'bearer' as const }
+  await assert.rejects(locked.putPluginSecret('sample', secret, { kind: 'bearer', token: 'placeholder' }, 'person', ''), /--unlock/)
+  for (const view of [await locked.signIns(), await locked.pluginSecrets('sample', [secret])]) {
+    assert.deepEqual([view.available, view.protection], [false, 'Host passphrase, locked'])
+  }
+  // A change that is allowed writes the whole file again, so what a refusal dropped would be lost here.
+  await locked.forget('other')
+
+  const again = new CredentialBroker(file, hostKeyCipher(key))
+  await again.warm()
+  assert.deepEqual([again.peek('agent-key'), again.peek('other')], ['placeholder-key', undefined])
+  assert.equal(await again.resolveLead('anthropic'), 'placeholder-lead')
 })

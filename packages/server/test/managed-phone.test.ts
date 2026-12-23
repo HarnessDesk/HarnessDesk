@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 
-import { managedCommand, printable, type CommandIo } from '../src/managed-commands.js'
+import { HostConnection, managedCommand, printable, type CommandIo } from '../src/managed-commands.js'
 import { runningManagedHost } from '../src/managed-host.js'
 import { until } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
@@ -111,16 +111,17 @@ test('pairing from a terminal shows the code, asks before it lets the phone in, 
   await ok('start')
   await ok('phone', 'on')
   const port = await phonePort()
-  const attempt = async (answers: string[]) => {
+  const attempt = async (answers: string[], again?: PhoneSim) => {
     const asked: string[] = []
     let said = ''
     const io: CommandIo = { interactive: true, write: text => { said += text }, ask: async question => { asked.push(question); return answers.shift() ?? '' } }
     const done = managedCommand({ host: await runningManagedHost(home), command: 'phone', args: ['pair'], io })
     await until(() => /harnessdesk:\/\/\S+/.test(said))
-    const phone = await PhoneSim.fromCode(/harnessdesk:\/\/\S+/.exec(said)![0])
+    const fresh = await PhoneSim.fromCode(/harnessdesk:\/\/\S+/.exec(said)![0])
+    const phone = again ? await PhoneSim.create(again.key, fresh.offer) : fresh
     await phone.open(port, phone.offer!.deskPub)
     await phone.enroll(phone.offer!.enroll, 'Jane\u001b[2J’s \u202ephone')
-    return { code: await done, asked, said: () => said }
+    return { code: await done, asked, said: () => said, phone }
   }
   const no = await attempt([''])
   assert.equal(no.code, 1)
@@ -137,6 +138,15 @@ test('pairing from a terminal shows the code, asks before it lets the phone in, 
   const more = await attempt(['yes', 'y'])
   assert.equal(more.code, 0)
   assert.match(await ok('phone', 'list'), /\(read, run, answer, sign agents in\)/)
+
+  // The same phone again: it gets what is granted now, and nothing it held under its earlier pairing comes back.
+  const link = await HostConnection.open((await runningManagedHost(home))!)
+  try { await link.call('phone/device/update', { device: more.phone.id, tiers: ['read', 'screen'] }) } finally { link.close() }
+  const again = await attempt(['y', 'y'], more.phone)
+  assert.equal(again.code, 0)
+  assert.match(again.asked[0]!, /again\?/)
+  const listed = await ok('phone', 'list')
+  assert.match(listed.slice(listed.indexOf(more.phone.id)).split('\n').slice(0, 2).join(' '), /\(read, run, answer, sign agents in\)/)
 })
 
 test('the passphrase opens encrypted storage for one run, and a host without it refuses an account sign-in', { timeout: 120_000 }, async t => {

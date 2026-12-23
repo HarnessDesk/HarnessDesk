@@ -271,8 +271,10 @@ export class PhoneSignIns {
     await stopped
     const status = await this.#status(known, true).catch(() => null)
     if (!this.#stillOpen(attempt)) return
-    if (!status) throw new Refused('agentUnavailable', `${name} did not say whether it is signed in. Try again.`)
-    if (status.accounts.length > 0 && !this.ports.needsSignIn(known.runtime)) throw new Refused('signedIn', `${name} is signed in already.`)
+    // An agent that cannot say may hold a sign-in that works, and a new one would replace it.
+    const asksForOne = this.ports.needsSignIn(known.runtime)
+    if (!status || (status.unchecked && !asksForOne)) throw new Refused('agentUnavailable', `${name} did not say whether it is signed in. Try again.`)
+    if (status.accounts.length > 0 && !asksForOne) throw new Refused('signedIn', `${name} is signed in already.`)
     const way = status.signInMethods.find(method => method.id === attempt.way)
     if (!way || !finishesOnPhone(way)) throw new Refused('notFromPhone', `${name} cannot be signed in this way from a phone.`)
     this.ports.log('phone sign-in started', { id: attempt.id, device: attempt.phone, runtime: attempt.runtime, way: attempt.way })

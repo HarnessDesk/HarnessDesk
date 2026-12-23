@@ -19,7 +19,7 @@ harnessdesk-host phone sign-ins <id> off
 
 Taking it back, removing the phone or turning phone access off ends a sign-in that phone has open, on the connection it already holds.
 
-A phone cannot sign an agent out, replace a working sign-in, add a second account or store an API key. Those stay on the computer.
+A phone cannot sign an agent out, add a second account or store an API key. Those stay on the computer. The computer asks the agent before each start, and starts no sign-in for one that says it is signed in, or that cannot say. A check of Claude Code or Cursor that fails reads as signed out, so there a start goes ahead.
 
 ## Which agents
 
@@ -88,7 +88,7 @@ Every agent on the computer, in the computer's order.
 | --- | --- |
 | `signedIn` | It has an account, and nothing has said it stopped working |
 | `needed` | It has none, or its service asked for a new sign-in |
-| `unknown` | The computer has not asked it yet, or it did not answer |
+| `unknown` | The computer has not asked it yet, or it did not answer. A start is refused with `agentUnavailable` until it does |
 | `untracked` | The agent keeps its sign-in to itself, so the computer cannot say |
 | `unavailable` | Its program is missing or will not run |
 
