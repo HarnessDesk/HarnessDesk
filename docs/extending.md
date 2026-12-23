@@ -19,6 +19,8 @@ you write against.
 
 ## Writing a plugin
 
+See the [Plugin UI guide](plugin-ui.md) for a numbered desktop map, screenshots and a working first panel.
+
 A HarnessDesk plugin adds capabilities that **every** agent can use. It is a
 manifest and an `apply` function, and it never imports Cordis, never touches
 `fs` or `fetch` directly, and cannot widen its own reach at runtime.
@@ -957,45 +959,28 @@ room it gets.
 
 #### A slot, or a panel
 
-Without `mounts`, a contribution is drawn inline at its `slot` and stays there.
-
-Add `mounts` and it becomes a **panel** in the [panel
-system](interface.md#panels): it gets a tab of its own, the person can drag it
-between the areas you list, expand it to fill the content area or the window,
-collapse it and close it, and where they put it is remembered per project.
+For an inline contribution, omit `mounts` and choose one of the
+[five desktop slots](plugin-ui.md). A nonempty `mounts` list takes the
+contribution out of that slot and gives it a command instead.
 
 ```ts
 ctx.ui.register({
-  slot: 'sidebar.panel',
-  mounts: ['right', 'bottom'],   // the first is where it opens
+  slot: 'details.tab',
+  mounts: ['right'],
   label: 'Coverage',
   component: 'hd.panel',
-  data: { blocks: [...] },
+  data: { blocks: [{ type: 'markdown', text: '**86%** line coverage' }] },
 })
 ```
 
-Allowed dock destinations in `mounts` are `'sidebar'`, `'right'`, and
-`'bottom'` (`UiDock = Exclude<UiArea, 'main'>`). The `main` area holds
-conversations or rooms and is never an option for contributed panels.
+In a conversation, press ⌘K, choose `/coverage`, then press Return in
+the composer. The [right panel example](plugin-ui.md#6-right-panel)
+shows both steps. The required `slot` field alone does not open a tab.
 
-The list is a promise the renderer holds you to: a drag onto an area you did
-not name is refused, and the panel's move menu never offers one. Say what
-your panel is actually shaped for — a list belongs on an edge, a wide table
-does not belong in a 280px column — rather than naming all three.
-
-`slot` stays required, and stays meaningful: it is where the contribution is
-drawn by a build that does not know about panels, so an older HarnessDesk
-still shows something rather than nothing.
-
-A panel appears in ⌘K as *Show the &lt;label&gt; panel*, which is how a person
-opens it the first time. It is not docked automatically — a plugin that
-rearranged the window on install would be a plugin people uninstall.
-
-A panel whose plugin is not running says so, keeps its tab, and fills in when
-the plugin loads.
-
-Why the plugin declares the set rather than the app choosing a place — and what
-Codex does instead — is [the docking decision](decisions.md#a-plugin-declares-where-its-ui-may-dock).
+The protocol names `sidebar`, `right` and `bottom` as dock areas. The fixed
+desktop layout accepts panels that support `right`. Use `sidebar.panel`
+without mounts for a [folding sidebar row](plugin-ui.md#1-sidebar).
+For a full page, declare [an app](#a-screen-of-its-own).
 
 #### The thirteen blocks
 
@@ -1366,7 +1351,7 @@ plugin's `ctx.artifacts` lists it.
 
 ### A screen of its own
 
-Panels are data because most of what a plugin shows fits in nine blocks. A
+Panels use the desk’s built-in blocks. A
 plugin whose work needs a real interface, such as a timeline, a canvas or a
 form that changes as you type, can instead declare a screen of its own: a web
 page the desk shows as a destination, under **Apps** in the sidebar, with the

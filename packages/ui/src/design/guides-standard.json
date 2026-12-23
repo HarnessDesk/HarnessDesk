@@ -226,7 +226,11 @@
         "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
         "button[popover-trigger] Δ2": 1,
         "div[composer-track] \"GPT-6.2-Sol High\" Δ2": 1,
-        "div[composer-track] Δ2": 1
+        "div[composer-track] Δ2": 1,
+        "span[progress-fill] Δ2": 1,
+        "span[progress-mark] Δ2": 1,
+        "span[progress-track] Δ2": 1,
+        "span[progress] Δ2": 1
       },
       "overflow": {
         "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
@@ -1233,6 +1237,10 @@
         "section[tool-section] \"Plan No plan yet. Seat reco…\" Δ1": 1,
         "span[icon-tile] Δ2": 1,
         "span[inline-parts] \"Fix the worktree list dropp…\" Δ3": 1,
+        "span[progress-fill] Δ2": 1,
+        "span[progress-mark] Δ2": 1,
+        "span[progress-track] Δ2": 1,
+        "span[progress] Δ2": 1,
         "span[text] \"GPT-6.2-Sol\" Δ1": 1,
         "span[text] \"More\" Δ1": 1,
         "span[text] \"More\" Δ3": 1,

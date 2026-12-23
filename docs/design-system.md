@@ -374,7 +374,7 @@ Motion says where a thing came from and where it went, and nothing else. Three c
 
 ### Elevation
 
-What floats, and how far. A menu sits just off the surface; a dialog sits over the whole window and earns a deeper shadow because it has taken the window's attention. The dialog's is counted rather than chosen: every one of the app's six dialogs already drew the same `0 24px 60px / 0.3`. The menu's is wider and lighter than the `0 6px 24px / 0.16` the menus once clustered on, so the edge it draws stays soft around a rounder corner.
+What floats, and how far. A menu sits just off the surface; a dialog sits over the whole window and earns a deeper shadow because it has taken the window's attention. Both are lighter than the values the app once clustered on (`0 24px 60px / 0.3` for its six dialogs, `0 6px 24px / 0.16` for its menus): the scrim and the edge already separate the surface, so the shadow only has to say that it floats.
 
 | token | value |
 | --- | --- |
@@ -383,7 +383,7 @@ What floats, and how far. A menu sits just off the surface; a dialog sits over t
 | `--hd-shadow-raised` | `0 2px 10px rgba(0, 0, 0, 0.08)` |
 | `--hd-shadow` | `0 8px 28px rgba(0, 0, 0, 0.12)` |
 | `--hd-shadow-notice` | `0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 30px rgba(0, 0, 0, 0.08)` |
-| `--hd-shadow-lg` | `0 24px 60px rgba(0, 0, 0, 0.3)` |
+| `--hd-shadow-lg` | `0 16px 48px rgba(0, 0, 0, 0.2)` |
 
 ### Focus
 
@@ -547,8 +547,8 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-toggle-height-sm` | `18px` |
 | `--hd-board-column-width` | `280px` |
 | `--hd-surface-fill` | `rgb(255, 255, 255)` |
-| `--hd-surface-radius` | `14px` |
-| `--hd-surface-shadow` | `0 24px 60px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(9, 12, 17, 0.12)` |
+| `--hd-surface-radius` | `16px` |
+| `--hd-surface-shadow` | `0 16px 48px rgba(0, 0, 0, 0.2)` |
 | `--hd-scrim` | `rgba(7, 9, 14, 0.28)` |
 | `--hd-scrim-strong` | `color-mix(in srgb, rgba(7, 9, 14, 0.28), black 30%)` |
 | `--hd-palette-height` | `480px` |
@@ -3514,7 +3514,7 @@ before anyone edits the source.
 | `team-reconnecting` | 15 | 1 | 0 |
 | `plugin-unavailable` | 9 | 3 | 0 |
 | `width-1100` | 9 | 3 | 0 |
-| `width-720` | 18 | 2 | 0 |
+| `width-720` | 22 | 2 | 0 |
 | `team-overview` | 15 | 1 | 0 |
 | `team-run` | 16 | 1 | 0 |
 | `team-run-flow` | 11 | 7 | 0 |
@@ -3585,4 +3585,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 735 | 162 | 11 |
+| **total** | 739 | 162 | 11 |

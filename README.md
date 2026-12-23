@@ -118,7 +118,7 @@ One app at a time, and only the apps you allow. [Docs →](docs/computer-use.md)
   </picture>
 
 **Build the tool you are missing** <sup>Beta</sup><br/>
-A plugin can draw its own panel, give every agent a new tool, and stop for your yes. [Docs →](docs/extending.md)
+A plugin can draw its own panel, give every agent a new tool, and stop for your yes. [Plugin UI guide →](docs/plugin-ui.md) · [Developer guide →](docs/extending.md)
 
 </td>
 </tr>
