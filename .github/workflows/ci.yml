@@ -559,7 +559,7 @@ jobs:
           exit "$rc"
 
   # Only when the Mac VM proved nothing. xcode-27, because on an older Xcode the
-  # simulator suite skips itself and exits 0.
+  # simulator suite cannot run; SWIFT_TESTS_REQUIRED makes that a failure, not a skip.
   ios-native-tests:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci') && needs.mac-vm.outputs.swift != 'pass' && needs.mac-vm.outputs.swift != 'fail' }}
     name: Swift simulator tests
@@ -574,6 +574,8 @@ jobs:
       - name: Require Xcode 27
         run: xcodebuild -version | grep -E '^Xcode (2[7-9]|[3-9][0-9])'
       - run: node script/test-ios-control.mjs
+        env:
+          SWIFT_TESTS_REQUIRED: '1'
       - run: node script/test-mac-control.mjs
 
   verify:

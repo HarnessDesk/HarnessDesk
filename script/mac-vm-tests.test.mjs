@@ -75,6 +75,14 @@ test('a pass is read from the log even when the build itself ends as failed', as
   assert.doesNotMatch(lines.join('\n'), /test-key/)
 })
 
+test('a verdict line cut by the end of a page is read whole', async t => {
+  const line = `HDRESULT fail sha=${sha} steps=swift-mac`
+  for (const cut of [line.length - 'mac'.length, line.length]) assert.equal(verdict(line.slice(0, cut)), null)
+  assert.equal(verdict(`${line}\r\n`).steps, 'swift-mac')
+  const { run } = await service(t, { end: line })
+  assert.equal((await run()).steps, 'swift-mac', 'a finished log needs no last line break')
+})
+
 test('a failed test step is a failure, not an unproven run', async t => {
   const { run } = await service(t, { end: `HDRESULT fail sha=${sha} steps=swift-mac\n` })
   assert.deepEqual(await run(), { build: 'bld-1', passed: false, sha, steps: 'swift-mac' })
@@ -92,14 +100,16 @@ test('skipped Mac tests are not a pass', async t => {
 
 test('the VM script calls a skipped suite skipped', () => {
   for (const file of ['test-ios-control.mjs', 'test-mac-control.mjs']) {
-    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /log\('Skipping /, 'the word the VM script looks for')
+    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /log\(['`]Skipping /, 'the word the VM script looks for')
   }
   const script = installScript(sha)
-  const tail = script.slice(script.indexOf('if [ -n "$SKIPPED" ]'), script.indexOf('cd "$HOME"'))
+  const tail = script.slice(script.indexOf('[ -z "$SKIPPED" ] || FAILED'), script.indexOf('cd "$HOME"'))
   const say = (failed, skipped) => spawnSync('bash', [], { input: `COMMIT=${sha}\nFAILED="${failed}"\nSKIPPED="${skipped}"\n${tail}`, encoding: 'utf8' }).stdout
   assert.equal(verdict(say('', '')).passed, true)
   assert.equal(verdict(say('', 'Skipping iOS')), null)
-  assert.equal(verdict(say('smoke', 'Skipping iOS')), null, 'the skipped suite would read as passed')
+  assert.deepEqual(halves(verdict(say('smoke', 'Skipping iOS'))), { swift: 'unproven', app: 'fail' }, 'neither hides the other')
+  assert.equal(halves(verdict(say('swift-mac', 'Skipping iOS'))).swift, 'fail')
+  assert.equal(verdict(say('install', 'Skipping iOS')), null)
   for (const failed of ['swift-ios', 'build', 'smoke', 'swift-mac,install']) assert.equal(verdict(say(failed, '')).passed, false, failed)
   for (const failed of ['fetch', 'checkout', 'install']) assert.equal(verdict(say(failed, '')), null, `${failed} tested nothing`)
 })

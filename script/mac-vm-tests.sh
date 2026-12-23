@@ -48,13 +48,14 @@ fi
 
 # Only a test, the build or the smoke can fail a commit. A suite that skipped, or
 # a download that did not arrive, proves nothing: the reader ignores that verdict.
-if [ -n "$SKIPPED" ]; then VERDICT=skipped; else
-  case ",$FAILED," in
-    ,,) VERDICT=pass ;;
-    *,swift-*|*,build,*|*,smoke,*) VERDICT=fail ;;
-    *) VERDICT=unproven ;;
-  esac
-fi
+# A skip beside a failure is named with it, so neither one hides the other.
+[ -z "$SKIPPED" ] || FAILED="$FAILED${FAILED:+,}skipped"
+case ",$FAILED," in
+  ,,) VERDICT=pass ;;
+  *,swift-*|*,build,*|*,smoke,*) VERDICT=fail ;;
+  *,skipped,*) VERDICT=skipped ;;
+  *) VERDICT=unproven ;;
+esac
 [ -z "$SKIPPED" ] || echo "$SKIPPED"
 echo "HDRESULT $VERDICT sha=$COMMIT steps=${FAILED:-none}"
 cd "$HOME" && rm -rf "$WORK" "$LOGS"
