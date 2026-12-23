@@ -610,7 +610,6 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-ring-muted` | `rgb(52, 88, 240)` |
 | `--hd-left-row-h` | `calc(32px + 2px)` |
 | `--hd-left-row-gap` | `0px` |
-| `--hd-nav-radius` | `10px` |
 | `--hd-field-h` | `32px` |
 | `--hd-btn-h` | `32px` |
 | `--hd-field-h` | `32px` |

@@ -97,7 +97,7 @@
 --hd-code-number = rgb(0, 92, 197)
 --hd-code-operator = rgb(4, 87, 143)
 --hd-code-punctuation = rgb(89, 96, 105)
---hd-code-radius = 10px
+--hd-code-radius = 12px
 --hd-code-remove-fill = color-mix(in srgb, rgb(228, 68, 62) 12%, rgb(255, 255, 255))
 --hd-code-remove-word-fill = color-mix(in srgb, rgb(228, 68, 62) 28%, rgb(255, 255, 255))
 --hd-code-search-match = rgba(255, 191, 0, 0.4)
@@ -731,7 +731,7 @@
 --hd-code-number = rgb(121, 192, 255)
 --hd-code-operator = rgb(121, 192, 255)
 --hd-code-punctuation = rgb(139, 148, 158)
---hd-code-radius = 10px
+--hd-code-radius = 12px
 --hd-code-remove-fill = color-mix(in srgb, rgb(228, 68, 62) 12%, rgb(24, 24, 24))
 --hd-code-remove-word-fill = color-mix(in srgb, rgb(228, 68, 62) 28%, rgb(24, 24, 24))
 --hd-code-search-match = rgba(255, 191, 0, 0.32)
@@ -1365,7 +1365,7 @@
 --hd-code-number = rgb(0, 92, 197)
 --hd-code-operator = rgb(4, 87, 143)
 --hd-code-punctuation = rgb(89, 96, 105)
---hd-code-radius = 10px
+--hd-code-radius = 12px
 --hd-code-remove-fill = color-mix(in srgb, rgb(228, 68, 62) 12%, rgb(255, 255, 255))
 --hd-code-remove-word-fill = color-mix(in srgb, rgb(228, 68, 62) 28%, rgb(255, 255, 255))
 --hd-code-search-match = rgba(255, 191, 0, 0.4)
@@ -2004,7 +2004,7 @@
 --hd-code-number = rgb(121, 192, 255)
 --hd-code-operator = rgb(121, 192, 255)
 --hd-code-punctuation = rgb(139, 148, 158)
---hd-code-radius = 10px
+--hd-code-radius = 12px
 --hd-code-remove-fill = color-mix(in srgb, rgb(228, 68, 62) 12%, rgb(24, 24, 24))
 --hd-code-remove-word-fill = color-mix(in srgb, rgb(228, 68, 62) 28%, rgb(24, 24, 24))
 --hd-code-search-match = rgba(255, 191, 0, 0.32)
