@@ -140,6 +140,14 @@ export interface AuthMethod {
    * and the value never reaches the renderer again.
    */
   readonly flow: 'browser' | 'deviceCode' | 'external' | 'apiKey'
+  /**
+   * `browser` only: the page can be opened on another device than the one the
+   * agent runs on, and the sign-in still finishes — the command waits on its
+   * vendor, or takes a code the page shows. Absent when the page hands its
+   * result to an address on the agent's own machine, and when nobody has
+   * established which it is. A `deviceCode` flow is always this.
+   */
+  readonly anyDevice?: boolean
   /** `apiKey` only: where the user gets one. */
   readonly helpUrl?: string
   /** `apiKey` only: what the field is called, e.g. "DeepSeek API key". */

@@ -6,13 +6,20 @@ import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { accountCloudUrl, accountStayCloudUrl, runsFromCheckout } from './cloud-origin.js'
+import { ACCOUNT_USAGE, PHONE_USAGE, managedCommand } from './managed-commands.js'
 import type { ManagedDoor } from './managed-host.js'
+import { askLine, askSecret, interactive } from './terminal-input.js'
 
-const usage = `Usage: harnessdesk-host [start|status|stop] [options]
+const usage = `Usage: harnessdesk-host [command] [options]
 
 Start, inspect or stop one background host in its data directory.
 Run without a command to serve a foreground development host.
 Requires Node.js 22.19 or later.
+
+Commands:
+  start | status | stop     The background host
+${PHONE_USAGE}
+${ACCOUNT_USAGE}
 
 Options:
   -h, --help             Print this usage and exit
@@ -20,8 +27,9 @@ Options:
   --ui <directory>       Serve this UI directory
   --log-level <level>    Log level (debug or info; default: info)
   --codex-binary <path>  Use this runtime binary
-  --phone-link           Listen for paired phones (foreground only)
-  --phone-port <number>  Port for the phone link (default: HARNESSDESK_PHONE_PORT or 0)
+  --unlock               With start: ask for this host's passphrase, which opens its encrypted storage
+  --phone-link           Listen for paired phones (foreground only; use "phone on" for a background host)
+  --phone-port <number>  Port for the phone link (default: HARNESSDESK_PHONE_PORT, or the last one used)
   --phone-loopback       Also offer 127.0.0.1 in pairing codes
 `
 
@@ -29,8 +37,22 @@ const options = {
   help: { type: 'boolean', short: 'h' },
   port: { type: 'string' }, ui: { type: 'string' },
   'log-level': { type: 'string' }, 'codex-binary': { type: 'string' },
+  unlock: { type: 'boolean' }, 'local-only': { type: 'boolean' },
   'phone-link': { type: 'boolean' }, 'phone-port': { type: 'string' }, 'phone-loopback': { type: 'boolean' },
 } as const
+
+/** Asks for the passphrase on the terminal, or takes one line of standard input where there is none. */
+const unlockHost = async (home: string): Promise<Buffer> => {
+  const { PASSPHRASE_MIN, hasHostKey, openHostKey } = await import('./host-key.js')
+  if (await hasHostKey(home)) return openHostKey(home, await askSecret('Passphrase for this host: '))
+  if (process.stdin.isTTY) {
+    process.stderr.write(`Set a passphrase for this host's encrypted storage, at least ${PASSPHRASE_MIN} characters.\n` +
+      'You type it at each unlocked start. It is not kept anywhere, so it cannot be recovered.\n')
+  }
+  const passphrase = await askSecret('New passphrase: ')
+  if (process.stdin.isTTY && await askSecret('The same again: ') !== passphrase) throw new Error('The two passphrases differ. Nothing was set.')
+  return openHostKey(home, passphrase)
+}
 
 const here = dirname(fileURLToPath(import.meta.url))
 const main = async (): Promise<number> => {
@@ -45,15 +67,18 @@ const main = async (): Promise<number> => {
   const { values, positionals, tokens } = parsed
   if (values.help) { process.stdout.write(usage); return 0 }
   const command = positionals[0]
-  if (positionals.length > 1 || (command && !['start', 'status', 'stop', '__managed-serve'].includes(command))) {
+  const asking = command === 'phone' || command === 'account'
+  if ((positionals.length > 1 && !asking) || (command && !asking && !['start', 'status', 'stop', '__managed-serve'].includes(command)) ||
+    (values.unlock && command !== 'start' && command !== '__managed-serve') || (values['local-only'] && command !== 'account')) {
     throw new Error(usage)
   }
   const managed = command !== undefined
   if (managed && process.platform !== 'darwin' && process.platform !== 'linux') {
     throw new Error('The background host is available on Linux and macOS.')
   }
-  if (managed && (values['phone-link'] || values['phone-port'] || values['phone-loopback'])) {
-    throw new Error('Mobile is not available on this machine in background host mode.')
+  if (managed && values['phone-link']) throw new Error('Start the host, then turn phone access on with "harnessdesk-host phone on".')
+  if (managed && values['phone-port'] !== undefined && !/^\d{1,5}$/.test(values['phone-port']) || Number(values['phone-port'] ?? 0) > 65535) {
+    throw new Error('Give --phone-port a number up to 65535.')
   }
   const uiRoot = resolve(values.ui ?? (await stat(resolve(here, '../../ui')).catch(() => null)
     ? resolve(here, '../../ui') : resolve(here, '../../../ui/dist')))
@@ -61,8 +86,13 @@ const main = async (): Promise<number> => {
     async () => (JSON.parse(await readFile(resolve(here, '../../../desktop/package.json'), 'utf8')) as { version: string }).version) : '0.1.0'
   const home = resolve(process.env['HARNESSDESK_HOME'] ?? join(homedir(), managed ? '.harnessdesk-host' : '.harnessdesk'))
   if (managed) process.env['HARNESSDESK_HOME'] = home
+  if (asking) {
+    const { runningManagedHost } = await import('./managed-host.js')
+    return managedCommand({ host: await runningManagedHost(home), command, args: positionals.slice(1), localOnly: values['local-only'] === true,
+      io: { write: text => { process.stdout.write(text) }, interactive: interactive(), ask: askLine } })
+  }
 
-  const serveHost = async (management?: ManagedDoor) => {
+  const serveHost = async (management?: ManagedDoor, key?: Buffer) => {
     if (managed && !await stat(join(uiRoot, 'index.html')).then(info => info.isFile(), () => false)) {
       throw new Error('The host interface is missing. Install the complete archive.')
     }
@@ -70,6 +100,7 @@ const main = async (): Promise<number> => {
     const { recordCrash } = await import('./crash.js')
     const { openClientDoor } = await import('./client-door.js')
     const { serve } = await import('./server.js')
+    const { hostKeyCipher, lockedHostCipher } = await import('./host-key.js')
     process.on('uncaughtException', error => {
       try { recordCrash('uncaughtException', error) }
       finally { process.exit(1) }
@@ -78,9 +109,13 @@ const main = async (): Promise<number> => {
 
     const { host, logger, extensions } = createDefaultHost({
       stateDir: home, version, headlessMachine: managed,
+      // No keychain and no browser here: secrets need the person's passphrase, and a sign-in page is opened elsewhere.
+      ...(managed ? { credentialCipher: key ? hostKeyCipher(key) : await lockedHostCipher(home),
+        accountOpenExternal: () => Promise.reject(new Error('This host has no browser.')) } : {}),
       logLevel: values['log-level'] === 'debug' ? 'debug' : 'info',
       codexBinaryPath: values['codex-binary'] ?? null,
       leadEnabled: process.env['HARNESSDESK_LEAD'] === '1',
+      // Off on a background host until the person runs "phone on", which is remembered.
       mobileEnabled: !managed && (values['phone-link'] === true || process.env['HARNESSDESK_PHONE_LINK'] === '1'),
       phoneLink: { port: Number(values['phone-port'] ?? process.env['HARNESSDESK_PHONE_PORT'] ?? 0),
         includeLoopback: values['phone-loopback'] === true || process.env['HARNESSDESK_PHONE_LOOPBACK'] === '1' },
@@ -118,9 +153,13 @@ const main = async (): Promise<number> => {
   }
   if (managed) {
     const { managedHostCommand } = await import('./managed-host.js')
+    const { hasHostKey } = await import('./host-key.js')
     const commandIndex = tokens.find(token => token.kind === 'positional')?.index
     const args = process.argv.slice(2).filter((_argument, index) => index !== commandIndex)
-    return managedHostCommand({ command, home, version, entry: fileURLToPath(import.meta.url), args, serveHost })
+    return managedHostCommand({ command, home, version, entry: fileURLToPath(import.meta.url), args, serveHost,
+      ...(values.unlock ? { unlock: () => unlockHost(home) } : {}),
+      started: async () => values.unlock || !await hasHostKey(home).catch(() => true) ? undefined
+        : 'It is locked: its encrypted storage stays closed until it is started with --unlock.' })
   }
 
   const running = await serveHost()

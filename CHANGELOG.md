@@ -5,6 +5,12 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
+## Unreleased
+
+- **Reach a computer with no screen from your phone.** On a machine that runs the HarnessDesk host, such as a Linux server, `harnessdesk-host phone on` and `harnessdesk-host phone pair` show a code to scan. The terminal asks before the phone is let in, and `phone list` and `phone remove` show and end what is paired. It is off until you turn it on.
+- **Use that computer from anywhere.** `harnessdesk-host account sign-in` and `account reachable on` let your phone reach it away from its network, with no port to open. This needs encrypted storage: start the host with `--unlock` and type a passphrase, which is never kept on the machine. Without it, the host refuses to sign in rather than store the secret unprotected.
+- **Sign an agent in from your phone.** For a phone you allow, the phone opens the agent's own sign-in page and carries the code, and the sign-in stays on the computer. It works for Codex, Claude Code, Cursor and the newer Grok Build. The phone app needs an update before it shows this.
+
 ## 0.8.0-beta.2 — 2026-12-24
 
 A small beta, mostly about looks. If you are on 0.8.0-beta.1 with Updates to get set to Beta, it arrives by itself; this is the first update sent from one beta to the next.

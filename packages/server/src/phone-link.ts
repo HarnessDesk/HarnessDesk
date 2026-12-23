@@ -40,6 +40,8 @@ export interface PhoneLinkControl {
   onChange(listener: () => void): () => void
   /** What this computer's apps on a phone reach through the link: the phone, its media lane, the `screen` topic. */
   readonly screen: PhoneScreenLink
+  /** What signing agents in from a phone reaches: whether that phone still may, and the `signIns` topic. */
+  readonly signIns: import('./phone-signin.js').PhoneSignInLink
 }
 
 /**
@@ -156,6 +158,13 @@ export const PHONE_POLICY: PhonePolicy = {
     // Plugins' notes, and muting one on the phone that asks: what this phone is told, so read.
     'phone/cards/notes': 'read',
     'phone/cards/mute': 'read',
+    // Signing this computer's agents in (docs/phone-sign-in.md). It changes whose account the work is billed to and who
+    // can read it, for everyone who uses this computer, and nothing else a phone may do does that. So it is a tier of
+    // its own that no phone has by default, reading included: which agents want a sign-in is nobody else's to know.
+    'phone/signin/list': 'signIn',
+    'phone/signin/start': 'signIn',
+    'phone/signin/code': 'signIn',
+    'phone/signin/cancel': 'signIn',
   },
   // `screenState` carries no state, only that `screen/state` may read differently now (a desk switch, a grant, a lock,
   // or a phone's own Use apps): read-tier, so a phone not yet allowed hears the change that allows it.
@@ -164,7 +173,8 @@ export const PHONE_POLICY: PhonePolicy = {
   // differently now (the account, Reachable, a link, a phone's own report), so a phone asks `phone/alerts/read` again.
   // `cards` names only the plugins whose cards changed (`{ v: 1, plugins }`), at most once a second; a phone reads them.
   // `notes` carries nothing (`{ v: 1 }`): a plugin sent a note, or one went, or a mute moved; a phone reads its own.
-  topics: { lead: 'read', workspace: 'read', notices: 'read', presence: 'read', screen: 'screen', screenState: 'read', thread: 'read', alerts: 'read', cards: 'read', notes: 'read' },
+  // `signIns` carries nothing (`{ v: 1 }`), least of all a page or a code: `phone/signin/list` reads differently now.
+  topics: { lead: 'read', workspace: 'read', notices: 'read', presence: 'read', screen: 'screen', screenState: 'read', thread: 'read', alerts: 'read', cards: 'read', notes: 'read', signIns: 'signIn' },
   // A phone the person allows can answer a card, which is what a phone is for; the window can narrow it later.
   defaultTiers: ['read', 'run', 'answer'],
 }
@@ -269,10 +279,13 @@ const PHONE_DEVICE_METHODS = new Set([
   'phone/unpair', 'phone/alerts/read',
   // A phone reads its own notes and mutes a plugin for itself only.
   'phone/cards/notes', 'phone/cards/mute',
+  // A sign-in belongs to the phone that started it.
+  'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel',
   'screen/state', 'screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
 ])
 /** Methods about the asking phone itself: the link names it as `phone`, over anything the phone sent. */
-const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute'])
+const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute',
+  'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel'])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,
   label: device.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 40) || 'Phone',
@@ -350,6 +363,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     try { parsed = parseClientMessage({ id: 0, method, params: params ?? {} }) } catch (error) {
       // The screen's contract names its own refusal, and never echoes what was sent: input can carry a password.
       if (method.startsWith('screen/')) throw new PhoneCallError('badInput', 'The request is not valid.')
+      // A pasted sign-in code is in these params, so what was wrong with them is not said.
+      if (method.startsWith('phone/signin/')) throw new PhoneCallError('badRequest', 'The request is not valid.')
       throw new PhoneCallError('badRequest', error instanceof Error ? error.message : String(error))
     }
     try {
@@ -738,6 +753,14 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       publish: event => service.publish('screen', event),
       onDevicesChanged: listener => service.onChange(change => { if (change === 'devices') listener() }),
       paired: () => service.devices().length,
+    },
+    signIns: {
+      device: id => {
+        const device = service.devices().find(known => known.id === id)
+        return device ? { id: device.id, tiers: device.tiers } : null
+      },
+      onDevicesChanged: listener => service.onChange(change => { if (change === 'devices') listener() }),
+      publish: () => { if (!closed) service.publish('signIns', { v: 1 }) },
     },
   }
   // A phone paired or removed changes who a push goes to, and what each phone is told about alerts. One that has just

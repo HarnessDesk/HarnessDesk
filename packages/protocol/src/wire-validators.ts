@@ -3,6 +3,7 @@ import { signInSite } from './browser-access.js'
 import { PLUGIN_SECRET_NAME, readPluginSecretValue, type PluginSecretValue } from './plugin-secrets.js'
 import { validPhonePhotos } from './phone.js'
 import { PHONE_CARD_BUTTON, PHONE_CARD_MEDIA_PIECE_BYTES, PHONE_CARD_NAME } from './phone-cards.js'
+import { PHONE_SIGN_IN_CODE_LIMIT } from './phone-signin.js'
 import { sendAtProblem } from './session.js'
 import { LEAD_STAGES } from './lead-stage.js'
 import { SIMULATOR_UDID } from './ios.js'
@@ -1307,7 +1308,7 @@ const planBudgetInputValidator = shape({
   currency: isString,
 })
 
-const phoneTier = literalUnion('read', 'run', 'answer', 'screen')
+const phoneTier = literalUnion('read', 'run', 'answer', 'screen', 'signIn')
 
 /*
  * The phone screen's bounds (docs/phone-screen.md). A refusal never repeats what was sent: text events carry
@@ -1493,6 +1494,10 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/cards/answer': phoneShape({ ask: phoneText(64), yes: isBoolean }),
   'phone/cards/notes': phoneShape({ device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'phone/cards/mute': phoneShape({ plugin: phoneText(128), muted: isBoolean, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'phone/signin/list': phoneShape({ agent: optional(phoneText(200)), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'phone/signin/start': phoneShape({ agent: phoneText(200), way: phoneText(200), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'phone/signin/code': phoneShape({ id: phoneText(64), code: phoneText(PHONE_SIGN_IN_CODE_LIMIT), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'phone/signin/cancel': phoneShape({ id: phoneText(64), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/read': phoneShape({ refreshUsage: optional(isBoolean) }),
   'workspace/sessions/list': phoneShape({ archived: optional(isBoolean), cursor: optional(phoneText(2048)), limit: optional(phonePageLimit) }),
   'workspace/team/start': phoneShape({ goal: phoneText(4000), project: phoneText(120), flow: literalUnion('plan') }),

@@ -2,9 +2,9 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
-/** `screen` (this computer's apps on the phone) is never a default tier: the person grants it per phone. */
-export type PhoneTier = 'read' | 'run' | 'answer' | 'screen'
-export const PHONE_TIERS: readonly PhoneTier[] = ['read', 'run', 'answer', 'screen']
+/** `screen` (this computer's apps on the phone) and `signIn` (its agents' accounts) are never default tiers: the person grants each per phone. */
+export type PhoneTier = 'read' | 'run' | 'answer' | 'screen' | 'signIn'
+export const PHONE_TIERS: readonly PhoneTier[] = ['read', 'run', 'answer', 'screen', 'signIn']
 
 export interface Device {
   readonly id: string

@@ -50,6 +50,107 @@ changing its launcher link, then start the replacement.
    there. If the host is installed and stopped, you can choose **Start**.
 
 Closing the window leaves work running on the host. A dropped tunnel reconnects
-when SSH is reachable again. The host binds only to loopback. Mobile,
-native computer control, simulator control, and features that need the desktop
-encrypted credential store are unavailable in background mode.
+when SSH is reachable again. The window's port binds only to loopback. Native
+computer control and simulator control are unavailable in background mode.
+
+## Reach it from your phone
+
+A phone can use this machine with no window open anywhere. It is off until you
+turn it on, on the machine, and stays as you left it when the host starts again.
+
+```sh
+harnessdesk-host phone on
+harnessdesk-host phone pair
+```
+
+`phone pair` draws a code in the terminal. Scan it with the HarnessDesk app,
+then answer the question the terminal asks before the phone is let in. The code
+works once, for ten minutes. In a script, with no terminal, it prints the link
+only, and you answer with `phone allow <id>`.
+
+| Command | What it does |
+| --- | --- |
+| `phone on`, `phone off` | Listens for phones, or stops. Off ends every connection and keeps the pairings |
+| `phone pair` | Shows a pairing code and asks before the phone is let in |
+| `phone list` | Paired phones, what each may do, and phones waiting for an answer |
+| `phone allow <id>`, `phone deny <id>` | Answers a waiting phone |
+| `phone remove <id>` | Forgets a phone and ends the connection it holds. It needs a new code to return |
+| `phone sign-ins <id> on`, `off` | Lets that phone sign this machine's agents in, or stops it |
+| `phone repair` | Turns Mobile and Lead off after a change that did not finish |
+
+`<id>` is an id from `phone list`, or its first characters. The host must be
+running for all of them.
+
+**On the same network,** the phone connects to the port `phone on` prints.
+`start --phone-port <number>` picks the port and `start --phone-loopback` adds
+`127.0.0.1` to the code, for a phone simulator or a tunnel. The host listens on
+every network the machine has. A server with a public address therefore offers
+that port to the internet. Only a paired phone, or one with a live pairing code,
+gets past the handshake, but keep the port closed in the machine's firewall
+unless you mean to use it.
+
+**From anywhere else,** use your HarnessDesk account. The host makes one
+connection out, so no port has to be open. This needs encrypted storage, below.
+
+```sh
+harnessdesk-host stop
+harnessdesk-host start --unlock
+harnessdesk-host account sign-in
+harnessdesk-host account reachable on
+harnessdesk-host phone on
+harnessdesk-host phone pair
+```
+
+`account sign-in` prints a page and a short code. Open the page on any device,
+check that it shows the same code, and approve. `account status` says who the
+host is signed in as, `account cancel` ends a sign-in that is waiting, and
+`account sign-out` signs it out; add `--local-only` when the account cannot be
+reached. Signing in does not turn on `reachable`, and `reachable` does not turn
+on `phone`: each is its own choice.
+
+## Encrypted storage
+
+A desktop keeps secrets under the system keychain. A machine with no screen
+usually has none that is open, so a background host asks you for a passphrase
+instead:
+
+```sh
+harnessdesk-host start --unlock
+```
+
+The first time, it sets the passphrase, at least 12 characters. After that only
+the same one opens the storage. You type it at each unlocked start; a script can
+give it as one line of standard input. It is never an argument, an environment
+variable or a file, and it cannot be recovered. The machine keeps a salt and a
+check value in `host-key.json`. The key itself is in the host's memory while the
+host runs.
+
+A host started without `--unlock` is **locked**, and **Start** in Settings ›
+Machines starts it that way too. A locked host writes no secret in the clear and
+leaves what is sealed as it is. The host does not start by itself after the
+machine restarts: start it again, with `--unlock` if you use what needs it.
+
+| | Unlocked | Locked, or no passphrase set |
+| --- | --- | --- |
+| Sessions, agents already signed in | Yes | Yes |
+| Phones on the same network, pairing them | Yes | Yes |
+| Signing agents in from a phone | Yes | Yes. The agent keeps its own sign-in |
+| HarnessDesk account, phones away from the network | Yes | Refused, and it says how to unlock |
+| API keys you give HarnessDesk | Yes | Refused |
+
+**What it protects.** Someone who copies the disk, a snapshot or a backup cannot
+open what is sealed without the passphrase. It does not protect against a program
+that runs as the same user while the host is unlocked, and the agents are such
+programs. Give the host a user of its own to keep the machine's other programs out.
+
+If you forget the passphrase, stop the host, move `host-key.json` and the
+`.sealed` files out of its data directory, set a new passphrase, and sign in
+again. Remove the old computer from your account page.
+
+## Sign its agents in
+
+An agent on the machine signs in with its own tool, there. `ssh` in and run its
+command, or let a paired phone do it: turn on `phone sign-ins <id>` for that
+phone, and it can open the vendor's page and carry the code. Not every agent can
+be signed in this way. [Signing agents in from your phone](phone-sign-in.md)
+lists which can and what the phone is shown.

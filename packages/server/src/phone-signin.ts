@@ -1,0 +1,483 @@
+import { randomBytes } from 'node:crypto'
+import type {
+  AccountStatus, AgentEvent, AuthMethod, LoginStart, PhoneSignInAgent, PhoneSignInAnswer, PhoneSignInAttempt,
+  PhoneSignInList, PhoneSignInProblem, PhoneSignInState, PhoneSignInStep, PhoneTier, RuntimeId,
+} from '@harnessdesk/protocol'
+import { scrub } from './phone-redact.js'
+
+/**
+ * Signing this computer's agents in from a paired phone (`docs/phone-sign-in.md`).
+ *
+ * The agent's own sign-in runs here, through the same `runtime/login` the window uses, and what it makes stays where
+ * the agent keeps it. This service stands between that flow and one phone: it hands the page and the code to the phone
+ * that asked, carries a pasted code back, and says how it ended. Nothing it holds is written down.
+ *
+ * What it decides itself:
+ *
+ * - **Whose it is.** Only the phone that started a sign-in is given its page and code, and only it may continue or
+ *   cancel it. Another phone hears that the agent is busy.
+ * - **Whether that phone still may.** The link checks the tier when a request arrives; a sign-in outlives its request,
+ *   so the grant is asked for again whenever this service comes back from the agent, and on every change of a phone.
+ * - **When it is over.** A sign-in nobody finishes is stopped after `SIGN_IN_WAIT_MS`. A phone that drops off the
+ *   network does not end it: opening the vendor's page is what sends the phone's app to the background.
+ */
+
+/** How long a sign-in stays open for the person. Vendors' own codes last about as long. */
+export const SIGN_IN_WAIT_MS = 15 * 60_000
+/** How long the phone that started it can still read how it ended. */
+export const SIGN_IN_KEPT_MS = 10 * 60_000
+/** `start` answers with the page when it is known by then, and with `starting` otherwise. */
+const START_ANSWER_MS = 8_000
+/** A phone waits on the list, so one silent agent may not hold up the others. */
+const READ_DEADLINE_MS = 6_000
+/** Starting an agent to ask it takes longer than asking one that runs. */
+const CHECK_DEADLINE_MS = 20_000
+const CODE_SHOWN_LIMIT = 64
+const URL_LIMIT = 8_192
+
+/** One agent as the host knows it, in the words the desk already shows. */
+export interface PhoneSignInRuntime {
+  readonly runtime: RuntimeId
+  readonly name: string
+  readonly brand?: string
+  /** False when the agent keeps its sign-in to itself (`capabilities.account`). */
+  readonly tracked: boolean
+  /** False when its adapter drives no sign-in, or cannot end one it started. */
+  readonly drivable: boolean
+  /** Its program is missing or will not run. */
+  readonly unavailable: boolean
+  /** It has not run since the host started, so its account may not be known. */
+  readonly resting: boolean
+  /** The command that signs it in from a terminal. */
+  readonly command?: string
+}
+
+export interface PhoneSignInPorts {
+  runtimes(): readonly PhoneSignInRuntime[]
+  account(runtime: RuntimeId): Promise<AccountStatus>
+  /** What the host has learned since: a turn refused for want of a sign-in, a usage read that asked for one. */
+  needsSignIn(runtime: RuntimeId): boolean
+  ensureStarted(runtime: RuntimeId): Promise<void>
+  login(runtime: RuntimeId, method: string): Promise<LoginStart | null>
+  cancelLogin(runtime: RuntimeId, loginId: string): Promise<unknown>
+  submitCode(runtime: RuntimeId, loginId: string, code: string): Promise<unknown>
+  /** Never the page, the code or what a person typed. */
+  log(message: string, fields: Record<string, unknown>): void
+  readonly now?: () => number
+  readonly startAnswerMs?: number
+  readonly waitMs?: number
+}
+
+/** What the phone link gives this service while it runs. */
+export interface PhoneSignInLink {
+  device(id: string): { readonly id: string; readonly tiers: readonly PhoneTier[] } | null
+  onDevicesChanged(listener: () => void): () => void
+  /** Tells phones with `signIn` that the list reads differently now. It carries nothing else. */
+  publish(): void
+}
+
+type LoginEnd = Extract<AgentEvent, { type: 'account/loginCompleted' }>
+
+interface Attempt {
+  readonly id: string
+  readonly runtime: RuntimeId
+  readonly phone: string
+  readonly way: string
+  readonly expiresAt: number
+  step: PhoneSignInStep
+  loginId: string | null
+  url?: string
+  code?: string
+  takesCode: boolean
+  codeRefused: boolean
+  error?: string
+  endedAt: number | null
+  /** What the agent said of a flow before `login` had answered with its id. */
+  readonly early: Map<string, LoginEnd | 'code'>
+  timer: ReturnType<typeof setTimeout> | null
+  /** Why it was refused before it began; `start` answers with this instead of an attempt. */
+  refused?: Refused
+  /** Settles when the page is known or the attempt is over. */
+  readonly settled: Promise<void>
+  readonly settle: () => void
+}
+
+class Refused extends Error {
+  constructor(readonly code: PhoneSignInProblem, message: string) { super(message) }
+}
+
+const badCaller = (): Error => Object.assign(new Error('Only a paired phone can ask this.'), { wireCode: 'badInput' })
+const notAllowed = (): Error => Object.assign(new Error('This phone was not allowed to do that.'), { wireCode: 'tierNotGranted' })
+
+/** A way a phone can finish: the code is typed on any device, or the adapter says its page may be opened on another. */
+export const finishesOnPhone = (method: AuthMethod): boolean =>
+  method.flow === 'deviceCode' || (method.flow === 'browser' && method.anyDevice === true)
+
+/** The vendor's page as a phone may open it: https, with nothing in it that signs in by itself. */
+const pageOf = (url: string | undefined): string | null => {
+  if (!url || url.length > URL_LIMIT) return null
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.href : null
+  } catch { return null }
+}
+
+const within = async <T>(work: Promise<T>, ms: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('It did not answer in time.')), ms)
+      timer.unref?.()
+    })])
+  } finally { clearTimeout(timer) }
+}
+
+export class PhoneSignIns {
+  #link: PhoneSignInLink | null = null
+  #detach: (() => void) | null = null
+  /** Every sign-in started from a phone: open ones, and ended ones while their phone may still ask. */
+  readonly #attempts = new Map<string, Attempt>()
+
+  constructor(private readonly ports: PhoneSignInPorts) {}
+
+  #now(): number { return (this.ports.now ?? Date.now)() }
+
+  /** The link is up. The returned function is for when it goes: Mobile off, or the host closing. */
+  attach(link: PhoneSignInLink): () => void {
+    this.#detach?.()
+    this.#link = link
+    const off = link.onDevicesChanged(() => this.#devicesChanged())
+    const detach = () => {
+      off()
+      if (this.#link !== link) return
+      this.#link = null
+      this.#detach = null
+      this.close()
+    }
+    this.#detach = detach
+    return detach
+  }
+
+  /** Ends every open sign-in and forgets the rest. */
+  close(): void {
+    for (const attempt of [...this.#attempts.values()]) this.#drop(attempt, 'link')
+  }
+
+  /** What the agents say of their sign-ins, from the host's event stream. */
+  observe(runtime: RuntimeId, event: AgentEvent): void {
+    if (event.type === 'account/loginCompleted') {
+      const attempt = this.#openOn(runtime)
+      if (!attempt) return
+      if (attempt.loginId === null) {
+        // Some agents finish before `login` has answered with the flow's name.
+        if (event.loginId !== null) attempt.early.set(event.loginId, event)
+        return
+      }
+      if (event.loginId === attempt.loginId) this.#completed(attempt, event)
+      // The agent cannot say which flow it was, and it is signed in: this one has nothing left to do.
+      else if (event.loginId === null && event.success) void this.#end(attempt, 'done', undefined, true)
+      return
+    }
+    if (event.type === 'account/loginAwaitsCode') {
+      const attempt = this.#openOn(runtime)
+      if (!attempt) return
+      if (attempt.loginId === null) {
+        if (!attempt.early.has(event.loginId)) attempt.early.set(event.loginId, 'code')
+        return
+      }
+      if (event.loginId !== attempt.loginId) return
+      attempt.takesCode = true
+      attempt.codeRefused = event.refused === true
+      attempt.step = 'open'
+      this.#publish()
+      return
+    }
+    // Who an agent is signed in as moved, whoever moved it.
+    if (event.type === 'account/changed' && !event.background) this.#publish()
+  }
+
+  async list(params: { readonly agent?: string; readonly phone?: string }): Promise<PhoneSignInList> {
+    const phone = this.#caller(params.phone)
+    const runtimes = this.ports.runtimes().filter(one => params.agent === undefined || String(one.runtime) === params.agent)
+    const agents = await Promise.all(runtimes.map(async one => {
+      const read = await this.#read(one, params.agent !== undefined)
+      return this.#row(one, read, phone)
+    }))
+    // Reading can take seconds, and the phone may have been removed in them.
+    this.#caller(params.phone)
+    return { agents }
+  }
+
+  async start(params: { readonly agent: string; readonly way: string; readonly phone?: string }): Promise<PhoneSignInAnswer> {
+    const phone = this.#caller(params.phone)
+    const known = this.ports.runtimes().find(one => String(one.runtime) === params.agent)
+    if (!known) return { problem: 'This computer has no such agent now.', code: 'agentUnavailable' }
+    const open = this.#openOn(known.runtime)
+    if (open && open.phone !== phone) return { problem: `Another phone is signing ${this.#name(known)} in.`, code: 'busy' }
+    if (open && open.way === params.way) return this.#answerWhenKnown(open)
+    // A second way replaces the first: the agent holds one sign-in at a time.
+    const stopped = open ? this.#end(open, 'failed', 'You started another sign-in.', true) : undefined
+    // Taken before anything is awaited, so two requests cannot both start one.
+    const attempt = this.#begin(known.runtime, phone, params.way)
+    void this.#run(attempt, known, stopped).catch((error: unknown) => {
+      if (attempt.endedAt !== null) return
+      // What the agent says goes to the phone that asked, without paths, addresses or keys.
+      const said = scrub(error instanceof Error ? error.message : String(error), 300)
+      if (error instanceof Refused) attempt.refused = error
+      void this.#end(attempt, 'failed', said || 'The sign-in could not be started.', true)
+    })
+    return this.#answerWhenKnown(attempt)
+  }
+
+  async code(params: { readonly id: string; readonly code: string; readonly phone?: string }): Promise<PhoneSignInAnswer> {
+    const phone = this.#caller(params.phone)
+    const attempt = this.#own(params.id, phone)
+    if (!attempt || attempt.endedAt !== null) return this.#over(attempt)
+    if (!attempt.takesCode || attempt.step !== 'open' || attempt.loginId === null) {
+      return { problem: 'This sign-in is not waiting for a code now.', code: 'codeNotTaken' }
+    }
+    attempt.step = 'checking'
+    attempt.codeRefused = false
+    this.#publish()
+    try {
+      await this.ports.submitCode(attempt.runtime, attempt.loginId, params.code.trim())
+    } catch {
+      // The agent's own words are not passed on: they are about what was typed.
+      if (attempt.endedAt !== null) return this.#over(attempt)
+      if ((attempt.step as PhoneSignInStep) === 'checking') {
+        attempt.step = 'open'
+        this.#publish()
+      }
+      return { problem: 'The agent could not take that code. Copy it again and send it once more.', code: 'codeNotTaken' }
+    }
+    this.#caller(params.phone)
+    return { attempt: this.#view(attempt) }
+  }
+
+  async cancel(params: { readonly id: string; readonly phone?: string }): Promise<PhoneSignInAnswer> {
+    const phone = this.#caller(params.phone)
+    const attempt = this.#own(params.id, phone)
+    if (!attempt) return this.#over(attempt)
+    if (attempt.endedAt === null) void this.#end(attempt, 'failed', 'You cancelled this sign-in.', true)
+    return { attempt: this.#view(attempt) }
+  }
+
+  // -- the flow
+
+  async #run(attempt: Attempt, known: PhoneSignInRuntime, stopped: Promise<void> | undefined): Promise<void> {
+    const name = this.#name(known)
+    if (known.unavailable) throw new Refused('agentUnavailable', `${name} is not available on this computer.`)
+    if (!known.tracked || !known.drivable) throw new Refused('notFromPhone', `${name} cannot be signed in from a phone.`)
+    await stopped
+    const status = await this.#status(known, true).catch(() => null)
+    if (!this.#stillOpen(attempt)) return
+    if (!status) throw new Refused('agentUnavailable', `${name} did not say whether it is signed in. Try again.`)
+    if (status.accounts.length > 0 && !this.ports.needsSignIn(known.runtime)) throw new Refused('signedIn', `${name} is signed in already.`)
+    const way = status.signInMethods.find(method => method.id === attempt.way)
+    if (!way || !finishesOnPhone(way)) throw new Refused('notFromPhone', `${name} cannot be signed in this way from a phone.`)
+    this.ports.log('phone sign-in started', { id: attempt.id, device: attempt.phone, runtime: attempt.runtime, way: attempt.way })
+    const login = await this.ports.login(attempt.runtime, attempt.way)
+    if (!login) throw new Error(`${name} started no sign-in.`)
+    attempt.loginId = login.loginId
+    const early = attempt.early.get(login.loginId)
+    // Cancelled, timed out or no longer allowed while the agent was starting: it is stopped now that it has a name.
+    if (!this.#stillOpen(attempt)) return this.#stop(attempt)
+    if (early && early !== 'code') return this.#completed(attempt, early)
+    const page = pageOf(login.url)
+    if (!page) throw new Error(`${name} gave no page a phone can open.`)
+    attempt.url = page
+    if (login.type === 'deviceCode') {
+      const code = login.code.trim()
+      if (!code || code.length > CODE_SHOWN_LIMIT || /[\u0000-\u001f\u007f-\u009f]/.test(code)) throw new Error(`${name} gave no code a phone can show.`)
+      attempt.code = code
+    } else if (login.pasteCode || early === 'code') attempt.takesCode = true
+    attempt.step = 'open'
+    attempt.settle()
+    this.#publish()
+  }
+
+  #begin(runtime: RuntimeId, phone: string, way: string): Attempt {
+    // One outcome per agent is kept for a phone: the latest.
+    for (const past of [...this.#attempts.values()]) if (past.runtime === runtime && past.phone === phone) this.#forget(past)
+    const waitMs = this.ports.waitMs ?? SIGN_IN_WAIT_MS
+    let settle = () => {}
+    const settled = new Promise<void>(resolve => { settle = resolve })
+    const attempt: Attempt = {
+      id: randomBytes(16).toString('hex'), runtime, phone, way, expiresAt: this.#now() + waitMs, step: 'starting', loginId: null,
+      takesCode: false, codeRefused: false, endedAt: null, early: new Map(), timer: null, settled, settle,
+    }
+    attempt.timer = setTimeout(() => void this.#end(attempt, 'failed', 'This sign-in ran out of time.', true), waitMs)
+    attempt.timer.unref?.()
+    this.#attempts.set(attempt.id, attempt)
+    return attempt
+  }
+
+  #completed(attempt: Attempt, event: LoginEnd): void {
+    if (event.success) return void this.#end(attempt, 'done', undefined, false)
+    const said = event.reason === 'wait-expired' ? 'This sign-in ran out of time.' : scrub(event.error ?? '', 300)
+    void this.#end(attempt, 'failed', said || 'The agent did not finish this sign-in.', false)
+  }
+
+  /** Over: the page and the code go at once, and how it ended stays a while for the phone that asked. */
+  #end(attempt: Attempt, step: 'done' | 'failed', error: string | undefined, stop: boolean): Promise<void> {
+    if (attempt.endedAt !== null) return Promise.resolve()
+    attempt.step = step
+    attempt.endedAt = this.#now()
+    if (error) attempt.error = error
+    delete attempt.url
+    delete attempt.code
+    attempt.takesCode = false
+    attempt.codeRefused = false
+    if (attempt.timer) clearTimeout(attempt.timer)
+    attempt.timer = setTimeout(() => this.#attempts.delete(attempt.id), SIGN_IN_KEPT_MS)
+    attempt.timer.unref?.()
+    this.ports.log('phone sign-in ended', { id: attempt.id, device: attempt.phone, runtime: attempt.runtime, outcome: step })
+    attempt.settle()
+    this.#publish()
+    return stop ? this.#stop(attempt) : Promise.resolve()
+  }
+
+  #forget(attempt: Attempt): void {
+    if (attempt.timer) clearTimeout(attempt.timer)
+    this.#attempts.delete(attempt.id)
+  }
+
+  /** Tells the agent to stop its flow. One still starting has no name yet; `#run` stops it when it has. */
+  async #stop(attempt: Attempt): Promise<void> {
+    if (attempt.loginId === null) return
+    try { await this.ports.cancelLogin(attempt.runtime, attempt.loginId) } catch {
+      this.ports.log('phone sign-in could not be stopped', { id: attempt.id, runtime: attempt.runtime })
+    }
+  }
+
+  /** Ended because its phone or the link is gone, so nobody is left to read how. */
+  #drop(attempt: Attempt, why: 'link' | 'phone'): void {
+    void this.#end(attempt, 'failed', why === 'phone' ? 'This phone may no longer sign agents in.' : 'Mobile was turned off.', true)
+    this.#forget(attempt)
+  }
+
+  #devicesChanged(): void {
+    for (const attempt of [...this.#attempts.values()]) if (!this.#holds(attempt.phone)) this.#drop(attempt, 'phone')
+  }
+
+  #stillOpen(attempt: Attempt): boolean {
+    if (attempt.endedAt !== null) return false
+    if (this.#holds(attempt.phone)) return true
+    this.#drop(attempt, 'phone')
+    return false
+  }
+
+  // -- who may ask
+
+  #holds(phone: string): boolean { return this.#link?.device(phone)?.tiers.includes('signIn') === true }
+
+  /** The phone the link named, if it still may. The link checked when the request came; this answers for later. */
+  #caller(phone: string | undefined): string {
+    if (!phone || !this.#link) throw badCaller()
+    if (!this.#holds(phone)) throw notAllowed()
+    return phone
+  }
+
+  #own(id: string, phone: string): Attempt | null {
+    const attempt = this.#attempts.get(id)
+    return attempt?.phone === phone ? attempt : null
+  }
+
+  #openOn(runtime: RuntimeId): Attempt | null {
+    for (const attempt of this.#attempts.values()) if (attempt.runtime === runtime && attempt.endedAt === null) return attempt
+    return null
+  }
+
+  // -- what a phone reads
+
+  #publish(): void { this.#link?.publish() }
+
+  #name(known: PhoneSignInRuntime): string { return scrub(known.name, 60) }
+
+  /** Which account the agent says it holds. `ask` starts one that rests, when only running tells. */
+  async #status(known: PhoneSignInRuntime, ask: boolean): Promise<AccountStatus | null> {
+    if (!known.tracked || known.unavailable) return null
+    const read = async (): Promise<AccountStatus | null> => {
+      const first = await this.ports.account(known.runtime).catch((error: unknown) => {
+        if (!ask || !known.resting) throw error
+        return null
+      })
+      if (first && !first.unchecked) return first
+      if (!ask || !known.resting) return first
+      await this.ports.ensureStarted(known.runtime)
+      return this.ports.account(known.runtime)
+    }
+    return within(read(), ask ? CHECK_DEADLINE_MS : READ_DEADLINE_MS)
+  }
+
+  async #read(known: PhoneSignInRuntime, ask: boolean): Promise<AccountStatus | null> {
+    return this.#status(known, ask).catch(() => null)
+  }
+
+  #state(known: PhoneSignInRuntime, status: AccountStatus | null): PhoneSignInState {
+    if (known.unavailable) return 'unavailable'
+    if (!known.tracked) return 'untracked'
+    if (this.ports.needsSignIn(known.runtime)) return 'needed'
+    if (!status || status.unchecked) return 'unknown'
+    if (status.accounts.length > 0) return 'signedIn'
+    return status.signInMethods.length > 0 || status.refusal ? 'needed' : 'unknown'
+  }
+
+  #row(known: PhoneSignInRuntime, status: AccountStatus | null, phone: string): PhoneSignInAgent {
+    const state = this.#state(known, status)
+    const methods = known.drivable ? status?.signInMethods ?? [] : []
+    const ways = methods.filter(finishesOnPhone).map(method => ({ id: method.id, label: scrub(method.label, 80) }))
+    const open = this.#openOn(known.runtime)
+    const attempt = open?.phone === phone ? open : this.#lastOf(known.runtime, phone)
+    // Said only of an agent the computer has heard from: before that, asking it is what tells.
+    const elsewhere = ways.length === 0 && state !== 'unavailable' && state !== 'signedIn' && (state !== 'unknown' || !known.drivable)
+    return {
+      agent: String(known.runtime),
+      name: this.#name(known),
+      ...(known.brand ? { brand: known.brand } : {}),
+      state,
+      ways,
+      ...(elsewhere ? { note: 'This agent cannot be signed in from a phone. Sign it in on that computer.', ...(known.command ? { command: scrub(known.command, 200) } : {}) } : {}),
+      ...(attempt ? { attempt: this.#view(attempt) } : {}),
+      ...(open && open.phone !== phone ? { busy: true as const } : {}),
+    }
+  }
+
+  /** The latest sign-in this phone made on this agent, while its outcome is kept. */
+  #lastOf(runtime: RuntimeId, phone: string): Attempt | null {
+    let last: Attempt | null = null
+    for (const attempt of this.#attempts.values()) {
+      if (attempt.runtime === runtime && attempt.phone === phone && (!last || attempt.expiresAt >= last.expiresAt)) last = attempt
+    }
+    return last
+  }
+
+  #view(attempt: Attempt): PhoneSignInAttempt {
+    return {
+      id: attempt.id, agent: String(attempt.runtime), step: attempt.step,
+      ...(attempt.url ? { url: attempt.url } : {}), ...(attempt.code ? { code: attempt.code } : {}),
+      ...(attempt.takesCode ? { takesCode: true as const } : {}), ...(attempt.codeRefused ? { codeRefused: true as const } : {}),
+      expiresAt: attempt.expiresAt, ...(attempt.error ? { error: attempt.error } : {}),
+    }
+  }
+
+  #over(attempt: Attempt | null): PhoneSignInAnswer {
+    return attempt ? { attempt: this.#view(attempt) } : { problem: 'That sign-in is over. Start it again.', code: 'ended' }
+  }
+
+  async #answerWhenKnown(attempt: Attempt): Promise<PhoneSignInAnswer> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([attempt.settled, new Promise<void>(resolve => {
+      timer = setTimeout(resolve, this.ports.startAnswerMs ?? START_ANSWER_MS)
+      timer.unref?.()
+    })])
+    clearTimeout(timer)
+    this.#caller(attempt.phone)
+    if (attempt.refused) {
+      // It never began, so it leaves no outcome behind.
+      this.#forget(attempt)
+      return { problem: attempt.refused.message, code: attempt.refused.code }
+    }
+    return { attempt: this.#view(attempt) }
+  }
+}

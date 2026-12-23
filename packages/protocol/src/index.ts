@@ -80,6 +80,7 @@ export * from './lead-tools.js'
 export * from './lead-recovery.js'
 export * from './phone.js'
 export * from './phone-cards.js'
+export * from './phone-signin.js'
 export * from './screen.js'
 export {
   bareToolName, toolWords, wireNameOf, toolSentences, isPlanTool, toolSentence,

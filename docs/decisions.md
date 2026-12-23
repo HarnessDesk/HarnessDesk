@@ -10766,3 +10766,52 @@ browser shard starts later in a run and takes longer than the old two jobs did.
   under "Other screens".
 - **Rejected:** sixteen or more shards on hosted machines alone. Two runs would
   then wait for each other, and the split would cost more than it saves.
+
+## A machine with no keychain asks for a passphrase, and stays locked without it — 2026-12-23
+
+A background host can now sign in to a HarnessDesk account and keep API keys,
+and both need encrypted storage. The desktop has the system keychain. A server
+usually has none that is open, and the rule that secrets are never kept under
+file permissions alone does not bend because a machine has no screen.
+
+So the key is made from a passphrase its person types at
+`harnessdesk-host start --unlock`, and lives in the host's memory only. The disk
+holds a salt and a check value. A host started without it is locked: it seals
+nothing, opens nothing and replaces nothing, and what needs the storage says how
+to unlock. Everything that does not need it works, phones on the same network
+included.
+
+The cost is one typed line at each unlocked start. It protects what is on the
+disk, not against a program of the same user while the host runs, and the page
+says so.
+
+- **Rejected:** falling back to a file only its owner can read. That is what the
+  rule exists to refuse.
+- **Rejected as the default:** a credential the service manager opens at boot. The
+  machine could then unlock itself, which is convenient, and so could any program
+  of the same user that asks for it. It may become a choice a person makes.
+- **Rejected as the default:** the Linux desktop keyring. A machine reached over
+  SSH rarely runs one, and one that runs is often locked, so the answer would
+  depend on how the person happened to log in.
+
+## Signing an agent in from a phone is a permission of its own — 2026-12-23
+
+A machine with no screen still needs its agents signed in, and a phone has the
+browser it lacks. The agent's own sign-in runs on the machine; the phone opens the
+vendor's page and carries a code. Nothing is copied between machines.
+
+It changes which account does the work and who pays for it, for everyone who uses
+that machine. So it is a fifth permission, `signIn`, that no phone has by default
+and no other permission implies, for the list as well as the action.
+
+- **The link dropping does not end a sign-in.** Opening the vendor's page is what
+  sends the phone's app to the background. Removing the phone, taking the
+  permission back or turning Mobile off does end it.
+- **Only ways a phone can finish are offered.** An adapter says so for a page
+  (`AuthMethod.anyDevice`); a page that ends at an address on the computer itself
+  is never sent.
+- **Rejected:** copying a sign-in from the person's own computer. Vendors tie a
+  sign-in to where it was made, and a copy is a second secret to lose.
+- **Rejected:** letting a phone store an API key, sign an agent out or replace a
+  working sign-in. Each can be done on the machine, and a lost phone should not be
+  able to.

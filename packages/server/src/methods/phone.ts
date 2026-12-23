@@ -33,4 +33,4 @@ export const phoneMethods = {
   // Read only: what mention triage decided, as the phone lists it; every change to a trigger is the desk's.
   'phone/triage/list': async (ctx, params) => ({ rows: await ctx.intake.triage(params.limit ?? 50), triggers: await ctx.intake.triageTriggers(),
     ...await ctx.intake.triageStops(params.limit ?? 50) }),
-} satisfies MethodsUnder<'phone/', 'phone/cards/'>
+} satisfies MethodsUnder<'phone/', 'phone/cards/' | 'phone/signin/'>

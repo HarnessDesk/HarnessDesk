@@ -1,0 +1,270 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { runtimeId, type AccountStatus, type AgentEvent, type AuthMethod, type LoginStart, type PhoneSignInAnswer, type PhoneSignInAttempt, type PhoneTier } from '@harnessdesk/protocol'
+
+import { finishesOnPhone, PhoneSignIns, type PhoneSignInRuntime } from '../src/phone-signin.js'
+import { until } from './fixtures/harness.js'
+
+const ALPHA = runtimeId('alpha')
+const DEVICE: AuthMethod = { id: 'device', label: 'Sign in with a device code', flow: 'deviceCode' }
+const PASTE: AuthMethod = { id: 'page', label: 'Sign in in your browser', flow: 'browser', anyDevice: true }
+const LOCAL: AuthMethod = { id: 'local', label: 'Sign in in your browser', flow: 'browser' }
+const KEY: AuthMethod = { id: 'key', label: 'Use a key', flow: 'apiKey' }
+const signedOut = (...signInMethods: AuthMethod[]): AccountStatus => ({ accounts: [], signInMethods })
+const PAGE = 'https://auth.example.com/device?flow=1'
+
+const agent = (over: Partial<PhoneSignInRuntime> = {}): PhoneSignInRuntime =>
+  ({ runtime: ALPHA, name: 'Agent Alpha', tracked: true, drivable: true, unavailable: false, resting: false, ...over })
+
+/** The service over a scripted agent: every answer is the test's, and `tiers` is what each phone holds now. */
+const rig = (over: { agents?: PhoneSignInRuntime[]; status?: AccountStatus; startAnswerMs?: number; waitMs?: number } = {}) => {
+  const tiers = new Map<string, PhoneTier[]>([['jane', ['read', 'run', 'answer', 'signIn']], ['other', ['read', 'signIn']], ['plain', ['read', 'run', 'answer']]])
+  const listeners = new Set<() => void>()
+  const s = {
+    agents: over.agents ?? [agent()], status: over.status ?? signedOut(DEVICE, PASTE), needs: false, started: 0, published: 0,
+    logins: [] as string[], cancelled: [] as string[], codes: [] as string[], logged: [] as string[],
+    account: async (): Promise<AccountStatus> => s.status,
+    login: async (method: string): Promise<LoginStart | null> => method === 'device'
+      ? { type: 'deviceCode', loginId: `login-${s.logins.length}`, url: PAGE, code: 'ABCD-1234' }
+      : { type: 'browser', loginId: `login-${s.logins.length}`, url: PAGE },
+    submit: async (_code: string): Promise<void> => {},
+  }
+  const service = new PhoneSignIns({
+    runtimes: () => s.agents, account: () => s.account(), needsSignIn: () => s.needs, ensureStarted: async () => { s.started++ },
+    login: (_runtime, method) => { s.logins.push(method); return s.login(method) },
+    cancelLogin: async (_runtime, id) => { s.cancelled.push(id) },
+    submitCode: async (_runtime, id, code) => { s.codes.push(`${id}:${code}`); return s.submit(code) },
+    log: (message, fields) => { s.logged.push(`${message} ${JSON.stringify(fields)}`) },
+    ...(over.startAnswerMs !== undefined ? { startAnswerMs: over.startAnswerMs } : {}), ...(over.waitMs !== undefined ? { waitMs: over.waitMs } : {}),
+  })
+  const attach = () => service.attach({
+    device: id => tiers.has(id) ? { id, tiers: tiers.get(id)! } : null,
+    onDevicesChanged: listener => { listeners.add(listener); return () => listeners.delete(listener) },
+    publish: () => { s.published++ },
+  })
+  const detach = attach()
+  const devices = (change: () => void) => { change(); for (const one of [...listeners]) one() }
+  const says = (event: Partial<Extract<AgentEvent, { type: 'account/loginCompleted' }>> & { loginId: string | null; success: boolean }) =>
+    service.observe(ALPHA, { type: 'account/loginCompleted', runtime: ALPHA, ...event })
+  const start = (phone = 'jane', way = 'device') => service.start({ agent: 'alpha', way, phone })
+  const row = async (phone = 'jane') => (await service.list({ phone })).agents[0]!
+  return { s, service, tiers, devices, says, start, row, attach, detach }
+}
+/** `until`, for a condition that has to be asked for. */
+const eventually = async (condition: () => Promise<boolean>): Promise<void> => {
+  const deadline = Date.now() + 10_000
+  while (!await condition()) {
+    if (Date.now() > deadline) throw new Error('It never came to be.')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+}
+
+const attemptOf = (answer: PhoneSignInAnswer): PhoneSignInAttempt => {
+  assert.ok('attempt' in answer, JSON.stringify(answer))
+  return answer.attempt
+}
+const refusal = (answer: PhoneSignInAnswer): string => 'code' in answer ? answer.code : `attempt ${answer.attempt.step}`
+
+test('a phone is offered only the ways it can finish, and told where the rest are done', async () => {
+  assert.deepEqual([DEVICE, PASTE, LOCAL, KEY, { ...DEVICE, flow: 'external' as const }].map(finishesOnPhone), [true, true, false, false, false])
+  const { s, service, row } = rig({ status: signedOut(LOCAL, DEVICE, KEY) })
+  assert.deepEqual(await row(), { agent: 'alpha', name: 'Agent Alpha', state: 'needed', ways: [{ id: 'device', label: 'Sign in with a device code' }] })
+
+  s.agents = [agent({ command: 'alpha login' })]
+  s.status = signedOut(LOCAL)
+  const elsewhere = await row()
+  assert.deepEqual(elsewhere.ways, [])
+  assert.match(elsewhere.note!, /cannot be signed in from a phone/)
+  assert.equal(elsewhere.command, 'alpha login')
+  assert.equal(refusal(await service.start({ agent: 'alpha', way: 'local', phone: 'jane' })), 'notFromPhone')
+
+  s.agents = [agent({ tracked: false }), agent({ unavailable: true }), agent({ drivable: false })]
+  s.status = signedOut(DEVICE)
+  assert.deepEqual((await service.list({ phone: 'jane' })).agents.map(one => [one.state, one.ways.length]), [['untracked', 0], ['unavailable', 0], ['needed', 0]])
+  for (const [known, code] of [[agent({ tracked: false }), 'notFromPhone'], [agent({ unavailable: true }), 'agentUnavailable'], [agent({ drivable: false }), 'notFromPhone']] as const) {
+    s.agents = [known]
+    assert.equal(refusal(await service.start({ agent: 'alpha', way: 'device', phone: 'jane' })), code)
+  }
+  assert.equal(refusal(await service.start({ agent: 'gone', way: 'device', phone: 'jane' })), 'agentUnavailable')
+  assert.deepEqual(s.logins, [], 'no refusal reached the agent’s sign-in')
+})
+
+test('the list says who needs a sign-in and never whose account an agent holds', async () => {
+  const { s, row, start } = rig({ status: { accounts: [{ kind: 'chatgpt', label: 'dev@example.com' }], signInMethods: [DEVICE] } })
+  const row1 = await row()
+  assert.equal(row1.state, 'signedIn')
+  assert.ok(!JSON.stringify(row1).includes('example.com'))
+  assert.equal(refusal(await start()), 'signedIn')
+  s.needs = true
+  assert.equal((await row()).state, 'needed', 'an account its service no longer accepts')
+  s.needs = false
+  s.status = { accounts: [], signInMethods: [], unchecked: true }
+  assert.equal((await row()).state, 'unknown')
+  s.account = async () => { throw new Error('/Users/jane/secret') }
+  const unread = await row()
+  assert.deepEqual([unread.state, unread.note], ['unknown', undefined])
+})
+
+test('an agent that has not run is started only when it is asked about alone', async () => {
+  const { s, service } = rig({ agents: [agent({ resting: true })] })
+  s.account = async () => { if (!s.started) throw new Error('Start the agent first.'); return s.status }
+  assert.equal((await service.list({ phone: 'jane' })).agents[0]!.state, 'unknown')
+  assert.equal(s.started, 0)
+  const asked = (await service.list({ phone: 'jane', agent: 'alpha' })).agents
+  assert.equal(asked.length, 1)
+  assert.deepEqual([asked[0]!.state, asked[0]!.ways.length, s.started], ['needed', 2, 1])
+})
+
+test('a sign-in gives its page and code to the phone that started it, and to no other', async () => {
+  const { s, service, says, start, row } = rig()
+  const open = attemptOf(await start())
+  assert.deepEqual([open.step, open.url, open.code, open.takesCode], ['open', PAGE, 'ABCD-1234', undefined])
+  assert.equal((await row()).attempt!.code, 'ABCD-1234')
+  const theirs = await row('other')
+  assert.deepEqual([theirs.attempt, theirs.busy], [undefined, true])
+  assert.equal(refusal(await start('other')), 'busy')
+  assert.equal(refusal(await service.cancel({ id: open.id, phone: 'other' })), 'ended')
+  assert.equal(refusal(await service.code({ id: open.id, code: 'x', phone: 'other' })), 'ended')
+  assert.equal(attemptOf(await start()).id, open.id, 'asking again answers with the open one')
+  assert.equal(s.logins.length, 1)
+
+  says({ loginId: 'someone-elses', success: true })
+  assert.equal((await row()).attempt!.step, 'open')
+  says({ loginId: 'login-1', success: true })
+  const done = (await row()).attempt!
+  assert.deepEqual([done.step, done.url, done.code, done.error], ['done', undefined, undefined, undefined])
+  assert.equal((await row('other')).busy, undefined)
+  assert.ok(!s.logged.some(line => line.includes('ABCD') || line.includes('auth.example.com')), 'no page or code in the log')
+  assert.ok(s.logged.some(line => line.includes('"device":"jane"')), 'who signed the agent in is')
+})
+
+test('a failure, a time limit and a cancel each end it with a sentence', async t => {
+  const { s, service, says, start, row } = rig()
+  await start()
+  says({ loginId: 'login-1', success: false, error: 'Refused for dev@example.com at /home/jane/.agent/auth.json' })
+  const failed = (await row()).attempt!
+  assert.equal(failed.step, 'failed')
+  assert.match(String(failed.error), /^Refused for/)
+  assert.doesNotMatch(String(failed.error), /example\.com|\/home\/jane/)
+
+  const second = attemptOf(await start())
+  const cancelled = attemptOf(await service.cancel({ id: second.id, phone: 'jane' }))
+  assert.deepEqual([cancelled.step, cancelled.error, cancelled.url], ['failed', 'You cancelled this sign-in.', undefined])
+  assert.deepEqual(s.cancelled, ['login-2'])
+  says({ loginId: 'login-2', success: false, error: 'cancelled' })
+  assert.equal((await row()).attempt!.error, 'You cancelled this sign-in.')
+  assert.equal(attemptOf(await service.cancel({ id: second.id, phone: 'jane' })).step, 'failed', 'cancelling twice says the same')
+
+  const brief = rig({ waitMs: 20 })
+  t.after(() => brief.service.close())
+  await brief.start()
+  await until(() => brief.s.cancelled.length === 1)
+  assert.match((await brief.row()).attempt!.error ?? '', /ran out of time/)
+})
+
+test('a second way replaces the first', async () => {
+  const { s, start } = rig()
+  const first = attemptOf(await start('jane', 'device'))
+  const second = attemptOf(await start('jane', 'page'))
+  assert.notEqual(second.id, first.id)
+  assert.deepEqual(s.cancelled, ['login-1'])
+  assert.deepEqual(s.logins, ['device', 'page'])
+})
+
+test('two phones asking at once start one sign-in', async () => {
+  const { s, start } = rig()
+  const answers = await Promise.all([start('jane'), start('other'), start('jane')])
+  assert.deepEqual(answers.map(refusal), ['attempt open', 'busy', 'attempt open'])
+  assert.equal(s.logins.length, 1)
+})
+
+test('a pasted code goes to the agent, and a refused one is asked for again', async () => {
+  const { s, service, says, start, row } = rig()
+  const open = attemptOf(await start('jane', 'page'))
+  assert.equal(refusal(await service.code({ id: open.id, code: 'early', phone: 'jane' })), 'codeNotTaken')
+  service.observe(ALPHA, { type: 'account/loginAwaitsCode', runtime: ALPHA, loginId: 'login-1' })
+  assert.equal((await row()).attempt!.takesCode, true)
+  assert.equal(attemptOf(await service.code({ id: open.id, code: '  right#code \n', phone: 'jane' })).step, 'checking')
+  assert.deepEqual(s.codes, ['login-1:right#code'])
+  assert.equal(refusal(await service.code({ id: open.id, code: 'twice', phone: 'jane' })), 'codeNotTaken', 'one at a time')
+  service.observe(ALPHA, { type: 'account/loginAwaitsCode', runtime: ALPHA, loginId: 'login-1', refused: true })
+  const again = (await row()).attempt!
+  assert.deepEqual([again.step, again.takesCode, again.codeRefused], ['open', true, true])
+
+  s.submit = async code => { throw new Error(`cannot use ${code}`) }
+  const refused = await service.code({ id: open.id, code: 'secret-one', phone: 'jane' })
+  assert.equal(refusal(refused), 'codeNotTaken')
+  assert.ok(!JSON.stringify(refused).includes('secret-one'), 'what was typed is never said back')
+  s.submit = async () => {}
+  await service.code({ id: open.id, code: 'last', phone: 'jane' })
+  says({ loginId: 'login-1', success: true })
+  assert.equal((await row()).attempt!.step, 'done')
+  assert.ok(!s.logged.join().includes('right#code') && !s.logged.join().includes('secret-one'))
+})
+
+test('a slow agent is answered as starting, and its page follows', async () => {
+  const { s, start, row, says } = rig({ startAnswerMs: 10 })
+  let give = (_: LoginStart) => {}
+  s.login = () => new Promise(resolve => { give = resolve })
+  const starting = attemptOf(await start())
+  assert.deepEqual([starting.step, starting.url], ['starting', undefined])
+  give({ type: 'deviceCode', loginId: 'login-1', url: PAGE, code: 'ABCD-1234' })
+  await eventually(async () => (await row()).attempt!.step === 'open')
+  says({ loginId: null, success: true })
+  assert.equal((await row()).attempt!.step, 'done', 'the agent is signed in, whichever flow it was')
+})
+
+test('an outcome that comes before the agent named its flow is kept', async () => {
+  const { s, start, says } = rig()
+  s.login = async () => { says({ loginId: 'login-1', success: true }); return { type: 'browser', loginId: 'login-1', url: PAGE } }
+  assert.equal(attemptOf(await start('jane', 'page')).step, 'done')
+})
+
+test('a page a phone should not open is not passed on, and the agent is stopped', async () => {
+  for (const url of [undefined, 'http://auth.example.com/', 'http://localhost:1455/callback', 'javascript:alert(1)', 'https://jane:word@auth.example.com/', 'not a page']) {
+    const { s, start } = rig()
+    s.login = async () => ({ type: 'browser', loginId: 'login-1', ...(url ? { url } : {}) })
+    const answer = attemptOf(await start('jane', 'page'))
+    assert.deepEqual([answer.step, answer.url], ['failed', undefined], String(url))
+    assert.deepEqual(s.cancelled, ['login-1'], String(url))
+  }
+})
+
+test('a phone that is removed or loses the permission loses its sign-in, even one still starting', async () => {
+  for (const change of [(r: ReturnType<typeof rig>) => r.tiers.delete('jane'), (r: ReturnType<typeof rig>) => r.tiers.set('jane', ['read', 'run', 'answer'])]) {
+    const r = rig()
+    const open = attemptOf(await r.start())
+    r.devices(() => change(r))
+    assert.deepEqual(r.s.cancelled, ['login-1'])
+    await assert.rejects(() => r.row(), { wireCode: 'tierNotGranted' })
+    r.tiers.set('jane', ['signIn'])
+    assert.equal(refusal(await r.service.cancel({ id: open.id, phone: 'jane' })), 'ended', 'allowed again, it starts afresh')
+
+    const slow = rig({ startAnswerMs: 5_000 })
+    let give = (_: LoginStart) => {}
+    slow.s.login = () => new Promise(resolve => { give = resolve })
+    const answer = slow.start()
+    await until(() => slow.s.logins.length === 1)
+    slow.devices(() => change(slow))
+    await assert.rejects(answer, { wireCode: 'tierNotGranted' })
+    give({ type: 'deviceCode', loginId: 'login-1', url: PAGE, code: 'ABCD-1234' })
+    await until(() => slow.s.cancelled.length === 1)
+  }
+  const { service } = rig()
+  for (const phone of [undefined, 'plain', 'stranger']) {
+    await assert.rejects(() => service.list({ ...(phone ? { phone } : {}) }), { wireCode: phone ? 'tierNotGranted' : 'badInput' })
+    await assert.rejects(() => service.start({ agent: 'alpha', way: 'device', ...(phone ? { phone } : {}) }))
+    await assert.rejects(() => service.code({ id: 'x', code: 'y', ...(phone ? { phone } : {}) }))
+    await assert.rejects(() => service.cancel({ id: 'x', ...(phone ? { phone } : {}) }))
+  }
+})
+
+test('turning Mobile off ends an open sign-in', async () => {
+  const { s, start, service, detach, attach } = rig()
+  const open = attemptOf(await start())
+  detach()
+  assert.deepEqual(s.cancelled, ['login-1'])
+  await assert.rejects(() => service.list({ phone: 'jane' }), { wireCode: 'badInput' })
+  attach()
+  assert.equal(refusal(await service.cancel({ id: open.id, phone: 'jane' })), 'ended')
+})

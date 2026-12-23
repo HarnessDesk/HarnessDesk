@@ -1141,6 +1141,16 @@ export interface HostMethods {
   'phone/cards/notes': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone-cards.js').PhoneCardNotes }
   /** Mutes or unmutes one plugin's notes on the calling phone. Its asks are the desk's and still come. */
   'phone/cards/mute': { params: { readonly plugin: string; readonly muted: boolean; readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: { readonly muted: boolean } }
+  // Signing this computer's agents in from a phone (docs/phone-sign-in.md). The link names the calling phone (`phone`),
+  // and each call needs `signIn`, which no phone has until the person grants it at the desk.
+  /** Every agent and whether it needs a sign-in. With `agent`, that one alone, started when that is what it takes to know. */
+  'phone/signin/list': { params: { readonly agent?: string; readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone-signin.js').PhoneSignInList }
+  /** Starts the agent's own sign-in on this computer. Asked again while one is open, it answers with that one. */
+  'phone/signin/start': { params: { readonly agent: string; readonly way: string; readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone-signin.js').PhoneSignInAnswer }
+  /** The code the vendor's page showed, handed to the agent's sign-in. A secret: never logged, kept or repeated. */
+  'phone/signin/code': { params: { readonly id: string; readonly code: string; readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone-signin.js').PhoneSignInAnswer }
+  /** Ends a sign-in this phone started. One that is over already is answered as it ended. */
+  'phone/signin/cancel': { params: { readonly id: string; readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone-signin.js').PhoneSignInAnswer }
   /**
    * Everything a paired phone's Sessions, Teams and Dashboard tabs draw, in the shapes the phone decodes. Pushed whole
    * on the `workspace` topic when it changes. Not the window's `workspace/*` file methods: those are folders and files.

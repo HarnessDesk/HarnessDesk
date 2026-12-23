@@ -128,6 +128,8 @@ pnpm serve
 
 After building, `node packages/server/dist/src/bin.js --help` (or `-h`)
 prints the headless host's options and exits without opening a data home.
+To keep a host running in the background on another computer, open it from your
+Mac or reach it from your phone, see [machines.md](machines.md).
 Unknown options print usage and exit with status 2.
 
 The host prints a URL containing a launch token:

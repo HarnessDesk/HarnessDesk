@@ -14,6 +14,7 @@ const secretFormat = /^[a-f0-9]{64}$/
 const stateName = 'managed-host.json'
 const alreadyRunning = 'A host is already running or starting in this home.'
 const startFailed = 'The host did not start. Check logs/host.ndjson in the host home.'
+const keyWanted = 'key wanted'
 const statusPath = '/__managed/status'
 const stopPath = '/__managed/stop'
 
@@ -37,7 +38,14 @@ interface Options {
   readonly version: string
   readonly entry: string
   readonly args: readonly string[]
-  readonly serveHost: (management: ManagedDoor) => Promise<RunningServer>
+  /**
+   * Set for `start --unlock`: asks the person for the passphrase and answers with the key it opens (`host-key.ts`).
+   * Only the command they ran calls it. The host it starts is handed the key, never the passphrase.
+   */
+  readonly unlock?: () => Promise<Buffer>
+  /** Said after a start that worked, when there is something the person should know. */
+  readonly started?: () => Promise<string | undefined>
+  readonly serveHost: (management: ManagedDoor, key: Buffer | undefined) => Promise<RunningServer>
 }
 
 const readState = async (file: string): Promise<OwnerState | null> => {
@@ -66,6 +74,12 @@ const controlRequest = async (record: OwnerState, stop = false): Promise<boolean
   } catch { return false }
 }
 
+/** The host running in this home, as its own command line reaches it; null when none answers. */
+export const runningManagedHost = async (home: string): Promise<{ readonly port: number; readonly token: string } | null> => {
+  const record = await readState(join(home, stateName))
+  return record && await controlRequest(record) ? { port: record.port, token: record.token } : null
+}
+
 const report = (message: string): number => {
   process.stderr.write(message + '\n')
   return 1
@@ -73,6 +87,12 @@ const report = (message: string): number => {
 
 const start = async (options: Options): Promise<number> => {
   await mkdir(options.home, { recursive: true, mode: 0o700 })
+  let key: Buffer | undefined
+  if (options.unlock) {
+    // Asked before a passphrase is typed for a host that is already up, which could not take it.
+    if (await runningManagedHost(options.home)) return report(alreadyRunning)
+    key = await options.unlock()
+  }
   const child = fork(options.entry, [...options.args, '__managed-serve'], {
     detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     // CLI-only environment flags and the current working directory stay on the target.
@@ -80,7 +100,12 @@ const start = async (options: Options): Promise<number> => {
   })
   const result = await new Promise<string>((resolve) => {
     const timeout = setTimeout(() => { child.kill('SIGTERM'); resolve(startFailed) }, 30_000)
-    child.once('message', message => { clearTimeout(timeout); resolve(typeof message === 'string' ? message : startFailed) })
+    child.on('message', message => {
+      // The key crosses the private channel between these two processes, and only when the host asks for it.
+      if (message === keyWanted && key) { child.send({ key: key.toString('hex') }); return }
+      clearTimeout(timeout)
+      resolve(typeof message === 'string' ? message : startFailed)
+    })
     child.once('exit', () => { clearTimeout(timeout); resolve(startFailed) })
     child.once('error', () => { clearTimeout(timeout); resolve(startFailed) })
   })
@@ -88,8 +113,26 @@ const start = async (options: Options): Promise<number> => {
   child.unref()
   if (result !== 'ready') return report(result)
   process.stdout.write('Host started.\n')
+  const more = await options.started?.()
+  if (more) process.stdout.write(more + '\n')
   return 0
 }
+
+/** The host's half of the same exchange: it asks the command that started it, and takes one key or none. */
+const receiveKey = (): Promise<Buffer> => new Promise((resolve, reject) => {
+  const failed = () => { done(); reject(new Error('The key did not arrive.')) }
+  const timeout = setTimeout(failed, 10_000)
+  const receive = (message: unknown) => {
+    const key = (message as { key?: unknown } | null)?.key
+    done()
+    if (typeof key === 'string' && secretFormat.test(key)) resolve(Buffer.from(key, 'hex'))
+    else reject(new Error('The key did not arrive.'))
+  }
+  const done = () => { clearTimeout(timeout); process.removeListener('message', receive); process.removeListener('disconnect', failed) }
+  process.on('message', receive)
+  process.once('disconnect', failed)
+  process.send?.(keyWanted)
+})
 
 const serveDetached = async (options: Options, file: string): Promise<number> => {
   process.umask(0o077)
@@ -130,7 +173,7 @@ const serveDetached = async (options: Options, file: string): Promise<number> =>
   process.once('SIGTERM', stop)
   process.once('SIGINT', stop)
   try {
-    running = await options.serveHost(door)
+    running = await options.serveHost(door, options.unlock ? await receiveKey() : undefined)
     const record: OwnerState = { version: options.version, protocolVersion: PROTOCOL_VERSION,
       port: running.port, token: running.token, pid: process.pid, control }
     await writeFile(pending, JSON.stringify(record) + '\n', { mode: 0o600, flag: 'wx' })

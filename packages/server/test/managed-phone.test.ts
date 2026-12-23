@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { readFile, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { PhoneSim } from '@harnessdesk/phone-link/sim'
+
+import { managedCommand, printable, type CommandIo } from '../src/managed-commands.js'
+import { runningManagedHost } from '../src/managed-host.js'
+import { until } from './fixtures/harness.js'
+import { tempDir } from './scratch.js'
+
+const fixture = new URL('./fixtures/managed-phone-rig.js', import.meta.url).pathname
+const PASSPHRASE = 'placeholder words for a test'
+
+interface Said { readonly code: number; readonly out: string; readonly err: string }
+const rig = (t: TestContext) => {
+  const home = tempDir('hd-managed-phone-')
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, HARNESSDESK_HOME: home, HARNESSDESK_NO_UPDATE_CHECK: '1', HARNESSDESK_CLOUD_URL: 'https://cloud.example.com' }
+  const cli = (args: readonly string[], input = ''): Promise<Said> => new Promise(resolve => {
+    const child = execFile(process.execPath, [fixture, home, ...args], { env, timeout: 40_000 }, (error, out, err) =>
+      resolve({ code: error ? Number(error.code ?? 1) : 0, out, err }))
+    child.stdin?.end(input)
+  })
+  const ok = async (...args: string[]): Promise<string> => {
+    const said = await cli(args)
+    assert.equal(said.code, 0, `${args.join(' ')}: ${said.err}${said.out}`)
+    return said.out
+  }
+  t.after(async () => { await cli(['stop']) })
+  const phonePort = async () => Number(/port (\d+)/.exec(await ok('phone', 'list'))?.[1])
+  const pair = async (): Promise<PhoneSim> => {
+    const url = /harnessdesk:\/\/\S+/.exec(await ok('phone', 'pair'))![0]
+    const phone = await PhoneSim.fromCode(url)
+    await phone.open(await phonePort(), phone.offer!.deskPub)
+    await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+    const waiting = /Waiting for your answer:\n {2}(\S+)/
+    let id: string | undefined
+    for (let tries = 0; !id && tries < 40; tries++) id = waiting.exec(await ok('phone', 'list'))?.[1]
+    assert.match(await ok('phone', 'allow', id!), /Allowed: "Jane’s phone"/)
+    await phone.next(m => m.t === 'enroll.ok')
+    return phone
+  }
+  return { home, cli, ok, pair, phonePort }
+}
+
+test('phone access is off on a new background host, and only its person’s command turns it on', { timeout: 120_000 }, async t => {
+  const { home, cli, ok, pair, phonePort } = rig(t)
+  const early = await cli(['phone', 'on'])
+  assert.equal(early.code, 1)
+  assert.match(early.err, /The host is not running/)
+  await ok('start')
+  assert.match(await ok('phone'), /Phone access is off/)
+  assert.ok(!(await readdir(home)).some(name => name.startsWith('phone')), 'nothing of the phone link exists yet')
+  const refused = await cli(['phone', 'pair'])
+  assert.equal(refused.code, 1)
+  assert.match(refused.err, /Phone access is off/)
+
+  assert.match(await ok('phone', 'on'), /Phone access is on, port \d+/)
+  const phone = await pair()
+  assert.equal((await phone.request('phone/sessions/list', {})).ok, true)
+  assert.match(await ok('phone', 'list'), /Jane’s phone \(read, run, answer\), connected on this network/)
+  // Signing agents in changes this machine's accounts, so it is never part of being paired.
+  const port = await phonePort()
+
+  // A restart keeps the choice, the port and the phone.
+  await ok('stop')
+  await ok('start')
+  assert.equal(await phonePort(), port)
+  const back = await PhoneSim.create(phone.key, phone.offer)
+  await back.open(port, phone.offer!.deskPub)
+  await back.auth()
+  await back.next(m => m.t === 'auth.ok')
+  assert.equal((await back.request('phone/sessions/list', {})).ok, true, 'the same phone needs no new code')
+
+  // Removal ends the connection it already holds, and the phone cannot come back.
+  const gone = /Paired phones:\n {2}(\S+)/.exec(await ok('phone', 'list'))![1]!
+  assert.match(await ok('phone', 'remove', gone.slice(0, 8)), /Removed "Jane’s phone"/)
+  assert.equal((await back.closedWith()).code, 4423)
+  const again = await PhoneSim.create(phone.key, phone.offer)
+  await again.open(port, phone.offer!.deskPub)
+  await again.auth()
+  assert.equal((await again.closedWith()).code, 4423)
+  assert.match(await ok('phone', 'list'), /No phone is paired/)
+
+  assert.match(await ok('phone', 'off'), /Phone access is off/)
+  await ok('stop')
+  await ok('start')
+  assert.match(await ok('phone'), /Phone access is off/)
+})
+
+test('a waiting phone can be refused, and a mistyped command changes nothing', { timeout: 60_000 }, async t => {
+  const { cli, ok, phonePort } = rig(t)
+  await ok('start')
+  await ok('phone', 'on')
+  const phone = await PhoneSim.fromCode(/harnessdesk:\/\/\S+/.exec(await ok('phone', 'pair'))![0])
+  await phone.open(await phonePort(), phone.offer!.deskPub)
+  await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+  let id: string | undefined
+  for (let tries = 0; !id && tries < 40; tries++) id = /Waiting for your answer:\n {2}(\S+)/.exec(await ok('phone', 'list'))?.[1]
+  for (const args of [['phone', 'allow'], ['phone', 'allow', 'nothing-like-it'], ['phone', 'allow', id!, 'more'], ['phone', 'sign-ins', id!, 'maybe'], ['phone', 'unknown']]) {
+    assert.equal((await cli(args)).code, 1, args.join(' '))
+  }
+  assert.match(await ok('phone', 'deny', id!), /Not allowed/)
+  await phone.closedWith()
+  assert.match(await ok('phone', 'list'), /No phone is paired/)
+})
+
+test('pairing from a terminal shows the code, asks before it lets the phone in, and offers sign-in apart', { timeout: 60_000 }, async t => {
+  const { home, ok, phonePort } = rig(t)
+  await ok('start')
+  await ok('phone', 'on')
+  const port = await phonePort()
+  const attempt = async (answers: string[]) => {
+    const asked: string[] = []
+    let said = ''
+    const io: CommandIo = { interactive: true, write: text => { said += text }, ask: async question => { asked.push(question); return answers.shift() ?? '' } }
+    const done = managedCommand({ host: await runningManagedHost(home), command: 'phone', args: ['pair'], io })
+    await until(() => /harnessdesk:\/\/\S+/.test(said))
+    const phone = await PhoneSim.fromCode(/harnessdesk:\/\/\S+/.exec(said)![0])
+    await phone.open(port, phone.offer!.deskPub)
+    await phone.enroll(phone.offer!.enroll, 'Jane\u001b[2J’s \u202ephone')
+    return { code: await done, asked, said: () => said }
+  }
+  const no = await attempt([''])
+  assert.equal(no.code, 1)
+  assert.match(no.said(), /Not allowed/)
+  assert.match(await ok('phone', 'list'), /No phone is paired/)
+
+  const plain = await attempt(['y', 'n'])
+  assert.equal(plain.code, 0)
+  assert.match(plain.said(), /█|▀|▄/)
+  assert.equal(plain.asked.length, 2)
+  assert.ok(!plain.asked.join('').includes('\u001b') && !plain.asked.join('').includes('\u202e'), 'a phone’s name cannot steer the terminal')
+  assert.match(await ok('phone', 'list'), /\(read, run, answer\)/)
+
+  const more = await attempt(['yes', 'y'])
+  assert.equal(more.code, 0)
+  assert.match(await ok('phone', 'list'), /\(read, run, answer, sign agents in\)/)
+})
+
+test('the passphrase opens encrypted storage for one run, and a host without it refuses an account sign-in', { timeout: 120_000 }, async t => {
+  const { home, cli, ok } = rig(t)
+  await ok('start')
+  const never = await cli(['account', 'sign-in'])
+  assert.equal(never.code, 1)
+  assert.match(never.err, /no passphrase for encrypted storage/)
+  assert.ok(!(await readdir(home)).some(name => name.endsWith('.sealed')), 'no account key was made')
+  await ok('stop')
+
+  assert.equal((await cli(['--unlock', 'start'], 'short\n')).code, 1)
+  const started = await cli(['--unlock', 'start'], `${PASSPHRASE}\n`)
+  assert.equal(started.code, 0, started.err)
+  const running = await cli(['--unlock', 'start'], `${PASSPHRASE}\n`)
+  assert.match(running.err, /already running/)
+  await ok('stop')
+
+  const wrong = await cli(['--unlock', 'start'], 'some other placeholder words\n')
+  assert.equal(wrong.code, 1)
+  assert.match(wrong.err, /not the passphrase of this host/)
+  assert.equal((await cli(['status'])).code, 3, 'a wrong passphrase starts nothing')
+
+  await ok('start')
+  const locked = await cli(['account', 'sign-in'])
+  assert.equal(locked.code, 1)
+  assert.match(locked.err, /This host is locked/)
+  const again = await cli(['account', 'sign-in'])
+  assert.match(again.err, /This host is locked/, 'asking twice is refused twice')
+  assert.ok(!(await readdir(home)).some(name => name.endsWith('.sealed')))
+  // Local pairing needs no encrypted storage.
+  assert.match(await ok('phone', 'on'), /Phone access is on/)
+  for (const name of await readdir(home)) {
+    const text = await readFile(join(home, name), 'utf8').catch(() => '')
+    assert.ok(!text.includes(PASSPHRASE), `${name} holds the passphrase`)
+  }
+})
+
+test('text from elsewhere is made safe for a terminal', () => {
+  assert.equal(printable('Jane\u001b]0;x\u0007 \u202eDoe\n'), 'Jane ]0;x Doe')
+})

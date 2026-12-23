@@ -297,6 +297,10 @@ removing a saved machine or quitting closes the connection.
 
 Settings › Mobile › Enable Mobile enables a LAN WebSocket listener.
 `HARNESSDESK_PHONE_LINK=1` is only the default for a desk with no explicit choice.
+A background host has no window, so `harnessdesk-host phone on` enables the same
+listener and `harnessdesk-host phone pair` shows the code and asks its person
+before a phone is let in. Those commands reach the host over loopback with the
+launch token from its owner-only state file, and draw the code locally.
 Settings › Mobile
 issues a code containing the desk's public key, local endpoints and an
 enrollment secret that works once for ten minutes. The phone proves its key;
@@ -441,6 +445,33 @@ may add Run, role, card and optional Team ids. They carry no project path,
 full log or artifact bytes. See the [wire contract](../packages/phone-link/lead.md#flow-questions-and-jobs).
 
 The same plugins can send the person a note (`ctx.notify`, the `notify` proposal; `docs/phone-cards.md`). A note is its plugin's manifest id and name, a title of one line (at most 120 characters, scrubbed as card text is), the name of one of the plugin's cards or none, when it was sent, and for a summary how many notes it stands for. The desk sends at most three of a plugin's notes an hour and folds the rest into one summary when the hour is up. It keeps the newest 50 notes in memory only and drops a plugin's notes when the plugin stops or is removed. With Read, a phone reads its notes (`phone/cards/notes`, named with the calling phone the same way as `phone/alerts/read`) and mutes or unmutes a plugin for itself (`phone/cards/mute`); the desk keeps each phone's mutes, the phone's device id and the plugin ids it muted, in `phone-cards/mutes.json` in its home, and drops a phone's entry when the phone is removed. When a note is sent or goes, or a mute changes, the desk sends the topic `notes` (read tier) with `{ v: 1 }` and nothing else. A note is pushed to each account-linked phone that has not muted its plugin, sealed like the desk's other pushes (see the account section). The workspace snapshot also carries up to two of the desk's running or queued plugin jobs as Live Activity rows, from plugins allowed **Show cards on your phone**: each job's plugin id and name, its id, its title (scrubbed, at most 80 characters), queued or running, how far along it is in hundredths, and its progress message (scrubbed, at most 40 characters), with a count of the rest.
+
+### Signing agents in from a phone
+
+Off for every phone until its person allows it for that phone
+(`harnessdesk-host phone sign-ins <id> on`). It is a permission of its own,
+`signIn`, and no default or other permission includes it.
+
+A phone with it receives, over its end-to-end encrypted session, each agent's id,
+name and brand, whether it is signed in, the ways a phone can finish, and for the
+rest the command to run on the computer. It never receives an account name,
+address or plan. The phone that starts a sign-in, and only that phone, also
+receives the vendor's page and the code to type, and may send back the code the
+page showed. Other phones with the permission hear that the agent is busy. The
+topic `signIns` carries `{ v: 1 }` and nothing else.
+
+The agent's own tool on this computer makes the sign-in and talks to its vendor
+as it does for any other sign-in. The phone's browser opens the vendor's page
+directly. What the sign-in makes stays where the agent keeps it on this computer
+and is never sent to a phone or to another computer. This path adds no request of
+HarnessDesk's own; an agent signed in from a phone is then used as one signed in
+at the desk is.
+
+The page and the code are kept in memory until the sign-in ends, at most fifteen
+minutes, and how it ended for ten more. They are in no file, log or notification.
+The host log records when a phone sign-in started and ended, with the phone's
+device id, the agent, the way and the outcome. The full contract is
+[phone-sign-in.md](phone-sign-in.md).
 
 ### Optional phone use of this computer's apps
 
@@ -1010,7 +1041,15 @@ data to the renderer; the renderer keeps its local-only image policy. No prompt,
 agent credential or project path is sent through this lane; a push to a linked phone travels sealed, as described
 below, and the service cannot read it.
 
-The desktop host's complete account request inventory is below. Paths are
+The desk key, session and cached account data are sealed on this computer: by the
+system keystore for the desktop, and for a background host by a key made from the
+passphrase its person types at `harnessdesk-host start --unlock`. That key and the
+passphrase stay in the host's memory and are sent nowhere; `host-key.json` in the
+host's data directory holds a salt and a check value. A background host started
+without the passphrase makes no account request at all. `harnessdesk-host account …`
+asks for the same operations as Settings › Account and adds none.
+
+The host's complete account request inventory is below. Paths are
 relative to that origin. JSON requests carry
 `Content-Type: application/json`; authenticated rows carry the renewable desk
 token as `Authorization: Bearer …`. Host JSON requests have a ten-second deadline; picture downloads have a

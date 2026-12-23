@@ -10,7 +10,7 @@ import { sanitizeText } from '../lib/sanitize'
 import { useDestinationActive } from '../panels/destination-page'
 import { shortWhen } from '../lib/when'
 
-const TIER_WORDS: Readonly<Record<PhoneTier, string>> = { read: 'Read', run: 'Run', answer: 'Answer', screen: 'Use apps' }
+const TIER_WORDS: Readonly<Record<PhoneTier, string>> = { read: 'Read', run: 'Run', answer: 'Answer', screen: 'Use apps', signIn: 'Sign agents in' }
 const tiersText = (tiers: readonly PhoneTier[]) => tiers.map(tier => TIER_WORDS[tier]).join(', ') || 'None'
 /* What each word lets the phone do, on the chip's hover: "Read, Run, Answer" alone said nothing (blind test round 15). */
 const TIER_MEANING: Readonly<Record<PhoneTier, string>> = {
@@ -18,6 +18,7 @@ const TIER_MEANING: Readonly<Record<PhoneTier, string>> = {
   run: 'start, message, stop, rename and delete sessions',
   answer: "approve or deny requests and answer the Lead's questions",
   screen: "see and use this computer's apps",
+  signIn: "sign this computer's agents in to their accounts",
 }
 const tiersTitle = (tiers: readonly PhoneTier[]) => tiers.length === 0 ? 'This phone can do nothing here.'
   : `This phone can ${tiers.map(tier => `${TIER_MEANING[tier]} (${TIER_WORDS[tier]})`).join('; ')}.`

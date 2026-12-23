@@ -46,6 +46,7 @@ import { PendingConsent } from './consent/pending.js'
 import { ConsentGate } from './consent/gate.js'
 import { PhoneCards } from './phone-cards.js'
 import { PhoneNotes } from './phone-notes.js'
+import { PhoneSignIns } from './phone-signin.js'
 import { ConsentPolicy, consentProject } from './consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog } from './consent/store.js'
 import { LeadSlots } from './lead/slots.js'
@@ -92,6 +93,7 @@ import { GatewaySupervisor } from '@harnessdesk/responses-gateway'
 
 import {
   brandForRuntime,
+  brandKeyField,
   browserProfileStorageName,
   sessionBrowserProfile,
   browserProfileSession,
@@ -290,6 +292,7 @@ import { PlanStore } from './usage/plan-store.js'
 import { suggestionFor } from './usage/plan-prices.js'
 import { planOverlay } from './usage/plan-merge.js'
 import { CredentialBroker, plainCipher, type CredentialCipher } from './credentials.js'
+import { accountCipher } from './host-key.js'
 import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
 import * as gitHistory from './git-history.js'
@@ -722,7 +725,6 @@ export interface HostOptions {
   /** Launch default only; an explicit saved feature choice takes precedence. */
   readonly leadEnabled?: boolean
   readonly mobileEnabled?: boolean
-  readonly mobileUnavailable?: boolean
   readonly phoneLink?: Omit<PhoneLinkOptions, 'home' | 'account'>
   /** Replaces the fixed provider destination for the Lead's model requests; tests script it, the app never sets it. */
   readonly leadMessagesTransport?: MessagesTransport
@@ -1445,6 +1447,8 @@ export class Host {
   readonly #handleLives = new WeakMap<AgentSession, AbortController>()
   readonly #phoneCards: PhoneCards
   readonly #phoneNotes: PhoneNotes
+  /** This computer's agents, signed in from a paired phone (`phone-signin.ts`). */
+  readonly #phoneSignIns = this.#phoneSignInService()
   /** What each open conversation was told a plugin change did not bring it (`plugin-tools-notice.ts`). */
   readonly #pluginToolsTold = new PluginToolsTold()
   /** The look at open conversations a burst of plugin changes is waiting on. */
@@ -1590,7 +1594,7 @@ export class Host {
         if (state.problem) { this.#leadReady = false; this.#leadLifetime?.seal() }
         this.#push({ method: 'app/features/changed', params: state })
         void this.#intake.followingChanged().catch(() => {})
-      }, undefined, options.mobileUnavailable ? { mobile: 'Mobile is not available on this machine.' } : {})
+      })
     this.#leadEnabled = !this.#features.read().problem && this.#features.read().lead
     this.#unsubscribeChatRoots = this.#state.onChatRootsChanged(snapshot => {
       this.#push({ method: 'chats/rootsChanged', params: snapshot })
@@ -1635,7 +1639,7 @@ export class Host {
       }),
     })
     this.#harnessDeskAccount = new HarnessDeskAccount({
-      state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, staySignedInAt: options.accountStayCloudUrl, deskName: options.deskName,
+      state: this.#state, cipher: accountCipher(options.credentialCipher), cloudUrl: options.accountCloudUrl, staySignedInAt: options.accountStayCloudUrl, deskName: options.deskName,
       openExternal: options.accountOpenExternal,
       changed: (status) => {
         this.#push({ method: 'account/changed', params: { status } })
@@ -4956,6 +4960,7 @@ export class Host {
     this.#flows.dispose()
     const jobsGone = this.#jobs.dispose()
     this.#phoneNotes.close()
+    this.#phoneSignIns.close()
     this.options.computer?.engine.dispose()
     try { this.#consultAuthority?.close() } catch { this.#consultAuthorityFailed = true }
     const featuresClosed = this.#features.close()
@@ -8368,6 +8373,7 @@ export class Host {
       commands: this.#commands,
       phoneCards: this.#phoneCards,
       phoneNotes: this.#phoneNotes,
+      phoneSignIns: this.#phoneSignIns,
       leadWakesRead: async () => (await this.#leadWindow()).readWakes(),
       leadChatControl: {
         reset: () => this.#resetChatControl(),
@@ -16431,6 +16437,7 @@ export class Host {
     if (record?.transcriptIncomplete && bodyEvent) this.#invalidateTranscriptCache(record)
     else this.#push({ method: 'event', params: { runtime, event: outgoing, ...(record ? { transcriptFence: { epoch: this.#transcriptEpoch, generation: record.bodyGeneration, revision: record.bodyRevision } } : {}) } })
     if (record && !record.transcriptIncomplete && event.type !== 'item/delta') this.#saveRecoveredTranscript(record)
+    if (event.type === 'account/loginCompleted' || event.type === 'account/loginAwaitsCode' || event.type === 'account/changed') this.#phoneSignIns.observe(runtime, event)
     // A sign-in that landed on an identity another account already holds did
     // not add an account. Checked after the event has gone out, so the screen
     // that started the flow sees it succeed — which it did — before the row it
@@ -18212,16 +18219,49 @@ export class Host {
     await this.#goals.wrap(team, preview.stamp, choices).catch(short)
   }
 
+  /** Whether this agent wants a sign-in, from its latest account read or a usage read its service refused. */
+  #needsSignIn(id: RuntimeId): boolean {
+    const account = this.#runtimeCache.get(String(id)).account
+    const required = this.#signInRequired.get(id)
+    if (required ?? (account && !account.unchecked && !account.accounts.length &&
+      !!(account.signInMethods.length || account.signInFlows?.length || account.refusal))) return true
+    return required !== false && this.#usageService.cached(id)?.error?.needsSignIn === true
+  }
+
+  /** Reaches the agents only through the calls the window makes, so a phone's sign-in is the same sign-in. */
+  #phoneSignInService(): PhoneSignIns {
+    return new PhoneSignIns({
+      runtimes: () => this.#disposed ? [] : [...this.#runtimes.values()].map(runtime => {
+        const info = this.#infoOf(runtime)
+        const health = runtime.health()
+        const command = info.presentation.signIn?.command ?? info.install?.signIn?.terminal
+        return {
+          runtime: info.id, name: info.presentation.name, ...brandKeyField(brandForRuntime(info)),
+          tracked: info.capabilities.account !== false, drivable: !!runtime.login && !!runtime.cancelLogin,
+          unavailable: health.state === 'unavailable' && health.reason !== 'unknown', resting: health.state === 'idle',
+          ...(command ? { command } : {}),
+        }
+      }),
+      account: runtime => this.call('runtime/account', { runtime }),
+      needsSignIn: runtime => this.#needsSignIn(runtime),
+      ensureStarted: async runtime => {
+        const target = this.#runtimes.get(runtime)
+        if (target) await this.#ensureStarted(target)
+      },
+      login: (runtime, method) => this.call('runtime/login', { runtime, method }),
+      cancelLogin: (runtime, loginId) => this.call('runtime/login/cancel', { runtime, loginId }),
+      submitCode: (runtime, loginId, code) => this.call('runtime/login/code', { runtime, loginId, code }),
+      log: (message, fields) => this.#logger.info(message, fields),
+    })
+  }
+
   /** The phone's snapshot, conversation and approval answers, built on first use over the same planes. */
   #phoneWorkView(): PhoneWork {
     // Phone snapshots have their own lifetime, but each Lead-backed projection
     // must join the current Lead owner before touching it and stay until done.
     const readLead = async <T>(read: () => Promise<T>): Promise<T | null> => await this.#leadLifetime?.run(read) ?? null
     const agentProblem = (id: RuntimeId) => {
-      const account = this.#runtimeCache.get(String(id)).account
-      const requiresLogin = this.#signInRequired.get(id) ?? (account && !account.unchecked && !account.accounts.length &&
-        !!(account.signInMethods.length || account.signInFlows?.length || account.refusal))
-      if (requiresLogin || (this.#signInRequired.get(id) !== false && this.#usageService.cached(id)?.error?.needsSignIn)) return 'Sign in on the computer.'
+      if (this.#needsSignIn(id)) return 'Sign in on the computer.'
       const health = this.#runtimes.get(id)?.health()
       if (!health || (health.state === 'unavailable' && health.reason !== 'unknown')) return 'Unavailable on the computer.'
       return modelsUnavailable(id)
@@ -18460,9 +18500,11 @@ export class Host {
     const unsubscribe = control.onChange(() => this.#push({ method: 'phone/changed', params: control.state() }))
     this.#phoneUnsubscribe = unsubscribe
     const detachScreen = this.options.phoneScreen?.attach(control.screen)
+    const detachSignIns = this.#phoneSignIns.attach(control.signIns)
     return () => {
       unsubscribe()
       detachScreen?.()
+      detachSignIns()
       if (this.#phoneLink !== control) return
       this.#phoneLink = null
       this.#phoneUnsubscribe = null

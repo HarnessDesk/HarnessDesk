@@ -57,6 +57,13 @@ export interface AcpLoginSpec extends AcpCommandSpec {
    * and asks again (`account/loginAwaitsCode` with `refused`).
    */
   readonly pasteCodeRejected?: string
+  /**
+   * The printed page can be opened on another device and the command still
+   * finishes, because it waits on its vendor rather than on a callback to its
+   * own machine. Said by whoever declares the command, from the vendor's own
+   * documentation; a command that takes a pasted code says it by that.
+   */
+  readonly anyDevice?: boolean
 }
 
 export interface AcpAccountCommands {
@@ -72,7 +79,7 @@ export interface AcpAccountCommands {
 export const cliSignInMethods = (login: AcpLoginSpec | undefined): AccountStatus['signInMethods'] =>
   !login ? [] : login.deviceCode
     ? [{ id: 'cli-device', label: 'Sign in with a device code', flow: 'deviceCode' }]
-    : [{ id: 'cli-browser', label: 'Sign in in your browser', flow: 'browser' }]
+    : [{ id: 'cli-browser', label: 'Sign in in your browser', flow: 'browser', ...(login.anyDevice || login.pasteCode?.trim() ? { anyDevice: true } : {}) }]
 
 /** A machine-readable account query is allowed to answer "unknown". Never infer a plan from the provider. */
 const jsonAccount = (output: string): AccountStatus['accounts'][number] | null | undefined => {

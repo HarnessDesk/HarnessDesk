@@ -130,7 +130,7 @@ const TEMPLATES: readonly AgentTemplate[] = [
     bridge: 'cursor-acp',
     account: {
       status: { command: 'cursor-agent', args: ['status'] },
-      login: { command: 'cursor-agent', args: ['login'], env: { NO_OPEN_BROWSER: '1' } },
+      login: { command: 'cursor-agent', args: ['login'], env: { NO_OPEN_BROWSER: '1' }, anyDevice: true },
       logout: { command: 'cursor-agent', args: ['logout'] },
     },
     executable: { command: 'cursor-agent', env: 'CURSOR_ACP_COMMAND' },

@@ -314,7 +314,9 @@ sample.
   session and account metadata. The renderer uses `account/*` and
   `account/changed`, never the cloud contract or a credential. The desktop
   supplies its existing keystore cipher and `shell.openExternal`; this account
-  refuses the standalone host's plaintext fallback. Each cloud origin has its
+  refuses the plaintext fallback of a host run in a terminal. A background host
+  supplies a cipher made from its person's passphrase (`host-key.ts`), and one
+  that refuses while it is locked. Each cloud origin has its
   own `account-<origin hash>.sealed` file containing only encrypted key,
   pending approval, session and cached account data, excluded from backups.
   A readable legacy `account.sealed` migrates to its recorded origin. Opaque

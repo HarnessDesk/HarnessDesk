@@ -145,7 +145,8 @@ export class PhoneLinkService {
       ? await listen(last).catch(() => listen(0)) : await listen(options.port ?? 0)
     const address = wss.address()
     if (typeof address !== 'object' || address === null) throw new Error('The phone link did not bind to a port.')
-    if (!options.port && address.port !== last) {
+    // A chosen port is kept as well: a desk opened next without one stays where its phones look for it.
+    if (address.port !== last) {
       try {
         const temporary = `${saved}.${process.pid}.${randomUUID()}.tmp`
         await writeFile(temporary, JSON.stringify({ port: address.port }), { mode: 0o600 })
