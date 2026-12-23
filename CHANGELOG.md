@@ -53,6 +53,7 @@ Every change is listed below.
 - A conversation that was sent notes on its changes no longer warns, after a restart, that its activity could not be saved.
 - A machine you open for the first time says Connecting, not Reconnecting.
 - A conversation its agent refused to open, because it is archived there or open in another window, can be opened again as soon as that is put right, and an archived one offers Unarchive. It used to say it was still finishing an earlier open until the agent restarted.
+- Pressing Forward straight after Back is no longer ignored.
 - Opening a plugin, a skill, an agent or a flow from far down its list starts at the top of its page, and going back finds the list where you left it.
 - **A phone can answer when an agent wants to start a server.** Its Allow once was refused, so the agent waited until somebody reached the desk. The question now has an Allow once for that start, and the phone shows the command.
 - Settings › Mobile says that the phone app is still in testing.
