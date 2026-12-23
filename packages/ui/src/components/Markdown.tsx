@@ -376,6 +376,7 @@ const markdownFocusTarget = (
 ): (() => HTMLElement | undefined) | undefined => {
   let selector: string
   let matches: (candidate: HTMLElement) => boolean
+  const codeCopy = `[data-code-block] button.${styles.codeCopy}`
   if (focused.matches('a[href]')) {
     selector = 'a[href]'
     const href = focused.getAttribute('href')
@@ -395,8 +396,10 @@ const markdownFocusTarget = (
         return target && matches(target) ? target : undefined
       }
     }
-  } else if (focused.matches('button[data-copy-code]')) {
-    selector = 'button[data-copy-code]'
+  } else if (focused.matches(codeCopy)) {
+    // A completed diagram uses the live CopyButton in place of the static
+    // button. It still occupies the same fence in the reply.
+    selector = codeCopy
     const source = (button: Element) => button.closest('[data-code-block]')?.querySelector('pre code')?.textContent
     const code = source(focused)
     matches = candidate => appending || (code != null && source(candidate) === code)
@@ -494,7 +497,7 @@ export const Markdown = ({
   const [grammars, setGrammars] = useState(0)
   const prose = useRef<HTMLDivElement>(null)
   const previousMarkup = useRef<{ text: string; html: string; links: string[]; hasDiagrams: boolean; streaming: boolean } | undefined>(undefined)
-  const restoreReadingPosition = useRef<(() => void) | undefined>(undefined)
+  const restoreAfterMount = useRef<(() => void) | undefined>(undefined)
   const [mounts, setMounts] = useState<HTMLDivElement[]>([])
   const mountedSlots = useRef(mounts)
   const heldSlots = useRef(new Set<number>())
@@ -545,8 +548,9 @@ export const Markdown = ({
     const previous = previousMarkup.current
     previousMarkup.current = { text, html: markup, links, hasDiagrams: diagrams.length > 0, streaming }
     if (previous?.html === markup) return
+    let restorePosition: (() => void) | undefined
     if (previous?.streaming && !streaming && diagrams.length > 0) {
-      restoreReadingPosition.current = keepReadingPosition(host)
+      restorePosition = keepReadingPosition(host)
       const transcript = host.closest<HTMLElement>('[data-transcript]')
       const viewportTop = Math.max(0, transcript?.getBoundingClientRect().top ?? 0)
       const oldPlates = host.querySelectorAll('[data-code-block]')
@@ -558,12 +562,13 @@ export const Markdown = ({
       }))
       if (transcript && heldSlots.current.size > 0) {
         const position = transcript.scrollTop
-        restoreReadingPosition.current ??= () => { transcript.scrollTop = position }
+        restorePosition ??= () => { transcript.scrollTop = position }
       }
     }
     // Replacing the whole reply would discard keyboard focus on an
     // unchanged link or copy button when the next paragraph arrives.
     const focused = transcriptKeyboardFocus(host)
+    let restoreFocus: (() => void) | undefined
     if (previous && (previous.hasDiagrams || diagrams.length > 0 || focused)) {
       const before = host.ownerDocument.createElement('template')
       const after = host.ownerDocument.createElement('template')
@@ -572,8 +577,9 @@ export const Markdown = ({
       const findTarget = focused && markdownFocusTarget(host, focused, previous.links, links, text.startsWith(previous.text))
       const reveal = focused && findTarget && keepFocusVisible(focused)
       patchMarkdown(host, before.content, after.content)
-      const active = host.ownerDocument.activeElement
-      if (findTarget && (active === focused || active === host.ownerDocument.body)) {
+      if (findTarget) restoreFocus = () => {
+        const active = host.ownerDocument.activeElement
+        if (active !== focused && active !== host.ownerDocument.body) return
         const target = findTarget()
         if (target) {
           if (target !== active) target.focus({ preventScroll: true })
@@ -586,15 +592,21 @@ export const Markdown = ({
 
     const slots = diagrams.length ? Array.from(host.querySelectorAll<HTMLDivElement>('[data-diagram-slot]')) : []
     if (slots.length !== mountedSlots.current.length || slots.some((slot, index) => slot !== mountedSlots.current[index])) {
+      // Resolve the fence position only after every diagram has its copy
+      // button and the surrounding transcript has regained its position.
+      restoreAfterMount.current = () => {
+        restorePosition?.()
+        restoreFocus?.()
+      }
       mountedSlots.current = slots
       setMounts(slots)
-    }
+    } else restoreFocus?.()
   }, [text, markup, diagrams.length, streaming, links])
 
   useLayoutEffect(() => {
     if (mounts !== mountedSlots.current) return
-    restoreReadingPosition.current?.()
-    restoreReadingPosition.current = undefined
+    restoreAfterMount.current?.()
+    restoreAfterMount.current = undefined
   }, [mounts])
 
   const copyCode = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {

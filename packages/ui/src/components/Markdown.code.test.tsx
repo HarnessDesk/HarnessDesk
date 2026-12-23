@@ -69,6 +69,23 @@ describe('fenced code in prose', () => {
     expect(document.activeElement).toBe(updated)
   })
 
+  it.each([0, 1, 2])('keeps the copy action on fence %i when the first fence becomes a diagram', async index => {
+    const snippets = ['flowchart LR\nA --> B', 'echo first', 'echo second']
+    const text = snippets.map((snippet, i) => '```' + (i ? 'sh' : 'mermaid') + '\n' + snippet + '\n```').join('\n\n')
+    render(text, true)
+    const copy = container.querySelectorAll<HTMLButtonElement>('[data-copy-code]')[index]!
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    copy.focus()
+    render(text)
+    const actions = container.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy this code"]')
+    expect(container.querySelector('[data-diagram-slot]')).not.toBeNull()
+    expect(document.activeElement).toBe(actions[index])
+    if (index > 0) expect(document.activeElement).toBe(copy)
+    await act(async () => (document.activeElement as HTMLButtonElement).click())
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText.mock.calls[0]?.[0].trimEnd()).toBe(snippets[index])
+  })
+
   it('draws the named language and a copy action in a header', () => {
     render('```ts\nconst opened = true\n```')
 
