@@ -27,6 +27,7 @@ import {
   findOption,
   NO_CAPABILITIES,
   refuseOptionValue,
+  SessionArchivedError,
   SessionBusyError,
   type CapabilityRegistry,
   type AgentEvent,
@@ -1524,6 +1525,10 @@ export class CodexRuntime implements AgentRuntime {
       })
     } catch (error) {
       if (track && error instanceof CodexRpcError) track.refused = true
+      // Codex's own words: "session <id> is archived. Run `codex unarchive <id>` to unarchive it first."
+      if (error instanceof CodexRpcError && /\bis archived\b/.test(error.message)) {
+        throw new SessionArchivedError(`This conversation is archived in ${this.#name}. Unarchive it to continue it.`)
+      }
       throw (await this.#busyOr(error, id)) ?? error
     }
     check()

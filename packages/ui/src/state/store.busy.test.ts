@@ -104,6 +104,53 @@ describe('opening a conversation another writer holds', () => {
   })
 })
 
+describe('opening a conversation its agent has archived', () => {
+  it('offers to unarchive it, and opens it once that is done', async () => {
+    answers['session/read'] = session()
+    refusals['session/resume'] = Object.assign(new Error('This conversation is archived in Codex. Unarchive it to continue it.'), { code: 'sessionArchived' })
+    await store.openSession(ID, { runtime: RUNTIME })
+
+    const notice = store.getSnapshot().notices.at(-1)
+    expect(notice?.message).toBe('This conversation is archived in Codex. Unarchive it to continue it.')
+    expect(notice?.action?.label).toBe('Unarchive')
+    expect(store.getSnapshot().sessions.get(KEY)).toBeDefined()
+
+    delete refusals['session/resume']
+    answers['session/resume'] = session()
+    asked = []
+    notice?.action?.run()
+    await vi.waitFor(() => expect(asked).toContain('session/resume'))
+    expect(asked.indexOf('session/archive')).toBeGreaterThanOrEqual(0)
+    expect(asked.indexOf('session/archive')).toBeLessThan(asked.indexOf('session/resume'))
+  })
+
+  it('makes the offer once however often it is opened, and takes it away when it opens', async () => {
+    answers['session/read'] = session()
+    refusals['session/resume'] = Object.assign(new Error('This conversation is archived in Codex.'), { code: 'sessionArchived' })
+    await store.openSession(ID, { runtime: RUNTIME, restoring: true })
+    await store.openSession(ID, { runtime: RUNTIME })
+    const offers = () => store.getSnapshot().notices.filter(notice => notice.action?.label === 'Unarchive')
+    expect(offers()).toHaveLength(1)
+
+    delete refusals['session/resume']
+    answers['session/resume'] = session()
+    await store.openSession(ID, { runtime: RUNTIME })
+    expect(offers()).toHaveLength(0)
+  })
+
+  it('opens nothing when it could not be unarchived', async () => {
+    answers['session/read'] = session()
+    refusals['session/resume'] = Object.assign(new Error('This conversation is archived in Codex.'), { code: 'sessionArchived' })
+    await store.openSession(ID, { runtime: RUNTIME })
+    const notice = store.getSnapshot().notices.at(-1)
+    refusals['session/archive'] = new Error('Codex is not running')
+    asked = []
+    notice?.action?.run()
+    await vi.waitFor(() => expect(store.getSnapshot().notices.at(-1)?.message).toContain('Codex is not running'))
+    expect(asked).not.toContain('session/resume')
+  })
+})
+
 describe('every other reason a conversation will not reopen', () => {
   it('is still just a message, with nothing to offer', async () => {
     answers['session/read'] = session()

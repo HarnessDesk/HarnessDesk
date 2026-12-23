@@ -52,7 +52,7 @@ Every change is listed below.
 - Each attempt in a comparison is named by the model it ran on, also when its seat was left on the agent's own model.
 - A conversation that was sent notes on its changes no longer warns, after a restart, that its activity could not be saved.
 - A machine you open for the first time says Connecting, not Reconnecting.
-- A conversation its agent refused to open, because it is archived there or open in another window, can be opened again as soon as that is put right. It used to say it was still finishing an earlier open until the agent restarted.
+- A conversation its agent refused to open, because it is archived there or open in another window, can be opened again as soon as that is put right, and an archived one offers Unarchive. It used to say it was still finishing an earlier open until the agent restarted.
 - Settings lists only settings in its left column. An open plugin panel used to take the lower part of it.
 - **A phone can answer when an agent wants to start a server.** Its Allow once was refused, so the agent waited until somebody reached the desk. The question now has an Allow once for that start, and the phone shows the command.
 - Settings › Mobile says that the phone app is still in testing.

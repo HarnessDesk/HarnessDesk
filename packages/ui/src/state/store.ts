@@ -5270,6 +5270,7 @@ export class AppStore {
       // A conversation that reopened is the only evidence its refusal — gone
       // folder or not — no longer holds.
       this.#lastResumeRefusal.delete(key)
+      this.#dropArchivedNotice(key)
       this.#retainMovedFolderSession(key, folderGone === true)
       this.#recordSessionFolder(this.#snapshot.sessions.get(key) ?? live, folderGone)
     } catch (error) {
@@ -5367,6 +5368,12 @@ export class AppStore {
           label: 'Open a copy',
           run: () => void this.forkSession(key),
         })
+      } else if (isArchivedByAgent(error)) {
+        this.#dropArchivedNotice(key)
+        this.resultNotice('error', describe(error), {
+          label: 'Unarchive',
+          run: () => void this.unarchiveSession(id, runtime).then(back => back ? this.openSession(id, { ...options, runtime }) : false),
+        }, undefined, `unarchive:${key}`)
       } else if (isFolderGone(error) && painted) {
         /* A state, not an occurrence — so it is drawn and nothing is
            announced. The conversation is on screen and whole; what is gone is
@@ -5404,6 +5411,12 @@ export class AppStore {
       releaseTranscript()
     }
     return readSucceeded
+  }
+
+  /** One offer to unarchive per conversation, and none once it is open. */
+  #dropArchivedNotice(key: SessionKey): void {
+    const notices = this.#snapshot.notices.filter(notice => notice.subject !== `unarchive:${key}`)
+    if (notices.length !== this.#snapshot.notices.length) this.#patch({ notices })
   }
 
   /** Conversations whose agent was started only because they are on screen. */
@@ -13809,6 +13822,10 @@ const pinsFromHost = (pins: unknown): string[] | null => Array.isArray(pins)
  */
 const isHeldElsewhere = (error: unknown): boolean =>
   error instanceof Error && (error as { code?: unknown }).code === 'sessionBusy'
+
+/** A conversation its agent keeps in its archive, refused until it is taken out. */
+const isArchivedByAgent = (error: unknown): boolean =>
+  error instanceof Error && (error as { code?: unknown }).code === 'sessionArchived'
 
 /**
  * A conversation whose folder is no longer on the machine.

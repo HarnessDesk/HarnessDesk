@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { sessionId, type AgentEvent, type AgentRuntime } from '@harnessdesk/protocol'
+import { SessionArchivedError, sessionId, type AgentEvent, type AgentRuntime } from '@harnessdesk/protocol'
 import { CodexRuntime } from '../src/index.js'
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url))
@@ -751,7 +751,7 @@ test('an open Codex refused is over at once, and the conversation opens again in
   await old.close(); await writeFile(archived, '')
   const owner = d.runtime.resumeOwner(old.id), before = await d.servers()
   const attempt = d.runtime.beginResumeAttempt(old.id, { cwd: d.dir }, owner)
-  await assert.rejects(attempt.result, /is archived/)
+  await assert.rejects(attempt.result, (error: Error) => error instanceof SessionArchivedError && !/codex unarchive/.test(error.message))
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     await Promise.race([attempt.retire({ published: false }), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('the refused open never ended')), 1000) })])

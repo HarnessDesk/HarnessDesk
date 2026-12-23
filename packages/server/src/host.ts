@@ -149,6 +149,7 @@ import {
   reopenRefusedByAgent,
   SessionGoneError,
   SessionContinuationAvailableError,
+  SessionArchivedError,
   SessionBusyError,
   RuntimeFileTooLargeError,
   WORKSPACE_BINARY_LIMIT_BYTES,
@@ -13377,6 +13378,8 @@ export class Host {
       }
       if (!current || error instanceof OpenUnavailableError) throw new OpenUnavailableError()
       if (isSessionBusy(error)) throw await this.#busyElsewhere(runtime, id, error)
+      // Already whole, and its code is what offers the way out.
+      if (error instanceof SessionArchivedError) throw error
       // These typed failures name the runtime process, not the conversation.
       // Keep the code so #teamLive can distinguish a stopped agent from a
       // conversation that the running agent refused to reopen.
