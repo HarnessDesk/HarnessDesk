@@ -18,7 +18,7 @@ import { openedOtherwise, runningOf } from '../src/agent-seating.js'
 import { silent } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
-test('the native rig previews Independent review through the Task step and starts its held build Seat', async (t) => {
+test('the native rig refuses Independent review for want of another provider, and starts Alignment through the Task step', async (t) => {
   // The timeout may fire during seeding; register disposal before any await.
   let host: Host | undefined
   t.after(async () => { await host?.dispose() })
@@ -43,7 +43,12 @@ test('the native rig previews Independent review through the Task step and start
   const root = join(work, 'storefront')
   await host.call('workspace/open', { path: root })
   t.signal.throwIfAborted()
-  const source = await readFile(join(builtinFlowRoot(), 'independent-review.yml'), 'utf8')
+  // Codex would build, and nobody else on this rig can be opened to review it.
+  const review = await host.call('authoring/start/preview', { context: { kind: 'project', root }, source: await readFile(join(builtinFlowRoot(), 'independent-review.yml'), 'utf8'), vars: { task: 'Add 502 to the retryable status set' } })
+  t.signal.throwIfAborted()
+  assert.equal(review.flow.token, null)
+  assert.ok(review.flow.problems.some(problem => problem.at.startsWith('roles.specialists.seat[') && problem.availability && problem.text.includes('alignment')), JSON.stringify(review.flow.problems))
+  const source = await readFile(join(builtinFlowRoot(), 'alignment.yml'), 'utf8')
   t.signal.throwIfAborted()
   // The dialog first learns the shape's inputs with no values, then reads
   // again after Task is filled. A refusal still has to return those inputs.
@@ -55,7 +60,7 @@ test('the native rig previews Independent review through the Task step and start
   t.signal.throwIfAborted()
   assert.ok(preview.flow.token, JSON.stringify(preview.flow.problems))
   assert.deepEqual(preview.flow.seats.find((seat) => seat.role === 'build')?.plan.ceiling, { level: 'edit', hold: 'held' })
-  const run = await host.call('flow/start-goal', { root, source, token: preview.flow.token, sentence: 'Ship it once every specialist approves', vars: preview.vars })
+  const run = await host.call('flow/start-goal', { root, source, token: preview.flow.token, sentence: 'Build it once the plan is agreed', vars: preview.vars })
   t.signal.throwIfAborted()
   assert.notEqual(run.state, 'stopped', JSON.stringify(run))
   assert.equal(run.requireHeld, true)
@@ -136,7 +141,7 @@ rules: [{ id: review, on: build, then: { role: review, title: Review the change 
 `
   const preview = await host.call('flow/preview', { root, source })
   assert.equal(preview.token, null)
-  assert.ok(preview.problems.some((problem) => problem.at.startsWith('roles.review.seat[') && problem.availability && /missing is not available/.test(problem.text)), JSON.stringify(preview.problems))
+  assert.ok(preview.problems.some((problem) => problem.at.startsWith('roles.review.seat[') && problem.availability && /missing is not a runtime on this desk/.test(problem.text)), JSON.stringify(preview.problems))
   assert.deepEqual(await host.call('flow/executions', {}), [])
 })
 

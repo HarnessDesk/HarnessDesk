@@ -16162,7 +16162,7 @@ export class Host {
     // What the person allowed for a turn, and a browser handed to them, end with it.
     if (event.type === 'turn/completed') this.#browserSites.endTurn({ runtime: String(runtime), sessionId: String(event.sessionId) })
     // The turn's tool calls are over with it: a plugin step still asking the person is withdrawn.
-    if (event.type === 'turn/completed') this.#turnSignals.complete(String(runtime), String(event.sessionId), String(event.turn.id))
+    if (event.type === 'turn/completed') this.#turnSignals.complete(String(runtime), String(event.sessionId), String(event.turn.id), event.turn.status === 'interrupted')
     if (event.type === 'session/closed' || event.type === 'session/detached') {
       const live = this.registry.get(runtime, event.sessionId)?.live
       if (live) this.#unfinalizedApprovals.delete(live)

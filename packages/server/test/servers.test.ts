@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { ExtensionKernel } from '@harnessdesk/cordis-host'
 import { builtinPlugins } from '@harnessdesk/plugins'
-import { approvalId, itemId, type RuntimeId, type RuntimeProcesses, type SessionId } from '@harnessdesk/protocol'
+import { approvalId, itemId, turnId, type RuntimeId, type RuntimeProcesses, type SessionId } from '@harnessdesk/protocol'
 import { encode } from '../src/picture-sheet.js'
 import { Host, StateStore } from '../src/index.js'
 import { CarryOnService } from '../src/carry-on/service.js'
@@ -209,6 +209,32 @@ test('archiving while server permission is pending withdraws the question withou
   assert.equal(starts.length, 0)
 })
 
+test('a turn cancelled from another card takes its server question away, and one that ends by itself does not', async t => {
+  const { host, owner, invoke, runtime, starts } = await rig(t)
+  runtime.processes.blocksListening = async () => true
+  const session = owner.sessionId as SessionId
+  const turn = (id: string, status: 'inProgress' | 'completed' | 'interrupted') => runtime.emit({
+    type: status === 'inProgress' ? 'turn/started' : 'turn/completed', sessionId: session,
+    turn: { id: turnId(id), items: [], status } })
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  turn('one', 'inProgress')
+  const denied = assert.rejects(invoke('start', { command: serve }), /Servers need permission/)
+  await until(() => approvals.size === 1)
+  // The agent reports the end of a turn the person cancelled in its own card; no Stop reaches the host.
+  turn('one', 'interrupted')
+  await until(() => approvals.size === 0, 1500, 'the question to go')
+  await denied
+  assert.equal(starts.length, 0)
+  turn('two', 'inProgress')
+  const waiting = invoke('start', { command: serve })
+  await until(() => approvals.size === 1)
+  turn('two', 'completed')
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(approvals.size, 1, 'a helper can outlast its turn')
+  await answerServer(host, owner, 'allow')
+  assert.equal((await waiting).state, 'running')
+})
+
 test('Stop takes the server question away and starts nothing', async t => {
   const { host, owner, invoke, runtime, starts } = await rig(t)
   runtime.processes.blocksListening = async () => true
@@ -331,6 +357,13 @@ test('saved run, pattern readiness, separate ports and refusal of a port held by
   assert.match(conflict.error, /port .*in use/i)
   assert.equal(conflict.state, 'exited')
   assert.equal((await invoke('list')).servers.find((s: { name: string }) => s.name === 'dev').state, 'running')
+})
+
+test('a Python server says its address at once, though its output goes to a pipe', async t => {
+  const { invoke, starts } = await rig(t)
+  await invoke('start', { command: serve })
+  // Python holds back what it prints to a pipe, so its address never came and a server that was up was closed as late.
+  assert.equal(starts[0]?.env?.PYTHONUNBUFFERED, '1')
 })
 
 test('startup exit, timeout and later crash retain their diagnostics without a restart', async t => {

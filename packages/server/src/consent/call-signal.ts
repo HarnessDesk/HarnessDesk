@@ -69,11 +69,12 @@ export class TurnSignals {
     this.#stopController(runtime, sessionId).abort()
   }
 
-  /** Only the turn that completed may withdraw its calls. */
-  complete(runtime: string, sessionId: string, id: string): void {
+  /** Only the turn that completed may withdraw its calls. One that was interrupted was stopped, whoever asked for it. */
+  complete(runtime: string, sessionId: string, id: string, interrupted = false): void {
     const key = TurnSignals.#key(runtime, sessionId)
     const turn = this.#turns.get(key)
     if (turn?.id !== id) return
+    if (interrupted) this.#stopController(runtime, sessionId).abort()
     this.#turns.delete(key)
     turn.controller.abort()
   }

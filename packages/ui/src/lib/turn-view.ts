@@ -1,10 +1,11 @@
-import { WALKTHROUGH_FENCE, isWalkthroughPrompt, walkthroughChatText, cutOffByStop, effectiveItemStatus, formatWorkDuration, toolSentence, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
+import { WALKTHROUGH_FENCE, isWalkthroughPrompt, walkthroughChatText, cutOffByStop, effectiveItemStatus, formatWorkDuration, shellCommandOf, toolSentence, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
 import type { AgentItem, BackgroundTask, FileChange, Turn } from '@harnessdesk/protocol'
 
 import { changeLines, countChanges, isBinaryDiff, splitByFile } from '../editor'
 import { sanitizeText } from './sanitize'
 import { isUsageWindowRefusal, reportedUsageLimit } from './turn-error'
 import { browserDoing, isBrowserCall } from './browser-stretch'
+import { transcriptToolTitle } from './transcript-tool-title'
 import { GROUP_THRESHOLD, describedTitle, isDescribed, isPlanCall, isSilentReasoning } from './group-items'
 
 /**
@@ -556,9 +557,11 @@ export const activityLabel = (item: AgentItem): string => {
       return `Running ${unwrapGitCommand(item.command).slice(0, 80)}`
     }
     case 'toolCall': {
-      // A browser step says what it is doing, in the same words as its card.
+      // The words its card uses, never the name on the wire.
       const tool = item.tool
-      return isBrowserCall(item) ? browserDoing(item) : tool
+      if (isBrowserCall(item)) return browserDoing(item)
+      const command = shellCommandOf(item)
+      return describedTitle(item) ?? (command ? `Running ${command.slice(0, 80)}` : transcriptToolTitle(item) ?? toolSentence(tool, new Map()))
     }
     case 'fileChange':
       return item.changes.length === 0 ? 'Editing files'

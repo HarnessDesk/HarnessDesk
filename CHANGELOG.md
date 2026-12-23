@@ -60,6 +60,9 @@ Every change is listed below.
 - Open conversation on a stopped seat opens that seat's conversation.
 - Long folder, branch, Agent and Flow names stay on one line in the side panel and show whole on hover.
 - The notice about an account that could not be opened can be closed.
+- A Python server started from a conversation is ready as soon as it listens, and one listening on every address opens on this machine's own.
+- The line under a running turn says what a tool is doing in words.
+- Cancelling a turn from one of its questions also takes away its question about running a server.
 - The offer to unarchive a conversation names it, and an address inside a command you send stays as you typed it.
 - On Linux, a one-line commit from an agent keeps its co-author credit apart from its subject, and code uses a monospace font that is installed.
 - Opening a plugin, a skill, an agent or a flow from far down its list starts at the top of its page, and going back finds the list where you left it.
