@@ -70,6 +70,8 @@ Every change is listed below.
 - **Allow this phone? shows the match code on its own line.** It ran into the phone's name, so it was hard to compare with the phone.
 - **The sidebar stays yours when plugins are installed.** A plugin with its own screen shows only its row there, with Needs you and how far its job is. Its panels show in Details, beside a conversation that used it. Any other plugin gets one folded row.
 - A plugin's screen knows its project after a restart. It said “no workspace is open” until the project was opened again.
+- **Settings has the sidebar to itself.** An open plugin panel stayed under the list of Settings pages and hid most of them. It is put away in Settings and in the file explorer, and comes back as you left it.
+- A long name in a plugin's panel no longer covers the value beside it.
 - A refused plugin tool now names the plugin and the power it has, instead of saying a merge was refused.
 - New Team warns before the start when a plugin Flow's seats may not use the plugin's tools.
 - A plugin's own screen no longer stays on "not answering" when its page was already ready.

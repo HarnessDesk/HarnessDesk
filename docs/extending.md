@@ -1002,7 +1002,7 @@ Codex does instead — is [the docking decision](decisions.md#a-plugin-declares-
 | Block | For | Notes |
 | --- | --- | --- |
 | `markdown` | A paragraph | |
-| `keyValue` | Facts in two columns | |
+| `keyValue` | Facts in two columns | Name each in a word or two: a name past half the panel wraps |
 | `list` | Rows, optionally ticked | `done: true/false` renders a todo tick |
 | `actions` | Buttons | Each names a command contribution, or a `job` kind of yours with its `input` |
 | `code` | Source, highlighted | `language`, or the extension of `path`; `decorations` mark lines; `editable` + `onSave` makes it writable |
