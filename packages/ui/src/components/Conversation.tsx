@@ -152,6 +152,17 @@ const STATUS_PILL_TONE: Record<PaneStatus, Tone> = {
 
 const BOTTOM_TOLERANCE_PX = 1
 
+// Tabbing to a visible row need not scroll at all. Follow small updates,
+// but stop before the next automatic scroll would clip the focused control.
+const wouldHideFocus = (scroller: HTMLElement): boolean => {
+  const focused = scroller.ownerDocument.activeElement
+  if (!focused || focused === scroller || !scroller.contains(focused)) return false
+  const distance = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
+  if (distance <= 0) return false
+  const view = scroller.getBoundingClientRect(), box = focused.getBoundingClientRect()
+  return box.bottom > view.top && box.top < view.bottom && box.top - distance < view.top
+}
+
 /**
  * A first message on its way: the message as sent, and that the session is
  * starting. A new conversation can take seconds before its agent takes the
@@ -740,6 +751,10 @@ export const Conversation = ({
     let frame = 0
     const follow = () => {
       if (scrollIntent.current || !pinnedNow.current) return
+      if (wouldHideFocus(element)) {
+        setPinned(false)
+        return
+      }
       element.dataset.autoscrolling = 'true'
       element.scrollTop = element.scrollHeight
       lastTop.current = element.scrollTop
@@ -756,7 +771,7 @@ export const Conversation = ({
     observer.observe(element)
     if (transcriptContent.current) observer.observe(transcriptContent.current)
     return () => {followTranscript.current = () => {}; observer.disconnect(); cancelAnimationFrame(frame)}
-  }, [items, pinned, key, hasTranscript, Boolean(lineage), Boolean(mainContent)])
+  }, [items, pinned, key, hasTranscript, Boolean(lineage), Boolean(mainContent), setPinned])
 
   // Switching sessions always starts at the bottom of the new transcript.
   useEffect(() => {

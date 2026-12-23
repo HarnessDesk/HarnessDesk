@@ -1832,20 +1832,47 @@ it.each(['scrollend', 'timeout'])('keeps a control scrolled into view by focus a
   } finally { vi.useRealTimers() }
 })
 
+const growingTranscript = (scroll: HTMLElement) => {
+  let height = 1600, top = 1200
+  Object.defineProperties(scroll, {
+    scrollHeight: { get: () => height }, clientHeight: { value: 400 },
+    scrollTop: { get: () => top, set: value => { top = Math.min(value, height - 400) } },
+  })
+  act(() => scroll.dispatchEvent(new Event('scroll')))
+  return (by: number) => { height += by }
+}
+
+it.each([20, 300])('follows a reply growing by %d px only while the focused row stays visible', async growth => {
+  vi.useFakeTimers()
+  try {
+    render(rig(transcriptSession()).store)
+    const scroll = container.querySelector<HTMLElement>('[data-live-transcript]')!
+    const control = document.createElement('button')
+    scroll.appendChild(control)
+    const grow = growingTranscript(scroll)
+    scroll.getBoundingClientRect = () => new DOMRect(0, 100, 600, 400)
+    control.getBoundingClientRect = () => new DOMRect(50, 250, 90, 28)
+    act(() => {
+      control.focus()
+      grow(growth)
+      vi.advanceTimersByTime(151)
+    })
+    expect(document.activeElement).toBe(control)
+    expect(scroll.scrollTop).toBe(growth === 20 ? 1220 : 1200)
+    expect(Boolean(jumpToLatest())).toBe(growth === 300)
+    await act(async () => {})
+  } finally { vi.useRealTimers() }
+})
+
 it.each(['scrollend', 'timeout'])('keeps following during downward momentum as content grows until %s', async end => {
   vi.useFakeTimers()
   try {
     render(rig(transcriptSession()).store)
     const scroll = container.querySelector<HTMLElement>('[data-live-transcript]')!
-    let height = 1600, top = 1200
-    Object.defineProperties(scroll, {
-      scrollHeight: { get: () => height }, clientHeight: { value: 400 },
-      scrollTop: { get: () => top, set: value => { top = Math.min(value, height - 400) } },
-    })
-    act(() => scroll.dispatchEvent(new Event('scroll')))
+    const grow = growingTranscript(scroll)
     act(() => {
       scroll.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 2 }))
-      height += 20
+      grow(20)
       scroll.scrollTop += 2
       scroll.dispatchEvent(new Event('scroll'))
     })

@@ -35,6 +35,26 @@ test('focusing an earlier transcript control keeps it in view after the browser 
   await expect(earlier).toBeInViewport()
 })
 
+test('a growing reply stops before it scrolls an already visible focused control away', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 620 })
+  await page.goto('/preview.html')
+  const scroller = page.locator('[data-live-transcript]')
+  await expect(scroller).toBeVisible()
+  await page.evaluate(async () => { await document.fonts.ready })
+  const copy = scroller.getByRole('button', { name: 'Copy this message', exact: true }).first()
+  await scroller.scrollIntoViewIfNeeded()
+  await expect(copy).toBeInViewport()
+  await copy.focus()
+  await expect(scroller).toHaveAttribute('data-following-end', '')
+  await stream(page, 30, 30)
+  await expect(copy).toBeFocused()
+  await expect(copy).toBeInViewport()
+  const jump = page.getByRole('button', { name: 'Jump to latest' })
+  await jump.click()
+  await expect(scroller).toHaveAttribute('data-following-end', '')
+  await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1)
+})
+
 test('a selection made mid-stream keeps its scroll position, not just its pinned flag, across several frames', async ({ page }) => {
   await page.goto('/preview.html')
   await page.evaluate(async () => { await document.fonts.ready })
