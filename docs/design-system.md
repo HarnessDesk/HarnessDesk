@@ -531,8 +531,9 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-mode-switch-cell-h` | `24px` |
 | `--hd-seg-trim` | `calc(2px * 2)` |
 | `--hd-seg-text` | `12px` |
-| `--hd-switcher-pad` | `1px` |
-| `--hd-switcher-item-h` | `30px` |
+| `--hd-switcher-pad` | `2px` |
+| `--hd-switcher-item-h` | `28px` |
+| `--hd-switcher-selected-fill` | `rgb(255, 255, 255)` |
 | `--hd-switcher-item-inset` | `12px` |
 | `--hd-tabs-h` | `32px` |
 | `--hd-tabs-inset` | `12px` |
@@ -549,11 +550,13 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-board-column-width` | `280px` |
 | `--hd-surface-fill` | `rgb(255, 255, 255)` |
 | `--hd-surface-radius` | `16px` |
+| `--hd-tooltip-radius` | `8px` |
 | `--hd-surface-shadow` | `0 16px 48px rgba(0, 0, 0, 0.2)` |
 | `--hd-scrim` | `rgba(7, 9, 14, 0.28)` |
 | `--hd-scrim-strong` | `color-mix(in srgb, rgba(7, 9, 14, 0.28), black 30%)` |
 | `--hd-palette-height` | `480px` |
 | `--hd-external-canvas` | `rgb(255, 255, 255)` |
+| `--hd-switcher-selected-fill` | `rgb(255, 255, 255)` |
 | `--hd-secondary-foreground` | `rgb(49, 49, 49)` |
 | `--hd-tertiary-foreground` | `rgb(107, 107, 107)` |
 | `--hd-disabled-foreground` | `color-mix(in srgb, rgb(177, 177, 177) 60%, rgb(27, 27, 27))` |
