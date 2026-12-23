@@ -179,7 +179,12 @@ import type {
 // 38 adds the `binary` capability call: an http call whose body may be base64
 //    (`encoding`), with `maxBytes` for the answer, whose bytes come back as
 //    base64. Served only to a process whose plugin has the `binary` proposal.
-export const EXTENSION_PROTOCOL_VERSION = 38
+// 39 adds the `programs` capability call — a shell call with `env`, and with
+//    `output` when the plugin wants what the program writes as it comes — and
+//    `program/output`, which carries it: one piece at a time, each answered
+//    before the next, all of them before the call's own answer. Served only to
+//    a process whose plugin has the `programs` proposal.
+export const EXTENSION_PROTOCOL_VERSION = 39
 
 const MAX_HOOK_FAILURE_LENGTH = 2_000
 
@@ -402,6 +407,8 @@ export interface PluginHostMethods {
   'app/call': { params: { readonly capabilityLease?: string; readonly call?: string; readonly method: string; readonly params: unknown }; result: unknown }
   /** Aborts an `app/call`'s handler, by the host's name for it; the process runs on. */
   'app/cancel': { params: { readonly call: string }; result: null }
+  /** What a program started by a `programs` call wrote, while it runs. `output` is the name the call gave. */
+  'program/output': { params: { readonly output: string; readonly stream: 'stdout' | 'stderr'; readonly text: string }; result: null }
   'workspace/set': {
     /** `admitted`: the open folder's checkouts as real paths (`WorkspaceState.admitted` in the kernel). */
     params: { readonly root: string | null; readonly branch: string | null; readonly admitted?: readonly string[] }
@@ -498,6 +505,8 @@ export type CapabilityCall =
   /** `ctx.binary.fetch`: `encoding` says the body is bytes, as base64; the answer's `bytes` always are. */
   | { readonly kind: 'binary'; readonly url: string; readonly init?: CapabilityHttpInit & { readonly encoding?: 'base64'; readonly maxBytes?: number } }
   | { readonly kind: 'shell'; readonly command: string; readonly args?: readonly string[]; readonly options?: { readonly cwd?: string; readonly timeoutMs?: number } }
+  /** `ctx.programs`: `output` is this process's own name for the call, sent back with each `program/output`. */
+  | { readonly kind: 'programs'; readonly command: string; readonly args?: readonly string[]; readonly options?: { readonly cwd?: string; readonly timeoutMs?: number; readonly env?: Readonly<Record<string, string>> }; readonly output?: string }
   | { readonly kind: 'android'; readonly method: string; readonly args: readonly unknown[] }
   /** `ctx.secrets`: whether a declared secret is set, or (with the raw-read grant) its value. */
   | { readonly kind: 'secrets'; readonly method: 'describe' | 'read'; readonly name: string }

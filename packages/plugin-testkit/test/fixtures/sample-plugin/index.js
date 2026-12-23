@@ -93,6 +93,20 @@ export const plugin = {
       },
     })
 
+    // A long program: in the job's own folder, with a setting of its own, and heard while it runs.
+    ctx.jobs.define('export', {
+      title: 'Export',
+      async run(input, job) {
+        const run = await ctx.programs.run('builder', ['export', String(input.name)], {
+          cwd: job.workDir,
+          env: { QUALITY: String(input.quality) },
+          onOutput: (text) => job.log(text.trim()),
+        })
+        if (run.exitCode !== 0) throw new Error(run.stderr.trim())
+        return { bytes: run.stdout.length }
+      },
+    })
+
     // Bytes from a service: fetched, and kept as they came.
     ctx.jobs.define('fetch', {
       title: 'Fetch',

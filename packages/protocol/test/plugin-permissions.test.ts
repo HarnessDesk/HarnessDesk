@@ -44,6 +44,17 @@ test('a plugin asking to reach every host is not described as a hostname', () =>
   )
 })
 
+test('a plugin that may run some programs says which, and what it sets for them', () => {
+  const line = (shell: PluginPermissions['shell']) => describePermissions(grant({ shell })).filter((one) => /run|Run/.test(one) && one !== FALLBACK)
+  assert.deepEqual(line({ programs: ['ffmpeg'] }), ['Run ffmpeg on this machine, and what it starts'])
+  assert.deepEqual(line({ programs: ['ffmpeg', 'xcrun'] }), ['Run ffmpeg and xcrun on this machine, and what they start'])
+  assert.deepEqual(line({ programs: ['ffmpeg', 'git', 'xcrun'], env: ['FORMAT', 'QUALITY'] }), ['Run ffmpeg, git and xcrun on this machine, and what they start, setting FORMAT and QUALITY'])
+  // The whole grant is worded as it always was, and never as a list.
+  assert.equal(line(true).length, 1)
+  assert.doesNotMatch(line(true)[0]!, /what (it|they) start/)
+  assert.deepEqual(line(false), [])
+})
+
 test('several hosts are one line, because the surface renders one row per line', () => {
   /* The shape question. Each line becomes a `Row` on the Plugins page, and a
      row is ~58px of card whether it holds a sentence or a hostname — so one

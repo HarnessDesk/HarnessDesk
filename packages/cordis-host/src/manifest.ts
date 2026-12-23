@@ -5,7 +5,7 @@ import { namesAppProposal } from './app.js'
 import type { PluginAppManifest, PluginManifest } from './kernel.js'
 import { pluginApiMismatch, pluginApiRangeProblem } from './plugin-api.js'
 import { proposedApiProblem } from './proposals.js'
-import { readRequirements } from './requirements.js'
+import { readRequirements, readShellGrant } from './requirements.js'
 
 /**
  * Reading a plugin manifest off disk.
@@ -62,7 +62,8 @@ export const readPermissions = (value: unknown): PluginPermissions => {
       read: workspace['read'] === true,
       write: workspace['write'] === true,
     },
-    shell: source['shell'] === true,
+    // A list of programs that does not read grants none (`parseManifest` refuses it outright).
+    shell: readShellGrant(source['shell']).shell,
     network: { hosts: asStringArray(network['hosts']) },
     agents: { invoke: agents['invoke'] === true },
     ui: { contribute: ui['contribute'] === true, ...(ui['phone'] === true ? { phone: true } : {}) },
@@ -236,6 +237,8 @@ export const parseManifest = (
   // refused here rather than declared and unusable.
   const secrets = readPluginSecretDeclarations(isRecord(raw['permissions']) ? raw['permissions']['secrets'] : undefined)
   if (secrets.problem) throw new ManifestError(context.path, secrets.problem)
+  const shell = readShellGrant(isRecord(raw['permissions']) ? raw['permissions']['shell'] : undefined)
+  if (shell.problem) throw new ManifestError(context.path, shell.problem)
   // Proposed APIs: every name must be one this host offers (`proposals.ts`).
   let proposedApi: readonly string[] | undefined
   if (raw['proposedApi'] !== undefined) {

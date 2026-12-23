@@ -281,10 +281,31 @@ export class PermissionGate {
     this.#assertInsideWorkspace(path)
   }
 
+  /** Any program, or a line for a shell: the whole grant. */
   assertShell(command: string): void {
-    if (!this.permissions.shell) {
-      throw new PermissionDenied('shell', `refused to run: ${command.slice(0, 80)}`)
+    const { shell } = this.permissions
+    if (shell !== true) {
+      throw new PermissionDenied('shell', `refused to run: ${command.slice(0, 80)}${shell ? ` (this plugin may run only ${shell.programs.join(', ')})` : ''}`)
     }
+  }
+
+  /**
+   * One program. A grant that names programs covers exactly those names, and
+   * is `'named'`: whoever runs one looks it up on the host's own PATH.
+   */
+  assertProgram(command: string, args: readonly string[]): 'any' | 'named' {
+    const { shell } = this.permissions
+    if (typeof shell === 'object' && shell.programs.includes(command)) return 'named'
+    this.assertShell(`${command} ${args.join(' ')}`)
+    return 'any'
+  }
+
+  /** The variables a plugin sets for a program: any under the whole grant, and otherwise the ones the grant names. */
+  assertProgramEnvironment(names: readonly string[]): void {
+    const { shell } = this.permissions
+    if (shell === true) return
+    const other = names.find((name) => !(shell && shell.env?.includes(name)))
+    if (other !== undefined) throw new PermissionDenied('shell.env', `this plugin did not say it sets ${other.slice(0, 80)} for the programs it runs`)
   }
 
   assertBrowser(): void {

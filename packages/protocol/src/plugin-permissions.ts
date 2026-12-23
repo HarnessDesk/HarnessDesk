@@ -1,5 +1,8 @@
 import type { PluginPermissions } from './capability.js'
 
+const listed = (names: readonly string[]): string =>
+  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+
 /**
  * What a permission set lets a plugin do, as sentences a person can judge.
  *
@@ -58,7 +61,13 @@ export const describePermissions = (permissions: PluginPermissions): string[] =>
   if (permissions.workspace.read) out.push('Read files in the open project')
   if (permissions.workspace.write) out.push('Change files in the open project')
   if (permissions.storage === true) out.push("Keep its own data on this computer, outside your project's files")
-  if (permissions.shell) out.push('Run programs on this machine')
+  // A program can start others (`git` runs hooks, `xcrun` runs tools), so the
+  // names are where it starts, and the line says as much.
+  if (permissions.shell === true) out.push('Run programs on this machine')
+  else if (permissions.shell) {
+    const { programs, env = [] } = permissions.shell
+    out.push(`Run ${listed(programs)} on this machine, and what ${programs.length === 1 ? 'it starts' : 'they start'}${env.length > 0 ? `, setting ${listed(env)}` : ''}`)
+  }
   if (permissions.network.hosts.length > 0) {
     out.push(
       permissions.network.hosts.includes('*')

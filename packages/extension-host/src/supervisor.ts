@@ -74,6 +74,8 @@ import {
   capabilityWorkMs,
   escapingLink,
   readCapabilityRequest,
+  type CapabilityRequest,
+  type ProgramOutput,
   type CapabilityLease,
   placedBrowserEngine,
   handPageToSystem,
@@ -2230,10 +2232,24 @@ export class PluginHostProcess {
     const bound = setTimeout(release, capabilityWorkMs(call) * (this.#options.requestTimeoutScale ?? 1))
     bound.unref?.()
     try {
-      return await capabilities.serve(call, leased?.lease, leased?.job)
+      return await capabilities.serve(call, leased?.lease, leased?.job, this.#programOutput(call))
     } finally {
       clearTimeout(bound)
       release()
+    }
+  }
+
+  /**
+   * Sends what a program writes to the process that asked for it, for as long
+   * as that process runs. One started in its place never hears of it.
+   */
+  #programOutput(call: CapabilityRequest): ProgramOutput | undefined {
+    if (call.kind !== 'programs' || call.output === undefined) return undefined
+    const { output } = call
+    const child = this.#child
+    return async (text, stream) => {
+      if (this.#child !== child) throw new Error('The plugin host is not running.')
+      await this.#dispatch('program/output', { output, stream, text })
     }
   }
 

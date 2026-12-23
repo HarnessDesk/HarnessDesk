@@ -11,16 +11,20 @@ import {
   fsReadBytes,
   fsWrite,
   httpFetch,
+  programRun,
   shellRun,
   type BinaryCall,
   type CapabilityRequest,
   type FileRange,
   type HttpRequestInit,
+  type ProgramEnvironment,
   type ShellHost,
   type ShellOptions,
 } from './capabilities.js'
 import { FILES_PROPOSAL } from './files.js'
 import { STORE_PROPOSAL, storeCall } from './plugin-store.js'
+import type { ProgramOutput } from './program-output.js'
+import { PROGRAMS_PROPOSAL } from './programs.js'
 import { notNamedSentence, proposal } from './proposals.js'
 import { HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
 import { inJobFolder, inJobSignal, inShellWorkspace } from './shell-workspace.js'
@@ -111,6 +115,12 @@ const shellOptions = (value: unknown): ShellOptions => {
   return { ...(cwd === undefined ? {} : { cwd }), ...(timeoutMs === undefined ? {} : { timeoutMs }) }
 }
 
+const programOptions = (value: unknown): ShellOptions & ProgramEnvironment => {
+  const env = isRecord(value) ? value['env'] : undefined
+  if (env !== undefined && (!isRecord(env) || Object.values(env).some((one) => typeof one !== 'string'))) throw malformed()
+  return { ...shellOptions(value), ...(env === undefined ? {} : { env: env as Record<string, string> }) }
+}
+
 /**
  * One request from a plugin's process, read as nothing more than it claims:
  * every field is checked here, because the process that sent it runs code
@@ -150,11 +160,14 @@ export const readCapabilityRequest = (value: unknown): CapabilityRequest => {
       if (typeof value['url'] !== 'string') throw malformed()
       return { kind: 'binary', url: value['url'], init: binaryInit(value['init']) }
     }
-    case 'shell': {
-      if (typeof value['command'] !== 'string') throw malformed()
-      const args = value['args'] ?? []
+    case 'shell':
+    case 'programs': {
+      const { kind, command, args = [], options, output } = value
+      if (typeof command !== 'string') throw malformed()
       if (!Array.isArray(args) || args.some((one) => typeof one !== 'string')) throw malformed()
-      return { kind: 'shell', command: value['command'], args: args as string[], options: shellOptions(value['options']) }
+      if (kind === 'shell') return { kind, command, args: args as string[], options: shellOptions(options) }
+      if (output !== undefined && (typeof output !== 'string' || output === '' || output.length > 64)) throw malformed()
+      return { kind, command, args: args as string[], options: programOptions(options), ...(output === undefined ? {} : { output }) }
     }
     case 'android': {
       const method = value['method']
@@ -192,6 +205,7 @@ const proposalsOf = (request: CapabilityRequest): readonly string[] => {
     case 'http': return request.init?.auth !== undefined ? [SECRETS_PROPOSAL] : []
     case 'binary': return request.init?.auth !== undefined ? [BINARY_PROPOSAL, SECRETS_PROPOSAL] : [BINARY_PROPOSAL]
     case 'store': return [STORE_PROPOSAL]
+    case 'programs': return [PROGRAMS_PROPOSAL]
     case 'fs':
       return request.method === 'mkdir' || request.method === 'readBytes' || (request.method === 'write' && (request.encoding !== undefined || request.folders === true))
         ? [FILES_PROPOSAL] : []
@@ -210,7 +224,8 @@ export const capabilityWorkMs = (call: CapabilityRequest): number => {
   switch (call.kind) {
     case 'http':
     case 'binary': return call.init?.timeoutMs ?? 30_000
-    case 'shell': return call.options?.timeoutMs ?? 30_000
+    case 'shell':
+    case 'programs': return call.options?.timeoutMs ?? 30_000
     case 'android': return 180_000
     default: return 30_000
   }
@@ -264,7 +279,7 @@ export class PluginCapabilityHost {
   }
 
   /** `job` is the signal of the job the call belongs to, when it belongs to one: its Stop ends the call's program. */
-  serve(raw: unknown, lease: CapabilityLease | undefined, job?: AbortSignal): Promise<unknown> {
+  serve(raw: unknown, lease: CapabilityLease | undefined, job?: AbortSignal, output?: ProgramOutput): Promise<unknown> {
     const request = readCapabilityRequest(raw)
     // Part of a proposed API, such as `ctx.secrets` or a signed request.
     // Whether this plugin was given it is the host's record, never the
@@ -283,10 +298,10 @@ export class PluginCapabilityHost {
     }
     const root = lease?.root
     const folder = lease?.jobFolder === undefined ? undefined : { path: lease.jobFolder, owner: this.#owner, running: lease.jobRunning ?? (() => true) }
-    return this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => inJobSignal(job, () => inJobFolder(folder, () => this.#run(request)))), lease?.enterCheckout ?? false)
+    return this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => inJobSignal(job, () => inJobFolder(folder, () => this.#run(request, output)))), lease?.enterCheckout ?? false)
   }
 
-  async #run(request: CapabilityRequest): Promise<unknown> {
+  async #run(request: CapabilityRequest, output: ProgramOutput | undefined): Promise<unknown> {
     const runtime = this.#runtime
     const owner = this.#owner
     switch (request.kind) {
@@ -316,6 +331,8 @@ export class PluginCapabilityHost {
       }
       case 'shell':
         return shellRun(runtime, owner, request.command, request.args, request.options, this.shellHost())
+      case 'programs':
+        return programRun(runtime, owner, request.command, request.args ?? [], request.options ?? {}, this.shellHost(), output)
       case 'android': {
         const verb = this.#devices[request.method as AndroidMethod] as (...args: unknown[]) => Promise<unknown>
         return verb.apply(this.#devices, [...request.args])

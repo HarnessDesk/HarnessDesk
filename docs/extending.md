@@ -74,6 +74,7 @@ never runs half-wired.
 | `ctx.http` | Network access, limited to declared hosts; with the `secrets` proposed API, `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret. The answer is text; for bytes see `ctx.binary` |
 | `ctx.binary` | A request whose body and answer are bytes: an image, a recording, an archive. A proposed API: name `binary` in `proposedApi`; it is held to the same `network` grant. See [bytes over the network](#bytes-over-the-network) |
 | `ctx.shell` | Running a program, arguments never shell-interpreted |
+| `ctx.programs` | The same with variables of its own, in a job's own folder, and with its output as it comes. A proposed API: name `programs` in `proposedApi`; it is held to the same `shell` grant. See [running programs](#running-programs) |
 | `ctx.pictures` | Save a PNG in the invoking conversation with a browser, simulator or Android grant. A browser or simulator grant permits comparison. Reporting requires the browser grant. |
 | `ctx.servers` | Manage named development servers in the calling conversation’s checkout with the shell permission |
 | `ctx.browser` | A real browser in the DevTools protocol — see [browser control](browser-control.md) |
@@ -100,7 +101,7 @@ point of use rather than at install time:
 ```ts
 permissions: {
   workspace: { read: true, write: false },
-  shell: false,
+  shell: false,      // or the programs it runs: { programs: ['ffmpeg'] }
   network: { hosts: ['api.example.com'] },   // '*.example.com' also works
   agents: { invoke: false },
   ui: { contribute: false },   // phone: true also shows panels as phone cards
@@ -147,6 +148,67 @@ The answer is `{ status, headers, bytes }`. Everything else is as it is for
 a job's Stop. A body may be up to 64 MB each way. An answer longer than that, or
 than the smaller `maxBytes` you name, is refused and its connection closed
 rather than cut short, so what you get is always the whole of it.
+
+#### Running programs
+
+`shell: true` lets a plugin run any program on the computer. A plugin that
+needs a few names them instead:
+
+```json
+{
+  "id": "acme-render",
+  "engines": { "harnessdesk": "^1.9" },
+  "permissions": { "shell": { "programs": ["ffmpeg", "xcrun"], "env": ["QUALITY"] } },
+  "proposedApi": ["programs"]
+}
+```
+
+The install review then says "Run ffmpeg and xcrun on this machine, and what
+they start, setting QUALITY" instead of "Run programs on this machine". Every
+other program is refused, for `ctx.shell.run` and `ctx.programs.run` alike.
+
+- A program is a name, as in [`requires`](#what-a-plugin-needs-of-the-computer),
+  never a path, and the desk looks it up on its own PATH. A file of that name
+  in the project is not found. On Windows it is an `.exe` or a `.com`; a `.cmd`
+  or `.bat` file needs `shell: true`.
+- What a named program goes on to start is not checked, and the review says so.
+  Many can be told to start another: `sh`, `node` and `make` by design, `git`
+  through its settings. Naming one of those is close to `shell: true`.
+- `env` names the variables `ctx.programs` may set. One that decides what code
+  every program loads, such as `PATH`, `NODE_OPTIONS` or `LD_PRELOAD`, cannot
+  be named. A plugin with `shell: true` may set any.
+- A grant names up to 32 programs and 32 variables.
+- A grant that does not read in full grants no program at all, and the plugin's
+  page says what is wrong with it.
+- `ctx.servers` runs a command line, so it needs `shell: true`.
+
+`ctx.programs`, a [proposed API](#proposed-apis), runs a program the way long
+work needs it:
+
+```ts
+async run(input, job) {
+  const { exitCode, stderr } = await ctx.programs.run('ffmpeg', ['-i', input.source, 'poster.png'], {
+    cwd: job.workDir,
+    env: { QUALITY: 'high' },
+    timeoutMs: 15 * 60_000,
+    onOutput: (text) => job.log(text.trimEnd()),
+  })
+  if (exitCode !== 0) throw new Error(stderr)
+  await job.artifacts.put({ name: 'poster.png', path: `${job.workDir}/poster.png` })
+}
+```
+
+- `env` adds to the environment a `ctx.shell` program gets: up to 64
+  variables and 32 KB in all.
+- `cwd` is a folder in the checkout, as it is for `ctx.shell.run`, or one in
+  the running job's own folder, which needs `storage`.
+- `onOutput(text, stream)` gets what the program writes while it runs, and
+  `stream` is `stdout` or `stderr`. A piece is text, not a line: keep the end of
+  one that stops half way. A callback that throws is not called again, and
+  `run` throws the same error once the program has ended.
+- The answer and its limits are those of `ctx.shell.run`: `{ stdout, stderr,
+  exitCode }`, 30 seconds unless `timeoutMs` says otherwise, and 16 MB from each
+  stream. Every piece has been handed over before it comes.
 
 #### Secrets
 
@@ -2015,7 +2077,7 @@ runtime and the plugin as registered there, which owns them.
 `harnessdesk plugin inspect` lists the proposals a desk offers, and whether
 each runs there.
 
-This version offers twelve: `app`, the plugin's side of its own screen
+This version offers thirteen: `app`, the plugin's side of its own screen
 ([A screen of its own](#a-screen-of-its-own)); `jobs` and `artifacts`
 ([jobs and artifacts](#jobs-and-artifacts)); `consent`, its say before a step
 ([steps that wait for a person](#steps-that-wait-for-a-person)); `notify`, a
@@ -2025,6 +2087,8 @@ note on the person's phone ([a note on the phone](#a-note-on-the-phone));
 the host signs with the secrets the plugin declares ([Secrets](#secrets));
 `binary`, requests that carry bytes
 ([bytes over the network](#bytes-over-the-network));
+`programs`, a program with its own variables and its output as it comes
+([running programs](#running-programs));
 `config`, its settings for the project a call runs in
 ([project settings and pins](#project-settings-and-pins)); `flows`, the Flows
 it ships ([Contributing Flows](#contributing-flows)); and `store` and `files`, the data it keeps and the bytes and folders
@@ -2469,9 +2533,10 @@ runtime can confine it). From there the test plays everyone the plugin talks to:
   the app. `consent` answers `'yes'`, `'no'` or `'observe'`, or a function of the
   question. With no answer the step is refused. `kit.consent.asked` keeps every
   question with its sentence and action.
-- **The programs.** A program `ctx.shell` runs by name can be scripted with
+- **The programs.** A program `ctx.shell` or `ctx.programs` runs by name can be scripted with
   `programs: { xcodebuild: (call) => ({ stdout: '…' }) }`. A function that
-  returns nothing marks the call unexpected. A program with no script runs for
+  returns nothing marks the call unexpected, and one that takes a second
+  argument gets the variables the program ran with. A program with no script runs for
   real (git does, in the scratch checkout). `kit.ran` lists the scripted calls
   and `kit.unexpected` the unscripted ones. A program run by an absolute path
   cannot be scripted, so run it by name.

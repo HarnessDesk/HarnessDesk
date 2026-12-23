@@ -123,7 +123,8 @@ The promises come in two kinds:
 ### What it does not protect
 
 - **A granted permission is real power.** A plugin granted `shell: true` can
-  run programs as you. One granted `workspace.write` can change your
+  run programs as you. One whose grant names its programs can run only those,
+  but what they go on to start is theirs. One granted `workspace.write` can change your
   checkout. One granted `browser` drives a browser, which can open the files
   your account can read. Isolation makes sure a plugin gets *only* what it
   was granted. It does not make a broad grant safe. Read what a plugin asks
@@ -210,8 +211,8 @@ one plugin, from its installed directory, and refuses to load a second.
 
   Not even the search path, home or proxy: since
   [layer 4](#4-capabilities-are-served-not-handed-over) the host serves the
-  plugin's files, network and programs, and the programs `ctx.shell` starts
-  get those variables from the host. A process never inherits the host's
+  plugin's files, network and programs, and the programs `ctx.shell` and
+  `ctx.programs` start get those variables from the host. A process never inherits the host's
   environment, so a token the host was started with does not reach plugin
   code. `NODE_OPTIONS` is never passed.
 - **No sharing between plugins:** each process has its own kernel, module
@@ -693,7 +694,8 @@ says it opens in the HarnessDesk app.
 | `ctx.store` (proposed) | `storage`, and `store` in `proposedApi` | host, in its data folder | pipe, as the plugin whose data it is | the project of the lease's checkout, else of the open workspace |
 | `ctx.http` | `network.hosts` | host | pipe | — |
 | `ctx.binary` (proposed) | `network.hosts`, and `binary` in `proposedApi`; with `auth`, `secrets` in `proposedApi` too | host, which measures the body before it is decoded and the answer as it arrives | pipe | none; a running job's Stop ends its requests, as it does for `ctx.http` |
-| `ctx.shell` | `shell` | host | pipe | lease's checkout, else the open workspace |
+| `ctx.shell` | `shell`, whole or naming the program | host, which finds a named program on its own PATH | pipe | lease's checkout, else the open workspace |
+| `ctx.programs` (proposed) | `shell`, as for `ctx.shell`; each variable it sets, when the grant names programs; `storage` for a job's own folder; and `programs` in `proposedApi` | host, which sends the output to the call that asked for it | pipe | lease's checkout, else the open workspace; the lease of the running job, for that job's own folder (required) |
 | `ctx.browser` | `browser` | host's browser, a page per plugin and profile | pipe | lease (required) |
 | `ctx.editor` | `editor` | host's editor plane | pipe | — |
 | `ctx.team` | `team` | host's team engine | pipe | lease (required) |

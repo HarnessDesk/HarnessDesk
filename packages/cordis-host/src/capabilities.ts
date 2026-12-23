@@ -1,15 +1,20 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { constants } from 'node:fs'
 import { mkdir, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, resolve } from 'node:path'
+import { delimiter, dirname, isAbsolute, resolve } from 'node:path'
 
 import { Service, type Context } from '@deepseek-ai/cordis'
 
 import { assertFilesProposal, FILES_PROPOSAL } from './files.js'
+import { PROGRAMS_PROPOSAL } from './programs.js'
+import { notNamedSentence } from './proposals.js'
 import type { HostRuntime, RegisteredPlugin } from './runtime.js'
 import { pathWithin, PermissionGate } from './permissions.js'
+import { LiveOutput, type ProgramOutput } from './program-output.js'
+import { VARIABLE } from './requirements.js'
 import { currentJobFolder, currentJobSignal, currentShellWorkspace } from './shell-workspace.js'
 import { assertSecretsProposal, redact, signedExchange, type HttpAuth, type SecretsMethod } from './secrets.js'
+import { whichOnPath } from './which.js'
 
 /**
  * Capability-scoped access to the outside world.
@@ -46,6 +51,7 @@ export type CapabilityRequest =
   | { readonly kind: 'http'; readonly url: string; readonly init?: HttpRequestInit }
   | { readonly kind: 'binary'; readonly url: string; readonly init?: BinaryCall }
   | { readonly kind: 'shell'; readonly command: string; readonly args?: readonly string[]; readonly options?: ShellOptions }
+  | { readonly kind: 'programs'; readonly command: string; readonly args?: readonly string[]; readonly options?: ShellOptions & ProgramEnvironment; readonly output?: string }
   | { readonly kind: 'android'; readonly method: string; readonly args: readonly unknown[] }
   | { readonly kind: 'secrets'; readonly method: SecretsMethod; readonly name: string }
   | ({ readonly kind: 'store' } & StoreRequest)
@@ -71,7 +77,8 @@ export interface FileWriteOptions {
 export const FILE_BYTES_LIMIT = 64 * 1024 * 1024
 
 export interface CapabilityBroker {
-  call(request: CapabilityRequest): Promise<unknown>
+  /** `output` takes what a program writes while the call runs. */
+  call(request: CapabilityRequest, output?: ProgramOutput): Promise<unknown>
 }
 
 let broker: CapabilityBroker | null = null
@@ -87,14 +94,15 @@ export const capabilityBroker = (): CapabilityBroker | null => broker
 
 /**
  * True for a path in the folder of the job this call runs in, for a plugin
- * with the `files` proposal: that folder is the job's own, outside the
- * checkout, and takes the `storage` grant instead of the workspace's. The
- * folder is the host's record of the job, and the path is resolved through the
- * filesystem, so neither a name nor a link reaches another one.
+ * with the `files` proposal, or `programs` for where a program runs: that
+ * folder is the job's own, outside the checkout, and takes the `storage` grant
+ * instead of the workspace's. The folder is the host's record of the job, and
+ * the path is resolved through the filesystem, so neither a name nor a link
+ * reaches another one.
  */
-const inJobFolder = (owner: RegisteredPlugin, target: string): boolean => {
+const inJobFolder = (owner: RegisteredPlugin, target: string, proposal = FILES_PROPOSAL): boolean => {
   const folder = currentJobFolder()
-  return folder !== undefined && folder.owner === owner && folder.running() && owner.proposedApi.has(FILES_PROPOSAL) && pathWithin(folder.path, target)
+  return folder !== undefined && folder.owner === owner && folder.running() && owner.proposedApi.has(proposal) && pathWithin(folder.path, target)
 }
 
 const assertRead = (owner: RegisteredPlugin, target: string): void =>
@@ -441,22 +449,82 @@ export interface ShellHost {
   readonly signal?: AbortSignal
 }
 
+/** The variables a plugin sets for a program it runs. */
+export interface ProgramEnvironment {
+  readonly env?: Readonly<Record<string, string>>
+}
+
+const MOST_VARIABLES = 64
+const MOST_VARIABLES_BYTES = 32 * 1024
+
+/** The variables as a program is given them, once the grant covers each. */
+const ownVariables = (owner: RegisteredPlugin, env: Readonly<Record<string, string>> = {}): Readonly<Record<string, string>> => {
+  const entries = Object.entries(env)
+  for (const [name, value] of entries) {
+    if (!VARIABLE.test(name)) throw new Error(`${JSON.stringify(name.slice(0, 80))} is not the name of a variable.`)
+    if (typeof value !== 'string' || value.includes('\0')) throw new Error(`The value of ${name} is not text a program can be given.`)
+  }
+  if (entries.length > MOST_VARIABLES || entries.reduce((sum, [name, value]) => sum + name.length + Buffer.byteLength(value), 0) > MOST_VARIABLES_BYTES) {
+    throw new Error(`A program is given at most ${MOST_VARIABLES} variables, and ${MOST_VARIABLES_BYTES / 1024} KB of them.`)
+  }
+  owner.gate.assertProgramEnvironment(entries.map(([name]) => name))
+  return env
+}
+
+/**
+ * Where a program a grant names is: the first of that name on the host's
+ * PATH. An entry that is not a full path is passed over, since it would be
+ * read from the folder the program runs in, which the plugin may write to.
+ */
+const namedProgram = (command: string, env: NodeJS.ProcessEnv): string | null => {
+  const path = Object.entries(env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? ''
+  const full = path.split(delimiter).filter((entry) => isAbsolute(entry.replace(/^"(.*)"$/, '$1')))
+  // On Windows, only what starts without a shell.
+  return whichOnPath(command, { env: { PATH: full.join(delimiter), PATHEXT: '.COM;.EXE' } })
+}
+
 /** Runs a program for a plugin that declares `shell`. */
-export const shellRun = async (
+export const shellRun = (
   runtime: HostRuntime,
   owner: RegisteredPlugin,
   command: string,
   args: readonly string[] = [],
   options: ShellOptions = {},
   host: ShellHost = {},
+): Promise<ShellResult> => runProgram(runtime, owner, command, args, options, host)
+
+/** The same for `ctx.programs`: with variables of its own, in the running job's folder too, and `output` as it comes. */
+export const programRun = async (
+  runtime: HostRuntime,
+  owner: RegisteredPlugin,
+  command: string,
+  args: readonly string[],
+  options: ShellOptions & ProgramEnvironment,
+  host: ShellHost,
+  output?: ProgramOutput,
 ): Promise<ShellResult> => {
-  owner.gate.assertShell(`${command} ${args.join(' ')}`)
+  if (!owner.proposedApi.has(PROGRAMS_PROPOSAL)) throw new Error(notNamedSentence(PROGRAMS_PROPOSAL))
+  return runProgram(runtime, owner, command, args, options, host, { env: options.env, output })
+}
+
+const runProgram = async (
+  runtime: HostRuntime,
+  owner: RegisteredPlugin,
+  command: string,
+  args: readonly string[],
+  options: ShellOptions,
+  host: ShellHost,
+  own?: { readonly env: Readonly<Record<string, string>> | undefined; readonly output: ProgramOutput | undefined },
+): Promise<ShellResult> => {
+  const covers = owner.gate.assertProgram(command, args)
+  const variables = ownVariables(owner, own?.env)
 
   // A lane may live outside the project's checkout. Its host-supplied root
   // is both the default and the boundary; an explicit cwd cannot widen it.
   const root = currentShellWorkspace() ?? runtime.workspace.root
   const cwd = options.cwd ? resolve(root ?? '.', options.cwd) : root
-  if (cwd) new PermissionGate(owner.permissions, () => root, () => runtime.inOtherCheckout).assertWorkspaceRead(cwd)
+  if (cwd && own && inJobFolder(owner, cwd, PROGRAMS_PROPOSAL)) owner.gate.assertStorage()
+  else if (cwd) new PermissionGate(owner.permissions, () => root, () => runtime.inOtherCheckout).assertWorkspaceRead(cwd)
 
   const timeoutMs = options.timeoutMs ?? 30_000
   /* The command as a sentence about it names it: its name, and its first
@@ -477,14 +545,17 @@ export const shellRun = async (
   })
   // Gateway credential configuration is never inherited by a plugin shell.
   const env = Object.fromEntries(Object.entries(host.env ?? process.env).filter(([key]) => !/^(?:GH_TOKEN|GITHUB_TOKEN|GIT_ASKPASS|SSH_ASKPASS|GIT_CONFIG.*|GIT_CREDENTIAL.*)$/i.test(key)))
+  const program = covers === 'named' ? namedProgram(command, env) : command
+  if (program === null) return without('', '', `${named} could not be run (ENOENT)`)
+  const live = own?.output && new LiveOutput(own.output)
   // A program a job started ends with the job's Stop, as well as with its process.
   const jobSignal = currentJobSignal()
   const signal = host.signal && jobSignal ? AbortSignal.any([host.signal, jobSignal]) : host.signal ?? jobSignal
   /* Its own process group, so a stop or a timeout ends what it started too.
      `spawn` rather than `execFile`, which takes no process group and whose
      deadline and signal end the direct child alone. */
-  const child = spawn(command, [...args], {
-    env,
+  const child = spawn(program, [...args], {
+    env: withVariables(env, variables),
     ...(cwd ? { cwd } : {}),
     ...(process.platform === 'win32' ? {} : { detached: true }),
   })
@@ -498,31 +569,37 @@ export const shellRun = async (
   signal?.addEventListener('abort', end, { once: true })
   if (signal?.aborted) end()
   const stopped = (): string => jobSignal?.aborted ? `${named} was stopped with its job` : `${named} stopped after ${timeoutMs / 1000} s`
-  try {
-    const ran = await collect(child, () => { end() })
-    const stdout = ran.stdout
-    const stderr = ran.stderr
-    // Past the output limit the program and what it started were ended, as at the deadline.
-    if (ran.overflow) return without(stdout, stderr, `${named}'s output passed ${MAX_OUTPUT / (1024 * 1024)} MB and was cut there`)
-    /* Stopped at its deadline, whatever it exited with: a child that traps
-       SIGTERM exits with its own code, 0 included, and read as that code a
-       command cut off at its timeout was an ordinary answer (review of
-       #239, round 1). */
-    if (ended) return without(stdout, stderr, stopped())
-    if (ran.error) return without(stdout, stderr, `${named} could not be run${typeof ran.error.code === 'string' ? ` (${ran.error.code})` : ''}`)
-    // A non-zero exit is information, not an exception: plugins routinely
-    // run commands that legitimately fail.
-    if (typeof ran.code === 'number') return { stdout, stderr, exitCode: ran.code }
-    /* Said in a line of its own, not with Node's message, which repeats the
-       command line and its stderr: an OOM-killed search answered with the
-       whole ripgrep command line over its stderr twice (review of #239,
-       round 1). */
-    if (ran.signal) return without(stdout, stderr, `${named} was killed by ${ran.signal}`)
-    return without(stdout, stderr, `${named} could not be run`)
-  } finally {
+  const ran = await collect(child, () => { end() }, live).finally(() => {
     clearTimeout(deadline)
     signal?.removeEventListener('abort', end)
-  }
+  })
+  await live?.end()
+  const stdout = ran.stdout
+  const stderr = ran.stderr
+  // Past the output limit the program and what it started were ended, as at the deadline.
+  if (ran.overflow) return without(stdout, stderr, `${named}'s output passed ${MAX_OUTPUT / (1024 * 1024)} MB and was cut there`)
+  /* Stopped at its deadline, whatever it exited with: a child that traps
+     SIGTERM exits with its own code, 0 included, and read as that code a
+     command cut off at its timeout was an ordinary answer (review of
+     #239, round 1). */
+  if (ended) return without(stdout, stderr, stopped())
+  if (ran.error) return without(stdout, stderr, `${named} could not be run${typeof ran.error.code === 'string' ? ` (${ran.error.code})` : ''}`)
+  // A non-zero exit is information, not an exception: plugins routinely
+  // run commands that legitimately fail.
+  if (typeof ran.code === 'number') return { stdout, stderr, exitCode: ran.code }
+  /* Said in a line of its own, not with Node's message, which repeats the
+     command line and its stderr: an OOM-killed search answered with the
+     whole ripgrep command line over its stderr twice (review of #239,
+     round 1). */
+  if (ran.signal) return without(stdout, stderr, `${named} was killed by ${ran.signal}`)
+  return without(stdout, stderr, `${named} could not be run`)
+}
+
+/** On Windows a variable is the same in either case, so one the plugin sets replaces the host's of that name. */
+const withVariables = (env: NodeJS.ProcessEnv, variables: Readonly<Record<string, string>>): NodeJS.ProcessEnv => {
+  const set = new Set(Object.keys(variables).map((name) => name.toUpperCase()))
+  const kept = process.platform === 'win32' ? Object.fromEntries(Object.entries(env).filter(([key]) => !set.has(key.toUpperCase()))) : env
+  return { ...kept, ...variables }
 }
 
 /** What a program said and how it ended. */
@@ -536,8 +613,8 @@ interface Ran {
   readonly error?: NodeJS.ErrnoException
 }
 
-/** Collects a program's output, up to `MAX_OUTPUT` a stream, until its streams close. */
-const collect = (child: ChildProcess, overflowed: () => void): Promise<Ran> => new Promise((resolve) => {
+/** Collects a program's output, up to `MAX_OUTPUT` a stream, until its streams close. `live` is given it as it comes. */
+const collect = (child: ChildProcess, overflowed: () => void, live?: LiveOutput): Promise<Ran> => new Promise((resolve) => {
   const out: Buffer[] = []
   const err: Buffer[] = []
   const sizes = { out: 0, err: 0 }
@@ -546,7 +623,9 @@ const collect = (child: ChildProcess, overflowed: () => void): Promise<Ran> => n
   const take = (into: Buffer[], which: 'out' | 'err') => (chunk: Buffer): void => {
     if (overflow) return
     const room = MAX_OUTPUT - sizes[which]
-    into.push(chunk.length > room ? chunk.subarray(0, room) : chunk)
+    const kept = chunk.length > room ? chunk.subarray(0, room) : chunk
+    into.push(kept)
+    live?.write(which === 'out' ? 'stdout' : 'stderr', kept)
     sizes[which] += chunk.length
     if (sizes[which] > MAX_OUTPUT) {
       overflow = true

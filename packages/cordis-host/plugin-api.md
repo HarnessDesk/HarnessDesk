@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.8.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.9.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -690,7 +690,7 @@ readonly PluginManifest.permissions.ios?: boolean
 readonly PluginManifest.permissions.network?: {…}
 readonly PluginManifest.permissions.network.hosts: readonly string[]
 readonly PluginManifest.permissions.secrets?: readonly (PluginSecretDeclaration | string)[]
-readonly PluginManifest.permissions.shell?: boolean
+readonly PluginManifest.permissions.shell?: PluginProgramGrant | boolean
 readonly PluginManifest.permissions.storage?: boolean
 readonly PluginManifest.permissions.team?: boolean
 readonly PluginManifest.permissions.ui?: {…}
@@ -736,7 +736,7 @@ readonly PluginManifestPermissions.ios?: boolean
 readonly PluginManifestPermissions.network?: {…}
 readonly PluginManifestPermissions.network.hosts?: readonly string[]
 readonly PluginManifestPermissions.secrets?: readonly (PluginManifestSecret | string)[]
-readonly PluginManifestPermissions.shell?: boolean
+readonly PluginManifestPermissions.shell?: boolean | { readonly env?: readonly string[]; readonly programs: readonly string[] }
 readonly PluginManifestPermissions.storage?: boolean
 readonly PluginManifestPermissions.team?: boolean
 readonly PluginManifestPermissions.ui?: {…}
@@ -753,6 +753,9 @@ readonly PluginManifestSecret.label?: string
 readonly PluginManifestSecret.name: string
 readonly PluginManifestSecret.query?: string
 readonly PluginManifestSecret.read?: boolean
+PluginProgramGrant: interface
+readonly PluginProgramGrant.env?: readonly string[]
+readonly PluginProgramGrant.programs: readonly string[]
 PluginRequirements: interface
 readonly PluginRequirements.os?: readonly ("linux" | "macos" | "windows")[]
 readonly PluginRequirements.programs?: readonly string[]
@@ -993,6 +996,7 @@ readonly HarnessContext.files: FilesApi
 readonly HarnessContext.flows: FlowsApi
 readonly HarnessContext.jobs: JobsApi
 readonly HarnessContext.notify: NotifyApi
+readonly HarnessContext.programs: ProgramsApi
 readonly HarnessContext.runRecord: RunRecordApi
 readonly HarnessContext.secrets: SecretsApi
 readonly HarnessContext.store: StoreApi
@@ -1060,6 +1064,14 @@ readonly PluginSecretDescription.role?: string
 readonly PluginSecretDescription.set: boolean
 PluginSecretOwner: type = "lead" | "person"
 PluginSecretValue: type = { readonly issuerId: string; readonly keyId: string; readonly kind: "asc-jwt"; readonly privateKey: string } | { readonly kind: "basic"; readonly password: string; readonly username: string } | { readonly kind: "bearer"; readonly token: string } | { readonly kind: "google-service-account"; readonly serviceAccount: string }
+ProgramRunOptions: interface
+readonly ProgramRunOptions.cwd?: string
+readonly ProgramRunOptions.env?: Readonly<Record<string, string>>
+readonly ProgramRunOptions.onOutput?: (text: string, stream: ProgramStream) => void
+readonly ProgramRunOptions.timeoutMs?: number
+ProgramStream: type = "stderr" | "stdout"
+ProgramsApi: interface
+ProgramsApi.run: (command: string, args?: readonly string[], options?: ProgramRunOptions) => Promise<ShellResult>
 RunRecordApi: interface
 RunRecordApi.read: (query?: RunRecordQuery) => Promise<RunRecordView>
 RunRecordChange: type = "add" | "delete" | "move" | "update"

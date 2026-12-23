@@ -564,13 +564,21 @@ export interface PluginIdentity {
   readonly source: PluginSource
 }
 
+/** A `shell` grant for these programs and no other. Each is a command name, looked up on the PATH, never a path. */
+export interface PluginProgramGrant {
+  readonly programs: readonly string[]
+  /** The variables the plugin may set for them; none when absent. */
+  readonly env?: readonly string[]
+}
+
 /**
  * What a plugin is allowed to do. Anything not declared is denied — a plugin
  * cannot widen its own reach at runtime.
  */
 export interface PluginPermissions {
   readonly workspace: { readonly read: boolean; readonly write: boolean }
-  readonly shell: boolean
+  /** Run programs, via `ctx.shell`: any, or only the ones named. */
+  readonly shell: boolean | PluginProgramGrant
   readonly network: { readonly hosts: readonly string[] }
   readonly agents: { readonly invoke: boolean }
   /** `phone`: mark panels for the phone app, where the app draws them as cards (`phone-cards.ts`). Absent is false. */

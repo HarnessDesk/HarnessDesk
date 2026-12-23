@@ -142,6 +142,23 @@ test('a job sends and keeps bytes from a service, and refuses more of them than 
   assert.match(more.error ?? '', /longer than 3 bytes/)
 })
 
+test('a job runs a program in its own folder, with a variable of its own, and hears what it says', async (t) => {
+  let ranIn = ''
+  const kit = await startKit({ programs: { builder: (call, env) => {
+    ranIn = call.cwd
+    return env['QUALITY'] === 'low' ? { stderr: 'too low\n', exitCode: 2 } : { stdout: `wrote ${call.args[1]} at ${env['QUALITY']}\n` }
+  } } })
+  t.after(() => kit.dispose())
+  await kit.load(SAMPLE)
+  const done = await kit.settled(await kit.startJob('export', { name: 'poster', quality: 'high' }))
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  assert.deepEqual(done.result, { bytes: 21 })
+  assert.match(await kit.jobLog(done.id), /wrote poster at high/)
+  assert.notEqual(ranIn, kit.checkout.root)
+  const failed = await kit.settled(await kit.startJob('export', { name: 'poster', quality: 'low' }))
+  assert.match(failed.error ?? '', /too low/)
+})
+
 test('another agent the plugin asks answers from a recording, and an ask the recording does not have is refused', async (t) => {
   const kit = await startKit({ agents: [{ agent: 'reviewer', question: 'notes.txt', text: 'Looks right.', agentName: 'Reviewer' }] })
   t.after(() => kit.dispose())

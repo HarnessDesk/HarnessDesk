@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import type { PluginPermissions } from '@harnessdesk/protocol'
+
 import { ExtensionKernel, ManifestError, PluginCapabilityHost, defineProposal, mergePermissions, parseManifest, proposals, type HarnessContext, type HarnessPlugin } from '../src/index.js'
 
 /**
@@ -8,15 +10,15 @@ import { ExtensionKernel, ManifestError, PluginCapabilityHost, defineProposal, m
  * it, and only where the host allows proposals at all.
  *
  * The registry ships with the host's own proposals (`app`, `artifacts`,
- * `config`, `consent`, `files`, `flows`, `jobs`, `notify`, `runRecord`, `secrets` and `store`), so each
- * test defines one of its own, `probe`, and withdraws it when it ends.
+ * `binary`, `config`, `consent`, `files`, `flows`, `jobs`, `notify`, `programs`, `runRecord`, `secrets` and `store`),
+ * so each test defines one of its own, `probe`, and withdraws it when it ends.
  */
 
 const at = { path: '/plugins/demo/harnessdesk.plugin.json', directory: '/plugins/demo', source: { kind: 'local' as const, path: '/plugins/demo' } }
 
 interface Probe {
   readonly pluginId: string
-  readonly shell: boolean
+  readonly shell: PluginPermissions['shell']
 }
 
 /** A proposal that tells a plugin who it was made for, and counts its own disposals. */
@@ -45,11 +47,11 @@ const keeper = (id: string, proposedApi?: readonly string[]): { definition: Harn
 const stateOf = (kernel: ExtensionKernel, id: string) => kernel.plugins().find((plugin) => plugin.identity.id === id)?.state
 
 test('the registry holds the host\'s own proposals, and a manifest naming an unknown proposal is refused with the reason', () => {
-  assert.deepEqual(proposals().map((one) => one.name), ['app', 'artifacts', 'binary', 'config', 'consent', 'files', 'flows', 'jobs', 'notify', 'runRecord', 'secrets', 'store'], 'the host defines only its own proposals')
+  assert.deepEqual(proposals().map((one) => one.name), ['app', 'artifacts', 'binary', 'config', 'consent', 'files', 'flows', 'jobs', 'notify', 'programs', 'runRecord', 'secrets', 'store'], 'the host defines only its own proposals')
   assert.throws(
     () => parseManifest({ id: 'demo', proposedApi: ['telepathy'] }, at),
     (error: unknown) => error instanceof ManifestError &&
-      error.message.endsWith('proposedApi names "telepathy", which this version of HarnessDesk does not offer (it offers app, artifacts, binary, config, consent, files, flows, jobs, notify, runRecord, secrets, store)'),
+      error.message.endsWith('proposedApi names "telepathy", which this version of HarnessDesk does not offer (it offers app, artifacts, binary, config, consent, files, flows, jobs, notify, programs, runRecord, secrets, store)'),
   )
   assert.throws(() => parseManifest({ id: 'demo', proposedApi: 'jobs' }, at), /proposedApi must be a list of proposal names/)
   assert.equal(parseManifest({ id: 'demo' }, at).manifest.proposedApi, undefined)
@@ -60,7 +62,7 @@ test('a manifest may name a proposal the host offers', (t) => {
   defineProbe(t)
   assert.deepEqual(parseManifest({ id: 'demo', proposedApi: ['probe', 'probe'] }, at).manifest.proposedApi, ['probe'])
   assert.deepEqual(proposals().filter((one) => one.name === 'probe').map((one) => [one.name, one.description]), [['probe', 'Says which plugin it was made for; exists only in tests.']])
-  assert.deepEqual(proposals().map((one) => one.name), ['app', 'artifacts', 'binary', 'config', 'consent', 'files', 'flows', 'jobs', 'notify', 'probe', 'runRecord', 'secrets', 'store'], 'by name')
+  assert.deepEqual(proposals().map((one) => one.name), ['app', 'artifacts', 'binary', 'config', 'consent', 'files', 'flows', 'jobs', 'notify', 'probe', 'programs', 'runRecord', 'secrets', 'store'], 'by name')
 })
 
 test('defineProposal refuses a name that is not a ctx member, a missing description, and a duplicate', (t) => {
@@ -204,7 +206,7 @@ test('a built-in naming a proposal the host does not offer is listed as failed w
   await kernel.load(named.definition)
   assert.deepEqual(stateOf(kernel, 'named'), {
     type: 'failed',
-    message: 'proposedApi names "telepathy", which this version of HarnessDesk does not offer (it offers app, artifacts, binary, config, consent, files, flows, jobs, notify, runRecord, secrets, store)',
+    message: 'proposedApi names "telepathy", which this version of HarnessDesk does not offer (it offers app, artifacts, binary, config, consent, files, flows, jobs, notify, programs, runRecord, secrets, store)',
   })
   assert.equal(named.seen(), undefined)
 })

@@ -61,7 +61,12 @@ export interface PluginManifestFile {
 /** The `permissions` block of `harnessdesk.plugin.json`. */
 export interface PluginManifestPermissions {
   readonly workspace?: { readonly read?: boolean; readonly write?: boolean }
-  readonly shell?: boolean
+  /**
+   * Run programs through `ctx.shell`: `true` for any, or `{ "programs": ["ffmpeg"] }`
+   * for the ones it names, with the variables it sets for them (`ctx.programs`)
+   * in `env`. The install sentence lists both.
+   */
+  readonly shell?: boolean | { readonly programs: readonly string[]; readonly env?: readonly string[] }
   readonly network?: { readonly hosts?: readonly string[] }
   readonly agents?: { readonly invoke?: boolean }
   /** `phone`: mark panels for the phone app (`surfaces: ['desk', 'phone']`), drawn there as cards. */

@@ -33,6 +33,7 @@ const PERMISSIONS = {
 } as const satisfies Fields<PluginManifestPermissions>
 const NESTED = {
   workspace: { read: true, write: true } satisfies Fields<Block<PluginManifestPermissions['workspace']>>,
+  shell: { programs: true, env: true } satisfies Fields<Block<PluginManifestPermissions['shell']>>,
   network: { hosts: true } satisfies Fields<Block<PluginManifestPermissions['network']>>,
   agents: { invoke: true } satisfies Fields<Block<PluginManifestPermissions['agents']>>,
   ui: { contribute: true, phone: true } satisfies Fields<Block<PluginManifestPermissions['ui']>>,
@@ -85,7 +86,7 @@ const everything: PluginManifestFile = {
   toolsDescription: 'Tools for a test.',
   version: '1.0.0',
   permissions: {
-    workspace: { read: true, write: true }, shell: true, network: { hosts: ['api.example.com'] },
+    workspace: { read: true, write: true }, shell: { programs: ['git'], env: ['QUALITY'] }, network: { hosts: ['api.example.com'] },
     agents: { invoke: true }, ui: { contribute: true }, browser: true, computer: true, ios: true,
     android: true, editor: true, team: true, forge: { publish: true, write: true },
     secrets: ['deploy-token', { name: 'store', label: 'Store key', kind: 'asc-jwt', hosts: ['api.acme.dev'], read: true }, { name: 'maps', kind: 'bearer', header: 'X-Api-Key' }, { name: 'images', kind: 'bearer', query: 'key' }],
