@@ -271,7 +271,10 @@ export interface BinaryCall extends HttpRequestInit {
 export const withDeadline = async <T>(timeoutMs: number | undefined, stopped: AbortSignal | undefined, body: (signal: AbortSignal) => Promise<T>): Promise<T> => {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs ?? 30_000)
-  const signals = [controller.signal, stopped, currentJobSignal()].filter((one) => one !== undefined)
+  // A job already stopped may still send one, to cancel what it began elsewhere:
+  // only what was under way ends with it, and the job's own time to wind down is short.
+  const job = currentJobSignal()
+  const signals = [controller.signal, stopped, job?.aborted ? undefined : job].filter((one) => one !== undefined)
   try {
     return await body(AbortSignal.any(signals))
   } finally {

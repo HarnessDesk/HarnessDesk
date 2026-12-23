@@ -122,7 +122,9 @@ granted is refused, not followed. A hop to another origin drops the request's
 `Authorization` and `Cookie` headers.
 
 A request a job makes ends when the job is stopped, whether it is still waiting
-for the answer or part of the way through it, and the call rejects.
+for the answer or part of the way through it, and the call rejects. One it makes
+after that is sent as usual, so a stopped job can still cancel what it started
+elsewhere in the time it has to finish.
 
 #### Bytes over the network
 
@@ -222,8 +224,12 @@ request's host must be in the `network` grant and, when the declaration pins
 only to `localhost`, `127.0.0.1` or `[::1]` for a dev server on the same
 machine; anything else is refused before it is sent. Unlike an unsigned request, it does not
 follow redirects: the plugin gets the redirect back. A header the plugin set where
-the host puts the credential is replaced, a query parameter it set there is refused, and if the service echoes the credential (as it is, escaped or
-base64-encoded), the plugin sees `[secret]` in its place.
+the host puts the credential is replaced, a query parameter it set there is refused, and if the service echoes the credential (as it is, escaped as
+JSON, an address or HTML does it, or in base64), the plugin sees `[secret]` in its
+place. For that the host has to be able to read the answer: it chooses which
+compression to accept itself, and refuses an answer in an encoding it cannot
+undo. An echo changed in any other way, such as one inside a compressed file, is
+not recognised, so what keeps a credential safe is the hosts it may be sent to.
 
 `ctx.secrets.describe(name)` answers `{ set, owner, role }`: whether the person
 has entered it, whether it is their own key or the Lead's, and the role the

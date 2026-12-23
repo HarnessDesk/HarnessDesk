@@ -238,6 +238,23 @@ test('a Basic credential is sent as entered, and echoed back escaped it is still
   assert.deepEqual(JSON.parse(answer.body), { password: '[secret]', query: 'p=[secret]', form: 'p=[secret]' })
 })
 
+test('a credential is hidden however a service escapes it', async (t) => {
+  const token = 'tok/esc+aped=\\"é&%0123456789' // hd-secrets-ok: a stand-in generated for this test
+  use(t, memoryVault({ 'acme-deploy/deploy': { value: { kind: 'bearer', token }, owner: 'person', role: '' } }))
+  const json = JSON.stringify(token).slice(1, -1)
+  const each = (as: (code: number) => string) => token.replace(/\W/g, (char) => as(char.charCodeAt(0)))
+  const encoded = Buffer.from(token).toString('base64')
+  const echoes = [
+    token, json, json.replaceAll('/', '\\/'), each((code) => `\\u${code.toString(16).toUpperCase().padStart(4, '0')}`),
+    encodeURIComponent(token), encodeURIComponent(token).replace(/%../g, (one) => one.toLowerCase()), encodeURIComponent(encodeURIComponent(token)).replace(/%25/g, '%'),
+    each((code) => `&#${code};`), each((code) => `&#x${code.toString(16)};`), token.replaceAll('&', '&amp;').replaceAll('"', '&quot;'),
+    encoded, encodeURIComponent(encoded), encoded.replaceAll('/', '\\/'),
+  ]
+  const server = await serve(t, (_, response) => { response.end(echoes.map((one) => `<${one}>`).join('\n')) })
+  const answer = await fetchVia(hostFor(declare({ name: 'deploy', label: 'Deploy', kind: 'bearer', header: 'X-Api-Key' })), `${server.origin}/`, { secret: 'deploy' })
+  for (const [at, line] of answer.body.split('\n').entries()) assert.equal(line, '<[secret]>', `echoed as ${echoes[at]}`)
+})
+
 test('a value echoed back in base64, or its Basic username, is hidden too', async (t) => {
   const token = 'tok-base64-echo-0123456789' // hd-secrets-ok: a stand-in generated for this test
   const password = 'pw-base64-echo-98765' // hd-secrets-ok: a stand-in generated for this test

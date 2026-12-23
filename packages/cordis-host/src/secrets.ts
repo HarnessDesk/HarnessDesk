@@ -287,6 +287,47 @@ const signatureOf = async (
   }
 }
 
+const inHex = (code: number, width = 2): string =>
+  code.toString(16).padStart(width, '0').replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`)
+
+const literally = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
+
+const JSON_SHORT: Readonly<Record<string, string>> = { '"': '\\"', '/': '\\/', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\b': '\\b', '\f': '\\f' }
+const HTML_NAMED: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }
+
+/**
+ * The ways a service writes back one character that is not a letter or a
+ * digit: as JSON, an address or HTML escapes it, or as it is. Which ones an
+ * encoder escapes, and in which case it writes the digits, differs between
+ * them, so each character is matched either way.
+ */
+const ESCAPES: readonly ((char: string) => readonly string[])[] = [
+  (char) => [Array.from({ length: char.length }, (_, at) => `\\\\u${inHex(char.charCodeAt(at), 4)}`).join(''), ...(JSON_SHORT[char] ? [literally(JSON_SHORT[char])] : [])],
+  (char) => [[...Buffer.from(char)].map((byte) => `%${inHex(byte)}`).join(''), ...(char === ' ' ? ['\\+'] : [])],
+  (char) => [`&#0*(?:${char.codePointAt(0)}|[xX]0*${inHex(char.codePointAt(0) ?? 0, 1)});`, ...(HTML_NAMED[char] ? [HTML_NAMED[char]] : [])],
+]
+
+/** Finds every hidden string, escaped or not, and its base64. `held` is how the searched text holds a string. */
+const patternOf = (hidden: readonly string[], held: (text: string) => string): RegExp | null => {
+  const values = new Set<string>()
+  for (const one of hidden) {
+    if (!one) continue
+    values.add(one)
+    // And as a service would echo it encoded: base64, plain and URL-safe.
+    values.add(Buffer.from(one).toString('base64'))
+    values.add(Buffer.from(one).toString('base64').replace(/=+$/, ''))
+    values.add(Buffer.from(one).toString('base64url'))
+  }
+  if (values.size === 0) return null
+  // Longest first, so a password inside a longer encoded form goes with it.
+  const patterns = [...values].sort((a, b) => b.length - a.length).flatMap((value) => ESCAPES.map((escapes) => value.replace(/[^A-Za-z0-9]/gu, (char) => {
+    // JSON always doubles a backslash. As it is too, a run of them could be read many ways.
+    const itself = char === '\\' && escapes === ESCAPES[0] ? '\\\\\\\\' : literally(held(char))
+    return `(?:${[...escapes(char), itself].join('|')})`
+  })))
+  return new RegExp([...new Set(patterns)].join('|'), 'g')
+}
+
 /**
  * Takes every hidden string out of text a plugin is about to see, whatever
  * its length: a value is stored only when it is long enough to tell apart
@@ -295,40 +336,34 @@ const signatureOf = async (
  */
 // It runs on the whole answer, read to its end before the plugin sees any of
 // it, so a value the network split across chunks is whole again here.
-const formsOf = (hidden: readonly string[]): readonly string[] => {
-  // Each value as it is, and as a service would write it back inside a JSON
-  // string or a URL, where its quotes, slashes and spaces are escaped.
-  const forms = new Set<string>()
-  for (const one of hidden) {
-    if (!one) continue
-    forms.add(one)
-    forms.add(JSON.stringify(one).slice(1, -1))
-    forms.add(encodeURIComponent(one))
-    forms.add(new URLSearchParams({ v: one }).toString().slice(2))
-    // And as a service would echo it encoded: base64, plain and URL-safe.
-    const encoded = Buffer.from(one).toString('base64')
-    forms.add(encoded)
-    forms.add(encoded.replace(/=+$/, ''))
-    forms.add(Buffer.from(one).toString('base64url'))
-  }
-  // Longest first, so a password inside a longer encoded form goes with it.
-  return [...forms].filter((s) => s.length > 0).sort((a, b) => b.length - a.length)
+export const redact = (text: string, hidden: readonly string[]): string => {
+  const pattern = patternOf(hidden, (one) => one)
+  return pattern ? text.replace(pattern, '[secret]') : text
 }
-
-const without = (text: string, forms: readonly string[]): string => {
-  let out = text
-  for (const one of forms) out = out.split(one).join('[secret]')
-  return out
-}
-
-export const redact = (text: string, hidden: readonly string[]): string => hidden.length === 0 ? text : without(text, formsOf(hidden))
 
 /** The same for bytes. Read as Latin-1, where a character is a byte, so every other byte comes back as it was. */
 export const redactBytes = (bytes: Uint8Array, hidden: readonly string[]): Uint8Array => {
-  if (hidden.length === 0) return bytes
+  const pattern = patternOf(hidden, (one) => Buffer.from(one).toString('latin1'))
+  if (!pattern) return bytes
   const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1')
-  const out = without(text, formsOf(hidden).map((one) => Buffer.from(one).toString('latin1')))
+  const out = text.replace(pattern, '[secret]')
   return out === text ? bytes : new Uint8Array(Buffer.from(out, 'latin1'))
+}
+
+/** What every runtime the host runs on undoes before an answer is read. */
+const UNDONE_ENCODINGS = new Set(['gzip', 'x-gzip', 'deflate', 'br'])
+
+/**
+ * An answer to a signed request is looked through for the credential, so it
+ * must be in the clear by then. One still compressed would hand it over as
+ * bytes only the plugin reads.
+ */
+const assertReadable = async (response: Response): Promise<void> => {
+  const encoding = response.headers.get('content-encoding')?.trim().toLowerCase()
+  if (!response.body || !encoding || encoding === 'identity') return
+  if (encoding.split(',').every((one) => UNDONE_ENCODINGS.has(one.trim()))) return
+  await response.body.cancel()
+  throw new Error(`The answer came in an encoding (${encoding.slice(0, 40)}) that cannot be read here, so it was not passed on: an answer to a signed request is searched for the credential first.`)
 }
 
 /** Names a local dev server answers on; a request to one never leaves the machine. */
@@ -401,7 +436,8 @@ export const signedExchange = async <T>(
       const target = signedWith.query ? withQuery(url, ...signedWith.query) : url
       const headers: Record<string, string> = {}
       const own = signedWith.header?.[0].toLowerCase()
-      for (const [key, one] of Object.entries(init.headers ?? {})) if (key.toLowerCase() !== own) headers[key] = one
+      // Which compression to accept is left to the runtime, which asks for what it undoes.
+      for (const [key, one] of Object.entries(init.headers ?? {})) if (![own, 'accept-encoding'].includes(key.toLowerCase())) headers[key] = one
       if (signedWith.header) headers[signedWith.header[0]] = signedWith.header[1]
       const response = await fetch(target, {
         method: init.method ?? 'GET',
@@ -410,6 +446,7 @@ export const signedExchange = async <T>(
         redirect: 'manual',
         signal,
       })
+      await assertReadable(response)
       return await read(response, hidden)
     } catch (error) {
       if (error instanceof PermissionDenied) throw error

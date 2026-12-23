@@ -388,7 +388,10 @@ request must go over `https:` (or to a loopback address), and only then is the
 stored value read. The credential is put there in `Authorization`, or in the
 header or query parameter the declaration names, the request does
 not follow a redirect, and the answer the plugin gets has the credential
-replaced with `[secret]` wherever it appears. `ctx.secrets.describe` answers
+replaced with `[secret]` where it appears as it is, escaped or in base64. An
+answer in a compression the host cannot undo is refused, since it could not be
+searched. What keeps a secret is the hosts it may be sent to, not the search.
+`ctx.secrets.describe` answers
 whether a secret is set, whose it is and its role; the value crosses to the
 plugin process only through `ctx.secrets.read`, for a secret whose declaration
 asks for it with `read: true`.

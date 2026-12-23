@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { test, type TestContext } from 'node:test'
+import { brotliCompressSync, gzipSync } from 'node:zlib'
 
 import type { PluginSecretDeclaration } from '@harnessdesk/protocol'
 
@@ -94,7 +95,10 @@ test('a HEAD is told how long the file is, and is not refused for it', async (t)
 
 test('one request sends at most 64 MB, and is measured before it is decoded', async (t) => {
   const server = await serve(t, (_, response) => { response.end() })
-  await assert.rejects(send(hostFor(), server.origin, { method: 'POST', body: 'A'.repeat(Math.ceil((BINARY_BYTES_LIMIT + 1) / 3) * 4), encoding: 'base64' }), /at most 64 MB/)
+  const decoded = t.mock.method(Buffer, 'from')
+  await assert.rejects(send(hostFor(), server.origin, { method: 'POST', body: 'A'.repeat(Math.ceil((BINARY_BYTES_LIMIT + 3) / 3) * 4), encoding: 'base64' }), /at most 64 MB/)
+  assert.ok(decoded.mock.calls.every((call) => String(call.arguments[0]).length < 1000), 'nothing that long was decoded')
+  decoded.mock.restore()
   assert.equal(server.seen.length, 0)
 })
 
@@ -124,6 +128,40 @@ test('a signed request’s credential is taken out of the bytes that come back, 
   assert.equal(server.seen[0]?.headers.authorization, `Bearer ${token}`)
   assert.deepEqual(answer.bytes, Buffer.concat([BYTES, Buffer.from('[secret]'), BYTES]))
   assert.equal(answer.headers['x-echo'], '[secret]')
+})
+
+test('a signed answer is searched in the clear, and refused when it cannot be', async (t) => {
+  const token = 'tok-binary-packed-0123456789' // hd-secrets-ok: a stand-in generated for this test
+  useToken(t, token)
+  const words = Buffer.from(`you sent ${token} `.repeat(200))
+  const server = await serve(t, (request, response) => {
+    const encoding = request.url!.slice(1)
+    if (encoding) response.setHeader('content-encoding', encoding)
+    response.end(encoding === 'gzip' ? gzipSync(words) : encoding === 'br' ? brotliCompressSync(words) : words)
+  })
+  const host = hostFor(['binary', 'secrets'], [{ name: 'deploy', label: 'Deploy', kind: 'bearer' }])
+  const signed = { auth: { secret: 'deploy' }, headers: { 'Accept-Encoding': 'zstd' } }
+  for (const path of ['', 'gzip', 'br', 'identity']) {
+    const answer = await send(host, `${server.origin}/${path}`, signed)
+    assert.equal(answer.bytes.toString(), 'you sent [secret] '.repeat(200), path)
+  }
+  assert.ok(server.seen.every((one) => !String(one.headers['accept-encoding']).includes('zstd')), 'what the plugin asked for is not passed on')
+  // What no runtime undoes reaches the host as it was sent, whatever it was asked for.
+  for (const path of ['zstd', 'compress', 'gzip,%20aes']) {
+    await assert.rejects(send(host, `${server.origin}/${path}`, signed), /cannot be read here, so it was not passed on/, path)
+    await assert.rejects(host.serve({ kind: 'http', url: `${server.origin}/${path}`, init: signed }, undefined), /cannot be read here/, path)
+  }
+  // The limit is on what the plugin gets, not on what crossed the network; an unsigned answer has nothing to hide.
+  await assert.rejects(send(host, `${server.origin}/gzip`, { maxBytes: words.length - 1 }), /longer than/)
+  assert.equal((await send(host, `${server.origin}/compress`)).bytes.length, words.length)
+})
+
+test('a job that was stopped can still send the request that cancels its work elsewhere', async (t) => {
+  const server = await serve(t, (_, response) => { response.end('cancelled') })
+  const job = new AbortController()
+  job.abort()
+  assert.equal((await send(hostFor(), `${server.origin}/renders/1`, { method: 'DELETE' }, job.signal)).bytes.toString(), 'cancelled')
+  assert.equal(server.seen[0]?.method, 'DELETE')
 })
 
 test('a request that is not one is refused as malformed', async () => {
