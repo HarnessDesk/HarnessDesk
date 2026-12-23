@@ -49,7 +49,7 @@ test('a machine that is off, busy, near its stop or asked by a fork counts as no
   assert.equal(idle('echo 3', { HEAD_REPOSITORY: 'fork/desk' }), 'idle=0')
   assert.equal(idle('echo 3', { RUNNER_STATUS_TOKEN: '' }), 'idle=0')
   assert.equal(idle('echo 3', { SELF_HOSTED_UNTIL: '0900' }), 'idle=0')
-  assert.match(block, /\.status == "online" and \(\.busy \| not\)/)
+  assert.match(block, /\.status == "online" and \.busy == false/)
 })
 
 test('browser CI uses the planner’s shard count and leaves time for setup and reports (#1140)', () => {

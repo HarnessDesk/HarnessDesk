@@ -157,6 +157,9 @@ test('every shard has a name of its own that says what it runs, and never its po
   }
   const split = plan(['team-a.spec.ts', 'team-b.spec.ts'], { 'team-a.spec.ts': 5, 'team-b.spec.ts': 5 }, 2)
   assert.deepEqual(split.map(shard => shard.name), ['Teams: team a', 'Teams: team b'])
+  const alike = plan(['frame-contract-sidebar.spec.ts', 'sidebar.spec.ts'], {}, 2)
+  assert.notEqual(alike[0].name, alike[1].name)
+  assert.deepEqual(plan([], {}, 0), [])
 })
 
 test('our own idle machines add shards; the hosted share stays at its cap', () => {

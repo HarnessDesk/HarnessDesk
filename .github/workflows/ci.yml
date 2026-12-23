@@ -69,7 +69,7 @@ jobs:
             ui-impact-map-main-
             ui-impact-map-
       # Our own Linux machines, when they are on: each idle one takes one browser
-      # shard on top of the hosted ones. Off, busy, unreadable, close to their
+      # shard, and a complete pull request suite is cut into one more for each. Off, busy, unreadable, close to their
       # evening stop or a fork's pull request: none, and everything runs hosted.
       - name: Count our idle Linux machines
         id: own
@@ -84,7 +84,7 @@ jobs:
           now=$(TZ=America/Los_Angeles date +%H%M)
           if [ -n "$RUNNER_STATUS_TOKEN" ] && [ "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY" ] && (( 10#$now < 10#$SELF_HOSTED_UNTIL )); then
             idle=$(GH_TOKEN="$RUNNER_STATUS_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" \
-              --jq '[.runners[] | select(.status == "online" and (.busy | not) and any(.labels[]; .name == "azure-linux"))] | length' 2>/dev/null || echo 0)
+              --jq '[.runners[] | select(.status == "online" and .busy == false and any(.labels[]; .name == "azure-linux"))] | length' 2>/dev/null || echo 0)
           fi
           [[ "$idle" =~ ^[0-8]$ ]] || idle=0
           echo "idle=$idle" >> "$GITHUB_OUTPUT"

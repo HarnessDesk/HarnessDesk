@@ -134,8 +134,9 @@ export function topicOf(spec) {
 const topicName = index => TOPICS[index]?.[0] ?? 'Other screens'
 
 // A shard is named for what it runs: up to three topics, in list order, leaving
-// out any that is under a tenth of its time. When a topic fills more than one shard, each also names its longest spec, which is
-// what tells them apart, so no name needs a number.
+// out any that is under a tenth of its time. When a topic fills more than one
+// shard, each also names its longest spec, which is what tells them apart, so no
+// name needs a number.
 function names(shards, weight) {
   const plain = shards.map(({ specs, load }) => {
     const share = topic => specs.filter(spec => topicOf(spec) === topic).reduce((sum, spec) => sum + weight(spec), 0)
@@ -145,7 +146,7 @@ function names(shards, weight) {
   return plain.map((name, index) => {
     if (plain.filter(other => other === name).length === 1) return name
     const longest = shards[index].specs.reduce((best, spec) => weight(spec) > weight(best) ? spec : best)
-    return `${name}: ${longest.replace(SPEC, '').replace(/^frame-contract-/, '').replaceAll('-', ' ')}`
+    return `${name}: ${longest.replace(SPEC, '').replaceAll('-', ' ')}`
   })
 }
 
@@ -153,6 +154,7 @@ function names(shards, weight) {
 // heavy. Hand single specs from the heaviest shard to the lightest while that
 // lowers the longest time and the heaviest is over a twentieth above the mean.
 function even(shards, weight) {
+  if (shards.length < 2) return
   const mean = shards.reduce((sum, shard) => sum + shard.load, 0) / shards.length
   for (;;) {
     const heavy = shards.reduce((most, shard) => shard.load > most.load ? shard : most)
@@ -170,9 +172,9 @@ function even(shards, weight) {
 }
 
 // Specs in topic order, cut into neighbouring runs whose loads are as even as
-// they can be; the high power makes the heaviest one count most. A shard is then about something, and a
-// failure's job name says where to look. Deterministic, so the shards of one run
-// never disagree.
+// they can be; the high power makes the heaviest one count most. A shard is then
+// about something, and a failure's job name says where to look. Deterministic, so
+// the shards of one run never disagree.
 export function plan(specs, seconds, total) {
   const typical = median(Object.values(seconds)) ?? 1
   const weight = spec => seconds[spec] ?? typical
