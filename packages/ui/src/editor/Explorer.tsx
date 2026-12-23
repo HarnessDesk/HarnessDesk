@@ -3,7 +3,7 @@ import { splitSessionKey, type FileMatch, type GitStatus, type RuntimeId, type S
 import { Button, Dialog, FileChangeChip, LeftColumnBody, LeftColumnEmpty, LeftColumnExplorerFoot, LeftColumnExplorerHead, LeftColumnRow, NavigationList, Search } from '../design'
 import { FileIcon, FolderIcon } from '../components/Icons'
 import { useSnapshot, useStore } from '../state/context'
-import { railLayout, rightPanelOverlays, workRailOpen } from '../state/workbench'
+import { railLayout, rightPanelFloats, rightPanelOverlays, workRailOpen } from '../state/workbench'
 import { editorConversation, effectiveExplorerFilter } from './state'
 import { explorerChanges, explorerPath, explorerRows, type ExplorerEntry } from './explorer-tree'
 import { branchFiles, committedStatus, useBranchChanges } from '../lib/branch-changes'
@@ -92,7 +92,14 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
     if (!opened) return false
     // Keep Explorer available for a second click. Reveal the file without
     // closing the pane's tabs or disturbing a side-by-side conversation.
-    if (rightPanelOverlays(snapshot.workbench, snapshot.windowWidth)) store.toggleWorkPanel()
+    // An adjacent reader can cover a second tool. Dismissing it restores
+    // the underlying tool, so check the panel again before moving focus.
+    const afterOpen = store.getSnapshot()
+    if (afterOpen.adjacentSession && rightPanelFloats(afterOpen.windowWidth)) {
+      store.closeAdjacentSession()
+    }
+    const revealed = store.getSnapshot()
+    if (rightPanelOverlays(revealed.workbench, revealed.windowWidth)) store.toggleWorkPanel()
     // After a swap, Close Chat tucks the entire main region even on a wide
     // screen. Swap back only if it is hidden. The tool stays mounted.
     else if (anchor.current?.closest('[data-slot="fixed-shell"][data-main-hidden="true"]')) store.swapWorkPane()
@@ -166,6 +173,7 @@ const GoToFile = ({ root, runtime, onClose, onChoose }: {
   const visible = result?.query === needle ? result : null
   const matches = visible?.files ?? []
   const active = Math.min(highlight, matches.length - 1)
+  const selected = matches[active]
   useEffect(() => { activeRow.current?.scrollIntoView?.({ block: 'nearest' }) }, [visible, active])
   const choose = (file: FileMatch | undefined) => {
     const path = file && explorerPath(root, file.path)
@@ -183,6 +191,9 @@ const GoToFile = ({ root, runtime, onClose, onChoose }: {
           setHighlight(Math.max(0, Math.min(matches.length - 1, active + (event.key === 'ArrowDown' ? 1 : -1))))
         }
       }} />
+    <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      {searchFocused && selected ? `${active + 1} of ${matches.length}, ${selected.relativePath ?? selected.path.slice(root.length + 1)}` : ''}
+    </span>
     <NavigationList>
       {matches.map((file, index) => <LeftColumnRow key={file.path} label={file.relativePath ?? file.path.slice(root.length + 1)}
         selected={searchFocused && active === index} ref={active === index ? activeRow : null}

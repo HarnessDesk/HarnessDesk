@@ -636,11 +636,11 @@ export const Conversation = ({
     if (!scrollIntent.current) return
     markScrollIntent()
     delete element.dataset.autoscrolling
-    // A short thread can overflow by less than the usual follow distance.
-    // Leave its upper half available for reading, even after scrollend.
+    // When the follow zone would take up most of a short thread, even
+    // small scrolls must accumulate. Resume follow only at the bottom.
     const range = element.scrollHeight - element.clientHeight
     const distance = range - element.scrollTop
-    setPinned(distance <= 1 || distance < Math.min(NEAR_BOTTOM_PX, range / 2))
+    setPinned(distance <= 1 || (range >= NEAR_BOTTOM_PX * 2 && distance < NEAR_BOTTOM_PX))
   }, [markScrollIntent])
 
   // A reader who is selecting a word out of a streaming answer must not have

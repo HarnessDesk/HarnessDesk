@@ -133,7 +133,7 @@
 .row[data-left-tree]:has(> .trailing:empty) .button [data-slot='sidebar-menu-label'] { padding-inline-end: 0; }
 .treeLabel { display: flex; align-items: center; gap: var(--hd-space-2); min-width: 0; }
 .treeIcon { display: inline-flex; flex: none; width: var(--hd-space-4); height: var(--hd-space-4); }
-.treeName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.treeName { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .row[data-left-tree] .button {
   margin-inline-start: var(--tree-indent);
   width: calc(100% - var(--tree-indent));

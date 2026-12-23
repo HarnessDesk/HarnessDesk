@@ -1084,8 +1084,9 @@ export const sidebarCannotHaveColumn = (_workbench: Workbench, windowWidth: numb
   windowWidth < FRAME.fold.sidebarFloats
 
 /** Below the narrow boundary a pane replaces main and keeps its return control. */
+export const rightPanelFloats = (windowWidth: number): boolean => windowWidth < FRAME.fold.panelFloats
 export const rightPanelOverlays = (workbench: Workbench, windowWidth: number): boolean =>
-  windowWidth < FRAME.fold.panelFloats && rightPanelDrawn(workbench)
+  rightPanelFloats(windowWidth) && rightPanelDrawn(workbench)
 
 /** A docked terminal stays available without taking over the work on resize. */
 export const tuckTerminalOnResize = (workbench: Workbench, before: number, width: number): Workbench => {
