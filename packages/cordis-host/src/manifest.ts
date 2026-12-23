@@ -77,6 +77,7 @@ export const readPermissions = (value: unknown): PluginPermissions => {
     // A malformed `secrets` list declares none (`parseManifest` refuses it outright).
     secrets: readPluginSecretDeclarations(source['secrets']).declarations,
     app: source['app'] === true,
+    ...(source['storage'] === true ? { storage: true } : {}),
   }
 }
 

@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync
 import { AcpRuntime, geminiTrustsFolder, geminiTrustsFolderStatus, type AcpAgentConfig } from '@harnessdesk/adapter-acp'
 import { SIMULATOR_UDID, leadDisplayName, runtimeId, sessionId, type AgentSession, type RuntimeInfo } from '@harnessdesk/protocol'
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
-import { ComputerEngine, ComputerHelper, computerPlatformProblem, IosEngine, iosPlatformProblem, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setConsentPort, setPluginSecretVault, setRunRecordEngine, RUN_RECORD_NO_PROJECT, withToolCall, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
+import { ComputerEngine, ComputerHelper, computerPlatformProblem, IosEngine, iosPlatformProblem, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setConsentPort, PluginStore, setPluginSecretVault, setPluginStore, setRunRecordEngine, RUN_RECORD_NO_PROJECT, withToolCall, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { bridgeToolView, invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
@@ -27,6 +27,8 @@ import { AgentDirectory, AgentRegistryStore, packagedPath, templateBrandFor } fr
 import { agentBaseEnvironment, agentEnvSettings, agentSettingsEnv } from './agent-env.js'
 import { CredentialBroker, unavailableCipher } from './credentials.js'
 import { pluginSecretVault } from './plugin-secrets.js'
+import { consentProject } from './consent/policy.js'
+import { syncDirectory } from './directory-sync.js'
 import { Host, type AccountFactory, type HostOptions } from './host.js'
 import { ClaudeFileMeter, claudeAccountFile } from './usage/claude-file.js'
 import { corpusRoot, type CorpusKind, type RemoteEventsSource } from './ledger/index.js'
@@ -911,6 +913,15 @@ export const createDefaultHost = (
     return name ? leadDisplayName(name) : null
   }))
   host.onDispose(() => setPluginSecretVault(null))
+  // `ctx.store`: what plugins keep between runs, in the desk's data folder,
+  // one store for each project and shared by the project's worktrees.
+  setPluginStore(new PluginStore({
+    directory: join(stateDir, 'plugin-store'),
+    projectOf: consentProject,
+    syncDirectory,
+    onDamaged: (report) => logger.warn('what a plugin kept could not be read; a copy is beside it and the store starts again empty', { ...report }),
+  }))
+  host.onDispose(() => setPluginStore(null))
   // `ctx.runRecord` reads the record of the project the plugin's call runs in.
   setRunRecordEngine({ read: (query, root) => root ? host.runRecord.read(root, query) : Promise.reject(new Error(RUN_RECORD_NO_PROJECT)) })
   host.onDispose(() => setRunRecordEngine(null))

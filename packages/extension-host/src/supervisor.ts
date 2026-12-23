@@ -5,7 +5,7 @@ import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocatio
 import { FLOWS_PROPOSAL, PLUGIN_FLOW_LIMIT, isPluginFlowId, isPluginFlowSource } from '@harnessdesk/cordis-host'
 import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
 import { manifestDigest, pinProjectPlugin, projectConfig, projectInstallRefusal, projectRefusal, requirementsRefusal, standProjectPlugins, type InstalledPluginFacts } from '@harnessdesk/cordis-host'
-import { cleanNote, PermissionDenied, readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, type PluginNotes } from '@harnessdesk/cordis-host'
+import { clearPluginStore, cleanNote, PermissionDenied, readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, type PluginNotes } from '@harnessdesk/cordis-host'
 import { parseRunRecordQuery, type ProjectPlugins } from '@harnessdesk/protocol'
 import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
 import type { ComputerCapability } from '@harnessdesk/protocol'
@@ -621,7 +621,7 @@ export class PluginHostProcess {
       capabilityLease = randomUUID()
       const root = request.scope.workspaceRoot
       this.#capabilityLeases.set(capabilityLease, {
-        lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true },
+        lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true, jobFolder: request.workDir },
         hold: () => lifetime.hold(),
         // A job this job starts is started by whoever started this one, as it
         // is in the host's own process: an agent's job stays an agent's.
@@ -4409,6 +4409,14 @@ export class SupervisedExtensionHost {
     await this.#consent.forget(pluginId).catch((error: unknown) =>
       this.#logger.error?.('the plugin consent record could not forget an uninstalled plugin', { plugin: pluginId, error: String(error) }),
     )
+    // What it kept in `ctx.store` goes with it: a package installed later
+    // under the same id may be another's. A built-in of the same id, which
+    // this copy was superseded by, keeps what it holds there now.
+    if (!this.#kernel.plugins().some((plugin) => plugin.identity.id === pluginId)) {
+      await clearPluginStore(pluginId).catch((error: unknown) =>
+        this.#logger.error?.('the data an uninstalled plugin kept could not be removed', { plugin: pluginId, error: String(error) }),
+      )
+    }
   }
 
   // ------------------------------------------------- updates, rollback and the index

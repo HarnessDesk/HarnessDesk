@@ -94,6 +94,32 @@ test('a job runs in the plugin’s process, and what it makes lands in the host'
   assert.deepEqual(done.result, { reference: made[0]!.reference })
 })
 
+test('what the plugin keeps is there on its next call, and goes with the kit', async (t) => {
+  const kit = await startKit()
+  t.after(() => kit.dispose())
+  await kit.load(SAMPLE)
+  assert.equal(resultText(await kit.callTool('sample_count')), 'asked 1')
+  assert.equal(resultText(await kit.callTool('sample_count')), 'asked 2')
+  await kit.dispose()
+
+  const next = await startKit()
+  t.after(() => next.dispose())
+  await next.load(SAMPLE)
+  assert.equal(resultText(await next.callTool('sample_count')), 'asked 1')
+})
+
+test('a job writes bytes into its own folder, with no permission to change the project', async (t) => {
+  const kit = await startKit()
+  t.after(() => kit.dispose())
+  await kit.load(SAMPLE)
+  const done = await kit.settled(await kit.startJob('pack', { name: 'clip', bytes: [0, 255, 128] }))
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  const made = kit.artifacts({ job: done.id })
+  assert.deepEqual(made.map((facts) => facts.name), ['clip.bin'])
+  assert.deepEqual([...await kit.readArtifact(made[0]!.id)], [0, 255, 128])
+  assert.deepEqual(done.result, { reference: made[0]!.reference, byteLength: 3 })
+})
+
 test('another agent the plugin asks answers from a recording, and an ask the recording does not have is refused', async (t) => {
   const kit = await startKit({ agents: [{ agent: 'reviewer', question: 'notes.txt', text: 'Looks right.', agentName: 'Reviewer' }] })
   t.after(() => kit.dispose())

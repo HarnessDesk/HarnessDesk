@@ -29,7 +29,7 @@ const APP = { entry: true, icon: true } as const satisfies Fields<Block<PluginMa
 const REQUIRES = { os: true, programs: true } as const satisfies Fields<Block<PluginManifestFile['requires']>>
 const PERMISSIONS = {
   workspace: true, shell: true, network: true, agents: true, ui: true, browser: true, computer: true,
-  ios: true, android: true, editor: true, team: true, forge: true, secrets: true, app: true,
+  ios: true, android: true, editor: true, team: true, forge: true, secrets: true, app: true, storage: true,
 } as const satisfies Fields<PluginManifestPermissions>
 const NESTED = {
   workspace: { read: true, write: true } satisfies Fields<Block<PluginManifestPermissions['workspace']>>,
@@ -89,7 +89,7 @@ const everything: PluginManifestFile = {
     agents: { invoke: true }, ui: { contribute: true }, browser: true, computer: true, ios: true,
     android: true, editor: true, team: true, forge: { publish: true, write: true },
     secrets: ['deploy-token', { name: 'store', label: 'Store key', kind: 'asc-jwt', hosts: ['api.acme.dev'], read: true }],
-    app: true,
+    app: true, storage: true,
   },
   configSchema: { type: 'object', properties: {} },
   proposedApi: [],

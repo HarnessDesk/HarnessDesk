@@ -1,12 +1,13 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { readFile, readdir, stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
+import { mkdir, open, readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, resolve } from 'node:path'
 
 import { Service, type Context } from '@deepseek-ai/cordis'
 
+import { assertFilesProposal, FILES_PROPOSAL } from './files.js'
 import type { HostRuntime, RegisteredPlugin } from './runtime.js'
-import { PermissionGate } from './permissions.js'
-import { currentJobSignal, currentShellWorkspace } from './shell-workspace.js'
+import { pathWithin, PermissionGate } from './permissions.js'
+import { currentJobFolder, currentJobSignal, currentShellWorkspace } from './shell-workspace.js'
 import { assertSecretsProposal, signedFetch, type HttpAuth, type SecretsMethod } from './secrets.js'
 
 /**
@@ -38,11 +39,34 @@ const resolveInWorkspace = (runtime: HostRuntime, path: string): string => {
  */
 export type CapabilityRequest =
   | { readonly kind: 'fs'; readonly method: 'read' | 'list' | 'exists'; readonly path?: string }
-  | { readonly kind: 'fs'; readonly method: 'write'; readonly path: string; readonly content: string }
+  | { readonly kind: 'fs'; readonly method: 'write'; readonly path: string; readonly content: string; readonly encoding?: 'base64'; readonly folders?: boolean }
+  | { readonly kind: 'fs'; readonly method: 'readBytes'; readonly path: string; readonly range?: FileRange }
+  | { readonly kind: 'fs'; readonly method: 'mkdir'; readonly path: string }
   | { readonly kind: 'http'; readonly url: string; readonly init?: HttpRequestInit }
   | { readonly kind: 'shell'; readonly command: string; readonly args?: readonly string[]; readonly options?: ShellOptions }
   | { readonly kind: 'android'; readonly method: string; readonly args: readonly unknown[] }
   | { readonly kind: 'secrets'; readonly method: SecretsMethod; readonly name: string }
+  | ({ readonly kind: 'store' } & StoreRequest)
+
+/** One `ctx.store` call: the key, and a value as its JSON text. The plugin and the project are never in it. */
+export type StoreRequest =
+  | { readonly method: 'get' | 'delete'; readonly key: string }
+  | { readonly method: 'set'; readonly key: string; readonly json: string }
+  | { readonly method: 'keys'; readonly prefix?: string }
+
+/** Part of a file: `length` bytes from `offset`, or to its end. */
+export interface FileRange {
+  readonly offset?: number
+  readonly length?: number
+}
+
+/** What a write may do besides writing: `folders` makes the ones above the file that are missing. */
+export interface FileWriteOptions {
+  readonly folders?: boolean
+}
+
+/** The most bytes one `ctx.fs.write` or `ctx.files.read` moves. */
+export const FILE_BYTES_LIMIT = 64 * 1024 * 1024
 
 export interface CapabilityBroker {
   call(request: CapabilityRequest): Promise<unknown>
@@ -59,28 +83,92 @@ export const capabilityBroker = (): CapabilityBroker | null => broker
 // The operations themselves, which the services run in the host, and the
 // parent runs for a plugin's process with that plugin's own grants.
 
+/**
+ * True for a path in the folder of the job this call runs in, for a plugin
+ * with the `files` proposal: that folder is the job's own, outside the
+ * checkout, and takes the `storage` grant instead of the workspace's. The
+ * folder is the host's record of the job, and the path is resolved through the
+ * filesystem, so neither a name nor a link reaches another one.
+ */
+const inJobFolder = (owner: RegisteredPlugin, target: string): boolean => {
+  const folder = currentJobFolder()
+  return folder !== undefined && owner.proposedApi.has(FILES_PROPOSAL) && pathWithin(folder, target)
+}
+
+const assertRead = (owner: RegisteredPlugin, target: string): void =>
+  inJobFolder(owner, target) ? owner.gate.assertStorage() : owner.gate.assertWorkspaceRead(target)
+
+const assertWrite = (owner: RegisteredPlugin, target: string): void =>
+  inJobFolder(owner, target) ? owner.gate.assertStorage() : owner.gate.assertWorkspaceWrite(target)
+
+/** Makes a folder a write was already allowed in, then asks again: what the path leads to is decided by the disk as it is now. */
+const makeFolder = async (owner: RegisteredPlugin, folder: string, target: string): Promise<void> => {
+  await mkdir(folder, { recursive: true })
+  assertWrite(owner, target)
+}
+
 export const fsRead = async (runtime: HostRuntime, owner: RegisteredPlugin, path: string): Promise<string> => {
   const target = resolveInWorkspace(runtime, path)
-  owner.gate.assertWorkspaceRead(target)
+  assertRead(owner, target)
   return readFile(target, 'utf8')
 }
 
-export const fsWrite = async (runtime: HostRuntime, owner: RegisteredPlugin, path: string, content: string): Promise<void> => {
+export const fsWrite = async (
+  runtime: HostRuntime, owner: RegisteredPlugin, path: string, content: string | Uint8Array, options: FileWriteOptions = {},
+): Promise<void> => {
+  // Text into a folder that is there is `ctx.fs` as it always was; the rest is the `files` proposal.
+  if (typeof content !== 'string' || options.folders === true) assertFilesProposal(owner)
+  if (typeof content !== 'string' && content.byteLength > FILE_BYTES_LIMIT) throw new Error('One write is at most 64 MB.')
   const target = resolveInWorkspace(runtime, path)
-  owner.gate.assertWorkspaceWrite(target)
+  assertWrite(owner, target)
+  if (options.folders === true) await makeFolder(owner, dirname(target), target)
   await writeFile(target, content)
+}
+
+export const fsMkdir = async (runtime: HostRuntime, owner: RegisteredPlugin, path: string): Promise<void> => {
+  assertFilesProposal(owner)
+  const target = resolveInWorkspace(runtime, path)
+  assertWrite(owner, target)
+  await makeFolder(owner, target, target)
+}
+
+export const fsReadBytes = async (runtime: HostRuntime, owner: RegisteredPlugin, path: string, range: FileRange = {}): Promise<Uint8Array> => {
+  assertFilesProposal(owner)
+  const target = resolveInWorkspace(runtime, path)
+  assertRead(owner, target)
+  const offset = range.offset ?? 0
+  if (!Number.isSafeInteger(offset) || offset < 0 || (range.length !== undefined && (!Number.isSafeInteger(range.length) || range.length < 0))) {
+    throw new Error('A range is { offset, length } in whole bytes.')
+  }
+  const handle = await open(target, 'r')
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) throw new Error(`${path} is not a file.`)
+    const length = Math.min(range.length ?? Infinity, Math.max(0, info.size - offset))
+    if (length > FILE_BYTES_LIMIT) throw new Error('One read is at most 64 MB. Read a larger file in parts, with { offset, length }.')
+    const bytes = Buffer.alloc(length)
+    let filled = 0
+    while (filled < length) {
+      const { bytesRead } = await handle.read(bytes, filled, length - filled, offset + filled)
+      if (bytesRead === 0) break
+      filled += bytesRead
+    }
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, filled)
+  } finally {
+    await handle.close()
+  }
 }
 
 export const fsList = async (runtime: HostRuntime, owner: RegisteredPlugin, path = '.'): Promise<{ name: string; directory: boolean }[]> => {
   const target = resolveInWorkspace(runtime, path)
-  owner.gate.assertWorkspaceRead(target)
+  assertRead(owner, target)
   const entries = await readdir(target, { withFileTypes: true })
   return entries.map((entry) => ({ name: entry.name, directory: entry.isDirectory() }))
 }
 
 export const fsExists = async (runtime: HostRuntime, owner: RegisteredPlugin, path: string): Promise<boolean> => {
   const target = resolveInWorkspace(runtime, path)
-  owner.gate.assertWorkspaceRead(target)
+  assertRead(owner, target)
   try {
     await stat(target)
     return true
@@ -104,9 +192,18 @@ export class FsService extends Service {
     return fsRead(this.runtime, this.runtime.owner(this.ctx), path)
   }
 
-  async write(path: string, content: string): Promise<void> {
-    if (broker) return void await broker.call({ kind: 'fs', method: 'write', path, content })
-    return fsWrite(this.runtime, this.runtime.owner(this.ctx), path, content)
+  async write(path: string, content: string | Uint8Array, options: FileWriteOptions = {}): Promise<void> {
+    if (!broker) return fsWrite(this.runtime, this.runtime.owner(this.ctx), path, content, options)
+    const bytes = typeof content === 'string' ? null : content
+    // Refused here first, before the bytes cross; the parent asks again.
+    if (bytes || options.folders === true) assertFilesProposal(this.runtime.owner(this.ctx))
+    if (bytes && bytes.byteLength > FILE_BYTES_LIMIT) throw new Error('One write is at most 64 MB.')
+    await broker.call({
+      kind: 'fs', method: 'write', path,
+      content: bytes ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64') : content as string,
+      ...(bytes ? { encoding: 'base64' as const } : {}),
+      ...(options.folders === true ? { folders: true } : {}),
+    })
   }
 
   async list(path = '.'): Promise<{ name: string; directory: boolean }[]> {

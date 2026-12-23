@@ -1,5 +1,5 @@
 /**
- * The HarnessDesk plugin API, version 1.6.0: what `ctx` offers (`HarnessContext`),
+ * The HarnessDesk plugin API, version 1.7.0: what `ctx` offers (`HarnessContext`),
  * the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json`
  * (`PluginManifestFile`).
  *
@@ -12,7 +12,7 @@
 declare const brand: unique symbol
 
 /** The plugin API version these declarations describe; `engines.harnessdesk` in a manifest names a range of it. */
-export type PluginApiVersion = '1.6.0'
+export type PluginApiVersion = '1.7.0'
 
 export type AndroidAction = { center: PixelPoint; durationMs: number; endDistance: number; frameId?: string; kind: "pinch"; startDistance: number } | { durationMs: number; frameId?: string; from: PixelPoint; kind: "swipe"; to: PixelPoint } | { durationMs: number; frameId?: string; kind: "longPress"; x: number; y: number } | { frameId?: string; kind: "drag"; path: readonly TimedPoint[] } | { kind: "rotateDevice"; orientation: IosOrientation }
 
@@ -569,7 +569,7 @@ export interface HarnessContext extends ProposedApis {
     exists: (path: string) => Promise<boolean>
     list: (path?: string) => Promise<{ directory: boolean; name: string }[]>
     read: (path: string) => Promise<string>
-    write: (path: string, content: string) => Promise<void>
+    write: (path: string, content: Uint8Array<ArrayBufferLike> | string, options?: { readonly folders?: boolean }) => Promise<void>
   }
   get: (name: string) => any
   readonly harness: {
@@ -909,6 +909,7 @@ export interface PluginManifest {
     }
     readonly secrets?: readonly (PluginSecretDeclaration | string)[]
     readonly shell?: boolean
+    readonly storage?: boolean
     readonly team?: boolean
     readonly ui?: {
       readonly contribute: boolean
@@ -966,6 +967,7 @@ export interface PluginManifestPermissions {
   }
   readonly secrets?: readonly (PluginManifestSecret | string)[]
   readonly shell?: boolean
+  readonly storage?: boolean
   readonly team?: boolean
   readonly ui?: {
     readonly contribute?: boolean
@@ -1282,6 +1284,18 @@ export interface ConsentSpendRequest {
 export type ConsentVerdict = "no" | "observe" | "yes"
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface FileRange {
+  readonly length?: number
+  readonly offset?: number
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface FilesApi {
+  mkdir: (path: string) => Promise<void>
+  read: (path: string, range?: FileRange) => Promise<Uint8Array<ArrayBufferLike>>
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface FlowStepIdentity {
   readonly card: number
   readonly kind: "consent" | "job"
@@ -1301,11 +1315,13 @@ export interface ProposedApis {
   readonly artifacts: ArtifactsApi
   readonly config: ConfigApi
   readonly consent: ConsentApi
+  readonly files: FilesApi
   readonly flows: FlowsApi
   readonly jobs: JobsApi
   readonly notify: NotifyApi
   readonly runRecord: RunRecordApi
   readonly secrets: SecretsApi
+  readonly store: StoreApi
 }
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
@@ -1531,4 +1547,12 @@ export interface RunRecordView {
 export interface SecretsApi {
   describe: (name: string) => Promise<PluginSecretDescription>
   read: (name: string) => Promise<PluginSecretValue>
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface StoreApi {
+  delete: (key: string) => Promise<boolean>
+  get: <T = unknown>(key: string) => Promise<T | undefined>
+  keys: (prefix?: string) => Promise<readonly string[]>
+  set: (key: string, value: unknown) => Promise<void>
 }

@@ -684,6 +684,9 @@ says it opens in the HarnessDesk app.
 | `ctx.app` (proposed) | `app`, and `app` in `proposedApi` | plugin process, answering its own page | pipe | none: its capability calls run in the open workspace, for no conversation |
 | `ctx.workspace` | — | host, as data | pipe | lease's checkout, else the open workspace |
 | `ctx.fs` | `workspace.read` / `write` | host | pipe | lease's checkout, else the open workspace |
+| `ctx.fs` bytes and folders, `ctx.files` (proposed) | `workspace.read` / `write`, and `files` in `proposedApi` | host | pipe | lease's checkout, else the open workspace |
+| `ctx.fs` in a job's own folder (proposed) | `storage`, and `files` in `proposedApi` | host | pipe | the lease of the running job, which names the folder (required) |
+| `ctx.store` (proposed) | `storage`, and `store` in `proposedApi` | host, in its data folder | pipe, as the plugin whose data it is | the project of the lease's checkout, else of the open workspace |
 | `ctx.http` | `network.hosts` | host | pipe | — |
 | `ctx.shell` | `shell` | host | pipe | lease's checkout, else the open workspace |
 | `ctx.browser` | `browser` | host's browser, a page per plugin and profile | pipe | lease (required) |

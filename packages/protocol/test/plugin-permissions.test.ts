@@ -90,6 +90,7 @@ const EVERY_GRANT: Record<keyof PluginPermissions, PluginPermissions> = {
   forge: grant({ forge: true }),
   secrets: grant({ secrets: [{ name: 'deploy-token', label: 'Deploy token', kind: 'bearer' }] }),
   app: grant({ app: true }),
+  storage: grant({ storage: true }),
 }
 
 test('a screen of its own is one sentence, with the hint the install dialog draws under it', () => {

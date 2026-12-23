@@ -32,7 +32,7 @@ import { PermissionDenied, pathWithin } from './permissions.js'
 import { defineProposal } from './proposals.js'
 import { currentActor } from './provenance.js'
 import type { HostRuntime, RegisteredPlugin } from './runtime.js'
-import { inJobSignal } from './shell-workspace.js'
+import { inJobFolder, inJobSignal } from './shell-workspace.js'
 
 /**
  * Plugin jobs and artifacts, the plugin's half and the host's.
@@ -530,7 +530,7 @@ export class JobWiring {
       if (this.kinds.get(key) !== defined || (request.registrationId !== undefined && request.registrationId !== defined.id)) {
         throw new Error(`The job "${request.kind}" registration changed before it could run.`)
       }
-      return currentJob.run(running, () => inJobSignal(signal, () => defined.spec.run(input, handleFor(reads))))
+      return currentJob.run(running, () => inJobSignal(signal, () => inJobFolder(request.workDir, () => defined.spec.run(input, handleFor(reads)))))
     })
   }
 }

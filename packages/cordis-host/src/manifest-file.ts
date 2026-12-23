@@ -82,6 +82,8 @@ export interface PluginManifestPermissions {
   readonly secrets?: readonly (string | PluginManifestSecret)[]
   /** Show its own screen: the grant `app` needs, agreed to at install. */
   readonly app?: boolean
+  /** Keep data of its own outside the project: `ctx.store`, and a job's own folder with the `files` proposal. */
+  readonly storage?: boolean
 }
 
 /** One secret in `permissions.secrets`. The value is never in the manifest: the person enters it in the plugin's settings. */

@@ -6,8 +6,10 @@ import {
   ArtifactStore,
   ExtensionKernel,
   JobBoard,
+  PluginStore,
   PluginWorkHost,
   setConsentPort,
+  setPluginStore,
   type ConsentAnswer,
   type ConsentQuestion,
   type ConsentSpend,
@@ -158,6 +160,7 @@ export class Kit {
       board = new JobBoard({ directory: join(root, 'state', 'jobs') })
       const store = new ArtifactStore({ directory: join(root, 'state', 'artifacts') })
       await Promise.all([board.load(), store.load()])
+      setPluginStore(new PluginStore({ directory: join(root, 'state', 'plugin-store') }))
       const made = new SupervisedExtensionHost(new ExtensionKernel(), {
         env: {
           HARNESSDESK_HOME: join(root, 'home'),
@@ -187,6 +190,7 @@ export class Kit {
       return kit
     } catch (error) {
       setConsentPort(null)
+      setPluginStore(null)
       await board?.dispose().catch(() => undefined)
       await host?.dispose().catch(() => undefined)
       await programs?.stop()
@@ -331,6 +335,7 @@ export class Kit {
       await this.#programs.stop()
     } finally {
       setConsentPort(null)
+      setPluginStore(null)
       if (running === this) running = null
       if (!this.#keep) await rm(this.#root, { recursive: true, force: true })
     }

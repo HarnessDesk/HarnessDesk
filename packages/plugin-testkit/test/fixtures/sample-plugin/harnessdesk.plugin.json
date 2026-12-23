@@ -3,15 +3,16 @@
   "name": "Sample",
   "description": "A plugin the test kit's own tests load: one of each thing a plugin does.",
   "version": "1.0.0",
-  "engines": { "harnessdesk": "^1.3" },
+  "engines": { "harnessdesk": "^1.7" },
   "main": "./index.js",
   "permissions": {
     "workspace": { "read": true },
     "shell": true,
     "ui": { "contribute": true },
-    "agents": { "invoke": true }
+    "agents": { "invoke": true },
+    "storage": true
   },
-  "proposedApi": ["jobs", "artifacts", "consent"],
+  "proposedApi": ["jobs", "artifacts", "consent", "store", "files"],
   "actions": [
     { "id": "publish", "sentence": "Publish {build}", "undoable": false }
   ]

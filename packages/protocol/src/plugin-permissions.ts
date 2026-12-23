@@ -57,6 +57,7 @@ export const describePermissions = (permissions: PluginPermissions): string[] =>
   }
   if (permissions.workspace.read) out.push('Read files in the open project')
   if (permissions.workspace.write) out.push('Change files in the open project')
+  if (permissions.storage === true) out.push("Keep its own data on this computer, outside your project's files")
   if (permissions.shell) out.push('Run programs on this machine')
   if (permissions.network.hosts.length > 0) {
     out.push(

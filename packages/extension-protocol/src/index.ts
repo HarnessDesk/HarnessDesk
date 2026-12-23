@@ -170,7 +170,13 @@ import type {
 //    guarded Flow job into a job that runs without a decision.
 // 35 binds job/run to the specific registration admitted by the parent.
 // 36 carries the admitted contribution registration in command/run.
-export const EXTENSION_PROTOCOL_VERSION = 36
+// 37 adds the `store` capability call — `{ method: 'get' | 'set' | 'delete' |
+//    'keys', key?, json?, prefix? }` — for `ctx.store`, and on `fs`:
+//    `encoding` and `folders` on a write, `readBytes` and `mkdir`. The parent
+//    serves them only to a process whose plugin it gave the `store` or the
+//    `files` proposal, takes the plugin from the pipe and the project and the
+//    job's own folder from the lease, and is told none of them by the child.
+export const EXTENSION_PROTOCOL_VERSION = 37
 
 const MAX_HOOK_FAILURE_LENGTH = 2_000
 
@@ -481,12 +487,19 @@ export type IosCall = { [M in keyof IosCapability]: { readonly method: M; readon
  */
 export type CapabilityCall =
   | { readonly kind: 'fs'; readonly method: 'read' | 'list' | 'exists'; readonly path?: string }
-  | { readonly kind: 'fs'; readonly method: 'write'; readonly path: string; readonly content: string }
+  /** `encoding` is there for bytes, sent as base64; `folders` makes the missing ones above the file. Both, with the next two, are the `files` proposal's. */
+  | { readonly kind: 'fs'; readonly method: 'write'; readonly path: string; readonly content: string; readonly encoding?: 'base64'; readonly folders?: boolean }
+  | { readonly kind: 'fs'; readonly method: 'readBytes'; readonly path: string; readonly range?: { readonly offset?: number; readonly length?: number } }
+  | { readonly kind: 'fs'; readonly method: 'mkdir'; readonly path: string }
   | { readonly kind: 'http'; readonly url: string; readonly init?: CapabilityHttpInit }
   | { readonly kind: 'shell'; readonly command: string; readonly args?: readonly string[]; readonly options?: { readonly cwd?: string; readonly timeoutMs?: number } }
   | { readonly kind: 'android'; readonly method: string; readonly args: readonly unknown[] }
   /** `ctx.secrets`: whether a declared secret is set, or (with the raw-read grant) its value. */
   | { readonly kind: 'secrets'; readonly method: 'describe' | 'read'; readonly name: string }
+  /** `ctx.store`: one key of the plugin's own store, in the project of the lease's checkout. `json` is the value's text. */
+  | { readonly kind: 'store'; readonly method: 'get' | 'delete'; readonly key: string }
+  | { readonly kind: 'store'; readonly method: 'set'; readonly key: string; readonly json: string }
+  | { readonly kind: 'store'; readonly method: 'keys'; readonly prefix?: string }
 
 export interface CapabilityHttpInit {
   readonly method?: string

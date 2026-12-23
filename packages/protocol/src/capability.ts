@@ -619,6 +619,13 @@ export interface PluginPermissions {
    * process reaches nothing beyond the grants above. Absent is false.
    */
   readonly app?: boolean
+  /**
+   * Keep data of its own on this computer, outside the project: its keyed
+   * store for each project (`ctx.store`), and a running job's own folder
+   * (`ctx.fs`, with the `files` proposal). Never another plugin's, and never
+   * the checkout, which is `workspace`'s. Absent is false.
+   */
+  readonly storage?: boolean
 }
 
 export const NO_PERMISSIONS: PluginPermissions = {

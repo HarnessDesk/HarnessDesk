@@ -65,6 +65,17 @@ export const plugin = {
       },
     })
 
+    ctx.tools.register({
+      name: 'sample_count',
+      description: 'Counts how often it was asked, over every run of the plugin.',
+      inputSchema: { type: 'object', properties: {} },
+      execute: async () => {
+        const count = ((await ctx.store.get('count')) ?? 0) + 1
+        await ctx.store.set('count', count)
+        return text(`asked ${count}`)
+      },
+    })
+
     ctx.hooks.register({
       event: 'preToolUse',
       match: ['sample_publish'],
@@ -79,6 +90,18 @@ export const plugin = {
         if (run.exitCode !== 0) throw new Error(run.stderr.trim())
         const made = await job.artifacts.put({ name: `${input.name}.txt`, bytes: new TextEncoder().encode(run.stdout) })
         return { reference: made.reference }
+      },
+    })
+
+    // Bytes the plugin makes itself: into the job's own folder, then kept.
+    ctx.jobs.define('pack', {
+      title: 'Pack',
+      async run(input, job) {
+        const path = `${job.workDir}/out/${input.name}.bin`
+        await ctx.fs.write(path, new Uint8Array(input.bytes), { folders: true })
+        const { byteLength } = await ctx.files.read(path)
+        const made = await job.artifacts.put({ name: `${input.name}.bin`, path })
+        return { reference: made.reference, byteLength }
       },
     })
   },

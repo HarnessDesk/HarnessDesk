@@ -70,7 +70,7 @@ never runs half-wired.
 | `ctx.commands` | Slash commands |
 | `ctx.ui` | Panels, rows, and settings sections; `ctx.ui.blocks` writes a panel's blocks, and a panel can also be a card in the phone app |
 | `ctx.app` | Proposed: the plugin's side of its own screen, to answer its page's calls and post it events. Name `"app"` in `proposedApi` to get it; see [A screen of its own](#a-screen-of-its-own) |
-| `ctx.fs` | Filesystem access, confined to the checkout the call runs in |
+| `ctx.fs` | Filesystem access, confined to the checkout the call runs in; with the `files` proposed API, `write` takes bytes and makes folders, and a job reaches its own folder. See [data and files](#data-and-files) |
 | `ctx.http` | Network access, limited to declared hosts; with the `secrets` proposed API, `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret |
 | `ctx.shell` | Running a program, arguments never shell-interpreted |
 | `ctx.pictures` | Save a PNG in the invoking conversation with a browser, simulator or Android grant. A browser or simulator grant permits comparison. Reporting requires the browser grant. |
@@ -85,6 +85,8 @@ never runs half-wired.
 | `ctx.android` | Android devices and emulators, via `adb` |
 | `ctx.jobs` | Long work in the background — a build, a render, an export — that outlives the turn which started it; see [jobs and artifacts](#jobs-and-artifacts). A [proposed API](#proposed-apis): name `jobs` in `proposedApi` |
 | `ctx.artifacts` | The files that work makes, kept by the desk outside the checkout and handed to agents as `artifact:<id>` references. A proposed API: name `artifacts` in `proposedApi` |
+| `ctx.store` | Small JSON values the plugin keeps for each project, between runs; see [data and files](#data-and-files). A proposed API: name `store` in `proposedApi`; it also needs `storage` |
+| `ctx.files` | Reading a file's bytes, and making a folder. A proposed API: name `files` in `proposedApi` |
 | `ctx.runRecord` | The project's run record, read-only: jobs, answers to steps, what was published and each turn's files — see [the run record](#the-run-record). A proposed API: name `runRecord` in `proposedApi`; it also needs `workspace.read` |
 | `ctx.workspace` | The root the call runs in, and its git branch when that is the open project |
 | `ctx.harness` | This plugin's identity and logging |
@@ -109,6 +111,7 @@ permissions: {
   forge: false,
   secrets: [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }],
   app: false,        // a screen of its own; see below
+  storage: false,    // data of its own, outside the project
 }
 ```
 
@@ -1222,7 +1225,7 @@ up to 64 KB) and its Stop. `run` gets the job's `input`, and `job` gives:
 | `job.progress(fraction, message?)` | How far along, 0 to 1, or `null` when you cannot say |
 | `job.log(line)` | A line in the job's log |
 | `job.signal` | Aborts when someone presses Stop or the desk shuts down; a program the job runs through `ctx.shell` is ended with it, along with everything that program started, and your own waits should listen for it |
-| `job.workDir` | A folder the desk made for this job alone, removed when it ends |
+| `job.workDir` | A folder the desk made for this job alone, removed when it ends. Your own code writes there with [`ctx.fs`](#data-and-files) |
 | `job.project` | The project the job was started in (for one your page or your own background work started, the one open then), or `null` |
 | `job.artifacts.put(spec)` | Keeps a file this job made (below) |
 
@@ -1348,6 +1351,77 @@ together are all refused, and so is the whole call, so nothing is half
 delivered. It works only from a turn that is
 running. A delivered file belongs to the desk, not to any plugin, so no
 plugin's `ctx.artifacts` lists it.
+
+### Data and files
+
+A plugin's process cannot write to disk. Two proposed APIs write for it, and
+both have the desk do it:
+
+```json
+{
+  "id": "acme-studio",
+  "engines": { "harnessdesk": "^1.7" },
+  "permissions": { "storage": true },
+  "proposedApi": ["store", "files", "jobs"]
+}
+```
+
+`storage` is one permission: a place of the plugin's own on this computer,
+outside the project. The install review says "Keep its own data on this
+computer, outside your project's files". It covers `ctx.store` and a job's own
+folder, and gives no access to the project, which is still `workspace`.
+
+**`ctx.store`** keeps small JSON values under a key, so what a plugin learned
+is there after a restart:
+
+```ts
+const seen = (await ctx.store.get('seen')) ?? []
+await ctx.store.set('seen', [...seen, build])
+await ctx.store.keys('run:')   // every key that starts with run:, in order
+await ctx.store.delete('run:12')
+```
+
+- Each plugin has a store of its own for each project, and cannot name
+  another's. The project is the one the call runs in, and every worktree of a
+  repository is the same project. With no project open, a call reads and writes
+  a store that belongs to no project.
+- A key is up to 200 characters: letters, digits and `. _ : / -`, starting
+  with a letter or a digit. A value is any JSON up to 256 KB. A store
+  holds up to 1000 keys and 4 MB; a write past a limit is refused and changes
+  nothing. Larger things are [artifacts](#jobs-and-artifacts).
+- `get` answers `undefined` for a key that is not there. Values are copies:
+  changing one you read changes nothing until you `set` it. Two calls that read
+  and then set the same key do not wait for each other, and the last one wins.
+- It is a file in the desk's data folder, in plain text. Do not keep a
+  credential there: that is what [secrets](#secrets) are for.
+- Uninstalling the plugin removes it. Turning it off or updating it does not.
+
+**`files`** adds bytes and folders to `ctx.fs`, and `ctx.files`:
+
+```ts
+await ctx.fs.write('out/poster.png', bytes)                         // a Uint8Array
+await ctx.fs.write('out/frames/001.png', bytes, { folders: true })  // makes out/frames
+await ctx.files.mkdir('out/empty')
+const whole = await ctx.files.read('out/poster.png')
+const part = await ctx.files.read('clip.mp4', { offset: 1024, length: 4096 })
+```
+
+One write or read moves up to 64 MB; read a larger file in parts. All of it is
+held to `workspace.read` and `workspace.write`, as text is.
+
+Inside a job, the same calls reach the job's own folder by its full path,
+which needs `storage` and no access to the project:
+
+```ts
+async run(input, job) {
+  const frame = `${job.workDir}/frames/001.png`
+  await ctx.fs.write(frame, bytes, { folders: true })
+  await job.artifacts.put({ name: 'frame.png', path: frame })
+}
+```
+
+Only the job itself reaches that folder, and only while it runs. Another job,
+another plugin and a call outside the job are refused.
 
 ### A screen of its own
 
@@ -1898,16 +1972,18 @@ runtime and the plugin as registered there, which owns them.
 `harnessdesk plugin inspect` lists the proposals a desk offers, and whether
 each runs there.
 
-This version offers eight: `app`, the plugin's side of its own screen
+This version offers eleven: `app`, the plugin's side of its own screen
 ([A screen of its own](#a-screen-of-its-own)); `jobs` and `artifacts`
 ([jobs and artifacts](#jobs-and-artifacts)); `consent`, its say before a step
 ([steps that wait for a person](#steps-that-wait-for-a-person)); `notify`, a
 note on the person's phone ([a note on the phone](#a-note-on-the-phone));
 `runRecord`, the project's [run record](#the-run-record);
 `secrets`, which adds `ctx.secrets` and `auth` on `ctx.http.fetch`: requests
-the host signs with the secrets the plugin declares ([Secrets](#secrets)); and
+the host signs with the secrets the plugin declares ([Secrets](#secrets));
 `config`, its settings for the project a call runs in
-([project settings and pins](#project-settings-and-pins)).
+([project settings and pins](#project-settings-and-pins)); `flows`, the Flows
+it ships ([Contributing Flows](#contributing-flows)); and `store` and `files`, the data it keeps and the bytes and folders
+it writes ([data and files](#data-and-files)).
 
 ### Installation and development
 

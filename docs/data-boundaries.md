@@ -68,6 +68,14 @@ the panel that asks. Jobs and artifacts add no network request of their own: a j
 the network only through the plugin's granted `ctx.http`, as any plugin call
 does.
 
+A plugin with the `storage` permission can also keep small values of its own
+between runs. They are in `plugin-store/` in the same state folder: one folder
+for each plugin and one file for each project, readable only by the account
+that runs the desk, in plain text and up to 4 MB. No other plugin, agent or
+window call reads them, nothing sends them anywhere, and uninstalling the
+plugin removes them. A file that cannot be read is copied aside beside it
+before a new one is started.
+
 ## Insight observations
 
 Insight reads agent-owned transcript corpora and foreign database snapshots;

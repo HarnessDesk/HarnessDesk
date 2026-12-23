@@ -60,10 +60,15 @@ export interface HarnessContext extends ProposedApis {
    */
   readonly ui: { register(spec: UiSpec): () => void; readonly blocks: PanelBlocks }
 
-  /** Filesystem access, confined to the open workspace by the permission gate. */
+  /**
+   * Filesystem access, confined to the open workspace by the permission gate.
+   * Writing bytes, and `{ folders: true }`, which makes the folders above the
+   * file, are part of the `files` proposed API, as reaching a running job's
+   * own folder is: refused unless the plugin names `"files"`. See `files.ts`.
+   */
   readonly fs: {
     read(path: string): Promise<string>
-    write(path: string, content: string): Promise<void>
+    write(path: string, content: string | Uint8Array, options?: { readonly folders?: boolean }): Promise<void>
     list(path?: string): Promise<{ name: string; directory: boolean }[]>
     exists(path: string): Promise<boolean>
   }

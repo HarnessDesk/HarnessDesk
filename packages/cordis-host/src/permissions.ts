@@ -282,6 +282,12 @@ export class PermissionGate {
     }
   }
 
+  assertStorage(): void {
+    if (this.permissions.storage !== true) {
+      throw new PermissionDenied('storage', 'this plugin was not granted a place of its own outside the project')
+    }
+  }
+
   assertTeam(): void {
     if (!this.permissions.team) {
       throw new PermissionDenied('team', 'this plugin cannot reach the team board or message other conversations')

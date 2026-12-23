@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.6.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.7.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -433,7 +433,7 @@ readonly HarnessContext.fs: {…}
 HarnessContext.fs.exists: (path: string) => Promise<boolean>
 HarnessContext.fs.list: (path?: string) => Promise<{ directory: boolean; name: string }[]>
 HarnessContext.fs.read: (path: string) => Promise<string>
-HarnessContext.fs.write: (path: string, content: string) => Promise<void>
+HarnessContext.fs.write: (path: string, content: Uint8Array<ArrayBufferLike> | string, options?: { readonly folders?: boolean }) => Promise<void>
 HarnessContext.get: (name: string) => any
 readonly HarnessContext.harness: {…}
 readonly HarnessContext.harness.instanceId: string
@@ -691,6 +691,7 @@ readonly PluginManifest.permissions.network?: {…}
 readonly PluginManifest.permissions.network.hosts: readonly string[]
 readonly PluginManifest.permissions.secrets?: readonly (PluginSecretDeclaration | string)[]
 readonly PluginManifest.permissions.shell?: boolean
+readonly PluginManifest.permissions.storage?: boolean
 readonly PluginManifest.permissions.team?: boolean
 readonly PluginManifest.permissions.ui?: {…}
 readonly PluginManifest.permissions.ui.contribute: boolean
@@ -736,6 +737,7 @@ readonly PluginManifestPermissions.network?: {…}
 readonly PluginManifestPermissions.network.hosts?: readonly string[]
 readonly PluginManifestPermissions.secrets?: readonly (PluginManifestSecret | string)[]
 readonly PluginManifestPermissions.shell?: boolean
+readonly PluginManifestPermissions.storage?: boolean
 readonly PluginManifestPermissions.team?: boolean
 readonly PluginManifestPermissions.ui?: {…}
 readonly PluginManifestPermissions.ui.contribute?: boolean
@@ -951,6 +953,12 @@ ConsentSpendRequest: interface
 readonly ConsentSpendRequest.action: string
 readonly ConsentSpendRequest.details?: Readonly<Record<string, boolean | number | string>>
 ConsentVerdict: type = "no" | "observe" | "yes"
+FileRange: interface
+readonly FileRange.length?: number
+readonly FileRange.offset?: number
+FilesApi: interface
+FilesApi.mkdir: (path: string) => Promise<void>
+FilesApi.read: (path: string, range?: FileRange) => Promise<Uint8Array<ArrayBufferLike>>
 FlowStepIdentity: interface
 readonly FlowStepIdentity.card: number
 readonly FlowStepIdentity.kind: "consent" | "job"
@@ -963,11 +971,13 @@ readonly HarnessContext.app: AppApi
 readonly HarnessContext.artifacts: ArtifactsApi
 readonly HarnessContext.config: ConfigApi
 readonly HarnessContext.consent: ConsentApi
+readonly HarnessContext.files: FilesApi
 readonly HarnessContext.flows: FlowsApi
 readonly HarnessContext.jobs: JobsApi
 readonly HarnessContext.notify: NotifyApi
 readonly HarnessContext.runRecord: RunRecordApi
 readonly HarnessContext.secrets: SecretsApi
+readonly HarnessContext.store: StoreApi
 JobHandle: interface
 readonly JobHandle.artifacts: {…}
 JobHandle.artifacts.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
@@ -1114,4 +1124,9 @@ readonly RunRecordView.project: string
 SecretsApi: interface
 SecretsApi.describe: (name: string) => Promise<PluginSecretDescription>
 SecretsApi.read: (name: string) => Promise<PluginSecretValue>
+StoreApi: interface
+StoreApi.delete: (key: string) => Promise<boolean>
+StoreApi.get: <T = unknown>(key: string) => Promise<T | undefined>
+StoreApi.keys: (prefix?: string) => Promise<readonly string[]>
+StoreApi.set: (key: string, value: unknown) => Promise<void>
 ```
