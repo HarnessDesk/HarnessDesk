@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import type { EvidenceRecord, FlowExecution, FlowRoundState, PhoneRunNeed } from '@harnessdesk/protocol'
+
+import { parseFlowPolicy } from '../src/flow-policy.js'
+import { phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts } from '../src/phone-team-run.js'
+
+/*
+ * What a phone is told of a Run is derived from what the desk recorded: a check's exit status and the commit it ran
+ * at, a review's verdict and the commit it read, and the commit the change is on now. These tests hand the derivation
+ * those records and nothing else, so no sentence an agent wrote can move a state.
+ */
+
+const GOAL = 'goal-1'
+const A = 'a'.repeat(40), B = 'b'.repeat(40)
+
+const SOURCE = [
+  'version: 2',
+  'name: Write, check and review',
+  'inputs:',
+  '  work: { label: Task }',
+  'roles:',
+  '  writer: { kind: agent, uses: [implementer], isolate: true, grant: edit, independentOf: [] }',
+  '  verify: { kind: check, run: "pnpm test", exits: { "0": pass }, otherwise: fail, timeout: 900 }',
+  '  reviewer: { kind: agent, uses: [code-reviewer], grant: read, independentOf: [writer] }',
+  '  referee: { kind: person, outcomes: [merged, dropped], review: true }',
+  'complete: { referee: [merged, dropped] }',
+  'seed: { role: writer, title: "{{work}}" }',
+  'rules:',
+  '  - { id: to-verify, on: writer, when: { every: [committed] }, then: { role: verify, title: Check the change } }',
+  '  - { id: to-review, on: verify, when: { every: [pass] }, then: { role: reviewer, title: Review the change } }',
+  '  - { id: fix-again, on: reviewer, when: { any: [request-changes] }, then: { role: writer, title: Answer the review } }',
+  '  - { id: to-person, on: reviewer, when: { every: [approve], evidence: [{ review: approve }] }, then: { role: referee, title: Merge the reviewed change } }',
+  'messaging: board-only',
+  'wait: 240',
+  '',
+].join('\n')
+
+const policy = (source = SOURCE) => {
+  const parsed = parseFlowPolicy(source)
+  assert.equal(parsed.document?.format, 'agents', JSON.stringify(parsed.problems))
+  return parsed.document!.flow
+}
+
+const round = (n: number, role: string, state: FlowRoundState['state'], seats: string[] = []): FlowRoundState =>
+  ({ n, role, cards: [n], seats, evidence: [], state, cause: `r${n}` })
+
+const execution = (rounds: FlowRoundState[], over: Partial<FlowExecution> = {}, source = SOURCE): FlowExecution => ({
+  version: 2, id: 'flow-run-1', goal: GOAL, document: { format: 'agents', flow: policy(source) }, state: 'running', rounds, operations: [],
+  legacyRun: null, reason: null, startedAt: 1000, startedBy: { via: 'phone', client: 'device-1', name: 'Jane’s phone', request: 'key-1' }, ...over,
+})
+
+let serial = 0
+const check = (at: string, exit: number | null, over: Partial<Extract<EvidenceRecord['fact'], { kind: 'check' }>> = {}, record: Partial<EvidenceRecord> = {}): EvidenceRecord => ({
+  id: `e${++serial}`, fact: { kind: 'check', name: 'verify', run: 'pnpm test', exit, timedOut: false, at, counted: true, dirty: false, tail: exit === 0 ? 'ok 12 tests' : 'not ok 3\n1 failed', ...over },
+  card: { board: GOAL, id: 2 }, round: 2, seat: null, observedAt: 2000 + serial, ...record,
+})
+const review = (at: string, verdict: string, by = 'seat-reviewer', record: Partial<EvidenceRecord> = {}): EvidenceRecord => ({
+  id: `e${++serial}`, fact: { kind: 'review', verdict, by, at }, card: { board: GOAL, id: 3 }, round: 3, seat: by, observedAt: 3000 + serial, ...record,
+})
+
+const SEATS: Record<string, { role: string; agent: { name: string; model?: string } }> = {
+  'seat-writer': { role: 'writer', agent: { name: 'Agent A', model: 'Model One' } },
+  'seat-reviewer': { role: 'reviewer', agent: { name: 'Agent B' } },
+}
+
+const card = (id: number, role: string, state: 'open' | 'claimed' | 'done', outcome?: string) => ({ id, title: `${role} card`, state, role, ...(outcome ? { outcome } : {}) }) as PhoneRunFacts['cards'][number]
+
+/** The Run at the person's step: written, checked, reviewed, and the referee's card open. */
+const atReferee = (records: EvidenceRecord[], commit: string | null = A, asks: PhoneRunNeed[] = [], over: Partial<FlowExecution> = {}): PhoneRunFacts => ({
+  execution: execution([round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed'), round(3, 'reviewer', 'closed', ['seat-reviewer']), round(4, 'referee', 'running')], over),
+  cards: [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done', 'approve'), card(4, 'referee', 'open')],
+  records, subject: { commit, branch: 'hd/goal-1', candidates: commit === null ? 0 : 1 },
+  seat: id => SEATS[id] ?? null, asks,
+})
+
+test('checks passed, an independent approval and the person’s step are three facts, and together they read as ready', () => {
+  const run = phoneTeamRun(atReferee([check(A, 0), review(A, 'approve')]))!
+  assert.equal(run.state, 'ready')
+  assert.equal(run.landing, 'waiting-for-you')
+  assert.deepEqual(run.checks.map(one => [one.name, one.command, one.state, one.exit, one.outcome, one.commit]), [['verify', 'pnpm test', 'passed', 0, 'pass', A]])
+  assert.deepEqual(run.reviews.map(one => [one.role, one.reviewer.name, one.independent, one.verdict, one.approves, one.commit, one.stale]),
+    [['reviewer', 'Agent B', true, 'approve', true, A, false]])
+  assert.deepEqual(run.needs, [{ kind: 'desk', title: 'referee card', detail: 'This step is decided at the computer.' }], 'the merge waits at the desk')
+  assert.deepEqual(run.steps.map(step => [step.n, step.role, step.kind, step.state, step.outcome]),
+    [[1, 'writer', 'agent', 'done', 'committed'], [2, 'verify', 'check', 'done', 'pass'], [3, 'reviewer', 'agent', 'done', 'approve'], [4, 'referee', 'person', 'running', undefined]])
+  assert.deepEqual(run.steps[0]!.agent, { name: 'Agent A', model: 'Model One' })
+  assert.deepEqual({ run: run.run, team: run.team, flow: run.flow, startedBy: run.startedBy, startedByName: run.startedByName, subject: run.subject },
+    { run: 'flow-run-1', team: GOAL, flow: { name: 'Write, check and review' }, startedBy: 'phone', startedByName: 'Jane’s phone', subject: { commit: A, branch: 'hd/goal-1', candidates: 1 } })
+  assert.deepEqual(phoneTeamRunLight(run), { id: 'flow-run-1', state: 'ready', needs: 1, fromPhone: true })
+})
+
+test('a failing check never reads as ready, whatever the board or a review says', () => {
+  // The card's own word is "pass" and the reviewer approved; the recorded exit status is what counts.
+  for (const [what, record] of [
+    ['a non-zero exit', check(A, 1)],
+    ['a timeout', check(A, null, { timedOut: true })],
+    ['a zero exit that timed out', check(A, 0, { timedOut: true })],
+    ['a run that never exited', check(A, null)],
+  ] as const) {
+    const run = phoneTeamRun(atReferee([record, review(A, 'approve')]))!
+    assert.equal(run.checks[0]!.state, 'failed', what)
+    assert.equal(run.landing, 'not-ready', what)
+    assert.equal(run.state, 'checks-failed', what)
+  }
+  // A pass that was not about a commit at all: a checkout with uncommitted changes, or one the desk could not prove stayed put.
+  for (const [what, record] of [
+    ['a dirty checkout', check(A, 0, { dirty: true })],
+    ['a result the desk did not count', check(A, 0, { counted: false })],
+    ['a result a backup brought', check(A, 0, {}, { restored: { at: 1 } })],
+  ] as const) {
+    const run = phoneTeamRun(atReferee([record, review(A, 'approve')]))!
+    assert.equal(run.checks[0]!.state, 'stale', what)
+    assert.notEqual(run.state, 'ready', what)
+    assert.equal(run.landing, 'not-ready', what)
+  }
+  // A later failure defeats an earlier pass of the same commit; an earlier failure is not defeated by nothing.
+  const flipped = phoneTeamRun(atReferee([check(A, 0), check(A, 1), review(A, 'approve')]))!
+  assert.equal(flipped.checks[0]!.state, 'failed')
+  assert.equal(flipped.checks[0]!.exit, 1)
+  // A seat's own advisory run of the check is never the check's result.
+  const advisory = phoneTeamRun(atReferee([check(A, 0, { advisory: true, counted: false }), review(A, 'approve')]))!
+  assert.equal(advisory.checks[0]!.state, 'not-run')
+  assert.notEqual(advisory.state, 'ready')
+  // No check result at all is not a pass.
+  assert.equal(phoneTeamRun(atReferee([review(A, 'approve')]))!.landing, 'not-ready')
+  // What the command printed is sent without the desk's paths.
+  const leaked = phoneTeamRun({ ...atReferee([check(A, 1, { tail: 'fail in /Users/jane/acme-app/src/a.ts\n1 failed' })]) })!
+  assert.ok(!(leaked.checks[0]!.tail ?? '').includes('/Users/jane'), leaked.checks[0]!.tail ?? '')
+})
+
+test('a change after a review makes that review, and the check, stale', () => {
+  // Checked and approved at A; the writer's checkout is now on B.
+  const run = phoneTeamRun(atReferee([check(A, 0), review(A, 'approve')], B))!
+  assert.deepEqual(run.checks.map(one => [one.state, one.commit]), [['stale', A]])
+  assert.deepEqual(run.reviews.map(one => [one.stale, one.approves, one.commit]), [[true, true, A]])
+  assert.equal(run.landing, 'not-ready')
+  assert.equal(run.state, 'needs-you', 'the person’s step still waits, and nothing says the change is ready')
+  // Checked again at B, with the review still of A: the check counts and the review does not.
+  const rechecked = phoneTeamRun(atReferee([check(A, 0), review(A, 'approve'), check(B, 0)], B))!
+  assert.equal(rechecked.checks[0]!.state, 'passed')
+  assert.equal(rechecked.landing, 'not-ready')
+  // Reviewed again at B: only the latest verdict of the seat is listed, and now all of it is about B.
+  const rereviewed = phoneTeamRun(atReferee([check(A, 0), review(A, 'approve'), check(B, 0), review(B, 'approve')], B))!
+  assert.deepEqual(rereviewed.reviews.map(one => [one.commit, one.stale]), [[B, false]])
+  assert.equal(rereviewed.state, 'ready')
+  // Uncommitted work in the writer's checkout is on no commit: nothing recorded is about it.
+  const dirty = phoneTeamRun(atReferee([check(A, 0), review(A, 'approve')], null))!
+  assert.deepEqual([dirty.checks[0]!.state, dirty.reviews[0]!.stale, dirty.landing], ['stale', true, 'not-ready'])
+})
+
+test('an approval counts only from a role the Flow declares independent, and a request for changes is said', () => {
+  // The same Flow with a reviewer that is not declared independent of the writer.
+  const dependent = SOURCE.replace('independentOf: [writer]', 'independentOf: []')
+  const facts = atReferee([check(A, 0), review(A, 'approve')])
+  const run = phoneTeamRun({ ...facts, execution: execution([...facts.execution.rounds], {}, dependent) })!
+  assert.equal(run.reviews[0]!.independent, false)
+  assert.equal(run.landing, 'not-ready')
+  assert.notEqual(run.state, 'ready')
+  // A request for changes on the current commit, with the Run ended.
+  const ended = execution([round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed'), round(3, 'reviewer', 'closed', ['seat-reviewer'])],
+    { state: 'stopped', end: { kind: 'budget', which: 'rounds', used: 7 }, reason: 'The run used its 7 rounds.', currentEndedAt: 9000 })
+  const asked = phoneTeamRun({ ...atReferee([check(A, 0), review(A, 'request-changes')]), execution: ended,
+    cards: [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done', 'request-changes')] })!
+  assert.deepEqual([asked.state, asked.landing, asked.reviews[0]!.approves, asked.reason, asked.endedAt], ['changes-requested', 'not-ready', false, 'The run used its 7 rounds.', 9000])
+  // One seat approves and another, on the same commit, does not: the change is not ready.
+  const split = phoneTeamRun(atReferee([check(A, 0), review(A, 'approve'), review(A, 'request-changes', 'seat-second')]))!
+  assert.equal(split.landing, 'not-ready')
+  // A word the Flow does not name as its approval is not one, even if it sounds like it.
+  assert.equal(phoneTeamRun(atReferee([check(A, 0), review(A, 'looks-good')]))!.reviews[0]!.approves, false)
+})
+
+test('what a seat asks comes first, the person’s stop is said, and a merge the person recorded reads as landed', () => {
+  const ask: PhoneRunNeed = { kind: 'approval', title: 'writer: Run a command', session: 'agent-a:s1', request: 'hd1:abc', risk: 'high' }
+  const waiting = phoneTeamRun(atReferee([check(A, 0), review(A, 'approve')], A, [ask]))!
+  assert.equal(waiting.state, 'needs-you', 'a seat that asks is first, even when the change is otherwise ready')
+  assert.deepEqual(waiting.needs[0], ask)
+  assert.equal(waiting.landing, 'waiting-for-you', 'the three facts stand as they are')
+  assert.deepEqual(phoneTeamRunLight(waiting), { id: 'flow-run-1', state: 'needs-you', needs: 2, fromPhone: true })
+
+  const working = phoneTeamRun({ execution: execution([round(1, 'writer', 'running', ['seat-writer'])]), cards: [card(1, 'writer', 'claimed')], records: [],
+    subject: { commit: null, branch: null, candidates: 1 }, seat: id => SEATS[id] ?? null, asks: [] })!
+  assert.deepEqual([working.state, working.landing, working.checks[0]!.state, working.needs.length], ['running', 'not-ready', 'not-run', 0])
+
+  const stopped = phoneTeamRun({ ...atReferee([check(A, 1)]), execution: execution([round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed')],
+    { state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason: 'Stopped from Jane’s phone' }) })!
+  assert.deepEqual([stopped.state, stopped.reason], ['stopped', 'Stopped from Jane’s phone'])
+
+  const facts = atReferee([check(A, 0), review(A, 'approve')])
+  const landed = phoneTeamRun({ ...facts, execution: execution(facts.execution.rounds.map(one => ({ ...one, state: 'closed' as const })), { state: 'settled', end: { kind: 'complete' } }),
+    cards: [...facts.cards.slice(0, 3), card(4, 'referee', 'done', 'merged')] })!
+  assert.deepEqual([landed.state, landed.landing, landed.needs.length], ['done', 'landed', 0])
+
+  // A Run from the window says desk, one from another door says other, and neither carries a phone's name.
+  assert.equal(phoneTeamRun(atReferee([], A, [], { startedBy: null }))!.startedBy, 'desk')
+  const other = phoneTeamRun(atReferee([], A, [], { startedBy: { via: 'mcp', client: 'example-client@1.0.0' } }))!
+  assert.deepEqual([other.startedBy, other.startedByName], ['other', undefined])
+  assert.equal(phoneTeamRunLight(other).fromPhone, undefined)
+})
+
+test('only this Run’s own records are read, and a run of the old format has nothing to read', () => {
+  // A pass and an approval recorded for another card of the same Team (an earlier Run's) are not this Run's.
+  const foreign = [check(A, 0, {}, { card: { board: GOAL, id: 90 }, round: 2 }), review(A, 'approve', 'seat-reviewer', { card: { board: GOAL, id: 91 } })]
+  const run = phoneTeamRun(atReferee(foreign))!
+  assert.deepEqual([run.checks[0]!.state, run.reviews.length, run.landing], ['not-run', 0, 'not-ready'])
+  // Several writing checkouts have no single commit: nothing can be about "the" change.
+  const compared = phoneTeamRun({ ...atReferee([check(A, 0), review(A, 'approve')], null), subject: { commit: null, branch: null, candidates: 2 } })!
+  assert.deepEqual([compared.subject.candidates, compared.landing], [2, 'not-ready'])
+  const legacy = { ...execution([]), document: { format: 'legacy', flow: {} } } as unknown as FlowExecution
+  assert.equal(phoneTeamRun({ ...atReferee([]), execution: legacy }), null)
+})

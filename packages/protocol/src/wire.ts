@@ -1191,6 +1191,15 @@ export interface HostMethods {
   }
   /** What became of a key this phone sent, for a start whose answer never arrived. */
   'workspace/team/receipt': { params: { readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneStartReceipt }
+  /**
+   * A Team's latest Flow run as a phone reads it (`id` is the Team's): what it needs, its steps, and its checks and
+   * reviews with the commit each was made of. Every state is derived by the host from what it recorded. Read tier.
+   */
+  'workspace/team/run/read': { params: { readonly id: string }; result: import('./phone.js').PhoneTeamRun }
+  /** The writing seat's change against where it began, in the shape `workspace/session/changes` answers. Read tier. */
+  'workspace/team/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
+  /** Stops the Team's running Run for the paired phone the link names. The same `key` again answers the same. Run tier. */
+  'workspace/team/stop': { params: { readonly id: string; readonly key: string } & PhoneCaller; result: { readonly state: 'stopped' | 'not-running' } }
   'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>> }; result: { readonly id: string; readonly problem?: string } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
   'workspace/session/send': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[] }; result: { readonly queued?: boolean } }

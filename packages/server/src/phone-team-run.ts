@@ -41,7 +41,10 @@ export interface PhoneRunFacts {
    */
   readonly subject: { readonly commit: string | null; readonly branch: string | null; readonly candidates: number }
   readonly seat: (id: string) => PhoneRunSeat | null
-  /** What seats of the Team wait on the person for, that a phone can answer: approvals and questions. */
+  /**
+   * What seats of the Team wait on the person for: an approval or a question a phone can answer, and (as `desk`) one
+   * it cannot.
+   */
   readonly asks: readonly PhoneRunNeed[]
 }
 
@@ -151,8 +154,9 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
       desk.push({ kind: 'desk', title: scrub(card.title, 120) || 'A step that is yours', detail: 'This step is decided at the computer.' })
     }
   }
-  if (execution.keptAnswer && !execution.keptAnswer.canContinue === false) desk.push({ kind: 'desk', title: 'An answer you gave is waiting to be sent again', detail: 'Continue it at the computer.' })
+  if (execution.keptAnswer) desk.push({ kind: 'desk', title: 'An answer you gave is waiting to be sent again', detail: 'Continue it at the computer.' })
   if (execution.state === 'stalled') desk.push({ kind: 'desk', title: 'The Run stalled', detail: scrub(execution.reason ?? '', 200) || 'Look at it at the computer.' })
+  const answerable = facts.asks.filter(need => need.kind !== 'desk')
   const needs = [...facts.asks, ...desk]
 
   const merged = execution.rounds.some(round => stepKind(policy, round.role) === 'person' && round.cards.some(id => cardOf.get(id)?.outcome === 'merged'))
@@ -163,14 +167,14 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     counted.some(review => review.independent && review.approves) && counted.every(review => review.approves)
   const landing: PhoneTeamRun['landing'] = merged ? 'landed' : ready ? 'waiting-for-you' : 'not-ready'
 
-  const state: PhoneRunState = facts.asks.length > 0 ? 'needs-you'
+  const state: PhoneRunState = answerable.length > 0 ? 'needs-you'
     : landing === 'landed' ? 'done'
     : landing === 'waiting-for-you' ? 'ready'
     : execution.end?.kind === 'stopped' ? 'stopped'
     : working ? 'running'
     : checks.some(check => check.state === 'failed') ? 'checks-failed'
     : counted.some(review => !review.approves) ? 'changes-requested'
-    : desk.length > 0 ? 'needs-you'
+    : needs.length > 0 ? 'needs-you'
     : running ? 'running'
     : 'done'
 
@@ -181,7 +185,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   return {
     run: execution.id, team: execution.goal,
     flow: { name: scrub(policy.name, 80) || 'Flow' },
-    startedBy: by?.via === 'phone' ? 'phone' : by || execution.intake || execution.requireHeld && !by ? otherOrDesk(execution) : 'desk',
+    startedBy: by?.via === 'phone' ? 'phone' : by || execution.intake ? 'other' : 'desk',
     ...(startedByName ? { startedByName } : {}),
     ...(execution.startedAt !== undefined ? { startedAt: execution.startedAt } : {}),
     ...(!running && execution.currentEndedAt ? { endedAt: execution.currentEndedAt } : {}),
@@ -191,9 +195,6 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     checks, reviews, landing,
   }
 }
-
-/** A run that is not a phone's: `other` when another door or a trigger started it, `desk` for the window. */
-const otherOrDesk = (execution: FlowExecution): 'desk' | 'other' => execution.startedBy || execution.intake ? 'other' : 'desk'
 
 /** The light form a Team's item carries in the snapshot: the same derivation, so the list and the page agree. */
 export const phoneTeamRunLight = (run: PhoneTeamRun): PhoneTeamRunLight =>

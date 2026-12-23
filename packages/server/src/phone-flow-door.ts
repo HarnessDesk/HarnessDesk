@@ -328,6 +328,19 @@ export class PhoneFlowDoor {
     return { id: '', problem: record.problem ?? RESTARTED, code: record.code ?? 'failed' }
   }
 
+  /**
+   * Stops a Team's Run once for a key: the first answer is kept under the device and the key, and the same key again
+   * answers it without stopping anything more. A key that started a Run is not a stop's key.
+   */
+  async stop(device: PhoneCallerDevice, team: string, key: string, stop: () => Promise<'stopped' | 'not-running'>): Promise<{ readonly state: 'stopped' | 'not-running' }> {
+    const used = await this.#ports.starts.record(device.id, key)
+    if (used?.kind === 'stop' && used.team === team) return { state: used.result }
+    if (used || this.#starting.has(this.#slot(device.id, key))) throw new Error('That key was already used for something else. Use a new one to stop this Run.')
+    const result = await stop()
+    const kept = await this.#ports.starts.stopped(device.id, key, team, result).catch(() => null)
+    return { state: kept?.kind === 'stop' ? kept.result : result }
+  }
+
   /** What became of a key this device sent. Another device's key reads as unknown. */
   async receipt(device: PhoneCallerDevice, key: string): Promise<PhoneStartReceipt> {
     const slot = this.#slot(device.id, key)

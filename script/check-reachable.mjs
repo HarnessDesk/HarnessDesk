@@ -115,6 +115,12 @@ const UNREACHED = {
     'likewise — a paired phone asks what starting a saved Flow would do, and the host keeps the token; the window previews with flow/preview',
   'workspace/team/receipt':
     'likewise — a paired phone asks what became of a start whose answer never arrived; the window starts with flow/start-goal and holds the answer',
+  'workspace/team/run/read':
+    'likewise — a paired phone reads a Team\u2019s Run, its checks and its reviews through this projection; the window reads flow/execution and the evidence itself',
+  'workspace/team/changes':
+    'likewise — a paired phone reads the writing seat\u2019s change; the window opens Review on the seat',
+  'workspace/team/stop':
+    'likewise — a paired phone stops a Team\u2019s Run under its own key; the window stops with flow/execution/stop',
   'workspace/team/wrap':
     'likewise — the native phone wraps a Team whose Lead result the person accepted; the window wraps through goal/preview and goal/wrap',
   'team/rooms':

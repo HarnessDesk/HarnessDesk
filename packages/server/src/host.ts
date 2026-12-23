@@ -60,7 +60,7 @@ import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './le
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
-import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults } from './phone-work.js'
+import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { PhoneDone } from './phone-done.js'
 import { pacingPort } from './lead/pacing.js'
@@ -92,6 +92,7 @@ import { GatewaySupervisor } from '@harnessdesk/responses-gateway'
 
 import {
   brandForRuntime,
+  brandKeyField,
   browserProfileStorageName,
   sessionBrowserProfile,
   browserProfileSession,
@@ -18226,6 +18227,49 @@ export class Host {
     await this.#goals.wrap(team, preview.stamp, choices).catch(short)
   }
 
+  /**
+   * What the desk recorded of a Team's latest Flow run, for the phone's reading of it: the Run, its board, every fact
+   * as written, and the commit its change is on now. That commit is read from git in the checkout of the latest
+   * writing round's Seat, so a check or a review of an earlier commit can be told from one of this one. With several
+   * writing checkouts (a comparison) there is no single commit, and none is named.
+   */
+  async #phoneTeamRun(team: string): Promise<PhoneTeamRunSource | null> {
+    let view: import('@harnessdesk/protocol').GoalView
+    try { view = await this.#goals.view(team as import('@harnessdesk/protocol').GoalId) } catch { return null }
+    const execution = this.#flows.executionsFor(view.goal.id).at(-1)
+    if (!execution || execution.document.format !== 'agents') return null
+    const policy = execution.document.flow
+    const writing = new Set(policy.roles.flatMap(role => role.kind === 'agent' && role.grant !== 'read' ? [role.id] : []))
+    const round = execution.rounds.findLast(one => writing.has(one.role))
+    const writers = (round?.seats ?? []).flatMap(id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? [seat] : [] })
+    const checkouts = [...new Map(writers.map(seat => [seat.checkout.cwd, seat])).values()]
+    let subject: PhoneTeamRunSource['facts']['subject'] = { commit: null, branch: null, candidates: checkouts.length }
+    const writer = checkouts.length === 1 ? checkouts[0]! : null
+    if (writer) {
+      const revision = await revisionOf(writer.checkout.cwd).catch(() => null)
+      // Tracked work not yet committed is not on any commit: until it is, nothing recorded can be about the change.
+      if (revision) subject = { commit: (revision.trackedDirty ?? revision.dirty) ? null : revision.head, branch: revision.branch ?? null, candidates: 1 }
+    }
+    const records = await this.#evidence.recordsForGoal(view.goal.id).catch(() => [])
+    const labelOf = (seat: SeatRecord): import('@harnessdesk/protocol').PhoneAgentLabel => {
+      const known = this.#runtimes.get(seat.session.runtime)
+      // "Agent · Model · Effort", read back when the Seat was kept: what follows the agent's name is what it runs.
+      const model = seat.seatLabel.split(' · ').slice(1).join(' · ')
+      return { name: known ? this.#infoOf(known).presentation.name : 'Agent', ...(model ? { model } : {}), ...brandKeyField(known ? brandForRuntime(this.#infoOf(known)) : null) }
+    }
+    return {
+      facts: {
+        execution, cards: view.board.intents, records, subject,
+        seat: id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? { role: seat.role, agent: labelOf(seat) } : null },
+      },
+      seats: view.members.map(seat => ({
+        runtime: runtimeId(seat.session.runtime), session: makeSessionId(seat.session.sessionId),
+        name: view.board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))] ?? seat.role ?? seat.agent?.name ?? seat.seatLabel,
+      })),
+      writer: writer ? { runtime: runtimeId(writer.session.runtime), session: makeSessionId(writer.session.sessionId) } : null,
+    }
+  }
+
   /** The phone's snapshot, conversation and approval answers, built on first use over the same planes. */
   #phoneWorkView(): PhoneWork {
     // Phone snapshots have their own lifetime, but each Lead-backed projection
@@ -18268,6 +18312,9 @@ export class Host {
           return known ? brandForRuntime(this.#infoOf(known)) : null
         },
       }),
+      teamRun: team => this.#phoneTeamRun(team),
+      // The person's own stop, as the window's is: the Run records who stopped it and why.
+      stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
       workspace: this.#phoneWorkspaceView(),
       transcripts: this.#transcripts,
       noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,

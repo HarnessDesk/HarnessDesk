@@ -7,7 +7,7 @@ import {
 import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { brandKeyField, declinedWithReason, NO_MODELS_AVAILABLE, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
-import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneSessionPermission, PhoneStartDefaults, SessionQueue } from '@harnessdesk/protocol'
+import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneApprovalState, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
@@ -20,6 +20,7 @@ import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
 import type { StateStore } from './state.js'
 import type { PhoneCallerDevice, PhoneFlowDoor } from './phone-flow-door.js'
+import { phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts } from './phone-team-run.js'
 import type { PhoneWorkspace } from './phone-workspace.js'
 import type { TranscriptStore } from './transcripts.js'
 
@@ -116,11 +117,27 @@ export const phoneProjectRoots = (
 export const deskPhoneProjectRoots = (state: StateStore, platform: NodeJS.Platform = process.platform): string[] =>
   phoneProjectRoots(state.state.workspaces.filter(workspace => !isManagedChatFolder(state, workspace.path)), platform)
 
+/** What the host gathers of a Team's latest Flow run, for `phoneTeamRun` to read. */
+export interface PhoneTeamRunSource {
+  readonly facts: Omit<PhoneRunFacts, 'asks'>
+  /** The Team's open seats: their conversations, and the name each is listed under. */
+  readonly seats: readonly { readonly runtime: RuntimeId; readonly session: SessionId; readonly name: string }[]
+  /** The writing seat's conversation, when the Run's change is in exactly one checkout. */
+  readonly writer: { readonly runtime: RuntimeId; readonly session: SessionId } | null
+}
+
 export interface PhoneWorkPorts {
   readonly markPhone?: (runtime: RuntimeId, id: SessionId) => void
   readonly startTeam?: (root: string, goal: string) => Promise<string>
   /** The phone's door to a saved Flow (`PhoneFlowDoor`): absent on a host that cannot start one for a phone. */
   readonly flowDoor?: PhoneFlowDoor
+  /**
+   * A Team's latest Flow run with what the desk recorded for it; null for a Team with none of the current format.
+   * Reads only: the Run, the board, the evidence as written, and the head of the writing seat's checkout.
+   */
+  readonly teamRun?: (team: string) => Promise<PhoneTeamRunSource | null>
+  /** The desk's own stop of a Run, as the person's. */
+  readonly stopTeamRun?: (run: string, reason: string) => Promise<void>
   readonly checkAccount?: (id: RuntimeId) => Promise<void>
   readonly imageInput?: (id: RuntimeId) => boolean
   readonly agentProblem?: (id: RuntimeId) => string | undefined
@@ -226,6 +243,11 @@ const SEARCH_LINE = 140
 const SEARCH_HITS = 20
 
 const AGENTS = 8
+/** How many Teams of a snapshot carry their Run's light state: the most recently changed ones. */
+const RUN_TEAMS = 12
+/** The most asks of its seats one Run lists. */
+const RUN_ASKS = 20
+const NO_TEAM_RUN = 'That Team has no Flow run this phone can read.'
 /**
  * How long a snapshot waits for an agent's models or the usage scan, and how long a failed read is not retried (and a
  * read still running is waited on by later snapshots before it counts as failed).
@@ -733,7 +755,7 @@ export class PhoneWork {
     const startFlow = this.#ports.flowDoor ? await this.#ports.flowDoor.enabled().catch(() => false) && projects.length > 0 : undefined
     return {
       deskName: scrub(this.#ports.deskName(), 60) || 'Desk',
-      items, projects,
+      items: await this.#withRuns(items), projects,
       ...(usage ? { usage } : {}),
       ...('late' in usageRead ? { usageLoading: true as const } : {}),
       ...(work ? { work: phoneWorkBoard(work) } : {}),
@@ -1005,6 +1027,90 @@ export class PhoneWork {
 
   async teamReceipt(params: HostParams<'workspace/team/receipt'>): Promise<HostResult<'workspace/team/receipt'>> {
     return this.#door().receipt(this.#caller(params), params.key)
+  }
+
+  /**
+   * What the Team's seats wait on the person for. Only a seat whose conversation the phone may open is asked about, and
+   * each ask carries what the existing answer calls take: the conversation, and the request's phone id.
+   */
+  #asks(source: PhoneTeamRunSource): PhoneRunNeed[] {
+    const needs: PhoneRunNeed[] = []
+    for (const seat of source.seats) {
+      if (this.#ports.isSeat?.(seat.runtime, seat.session) !== true) continue
+      const live = this.#ports.live(seat.runtime, seat.session)
+      const session = `${seat.runtime}:${seat.session}`, name = scrub(seat.name, 60) || 'A seat'
+      const counts = new Map<string, number>()
+      for (const approval of live.pending) {
+        const raw = String(approval.id), occurrence = counts.get(raw) ?? 0
+        counts.set(raw, occurrence + 1)
+        const question = questionCard(approval)
+        if (question) {
+          const asked = scrub(question.questions[0]?.prompt ?? '', 200)
+          needs.push({ kind: 'question', title: `${name} asks a question`, ...(asked ? { detail: asked } : {}), session, request: question.id })
+          continue
+        }
+        const assessed = assessApproval(approval, live.cwd, this.#context(seat.runtime))
+        // A question the phone has no card for is answered where it can be read whole.
+        if (!assessed) { needs.push({ kind: 'desk', title: `${name} asks something a phone cannot answer`, detail: 'Answer it at the computer.' }); continue }
+        const detail = scrub(assessed.turn.command || assessed.turn.why, 200)
+        needs.push({
+          kind: 'approval', title: `${name}: ${assessed.turn.title}`, ...(detail ? { detail } : {}), session,
+          request: phoneApprovalId(raw, occurrence), risk: answerableAsLowRisk(assessed) ? 'low' : 'high',
+        })
+      }
+    }
+    return needs.slice(0, RUN_ASKS)
+  }
+
+  async #teamRun(team: string): Promise<{ readonly run: PhoneTeamRun; readonly source: PhoneTeamRunSource }> {
+    const read = this.#ports.teamRun
+    if (!read || !identifier(team)) return refuse(NO_TEAM_RUN)
+    const source = await guarded(() => read(team))
+    const run = source ? phoneTeamRun({ ...source.facts, asks: this.#asks(source) }) : null
+    if (!source || !run) return refuse(NO_TEAM_RUN)
+    return { run, source }
+  }
+
+  /** The Team's latest Flow run, every state derived from what the host recorded. */
+  async teamRunRead(params: HostParams<'workspace/team/run/read'>): Promise<HostResult<'workspace/team/run/read'>> {
+    return (await this.#teamRun(params.id)).run
+  }
+
+  /** The Run's change: the writing seat's, read by the desk from that seat's own checkout, as a session's change is. */
+  async teamChanges(params: HostParams<'workspace/team/changes'>, read: Parameters<PhoneWork['sessionChanges']>[1]): Promise<HostResult<'workspace/team/changes'>> {
+    const { source } = await this.#teamRun(params.id)
+    const writer = source.writer
+    if (!writer) return refuse(source.facts.subject.candidates > 1 ? 'This Team has more than one candidate. Compare them on the desk.' : 'This Team has no change yet.')
+    return this.sessionChanges({ id: `${writer.runtime}:${writer.session}` }, read)
+  }
+
+  /** Stops the Team's Run for the phone that asks, once per key, with a reason that names the phone. */
+  async teamStop(params: HostParams<'workspace/team/stop'>): Promise<HostResult<'workspace/team/stop'>> {
+    const door = this.#door(), device = this.#caller(params), stop = this.#ports.stopTeamRun
+    if (!stop) return refuse('Stop this Run on the desk.')
+    return guarded(() => door.stop(device, params.id, params.key, async () => {
+      const { source } = await this.#teamRun(params.id)
+      const execution = source.facts.execution
+      if (execution.state !== 'running' && execution.state !== 'stalled') return 'not-running'
+      await stop(execution.id, `Stopped from ${scrub(device.name, 40) || 'a phone'}`)
+      return 'stopped'
+    }))
+  }
+
+  /**
+   * The snapshot's Team items with each Run's light state, for the most recently changed Teams. The same derivation as
+   * the page (`workspace/team/run/read`), so the list never says more than the page would. A Run that cannot be read
+   * leaves its Team as it was.
+   */
+  async #withRuns(items: readonly PhoneWorkItem[]): Promise<PhoneWorkItem[]> {
+    if (!this.#ports.teamRun) return [...items]
+    const teams = items.filter(item => item.kind === 'team' && item.team !== undefined).slice(0, RUN_TEAMS)
+    const lights = new Map(await Promise.all(teams.map(async item =>
+      [item.id, await this.#teamRun(item.id).then(({ run }) => phoneTeamRunLight(run), () => null)] as const)))
+    return items.map(item => {
+      const run = lights.get(item.id)
+      return run && item.team ? { ...item, team: { ...item.team, run } } : item
+    })
   }
 
   #content(params: { text: string; images?: readonly string[] }): UserContent[] {

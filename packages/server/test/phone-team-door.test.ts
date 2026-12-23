@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
-import { runtimeId, type FlowEntry, type FlowExecution, type FlowPreview, type FlowStartedBy, type PhoneTier, type WireNotification } from '@harnessdesk/protocol'
+import { approvalId, runtimeId, sessionId, type Approval, type EvidenceRecord, type FlowEntry, type FlowExecution, type FlowPreview, type FlowStartedBy, type PhoneTier, type PhoneWorkItem, type WireNotification } from '@harnessdesk/protocol'
 import { parseFlowPolicy } from '../src/flow-policy.js'
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { PhoneFlowDoor, phoneFlowRevision } from '../src/phone-flow-door.js'
 import { phoneLinkOff, PHONE_POLICY, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
 import { PhoneStarts } from '../src/phone-starts.js'
-import { PhoneWork } from '../src/phone-work.js'
+import { PhoneWork, type PhoneTeamRunSource } from '../src/phone-work.js'
 
 /*
  * The phone's door to a saved Flow, asked the way a phone asks: the real link (tiers, the device it proved, removal),
@@ -48,6 +48,12 @@ const SOURCE = [
   '',
 ].join('\n')
 
+const TEAM = 'goal-1'
+const SEAT = sessionId('seat-1')
+const COMMIT = 'a'.repeat(40)
+const TEAM_ITEM: PhoneWorkItem = { id: TEAM, kind: 'team', title: GOAL, stage: 'working', stageReason: 'running', phase: 'running', line: 'Building', updatedAt: 1,
+  team: { stage: 'build', startedAt: 1, workers: [], reviewers: 1, spent: { micros: 0 }, roomId: TEAM } }
+
 const policyOf = (source: string) => {
   const parsed = parseFlowPolicy(source)
   assert.equal(parsed.document?.format, 'agents', JSON.stringify(parsed.problems))
@@ -70,6 +76,11 @@ const door = async (home?: string) => {
     gate: null as Promise<void> | null,
     plans: [] as string[],
     unseated: false,
+    /** The Team a phone reads: its Run as the desk recorded it, and what stopping it was asked with. */
+    team: null as PhoneTeamRunSource | null,
+    stops: [] as [string, string][],
+    pending: [] as Approval[],
+    responded: [] as unknown[],
   }
   const starts = new PhoneStarts(join(dir, 'phone-starts.json'), { now: () => state.now, localDay: ms => new Date(ms).toISOString().slice(0, 10) })
   const entry = (): FlowEntry => ({
@@ -109,14 +120,20 @@ const door = async (home?: string) => {
   })
   const unused = async (): Promise<never> => { throw new Error('not part of this test') }
   const work = new PhoneWork({
-    workspace: { workItems: async () => [], workUsage: async () => undefined, workSessions: () => ({ items: [], nextCursor: null }) },
+    workspace: { workItems: async () => state.team ? [TEAM_ITEM] : [], workUsage: async () => undefined, workSessions: () => ({ items: [], nextCursor: null }) },
     startTeam: async (_root, goal) => { state.plans.push(goal); return `plan-${state.plans.length}` },
     flowDoor,
+    teamRun: async team => team === TEAM ? state.team : null,
+    stopTeamRun: async (run, reason) => {
+      state.stops.push([run, reason])
+      const held = state.team!
+      state.team = { ...held, facts: { ...held.facts, execution: { ...held.facts.execution, state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason } } }
+    },
     deskName: () => 'Studio', home: '/home/dev',
     seatName: runtime => runtime === RT ? 'Agent A' : null,
-    isOwn: () => false, summary: () => null, read: unused,
-    live: () => ({ running: false, pending: [], cwd: null }),
-    respond: unused, defaultRuntime: () => RT, readyRuntimes: () => [RT], projectRoots: () => [CWD], canInterrupt: () => true,
+    isOwn: () => false, isSeat: (runtime, id) => runtime === RT && id === SEAT, summary: () => null, read: unused,
+    live: (runtime, id) => ({ running: false, pending: runtime === RT && id === SEAT ? state.pending : [], cwd: CWD }),
+    respond: async params => { state.responded.push(params); state.pending = state.pending.filter(one => one.id !== params.approvalId) }, defaultRuntime: () => RT, readyRuntimes: () => [RT], projectRoots: () => [CWD], canInterrupt: () => true,
     models: async () => [], knownModels: async () => null, newSessionValues: async () => ({}),
     create: unused, send: unused, queue: unused, interrupt: unused,
     hasSecret: () => false, now: () => state.now,
@@ -458,6 +475,105 @@ test('the wire holds a key and a goal to their form', async () => {
     const bare = await phone.request('workspace/team/start', { project: PROJECT, flow: FLOW, goal: GOAL })
     assert.equal(bare.ok, false)
     assert.equal(d.state.starts.length, 0)
+    phone.close()
+  } finally { await d.done() }
+})
+
+/** A Run a phone started, with its writer at work: what the desk would hold of it. */
+const teamRun = (records: EvidenceRecord[] = [], commit: string | null = null): PhoneTeamRunSource => ({
+  facts: {
+    execution: {
+      version: 2, id: 'run-1', goal: TEAM, document: { format: 'agents', flow: policyOf(SOURCE) }, state: 'running', operations: [], legacyRun: null, reason: null,
+      rounds: [{ n: 1, role: 'writer', cards: [1], seats: ['seat-writer'], evidence: [], state: commit ? 'closed' : 'running', cause: 'seed' },
+        ...(commit ? [{ n: 2, role: 'verify', cards: [2], seats: [], evidence: [], state: 'closed' as const, cause: 'r2' }] : [])],
+      startedAt: 1, startedBy: { via: 'phone', client: 'device-1', name: 'Jane’s phone', request: key(1) },
+    },
+    cards: [{ id: 1, title: GOAL, state: commit ? 'done' : 'claimed', role: 'writer', ...(commit ? { outcome: 'committed' } : {}) },
+      ...(commit ? [{ id: 2, title: 'Check the change', state: 'done' as const, role: 'verify', outcome: 'fail' }] : [])],
+    records, subject: { commit, branch: commit ? 'hd/goal-1' : null, candidates: 1 },
+    seat: () => ({ role: 'writer', agent: { name: 'Agent A', model: 'Model One' } }),
+  },
+  seats: [{ runtime: RT, session: SEAT, name: 'writer' }],
+  writer: null,
+})
+
+test('a phone reads a Team’s Run at Read and stops it at Run, once per key, with its name as the reason', async () => {
+  const d = await door()
+  try {
+    d.state.team = teamRun()
+    const reader = await d.pair(['read'])
+    const read = (await reader.request('workspace/team/run/read', { id: TEAM })).result
+    assert.deepEqual({ run: read.run, team: read.team, state: read.state, startedBy: read.startedBy, startedByName: read.startedByName, landing: read.landing, checks: read.checks },
+      { run: 'run-1', team: TEAM, state: 'running', startedBy: 'phone', startedByName: 'Jane’s phone', landing: 'not-ready',
+        checks: [{ name: 'verify', command: 'pnpm test', state: 'not-run', exit: null, commit: null }] })
+    // The list carries the same Run in its light form, so the list and the page agree.
+    const item = (await reader.request('workspace/read', {})).result.items.find((one: PhoneWorkItem) => one.id === TEAM)
+    assert.deepEqual(item.team.run, { id: 'run-1', state: 'running', needs: 0, fromPhone: true })
+    // A read-only phone reads; it does not stop. A Team it names that has no Run is refused in a sentence.
+    assert.equal((await reader.request('workspace/team/stop', { id: TEAM, key: key(9) })).error.code, 'tierNotGranted')
+    const missing = await reader.request('workspace/team/run/read', { id: 'goal-unknown' })
+    assert.equal(missing.error.code, 'methodFailed')
+    assert.match(missing.error.message, /no Flow run/)
+    assert.equal((await reader.request('workspace/team/changes', { id: TEAM })).error.code, 'methodFailed', 'no writing checkout yet: said, not guessed')
+    for (const params of [{}, { id: '' }, { id: TEAM, extra: 1 }]) assert.equal((await reader.request('workspace/team/run/read', params)).error.code, 'badRequest')
+    reader.close()
+
+    const phone = await d.pair(['read', 'run'])
+    assert.equal((await phone.request('workspace/team/stop', { id: TEAM })).error.code, 'badRequest', 'a stop carries its key')
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, key: key(9), phone: 'someone-else' })).result, { state: 'stopped' })
+    assert.deepEqual(d.state.stops, [['run-1', 'Stopped from Jane’s phone']], 'the reason names the phone the link proved')
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, key: key(9) })).result, { state: 'stopped' }, 'the same key answers the same')
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, key: key(10) })).result, { state: 'not-running' }, 'a new key finds nothing left to stop')
+    assert.equal(d.state.stops.length, 1)
+    const after = (await phone.request('workspace/team/run/read', { id: TEAM })).result
+    assert.deepEqual([after.state, after.reason], ['stopped', 'Stopped from Jane’s phone'])
+    assert.equal(PHONE_POLICY.methods['workspace/team/run/read'], 'read')
+    assert.equal(PHONE_POLICY.methods['workspace/team/changes'], 'read')
+    assert.equal(PHONE_POLICY.methods['workspace/team/stop'], 'run')
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a Run that needs its person says so first, and the phone answers the seat with the calls it has', async () => {
+  const d = await door()
+  try {
+    d.state.team = teamRun()
+    d.state.pending = [{ id: approvalId('ap-1'), sessionId: SEAT, requestedAt: 1, type: 'command', command: 'pnpm install', cwd: CWD, actions: [],
+      options: [{ id: 'allow', label: 'Yes', intent: 'approve' }, { id: 'always', label: 'Yes, for this session', intent: 'approveAlways', grant: 'session-tool' }, { id: 'deny', label: 'No', intent: 'deny' }] }]
+    const phone = await d.pair()
+    const run = (await phone.request('workspace/team/run/read', { id: TEAM })).result
+    assert.equal(run.state, 'needs-you')
+    assert.equal(run.needs.length, 1)
+    const need = run.needs[0]
+    assert.deepEqual({ kind: need.kind, title: need.title, session: need.session, risk: need.risk }, { kind: 'approval', title: 'writer: Run a command', session: `${RT}:${SEAT}`, risk: 'high' })
+    assert.match(need.detail, /pnpm install/)
+    assert.ok(!JSON.stringify(run).includes('/home/'), 'nothing of the desk’s paths')
+    assert.equal((await phone.request('workspace/read', {})).result.items[0].team.run.state, 'needs-you', 'the list says the same')
+    // A Team seat takes allow once or deny from a phone, never a grant for the session.
+    const grant = await phone.request('workspace/approval/decide', { id: need.request, session: need.session, allow: true, scope: 'session' })
+    assert.equal(grant.ok, false)
+    assert.deepEqual((await phone.request('workspace/approval/decide', { id: need.request, session: need.session, allow: true })).result, {})
+    assert.deepEqual(d.state.responded, [{ runtime: RT, sessionId: SEAT, approvalId: 'ap-1', decision: { type: 'option', optionId: 'allow' } }])
+    const after = (await phone.request('workspace/team/run/read', { id: TEAM })).result
+    assert.deepEqual([after.state, after.needs.length], ['running', 0])
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a check that failed on the commit the change is on is said as failed, with the command and its exit, and is never ready', async () => {
+  const d = await door()
+  try {
+    const failed: EvidenceRecord = { id: 'e1', fact: { kind: 'check', name: 'verify', run: 'pnpm test', exit: 1, timedOut: false, at: COMMIT, counted: true, dirty: false, tail: `not ok 3 in ${CWD}/src/a.ts\n1 failed` },
+      card: { board: TEAM, id: 2 }, round: 2, seat: null, observedAt: 5 }
+    const held = teamRun([failed], COMMIT)
+    d.state.team = { ...held, facts: { ...held.facts, execution: { ...held.facts.execution, state: 'stopped', end: { kind: 'budget', which: 'rounds', used: 3 }, reason: 'The run used its 3 rounds.' } } }
+    const phone = await d.pair(['read'])
+    const run = (await phone.request('workspace/team/run/read', { id: TEAM })).result
+    assert.deepEqual([run.state, run.landing, run.subject.commit], ['checks-failed', 'not-ready', COMMIT])
+    assert.deepEqual({ ...run.checks[0], tail: undefined }, { name: 'verify', command: 'pnpm test', state: 'failed', exit: 1, outcome: 'fail', commit: COMMIT, at: 5, tail: undefined })
+    assert.match(run.checks[0].tail, /1 failed/)
+    assert.ok(!run.checks[0].tail.includes('/home/'), run.checks[0].tail)
+    assert.deepEqual((await phone.request('workspace/read', {})).result.items[0].team.run, { id: 'run-1', state: 'checks-failed', needs: 0, fromPhone: true })
     phone.close()
   } finally { await d.done() }
 })
