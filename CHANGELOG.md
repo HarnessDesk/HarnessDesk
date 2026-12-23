@@ -62,6 +62,7 @@ Every change is listed below.
 - When you deny a request with a reason, an agent that takes messages during a turn gets the reason right away.
 - A reason typed for a deny goes with it when you click the deny button, not only with Enter.
 - Undoing a turn on a computer without Git says that Git is not installed.
+- The project's name in the message box is no longer cut short after the model's label grows.
 - New Team no longer picks a reviewer that is not installed.
 - Open conversation on a stopped seat opens that seat's conversation.
 - Long folder, branch, Agent and Flow names stay on one line in the side panel and show whole on hover.

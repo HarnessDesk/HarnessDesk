@@ -272,9 +272,12 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
     if (trackName === 'permissions') {
       // What the chip takes with its value alone, without the kind word and
       // the gap before the value. A fitted track measures only that; its
-      // whole width stays as last read, as the model's does.
+      // whole width is that and the kind word as last read, so a value that
+      // changes meanwhile is not counted at its old length.
       if (track.hasAttribute('data-fitted')) {
+        const kindWord = Math.max(0, (measuredWidths.get('permissions') ?? 0) - (measuredWidths.get('permissions-fitted') ?? 0))
         measuredWidths.set('permissions-fitted', width)
+        measuredWidths.set('permissions', width + kindWord)
         continue
       }
       const kind = track.querySelector<HTMLElement>('[data-composer-kind]')
@@ -305,7 +308,10 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
     }
     if (trackName === 'model') {
       // What the model's words take, without the place kept for longer names.
-      // A fitted track measures only that; its full place stays as last read.
+      // A fitted track measures only that; its full place is the kept one, or
+      // the words' when they are longer. Left as last read, a name that grew
+      // while fitted ("Low", then "Low · Fast") was counted at its old length
+      // and the folder's name paid for the difference.
       // Its controls' own boxes: a range over the track's contents measured
       // nothing past the wrapper with no box of its own, so the fitted model
       // was counted some 50px short and the folder's name paid for it.
@@ -317,7 +323,10 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
       const clipped = label ? Math.max(0, label.scrollWidth - label.clientWidth) : 0
       measuredWidths.set('model-label', label?.scrollWidth ?? 0)
       measuredWidths.set('model-fitted', Math.min(width, words) + clipped)
-      if (track.hasAttribute('data-fitted')) continue
+      if (track.hasAttribute('data-fitted')) {
+        measuredWidths.set('model', Math.max(px(style.getPropertyValue(trackToken('model', 'wide')), style), measuredWidths.get('model-fitted')!))
+        continue
+      }
     }
     measuredWidths.set(trackName, width)
   }
