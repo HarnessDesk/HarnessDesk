@@ -135,7 +135,7 @@ export interface PhoneWorkPorts {
    * A Team's latest Flow run with what the desk recorded for it; null for a Team with none of the current format.
    * Reads only: the Run, the board, the evidence as written, and the head of the writing seat's checkout.
    */
-  readonly teamRun?: (team: string) => Promise<PhoneTeamRunSource | null>
+  readonly teamRun?: (team: string, brief?: boolean) => Promise<PhoneTeamRunSource | null>
   /** The desk's own stop of a Run, as the person's. */
   readonly stopTeamRun?: (run: string, reason: string) => Promise<void>
   readonly checkAccount?: (id: RuntimeId) => Promise<void>
@@ -1006,15 +1006,20 @@ export class PhoneWork {
   async teamFlows(params: HostParams<'workspace/team/flows'>): Promise<HostResult<'workspace/team/flows'>> {
     const door = this.#door(), root = this.#projectRoot(params.project)
     // The switch is said first: an off desk says so whatever project the phone named.
-    if (!await door.enabled()) return door.flows('')
-    if (root === null) return { flows: [], ...PhoneWork.#PROJECT_GONE }
-    return door.flows(root)
+    return guarded(async () => {
+      if (!await door.enabled()) return door.flows('')
+      if (root === null) return { flows: [], ...PhoneWork.#PROJECT_GONE }
+      return door.flows(root)
+    })
   }
 
   async teamPreview(params: HostParams<'workspace/team/preview'>): Promise<HostResult<'workspace/team/preview'>> {
     const door = this.#door(), device = this.#caller(params), root = this.#projectRoot(params.project)
-    if (root === null && await door.enabled()) return { key: params.key, ...PhoneWork.#PROJECT_GONE }
-    return door.preview(device, root ?? '', params.project, params)
+    // A failure of the desk's own (a file it could not read or write) is said without its paths, as every other is.
+    return guarded(async () => {
+      if (root === null && await door.enabled()) return { key: params.key, ...PhoneWork.#PROJECT_GONE }
+      return door.preview(device, root ?? '', params.project, params)
+    })
   }
 
   async #flowStart(params: HostParams<'workspace/team/start'>): Promise<HostResult<'workspace/team/start'>> {
@@ -1022,11 +1027,13 @@ export class PhoneWork {
     if (params.key === undefined) return refuse('A saved Flow starts from a preview: send the key it was previewed with.')
     const root = this.#projectRoot(params.project)
     // A key already answered is answered again whatever became of the project since.
-    return door.start(device, root, params.project, { flow: params.flow, goal: params.goal, key: params.key })
+    const key = params.key
+    return guarded(() => door.start(device, root, params.project, { flow: params.flow, goal: params.goal, key }))
   }
 
   async teamReceipt(params: HostParams<'workspace/team/receipt'>): Promise<HostResult<'workspace/team/receipt'>> {
-    return this.#door().receipt(this.#caller(params), params.key)
+    const door = this.#door(), device = this.#caller(params)
+    return guarded(() => door.receipt(device, params.key))
   }
 
   /**
@@ -1062,10 +1069,11 @@ export class PhoneWork {
     return needs.slice(0, RUN_ASKS)
   }
 
-  async #teamRun(team: string): Promise<{ readonly run: PhoneTeamRun; readonly source: PhoneTeamRunSource }> {
+  /** `brief`: for the snapshot, which may take a git read or an evidence read made a moment ago; a page reads fresh. */
+  async #teamRun(team: string, brief = false): Promise<{ readonly run: PhoneTeamRun; readonly source: PhoneTeamRunSource }> {
     const read = this.#ports.teamRun
     if (!read || !identifier(team)) return refuse(NO_TEAM_RUN)
-    const source = await guarded(() => read(team))
+    const source = await guarded(() => read(team, brief))
     const run = source ? phoneTeamRun({ ...source.facts, asks: this.#asks(source) }) : null
     if (!source || !run) return refuse(NO_TEAM_RUN)
     return { run, source }
@@ -1106,7 +1114,7 @@ export class PhoneWork {
     if (!this.#ports.teamRun) return [...items]
     const teams = items.filter(item => item.kind === 'team' && item.team !== undefined).slice(0, RUN_TEAMS)
     const lights = new Map(await Promise.all(teams.map(async item =>
-      [item.id, await this.#teamRun(item.id).then(({ run }) => phoneTeamRunLight(run), () => null)] as const)))
+      [item.id, await this.#teamRun(item.id, true).then(({ run }) => phoneTeamRunLight(run), () => null)] as const)))
     return items.map(item => {
       const run = lights.get(item.id)
       return run && item.team ? { ...item, team: { ...item.team, run } } : item

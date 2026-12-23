@@ -18230,14 +18230,22 @@ export class Host {
   /**
    * What the desk recorded of a Team's latest Flow run, for the phone's reading of it: the Run, its board, every fact
    * as written, and the commit its change is on now. That commit is read from git in the checkout of the latest
-   * writing round's Seat, so a check or a review of an earlier commit can be told from one of this one. With several
-   * writing checkouts (a comparison) there is no single commit, and none is named.
+   * writing round's Seat, so a check or a review of an earlier commit can be told from one of this one. It is no
+   * commit at all until that Seat has committed something (its checkout still stands where it was cut), while tracked
+   * work there is uncommitted, and with several writing checkouts (a comparison).
+   *
+   * `brief` is for the snapshot, which asks this of several Teams at once and again whenever the desk moves: the git
+   * read and the evidence file are then taken from a read made in the last second or two. The page asks fresh.
    */
-  async #phoneTeamRun(team: string): Promise<PhoneTeamRunSource | null> {
-    let view: import('@harnessdesk/protocol').GoalView
-    try { view = await this.#goals.view(team as import('@harnessdesk/protocol').GoalId) } catch { return null }
-    const execution = this.#flows.executionsFor(view.goal.id).at(-1)
+  async #phoneTeamRun(team: string, brief = false): Promise<PhoneTeamRunSource | null> {
+    // The Run first, from memory: a Team with none of the current format costs nothing more.
+    const execution = this.#flows.executionsFor(team).at(-1)
     if (!execution || execution.document.format !== 'agents') return null
+    let board: ReturnType<Team['stateFor']>
+    try {
+      if (this.#goalStore.standing(team as import('@harnessdesk/protocol').GoalId) === undefined) return null
+      board = this.#team.stateFor(team)
+    } catch { return null }
     const policy = execution.document.flow
     const writing = new Set(policy.roles.flatMap(role => role.kind === 'agent' && role.grant !== 'read' ? [role.id] : []))
     const round = execution.rounds.findLast(one => writing.has(one.role))
@@ -18246,28 +18254,49 @@ export class Host {
     let subject: PhoneTeamRunSource['facts']['subject'] = { commit: null, branch: null, candidates: checkouts.length }
     const writer = checkouts.length === 1 ? checkouts[0]! : null
     if (writer) {
-      const revision = await revisionOf(writer.checkout.cwd).catch(() => null)
-      // Tracked work not yet committed is not on any commit: until it is, nothing recorded can be about the change.
-      if (revision) subject = { commit: (revision.trackedDirty ?? revision.dirty) ? null : revision.head, branch: revision.branch ?? null, candidates: 1 }
+      const revision = await this.#phoneBrief(`head:${writer.checkout.cwd}`, brief, () => revisionOf(writer.checkout.cwd).catch(() => null))
+      if (revision) {
+        // The checkout as its Seat found it holds nothing of the Run's yet: a check or a review of that commit is of
+        // the project as it was, not of a change. Tracked work not yet committed is on no commit either.
+        const untouched = writers.every(seat => seat.checkout.head === revision.head)
+        subject = { commit: untouched || (revision.trackedDirty ?? revision.dirty) ? null : revision.head, branch: revision.branch ?? null, candidates: 1 }
+      }
     }
-    const records = await this.#evidence.recordsForGoal(view.goal.id).catch(() => [])
+    const records = await this.#phoneBrief(`facts:${team}`, brief, () => this.#evidence.recordsForGoal(team).catch(() => []))
     const labelOf = (seat: SeatRecord): import('@harnessdesk/protocol').PhoneAgentLabel => {
       const known = this.#runtimes.get(seat.session.runtime)
       // "Agent · Model · Effort", read back when the Seat was kept: what follows the agent's name is what it runs.
       const model = seat.seatLabel.split(' · ').slice(1).join(' · ')
       return { name: known ? this.#infoOf(known).presentation.name : 'Agent', ...(model ? { model } : {}), ...brandKeyField(known ? brandForRuntime(this.#infoOf(known)) : null) }
     }
+    const members = this.#evidence.seats.all().filter(seat => seat.board === team && seat.closed === null && !seat.restored)
     return {
       facts: {
-        execution, cards: view.board.intents, records, subject,
+        execution, cards: board.intents, records, subject,
         seat: id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? { role: seat.role, agent: labelOf(seat) } : null },
       },
-      seats: view.members.map(seat => ({
+      seats: members.map(seat => ({
         runtime: runtimeId(seat.session.runtime), session: makeSessionId(seat.session.sessionId),
-        name: view.board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))] ?? seat.role ?? seat.agent?.name ?? seat.seatLabel,
+        name: board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))] ?? seat.role ?? seat.agent?.name ?? seat.seatLabel,
       })),
       writer: writer ? { runtime: runtimeId(writer.session.runtime), session: makeSessionId(writer.session.sessionId) } : null,
     }
+  }
+
+  /** Reads made for the phone's snapshot in the last moments, by what was read. In memory only. */
+  readonly #phoneBriefs = new Map<string, { readonly at: number; readonly value: Promise<unknown> }>()
+
+  /**
+   * A read for the phone: fresh for a page, and for a snapshot the one made within the last two seconds when there is
+   * one. A fresh read replaces what was kept, so a snapshot built after a page read is never older than the page.
+   */
+  #phoneBrief<T>(key: string, brief: boolean, read: () => Promise<T>): Promise<T> {
+    const now = Date.now(), held = this.#phoneBriefs.get(key)
+    if (brief && held && now - held.at < 2_000) return held.value as Promise<T>
+    const value = read()
+    this.#phoneBriefs.set(key, { at: now, value })
+    if (this.#phoneBriefs.size > 256) for (const [one, entry] of this.#phoneBriefs) if (now - entry.at >= 2_000) this.#phoneBriefs.delete(one)
+    return value
   }
 
   /** The phone's snapshot, conversation and approval answers, built on first use over the same planes. */
@@ -18307,12 +18336,14 @@ export class Host {
         preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
         start: (request, startedBy) => startGoal(this.#context, { ...request, attended: true }, startedBy),
         runOfRequest: (device, key) => this.#flows.startedFromPhone(device, key),
+        // Asked again right before a start begins: a phone removed, or no longer allowed to run things, starts nothing.
+        paired: device => this.#phoneLink?.state().devices.some(one => one.id === device && one.tiers.includes('run')) ?? false,
         brand: runtime => {
           const known = this.#runtimes.get(runtime)
           return known ? brandForRuntime(this.#infoOf(known)) : null
         },
       }),
-      teamRun: team => this.#phoneTeamRun(team),
+      teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.
       stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
       workspace: this.#phoneWorkspaceView(),

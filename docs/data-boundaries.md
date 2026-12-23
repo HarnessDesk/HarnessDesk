@@ -403,14 +403,15 @@ revision, a goal of at most 2,000 characters and a key it made; never Flow
 text, seats or commands. It is sent, for the Flows it can start, each one's id,
 name, summary, role names with their ceilings, check names and person steps;
 and for a preview the desk's name, the agent and model each seat would get,
-each check's command as the Flow file has it, the Flow's loop limit and the
-starts left today. The desk keeps the switch, the day's count and, for 48
+each check's command as the Flow file has it (a Flow whose command names a
+home folder or holds what reads as a key is not offered to a phone), the Flow's
+loop limit and the starts left today. The desk keeps the switch, the day's count and, for 48
 hours, each key with the device id that sent it and its outcome (the Team and
 Run ids, or the refusal's sentence) in `phone-starts.json` in its state
 directory; the goal's text is not kept there. A Run started this way records
 the phone's device id and name. With Read, a phone can read a Team's latest
 Flow run: the Run id, the Flow's name, the name of the phone that started it,
-each round's role and answer word, each check's command, exit status, commit
+each round's role and answer word, each check's command scrubbed as a thread's text is, its exit status, commit
 and the last 2,000 characters of its output scrubbed as a thread's text is,
 each reviewing seat's agent, verdict word and commit, the writing checkout's
 current commit and branch name, and what the Run waits on (a seat's request,

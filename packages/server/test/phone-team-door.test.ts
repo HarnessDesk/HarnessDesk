@@ -69,7 +69,11 @@ const door = async (home?: string) => {
     now: Date.parse('2026-12-23T10:00:00'), source: SOURCE, saved: true, problem: null as string | null,
     previews: [] as { root: string; source: string; vars: Readonly<Record<string, string>> }[],
     starts: [] as { request: { root: string; source: string; token: string; sentence: string; vars: Readonly<Record<string, string>> }; by: FlowStartedBy }[],
-    runs: [] as { id: string; goal: string; device: string; key: string }[],
+    runs: [] as { id: string; goal: string; device: string; key: string; running: boolean }[],
+    /** Called as the door reads the saved text again at a start: what a test does in that moment. */
+    atStart: null as (() => Promise<void>) | null,
+    /** Where the scripted preview seats the reviewer: in a checkout cut from the writer's work, unless a test says otherwise. */
+    reviewerLane: 'always' as 'always' | 'may' | undefined,
     /** What the next start does instead of making a Run. */
     failStart: null as Error | null,
     /** Held by a test to keep a start in flight. */
@@ -82,6 +86,7 @@ const door = async (home?: string) => {
     pending: [] as Approval[],
     responded: [] as unknown[],
   }
+  let attached: PhoneLinkControl | null = null
   const starts = new PhoneStarts(join(dir, 'phone-starts.json'), { now: () => state.now, localDay: ms => new Date(ms).toISOString().slice(0, 10) })
   const entry = (): FlowEntry => ({
     id: FLOW, origin: 'project', path: `.harnessdesk/flows/${FLOW}.yml`, name: 'Write, check and review', description: null,
@@ -90,7 +95,13 @@ const door = async (home?: string) => {
   const flowDoor = new PhoneFlowDoor({
     starts, now: () => state.now, deskName: () => 'Studio',
     catalog: async () => state.saved ? [entry()] : [],
-    source: async (_root, id) => { if (!state.saved || id !== FLOW) throw new Error('no such flow'); return state.source },
+    source: async (_root, id) => {
+      if (!state.saved || id !== FLOW) throw new Error('no such flow')
+      const hook = state.atStart
+      state.atStart = null
+      await hook?.()
+      return state.source
+    },
     preview: async (root, source, vars) => {
       state.previews.push({ root, source, vars })
       const policy = policyOf(source)
@@ -98,9 +109,9 @@ const door = async (home?: string) => {
         token: `token-${state.previews.length}`,
         compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] },
         seats: [
-          { role: 'writer', index: 0, agent: 'implementer', isolate: false, reviews: false,
+          { role: 'writer', index: 0, agent: 'implementer', isolate: true, reviews: false,
             plan: { id: 'implementer', from: 'prefer', candidates: [candidate('agent-a', 'Agent A · Model One')], winner: state.unseated ? null : 0, blocked: null, ceiling: null } },
-          { role: 'reviewer', index: 0, agent: 'code-reviewer', isolate: false, reviews: true,
+          { role: 'reviewer', index: 0, agent: 'code-reviewer', isolate: false, reviews: true, ...(state.reviewerLane ? { atPredecessor: state.reviewerLane } : {}),
             plan: { id: 'code-reviewer', from: 'prefer', candidates: [candidate('agent-b', 'Agent B · Model Two')], winner: 0, blocked: null, ceiling: null } },
         ],
         commands: [{ role: 'verify', run: 'pnpm test', cwd: '.', timeout: 900 }],
@@ -111,11 +122,13 @@ const door = async (home?: string) => {
       state.starts.push({ request, by })
       await state.gate
       if (state.failStart) throw state.failStart
-      const run = { id: `run-${state.starts.length}`, goal: `goal-${state.starts.length}`, device: by.client, key: by.via === 'phone' ? by.request ?? '' : '' }
+      const run = { id: `run-${state.starts.length}`, goal: `goal-${state.starts.length}`, device: by.client, key: by.via === 'phone' ? by.request ?? '' : '', running: true }
       state.runs.push(run)
       return { id: run.id, goal: run.goal } as unknown as FlowExecution
     },
     runOfRequest: (device, key) => state.runs.find(run => run.device === device && run.key === key) ?? null,
+    // As the host asks it: still paired here, and still allowed to run things.
+    paired: device => attached?.state().devices.some(one => one.id === device && one.tiers.includes('run')) ?? false,
     brand: runtime => runtime === 'agent-a' ? 'codex' : null,
   })
   const unused = async (): Promise<never> => { throw new Error('not part of this test') }
@@ -138,7 +151,6 @@ const door = async (home?: string) => {
     create: unused, send: unused, queue: unused, interrupt: unused,
     hasSecret: () => false, now: () => state.now,
   })
-  let attached: PhoneLinkControl | null = null
   const ctx = {
     phone: { state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
       deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d) },
@@ -343,7 +355,28 @@ test('a Flow that is not saved, or was edited since the phone listed it, is refu
     const shared = (await phone.request('workspace/team/preview', look(1, { revision: phoneFlowRevision(d.state.source) }))).result
     assert.equal(shared.code, 'notStartable')
     assert.match(shared.problem, /checkout of their own/)
+    // Nothing of a phone's start runs in the project's own folder: not its first step, not a check, not a reading seat.
+    for (const [what, source] of [
+      ['a check told to run in a folder of the project', SOURCE.replace('timeout: 900 }', 'timeout: 900, cwd: packages/app }')],
+      ['a first step that is not in a checkout of its own', SOURCE.replace('seed: { role: writer,', 'seed: { role: reviewer,')],
+      ['a command that names a home folder', SOURCE.replace('pnpm test', '/home/jane/bin/verify')],
+      ['a command that carries a key', SOURCE.replace('pnpm test', 'API_TOKEN=sk-abcdefghijklmnopqrstuvwx pnpm test')],
+    ] as const) {
+      d.state.source = source
+      assert.deepEqual((await phone.request('workspace/team/flows', { project: PROJECT })).result, { flows: [] }, what)
+      const answer = (await phone.request('workspace/team/preview', look(1, { revision: phoneFlowRevision(source) }))).result
+      assert.equal(answer.code, 'notStartable', what)
+      assert.ok(!/\/home\/|sk-abcdefghijkl/.test(JSON.stringify(answer)), what)
+    }
     d.state.source = SOURCE
+    // What only the seating knows: a reading seat that some route would open in the project's folder.
+    for (const lane of ['may', undefined] as const) {
+      d.state.reviewerLane = lane
+      const answer = (await phone.request('workspace/team/preview', look(1))).result
+      assert.equal(answer.code, 'notStartable', String(lane))
+      assert.match(answer.problem, /reviewer seat/)
+    }
+    d.state.reviewerLane = 'always'
     d.state.unseated = true
     assert.equal((await phone.request('workspace/team/preview', look(1))).result.code, 'agentUnavailable')
     assert.equal(d.state.starts.length, 0)
@@ -435,13 +468,15 @@ test('keys are remembered across a restart, and a start the restart cut short is
   assert.equal(kept.mayStart, true, 'the switch is kept with the keys')
   kept.keys.push({ kind: 'start', device: id!, key: key(2), at: kept.keys[0].at, state: 'starting', flow: FLOW })
   kept.keys.push({ kind: 'start', device: id!, key: key(3), at: kept.keys[0].at, state: 'starting', flow: FLOW })
-  kept.started = 3
+  kept.keys.push({ kind: 'start', device: id!, key: key(4), at: kept.keys[0].at, state: 'starting', flow: FLOW })
+  kept.keys.push({ kind: 'start', device: id!, key: key(5), at: kept.keys[0].at, state: 'starting', flow: FLOW })
+  kept.started = 5
   await writeFile(file, JSON.stringify(kept))
 
   const second = await door(first.dir)
   try {
     // The Run the second key made before the desk stopped carries the phone's stamp; the third key made none.
-    second.state.runs.push({ id: 'run-7', goal: 'goal-7', device: id!, key: key(2) })
+    second.state.runs.push({ id: 'run-7', goal: 'goal-7', device: id!, key: key(2), running: true })
     const phone = await PhoneSim.create(phoneKey!)
     await phone.open(second.running.service.port, deskPub!)
     await phone.auth()
@@ -454,6 +489,13 @@ test('keys are remembered across a restart, and a start the restart cut short is
     assert.equal(cut.code, 'failed')
     assert.match(cut.problem, /restarted/)
     assert.equal((await phone.request('workspace/team/start', go(3))).result.code, 'failed', 'and it never starts under that key')
+    // A Run the desk journaled and is still making has no Team yet: the key waits, and nothing starts in its place.
+    second.state.runs.push({ id: 'run-8', goal: '', device: id!, key: key(4), running: true })
+    assert.deepEqual((await phone.request('workspace/team/receipt', { key: key(4) })).result, { state: 'starting' })
+    assert.equal((await phone.request('workspace/team/start', go(4))).result.id, '')
+    // One the desk gave up on, with no Team, started nothing: the key says so and stops waiting.
+    second.state.runs.push({ id: 'run-9', goal: '', device: id!, key: key(5), running: false })
+    assert.equal((await phone.request('workspace/team/receipt', { key: key(5) })).result.state, 'failed')
     assert.equal(second.state.starts.length, 0, 'nothing was started again after the restart')
     phone.close()
   } finally { await second.done() }
@@ -576,4 +618,67 @@ test('a check that failed on the commit the change is on is said as failed, with
     assert.deepEqual((await phone.request('workspace/read', {})).result.items[0].team.run, { id: 'run-1', state: 'checks-failed', needs: 0, fromPhone: true })
     phone.close()
   } finally { await d.done() }
+})
+
+test('the goal fills the input a Flow leaves open, never one that has a default of its own', async () => {
+  const d = await door()
+  try {
+    await d.allowStarts()
+    const phone = await d.pair()
+    // A Flow whose first input has a default and whose second is the one left open.
+    d.state.source = SOURCE.replace('  work: { label: Task }', '  pr: { label: Pull request, default: none }\n  work: { label: Task }')
+    const answer = (await phone.request('workspace/team/preview', look(1, { revision: phoneFlowRevision(d.state.source) }))).result
+    assert.equal(answer.code, undefined, JSON.stringify(answer))
+    assert.deepEqual(d.state.previews.at(-1)!.vars, { pr: 'none', work: GOAL })
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a phone removed while its start is being admitted starts nothing, and the count goes back', async () => {
+  const d = await door()
+  try {
+    await d.allowStarts()
+    const phone = await d.pair()
+    await phone.request('workspace/team/preview', look(1))
+    // The person removes the phone at the desk while the door is reading the saved Flow for the start.
+    d.state.atStart = async () => { await d.running.control.revoke(phone.id) }
+    // Asked as the link hands it on, with the device it proved when the call arrived.
+    const answer = await d.host.call('workspace/team/start', { ...go(1), phone: phone.id, device: { id: 'phone:removed', label: 'Jane’s phone' } }) as { id: string; code?: string; problem?: string }
+    assert.deepEqual([answer.id, answer.code], ['', 'failed'])
+    assert.match(answer.problem ?? '', /no longer allowed/)
+    assert.equal(d.state.starts.length, 0, 'no Team was made for a phone that is gone')
+    assert.equal(await d.started(), 0, 'and the day’s count was given back')
+    // A phone that kept its pairing and lost Run is the same.
+    const reader = await d.pair(['read', 'run'], 'Second phone')
+    await reader.request('workspace/team/preview', look(2))
+    d.state.atStart = async () => { await d.running.control.setTiers(reader.id, ['read']) }
+    const narrowed = await d.host.call('workspace/team/start', { ...go(2), phone: reader.id, device: { id: 'phone:second', label: 'Second phone' } }) as { code?: string }
+    assert.equal(narrowed.code, 'failed')
+    assert.equal(d.state.starts.length, 0)
+    reader.close()
+  } finally { await d.done() }
+})
+
+test('stop keys are a phone’s own few, and never push out the key of a Run', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-phone-starts-'))
+  try {
+    let now = Date.parse('2026-12-23T10:00:00')
+    const starts = new PhoneStarts(join(dir, 'phone-starts.json'), { now: () => now, localDay: ms => new Date(ms).toISOString().slice(0, 10) })
+    await starts.set(0, { mayStart: true })
+    assert.equal((await starts.claim('device-1', key(1), FLOW)).state, 'claimed')
+    await starts.settle('device-1', key(1), { id: 'goal-1', run: 'run-1' })
+    for (let n = 0; n < 60; n++) { now += 1000; await starts.stopped('device-2', `stop-key-${String(n).padStart(3, '0')}`, 'goal-1', 'not-running') }
+    assert.deepEqual(await starts.record('device-1', key(1)).then(record => record?.kind === 'start' && record.run), 'run-1', 'the Run’s key is still remembered')
+    assert.equal(await starts.record('device-2', 'stop-key-000'), null, 'the oldest stop keys went')
+    assert.equal((await starts.record('device-2', 'stop-key-059'))?.kind, 'stop')
+    const kept = JSON.parse(await readFile(join(dir, 'phone-starts.json'), 'utf8')).keys as { kind: string }[]
+    assert.equal(kept.filter(one => one.kind === 'stop').length, 20)
+    // Keys are forgotten after two days, and not before.
+    now += 47 * 60 * 60 * 1000
+    await starts.stopped('device-2', 'stop-key-late', 'goal-1', 'not-running')
+    assert.ok(await starts.record('device-1', key(1)))
+    now += 2 * 60 * 60 * 1000
+    await starts.stopped('device-2', 'stop-key-later', 'goal-1', 'not-running')
+    assert.equal(await starts.record('device-1', key(1)), null)
+  } finally { await rm(dir, { recursive: true, force: true }) }
 })

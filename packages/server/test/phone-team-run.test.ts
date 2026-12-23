@@ -126,8 +126,8 @@ test('a failing check never reads as ready, whatever the board or a review says'
   // No check result at all is not a pass.
   assert.equal(phoneTeamRun(atReferee([review(A, 'approve')]))!.landing, 'not-ready')
   // What the command printed is sent without the desk's paths.
-  const leaked = phoneTeamRun({ ...atReferee([check(A, 1, { tail: 'fail in /Users/jane/acme-app/src/a.ts\n1 failed' })]) })!
-  assert.ok(!(leaked.checks[0]!.tail ?? '').includes('/Users/jane'), leaked.checks[0]!.tail ?? '')
+  const leaked = phoneTeamRun({ ...atReferee([check(A, 1, { tail: 'fail in /home/jane/acme-app/src/a.ts\n1 failed' })]) })!
+  assert.ok(!(leaked.checks[0]!.tail ?? '').includes('/home/jane'), leaked.checks[0]!.tail ?? '')
 })
 
 test('a change after a review makes that review, and the check, stale', () => {
@@ -209,4 +209,50 @@ test('only this Run’s own records are read, and a run of the old format has no
   assert.deepEqual([compared.subject.candidates, compared.landing], [2, 'not-ready'])
   const legacy = { ...execution([]), document: { format: 'legacy', flow: {} } } as unknown as FlowExecution
   assert.equal(phoneTeamRun({ ...atReferee([]), execution: legacy }), null)
+})
+
+test('a request for changes is never an approval, even where the Flow routes on it as recorded evidence', () => {
+  // The loop back to the writer is guarded by the recorded verdict, beside the hand-over to the person.
+  const guarded = SOURCE.replace("when: { any: [request-changes] }, then: { role: writer", "when: { any: [request-changes], evidence: [{ review: request-changes }] }, then: { role: writer")
+  assert.notEqual(guarded, SOURCE)
+  const ended = (verdict: string) => {
+    const facts = atReferee([check(A, 0), review(A, verdict)])
+    return phoneTeamRun({ ...facts,
+      execution: execution([round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed'), round(3, 'reviewer', 'closed', ['seat-reviewer'])],
+        { state: 'stopped', end: { kind: 'budget', which: 'rounds', used: 7 } }, guarded),
+      cards: [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done', verdict)] })!
+  }
+  const asked = ended('request-changes')
+  assert.deepEqual([asked.reviews[0]!.approves, asked.landing, asked.state], [false, 'not-ready', 'changes-requested'])
+  // The same Run with an approval does read as approved: the rule is about the word, not the Flow.
+  assert.deepEqual([ended('approve').reviews[0]!.approves, ended('approve').landing], [true, 'waiting-for-you'])
+  // A word of the Flow's own that hands the work to a person is still not the plain approval.
+  const own = SOURCE.replace('when: { every: [approve], evidence: [{ review: approve }] }', 'when: { every: [reject], evidence: [{ review: reject }] }')
+  const facts = atReferee([check(A, 0), review(A, 'reject')])
+  const rejected = phoneTeamRun({ ...facts, execution: execution([...facts.execution.rounds], {}, own) })!
+  assert.deepEqual([rejected.reviews[0]!.approves, rejected.landing], [false, 'not-ready'])
+  // And where the hand-over rule names its word, another approving word is not it.
+  assert.equal(phoneTeamRun(atReferee([check(A, 0), review(A, 'approved')]))!.reviews[0]!.approves, false)
+})
+
+test('a Run that stopped with a round unanswered is not ready, whatever was recorded before it stopped', () => {
+  const closed = [round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed')]
+  const cards = [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'claimed')]
+  // Three reviewers were asked and one has approved; the person, or the phone, stops the Run there.
+  for (const [what, over] of [
+    ['stopped by the person', { state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason: 'Stopped from Jane’s phone' }],
+    ['stalled on a seat', { state: 'stalled', end: { kind: 'stalled' }, reason: 'A seat could not be opened.' }],
+  ] as const) {
+    const run = phoneTeamRun({ ...atReferee([check(A, 0), review(A, 'approve')]), cards,
+      execution: execution([...closed, round(3, 'reviewer', 'running', ['seat-reviewer', 'seat-second', 'seat-third'])], over) })!
+    assert.equal(run.landing, 'not-ready', what)
+    assert.notEqual(run.state, 'ready', what)
+  }
+  // The reviewer approved with findings open, the repair round opened, and the Run ran out before the writer committed.
+  const repair = phoneTeamRun({ ...atReferee([check(A, 0), review(A, 'approve')]),
+    cards: [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done', 'approve'), card(4, 'writer', 'claimed')],
+    execution: execution([...closed, round(3, 'reviewer', 'closed', ['seat-reviewer']), round(4, 'writer', 'running', ['seat-writer'])],
+      { state: 'stopped', end: { kind: 'budget', which: 'rounds', used: 7 }, reason: 'The run used its 7 rounds.' }) })!
+  assert.deepEqual([repair.landing, repair.state], ['not-ready', 'done'])
+  assert.deepEqual(repair.steps.at(-1), { n: 4, role: 'writer', kind: 'agent', state: 'stopped', agent: { name: 'Agent A', model: 'Model One' } })
 })

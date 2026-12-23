@@ -50,7 +50,8 @@ export interface PhoneRunFacts {
 
 const STEPS = 40
 const TAIL = 2000
-/** The word a review must carry to approve when the Flow's own rules name none. */
+const COMMAND = 400
+/** The words a recorded verdict approves with. */
 const APPROVES = new Set(['approve', 'approved'])
 
 const policyOf = (execution: FlowExecution): FlowPolicy | null => execution.document.format === 'agents' ? execution.document.flow : null
@@ -62,14 +63,20 @@ const independent = (policy: FlowPolicy, roleId: string | null): boolean => {
   return role.independentOf.some(other => { const named = policy.roles.find(one => one.id === other); return named?.kind === 'agent' && named.grant !== 'read' })
 }
 
-/** The verdict words that approve for a role: the ones a rule leaving that role requires as recorded evidence. */
-const approving = (policy: FlowPolicy, roleId: string | null): ReadonlySet<string> => {
-  const words = new Set<string>()
+/**
+ * Whether a recorded verdict approves. The word must be the plain one, `approve` (or `approved`): a Flow may name any
+ * word and route on it, and a request for changes that a rule also guards with evidence is still not an approval.
+ * Where the Flow hands the reviewed work to a person on recorded evidence, the word must also be the one that rule
+ * requires. A Flow whose approving word is its own invention reads as not approved here, and is settled at the desk.
+ */
+const approves = (policy: FlowPolicy, roleId: string | null, verdict: string): boolean => {
+  if (!APPROVES.has(verdict)) return false
+  const handOver = new Set<string>()
   for (const rule of policy.rules) {
-    if (rule.on !== roleId) continue
-    for (const guard of rule.when?.evidence ?? []) if ('review' in guard) words.add(guard.review)
+    if (rule.on !== roleId || policy.roles.find(one => one.id === rule.then.role)?.kind !== 'person') continue
+    for (const guard of rule.when?.evidence ?? []) if ('review' in guard) handOver.add(guard.review)
   }
-  return words.size ? words : APPROVES
+  return handOver.size === 0 || handOver.has(verdict)
 }
 
 const stepKind = (policy: FlowPolicy, roleId: string): PhoneRunStep['kind'] => {
@@ -109,7 +116,8 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
       const fact = record.fact
       return fact.kind === 'check' && fact.advisory !== true && fact.name === role.id && fact.run === role.check.run && own.has(record.card!.id) ? [{ record, fact }] : []
     }).sort((a, b) => a.record.observedAt - b.record.observedAt).at(-1)
-    const base = { name: scrub(role.id, 60) || 'check', command: role.check.run }
+    // Read tier, and a Run the window started may run any command: a path or a key in it is not sent.
+    const base = { name: scrub(role.id, 60) || 'check', command: scrubText(role.check.run, COMMAND) }
     if (!latest) return [{ ...base, state: under ? 'running' : 'not-run', exit: null, commit: null }]
     const { record, fact } = latest
     // About the subject only when it ran at that commit, on a clean checkout the desk proved stayed there.
@@ -135,7 +143,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
       reviewer: seat?.agent ?? { name: 'Agent' },
       independent: independent(policy, role),
       verdict: scrub(fact.verdict, 60) || 'recorded',
-      approves: approving(policy, role).has(fact.verdict),
+      approves: approves(policy, role, fact.verdict),
       commit: fact.at, at: record.observedAt,
       stale: subject.commit === null || fact.at !== subject.commit || !!record.restored,
     })
@@ -160,9 +168,12 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const needs = [...facts.asks, ...desk]
 
   const merged = execution.rounds.some(round => stepKind(policy, round.role) === 'person' && round.cards.some(id => cardOf.get(id)?.outcome === 'merged'))
-  const working = running && execution.rounds.some(round => round.state !== 'closed' && stepKind(policy, round.role) !== 'person' && stepKind(policy, round.role) !== 'host')
+  // A round of agents or a check that never closed left work unanswered: a reviewer that had not spoken, a repair
+  // that was asked for and not made. Stopped or stalled there, the Run is not ready, whatever was recorded before.
+  const unsettled = execution.rounds.some(round => round.state !== 'closed' && stepKind(policy, round.role) !== 'person' && stepKind(policy, round.role) !== 'host')
+  const working = running && unsettled
   const counted = reviews.filter(review => !review.stale)
-  const ready = subject.commit !== null && !working &&
+  const ready = subject.commit !== null && !unsettled &&
     checks.every(check => check.state === 'passed') &&
     counted.some(review => review.independent && review.approves) && counted.every(review => review.approves)
   const landing: PhoneTeamRun['landing'] = merged ? 'landed' : ready ? 'waiting-for-you' : 'not-ready'

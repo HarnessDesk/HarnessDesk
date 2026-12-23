@@ -7,7 +7,7 @@ import {
   type PhoneStartReceipt, type PhoneStartRefusal, type PhoneStartRefused,
 } from '@harnessdesk/protocol'
 
-import { scrub } from './phone-redact.js'
+import { scrub, scrubText } from './phone-redact.js'
 import { PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStarts } from './phone-starts.js'
 
 /**
@@ -43,8 +43,13 @@ export interface PhoneFlowDoorPorts {
   readonly preview: (root: string, source: string, vars: Readonly<Record<string, string>>) => Promise<FlowPreview>
   /** `flow/start-goal` with the token the preview minted, stamped with the phone's origin by the host. */
   readonly start: (request: { readonly root: string; readonly source: string; readonly token: string; readonly sentence: string; readonly vars: Readonly<Record<string, string>> }, startedBy: FlowStartedBy) => Promise<FlowExecution>
-  /** The Run a phone's key started, found by the stamp the host wrote on it; null when there is none. */
-  readonly runOfRequest: (device: string, key: string) => { readonly id: string; readonly goal: string } | null
+  /**
+   * The Run a phone's key started, found by the stamp the host wrote on it; null when there is none. `goal` is empty
+   * for a Run journaled before its Team was made, and `running` says whether the desk may still make it.
+   */
+  readonly runOfRequest: (device: string, key: string) => { readonly id: string; readonly goal: string; readonly running: boolean } | null
+  /** Whether this device is still paired here and may still run things. Asked again right before a start begins. */
+  readonly paired: (device: string) => boolean
   /** The agent's mark, a brand key; null when it has none. */
   readonly brand?: (runtime: string) => string | null
 }
@@ -71,12 +76,20 @@ const digestOf = (source: string): string => createHash('sha256').update(source)
 /** What the phone calls a saved text's revision: any edit changes it. */
 export const phoneFlowRevision = (source: string): string => digestOf(source).slice(0, 12)
 
+const WRITES_IN_PROJECT = 'This Flow writes in the project’s own checkout. A phone starts only a Flow whose writing roles work in a checkout of their own (isolate: true).'
+const COMMAND_NOT_SHOWN = 'A check of this Flow has a command a phone is not shown in full, so it starts at the computer.'
+const COMMAND_SHOWN = 1000
+/** Whether a command reaches a phone exactly as it will run: nothing in it a phone is not sent (a home path, a key), and not too long. */
+const shownWhole = (command: string): boolean =>
+  scrubText(command, COMMAND_SHOWN) === command.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
+
 const refused = (code: PhoneStartRefusal, problem: string): PhoneStartRefused => ({ problem: scrub(problem, 300) || 'The computer refused this.', code })
 
 const OFF = refused('off', PHONE_STARTS_OFF)
 const CHANGED = 'This Flow changed on the computer. Look at it again before you start.'
 const PREVIEW_GONE = 'Look at this Flow again before you start: the computer holds no current look at it for this request.'
 const RESTARTED = 'The computer restarted before this start finished. Nothing was started.'
+const STILL_FINISHING = 'The computer is still finishing this start. Check what became of it in a moment.'
 
 /**
  * The Flow as a phone can start it, or why not. A phone sends one piece of text, the goal, so a Flow is startable
@@ -91,18 +104,29 @@ const startable = (entry: FlowEntry): { readonly policy: FlowPolicy } | { readon
   if (policy.roles.some(role => role.kind !== 'agent' && role.kind !== 'check' && role.kind !== 'person')) return { why: 'This Flow has a step a plugin runs, which starts at the computer.' }
   const open = policy.inputs.filter(input => input.id !== 'brief' && (input.default === undefined || input.default === null))
   if (open.length > 1) return { why: 'This Flow asks for more than a goal, which a phone cannot fill in.' }
-  // Work started away from the desk never writes in the project's own checkout, which the person may have open with
+  // Work started away from the desk never touches the project's own checkout, which the person may have open with
   // work of their own in it. The engine gives a role a checkout of its own only where the Flow says so (`isolate`, or
-  // a `base`, which always isolates), so a Flow that does not say so starts at the computer.
-  if (!policy.base && policy.roles.some(role => role.kind === 'agent' && role.grant !== 'read' && !role.isolate)) {
-    return { why: 'This Flow writes in the project’s own checkout. A phone starts only a Flow whose writing roles work in a checkout of their own (isolate: true).' }
+  // a `base`, which always isolates), and runs a check where the work it follows was written. So a Flow must say its
+  // writers work apart, begin with a seat that does, and name no folder of the project for a check to run in. What
+  // only the seating can tell (a reading seat some route would open in the project's folder) the preview refuses.
+  if (!policy.base) {
+    if (policy.roles.some(role => role.kind === 'agent' && role.grant !== 'read' && !role.isolate)) return { why: WRITES_IN_PROJECT }
+    const seed = policy.roles.find(role => role.id === policy.seed.role)
+    if (seed?.kind !== 'agent' || !seed.isolate) return { why: 'This Flow begins in the project’s own folder. A phone starts only a Flow whose first step works in a checkout of its own (isolate: true).' }
+    if (policy.roles.some(role => role.kind === 'check' && role.check.cwd)) return { why: 'A check of this Flow runs in a folder of the project itself, so it starts at the computer.' }
   }
+  // The person agrees to each command as it will run, so a command a phone is not sent whole is not one to agree to there.
+  if (policy.roles.some(role => role.kind === 'check' && !shownWhole(role.check.run))) return { why: COMMAND_NOT_SHOWN }
   return { policy }
 }
 
-/** The goal fills the first input that is not the brief; the rest keep their defaults. */
+/**
+ * The goal fills the one input the Flow leaves open; a Flow that leaves none open takes it in its first input that is
+ * not the brief, as the window's start does. The rest keep their defaults.
+ */
 const varsFor = (policy: FlowPolicy, goal: string): Readonly<Record<string, string>> => {
-  const primary = policy.inputs.find(input => input.id !== 'brief')
+  const open = policy.inputs.find(input => input.id !== 'brief' && (input.default === undefined || input.default === null))
+  const primary = open ?? policy.inputs.find(input => input.id !== 'brief')
   const vars: Record<string, string> = {}
   for (const input of policy.inputs) if (typeof input.default === 'string') vars[input.id] = input.default
   if (primary) vars[primary.id] = goal
@@ -209,6 +233,10 @@ export class PhoneFlowDoor {
     if (error || preview.token === null) return { key, ...refused('notStartable', error?.text ?? 'This Flow cannot start as it is saved.') }
     if (preview.hostSteps?.length) return { key, ...refused('notStartable', 'This Flow has a step a plugin runs, which starts at the computer.') }
     const policy = preview.compiled.document.format === 'agents' ? preview.compiled.document.flow : saved.policy
+    // As the engine itself would seat it: every seat in a checkout of its own, or one cut from the work it is handed.
+    const shared = policy.base ? undefined : preview.seats.find(seat => !seat.isolate && seat.atPredecessor !== 'always')
+    if (shared) return { key, ...refused('notStartable', `The ${shared.role} seat of this Flow would work in the project’s own folder, so it starts at the computer.`) }
+    if (preview.commands.some(command => !shownWhole(command.run))) return { key, ...refused('notStartable', COMMAND_NOT_SHOWN) }
     const now = this.#ports.now(), expiresAt = now + PREVIEW_TTL_MS
     const slot = this.#slot(device.id, key)
     this.#previews.delete(slot)
@@ -228,12 +256,12 @@ export class PhoneFlowDoor {
       key, expiresAt, machine, project, goal,
       flow: { id: params.flow, revision: params.revision, name: scrub(policy.name, 80) || params.flow },
       seats,
-      checks: preview.commands.map(command => ({ name: scrub(command.role, 60) || 'check', command: command.run })),
+      checks: preview.commands.map(command => ({ name: scrub(command.role, 60) || 'check', command: scrubText(command.run, COMMAND_SHOWN) })),
       person,
       budget: { rounds: (policy.budget ?? DEFAULT_FLOW_BUDGET).rounds, withoutProgress: (policy.budget ?? DEFAULT_FLOW_BUDGET).withoutProgress },
       startsLeft: view.remaining,
       notes: [
-        `It starts a new Team on ${machine}, in its own checkout of ${project}.`,
+        `It starts a new Team on ${machine}. Every seat works in a checkout of its own of ${project}, and the checks run there.`,
         'It runs the saved Flow as it is now. If the Flow changes before you start, you are asked to look again.',
         ...(seats.some(seat => seat.grant === 'publish' || seat.grant === 'merge') ? ['A seat in this Flow may publish or merge, as the Flow was saved.'] : []),
         ...(person.length ? ['A step that is yours to decide waits at the computer, not on this phone.'] : []),
@@ -282,6 +310,13 @@ export class PhoneFlowDoor {
     if (claim.state === 'used') return this.#answerOf(await this.#resolved(device.id, claim.record))
     if (claim.state === 'refused') return { id: '', ...refused(claim.code, claim.problem) }
     this.#previews.delete(slot)
+    // The link proved the phone when the call arrived. It may have been removed, or lost Run, while the Flow was read
+    // and the key admitted: nothing starts for it then, and its count goes back.
+    if (!this.#ports.paired(device.id)) {
+      const gone = refused('failed', 'This phone is no longer allowed to start work on this computer.')
+      await this.#ports.starts.settle(device.id, key, gone, claim.ticket).catch(() => {})
+      return { id: '', ...gone }
+    }
     const name = scrub(device.name, 40)
     try {
       const execution = await this.#ports.start(
@@ -299,6 +334,9 @@ export class PhoneFlowDoor {
         await this.#ports.starts.settle(device.id, key, answer).catch(() => {})
         return answer
       }
+      // Journaled and still running with no Team yet: the desk may finish making it, now or after a restart. The key
+      // stays as starting, so nothing can be started in its place, and a receipt says what it became.
+      if (made?.running) return { id: '', ...refused('failed', STILL_FINISHING) }
       const answer = wireCodeOf(error) === 'refused'
         ? refused('previewGone', PREVIEW_GONE)
         : refused('failed', error instanceof Error ? error.message : '')
@@ -316,15 +354,16 @@ export class PhoneFlowDoor {
     // Under way in this process: it is settled by the start itself, never from here.
     if (this.#starting.has(this.#slot(device, record.key))) return record
     const made = this.#ports.runOfRequest(device, record.key)
-    // Journaled, and its Team not yet made: the desk is still recovering that start, so the key is not settled yet.
-    if (made && !made.goal) return record
-    return this.#ports.starts.settle(device, record.key, made ? { id: made.goal, run: made.id } : { problem: RESTARTED, code: 'failed' })
+    // Journaled, its Team not yet made, and still running: the desk is finishing that start, so the key is not settled
+    // yet. One that stopped with no Team was given up: nothing was started, and the key says so.
+    if (made && !made.goal && made.running) return record
+    return this.#ports.starts.settle(device, record.key, made?.goal ? { id: made.goal, run: made.id } : { problem: RESTARTED, code: 'failed' })
   }
 
   #answerOf(record: PhoneKeyRecord): { readonly id: string; readonly run?: string } & Partial<PhoneStartRefused> {
     if (record.kind !== 'start') return { id: '', ...refused('keyUsed', 'That key was used to stop a Run. Use a new one.') }
     if (record.state === 'started' && record.id && record.run) return { id: record.id, run: record.run }
-    if (record.state === 'starting') return { id: '', ...refused('failed', 'The computer is still finishing this start. Check what became of it in a moment.') }
+    if (record.state === 'starting') return { id: '', ...refused('failed', STILL_FINISHING) }
     return { id: '', problem: record.problem ?? RESTARTED, code: record.code ?? 'failed' }
   }
 

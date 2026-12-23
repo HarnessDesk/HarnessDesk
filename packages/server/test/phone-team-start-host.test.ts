@@ -5,9 +5,10 @@ import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
-import { approvalId, type FlowExecution, type GoalView } from '@harnessdesk/protocol'
+import { approvalId, type FlowExecution, type GoalView, type PhoneTier } from '@harnessdesk/protocol'
 
 import { Host, StateStore } from '../src/index.js'
+import { phoneLinkOff, type PhoneLinkControl } from '../src/phone-link.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
@@ -60,12 +61,20 @@ const desk = async (t: TestContext) => {
   await git(work, 'add', '.')
   await git(work, 'commit', '-q', '-m', 'first')
   await host.call('workspace/open', { path: work })
+  // The phone link as the host sees it: one paired phone that may read, run and answer. A start asks it again, right
+  // before it begins, whether the phone that sent the request is still paired and may still run things.
+  let tiers: readonly PhoneTier[] = ['read', 'run', 'answer']
+  host.attachPhoneLink({
+    state: () => ({ ...phoneLinkOff, enabled: true, deskName: 'Studio', deskId: 'desk-1',
+      devices: [{ id: PHONE.phone, name: 'Jane’s phone', tiers, createdAt: 1, lastSeenAt: null, route: 'nearby' }] }),
+    onChange: () => () => {}, refresh: () => {},
+  } as unknown as PhoneLinkControl)
   const allow = async (mayStart: boolean) => host.call('phone/starts/set', { revision: (await host.call('phone/starts/get', {})).revision, mayStart })
-  return { host, runtime, work, project: basename(work), allow, stateDir }
+  return { host, runtime, work, project: basename(work), allow, stateDir, setTiers: (next: readonly PhoneTier[]) => { tiers = next } }
 }
 
 test('a paired phone starts a saved Flow as a real Team run, stamped as the phone’s, once', async (t) => {
-  const { host, work, project, allow } = await desk(t)
+  const { host, work, project, allow, setTiers } = await desk(t)
 
   // Off until the person turns it on: the snapshot says so, and nothing is listed.
   assert.equal((await host.call('workspace/read', {})).capabilities.startFlow, false)
@@ -87,6 +96,7 @@ test('a paired phone starts a saved Flow as a real Team run, stamped as the phon
   const preview = await host.call('workspace/team/preview', { project, flow: 'fix-and-check', revision: choice.revision, goal, key: KEY, ...PHONE })
   assert.ok(!('code' in preview), JSON.stringify(preview))
   assert.equal(preview.project, project)
+  assert.equal(preview.machine, 'Studio')
   assert.deepEqual(preview.checks, [{ name: 'verify', command: 'node -e 0' }])
   assert.deepEqual(preview.seats[0]?.agent, { name: 'Fake Runtime', model: 'Fake One' }, JSON.stringify(preview.seats))
   assert.ok(!JSON.stringify(preview).includes(work), 'no path of the desk reaches the phone')
@@ -118,6 +128,15 @@ test('a paired phone starts a saved Flow as a real Team run, stamped as the phon
   // A call that names no paired phone is not the phone's door: the window starts Flows its own way.
   await assert.rejects(host.call('workspace/team/preview', { project, flow: 'fix-and-check', revision: choice.revision, goal, key: `${KEY}-w` }), /paired phone/)
   await assert.rejects(host.call('workspace/team/start', { project, flow: 'fix-and-check', goal, key: `${KEY}-w` }), /paired phone/)
+
+  // A phone that lost Run since its request was admitted by the link starts nothing, and the count goes back.
+  setTiers(['read'])
+  assert.ok(!('code' in await host.call('workspace/team/preview', { project, flow: 'fix-and-check', revision: choice.revision, goal, key: `${KEY}-3`, ...PHONE })))
+  const narrowed = await host.call('workspace/team/start', { project, flow: 'fix-and-check', goal, key: `${KEY}-3`, ...PHONE })
+  assert.deepEqual([narrowed.id, narrowed.code], ['', 'failed'])
+  assert.equal((await host.call('flow/executions', { active: false })).length, 1)
+  assert.equal((await host.call('phone/starts/get', {})).started, 1)
+  setTiers(['read', 'run', 'answer'])
 
   // Turning it off refuses the next call at once, and today's plan path goes on as before.
   await allow(false)
@@ -181,6 +200,7 @@ test('the phone reads what the desk recorded: a failed check on the writer’s c
   assert.deepEqual({ run: before.run, team: before.team, flow: before.flow, startedBy: before.startedBy, startedByName: before.startedByName, landing: before.landing },
     { run: started.run, team: started.id, flow: { name: 'Fix and check' }, startedBy: 'phone', startedByName: 'Jane’s phone', landing: 'not-ready' })
   assert.deepEqual(before.checks.map(check => [check.name, check.state, check.exit]), [['verify', 'not-run', null]])
+  assert.deepEqual(before.subject, { commit: null, ...(before.subject.branch ? { branch: before.subject.branch } : {}), candidates: 1 }, 'a checkout that stands where it was cut holds no change yet')
   assert.deepEqual(before.steps.map(step => [step.role, step.kind, step.state]), [['fixer', 'agent', 'running']])
   const listed = (await host.call('workspace/read', {})).items.find(item => item.id === started.id)
   assert.deepEqual(listed?.team?.run, { id: started.run, state: before.state, needs: before.needs.length, fromPhone: true }, 'the list and the page agree')

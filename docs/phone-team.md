@@ -30,17 +30,25 @@ and its own count, and a Run it starts says a phone started it).
    has it; the goal fills a card's title, never a command.
 4. **Attended work, a new Team, a checkout of its own.** A phone start is
    always attended, never continues an earlier Run and never reuses a Team.
-   The engine gives a role its own checkout only where the Flow says so, so the
-   door offers only a Flow whose writing roles say `isolate: true` (or that has
-   a `base`, which always isolates). Work started away from the desk never
-   writes in the project's own checkout. A Flow with a step a plugin runs, a
-   Flow a plugin provides, one in the old format, one with an error, and one
-   that asks for more than a goal all start at the desk: the door answers
-   `notStartable`.
+   Work started away from the desk never touches the project's own checkout,
+   which the person may have open with work of their own in it. The engine
+   gives a role its own checkout only where the Flow says so, and runs a check
+   where the work it follows was written. So the door offers only a Flow whose
+   writing roles say `isolate: true`, whose first step is such a role, and
+   whose checks name no folder of the project (`cwd`); or a Flow with a `base`,
+   which always isolates. At the preview it also refuses a Flow one of whose
+   seats the engine would open in the project's folder. A Flow with a step a
+   plugin runs, a Flow a plugin provides, one in the old format, one with an
+   error, one that asks for more than a goal, and one whose check command a
+   phone is not sent whole (it names a home folder, or holds what reads as a
+   key) all start at the desk: the door answers `notStartable`.
 5. **Tiers.** Listing Flows, reading a Run and its change, and asking what
    became of a key are Read. Previewing, starting and stopping are Run. A
    phone without the tier is refused by the link before the host sees the
-   call. Removing a phone closes its link at once and refuses a new one.
+   call. Removing a phone closes its link at once and refuses a new one, and a
+   start asks once more, right before it begins, whether the phone is still
+   paired and may still run things: one removed while its request was being
+   admitted starts nothing.
 6. **A daily count of its own.** Ten starts a local day by default, taken when
    a start is admitted and given back when that start fails. A start that
    began and then stopped still counts. The plan path is not counted.
@@ -85,20 +93,27 @@ agent wrote in a conversation:
 - a **review** fact: the verdict a seat recorded through the desk's tool, and
   the commit the desk offered it;
 - the **subject**: the commit the Run's change is on now, read from git in the
-  writing seat's checkout. It is null before a writer has committed, while
-  tracked work there is uncommitted, and when a Run has more than one writing
-  checkout.
+  writing seat's checkout. It is null until that seat has committed something
+  (a checkout that stands where it was cut holds no change), while tracked work
+  there is uncommitted, and when a Run has more than one writing checkout.
 
 A check is `passed` only when its latest result has exit status 0, did not time
 out, ran on a clean checkout the desk proved stayed on one commit, and that
 commit is the subject. A result of another commit is `stale`. A seat's own
 advisory run of a check is never the check's result. A review is `stale` when
-the commit it read is not the subject.
+the commit it read is not the subject. A verdict approves only when its word is
+`approve` (or `approved`) and, where the Flow hands the reviewed work to a
+person on recorded evidence, it is the word that rule requires. A request for
+changes is never an approval, whatever rules the Flow routes on it.
 
 Three facts stay three: `checks`, `reviews` and `landing`. `landing` is
 `waiting-for-you` only when every check passed, a role the Flow declares
-independent of a writing role approved the subject, and no review of the
-subject asks for changes. The merge itself is decided at the desk.
+independent of a writing role approved the subject, no review of the subject
+asks for changes, and no round of agents or checks was left unanswered: a Run
+stopped while a reviewer had still to speak, or while a repair it asked for
+was not made, is not ready. The merge itself is decided at the desk. A check's
+command is shown on this page as a thread's text is, without a home path or a
+key.
 
 What a seat asks comes first (`needs`), each with the conversation and the
 request id the phone's existing answer calls take. A Team seat takes allow once

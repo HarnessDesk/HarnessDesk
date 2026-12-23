@@ -10763,14 +10763,21 @@ by passing through that one.
   between the two can still say which it was. A refusal before admission leaves
   the key free, so a Flow edited since the preview is looked at again under the
   same draft.
-- **Only a Flow that isolates its writers.** A Flow's Goal shares the project's
-  checkout unless a role says `isolate`. The person may have that checkout open
-  with work of their own, and they are not there to see it change. The door
-  offers only a Flow whose writing roles have a checkout of their own.
+- **Only a Flow that keeps out of the project's own checkout.** A Flow's Goal
+  shares the project's checkout unless a role says `isolate`, and a check with
+  no writer before it, or with a `cwd`, runs there. The person may have that
+  checkout open with work of their own, and they are not there to see it
+  change. The door offers only a Flow whose writers work apart, that begins
+  with one, and whose checks name no folder; the preview refuses any seat the
+  engine would still open there.
 - **A result is read from records, and the page says which commit.** A phone
   shows less than a desk, so what it shows must not need checking against a
   transcript. A check counts by its recorded exit status and a review by its
-  recorded verdict, each only for the commit the change is on now.
+  recorded verdict, each only for the commit the change is on now. An approval
+  is the plain word, never whatever word a Flow routes on; and a Run that
+  stopped with a round unanswered is not ready, however much was recorded
+  before it stopped. Where the derivation cannot tell, it says not ready and
+  leaves the question to the desk.
 - **Rejected:** forcing every seat of a phone start into its own checkout,
   whatever the Flow says. A reviewer must read the writer's commit, which the
   engine arranges from the Flow's own roles; a second rule beside it would be a

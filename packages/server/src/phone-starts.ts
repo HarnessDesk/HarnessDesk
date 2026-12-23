@@ -25,8 +25,30 @@ import { localDay, type McpStartsClock } from './mcp-starts.js'
 
 /** How long a key is remembered. A phone that was away for a day still gets its answer. */
 export const PHONE_KEY_TTL_MS = 48 * 60 * 60 * 1000
-/** The most keys kept. Far more than a day's starts and stops; the oldest go first. */
-const KEYS_KEPT = 400
+/**
+ * The most start keys kept. A day's admitted starts are at most `PHONE_DAILY_STARTS_MAX`, so the keys of Runs that
+ * were made always fit; past the number it is the oldest failed ones that go.
+ */
+const STARTS_KEPT = 400
+/** The most stop keys kept for one device. A stop is not counted, so its keys never push out a start's. */
+const STOPS_KEPT = 20
+
+/** The keys to keep: none past its time, and a stop's key never in place of a start's. */
+const kept = (keys: readonly PhoneKeyRecord[], now: number): PhoneKeyRecord[] => {
+  const live = keys.filter(record => now - record.at < PHONE_KEY_TTL_MS)
+  const stops = new Map<string, number>()
+  // Newest first, so each device keeps its latest stops.
+  const stopsKept = new Set(live.filter(record => record.kind === 'stop').reverse().filter(record => {
+    const seen = (stops.get(record.device) ?? 0) + 1
+    stops.set(record.device, seen)
+    return seen <= STOPS_KEPT
+  }))
+  const starts = live.filter(record => record.kind === 'start')
+  const over = Math.max(0, starts.length - STARTS_KEPT)
+  // A failed start made nothing; a key that made a Run, or is making one, is the last to be forgotten.
+  const dropped = new Set([...starts.filter(record => record.kind === 'start' && record.state === 'failed'), ...starts.filter(record => record.kind === 'start' && record.state !== 'failed')].slice(0, over))
+  return live.filter(record => record.kind === 'stop' ? stopsKept.has(record) : !dropped.has(record))
+}
 
 export type PhoneKeyRecord =
   | {
@@ -217,8 +239,7 @@ export class PhoneStarts {
       const { next, value } = change(current, at)
       if (next) {
         // Old keys leave as new ones are written, never on a read: a read changes nothing on disk.
-        const kept = next.keys.filter(record => at - record.at < PHONE_KEY_TTL_MS).slice(-KEYS_KEPT)
-        const pruned = { ...next, keys: kept }
+        const pruned = { ...next, keys: kept(next.keys, at) }
         await this.#write(pruned)
         this.#state = pruned
       }
