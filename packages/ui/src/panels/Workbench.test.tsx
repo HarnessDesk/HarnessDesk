@@ -1549,6 +1549,40 @@ it('a page rail floats when the terminal pane the page keeps leaves the column t
   }
 })
 
+it('puts floating Details away only when it covers the keyboard target in a conversation', async () => {
+  const harness = rig(start => ({ ...start, navigation: { ...start.navigation, current: { kind: 'lead' } } }), { windowWidth: 900 })
+  const Page = () => {
+    useWorkDetails('destination:lead', <div>Details</div>)
+    return <div data-live-transcript><a href="/guide">Guide</a><a href="/report">Report</a></div>
+  }
+  const draw = () => act(() => root.render(<StoreProvider store={harness.store}><Workbench sidebar={null} pageActive pages={<Page />} /></StoreProvider>))
+  draw()
+  const shell = container.querySelector<HTMLElement>('[data-slot="fixed-shell"]')!
+  const rail = shell.querySelector('[data-frame-region="rail"]')!
+  const guide = shell.querySelector<HTMLAnchorElement>('a[href="/guide"]')!
+  const report = shell.querySelector<HTMLAnchorElement>('a[href="/report"]')!
+  const previous = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
+  const focus = async (target: HTMLElement, front: Element) => {
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => front })
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+      target.focus()
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    draw()
+  }
+  try {
+    await focus(guide, guide)
+    expect(shell.dataset.railOpen).toBe('true')
+    await focus(report, rail)
+    expect(shell.dataset.railOpen).toBe('false')
+    expect(document.activeElement).toBe(report)
+  } finally {
+    if (previous) Object.defineProperty(document, 'elementFromPoint', previous)
+    else Reflect.deleteProperty(document, 'elementFromPoint')
+  }
+})
+
 it('a floating rail goes on a press outside it and on Escape, as the floating sidebar does, and stays for a press inside (#2175)', () => {
   const harness = rig(start => ({ ...start, navigation: { ...start.navigation, current: { kind: 'lead' } } }), { windowWidth: 900 })
   // A proposal card's Apply in the thread the floating rail lies over, and a control inside the rail itself.

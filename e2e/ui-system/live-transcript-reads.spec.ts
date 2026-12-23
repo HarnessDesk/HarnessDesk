@@ -43,6 +43,37 @@ test('Tab continues from the same link when a streamed reference resolves before
   await expect(transcript.getByRole('link', { name: 'Next', exact: true })).toBeFocused()
 })
 
+test('rewrapping a list keeps the current column of a wide table in view', async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 720 })
+  const reply = await streamingReply(page)
+  const columns = Array.from({ length: 12 }, (_, i) => `Workspace${i + 1}`)
+  const start = [
+    '- Check **the totals** for `today`.',
+    '  | ' + columns.join(' | ') + ' | Details |',
+    '  | ' + columns.map(() => '---').join(' | ') + ' | --- |',
+    '  | ' + columns.map(() => '42').join(' | ') + ' | [Report](/report) |',
+  ].join('\n')
+  await reply(start)
+  const transcript = page.locator('[data-live-transcript]')
+  const table = transcript.locator('[data-table-scroll]')
+  const report = table.getByRole('link', { name: 'Report' })
+  await expect(report).toBeVisible()
+  await page.evaluate(async () => { await document.fonts.ready })
+  await page.keyboard.press('Tab')
+  await report.focus()
+  await expect(report).toBeInViewport({ ratio: 1 })
+  const left = await table.evaluate(el => el.scrollLeft)
+  expect(left).toBeGreaterThan(0)
+  await reply(start + '\n\n- [Next](/next)')
+  const next = transcript.getByRole('link', { name: 'Next', exact: true })
+  await expect(next).toBeVisible()
+  await expect(report).toBeFocused()
+  await expect(report).toBeInViewport({ ratio: 1 })
+  expect(await table.evaluate(el => el.scrollLeft)).toBe(left)
+  await page.keyboard.press('Tab')
+  await expect(next).toBeFocused()
+})
+
 test('rewrapping a list keeps a focused link visible until the reader scrolls away', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 725 })
   const reply = await streamingReply(page)
