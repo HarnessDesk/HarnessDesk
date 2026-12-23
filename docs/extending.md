@@ -169,8 +169,9 @@ other program is refused, for `ctx.shell.run` and `ctx.programs.run` alike.
 
 - A program is a name, as in [`requires`](#what-a-plugin-needs-of-the-computer),
   never a path, and the desk looks it up on its own PATH. A file of that name
-  inside the project is passed over, even where the PATH leads to it. On Windows it is an `.exe` or a `.com`; a `.cmd`
-  or `.bat` file needs `shell: true`.
+  inside the project is passed over, even where the PATH leads to it; when it is
+  the only one, the answer says so. On Windows it is an `.exe` or a `.com`; a
+  `.cmd` or `.bat` file needs `shell: true`.
 - What a named program goes on to start is not checked, and the review says so.
   Many can be told to start another: `sh`, `node` and `make` by design, `git`
   through its settings. Naming one of those is close to `shell: true`.

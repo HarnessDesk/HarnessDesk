@@ -475,17 +475,21 @@ const ownVariables = (owner: RegisteredPlugin, env: Readonly<Record<string, stri
  * Where a program a grant names is: the first of that name on the host's
  * PATH that is in none of `folders`, which the plugin may write to. An entry
  * that is not a full path is passed over too, since it would be read from
- * the folder the program runs in.
+ * the folder the program runs in. With no path, `why` says which it was: a
+ * person told only that it is missing would go and install what they have.
  */
-const namedProgram = (command: string, env: NodeJS.ProcessEnv, folders: readonly string[]): string | null => {
+const namedProgram = (command: string, env: NodeJS.ProcessEnv, folders: readonly string[]): { readonly at: string } | { readonly why: string } => {
+  let inside = false
   const path = Object.entries(env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? ''
   for (const entry of path.split(delimiter)) {
     if (!isAbsolute(entry.replace(/^"(.*)"$/, '$1'))) continue
     // On Windows, only what starts without a shell.
     const found = whichOnPath(command, { env: { PATH: entry, PATHEXT: '.COM;.EXE' } })
-    if (found !== null && !folders.some((folder) => pathWithin(folder, found))) return found
+    if (found === null) continue
+    if (!folders.some((folder) => pathWithin(folder, found))) return { at: found }
+    inside = true
   }
-  return null
+  return { why: inside ? ': the only one on this computer’s PATH is inside the open folder, where a plugin may write' : ' (ENOENT)' }
 }
 
 /** Runs a program for a plugin that declares `shell`. */
@@ -552,8 +556,8 @@ const runProgram = async (
   const env = Object.fromEntries(Object.entries(host.env ?? process.env).filter(([key]) => !/^(?:GH_TOKEN|GITHUB_TOKEN|GIT_ASKPASS|SSH_ASKPASS|GIT_CONFIG.*|GIT_CREDENTIAL.*)$/i.test(key)))
   const program = covers === 'named'
     ? namedProgram(command, env, [root, runtime.workspace.root, cwd].filter((folder) => typeof folder === 'string'))
-    : command
-  if (program === null) return without('', '', `${named} could not be run (ENOENT)`)
+    : { at: command }
+  if ('why' in program) return without('', '', `${named} could not be run${program.why}`)
   const live = own?.output && new LiveOutput(own.output)
   // A program a job started ends with the job's Stop, as well as with its process.
   const jobSignal = currentJobSignal()
@@ -561,7 +565,7 @@ const runProgram = async (
   /* Its own process group, so a stop or a timeout ends what it started too.
      `spawn` rather than `execFile`, which takes no process group and whose
      deadline and signal end the direct child alone. */
-  const child = spawn(program, [...args], {
+  const child = spawn(program.at, [...args], {
     env: withVariables(env, variables),
     ...(cwd ? { cwd } : {}),
     ...(process.platform === 'win32' ? {} : { detached: true }),

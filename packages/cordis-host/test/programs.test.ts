@@ -66,10 +66,12 @@ test('a named program is the one on the host’s own path, never one beside the 
   await symlink(join(project, 'tools', 'render'), join(base, 'jobs', 'render'))
   const inside = host({ programs: ['render'] }, { path: [join(project, 'tools'), join(base, 'jobs'), bin].join(delimiter) })
   assert.equal((await inside.serve(run('render'), undefined) as Ran).stdout, 'render \n')
-  const without = host({ programs: ['render'] }, { path: ['', '.', 'tools', join(project, 'tools')].join(delimiter) })
-  const ran = await without.serve(run('render'), undefined) as Ran
-  assert.equal(ran.exitCode, -1)
-  assert.match(ran.stderr, /^render could not be run \(ENOENT\)$/)
+  const without = async (path: readonly string[]): Promise<Ran> =>
+    await host({ programs: ['render'] }, { path: path.join(delimiter) }).serve(run('render'), undefined) as Ran
+  assert.deepEqual(await without(['', '.', 'tools']), { stdout: '', stderr: 'render could not be run (ENOENT)', exitCode: -1 })
+  const skipped = await without(['', '.', 'tools', join(project, 'tools')])
+  assert.equal(skipped.exitCode, -1)
+  assert.equal(skipped.stderr, 'render could not be run: the only one on this computer’s PATH is inside the open folder, where a plugin may write')
 })
 
 test('without the grant or the proposal nothing runs', posix, async (t) => {
