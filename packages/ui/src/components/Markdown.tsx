@@ -358,6 +358,43 @@ const patchMarkdown = (host: ParentNode, before: ParentNode, after: ParentNode):
   for (const extra of current.slice(next.length)) extra.parentNode!.removeChild(extra)
 }
 
+// A blank line between bullets can wrap prose in a paragraph and shift
+// every following block in that item. Identify the action by what it
+// opens or copies, independently of links resolved elsewhere in the reply.
+const rememberMarkdownFocus = (host: HTMLElement, focused: Element): (() => void) | undefined => {
+  let selector: string
+  let matches: (candidate: HTMLElement) => boolean
+  if (focused.matches('a[href]')) {
+    selector = 'a[href]'
+    const href = focused.getAttribute('href')
+    const label = focused.textContent
+    matches = candidate => candidate.getAttribute('href') === href && candidate.textContent === label
+  } else if (focused.matches('button[data-copy-code]')) {
+    selector = 'button[data-copy-code]'
+    const source = (button: Element) => button.closest('[data-code-block]')?.querySelector('pre code')?.textContent
+    const code = source(focused)
+    matches = candidate => code != null && source(candidate) === code
+  } else if (focused.matches('button[data-copy-table]')) {
+    selector = 'button[data-copy-table]'
+    const table = (button: Element) => button.closest('[data-table-block]')?.querySelector('table')
+    const original = table(focused)
+    matches = candidate => original?.isEqualNode(table(candidate) ?? null) === true
+  } else return undefined
+
+  // A parent gaining a paragraph can replace an entire nested list.
+  // Appending bullets preserves the order of the preceding list items.
+  const item = focused.closest('li')
+  const itemIndex = item ? Array.from(host.querySelectorAll('li')).indexOf(item) : -1
+  const controls = (scope: HTMLElement) => Array.from(scope.querySelectorAll<HTMLElement>(selector))
+    .filter(control => control.closest('li') === scope.closest('li') && matches(control))
+  const index = controls(item && host.contains(item) ? item : host).findIndex(control => control === focused)
+  return () => {
+    if (index < 0 || focused.isConnected || host.ownerDocument.activeElement !== host.ownerDocument.body) return
+    const scope = itemIndex < 0 ? host : host.querySelectorAll('li')[itemIndex]
+    if (scope) controls(scope)[index]?.focus({ preventScroll: true })
+  }
+}
+
 /**
  * A completing reply can replace the node Chromium chose to anchor on.
  * Remember a visible point in the surrounding transcript until the new
@@ -496,18 +533,9 @@ export const Markdown = ({
       const after = host.ownerDocument.createElement('template')
       before.innerHTML = previous.html
       after.innerHTML = markup
-      // A blank line between bullets can wrap a previously bare link in
-      // a paragraph. Restore only that same link in this reply, even if
-      // its address and label occur more than once.
-      const link = focused instanceof HTMLAnchorElement ? focused : null
-      const index = link ? [...host.querySelectorAll('a[href]')].indexOf(link) : -1
+      const restoreFocus = focused && rememberMarkdownFocus(host, focused)
       patchMarkdown(host, before.content, after.content)
-      if (link && index >= 0 && !link.isConnected && host.ownerDocument.activeElement === host.ownerDocument.body) {
-        const replacement = host.querySelectorAll<HTMLAnchorElement>('a[href]')[index]
-        if (replacement && replacement.getAttribute('href') === link.getAttribute('href') && replacement.textContent === link.textContent) {
-          replacement.focus({ preventScroll: true })
-        }
-      }
+      restoreFocus?.()
     } else {
       host.innerHTML = markup
     }

@@ -62,6 +62,18 @@ const click = async (): Promise<void> => {
 }
 
 describe('tables in prose', () => {
+  it('keeps focus on the same table when a list gains paragraph wrappers', () => {
+    const start = '- Results\n  ' + TABLE.replaceAll('\n', '\n  ')
+    render(start)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    copyButton()!.focus()
+    expect(document.activeElement).toBe(copyButton())
+    render(start + '\n\n- Next step')
+    expect(container.querySelector('li > p')?.textContent).toBe('Results')
+    expect(copyButton()).not.toBeNull()
+    expect(document.activeElement).toBe(copyButton())
+  })
+
   it('gives a table a copy button titled Copy table', () => {
     render(TABLE)
     expect(copyButton()?.getAttribute('title')).toBe('Copy table')

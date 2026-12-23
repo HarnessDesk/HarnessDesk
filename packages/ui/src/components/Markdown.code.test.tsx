@@ -55,6 +55,20 @@ describe('fenced code in prose', () => {
     expect(container.textContent).toContain('The last paragraph.')
   })
 
+  it('keeps keyboard focus on the same code when a list gains paragraph wrappers', () => {
+    const start = '- First step\n  ```sh\n  npm test\n  ```'
+    render(start, true)
+    const copy = container.querySelector<HTMLButtonElement>('li [data-copy-code]')!
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    copy.focus()
+    expect(document.activeElement).toBe(copy)
+    render(start + '\n\n- Next step', true)
+    expect(container.querySelector('li > p')?.textContent).toBe('First step')
+    const updated = container.querySelector('li [data-copy-code]')
+    expect(updated).not.toBeNull()
+    expect(document.activeElement).toBe(updated)
+  })
+
   it('draws the named language and a copy action in a header', () => {
     render('```ts\nconst opened = true\n```')
 

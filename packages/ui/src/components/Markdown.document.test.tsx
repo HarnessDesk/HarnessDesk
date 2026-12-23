@@ -62,18 +62,41 @@ it('agent output still takes a lone newline as a line break', () => {
   expect(container.querySelectorAll('br').length).toBeGreaterThan(0)
 })
 
-it('keeps the same list link focused when a second bullet changes the paragraph wrappers', () => {
+it.each([
+  ['an earlier duplicate', '[Guide](https://example.com/guide)', ''],
+  ['a newly resolved reference', 'See [details][ref].', '\n\n[ref]: https://example.com/details'],
+])('keeps the list link focused when loose paragraphs follow %s', (_, prefix, suffix) => {
   const link = '[Guide](https://example.com/guide)'
-  const start = link + '\n\n- ' + link
+  const start = prefix + '\n\n- ' + link
   render(<Markdown text={start} streaming />)
   const first = container.querySelector<HTMLAnchorElement>('li > a')!
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
   first.focus()
   expect(document.activeElement).toBe(first)
-  render(<Markdown text={start + '\n\n- More details'} streaming />)
+  render(<Markdown text={start + '\n\n- More details' + suffix} streaming />)
+  expect(container.querySelectorAll('a')).toHaveLength(2)
   const updated = container.querySelector('li > p > a')
   expect(updated).not.toBeNull()
   expect(document.activeElement).toBe(updated)
+})
+
+it('distinguishes identical links in the same list item when it gains a paragraph', () => {
+  const link = '[Guide](https://example.com/guide)'
+  const start = '- ' + link + ' and ' + link
+  render(<Markdown text={start} streaming />)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+  container.querySelectorAll<HTMLAnchorElement>('li > a')[1]!.focus()
+  render(<Markdown text={start + '\n\n- More details'} streaming />)
+  expect(document.activeElement).toBe(container.querySelectorAll('li > p > a')[1])
+})
+
+it('keeps focus inside a nested list when its parent gains a paragraph', () => {
+  const start = '- Parent\n  - [Guide](https://example.com/guide)'
+  render(<Markdown text={start} streaming />)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+  container.querySelector<HTMLAnchorElement>('li li a')!.focus()
+  render(<Markdown text={start + '\n\n- Another parent'} streaming />)
+  expect(document.activeElement).toBe(container.querySelector('li li a'))
 })
 
 it('does not transfer keyboard focus to a replacement destination with the same label', () => {
