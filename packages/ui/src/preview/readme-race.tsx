@@ -24,14 +24,17 @@ const LANE_BY_PROFILE = Object.fromEntries(
 ) as Readonly<Record<string, keyof typeof README_RACE_URLS>>
 const laneFor = (profile: string): keyof typeof README_RACE_URLS | undefined =>
   Object.hasOwn(LANE_BY_PROFILE, profile) ? LANE_BY_PROFILE[profile] : undefined
-const BRIEF = 'Build a side-scrolling runner game that plays itself, in one file.'
+const BRIEF = 'Build a 3D game that plays itself, in the browser.'
+/* Both games, both closing messages and the judge's words come from one real run of this brief, shortened. */
 const ANSWERS = [
-  'Moonberry Express is in index.html: a courier hare runs pastel parallax gardens under a drifting sky-whale, collecting glowing berries on a seeded autopilot.',
-  'Lantern Hop is in index.html: a paper-lantern creature runs a dusk forest that turns to night and dawn, hopping thorns and collecting fireflies.',
+  'Sky Rally: a self-flying stunt plane races through golden rings, dodges pylons, and performs barrel rolls over an alpine lake.',
+  'Ninth Wave: an axolotl in a yellow raincoat surfs one endless giant wave. It dodges rocks and kraken arms, launches spinning airs off the lip, and rides barrels that open under a different sky each time.',
 ]
-const VERDICT = 'Moonberry Express reads clearest at tile size, and both pass every check.'
+const VERDICT = 'Picked Ninth Wave over Sky Rally for stronger originality, expressive autopilot…'
 const RUNTIMES = README_RACE_RUNTIMES
-const MODELS = [{ id: 'model-a', displayName: 'Sol' }, { id: 'model-b', displayName: 'Opus' }, { id: 'model-c', displayName: 'Auto' }]
+/** A placeholder account: this page is a public picture, and the sidebar's footer names who new sessions run as. */
+const ACCOUNTS = Object.fromEntries(RUNTIMES.map(one => [one.id, { signedIn: true, accounts: [{ kind: 'oauth', label: 'dev@example.com', email: 'dev@example.com' }] }])) as unknown as AppSnapshot['accountsByRuntime']
+const MODELS = [{ id: 'model-a', displayName: 'Astra 6.3' }, { id: 'model-b', displayName: 'Opus 5.6' }, { id: 'model-c', displayName: 'Auto' }]
 
 export type RaceStage = 0 | 1 | 2 | 3
 type Stage = RaceStage
@@ -59,6 +62,18 @@ const withStage = (base: AppSnapshot, picked: AppSnapshot, stage: Stage): Partia
   return { sessions, teams: source.teams, goals: source.goals, flowExecutions: source.flowExecutions, boardEvidence: source.boardEvidence }
 }
 
+/** The fixture's judge reviews the first attempt and the second fails its check; in this race both held and the second was picked. */
+const pickSecond = (snapshot: AppSnapshot): AppSnapshot => ({ ...snapshot, boardEvidence: new Map([...snapshot.boardEvidence].map(([room, evidence]) => {
+  const second = evidence.cards.find(card => card.card === 2)?.facts.find(view => view.record.fact.kind === 'diff')?.record
+  if (second?.fact.kind !== 'diff') return [room, evidence]
+  const { checkout, fact: { to } } = second
+  return [room, { ...evidence, cards: evidence.cards.map(card => ({ ...card, facts: card.facts.map(view => {
+    const fact = view.record.fact
+    if (fact.kind === 'review' && card.card === 5) return { ...view, record: { ...view.record, checkout, fact: { ...fact, at: to } } }
+    return fact.kind === 'check' ? { ...view, record: { ...view.record, fact: { ...fact, exit: 0, tail: 'Tests passed' } } } : view
+  }) })) }]
+})) })
+
 /** The Flow's revision is a short placeholder, so the Run's facts read as a revision and not a run of one character. */
 const REVISION = '3f9a1c'
 const shortRevision = (snapshot: AppSnapshot): AppSnapshot => ({ ...snapshot,
@@ -76,19 +91,21 @@ export const raceStore = (theme: 'light' | 'dark'): Patchable & { stage: (stage:
   }, snapshot.workbench)
   /* The Board's cards keep their recorded attempt titles; name them for this brief. */
   const named = (snap: AppSnapshot): Pick<AppSnapshot, 'teams' | 'goals'> => {
-    const rename = <T extends { intents: readonly { id: number; title: string; note?: string | null }[]; name?: string; root?: string }>(team: T): T => ({ ...team, name: 'Runner game comparison', root: PREVIEW_ROOT,
+    const rename = <T extends { intents: readonly { id: number; title: string; note?: string | null }[]; name?: string; root?: string }>(team: T): T => ({ ...team, name: '3D game comparison', root: PREVIEW_ROOT,
+      /* The Seats go by the agents' names in the picture. */
+      nicknames: Object.fromEntries(SIDE_BY_SIDE_KEYS.slice(0, RUNTIMES.length).map((key, index) => [key, RUNTIMES[index]!.name])),
       intents: team.intents.map(card => card.id <= 2 ? { ...card, title: BRIEF.replace(/\.$/, '') }
         : card.id === 5 && card.note ? { ...card, note: VERDICT } : card) })
     return {
       teams: new Map([...snap.teams].map(([id, team]) => [id, rename(team)])),
       goals: new Map([...snap.goals].map(([id, goal]) => [id, { ...goal, board: goal.board ? rename(goal.board) : goal.board,
-        goal: { ...goal.goal, sentence: 'Runner game comparison', root: PREVIEW_ROOT } }])),
+        goal: { ...goal.goal, sentence: '3D game comparison', root: PREVIEW_ROOT } }])),
     }
   }
-  const pickedNamed = shortRevision({ ...snapshot, ...named(snapshot) })
+  const pickedNamed = pickSecond(shortRevision({ ...snapshot, ...named(snapshot) }))
   /* "Before" is recorded without browsers; keep this Team's checkouts so each tile keeps its lane. */
   const beforeNamed = shortRevision({ ...before, ...named(before), goals: new Map([...named(before).goals].map(([id, goal]) => [id, { ...goal, members: pickedNamed.goals.get(id)?.members ?? goal.members }])) })
-  picked.patch({ theme, runtimes: RUNTIMES, models: MODELS.map(model => ({ ...snapshot.models[0]!, ...model, description: '' })), workbench,
+  picked.patch({ theme, accountsByRuntime: ACCOUNTS, usage: [], runtimes: RUNTIMES, models: MODELS.map(model => ({ ...snapshot.models[0]!, ...model, description: '' })), workbench,
     ...withStage(beforeNamed, pickedNamed, 0) })
   const peers = picked.teamPeers.bind(picked)
   const catalog = MODELS.map(model => ({ ...snapshot.models[0]!, id: model.displayName, displayName: model.displayName, description: '' }))
