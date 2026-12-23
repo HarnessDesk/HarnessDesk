@@ -23,15 +23,15 @@ export const keepFocusVisible = (focused: Element): ((target: HTMLElement) => vo
   const view = scroller.getBoundingClientRect()
   const before = focused.getBoundingClientRect()
   const horizontal = '[data-table-scroll], pre[data-scroll-affordance]'
-  const table = focused.closest<HTMLElement>(horizontal)
-  const columns = table?.getBoundingClientRect()
-  const left = table?.scrollLeft
+  const previous = focused.closest<HTMLElement>(horizontal)
+  const columns = previous?.getBoundingClientRect()
+  const left = previous?.scrollLeft
   const visible = visibleInTranscript(before, view, columns)
   return target => {
     if (target !== scroller.ownerDocument.activeElement || !scroller.contains(target)) return
     // Rewrapping a list can replace the table or code scroller itself.
     const current = target.closest<HTMLElement>(horizontal)
-    if (current && current !== table && left !== undefined) current.scrollLeft = left
+    if (current && current !== previous && left !== undefined) current.scrollLeft = left
     if (!visible) return
     const box = target.getBoundingClientRect()
     const edge = scroller.getBoundingClientRect()
@@ -40,12 +40,16 @@ export const keepFocusVisible = (focused: Element): ((target: HTMLElement) => vo
       const bounds = current.getBoundingClientRect()
       const start = bounds.left - box.left + ring
       const end = box.right - bounds.right + ring
-      if (start > 0 && box.left - bounds.left < before.left - columns.left) current.scrollLeft -= Math.ceil(start)
+      if (box.width + 2 * ring > bounds.width) current.scrollLeft += (box.left - bounds.left) - (before.left - columns.left)
+      else if (start > 0 && box.left - bounds.left < before.left - columns.left) current.scrollLeft -= Math.ceil(start)
       else if (end > 0 && box.right - bounds.right > before.right - columns.right) current.scrollLeft += Math.ceil(end)
     }
     const above = edge.top - box.top + ring
     const below = box.bottom - edge.bottom + ring
-    if (above > 0 && box.top - edge.top < before.top - view.top) scroller.scrollTop -= Math.ceil(above)
+    // A long snippet cannot fit. Keep the same lines on screen instead of
+    // scrolling all the way to its last line when the list above it grows.
+    if (box.height + 2 * ring > edge.height) scroller.scrollTop += (box.top - edge.top) - (before.top - view.top)
+    else if (above > 0 && box.top - edge.top < before.top - view.top) scroller.scrollTop -= Math.ceil(above)
     else if (below > 0 && box.bottom - edge.bottom > before.bottom - view.bottom) scroller.scrollTop += Math.ceil(below)
   }
 }
