@@ -50,6 +50,12 @@ test('wording uses the shared plugin sentence and refuses unsafe fallback senten
   }
   assert.equal(doingSentence({ kind: 'thinking' }), 'Thinking')
 })
+test('a plan tool reads as updating the plan, whatever its agent calls it', () => {
+  for (const name of ['mcp__desk__todo_write', 'TodoWrite', 'update_plan', 'create_plan']) {
+    assert.equal(doingSentence(seatDoing(tool(name))), 'Updating the plan', name)
+    assert.equal(doingSentence(seatDoing(tool(name)), new Map([['todo_write', 'Set the task list']])), 'Updating the plan', name)
+  }
+})
 test('in-flight item is the newest live action in the current live turn', () => {
   assert.equal(typeof inFlightItem, 'function', 'protocol exposes inFlightItem')
   const first = tool('Read', { path: 'src/a.ts' })

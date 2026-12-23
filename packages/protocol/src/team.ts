@@ -180,6 +180,13 @@ export interface Intent {
   /** Host-only ownership baseline and release time retained on release, never sent over the wire. */
   readonly previousClaim?: (IntentClaim & { readonly releasedAt?: number }) | null
   /**
+   * What the finishing claim's `dirtyPaths` held, kept once the card is done so
+   * a later review can still tell a file that was there before the work from
+   * work left out of its commit. Host-only like the snapshot it comes from;
+   * absent when there was nothing, and gone once the card is anything but done.
+   */
+  readonly finishedBeside?: readonly string[]
+  /**
    * The conversation that deliberately blocked the card; absent on a person's
    * block. `forPerson` is that agent saying only a person can unblock it — a
    * Flow then waits for the person instead of handing the card back.

@@ -36,6 +36,7 @@ import type {
 import {
   evidenceRecordOf, FINDING_TEXT_LIMIT, FINDING_TITLE_LIMIT, isRelativePath, isSha, mintId, type StoredLine,
 } from '../evidence/records.js'
+import { committedSince } from '../evidence/revision.js'
 import type { CardHint, StoreRead } from '../evidence/store.js'
 import type { FindingsGate, FlowSubject } from '../flow-evidence.js'
 import type { FindingRunSnapshot, ReviewPacketPin, RunDecisionOps } from '../flow-execution.js'
@@ -199,7 +200,14 @@ export interface FindingsPort {
   /** The project a Goal's facts are kept under. */
   projectOf(goal: string): Promise<string>
   /** A checkout's committed head now, and whether it holds uncommitted changes. */
-  headOf(cwd: string): Promise<{ readonly at: string | null; readonly dirty: boolean }>
+  headOf(cwd: string): Promise<{
+    readonly at: string | null
+    readonly dirty: boolean
+    readonly dirtyPaths?: readonly string[] | null
+    readonly trackedDirty?: boolean
+  }>
+  /** What was already dirty in a card's checkout when it was claimed (`IntentClaim.dirtyPaths`). */
+  dirtyPathsOf?(goal: string, card: number): readonly string[] | null | undefined
   now(): number
   /** How a later review's delta is read; the real repository reader unless a test supplies its own. */
   readonly repairPacket?: typeof repairPacket
@@ -712,7 +720,7 @@ export class FindingsPlane {
         if (view.origin.run !== bound.run && view.origin.goal === caller.goal) throw new Error('This finding belongs to another run on this Goal.')
         if (view.sequence !== input.expected && !journaled) throw new Error(STALE(view.sequence))
         const head = await this.#port.headOf(caller.seat.checkout.cwd)
-        if (!head.at || head.dirty || !isSha(head.at)) throw new Error('Commit the repair before recording it.')
+        if (!head.at || !committedSince(head, this.#port.dirtyPathsOf?.(caller.goal, input.intent)) || !isSha(head.at)) throw new Error('Commit the repair before recording it.')
         const last = ledger.records.filter((record) => record.fact.kind === 'finding' && record.fact.id === view.id).at(-1)!
         return this.#reuse(journaled, {
           id: mintId(),

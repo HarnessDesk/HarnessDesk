@@ -908,7 +908,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
  */
 export const cardsForWire = (intents: readonly Intent[]): readonly Intent[] =>
   intents.map((intent) => {
-    const { previousClaim: _previousClaim, ...publicIntent } = intent
+    const { previousClaim: _previousClaim, finishedBeside: _finishedBeside, ...publicIntent } = intent
     if (!intent.claim) return publicIntent
     const { dirtyPaths: _dirtyPaths, cwd: _cwd, checkoutMark: _checkoutMark, ...claim } = intent.claim
     return { ...publicIntent, claim }
@@ -1374,16 +1374,17 @@ export class Team {
   }
 
   /**
-   * A claimed card's own dirty-paths snapshot, straight off the stored
-   * claim — never through `stateFor`, which strips it (`cardsForWire`)
-   * before a board becomes a wire result. The one caller is
-   * `FlowExecutions.refuseDirty`, which needs the raw snapshot to diff a
-   * checkout's dirt now against dirt at claim time. `undefined` for a claim
+   * A card's own dirty-paths snapshot, straight off the stored claim, or what
+   * a finished card kept of it (`Intent.finishedBeside`) — never through
+   * `stateFor`, which strips it (`cardsForWire`) before a board becomes a
+   * wire result. Its callers diff a checkout's dirt now against dirt at claim
+   * time: a finish, a commit, a review and a recorded repair. `undefined` for a claim
    * written before this existed, exactly as `stateFor` would have answered
    * for the same card before this method existed.
    */
   dirtyPathsOf(room: string, card: number): readonly string[] | null | undefined {
-    return this.#boards.get(room)?.intents.find((intent) => intent.id === card)?.claim?.dirtyPaths
+    const found = this.#boards.get(room)?.intents.find((intent) => intent.id === card)
+    return found?.claim ? found.claim.dirtyPaths : found?.finishedBeside
   }
 
   /** Historical display data copied into a Goal document; never a membership source. */

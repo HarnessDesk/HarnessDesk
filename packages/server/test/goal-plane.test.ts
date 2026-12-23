@@ -176,6 +176,14 @@ test('GoalPlane.view keeps a claim whole, dirtyPaths included — installProject
   const releasedWire = goalViewForWire(releasedView).board.intents[0]!
   assert.equal('previousClaim' in releasedWire, false, 'while released, before any reclaim')
 
+  const again = proof.store.read('g1')
+  await proof.store.save({ ...again,
+    board: { ...again.board, intents: [intent(1, { state: 'done', claim: null, finishedBeside: ['.env', 'notes.md'] })] },
+    goal: { ...again.goal, revision: again.goal.revision + 1 },
+  }, again.goal.revision)
+  const doneView = await proof.plane.view('g1')
+  assert.deepEqual(doneView.board.intents[0]!.finishedBeside, ['.env', 'notes.md'], 'control: host keeps it on the finished card')
+  assert.equal('finishedBeside' in goalViewForWire(doneView).board.intents[0]!, false, 'and it never leaves the host')
 })
 
 test('creation persists an empty Goal without seating; dependency waits still allow a sentence edit', async () => {

@@ -530,6 +530,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     const seat = refusalAtSeat(one, compiled.flow, flow.seats)
     return seat ? [{ problem: one, seat }] : []
   }) : []
+  const seatsRefused = [...new Set(atSeat.map(entry => entry.seat.label))].join(' and ')
   const listed = errors.filter(one => !atSeat.some(entry => entry.problem === one))
   const refusals = listed.filter(one => one.confirm?.kind !== 'independent')
   /** Each unreadable role gets its own confirmation. */
@@ -582,7 +583,10 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
     // A refusal its seat's row already says is named by that seat, in a line that fits beside Start. The question,
     // beside a refusal, is named after it, never repeated here (UX round 12-15).
     : refusals.length ? `${refusals[0]!.text.split('\n').join(' ')}${refusals.length > 1 ? ` (and ${refusals.length - 1} more above)` : ''}`
-    : atSeat.length ? `Choose another agent for ${[...new Set(atSeat.map(entry => entry.seat.label))].join(' and ')}.`
+    // With one agent on the desk there is no other to choose, so it says where one comes from and what else works (#2852).
+    : atSeat.length ? snapshot.runtimes.length === 1
+      ? `This Flow needs another agent for ${seatsRefused}. Add one in Settings › Runtimes, or change the Flow.`
+      : `Choose another agent for ${seatsRefused}.`
     : asks.length ? ANSWER_FIRST
     : !startable ? 'Resolve the dry-run requirements first.' : null
   const choosePlainTeam = (): void => {

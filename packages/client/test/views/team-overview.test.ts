@@ -344,6 +344,13 @@ describe('teamOverview', () => {
     assert.partialDeepStrictEqual(result.seats[0], { doing: 'Edited src/next.ts', since: 250 })
   })
 
+  it('names a file from the folder the seat works in, and one outside it whole', () => {
+    const line = (path: string) => teamOverview(input({ seats: [seat('Alpha', { session: session('Alpha', [tool('Read', { path }, { startedAt: 270 })]) })] })).seats[0]?.doing
+    assert.equal(line('/project/src/next.ts'), 'Read src/next.ts')
+    assert.equal(line('/project-two/src/next.ts'), 'Read /project-two/src/next.ts')
+    assert.equal(line('/project'), 'Read /project')
+  })
+
   it('never puts shell command text, URLs or environment values in the doing line', () => {
     const calls: AgentItem[] = [
       { id: itemId('command'), type: 'command', command: 'TOKEN=private-value curl https://example.com', cwd: '/project', origin: 'agent', status: 'inProgress', actions: [] },

@@ -534,3 +534,32 @@ it('in a new conversation, gives up the model\'s spare place before any name fol
     words.mockRestore()
   }
 })
+
+it('counts a model name that grew while the model was fitted, instead of taking the room from the folder', () => {
+  const folds = (grows: boolean): string => {
+    draw(1000)
+    const modelTrack = container.querySelector<HTMLElement>('[data-composer-track="model"]')!
+    let words = 0
+    const says = (to: number): void => {
+      words = to
+      const box = (): DOMRect => ({ left: 0, right: words, width: words } as DOMRect)
+      modelTrack.getBoundingClientRect = box
+      model().getBoundingClientRect = box
+    }
+    const place = tokenValue('--hd-composer-track-model')
+    says(grows ? place : place + 24)
+    resize(1000)
+    // Narrow enough that the model is fitted, wide enough for the shorter
+    // name to leave the permission chip its chevron.
+    resize(foldThreshold('permissions', 'tight'))
+    expect(modelTrack.hasAttribute('data-fitted')).toBe(true)
+    says(place + 24)
+    resize(width)
+    return [...container.querySelectorAll<HTMLElement>('[data-composer-track]')]
+      .map((track) => `${track.dataset.composerTrack}:${track.hasAttribute('data-tight') ? 'tight' : track.hasAttribute('data-folded') ? 'folded' : ''}`)
+      .join(' ')
+  }
+  const longFromTheStart = folds(false)
+  expect(longFromTheStart).toContain('permissions:tight')
+  expect(folds(true)).toBe(longFromTheStart)
+})

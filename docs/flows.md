@@ -1207,7 +1207,9 @@ failure is a *no-match* a later fallback rule may still take. Neither is
 silent: a run waiting on evidence says in its status which rule waits and for
 what, and a run that ends because no rule applied says which guarded rule did
 not and why. A writer whose checkout has uncommitted changes waits rather than
-being left out. A card
+being left out. An untracked file that was there before the writer's card was
+claimed is not such a change, so a project with a folder git was never told to
+ignore can still be reviewed; a changed tracked file always is. A card
 may name what authorized it — `{{evidence.review.at}}`, say — and a field
 the facts do not settle to one value stops the run before any card is
 added.

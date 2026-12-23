@@ -62,6 +62,11 @@ Every change is listed below.
 - When you deny a request with a reason, an agent that takes messages during a turn gets the reason right away.
 - A reason typed for a deny goes with it when you click the deny button, not only with Enter.
 - Undoing a turn on a computer without Git says that Git is not installed.
+- The project's name in the message box is no longer cut short after the model's label grows.
+- With only one agent added, New Team says how to get the second one a review needs.
+- A Team's review can finish in a project that already had untracked files, such as a dependency folder git was never told to ignore. The reviewer used to stop and leave the run waiting for you.
+- In a Team's Flow, a file is named from the project's folder instead of by its whole path, and the word on a returning arrow no longer covers what a working step is doing. An agent setting its task list reads as "Updating the plan", not the tool's name.
+- When a Team brings one attempt to approve or merge, it arrives chosen, so only the answer is left to pick.
 - New Team no longer picks a reviewer that is not installed.
 - Open conversation on a stopped seat opens that seat's conversation.
 - Long folder, branch, Agent and Flow names stay on one line in the side panel and show whole on hover.

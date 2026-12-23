@@ -131,6 +131,18 @@ it('says the outcome word of a rule on its line, and marks a loop\'s word as a r
   expect(words.map(word => word.querySelector('[data-slot="flow-route-label"]')?.getAttribute('title'))).toEqual(['passes', 'approve', 'request-changes', 'landed'])
 })
 
+it('keeps the way back and its word under the line a working step shows', async () => {
+  // Two steps close together and a long word: there is no room for it between the cards, only under them.
+  const flow = policy([agent('write'), agent('review')], [rule('r1', 'write', 'review'), rule('r2', 'review', 'write', ['request-changes or approve with findings left open'])])
+  const model = flowModel(flow)
+  await act(async () => root.render(<FlowGraph model={model} overlay={{ steps: new Map(), rules: new Map() } as never} />))
+  const y = (el: HTMLElement): number => Number(/translate\([-.\d]+px, ?([-.\d]+)px\)$/.exec(el.style.transform)?.[1])
+  const cardBottom = Math.max(...[...container.querySelectorAll<HTMLElement>('.react-flow__node')].map(el => y(el) + 130))
+  const word = [...container.querySelectorAll<HTMLElement>('[data-slot="flow-word"]')].find(el => el.hasAttribute('data-retry'))!
+  expect(word.style.transform).toContain('translate(-50%, 0)')
+  expect(y(word)).toBeGreaterThanOrEqual(cardBottom + 32)
+})
+
 it('draws no word for a rule nothing guards', async () => {
   await draw(policy([agent('write'), agent('review')], [rule('r1', 'write', 'review')]))
   expect(container.querySelectorAll('[data-slot="flow-word"]')).toHaveLength(0)

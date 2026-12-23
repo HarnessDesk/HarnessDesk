@@ -84,10 +84,12 @@ export const findingsRig = async (
     readonly sighted?: boolean
     /** A flow of this test's own, in place of the fix-and-review one. */
     readonly flow?: string
+    /** Untracked paths already in the checkout before the run starts, so every claim's snapshot holds them. */
+    readonly untracked?: readonly string[]
   } = {},
 ): Promise<FindingsRig> => {
   const rig = await goalRig(t)
-  rig.heads.set('/repo', { at: SHA1, dirty: false })
+  rig.heads.set('/repo', options.untracked ? { at: SHA1, dirty: true, dirtyPaths: options.untracked, trackedDirty: false } : { at: SHA1, dirty: false })
   const store = new EvidenceStore(join(rig.dir, 'evidence'))
   const out = {
     rig, store, appendHook: null, packetRefusal: null, goal: '', run: '', onPlane: null, goalClosed: null,
@@ -132,6 +134,7 @@ export const findingsRig = async (
     goalClosed: () => out.goalClosed,
     projectOf: async () => '/repo',
     headOf: async (cwd) => rig.heads.get(cwd) ?? { at: null, dirty: false },
+    dirtyPathsOf: (goal, card) => rig.team.dirtyPathsOf(goal, card),
     // The rig's checkouts are not repositories: a later review's delta is the one a test scripts.
     repairPacket: async (input) => {
       if (out.packetRefusal) throw new Error(out.packetRefusal)

@@ -40,6 +40,8 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const diffButton = useRef<HTMLButtonElement>(null)
   const mergeButton = useRef<HTMLButtonElement>(null)
   const [feedback, setFeedback] = useState('')
+  // An attempt that arrived chosen stays short until it is pressed, so the answers under it are in view.
+  const [readWhole, setReadWhole] = useState(false)
   const [reviewDialog, setReviewDialog] = useState<{
     readonly run: string
     readonly mode: 'review' | 'answer'
@@ -104,9 +106,12 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     void store.flowReviewCandidates(role.run, intent.id).then(candidates => {
       if (!live) return
       const remembered = rememberedAttempts.get(store)
-      const selection = remembered?.run === role.run && remembered?.card === intent.id
-        ? candidates.find(candidate => sameCandidate(candidate, remembered.attempt)) : undefined
-      setReviewDialog(was => ({ ...was, candidates, selected: (selection ?? candidates.find(candidate => candidate.recommended))?.id ?? null, loading: false }))
+      const dismissed = remembered?.run === role.run && remembered?.card === intent.id ? remembered.attempt : undefined
+      const selection = dismissed && candidates.find(candidate => sameCandidate(candidate, dismissed))
+      // One attempt is no choice: it arrives chosen, and only the answer is asked for. Not when the person had chosen
+      // it and it has changed since: they choose the new one themselves.
+      const only = candidates.length === 1 && !dismissed ? candidates[0] : undefined
+      setReviewDialog(was => ({ ...was, candidates, selected: (selection ?? candidates.find(candidate => candidate.recommended) ?? only)?.id ?? null, loading: false }))
     }).catch((error: unknown) => {
       if (live) setReviewDialog(was => ({ ...was, loading: false, error: error instanceof Error && error.message ? error.message : 'The host could not load review candidates.' }))
     })
@@ -256,6 +261,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
                   const live = attempt?.claim ? snapshot.sessions.get(sessionKey(attempt.claim.runtime, attempt.claim.sessionId as SessionId)) : undefined
                   const model = modelOf(candidate.card, live?.settings?.model ?? undefined)
                   const chosen = reviewDialog.selected === candidate.id
+                  const whole = chosen && (readWhole || reviewDialog.candidates.length > 1)
                   const where = `${candidate.at} · ${candidate.branch ?? 'detached'}`
                   const evidenceIds = new Set(candidate.evidence)
                   const checkFacts = (snapshot.boardEvidence.get(room)?.cards.flatMap((one) => one.facts) ?? [])
@@ -280,7 +286,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
                         : answered
                           ? <>
                             {/* Enough of each answer to compare them; the chosen one whole, scrolled with the dialog. */}
-                            <Text as="div" role="muted" {...(chosen ? {} : { lines: 6 })} data-attempt-answer="" data-whole={chosen ? '' : undefined} title={where}>{sanitizeText(answered)}</Text>
+                            <Text as="div" role="muted" {...(whole ? {} : { lines: 6 })} data-attempt-answer="" data-whole={whole ? '' : undefined} title={where}>{sanitizeText(answered)}</Text>
                             {/* Ids that tell attempts apart stay, after the answer; the same commit on every row tells nothing. */}
                             {!sameCommit && <Text as="div" role="meta" truncate title={where}>{shortSha(candidate.at)} · {candidate.branch ?? 'detached'}</Text>}
                           </>
@@ -291,7 +297,10 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
                       tabStop={!reviewDialog.selected && index === 0}
                       autoFocus={reviewDialog.selected ? chosen : index === 0}
                       disabled={reviewDialog.pending}
-                      onClick={() => setReviewDialog({ ...reviewDialog, selected: candidate.id, ...(role.unchanged ? { answer: null } : {}), error: null })}
+                      onClick={() => {
+                        setReadWhole(true)
+                        setReviewDialog({ ...reviewDialog, selected: candidate.id, ...(role.unchanged ? { answer: null } : {}), error: null })
+                      }}
                     />
                   )
                 })}

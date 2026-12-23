@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { FlowPreview } from '@harnessdesk/protocol'
 import { test } from 'node:test'
@@ -44,6 +44,31 @@ test('independent review with every Seat working inside its brief: each completi
   // Nothing re-opened a finished card: no card was handed a second order after it was done.
   const reordered = done.operations.filter((one) => one.kind === 'turn' && one.state !== 'finished' && one.state !== 'prepared')
   assert.deepEqual(reordered, [])
+})
+
+test('a write-and-review run finishes in a project that had an untracked folder before it began', E2E, async (t) => {
+  const d = await desk(t)
+  // An installed dependency folder nobody told git to ignore, there before the run.
+  await mkdir(join(d.root, 'node_modules', 'left'), { recursive: true })
+  await writeFile(join(d.root, 'node_modules', 'left', 'index.js'), 'module.exports = 1\n')
+  const run = await start(d, (await shipped(d, 'fix-and-review')).replace('    when: { every: [committed] }\n', ''), TASK)
+  const [writer] = await claimed(d, run.goal, 'writer', 1)
+  const head = await write(d, writer!, 'written')
+  const [reviewer] = await claimed(d, run.goal, 'reviewer', 1)
+  const offered = async (): Promise<unknown> => d.host.teamPlane.reviewCandidates(reviewer!.id, scopeOf(reviewer!))
+
+  // Work since the claim is still work somebody left out of the commit.
+  await writeFile(join(d.root, 'later.txt'), 'not committed\n')
+  await assert.rejects(offered(), /changes that are not committed/)
+  await rm(join(d.root, 'later.txt'))
+  // And a tracked file that differs from the commit is never passed over.
+  await writeFile(join(d.root, 'attempt.txt'), 'changed after the commit\n')
+  await assert.rejects(offered(), /changes that are not committed/)
+  await git(d.root, 'checkout', '--', 'attempt.txt')
+
+  await review(d, reviewer!, 'approve', head)
+  assert.equal((await board(d, run.goal)).find((one) => one.id === reviewer!.id)?.outcome, 'approve')
+  assert.equal(await git(d.root, 'status', '--porcelain=v1'), '?? node_modules/', 'the folder is left where it was')
 })
 
 test('the independent review flow reaches its end', E2E, async (t) => {
