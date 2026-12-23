@@ -1160,7 +1160,8 @@ rules:
   assert.equal(await invalidInput.exit, 2, invalidInput.output().stderr)
   assert.match(invalidInput.output().stderr, /declares: question/)
   assert.doesNotMatch(invalidInput.output().stderr, /<desks|card handoff/)
-  await writeFile(join(d.root, 'uncommitted.txt'), 'An existing local change.\n')
+  // A tracked file: one git does not track, there from the start, no longer holds a run back.
+  await writeFile(join(catalogueDir, 'demo.yml'), `${source}# An existing local change.\n`)
   const run = await flowRig.start(d, source, { question: 'Read the demo' })
   const [card] = await flowRig.claimed(d, run.goal, 'research', 1)
   const scope = flowRig.scopeOf(card!)
