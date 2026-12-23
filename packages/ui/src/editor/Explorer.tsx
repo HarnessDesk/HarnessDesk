@@ -3,7 +3,7 @@ import { splitSessionKey, type FileMatch, type GitStatus, type RuntimeId, type S
 import { Button, Dialog, FileChangeChip, LeftColumnBody, LeftColumnEmpty, LeftColumnExplorerFoot, LeftColumnExplorerHead, LeftColumnRow, NavigationList, Search } from '../design'
 import { FileIcon, FolderIcon } from '../components/Icons'
 import { useSnapshot, useStore } from '../state/context'
-import { railLayout, rightPanelOverlays, workRailOpen } from '../state/workbench'
+import { railLayout, rightPanelFloats, rightPanelOverlays, workRailOpen } from '../state/workbench'
 import { editorConversation, effectiveExplorerFilter } from './state'
 import { explorerChanges, explorerPath, explorerRows, type ExplorerEntry } from './explorer-tree'
 import { branchFiles, committedStatus, useBranchChanges } from '../lib/branch-changes'
@@ -92,7 +92,14 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
     if (!opened) return false
     // Keep Explorer available for a second click. Reveal the file without
     // closing the pane's tabs or disturbing a side-by-side conversation.
-    if (rightPanelOverlays(snapshot.workbench, snapshot.windowWidth)) store.toggleWorkPanel()
+    // An adjacent reader can cover a second tool. Dismissing it restores
+    // the underlying tool, so check the panel again before moving focus.
+    const afterOpen = store.getSnapshot()
+    if (afterOpen.adjacentSession && rightPanelFloats(afterOpen.windowWidth)) {
+      store.closeAdjacentSession()
+    }
+    const revealed = store.getSnapshot()
+    if (rightPanelOverlays(revealed.workbench, revealed.windowWidth)) store.toggleWorkPanel()
     // After a swap, Close Chat tucks the entire main region even on a wide
     // screen. Swap back only if it is hidden. The tool stays mounted.
     else if (anchor.current?.closest('[data-slot="fixed-shell"][data-main-hidden="true"]')) store.swapWorkPane()
@@ -143,6 +150,9 @@ export const ExplorerFolder = ({ subject, root, runtime, session, onOpen }: { su
     }} />}
   </>
 }
+
+const FILE_LIMIT = 40
+
 const GoToFile = ({ root, runtime, onClose, onChoose }: {
   root: string; runtime: RuntimeId; onClose: () => void; onChoose: (path: string) => void
 }) => {
@@ -157,7 +167,7 @@ const GoToFile = ({ root, runtime, onClose, onChoose }: {
     if (needle.length < 2) return
     let current = true
     const timer = window.setTimeout(() => {
-      void store.transport.request('workspace/files', { root, runtime, query: needle, limit: 40 }).then(files => {
+      void store.transport.request('workspace/files', { root, runtime, query: needle, limit: FILE_LIMIT }).then(files => {
         if (current) setResult({ query: needle, files: files.filter(file => file.kind !== 'directory' && explorerPath(root, file.path) !== null), error: false })
       }).catch(() => { if (current) setResult({ query: needle, files: [], error: true }) })
     }, 80)
@@ -166,6 +176,11 @@ const GoToFile = ({ root, runtime, onClose, onChoose }: {
   const visible = result?.query === needle ? result : null
   const matches = visible?.files ?? []
   const active = Math.min(highlight, matches.length - 1)
+  const selected = matches[active]
+  const message = needle.length < 2 ? 'Type at least two characters.' : !visible ? 'Searching…' : visible.error ? 'Files could not be searched.' : visible.files.length === 0 ? 'No files match.' : ''
+  const announcement = selected
+    ? `${active + 1} of ${matches.length}${visible?.files.length === FILE_LIMIT ? ' shown' : ''}, ${selected.relativePath ?? selected.path.slice(root.length + 1)}`
+    : message
   useEffect(() => { activeRow.current?.scrollIntoView?.({ block: 'nearest' }) }, [visible, active])
   const choose = (file: FileMatch | undefined) => {
     const path = file && explorerPath(root, file.path)
@@ -183,11 +198,14 @@ const GoToFile = ({ root, runtime, onClose, onChoose }: {
           setHighlight(Math.max(0, Math.min(matches.length - 1, active + (event.key === 'ArrowDown' ? 1 : -1))))
         }
       }} />
+    <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      {searchFocused ? announcement : ''}
+    </span>
     <NavigationList>
       {matches.map((file, index) => <LeftColumnRow key={file.path} label={file.relativePath ?? file.path.slice(root.length + 1)}
         selected={searchFocused && active === index} ref={active === index ? activeRow : null}
         icon={<FileIcon size={16} />} title={file.path} onClick={() => choose(file)} />)}
-      <LeftColumnEmpty>{needle.length < 2 ? 'Type at least two characters.' : !visible ? 'Searching…' : visible.error ? 'Files could not be searched.' : visible.files.length === 0 ? 'No files match.' : ''}</LeftColumnEmpty>
+      <LeftColumnEmpty>{message}</LeftColumnEmpty>
     </NavigationList>
   </Dialog>
 }

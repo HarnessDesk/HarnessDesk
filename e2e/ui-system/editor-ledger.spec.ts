@@ -20,9 +20,15 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByRole('button', { name: 'Open file', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Go to file' })
     const field = dialog.getByRole('searchbox')
+    const announcement = dialog.getByRole('status')
+    await field.fill('missing-file-name')
+    await expect(announcement).toHaveText('No files match.')
     await field.fill('.ts')
     await expect(dialog.locator('button[aria-current]')).toHaveAccessibleName('src/auth.ts')
+    await expect(announcement).toContainText('src/auth.ts')
     await field.press('ArrowDown')
+    await expect(announcement).toContainText('src/checkout.ts')
+    await expect(field).toBeFocused()
     await expect(dialog.locator('button[aria-current]')).toHaveAccessibleName('src/checkout.ts')
     await field.press('Enter')
     await expect(page.getByRole('tab', { name: 'checkout.ts', exact: true })).toBeVisible()
@@ -33,7 +39,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.keyboard.press('Meta+p')
     const field = page.getByRole('searchbox', { name: 'Find a file' })
     await field.fill('ledger')
-    await expect(page.getByRole('dialog').getByText('ledger.tsv')).toBeVisible()
+    await expect(page.getByRole('dialog').getByText('ledger.tsv', { exact: true })).toBeVisible()
     await field.press('Enter')
     const main = page.locator('[data-slot="editor-main"]')
     const table = main.getByRole('table')
@@ -64,6 +70,21 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(table.locator('tbody tr:last-child td:last-child')).toBeInViewport()
     await main.getByText('Source', { exact: true }).click()
     await expect(main.locator('.cm-content')).toContainText('#2713 MERGED')
+    const reopen = async (path: string) => {
+      await page.keyboard.press('Meta+p')
+      await field.fill(path)
+      await expect(page.getByRole('dialog').getByText(path, { exact: true })).toBeVisible()
+      await field.press('Enter')
+      await expect(field).toHaveCount(0)
+    }
+    await reopen('ledger.tsv')
+    await expect(main.getByRole('radio', { name: 'Source', exact: true })).toBeChecked()
+    // The clean table has no diff. Choose Changes on a modified file.
+    await reopen('src/checkout.ts')
+    const changes = main.getByRole('radio', { name: /^Changes/ })
+    await changes.click()
+    await reopen('src/checkout.ts')
+    await expect(changes).toBeChecked()
   })
 }
 
@@ -76,7 +97,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.keyboard.press('Meta+p')
     const search = page.getByRole('searchbox', { name: 'Find a file' })
     await search.fill('ledger')
-    await expect(page.getByRole('dialog').getByText('ledger.tsv')).toBeVisible()
+    await expect(page.getByRole('dialog').getByText('ledger.tsv', { exact: true })).toBeVisible()
     await search.press('Enter')
     await expect(page.getByRole('table', { name: 'File contents as a table' })).toBeVisible()
     await expect(page.getByRole('tab', { name: 'ledger.tsv', exact: true })).toBeFocused()
@@ -98,6 +119,24 @@ for (const theme of ['light', 'dark'] as const) {
     const range = await transcript.evaluate(node => node.scrollHeight - node.clientHeight)
     expect(range).toBeLessThan(120)
     await transcript.hover()
+    const step = async (pixels: number) => {
+      // Wait for each gesture to finish so follow has a chance to run between steps.
+      const gesture = await transcript.evaluateHandle(node => ({
+        ended: new Promise<void>(resolve => node.addEventListener('scrollend', () => resolve(), { once: true })),
+      }))
+      await page.mouse.wheel(0, pixels)
+      await gesture.evaluate(step => step.ended)
+      await gesture.dispose()
+    }
+    expect(range).toBeGreaterThan(40)
+    await step(-20)
+    await expect(page.getByRole('button', { name: 'Jump to latest' })).toBeVisible({ timeout: 3000 })
+    const first = await transcript.evaluate(node => node.scrollTop)
+    expect(first).toBeLessThan(range - 5)
+    await step(-20)
+    expect(await transcript.evaluate(node => node.scrollTop)).toBeLessThan(first - 5)
+    await step(500)
+    await expect(transcript).toHaveAttribute('data-following-end', '')
     await page.mouse.wheel(0, -500)
     const jump = page.getByRole('button', { name: 'Jump to latest' })
     await expect(jump).toBeVisible({ timeout: 3000 })
@@ -122,7 +161,7 @@ for (const width of [1280, 1800]) {
     await page.keyboard.press('Meta+p')
     const field = page.getByRole('searchbox', { name: 'Find a file' })
     await field.fill('ledger')
-    await expect(page.getByRole('dialog').getByText('ledger.tsv')).toBeVisible()
+    await expect(page.getByRole('dialog').getByText('ledger.tsv', { exact: true })).toBeVisible()
     await field.press('Enter')
     await expect(page.getByRole('table', { name: 'File contents as a table' })).toBeVisible()
     await expect(shell).toHaveAttribute('data-rail-open', String(!floating), { timeout: 2000 })
@@ -180,3 +219,51 @@ test('Explorer keeps the draft after opening a file behind a swapped tool', asyn
   await expect(page.getByRole('tab', { name: 'checkout.ts', exact: true })).toBeVisible()
   await expect(draft).toHaveValue('Keep this note')
 })
+
+test('Explorer expands shortened names when the sidebar grows', async ({ page }) => {
+  await openFrame(page, 'frame-wall=conversation&frame-editor-mode=ledger', 'light', 1440)
+  await page.getByRole('radio', { name: 'All', exact: true }).click()
+  const name = 'Storefront-release-candidate-client'
+  const text = page.getByRole('button', { name, exact: true }).locator('[data-part="tail"]')
+  const divider = page.getByRole('separator', { name: 'Resize the sidebar' })
+  const box = (await divider.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + 80)
+  await page.mouse.down()
+  await page.mouse.move(202, box.y + 80, { steps: 8 })
+  await expect(text).toContainText('…')
+  await page.mouse.move(465, box.y + 80, { steps: 8 })
+  await page.mouse.up()
+  await expect(text).toHaveText(name)
+})
+
+for (const [width, source] of [[720, 'Go to file'], [720, 'Explorer'], [1000, 'Go to file']] as const) {
+  test(`${source} reveals the file and keeps only a docked adjacent reader at ${width}px`, async ({ page }) => {
+    await openFrame(page, 'frame-wall=conversation&frame-editor-mode=conversation', 'light', 720)
+    await page.setViewportSize({ width: 720, height: 520 })
+    await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+    await page.getByRole('button', { name: /Draft the 2.5/ }).first().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Open on the right' }).click()
+    await expect(page.getByRole('button', { name: 'Close adjacent conversation' })).toBeVisible()
+    await page.keyboard.press('Meta+b')
+    await page.getByRole('button', { name: 'Editor mode', exact: true }).click()
+    if (width !== 720) await page.setViewportSize({ width, height: 720 })
+    const reader = page.getByRole('button', { name: 'Close adjacent conversation' })
+    await expect(reader).toBeAttached()
+    const tab = page.getByRole('tab', { name: 'checkout.ts', exact: true })
+    if (source === 'Go to file') {
+      await page.getByRole('button', { name: 'Go to file', exact: true }).click()
+      const field = page.getByRole('searchbox', { name: 'Find a file' })
+      await field.fill('checkout')
+      await expect(page.getByRole('dialog').getByText('src/checkout.ts', { exact: true })).toBeVisible()
+      await field.press('Enter')
+      await expect(tab).toBeFocused()
+    } else {
+      await page.getByRole('button', { name: 'checkout.ts', exact: true }).click()
+      await page.keyboard.press('Meta+b')
+    }
+    await expect(tab).toBeVisible()
+    await tab.click({ trial: true })
+    if (width === 720) await expect(reader).toHaveCount(0)
+    else await expect(reader).toBeVisible()
+  })
+}
