@@ -99,20 +99,28 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
   const loginctl = (...rest: string[]) => io.run('loginctl', ['--no-ask-password', ...rest])
   const lingering = () => loginctl('show-user', io.user, '--property=Linger', '--value')
   const linger = `sudo loginctl enable-linger ${io.user}`
-  /** The file systemd itself has for this unit, wherever it looks: '' when it has none, null when it cannot be asked. */
-  const found = async (): Promise<string | null> => {
+  /** Where systemd itself has this unit: in `file`, in a file elsewhere, nowhere, or it could not be asked. */
+  const has = async (): Promise<{ readonly at: 'here' | 'nowhere' } | { readonly at: 'elsewhere'; readonly path: string } | { readonly at: 'unknown'; readonly why: string }> => {
     const shown = await systemctl('show', UNIT, '--property=FragmentPath', '--value')
-    if (shown.code !== 0) return null
+    // Without systemd nothing here can be on.
+    if (shown.code === null && shown.err === 'systemctl is not installed') return { at: 'nowhere' }
+    if (shown.code !== 0) return { at: 'unknown', why: said(shown) }
     const path = shown.out.trim()
     // It can still name a file that is gone, until it reads its folders again.
-    return path && await lstat(path).then(() => true, () => false) ? path : ''
+    if (!path || !await lstat(path).then(() => true, () => false)) return { at: 'nowhere' }
+    const real = (name: string) => realpath(name).catch(() => name)
+    return await real(path) === await real(file) ? { at: 'here' } : { at: 'elsewhere', path }
   }
+  const elsewhere = (path: string): number => tell(`systemd has ${UNIT} from another folder: ${path}\nXDG_CONFIG_HOME names ${io.configDir} here. Nothing was changed. ` +
+    'Run this again with XDG_CONFIG_HOME set to the folder above "systemd/user" in that path.', 1)
   const unit = await readUnit(file)
   // This shell can name another folder than the one systemd reads, and an answer from here would be about neither.
-  const other = unit ? '' : await found()
-  if (other) {
-    return tell(`systemd has ${UNIT} from another folder: ${other}\nXDG_CONFIG_HOME names ${io.configDir} here. Nothing was changed. ` +
-      'Run this again with XDG_CONFIG_HOME set to the folder above "systemd/user" in that path.', 1)
+  const before = await has()
+  if (before.at === 'elsewhere') return elsewhere(before.path)
+  // With no unit here and no word from systemd, "it is off" would be a guess.
+  if (!unit && before.at === 'unknown' && command !== 'on') {
+    return tell(`There is no ${UNIT} in ${dirname(file)}, but systemd could not be asked whether it has one from another folder: ${before.why}\n` +
+      'Nothing was changed. Ask again from a sign-in of your own rather than "su" or "sudo".', 1)
   }
   if (unit && !unit.ours) return tell(`HarnessDesk did not write ${file}, so it was left alone.`, 1)
 
@@ -167,9 +175,12 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
   }
   await put(unitText(io.home, io.launcher))
   const loaded = await systemctl('daemon-reload')
-  // A unit put where systemd does not look can be turned neither on nor off, so systemd is asked whether it has it.
-  if (!unit && loaded.code === 0 && await found() === '') {
-    await rm(file, { force: true })
+  // A unit put where systemd does not look can be turned neither on nor off, so systemd is asked whether it has this one.
+  const after = loaded.code === 0 ? await has() : before
+  if (loaded.code === 0 && (after.at === 'nowhere' || after.at === 'elsewhere')) {
+    if (unit) await put(unit.text)
+    else await rm(file, { force: true })
+    if (after.at === 'elsewhere') return elsewhere(after.path)
     return tell(`systemd does not look for this account's units in ${dirname(file)}, so nothing was turned on.\n` +
       'Run this again with XDG_CONFIG_HOME as systemd has it. Its folders: systemctl --user show --property=UnitPath', 1)
   }

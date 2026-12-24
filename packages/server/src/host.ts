@@ -288,7 +288,7 @@ import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCa
 const BROWSER_NO_CONVERSATION =
   'Browser tools act only for an agent in a conversation, and this call does not belong to one, so it was not run.'
 import { CatalogRefresher } from './catalog-refresher.js'
-import { isProgramFailure, RuntimeCache, type CachedRuntime } from './runtime-cache.js'
+import { isProgramFailure, RuntimeCache, saysNeither, type CachedRuntime } from './runtime-cache.js'
 import {
   Ledger,
   defaultCorpora,
@@ -3698,7 +3698,7 @@ export class Host {
           if (!isAccount) return read
           return async () => {
             const answer = await accountReads.read(() => read() as ReturnType<AgentRuntime['getAccount']>, key === 'getAccountForPolling')
-            if (this.#accountReads.get(id) === accountReads && !answer.unchecked) {
+            if (this.#accountReads.get(id) === accountReads && !saysNeither(answer)) {
               const required = !answer.accounts.length && !!(answer.signInMethods.length || answer.refusal)
               if (this.#signInRequired.get(id) !== required || this.#runtimeCache.get(id).account?.accounts.length !== answer.accounts.length) {
                 this.#phoneWorkspace?.invalidateUsage()

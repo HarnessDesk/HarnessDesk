@@ -206,6 +206,27 @@ test('a refusal remembered from before a restart does not replace a listed accou
   phone.close()
 })
 
+test('an agent whose command cannot say is not one that needs a sign-in, also after a restart', { timeout: 60_000 }, async t => {
+  const before = await rig(t)
+  await writeFile(join(before.home, 'signed-in'), 'unsure')
+  const { phone } = await before.pair('Jane’s phone', ['read', 'signIn'])
+  const asked = () => before.host.call('runtime/account', { runtime: runtimeId('rig-agent') })
+  await eventually(async () => (await asked()).unasked === true)
+  assert.equal((await before.rowOf(phone)).state, 'unknown')
+  phone.close()
+  await halt(before.harness)
+  const kept = JSON.parse(await readFile(join(before.harness.stateDir, 'runtime-cache.json'), 'utf8')) as { runtimes: Record<string, { account?: { unchecked?: boolean } }> }
+  assert.equal(kept.runtimes['rig-agent']!.account!.unchecked, true, 'what is kept says that nobody knows')
+
+  const after = await rig(t, {}, { home: before.home, at: before.harness.stateDir })
+  const { phone: again } = await after.pair('Jane’s other phone', ['read', 'signIn'])
+  assert.equal((await after.rowOf(again)).state, 'unknown')
+  // Its command can say again, and then the phone hears what it says.
+  await writeFile(join(before.home, 'signed-in'), 'in')
+  await eventually(async () => (await after.rowOf(again, { agent: 'rig-agent' })).state === 'signedIn')
+  again.close()
+})
+
 test('turning phone access off ends sign-ins at once, whatever else is still finishing', { timeout: 60_000 }, async t => {
   const { host, runtime, pair, rowOf, attempt } = await rig(t)
   const ended: string[] = []

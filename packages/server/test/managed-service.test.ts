@@ -136,6 +136,54 @@ test('a shell that names another folder is not told that it is off while systemd
   assert.match(state.said, /It was not on/)
 })
 
+test('an older unit in this shell\'s folder does not hide the one systemd uses', async () => {
+  const { ask, state, unit, given } = await machine()
+  assert.equal(await ask('on'), 0)
+  const elsewhere = tempDir('hd-service-config-'), older = join(elsewhere, 'systemd/user', UNIT)
+  await mkdir(dirname(older), { recursive: true })
+  const text = await readFile(unit, 'utf8')
+  await writeFile(older, text)
+  Object.assign(given, { configDir: elsewhere })
+  for (const command of ['off', 'status', 'on']) {
+    assert.equal(await ask(command), 1, command)
+    assert.ok(state.said.includes(unit), state.said)
+    assert.deepEqual([state.enabled, await readFile(unit, 'utf8'), await readFile(older, 'utf8')], [true, text, text], command)
+  }
+  // The same folder by another name is the same unit.
+  const linked = join(tempDir('hd-service-link-'), 'config')
+  await symlink(join(dirname(unit), '../..'), linked)
+  Object.assign(given, { configDir: linked })
+  assert.equal(await ask('status'), 0, state.said)
+})
+
+test('an older unit is put back as it was when systemd does not read its folder', async () => {
+  const elsewhere = tempDir('hd-service-config-'), older = join(elsewhere, 'systemd/user', UNIT)
+  const { ask, given, unit } = await machine()
+  assert.equal(await ask('on'), 0)
+  const text = (await readFile(unit, 'utf8')).replace('TimeoutStopSec=30', 'TimeoutStopSec=20')
+  const other = await machine({ configDir: elsewhere })
+  await mkdir(dirname(older), { recursive: true })
+  await writeFile(older, text.replaceAll(given.home, other.given.home))
+  const before = await readFile(older, 'utf8')
+  assert.equal(await other.ask('on'), 1)
+  assert.match(other.state.said, /nothing was turned on/)
+  assert.deepEqual([other.state.enabled, await readFile(older, 'utf8')], [false, before])
+})
+
+test('off and status do not guess when systemd cannot be asked', async () => {
+  const { ask, state } = await machine({ reachable: false })
+  for (const command of ['off', 'status']) {
+    assert.equal(await ask(command), 1, command)
+    assert.match(state.said, /could not be asked/)
+    assert.match(state.said, /Failed to connect to bus/)
+    assert.doesNotMatch(state.said, /was not on|does not start by itself/)
+  }
+  // A machine without systemd has nothing to ask, and nothing on.
+  const none = await machine({ run: async command => ({ code: null, out: '', err: `${command} is not installed` }) })
+  assert.equal(await none.ask('off'), 0)
+  assert.equal(await none.ask('status'), 3)
+})
+
 test('a unit that could not be turned on is taken away again, with the link systemd had made', async () => {
   const { ask, unit, state } = await machine({ fails: 'enable' })
   assert.equal(await ask('on'), 1)

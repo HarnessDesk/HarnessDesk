@@ -136,10 +136,17 @@ export class LeadBudgets implements FlowLeadGuard {
     // dispatch gate then meters cumulative usage afresh before any new work.
     await journal.reopenSecondLook(run.id, key, roundId, this.port.now())
   }
-  /** Claims a second look that only writes to the worker. It opens no round, so nothing after this looks at the goal's time. */
+  /**
+   * Claims a second look that only writes to the worker. It opens no round, so nothing after this looks at the goal's
+   * time: it is looked at before the claim, and again after, because the claim waits its turn to be written.
+   */
   async claimSecondLook(journal: LeadJournal, runId: string, key: string): Promise<void> {
-    if (await this.port.deadlinePassed?.(journal.state.budget!.logicalGoalId)) throw new Error('lead-second-look-not-approved')
+    const inTime = async () => {
+      if (await this.port.deadlinePassed?.(journal.state.budget!.logicalGoalId)) throw new Error('lead-second-look-not-approved')
+    }
+    await inTime()
     await journal.secondLookAttempt(runId, key, this.port.now())
+    await inTime()
   }
   acceptance(run: StoredFlowExecution): Promise<LeadAcceptanceResult | null> {
     return this.port.acceptance?.(run, this.#journal(run)) ?? Promise.resolve(null)

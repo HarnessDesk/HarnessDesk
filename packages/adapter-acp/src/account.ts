@@ -776,12 +776,13 @@ const SIGNED_OUT = new RegExp(
 )
 
 /**
- * The same, where it has to be proof: the negation is right before the verb.
- * "Could not determine whether you are logged in" denies the asking, not the
+ * The same, where it has to be proof: the negation is right before the verb,
+ * or a word of time or `been` apart from it. "Could not determine whether you
+ * are logged in" and "Could not get logged in user" deny the asking, not the
  * sign-in, and a phone's sign-in would replace what may be there.
  */
 const SIGNED_OUT_PLAINLY = new RegExp(
-  `${ADVICE}${DENIED}(?:logged|signed) in\\b` +
+  `${ADVICE}${NEGATION}(?:[ \\t]+(?:yet|ever|currently|already|actually|really|been)){0,2}[ \\t]+(?:logged|signed) in\\b` +
     `|${ADVICE}(?<!\\b(?:last|previously|formerly)[ \\t]+)(?<!${DENIED})\\b(?:logged|signed) out\\b`,
   'i',
 )

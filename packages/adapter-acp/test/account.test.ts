@@ -91,7 +91,8 @@ test('a status command that fails, or says neither, is no proof that nobody is s
     // A failure that names somebody is not believed either way.
     ['{"loggedIn":true,"email":"dev@example.com"}', 1, true],
     // Words about the asking are not words about the sign-in.
-    ['Could not determine whether you are logged in', 1, true], ["Couldn't confirm that you are signed in", 1, true], ['Could not check if you are logged out', 1, true],
+    ['Could not determine whether you are logged in', 1, true], ["Couldn't confirm that you are signed in", 1, true],
+    ['Could not get logged in user details', 1, true], ['Could not get signed in account', 1, true], ['You have not been logged in', 1, undefined], ['Could not check if you are logged out', 1, true],
     ['You are not currently logged in.', 1, undefined], ["You aren't signed in", 0, undefined], ['You were logged out', 1, undefined],
     ['{"loggedIn":false}', 1, undefined], ['Not logged in', 0, undefined], ['Not logged in', 1, undefined], ['{"isAuthenticated":false}', 1, undefined],
   ] as const) {

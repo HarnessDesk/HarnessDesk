@@ -251,6 +251,15 @@ test('nor does one that only writes to the worker', async t => {
   Object.assign(s.budgets.port, { deadlinePassed: (id: string) => id === s.journal.state.budget!.logicalGoalId })
   await assert.rejects(s.budgets.claimSecondLook(s.journal, run.id, leadSecondLookKey(input().stop)), /lead-second-look-not-approved/)
   assert.deepEqual([s.journal.state.secondLooks.length, s.journal.state.budget!.stop], [0, null])
+  // The time can run out while the claim waits to be written: it stays claimed, and nothing is said to the worker.
+  Object.assign(s.budgets.port, { deadlinePassed: () => s.journal.state.secondLooks.length > 0 })
+  await assert.rejects(s.budgets.claimSecondLook(s.journal, run.id, leadSecondLookKey(input().stop)), /lead-second-look-not-approved/)
+  assert.equal(s.journal.state.secondLooks.length, 1)
+})
+
+test('one inside its time is claimed once', async t => {
+  const { leadRig } = await import('./fixtures/lead.js')
+  const s = await leadRig(t, 'recipe-2', { realAcceptance: true }), run = await s.start()
   Object.assign(s.budgets.port, { deadlinePassed: () => false })
   await s.budgets.claimSecondLook(s.journal, run.id, leadSecondLookKey(input().stop))
   assert.equal(s.journal.state.secondLooks.length, 1)

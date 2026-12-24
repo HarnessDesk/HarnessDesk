@@ -4,6 +4,7 @@ import type {
   PhoneSignInList, PhoneSignInProblem, PhoneSignInState, PhoneSignInStep, PhoneTier, RuntimeId,
 } from '@harnessdesk/protocol'
 import { scrub } from './phone-redact.js'
+import { saysNeither } from './runtime-cache.js'
 
 /**
  * Signing this computer's agents in from a paired phone (`docs/phone-sign-in.md`).
@@ -143,9 +144,6 @@ const notAllowed = (): Error => Object.assign(new Error('This phone was not allo
 /** A way a phone can finish: the code is typed on any device, or the adapter says its page may be opened on another. */
 export const finishesOnPhone = (method: AuthMethod): boolean =>
   method.flow === 'deviceCode' || (method.flow === 'browser' && method.anyDevice === true)
-
-/** An agent that has not said whether it is signed in, and was not refused for want of it either. */
-const saysNeither = (status: AccountStatus): boolean => status.unchecked === true || (status.unasked === true && !status.refusal)
 
 /** The vendor's page as a phone may open it: https, with nothing in it that signs in by itself. */
 const pageOf = (url: string | undefined): string | null => {
