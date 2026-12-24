@@ -826,7 +826,10 @@ export class PhoneWork {
       ...(pluginJobs ? { pluginJobs } : {}),
       models, agents, flows: this.#ports.startTeam && projects.length > 0 ? [{ id: 'plan', name: 'Plan on desktop', seats: [] }] : [], commands: [],
       ...(startDefaults && Object.keys(startDefaults).length ? { startDefaults } : {}),
-      capabilities: { ...CAPABILITIES, attach: ids.some(id => this.#ports.imageInput?.(id)), startTeam: !!this.#ports.startTeam && projects.length > 0, ...(startFlow === undefined ? {} : { startFlow }), choosePermissions: this.#ports.setOption !== undefined && this.#ports.liveOptions !== undefined, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: agents.some(agent => agent.models.length > 0 || agent.loading) || models.length > 0, chooseAgent: agents.length > 1 },
+      capabilities: { ...CAPABILITIES, attach: ids.some(id => this.#ports.imageInput?.(id)), startTeam: !!this.#ports.startTeam && projects.length > 0, ...(startFlow === undefined ? {} : { startFlow }),
+        // A phone's later actions: each said only where this desk can do it.
+        steer: !!this.#ports.acts && !!this.#ports.steerTurn, queueNow: !!this.#ports.queueControl, tasks: true, markUnread: true,
+        findings: !!this.#ports.teamRun, checkRetry: !!this.#ports.acts && !!this.#ports.teamRun, leadSteer: !!this.#ports.acts, choosePermissions: this.#ports.setOption !== undefined && this.#ports.liveOptions !== undefined, delete: this.#ports.readyRuntimes().some(id => this.#ports.canDelete?.(id) === true), chooseModel: agents.some(agent => agent.models.length > 0 || agent.loading) || models.length > 0, chooseAgent: agents.length > 1 },
       threads: [],
     }
   }

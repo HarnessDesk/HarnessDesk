@@ -339,7 +339,9 @@ test('a phone that may read gets the snapshot and a conversation, and both scrub
     assert.equal((await phone.request('workspace/read', { refreshUsage: true })).ok, true)
     assert.equal(d.state.freshReads, 1)
     assert.deepEqual(snapshot.result.items.map((item: any) => item.id), [KEY])
-    assert.deepEqual(snapshot.result.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: true, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true })
+    assert.deepEqual(snapshot.result.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: true, attach: false, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true,
+      // A desk that keeps no keys and reads no Team's Run says so: only the two that need neither are offered.
+      steer: false, queueNow: false, tasks: true, markUnread: true, findings: false, checkRetry: false, leadSteer: false })
     const thread = await phone.request('workspace/thread/read', { id: KEY })
     assert.equal(thread.ok, true, JSON.stringify(thread))
     assert.equal(thread.result.status, 'asksYou')

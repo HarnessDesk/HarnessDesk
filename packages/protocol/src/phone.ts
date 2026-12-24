@@ -693,6 +693,21 @@ export interface PhoneWorkCapabilities {
    * only. Absent on a desk older than the door.
    */
   readonly startFlow?: boolean
+  /**
+   * A phone's later actions on what it is shown (docs/phone-actions.md), one flag for each. All are absent on a desk
+   * older than them, which answers none of the calls. `steer`: `workspace/session/steer`. `queueNow`:
+   * `workspace/session/queue` with `now`, which a desk with only `queue` refuses. `tasks`: `workspace/session/tasks`
+   * and `task/stop`. `markUnread`: `workspace/session/unread`. `findings`: `workspace/team/findings`. `checkRetry`:
+   * `workspace/team/check/preview` and `retry`. `leadSteer`: `lead/steer` with a key. A flag says the desk answers the
+   * call; whether one agent takes words mid-turn, or one check can run again, is in that call's own answer.
+   */
+  readonly steer?: boolean
+  readonly queueNow?: boolean
+  readonly tasks?: boolean
+  readonly markUnread?: boolean
+  readonly findings?: boolean
+  readonly checkRetry?: boolean
+  readonly leadSteer?: boolean
   readonly reply: boolean
   readonly stop: boolean
   readonly rename?: boolean
