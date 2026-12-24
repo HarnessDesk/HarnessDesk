@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { checkRetryRefusal } from '@harnessdesk/protocol'
 
 import { checkAttemptsOf } from '../src/evidence/check-attempts.js'
-import { CHECK_CWD_OUTSIDE, CHECK_IN_PROJECT_FROM_PHONE, SEAT_IN_PROJECT_FROM_PHONE, sourceDigest } from '../src/flow-execution.js'
+import { CHECK_CWD_OUTSIDE, CHECK_IN_PROJECT_FROM_AWAY, SEAT_IN_PROJECT_FROM_AWAY, sourceDigest } from '../src/flow-execution.js'
 import { executionOf } from '../src/flow-recovery.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
 
@@ -24,6 +24,12 @@ seed: { role: author, title: Write it }
 rules:
   - { id: check, on: author, when: { every: [done] }, then: { role: gate, title: Verify } }
 `
+
+/** The two that start work away from the desk. Both are promised that it never happens in the project's own folder. */
+const AWAY = [
+  { via: 'phone', client: 'device-1', name: 'Jane’s phone', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a01' },
+  { via: 'assistant', client: 'device-2', name: 'Example Assistant', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a03' },
+] as const
 
 const checks = (events: readonly string[]) => events.filter((one) => one.startsWith('check:'))
 
@@ -281,8 +287,7 @@ rules:
   assert.deepEqual(context.subjects, [], 'no subject exists yet to report')
 })
 
-test('a Run started from a phone never runs a check in the project’s own folder: with no work of its own to run on, the check is refused', async (t) => {
-  const byPhone = { via: 'phone', client: 'device-1', name: 'Jane’s phone', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a01' } as const
+test('a Run started away from the desk never runs a check in the project’s own folder: with no work of its own to run on, the check is refused', async (t) => {
   const seedCheck = `
 version: 2
 name: Gate first
@@ -293,19 +298,19 @@ seed: { role: gate, title: Verify }
 rules:
   - { id: pass, on: gate, when: { every: [pass] }, then: { role: person, title: Ship it } }
 `
-  for (const flow of [seedCheck, seedCheck.replace('timeout: 30 }', 'timeout: 30, cwd: "packages/app" }')]) {
+  for (const startedBy of AWAY) for (const flow of [seedCheck, seedCheck.replace('timeout: 30 }', 'timeout: 30, cwd: "packages/app" }')]) {
     const rig = await goalRig(t)
     const run = await rig.flows.startGoal({
       root: '/repo', sentence: 'Finish the change', source: flow, sourcePath: null, compiled: rig.compile(flow, []),
-      authorization: { sourceDigest: sourceDigest(flow), commandDigest: sourceDigest(''), approvedAt: 1 }, startedBy: byPhone,
+      authorization: { sourceDigest: sourceDigest(flow), commandDigest: sourceDigest(''), approvedAt: 1 }, startedBy,
     })
     await rig.flows.flush()
     assert.deepEqual(checks(rig.events), [], 'no command ran')
     assert.deepEqual(rig.checkCwds, [], 'and none in the project’s folder')
     const execution = rig.flows.executionsFor(run.goal)[0]!
-    assert.equal(execution.startedBy?.via, 'phone')
+    assert.equal(execution.startedBy?.via, startedBy.via)
     assert.equal(execution.state, 'stalled')
-    assert.equal(execution.reason, CHECK_IN_PROJECT_FROM_PHONE)
+    assert.equal(execution.reason, CHECK_IN_PROJECT_FROM_AWAY)
   }
   // The same Flow started at the desk runs where it always has.
   const rig = await goalRig(t)
@@ -314,8 +319,7 @@ rules:
   assert.deepEqual(rig.checkCwds, ['/repo'])
 })
 
-test('a Run started from a phone never opens a seat in the project’s own folder: a reader with no work to be handed is refused before it opens', async (t) => {
-  const byPhone = { via: 'phone', client: 'device-1', name: 'Jane’s phone', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a02' } as const
+test('a Run started away from the desk never opens a seat in the project’s own folder: a reader with no work to be handed is refused before it opens', async (t) => {
   // An isolated writer, a rule with no `when`, a reader that shares whatever it is handed, and then the check.
   const flow = `
 version: 2
@@ -330,7 +334,7 @@ rules:
   - { id: check, on: reader, when: { every: [done] }, then: { role: verify, title: Check it } }
 `
   const agents = [agent('writer', ['done']), agent('reader', ['done'])]
-  const started = async (startedBy?: typeof byPhone) => {
+  const started = async (startedBy?: (typeof AWAY)[number]) => {
     const rig = await goalRig(t)
     const run = await rig.flows.startGoal({
       root: '/repo', sentence: 'Finish the change', source: flow, sourcePath: null, compiled: rig.compile(flow, agents),
@@ -343,11 +347,13 @@ rules:
     await rig.flows.flush()
     return { rig, execution: rig.flows.executionsFor(run.goal)[0]! }
   }
-  const phone = await started(byPhone)
-  assert.deepEqual([...phone.rig.seats.values()].map((seat) => seat.checkout.cwd), ['/repo/.lanes/1'], 'only the writer was seated, in a checkout of its own')
-  assert.equal(phone.execution.state, 'stalled')
-  assert.equal(phone.execution.reason, SEAT_IN_PROJECT_FROM_PHONE)
-  assert.deepEqual(checks(phone.rig.events), [], 'and no check ran')
+  for (const startedBy of AWAY) {
+    const away = await started(startedBy)
+    assert.deepEqual([...away.rig.seats.values()].map((seat) => seat.checkout.cwd), ['/repo/.lanes/1'], 'only the writer was seated, in a checkout of its own')
+    assert.equal(away.execution.state, 'stalled')
+    assert.equal(away.execution.reason, SEAT_IN_PROJECT_FROM_AWAY)
+    assert.deepEqual(checks(away.rig.events), [], 'and no check ran')
+  }
   // The same Flow started at the desk seats the reader where it always has.
   const desk = await started()
   assert.deepEqual([...desk.rig.seats.values()].map((seat) => seat.checkout.cwd), ['/repo/.lanes/1', '/repo'])

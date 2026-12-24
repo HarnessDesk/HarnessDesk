@@ -68,11 +68,12 @@ and its own count, and a Run it starts says a phone started it).
    its grant and is seated with an agent that only reviews is no writer, and a
    check after it is refused. The engine keeps the same rule where work
    happens, for what no file can show (a writer's card abandoned behind a rule
-   with no `when` leaves the next step nothing to be handed). In a Run a phone
-   started, a check that has no writer's checkout to run in and no `base`, and
+   with no `when` leaves the next step nothing to be handed). In a Run started
+   away from the desk, by a phone or by an assistant connected through the
+   account, a check that has no writer's checkout to run in and no `base`, and
    a seat that is neither isolated nor cut from work it is handed, are refused
    before they run or open, and the Run stalls with the reason
-   (`CHECK_IN_PROJECT_FROM_PHONE`, `SEAT_IN_PROJECT_FROM_PHONE`). Reading a
+   (`CHECK_IN_PROJECT_FROM_AWAY`, `SEAT_IN_PROJECT_FROM_AWAY`). Reading a
    Flow's routes for these rules enters each role once, so a Flow with many
    ways through it is read as fast as one with a single way. A Flow with a step a
    plugin runs, a Flow a plugin provides, one in the old format, one with an

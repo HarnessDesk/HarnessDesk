@@ -7,7 +7,7 @@ import { KIND_MEDIA, Session, b64u, fromB64u, generateSigningIdentity, handshake
 import { DeviceRegistry, EventRing, loadOrCreateDeskIdentity, MEDIA_IN_FLIGHT_FRAMES, MEDIA_PRESSURE_LIMIT, PhoneEndpoint, type EndpointTransport } from '../src/index.js'
 
 /** A signed-in phone on a transport whose pressure and capacity the test sets. */
-const signedIn = async (t: { after(fn: () => Promise<void>): void }, transport: { pressure?: number | null; capacity?: boolean; maxFrame?: number } = {}) => {
+const signedIn = async (t: { after(fn: () => Promise<void>): void }, transport: { pressure?: number | null; capacity?: boolean; maxFrame?: number } = {}, call: (method: string) => Promise<unknown> = async () => null) => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-media-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const identity = await loadOrCreateDeskIdentity(dir), registry = await DeviceRegistry.open(join(dir, 'devices.json'))
@@ -22,7 +22,7 @@ const signedIn = async (t: { after(fn: () => Promise<void>): void }, transport: 
   }
   const endpoint = new PhoneEndpoint({ identity, registry, ring: new EventRing(), now: Date.now,
     policy: { methods: { read: 'read' }, topics: {}, defaultTiers: ['read'] },
-    call: async () => null,
+    call,
     confirm: async () => { waiting = true; return new Promise(resolve => { confirm = resolve }) },
   }, wire)
   t.after(async () => { endpoint.dispose(); confirm?.(null) })
@@ -37,7 +37,7 @@ const signedIn = async (t: { after(fn: () => Promise<void>): void }, transport: 
   await enrolling
   await session.openJson(frames.shift()! as Uint8Array<ArrayBuffer>)
   assert.equal(endpoint.open, true)
-  return { endpoint, session, frames, closes, state }
+  return { endpoint, session, frames, closes, state, registry }
 }
 
 const unit = (n: number, size = 64) => { const body = new Uint8Array(size); body[0] = n; return body }
@@ -156,4 +156,34 @@ test('an answer already in line when the phone is removed is dropped in its turn
   const heard = []
   for (const frame of s.frames) { const said = await s.session.openJson(frame) as { t: string; id?: string }; heard.push(said.id ?? said.t) }
   assert.deepEqual(heard, ['1', 'error'], 'the one on its way, then the words')
+})
+
+test('a removed phone’s old connection starts nothing, also when the same phone is let in again before it has closed', async t => {
+  for (const when of ['being read as it is removed', 'sent after'] as const) {
+    const called: string[] = []
+    const s = await signedIn(t, {}, async method => { called.push(method); return null })
+    const paired = s.endpoint.device!
+    const asks = await s.session.sealJson({ t: 'req', id: '1', method: 'read', params: {} })
+    // The words that say it was removed are held on their way out, which is as long as the old connection stays.
+    let release = () => {}, opening = () => {}, open = () => {}
+    const gate = new Promise<void>(resolve => { release = resolve }), begun = new Promise<void>(resolve => { opening = resolve }), opened = new Promise<void>(resolve => { open = resolve })
+    const seal = Session.prototype.seal, openJson = Session.prototype.openJson
+    const seals = t.mock.method(Session.prototype, 'seal', async function (this: Session, ...args: Parameters<typeof seal>) { await gate; return seal.apply(this, args) })
+    const opens = t.mock.method(Session.prototype, 'openJson', async function (this: Session, ...args: Parameters<typeof openJson>) { opening(); await opened; return openJson.apply(this, args) })
+    let taken = Promise.resolve()
+    if (when === 'being read as it is removed') { taken = s.endpoint.receive(asks); await begun }
+    await s.registry.revoke(paired.id, Date.now())
+    const removed = s.endpoint.removed()
+    await s.registry.add({ ...paired, createdAt: paired.createdAt + 1 })
+    if (when === 'sent after') taken = s.endpoint.receive(asks)
+    open()
+    await taken
+    release()
+    await removed
+    await s.endpoint.idle()
+    seals.mock.restore(); opens.mock.restore()
+    assert.deepEqual(called, [], when)
+    assert.equal(s.registry.get(paired.id)?.createdAt, paired.createdAt + 1, 'and the new pairing stands')
+    assert.equal((await s.session.openJson(s.frames.at(-1)!) as { t: string }).t, 'error')
+  }
 })

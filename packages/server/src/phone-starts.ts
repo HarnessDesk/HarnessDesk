@@ -54,6 +54,11 @@ export type PhoneKeyRecord =
       readonly state: 'starting' | 'started' | 'failed'
       /** The catalogue id the start named, for the record only. */
       readonly flow: string
+      /**
+       * `starting`: the day whose count this start was taken from. Not read off `at`: the count and this record are
+       * two moments, and midnight may fall between them. Absent in a record written before it was kept.
+       */
+      readonly day?: string
       /** `started`: the Team's id and the Run's. */
       readonly id?: string
       readonly run?: string
@@ -146,7 +151,10 @@ const recordOf = (raw: unknown): PhoneKeyRecord | null => {
   }
   if (value['kind'] !== 'start' || !text(value['flow'], 128)) return null
   const flow = value['flow']
-  if (value['state'] === 'starting') return { kind: 'start', ...base, state: 'starting', flow }
+  if (value['state'] === 'starting') {
+    const day = value['day']
+    return { kind: 'start', ...base, state: 'starting', flow, ...(typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? { day } : {}) }
+  }
   if (value['state'] === 'started') {
     return text(value['id'], 128) && text(value['run'], 128) ? { kind: 'start', ...base, state: 'started', flow, id: value['id'], run: value['run'] } : null
   }
@@ -250,9 +258,10 @@ export class PhoneStarts {
   /**
    * Admits one start for a key, in one step: a key already used answers with its record and counts nothing; a switch
    * that is off or a day that is full refuses and records nothing, so the key is still free; otherwise the key is
-   * written as starting and the day's count taken, before anything starts.
+   * written as starting and the day's count taken, before anything starts. `counted` is the day of a count that is
+   * kept elsewhere (`keysOnly`), taken just before this.
    */
-  claim(device: string, key: string, flow: string): Promise<PhoneStartClaim> {
+  claim(device: string, key: string, flow: string, counted?: PhoneStartTicket): Promise<PhoneStartClaim> {
     return this.#transact<PhoneStartClaim>((state, now) => {
       const record = state.keys.find(one => sameKey(one, device, key))
       if (record) return { next: null, value: { state: 'used', record } }
@@ -263,8 +272,9 @@ export class PhoneStarts {
       if (!this.#keysOnly && state.started >= state.dailyStarts) {
         return { next: null, value: { state: 'refused', code: 'limitReached', problem: `Today's ${state.dailyStarts} starts from phones are used. They reset at midnight.` } }
       }
-      const starting: PhoneKeyRecord = { kind: 'start', device, key, at: now, state: 'starting', flow }
-      return { next: { ...state, started: state.started + (this.#keysOnly ? 0 : 1), keys: [...state.keys, starting] }, value: { state: 'claimed', ticket: { day: state.day }, at: now } }
+      const ticket = counted ?? { day: state.day }
+      const starting: PhoneKeyRecord = { kind: 'start', device, key, at: now, state: 'starting', flow, day: ticket.day }
+      return { next: { ...state, started: state.started + (this.#keysOnly ? 0 : 1), keys: [...state.keys, starting] }, value: { state: 'claimed', ticket, at: now } }
     })
   }
 
@@ -272,7 +282,7 @@ export class PhoneStarts {
    * What an admitted start came to. A failure gives its count back (`refund`): a start that failed costs nothing. One
    * that began and then stopped still counts, and so does yesterday's. `refund` is the claim's own ticket, or
    * `'claimed'` when that ticket is gone (the desk stopped between the claim and its answer): the day is then the one
-   * the key's record was written on, which is the day the count was taken. Only an admission that is still there is
+   * the key's record says the count was taken on. Only an admission that is still there is
    * settled: one whose key has run out (a desk asleep for two days with the start still out) is gone, and nothing is
    * written in its place. Null then.
    */
@@ -286,7 +296,7 @@ export class PhoneStarts {
       const settled: PhoneKeyRecord = 'run' in outcome
         ? { ...base, state: 'started', id: outcome.id, run: outcome.run }
         : { ...base, state: 'failed', problem: outcome.problem.slice(0, 400) || 'The start failed.', code: outcome.code }
-      const day = refund === 'claimed' ? this.#clock.localDay(held.at) : refund?.day
+      const day = refund === 'claimed' ? held.day ?? this.#clock.localDay(held.at) : refund?.day
       const refunded = day !== undefined && !('run' in outcome) && state.day === day && state.started > 0
       return {
         next: { ...state, ...(refunded ? { started: state.started - 1 } : {}), keys: state.keys.map(one => one === held ? settled : one) },

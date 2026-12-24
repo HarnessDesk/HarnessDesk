@@ -95,7 +95,7 @@ const PairingCountdown = ({ pairing, clock }: { readonly pairing: PhonePairing; 
  * phone?" up), a newer code replaced it, or its time ran out. Either way it pairs nothing now, so the page stops offering it.
  */
 const CODE_GONE = { used: 'A phone used this code.', expired: 'Expired. Choose New code.', replaced: 'A newer code replaced this one.' } as const
-const LINK_GONE = { used: 'A browser used this link.', expired: 'Expired. Choose New link.', replaced: 'A newer code replaced this one.' } as const
+const LINK_GONE = { used: 'A browser used this link.', expired: 'Expired. Choose New link.', replaced: 'This link no longer works. Choose New link.' } as const
 /** What a browser is, said where the person makes its link: it reads, and that is all it is ever allowed. */
 export const BROWSER_LINK_DESC = 'Shows a link that works once, for ten minutes. Paste it on the HarnessDesk website to follow your Teams there. A browser can only read.'
 /** A browser connects through the account's relay and no other way, so the link waits for that. */

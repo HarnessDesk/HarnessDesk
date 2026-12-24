@@ -10,7 +10,7 @@ import { ASSISTANT_SURFACE, assistantError, assistantParams, assistantResult, ty
 import { AssistantStarts } from '../src/assistant-starts.js'
 import { GoalPlane } from '../src/goals/plane.js'
 import { Host, StateStore } from '../src/index.js'
-import { McpStarts } from '../src/mcp-starts.js'
+import { localDay, McpStarts } from '../src/mcp-starts.js'
 import { PhoneFlowDoor } from '../src/phone-flow-door.js'
 import { phoneLinkOff, type PhoneLinkControl } from '../src/phone-link.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -213,6 +213,26 @@ test('a start the desk’s restart cut short gives its place back once, and a da
   const kept = (await readdir(dir)).filter(name => name.startsWith('assistant-starts.json.damaged-'))
   assert.equal(kept.length, 1)
   assert.equal(await readFile(join(dir, kept[0]!), 'utf8'), '{ "version": 1, "keys": [')
+})
+
+test('a start counted just before midnight is never given back to the next day', async () => {
+  const dir = tempDir('hd-assistant-starts-'), file = join(dir, 'assistant-starts.json')
+  // The count is taken in the day's last moment, and the key is written in the next day's first.
+  let day = '2000-01-01'
+  const count = new McpStarts(join(dir, 'client-starts.json'), { now: () => Date.now(), localDay: () => day })
+  await count.set((await count.view()).revision, 1)
+  const open = () => new AssistantStarts(file, count, () => true)
+  assert.equal((await open().claim('device-1', 'key-00001', 'flow')).state, 'claimed')
+  day = localDay(Date.now())
+  // The desk stopped there. Today's one start is taken, and only then is the old request settled.
+  assert.equal((await open().claim('device-2', 'key-00002', 'flow')).state, 'claimed')
+  assert.equal((await open().settle('device-1', 'key-00001', { problem: 'Nothing was started.', code: 'failed' }, 'claimed'))?.kind, 'start')
+  assert.equal((await count.view()).remaining, 0)
+  const over = await open().claim('device-2', 'key-00003', 'flow')
+  assert.deepEqual([over.state, over.state === 'refused' && over.code], ['refused', 'limitReached'])
+  // Today's own goes back to today.
+  await open().settle('device-2', 'key-00002', { problem: 'Nothing was started.', code: 'failed' }, 'claimed')
+  assert.equal((await count.view()).remaining, 1)
 })
 
 test('an assistant’s request answers with the Run it made, however long ago, when the desk has no record of it', async () => {

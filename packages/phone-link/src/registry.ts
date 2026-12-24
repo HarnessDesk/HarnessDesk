@@ -218,6 +218,17 @@ export class DeviceRegistry {
   }
 
   /**
+   * Ends the live codes of some kinds before their time, because the way in they are for was closed. They read as
+   * replaced ones do: pairing nothing, and gone from the page that shows them. True when there was one.
+   */
+  retireOffers(ends: (kind: DeviceKind) => boolean): boolean {
+    const ended = [...this.#offers].filter(([, offer]) => ends(offer.kind))
+    for (const [secret] of ended) { this.#offers.delete(secret); this.#spend(secret, 'replaced') }
+    this.#replaced = [...this.#replaced, ...ended.map(([, offer]) => offer.id)].slice(-USED_OFFERS_KEPT)
+    return ended.length > 0
+  }
+
+  /**
    * True once per secret, and only before it expires. Taking it is what uses the code: from then on it is spent,
    * whatever the person answers or the desk refuses next.
    */

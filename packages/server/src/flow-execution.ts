@@ -760,18 +760,23 @@ export const RUN_CHECK_CLEAN = 'This ran in a clean checkout of the commit, with
 
 export const CHECK_CWD_OUTSIDE = 'This check points outside the project. Choose a folder inside the project and review it again.'
 /**
+ * Whether a Run was started away from the desk: by a paired phone, or by an assistant connected through the account.
+ * Both doors promise the same of where its work happens, so both are held to the same rules below.
+ */
+const startedAway = (run: Pick<StoredFlowExecution, 'startedBy'>): boolean => run.startedBy?.via === 'phone' || run.startedBy?.via === 'assistant'
+/**
  * Work started away from the desk never runs a command in the project's own folder, which the person may have open
  * with work of their own in it. A check that has no writer's checkout to run in, and no `base` to open one from,
- * would run there. The phone's door refuses such a Flow before it starts; this is the same rule where the check runs.
+ * would run there. The door of a phone or an assistant refuses such a Flow before it starts; this is the same rule where the check runs.
  */
-export const CHECK_IN_PROJECT_FROM_PHONE = 'This check has no checkout of its own to run in, so it would run in the project’s own folder. Work started from a phone never runs there. Start this Flow at the computer.'
+export const CHECK_IN_PROJECT_FROM_AWAY = 'This check has no checkout of its own to run in, so it would run in the project’s own folder. Work started away from this computer never runs there. Start this Flow at the computer.'
 /**
  * The same rule for a seat. A role that is not isolated opens where the work it is handed was written, or in a lane
  * cut from it. With nothing to be handed and no `base`, what is left is the Goal's checkout, the project's own folder.
  * A Flow file cannot show every way there: a writer's card abandoned behind a rule with no `when` lets the Flow go on
  * with nothing to hand the next seat.
  */
-export const SEAT_IN_PROJECT_FROM_PHONE = 'This step has no checkout of its own to open in, so it would open in the project’s own folder. Work started from a phone never opens there. Start this Flow at the computer.'
+export const SEAT_IN_PROJECT_FROM_AWAY = 'This step has no checkout of its own to open in, so it would open in the project’s own folder. Work started away from this computer never opens there. Start this Flow at the computer.'
 export const CHECK_UNPLANNED = 'This check’s checkouts were not recorded when its round opened, so it was not run. Start a new run.'
 const LANE_REFUSED = 'This step needs its own checkout and ports, and they could not all be prepared, so its Seat was released.'
 
@@ -4193,10 +4198,10 @@ export class FlowExecutions {
         await this.#put({ ...current, seatPlans: { ...current.seatPlans, [String(round.n)]: planned } })
         seating = planned
       }
-      // A seat that is not isolated and is cut from nothing opens in the Goal's checkout. In a Run a phone started
-      // that is refused before any Seat opens, as its check is (`SEAT_IN_PROJECT_FROM_PHONE`).
-      if (this.#get(id).startedBy?.via === 'phone' && !role.isolate && seating.base === null) {
-        await this.#stall(id, SEAT_IN_PROJECT_FROM_PHONE)
+      // A seat that is not isolated and is cut from nothing opens in the Goal's checkout. In a Run started away
+      // from the desk that is refused before any Seat opens, as its check is (`SEAT_IN_PROJECT_FROM_AWAY`).
+      if (startedAway(this.#get(id)) && !role.isolate && seating.base === null) {
+        await this.#stall(id, SEAT_IN_PROJECT_FROM_AWAY)
         return this.#get(id).rounds.find((one) => one.n === round.n)!
       }
       const opened = await this.#seatRound(id, round, bindings, role.isolate, role.independentOf, seating.base)
@@ -4955,7 +4960,7 @@ export class FlowExecutions {
    * is one aggregate card, resolved inside the Goal's checkout; one outside
    * it is recorded as refused, so its card exists and says why. With no
    * writer at all it is one aggregate card in the Goal's checkout; for a
-   * Run a phone started that is refused too, since the Goal's checkout is
+   * Run started away from the desk that is refused too, since the Goal's checkout is
    * the project's own folder.
    */
   async #planCheck(run: StoredFlowExecution, round: number, check: FlowCheck, dependsOn: readonly number[]): Promise<CheckPlan | string> {
@@ -4964,12 +4969,12 @@ export class FlowExecutions {
     const board = this.#team.stateFor(run.goal)
     const base = board.cwd ?? board.root
     const at = async (cwd: string): Promise<string | null> => (await this.#port.headOf(cwd, null)).at
-    const fromPhone = run.startedBy?.via === 'phone'
+    const away = startedAway(run)
     if (check.cwd) {
       if (isAbsolute(check.cwd)) return { context, targets: [{ cwd: base, at: null }], refused: CHECK_CWD_OUTSIDE }
       if (run.base) return this.#baseCheck(run, base, check.cwd, context)
       // A folder of the Goal's checkout is a folder of the project itself.
-      if (fromPhone) return { context, targets: [{ cwd: base, at: null }], refused: CHECK_IN_PROJECT_FROM_PHONE }
+      if (away) return { context, targets: [{ cwd: base, at: null }], refused: CHECK_IN_PROJECT_FROM_AWAY }
       let cwd: string
       try {
         cwd = await (await ConfinedTree.open(base)).resolveDir(insideRelative(check.cwd))
@@ -4987,7 +4992,7 @@ export class FlowExecutions {
     }
     if (run.base) return this.#baseCheck(run, base, null, context)
     // No writer's checkout and no base to open one from: what is left is the Goal's checkout, the project's own folder.
-    if (fromPhone) return { context, targets: [{ cwd: base, at: null }], refused: CHECK_IN_PROJECT_FROM_PHONE }
+    if (away) return { context, targets: [{ cwd: base, at: null }], refused: CHECK_IN_PROJECT_FROM_AWAY }
     return { context, targets: [{ cwd: base, at: await at(base) }], refused: null }
   }
 

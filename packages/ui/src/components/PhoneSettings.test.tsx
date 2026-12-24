@@ -972,9 +972,10 @@ it('a browser has its own button: off until the computer can be reached through 
   expect(phoneCode.box.querySelector('[data-slot="browser-link"]')).toBeNull()
   expect(buttonNamed(phoneCode.box, 'Show link')).toBeTruthy()
   expect(buttonNamed(phoneCode.box, 'New code')).toBeTruthy()
-  // A link a newer code replaced says so on its own row.
+  // A link a newer code replaced, or that ended when Reachable was turned off, says that it is over on its own row.
   const replaced = mount({ ...online, replacedCodes: ['link-1'] }, browserLink(now + 300_000))
-  expect(replaced.box.textContent).toContain('A newer code replaced this one.')
+  expect(replaced.box.textContent).toContain('This link no longer works. Choose New link.')
+  expect(replaced.box.querySelector('[data-slot="browser-link"]')).toBeNull()
 })
 
 it('a paired browser is listed apart, as read only, and removed as a browser; a phone’s switches never list it', () => {
