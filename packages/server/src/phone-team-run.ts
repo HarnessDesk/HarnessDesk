@@ -97,12 +97,15 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   // Only what this Run's own cards recorded, and never a fact a backup brought: that one is history, not a result.
   const records = facts.records.filter(record => record.card?.board === execution.goal && mine.has(record.card.id))
 
+  // The engine opens a round only once the one before it was decided: every card of that one answered or abandoned,
+  // and a rule held. So a round that a later one followed was settled by the Flow itself, whatever its cards read.
+  const lastRound = execution.rounds.at(-1)
   const steps: PhoneRunStep[] = execution.rounds.slice(-STEPS).map(round => {
     const kind = stepKind(policy, round.role)
     const outcomes = [...new Set(round.cards.flatMap(id => { const word = cardOf.get(id)?.outcome; return word ? [word] : [] }))]
-    // A step is done when its cards were answered. A Run that stopped closes every round, so one left unanswered
-    // there reads as stopped, never as done.
-    const complete = round.cards.every(id => { const card = cardOf.get(id); return card?.state === 'done' && !!card.outcome })
+    // A step is done when its cards were answered, or the Flow went on past it. A Run that stopped closes every
+    // round, so the last one, left unanswered there, reads as stopped, never as done.
+    const complete = round !== lastRound || round.cards.every(id => { const card = cardOf.get(id); return card?.state === 'done' && !!card.outcome })
     const state: PhoneRunStep['state'] = round.state === 'closed' && (complete || running) ? 'done' : !running ? 'stopped' : round.state === 'waiting-evidence' ? 'waiting' : 'running'
     const seat = kind === 'agent' && round.seats.length === 1 ? facts.seat(round.seats[0]!) : null
     const outcome = scrub(outcomes.join(', '), 60)
@@ -174,10 +177,12 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   // A round of agents or a check with a card nobody answered left work undone: a reviewer that had not spoken, a
   // repair that was asked for and not made. Stopped or stalled there, the Run is not ready, whatever was recorded
   // before. It is read from the cards, which keep their answers: a Run that stops has every round marked closed,
-  // answered or not, so a round's own state says nothing about that.
+  // answered or not, so a round's own state says nothing about that. Only the last round's cards are read that way.
+  // An earlier round was settled by the Flow when it opened the next: a card the person abandoned there, with the
+  // Flow going on without that seat, leaves nothing undone, and reading it would hold the Run at not ready for good.
   const answered = (id: number): boolean => { const card = cardOf.get(id); return card?.state === 'done' && !!card.outcome }
   const unsettled = execution.rounds.some(round => stepKind(policy, round.role) !== 'person' && stepKind(policy, round.role) !== 'host' &&
-    (round.state !== 'closed' || !round.cards.every(answered)))
+    (round.state !== 'closed' || (round === lastRound && !round.cards.every(answered))))
   const working = running && unsettled
   const counted = reviews.filter(review => !review.stale)
   const ready = subject.commit !== null && !unsettled &&

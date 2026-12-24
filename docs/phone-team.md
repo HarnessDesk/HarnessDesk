@@ -118,7 +118,11 @@ Three facts stay three: `checks`, `reviews` and `landing`. `landing` is
 independent of a writing role approved the subject, no review of the subject
 asks for changes, and no round of agents or checks was left unanswered: a Run
 stopped while a reviewer had still to speak, or while a repair it asked for
-was not made, is not ready. The merge itself is decided at the desk. A check's
+was not made, is not ready. That is read from the cards of the Run's last
+round. A round the Flow went on past was settled by the Flow when it opened the
+next one, so a card the person abandoned there, with the Flow going on without
+that seat, does not hold the Run at not ready. The merge itself is decided at
+the desk. A check's
 command is shown on this page as a thread's text is, without a home path or a
 key.
 
