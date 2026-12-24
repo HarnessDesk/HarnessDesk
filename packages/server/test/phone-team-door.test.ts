@@ -122,7 +122,9 @@ const door = async (home?: string) => {
       const policy = policyOf(source)
       return {
         token: `token-${state.previews.length}`,
-        compiled: { document: { format: 'agents', flow: policy }, bindings: [], problems: [] },
+        // As the compiler binds them: an agent that writes where its role may, and one that only reviews where it may not.
+        compiled: { document: { format: 'agents', flow: policy }, problems: [], bindings: policy.roles.flatMap((role, index) => role.kind !== 'agent' ? [] : [{
+          role: role.id, index, grant: role.grant, agent: { ceiling: 'edit', produces: role.grant === 'read' || (state.writerReviews && role.id === 'writer') ? ['review'] : ['diff'] } }]) },
         seats: [
           { role: 'writer', index: 0, agent: 'implementer', isolate: true, reviews: state.writerReviews,
             plan: { id: 'implementer', from: 'prefer', candidates: [candidate('agent-a', 'Agent A · Model One')], winner: state.unseated ? null : 0, blocked: null, ceiling: null } },
@@ -885,28 +887,42 @@ test('a stop sent again while the first is still stopping stops once, and its ke
 
 // ------------------------------------------------------------------ what a second reader of the door found
 
-const READ_SEED = [
-  'version: 2', 'name: Look and check', 'inputs:', '  work: { label: Task }', 'roles:',
-  '  scout: { kind: agent, uses: [implementer], isolate: true, grant: read, independentOf: [] }',
+const routed = (roles: string[], seed: string, rules: string[]): string => [
+  'version: 2', 'name: Look and check', 'inputs:', '  work: { label: Task }', 'roles:', ...roles,
   '  verify: { kind: check, run: "pnpm test", exits: { "0": pass }, otherwise: fail, timeout: 900 }',
-  'seed: { role: scout, title: "{{work}}" }', 'rules:',
-  '  - { id: to-verify, on: scout, then: { role: verify, title: Check it } }',
-  'messaging: board-only', 'wait: 240', '',
+  `seed: { role: ${seed}, title: "{{work}}" }`, 'rules:', ...rules, 'messaging: board-only', 'wait: 240', '',
 ].join('\n')
+const SCOUT = '  scout: { kind: agent, uses: [implementer], isolate: true, grant: read, independentOf: [] }'
+const WRITER = '  writer: { kind: agent, uses: [implementer], isolate: true, grant: edit, independentOf: [] }'
 
-test('a Flow whose first step writes nothing is not a phone’s to start: its check would have no checkout of its own to run in', async () => {
+test('a Flow with a check that no writer comes before is not a phone’s to start: the check would have no checkout of its own to run in', async () => {
   const d = await door()
   try {
     await d.allowStarts()
     const phone = await d.pair()
-    assert.equal(parseFlowPolicy(READ_SEED).document?.format, 'agents', 'the Flow itself is a valid one')
-    d.state.source = READ_SEED
-    // Isolated, and only reading: the engine counts no writer, so the check after it would run in the project's folder.
-    assert.deepEqual((await phone.request('workspace/team/flows', { project: PROJECT })).result.flows, [])
-    const refused = (await phone.request('workspace/team/preview', { ...look(1), revision: phoneFlowRevision(READ_SEED) })).result
-    assert.equal(refused.code, 'notStartable')
-    assert.match(refused.problem, /first step/)
+    for (const [what, source] of [
+      // Isolated, and only reading: the engine counts no writer, so the check after it would run in the project's folder.
+      ['a reader, then the check', routed([SCOUT], 'scout', ['  - { id: to-verify, on: scout, then: { role: verify, title: Check it } }'])],
+      ['a reader, the check, and only then the writer', routed([SCOUT, WRITER], 'scout', [
+        '  - { id: to-verify, on: scout, then: { role: verify, title: Check it } }', '  - { id: to-writer, on: verify, when: { every: [pass] }, then: { role: writer, title: Write it } }'])],
+    ] as const) {
+      assert.equal(parseFlowPolicy(source).document?.format, 'agents', `${what}: the Flow itself is a valid one`)
+      d.state.source = source
+      assert.deepEqual((await phone.request('workspace/team/flows', { project: PROJECT })).result.flows, [], what)
+      const refused = (await phone.request('workspace/team/preview', { ...look(1), revision: phoneFlowRevision(source) })).result
+      assert.equal(refused.code, 'notStartable', what)
+      assert.match(refused.problem, /verify check .* before any step has written/, what)
+    }
     assert.equal(d.state.previews.length, 0, 'refused before anything is weighed')
+    // A reader first is no trouble while the check follows a writer: that Flow is offered, and its preview is given.
+    const planned = routed([SCOUT, WRITER], 'scout', [
+      '  - { id: to-writer, on: scout, then: { role: writer, title: Write it } }', '  - { id: to-verify, on: writer, when: { every: [committed] }, then: { role: verify, title: Check it } }'])
+    assert.equal(parseFlowPolicy(planned).document?.format, 'agents')
+    d.state.source = planned
+    assert.deepEqual((await phone.request('workspace/team/flows', { project: PROJECT })).result.flows.map((flow: { id: string }) => flow.id), [FLOW])
+    const offered = (await phone.request('workspace/team/preview', { ...look(2), revision: phoneFlowRevision(planned) })).result
+    assert.equal(offered.code, undefined, offered.problem)
+    assert.deepEqual(offered.checks, [{ name: 'verify', command: 'pnpm test' }])
   } finally { await d.done() }
 })
 
@@ -1033,12 +1049,13 @@ test('a Flow whose check command holds a credential is not offered, and is refus
       assert.match(refused.problem, /not shown in full/, command)
     }
     assert.equal(d.state.previews.length, 0)
-    // An edit-grant first step whose agent only reviews writes nothing either: the seating says so, and it is refused.
+    // A step that may write by its grant, seated with an agent that only reviews, is no writer to the engine: the
+    // check after it has none before it, which only the seating can tell, and the preview refuses.
     d.state.source = SOURCE
     d.state.writerReviews = true
     const reviewing = (await phone.request('workspace/team/preview', look(2))).result
     assert.equal(reviewing.code, 'notStartable')
-    assert.match(reviewing.problem, /first step/)
+    assert.match(reviewing.problem, /verify check .* before any step has written/)
   } finally { await d.done() }
 })
 

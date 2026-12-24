@@ -10849,10 +10849,13 @@ by passing through that one.
   shares the project's checkout unless a role says `isolate`, and a check with
   no writer before it, or with a `cwd`, runs there. The person may have that
   checkout open with work of their own, and they are not there to see it
-  change. The door offers only a Flow whose writers work apart, that begins
-  with one that does write, and whose checks name no folder; the preview
-  refuses any seat the engine would still open there, and a first step seated
-  with an agent that only reviews. The engine holds the same line where a
+  change. The door offers only a Flow whose writers work apart, whose checks
+  each follow a writer on every route that reaches them, and whose checks name
+  no folder; the preview refuses any seat the engine would still open there,
+  and reads the writers again from the seating with the engine's own test, so
+  a step that may write and is seated to review counts as none. A Flow that
+  begins by reading is still offered while its checks come after a writer:
+  the rule is about where a check runs, not about what comes first. The engine holds the same line where a
   check runs: in a Run a phone started, a check with no writer's checkout and
   no `base` is refused, and the Run stalls and says why. The door's rule is
   read from the Flow before it starts; the engine's is read from what the Run
@@ -10864,9 +10867,19 @@ by passing through that one.
   is the plain word, never whatever word a Flow routes on; and a Run that
   stopped with a round unanswered is not ready, however much was recorded
   before it stopped. A person's step that ended the Run without merging it is
-  a decision already made, so the Run is not ready either. Where the
-  derivation cannot tell, it says not ready and leaves the question to the
-  desk.
+  a decision already made, so the Run is not ready either. And the three
+  facts are not enough while the Flow still has work of its own to do: a Run
+  is ready only when the Flow has opened its person's step, or when no rule
+  may open another step for an agent, a check or a plugin after its last
+  round. A reader the Flow calls for next has not read the change because
+  the Run stopped before asking. Where the derivation cannot tell (a rule
+  that waits on evidence or on open findings), it says not ready and leaves
+  the question to the desk.
+- **Rejected:** requiring a verdict from every role the Flow declares
+  independent. A Flow with a second reader on one branch only would never
+  read ready on the other. Reading the Flow's own rules says which reader is
+  owed, and the reading is checked against the engine's routing in a test so
+  the two cannot drift apart unnoticed.
 - **What a phone is sent is cleaned as a whole.** A check's command is offered
   only when it reaches the phone exactly as it will run, by the phone's own
   text cleaning and by the desk's credential screen together. What a check

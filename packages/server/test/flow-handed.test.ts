@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { AgentEntry } from '@harnessdesk/protocol'
 
 import { compileFlowPolicy, parseFlowPolicy } from '../src/flow-policy.js'
-import { rolesAtPredecessor } from '../src/flow-handed.js'
+import { checksBeforeAnyWriter, rolesAtPredecessor, writerRole } from '../src/flow-handed.js'
 
 const agent = (id: string): AgentEntry => ({
   id, origin: 'project', path: `.harnessdesk/agents/${id}/AGENT.md`, digest: `${id}-digest`, shadows: [], problems: [],
@@ -96,4 +96,39 @@ rules:
 
   assert.equal(rolesAtPredecessor(flow).get('upstream'), 'may')
   assert.equal(rolesAtPredecessor(flow).get('target'), 'may')
+})
+
+// ------------------------------------------------------------------ a check with no writer before it
+
+const reviewing = (id: string): AgentEntry => ({ ...agent(id), definition: { ...agent(id).definition!, answers: ['approve', 'request-changes'], produces: ['review'] } })
+const CHECK = '  verify: { kind: check, run: "pnpm test", exits: { "0": pass }, otherwise: fail, timeout: 30 }'
+const flowWith = (roles: string[], seed: string, rules: string[]): string => ['', 'version: 2', 'name: Routes to a check', 'roles:', ...roles, `seed: { role: ${seed}, title: Start }`, 'rules:', ...rules, ''].join('\n')
+const bare = (source: string, agents: readonly AgentEntry[]): readonly string[] => {
+  const flow = compiled(source, agents)
+  assert.equal(flow.document.format, 'agents')
+  return flow.document.format === 'agents' ? checksBeforeAnyWriter(flow.document.flow, writerRole(flow)) : []
+}
+
+test('a check is found bare when some route reaches it with no writer before it, by the run’s own test of a writer', () => {
+  const writer = '  writer: { kind: agent, uses: writer, isolate: true, grant: edit }'
+  const reader = (id: string) => `  ${id}: { kind: agent, uses: ${id}, isolate: true, grant: read }`
+  const to = (from: string, role: string, word = 'done') => `  - { id: ${from}-${role}, on: ${from}, when: { any: [${word}] }, then: { role: ${role}, title: Next } }`
+  // A writer, then the check: the check runs on that writer's work.
+  assert.deepEqual(bare(flowWith([writer, CHECK], 'writer', [to('writer', 'verify')]), [agent('writer')]), [])
+  // A reader, then the check: nothing was written for it to run on.
+  assert.deepEqual(bare(flowWith([reader('scout'), CHECK], 'scout', [to('scout', 'verify')]), [agent('scout')]), ['verify'])
+  // A reader first is no trouble while every check follows a writer.
+  assert.deepEqual(bare(flowWith([reader('scout'), writer, CHECK], 'scout', [to('scout', 'writer'), to('writer', 'verify')]), [agent('scout'), agent('writer')]), [])
+  // A reader, the check, and only then the writer.
+  assert.deepEqual(bare(flowWith([reader('scout'), CHECK, writer], 'scout', [to('scout', 'verify'), to('verify', 'writer', 'pass')]), [agent('scout'), agent('writer')]), ['verify'])
+  // May write by its grant, and its agent only reviews: no writer to the run, so none to the check.
+  assert.deepEqual(bare(flowWith([writer, CHECK], 'writer', [to('writer', 'verify', 'approve')]), [reviewing('writer')]), ['verify'])
+  // Two routes to the check, and one of them has no writer on it.
+  assert.deepEqual(bare(flowWith([reader('scout'), writer, CHECK], 'scout', [to('scout', 'writer'), to('writer', 'verify'), `  - { id: straight, on: scout, when: { any: [skip] }, then: { role: verify, title: Next } }`]),
+    [{ ...agent('scout'), definition: { ...agent('scout').definition!, answers: ['done', 'skip'] } }, agent('writer')]), ['verify'])
+  // A loop back to the writer does not hide it, and the check itself as the first step has nothing before it.
+  assert.deepEqual(bare(flowWith([writer, CHECK, reader('reviewer')], 'writer', [to('writer', 'verify'), to('verify', 'reviewer', 'pass'), to('reviewer', 'writer', 'request-changes')]), [agent('writer'), reviewing('reviewer')]), [])
+  assert.deepEqual(bare(flowWith([CHECK, writer], 'verify', [to('verify', 'writer', 'pass')]), [agent('writer')]), ['verify'])
+  // A Flow with no check has none to find, whoever starts it.
+  assert.deepEqual(bare(flowWith([reader('reviewer'), '  referee: { kind: person, outcomes: [merged] }'], 'reviewer', [to('reviewer', 'referee', 'approve')]), [reviewing('reviewer')]), [])
 })

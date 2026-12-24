@@ -4,7 +4,8 @@ import test from 'node:test'
 import type { EvidenceRecord, FlowExecution, FlowRoundState, PhoneRunNeed } from '@harnessdesk/protocol'
 
 import { parseFlowPolicy } from '../src/flow-policy.js'
-import { phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts } from '../src/phone-team-run.js'
+import { decide } from '../src/flow-execution.js'
+import { mayOpenAfter, phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts } from '../src/phone-team-run.js'
 
 /*
  * What a phone is told of a Run is derived from what the desk recorded: a check's exit status and the commit it ran
@@ -378,4 +379,121 @@ test('a Run the Lead started is another door’s, not the desk’s', () => {
   const lead = phoneTeamRun({ ...atReferee([], A, [], { startedBy: null }), lead: true })!
   assert.equal(lead.startedBy, 'other')
   assert.equal(phoneTeamRun(atReferee([], A, [], { startedBy: null }))!.startedBy, 'desk', 'the window’s own start is still the desk’s')
+})
+
+// ------------------------------------------------------------------ ready only once the Flow has nothing more of its own to do
+
+const flowOf = (roles: string[], rules: string[], complete = 'complete: { referee: [merged, dropped] }'): string => [
+  'version: 2', 'name: A Flow', 'inputs:', '  work: { label: Task }', 'roles:',
+  '  writer: { kind: agent, uses: [implementer], isolate: true, grant: edit, independentOf: [] }',
+  '  verify: { kind: check, run: "pnpm test", exits: { "0": pass }, otherwise: fail, timeout: 900 }',
+  ...roles, ...(complete ? [complete] : []), 'seed: { role: writer, title: "{{work}}" }', 'rules:',
+  '  - { id: to-verify, on: writer, when: { every: [committed] }, then: { role: verify, title: Check the change } }',
+  ...rules, 'messaging: board-only', 'wait: 240', '',
+].join('\n')
+const READER = (id: string): string => `  ${id}: { kind: agent, uses: [code-reviewer], grant: read, independentOf: [writer] }`
+const REFEREE = '  referee: { kind: person, outcomes: [merged, dropped], review: true }'
+/** Writer, check, a first reader, a second reader, and then the person. */
+const TWO_READERS = flowOf([READER('first'), READER('second'), REFEREE], [
+  '  - { id: to-first, on: verify, when: { every: [pass] }, then: { role: first, title: Read it once } }',
+  '  - { id: to-second, on: first, when: { every: [approve] }, then: { role: second, title: Read it again } }',
+  '  - { id: to-person, on: second, when: { every: [approve] }, then: { role: referee, title: Merge the change } }',
+])
+/** One reader on the usual road; a second one only when the first asks for changes. */
+const BRANCH_READER = flowOf([READER('reviewer'), READER('second-opinion'), REFEREE], [
+  '  - { id: to-review, on: verify, when: { every: [pass] }, then: { role: reviewer, title: Review the change } }',
+  '  - { id: to-person, on: reviewer, when: { every: [approve] }, then: { role: referee, title: Merge the change } }',
+  '  - { id: ask-again, on: reviewer, when: { any: [request-changes] }, then: { role: second-opinion, title: Read it too } }',
+  '  - { id: agreed, on: second-opinion, when: { every: [approve] }, then: { role: referee, title: Merge the change } }',
+])
+/** The same branch, in a Flow that ends with its reader and has no step for a person. */
+const BRANCH_NO_PERSON = flowOf([READER('reviewer'), READER('second-opinion')], [
+  '  - { id: to-review, on: verify, when: { every: [pass] }, then: { role: reviewer, title: Review the change } }',
+  '  - { id: ask-again, on: reviewer, when: { any: [request-changes] }, then: { role: second-opinion, title: Read it too } }',
+], '')
+
+/** Written, checked, and read by the role in round 3, which approved; `more` is what came after. */
+const afterFirstRead = (source: string, reader: string, over: Partial<FlowExecution> = {}, more: { rounds?: FlowRoundState[]; cards?: PhoneRunFacts['cards'][number][]; records?: EvidenceRecord[] } = {}): PhoneRunFacts => ({
+  ...atReferee([check(A, 0), review(A, 'approve', 'seat-first'), ...(more.records ?? [])]),
+  execution: execution([round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed'), round(3, reader, 'closed', ['seat-first']), ...(more.rounds ?? [])], over, source),
+  cards: [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, reader, 'done', 'approve'), ...(more.cards ?? [])],
+})
+const STOPPED = { state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason: 'Stopped from Jane’s phone' } as const
+const STALLED = { state: 'stalled', end: { kind: 'stalled' }, reason: 'A seat could not be opened.' } as const
+const OUT = { state: 'stopped', end: { kind: 'budget', which: 'rounds', used: 3 }, reason: 'The run used its 3 rounds.' } as const
+
+test('a Run is not ready while a reader the Flow sends the change to next has not read it', () => {
+  // The first reader approved. The Flow's next step is the second reader, whose round has not opened.
+  for (const [what, over] of [['stopped there', STOPPED], ['stalled there', STALLED], ['out of rounds there', OUT], ['still running, between the two rounds', {}]] as const) {
+    const run = phoneTeamRun(afterFirstRead(TWO_READERS, 'first', over))!
+    assert.equal(run.landing, 'not-ready', what)
+    assert.notEqual(run.state, 'ready', what)
+    assert.deepEqual(run.checks.map(one => one.state), ['passed'], `${what}: the facts themselves are as they were`)
+    assert.deepEqual(run.reviews.map(one => [one.role, one.approves, one.stale]), [['first', true, false]], what)
+  }
+  // The second reader's round opened and it has not answered: not ready, as before.
+  const asked = phoneTeamRun(afterFirstRead(TWO_READERS, 'first', {}, { rounds: [round(4, 'second', 'running', ['seat-second'])], cards: [card(4, 'second', 'claimed')] }))!
+  assert.equal(asked.landing, 'not-ready')
+  // Both have read this commit and the Flow has reached its person: ready.
+  const both = phoneTeamRun(afterFirstRead(TWO_READERS, 'first', {}, {
+    rounds: [round(4, 'second', 'closed', ['seat-second']), round(5, 'referee', 'running')], cards: [card(4, 'second', 'done', 'approve'), card(5, 'referee', 'open')],
+    records: [review(A, 'approve', 'seat-second', { card: { board: GOAL, id: 4 }, round: 4 })],
+  }))!
+  assert.deepEqual([both.landing, both.state], ['waiting-for-you', 'ready'])
+})
+
+test('a Run stopped where its Flow may still call for a repair is not ready, and one the Flow took to its person is', () => {
+  // The reader approved; with findings still open the Flow sends the change back, and otherwise on to the person.
+  const source = SOURCE.replace("  - { id: to-person,", "  - { id: repair, on: reviewer, when: { every: [approve], findings: open }, then: { role: writer, title: Close the findings } }\n  - { id: to-person,")
+  assert.equal(parseFlowPolicy(source).document?.format, 'agents', JSON.stringify(parseFlowPolicy(source).problems))
+  for (const [what, over] of [['stopped', STOPPED], ['stalled', STALLED], ['out of rounds', OUT]] as const) {
+    assert.equal(phoneTeamRun(afterFirstRead(source, 'reviewer', over))!.landing, 'not-ready', what)
+  }
+  // The Flow decided: it opened the person's step, so no repair was called for.
+  const decided = phoneTeamRun(afterFirstRead(source, 'reviewer', {}, { rounds: [round(4, 'referee', 'running')], cards: [card(4, 'referee', 'open')] }))!
+  assert.deepEqual([decided.landing, decided.state], ['waiting-for-you', 'ready'])
+})
+
+test('a Run that ended with only its person’s step left is ready, however it ended: nothing an agent was asked for is missing', () => {
+  // The Flow of the first tests: after the reader's approval the one step left is the person's.
+  for (const [what, over] of [['stopped by the person', STOPPED], ['out of rounds', OUT], ['stalled', STALLED], ['between the rounds', {}]] as const) {
+    assert.equal(phoneTeamRun(afterFirstRead(SOURCE, 'reviewer', over))!.landing, 'waiting-for-you', what)
+  }
+  // A stall is still said, for the person to look at.
+  assert.ok(phoneTeamRun(afterFirstRead(SOURCE, 'reviewer', STALLED))!.needs.some(need => need.kind === 'desk' && /stalled/.test(need.title)))
+})
+
+test('a reader the Flow has on only one branch does not keep the other branch from ever reading ready', () => {
+  // The usual road: the reviewer approves and the Flow goes to its person. The second opinion is never asked.
+  const atPerson = phoneTeamRun(afterFirstRead(BRANCH_READER, 'reviewer', {}, { rounds: [round(4, 'referee', 'running')], cards: [card(4, 'referee', 'open')] }))!
+  assert.deepEqual([atPerson.landing, atPerson.state], ['waiting-for-you', 'ready'])
+  // Stopped by the person before that step opened: the only step the Flow had left was theirs.
+  assert.equal(phoneTeamRun(afterFirstRead(BRANCH_READER, 'reviewer', STOPPED))!.landing, 'waiting-for-you')
+  // A Flow with no step for a person ends with its reader's approval, and reads ready then.
+  const ended = phoneTeamRun(afterFirstRead(BRANCH_NO_PERSON, 'reviewer', { state: 'settled', end: { kind: 'unrouted', card: 3, outcome: 'approve' } }))!
+  assert.equal(ended.landing, 'waiting-for-you')
+  // On the other branch the second opinion is what the Flow calls for next, and it is waited for.
+  const changes: PhoneRunFacts = { ...afterFirstRead(BRANCH_READER, 'reviewer', STOPPED), cards: [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done', 'request-changes')] }
+  assert.equal(phoneTeamRun({ ...changes, records: [check(A, 0), review(A, 'request-changes', 'seat-first')] })!.landing, 'not-ready')
+})
+
+test('what the reading says may still open after a round is never less than what the engine’s own routing opens', async () => {
+  const repairing = SOURCE.replace("  - { id: to-person,", "  - { id: repair, on: reviewer, when: { every: [approve], findings: open }, then: { role: writer, title: Close the findings } }\n  - { id: to-person,")
+  let asked = 0
+  for (const source of [SOURCE, repairing, TWO_READERS, BRANCH_READER, BRANCH_NO_PERSON]) {
+    const flow = policy(source)
+    const words = [...new Set(flow.rules.flatMap(rule => [...(rule.when?.every ?? []), ...(rule.when?.any ?? [])]))]
+    for (const role of flow.roles) {
+      for (const outcomes of [...words.map(word => [word]), ...words.flatMap(a => words.map(b => [a, b]))]) {
+        const may = mayOpenAfter(flow, role.id, outcomes)
+        for (const state of ['matched', 'waiting', 'no-match'] as const) {
+          const decided = await decide(flow, role.id, outcomes, async () => state === 'matched' ? { state, evidence: [] } : { state })
+          asked += 1
+          if (decided.kind === 'none') continue
+          assert.ok(may.includes(decided.rule.then.role), `${flow.name}: ${role.id} answering ${outcomes.join('+')} opens ${decided.rule.then.role}, with its evidence ${state}`)
+        }
+      }
+    }
+  }
+  assert.ok(asked > 100)
 })

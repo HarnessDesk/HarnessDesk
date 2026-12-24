@@ -4,6 +4,7 @@ import type {
 } from '@harnessdesk/protocol'
 
 import { TAIL_LIMIT } from './evidence/records.js'
+import { guardHolds } from './flow.js'
 import { scrub, scrubText } from './phone-redact.js'
 
 /**
@@ -89,6 +90,29 @@ const approves = (policy: FlowPolicy, roleId: string | null, verdict: string): b
     for (const guard of rule.when?.evidence ?? []) if ('review' in guard) handOver.add(guard.review)
   }
   return handOver.size === 0 || handOver.has(verdict)
+}
+
+/**
+ * The roles the Flow's rules may open next, after a round of `role` that was answered with `outcomes`. It reads the
+ * rules as the engine's own routing does (`decide`: in file order, the first whose answers match), with one
+ * difference: a rule that also waits on evidence or on open findings cannot be settled from here, so it is counted
+ * as one that may fire and the reading goes on to the rules after it. The answer is therefore never less than what
+ * the engine opens, and may be more.
+ */
+export const mayOpenAfter = (policy: FlowPolicy, role: string, outcomes: readonly (string | null)[]): string[] => {
+  const may: string[] = []
+  for (const rule of policy.rules) {
+    if (rule.on !== role) continue
+    const named = rule.when && (rule.when.every?.length || rule.when.any?.length)
+    const answers = named
+      ? guardHolds({ ...(rule.when?.every?.length ? { every: rule.when.every } : {}), ...(rule.when?.any?.length ? { any: rule.when.any } : {}) }, outcomes)
+      : outcomes.length > 0
+    if (!answers) continue
+    if (!may.includes(rule.then.role)) may.push(rule.then.role)
+    // With no evidence to wait for, this rule is the one that fires, and none after it is read.
+    if (!rule.when?.evidence?.length && !rule.when?.findings) break
+  }
+  return may
 }
 
 const stepKind = (policy: FlowPolicy, roleId: string): PhoneRunStep['kind'] => {
@@ -205,7 +229,17 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     (round.state !== 'closed' || (round === lastRound && !round.cards.every(answered))))
   const working = running && unsettled
   const counted = reviews.filter(review => !review.stale)
-  const ready = subject.commit !== null && !unsettled && !declined &&
+  // The three facts are about one commit. Whether that commit waits for its person is the Flow's to say, and it has
+  // said so in one of two ways. It opened a step of the person's: the last round is theirs. Or it has nothing more of
+  // its own to do: after its last round no rule may open a step for an agent, a check or a plugin. A reader the Flow
+  // sends the change to next, or a repair it may still call for, is work the Flow asked for and nobody did; stopped,
+  // stalled or out of rounds before that round opened, or caught between two rounds, the Run is not ready. A step of
+  // the person's that had not opened yet leaves nothing undone, however the Run ended.
+  const atPerson = lastRound !== undefined && stepKind(policy, lastRound.role) === 'person'
+  const owed = lastRound !== undefined && !atPerson && mayOpenAfter(policy, lastRound.role, lastRound.cards.map(id => cardOf.get(id)?.outcome ?? null))
+    .some(next => stepKind(policy, next) !== 'person')
+  const handed = atPerson || !owed
+  const ready = subject.commit !== null && !unsettled && !declined && handed &&
     checks.every(check => check.state === 'passed') &&
     counted.some(review => review.independent && review.approves) && counted.every(review => review.approves)
   const landing: PhoneTeamRun['landing'] = merged ? 'landed' : ready ? 'waiting-for-you' : 'not-ready'

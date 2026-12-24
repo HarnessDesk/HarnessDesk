@@ -1,4 +1,4 @@
-import type { CompiledFlow, FlowBinding } from '@harnessdesk/protocol'
+import type { CompiledFlow, FlowBinding, FlowPolicy } from '@harnessdesk/protocol'
 
 import { reviewsIn } from './flow-policy.js'
 
@@ -20,6 +20,34 @@ export const handedCheckout = (isolate: boolean, handed: readonly { readonly apa
 
 /** A card of this binding is a writer — its head is what later cards are handed — exactly as a run's walk decides it. */
 export const writes = (binding: Pick<FlowBinding, 'agent' | 'grant'>): boolean => binding.grant !== 'read' && !reviewsIn(binding)
+
+/** Whether a role has a writer card in a run of this compiled flow, as the run's own walk decides it. */
+export const writerRole = (compiled: CompiledFlow) => (role: string): boolean => compiled.bindings.some((one) => one.role === role && writes(one))
+
+/**
+ * The check roles a run of this flow may open with no writer's work behind
+ * them, read from the file alone. A check is handed the nearest round back,
+ * along the rules that opened each round, that has writer cards; when some
+ * route back reaches the seed without crossing one, the run's walk finds no
+ * subject, and the check runs in the Goal's own checkout instead of a
+ * writer's. `writer` says whether a role has a writer card: `writerRole` over
+ * the compiled bindings where they are known, so an Agent that may write by
+ * its grant and only reviews is no writer here either.
+ */
+export const checksBeforeAnyWriter = (flow: FlowPolicy, writer: (role: string) => boolean): readonly string[] => {
+  const kind = new Map(flow.roles.map((one) => [one.id, one.kind]))
+  const before = (id: string): readonly string[] => [...new Set(flow.rules.filter((rule) => rule.then.role === id).map((rule) => rule.on))]
+  // Whether some route back from this role reaches the seed with no writer round on it. A role met twice on one
+  // route is an earlier round of the same loop, and the way out of the loop is read where the loop was entered.
+  const bare = (id: string, seen: ReadonlySet<string>): boolean => {
+    if (seen.has(id)) return false
+    if (kind.get(id) === 'agent' && writer(id)) return false
+    if (flow.seed.role === id) return true
+    const here = new Set(seen).add(id)
+    return before(id).some((from) => bare(from, here))
+  }
+  return flow.roles.filter((one) => one.kind === 'check' && (flow.seed.role === one.id || before(one.id).some((from) => bare(from, new Set([one.id]))))).map((one) => one.id)
+}
 
 /** Whether every route, or only some route, opens a role in a predecessor lane. */
 export type PredecessorRoute = 'always' | 'may'

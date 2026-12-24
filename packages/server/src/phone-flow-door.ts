@@ -8,6 +8,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { leadDataContainsCredential } from '@harnessdesk/lead'
+import { checksBeforeAnyWriter, writerRole } from './flow-handed.js'
 import { scrub, scrubText } from './phone-redact.js'
 import { PHONE_KEY_TTL_MS, PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStarts } from './phone-starts.js'
 
@@ -81,7 +82,8 @@ const digestOf = (source: string): string => createHash('sha256').update(source)
 export const phoneFlowRevision = (source: string): string => digestOf(source).slice(0, 12)
 
 const WRITES_IN_PROJECT = 'This Flow writes in the project’s own checkout. A phone starts only a Flow whose writing roles work in a checkout of their own (isolate: true).'
-const NO_WRITER_FIRST = 'The first step of this Flow writes nothing, so its checks would run in the project’s own folder. A phone starts only a Flow whose first step writes in a checkout of its own.'
+const checkBeforeWriter = (check: string): string =>
+  `The ${scrub(check, 60) || 'first'} check of this Flow can run before any step has written a change, so it would run in the project’s own folder. A phone starts only a Flow whose checks follow a step that writes in a checkout of its own.`
 const GONE = 'That Flow is no longer saved in this project.'
 const KEY_STOPS = 'That key is stopping a Run. Use a new one to start work.'
 const TOO_MANY_STOPS = 'This phone has sent as many stops as this computer keeps in two days. Stop this Run on the desk.'
@@ -127,9 +129,11 @@ const startable = (entry: FlowEntry): { readonly policy: FlowPolicy } | { readon
     if (policy.roles.some(role => role.kind === 'agent' && role.grant !== 'read' && !role.isolate)) return { why: WRITES_IN_PROJECT }
     const seed = policy.roles.find(role => role.id === policy.seed.role)
     if (seed?.kind !== 'agent' || !seed.isolate) return { why: 'This Flow begins in the project’s own folder. A phone starts only a Flow whose first step works in a checkout of its own (isolate: true).' }
-    // A check runs where the work it follows was written. A first step that only reads writes nothing, so a check
-    // after it would have no checkout of its own, and would run in the project's folder.
-    if (seed.grant === 'read') return { why: NO_WRITER_FIRST }
+    // A check runs where the work it follows was written. One that some route reaches with no writer before it has
+    // no checkout of its own, and would run in the project's folder. Here a writer is read from the Flow's grants;
+    // the preview reads it again from the seating, which is what the engine goes by.
+    const [bare] = checksBeforeAnyWriter(policy, id => { const role = policy.roles.find(one => one.id === id); return role?.kind === 'agent' && role.grant !== 'read' })
+    if (bare !== undefined) return { why: checkBeforeWriter(bare) }
     if (policy.roles.some(role => role.kind === 'check' && role.check.cwd)) return { why: 'A check of this Flow runs in a folder of the project itself, so it starts at the computer.' }
   }
   // The person agrees to each command as it will run, so a command a phone is not sent whole is not one to agree to there.
@@ -257,10 +261,11 @@ export class PhoneFlowDoor {
     // As the engine itself would seat it: every seat in a checkout of its own, or one cut from the work it is handed.
     const shared = policy.base ? undefined : preview.seats.find(seat => !seat.isolate && seat.atPredecessor !== 'always')
     if (shared) return { key, ...refused('notStartable', `The ${shared.role} seat of this Flow would work in the project’s own folder, so it starts at the computer.`) }
-    // As the engine counts a writer: a seat that may write and is not a reviewer. The first step must have one, or a
-    // check after it finds no work of its own to run on.
-    const first = preview.seats.filter(seat => seat.role === policy.seed.role)
-    if (!policy.base && (first.length === 0 || first.some(seat => seat.reviews))) return { key, ...refused('notStartable', NO_WRITER_FIRST) }
+    // As the engine itself counts a writer (`writes`, over the bindings this preview compiled): a seat that may write
+    // and does not only review. A check that some route reaches with no such seat before it would run in the
+    // project's folder, whatever the Flow's grants say.
+    const [bare] = policy.base ? [] : checksBeforeAnyWriter(policy, writerRole(preview.compiled))
+    if (bare !== undefined) return { key, ...refused('notStartable', checkBeforeWriter(bare)) }
     if (preview.commands.some(command => !shownWhole(command.run))) return { key, ...refused('notStartable', COMMAND_NOT_SHOWN) }
     const now = this.#ports.now(), expiresAt = now + PREVIEW_TTL_MS
     const slot = this.#slot(device.id, key)

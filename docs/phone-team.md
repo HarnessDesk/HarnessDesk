@@ -51,13 +51,17 @@ and its own count, and a Run it starts says a phone started it).
    which the person may have open with work of their own in it. The engine
    gives a role its own checkout only where the Flow says so, and runs a check
    where the work it follows was written. So the door offers only a Flow whose
-   writing roles say `isolate: true`, whose first step is such a role and does
-   write (a first step that may only read writes nothing, and a check after it
-   would have no checkout of its own), and whose checks name no folder of the
-   project (`cwd`); or a Flow with a `base`, which always isolates. At the
-   preview it also refuses a Flow one of whose seats the engine would open in
-   the project's folder, and one whose first step is seated with an agent that
-   only reviews. The engine keeps the same rule where a check runs: in a Run a
+   writing roles say `isolate: true`, whose first step works in a checkout of
+   its own, whose checks each follow a step that writes on every route that
+   reaches them (a check with no writer before it has no checkout of its own),
+   and whose checks name no folder of the project (`cwd`); or a Flow with a
+   `base`, which always isolates. A Flow that begins by reading is offered
+   while its checks come after a writer. At the preview the door also refuses
+   a Flow one of whose seats the engine would open in the project's folder,
+   and it reads the writers again from the seating, with the engine's own test
+   (`writes` in `packages/server/src/flow-handed.ts`): a step that may write by
+   its grant and is seated with an agent that only reviews is no writer, and a
+   check after it is refused. The engine keeps the same rule where a check runs: in a Run a
    phone started, a check that has no writer's checkout to run in and no `base`
    is refused and the Run stalls with the reason, rather than running in the
    project's folder (`CHECK_IN_PROJECT_FROM_PHONE`). A Flow with a step a
@@ -168,7 +172,24 @@ finished and not ready, however green its checks. That is read from the cards of
 round. A round the Flow went on past was settled by the Flow when it opened the
 next one, so a card the person abandoned there, with the Flow going on without
 that seat, does not hold the Run at not ready. The merge itself is decided at
-the desk. A check's
+the desk.
+
+Whether the commit waits for its person is the Flow's to say, and the reading
+takes it from the Flow in one of two ways. The Flow opened a step of the
+person's: the last round is theirs. Or it has nothing more of its own to do:
+after its last round no rule may open a step for an agent, a check or a
+plugin. The rules are read as the engine routes on them (in file order, the
+first whose answers match), except that a rule which also waits on evidence or
+on open findings cannot be settled from the records, so it counts as one that
+may fire. A second reader the Flow sends the change to next, or a repair it may
+still call for, is therefore work that was asked for and not done: stopped,
+stalled or out of rounds before that round opened, or caught between two
+rounds, the Run is not ready. A step of the person's that had not opened yet
+leaves nothing undone, so a Run that ended with only that step left is ready
+however it ended. A reader the Flow has on only one branch is not waited for
+on the other.
+
+A check's
 command is shown on this page as a thread's text is, without a home path, a
 key or a cookie. What a check printed is cleaned whole and then cut to its
 last 2,000 characters, never the other way round, and a kept record that

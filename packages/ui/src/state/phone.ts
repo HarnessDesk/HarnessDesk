@@ -50,10 +50,24 @@ export const createPhoneState = (transport: PhoneTransport) => {
     async refreshScreen() { setScreen(await current(transport.request('screen/state', {}))) },
     async setScreenEnabled(enabled: boolean) { setScreen(await current(transport.request('screen/settings/update', { enabled }))) },
     async refreshStarts() { setStarts(await current(transport.request('phone/starts/get', {}))) },
-    /** The switch, saved against the revision this window read: one changed elsewhere is read again, never overwritten. */
+    /**
+     * The switch, saved against the revision this window read. When another window has changed these settings the
+     * save is refused, and it would be refused every time with the same old revision: so they are read again, the
+     * page shows what is saved, and the next press is sent against that. On is left for the person to press again,
+     * now that they see what the other window chose. Off is not: while it is unsaved a phone can still start work,
+     * so it is sent once more against what was just read.
+     */
     async setMayStart(mayStart: boolean) {
       const held = starts ?? await current(transport.request('phone/starts/get', {}))
-      setStarts(await current(transport.request('phone/starts/set', { revision: held.revision, mayStart })))
+      try {
+        setStarts(await current(transport.request('phone/starts/set', { revision: held.revision, mayStart })))
+      } catch (refused) {
+        let fresh: PhoneStartsView
+        try { fresh = await current(transport.request('phone/starts/get', {})) } catch { throw refused }
+        setStarts(fresh)
+        if (mayStart) throw refused
+        if (fresh.mayStart) setStarts(await current(transport.request('phone/starts/set', { revision: fresh.revision, mayStart: false })))
+      }
     },
     /** Stop at the desk: the phone's session ends and its window goes back. */
     async stopScreen() { await current(transport.request('screen/stop', {})); setScreen(await current(transport.request('screen/state', {}))) },

@@ -836,3 +836,35 @@ it('the switch is saved against the revision the window read, and read again whe
   phone.reset()
   expect(phone.starts).toBeNull()
 })
+
+it('a switch another window changed is read again when this one is refused, and Off still ends up off', async () => {
+  const sent: { method: string; params: unknown }[] = []
+  let held = { ...startsOff, mayStart: true, revision: 3 }
+  const phone = createPhoneState({ request: (async (method: string, params: { revision?: number; mayStart?: boolean }) => {
+    sent.push({ method, params })
+    if (method === 'phone/starts/set') {
+      if (params.revision !== held.revision) throw Object.assign(new Error('These phone settings changed. Read them again before saving.'), { code: 'HD_PHONE_STARTS_STALE' })
+      held = { ...held, revision: held.revision + 1, mayStart: params.mayStart! }
+    }
+    return held
+  }) as never })
+  await phone.refreshStarts()
+  // Another window saves these settings, so the revision this window holds is old. The person presses Off here.
+  held = { ...held, revision: 4 }
+  await phone.setMayStart(false)
+  expect(held.mayStart).toBe(false)
+  expect(phone.starts).toMatchObject({ revision: 5, mayStart: false })
+  expect(sent.map(one => one.method)).toEqual(['phone/starts/get', 'phone/starts/set', 'phone/starts/get', 'phone/starts/set'])
+  // On is never pressed for the person. It is refused once, the page then shows what is saved, and the next press is sent against that.
+  held = { ...held, revision: 9 }
+  await expect(phone.setMayStart(true)).rejects.toThrow(/changed/)
+  expect(phone.starts).toMatchObject({ revision: 9, mayStart: false })
+  await phone.setMayStart(true)
+  expect(phone.starts).toMatchObject({ revision: 10, mayStart: true })
+  // Off asked for where another window already turned it off: read again, and nothing more to save.
+  held = { ...held, revision: 14, mayStart: false }
+  const before = sent.length
+  await phone.setMayStart(false)
+  expect(phone.starts).toMatchObject({ revision: 14, mayStart: false })
+  expect(sent.slice(before).map(one => one.method)).toEqual(['phone/starts/set', 'phone/starts/get'])
+})
