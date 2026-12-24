@@ -655,3 +655,24 @@ test('an answer that would stand for later pushes is not kept from a plugin’s 
   await assert.rejects(f.run('git_push', {}, 's2'), /person did not approve/)
   assert.equal(f.questions.length, 3)
 })
+
+test('a push or a merge whose call ended while its question was being prepared asks nobody', async t => {
+  const f = await fixture(t), branch = 'feature/widgets'
+  const scopeOf = (controller: AbortController) =>
+    ({ actor: 'agent', runtime: 'fixture', sessionId: 's1', plugin: 'fixture', signal: controller.signal }) as ForgeScope
+  // The branch is already on the remote with another history, so a first push asks for the repository and then for the rewrite.
+  const tree = git(f.checkout, 'rev-parse', 'HEAD^{tree}')
+  const theirs = git(f.checkout, 'commit-tree', tree, '-m', 'Earlier widgets')
+  git(f.checkout, 'push', '-q', f.remote, `${theirs}:refs/heads/${branch}`)
+  const push = new AbortController(), assess = f.gateway.assessPush.bind(f.gateway)
+  f.gateway.assessPush = async (...args) => { const found = await assess(...args); push.abort(); return found }
+  await assert.rejects(f.plane.push({ branch, sha: git(f.checkout, 'rev-parse', 'HEAD'), expect: { head: theirs } }, scopeOf(push)), /live invocation/)
+  assert.deepEqual(f.questions.map(question => question.summary), [`Push ${branch} to acme/widgets`], 'the repository was asked about, the rewrite was not')
+  assert.equal(git(f.remote, 'rev-parse', `refs/heads/${branch}`), theirs)
+  f.gateway.assessPush = assess
+
+  const merge = new AbortController()
+  f.gateway.pullRequestHeadRef = async () => { merge.abort(); return branch }
+  await assert.rejects(f.plane.pullRequest.merge({ number: 1, head: git(f.checkout, 'rev-parse', 'HEAD'), method: 'squash' }, scopeOf(merge)), /live invocation/)
+  assert.equal(f.questions.length, 1)
+})

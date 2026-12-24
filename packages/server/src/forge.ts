@@ -253,6 +253,8 @@ export class ForgePlane implements ForgeEngine {
         assessment = await gateway.assessPush(push)
         rewrite = assessment.head !== null && !assessment.fastForward
         if (rewrite) {
+          // A question put after its call ended would say less than who it is for, and its answer would do nothing.
+          this.#live(scope)
           const answer = await this.port.askPerson?.(scope, { gateway: true, summary: `Push ${args.branch} to ${repository}`,
             reason: 'This rewrites the branch. Push the reviewed head from HarnessDesk’s own copy, as you, and keep a record.',
             facts: [{ label: 'Repository', value: repository }, { label: 'Branch', value: args.branch }, { label: 'Head', value: args.sha }],
@@ -318,8 +320,10 @@ export class ForgePlane implements ForgeEngine {
         throw new Error(reason)
       }
       if (!guarded) {
+        const branch = await gateway.pullRequestHeadRef(repository, args.number)
+        checkManualFence()
         const answer = await this.port.askPerson?.(scope, { gateway: true, summary: `Merge pull request #${args.number} in ${repository}`,
-          reason: `Merge head ${args.head}. No fresh review proof is checked for this manual approval.`, facts: [{ label: 'Repository', value: repository }, { label: 'Branch', value: await gateway.pullRequestHeadRef(repository, args.number) }, { label: 'Head', value: args.head }],
+          reason: `Merge head ${args.head}. No fresh review proof is checked for this manual approval.`, facts: [{ label: 'Repository', value: repository }, { label: 'Branch', value: branch }, { label: 'Head', value: args.head }],
           options: [{ id: 'allow', label: 'Merge', intent: 'approve' }, { id: 'refuse', label: "Don't merge", intent: 'deny' }] }, gitSteerContext.getStore()?.signal)
         if (answer !== 'allowed') {
           await gateway.refuse('pr.merge', { repository, requester, number: args.number, sha: args.head }, 'Merge refused: the person did not approve it.')

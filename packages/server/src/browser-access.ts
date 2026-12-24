@@ -222,6 +222,8 @@ const HANDED_OVER = 'The person has the browser right now. Wait for browser_hand
 const HANDOFF_WAIT_MS = 30 * 60_000
 /** How long after one plugin's call to another a download in that browser is still taken for that call's. */
 const DOWNLOAD_FOLLOWS_MS = 10_000
+/** How many of their downloads are asked about at once in one conversation. Each has its own question, and a page can start any number. */
+const OPEN_DOWNLOADS = 5
 const RULES_CAP = 500
 
 /**
@@ -865,9 +867,11 @@ export class BrowserAccessGate {
       throw new BrowserRefusal(`${BROWSER_DECLINED.now}${accessWords(siteRefused ? { kind: 'site', site: (question as BrowserSiteQuestion).site } : question)}. ${ASK_IN_CHAT}`)
     }
     const asks = (call ?? conversation).asking
-    const slot = call === conversation.downloads && caller.behind ? downloadKey(key) : key
+    const file = call === conversation.downloads
+    const slot = file ? downloadKey(key) : key
     const asking = asks.get(slot)
     if (asking) return asking
+    if (file && asks.size >= OPEN_DOWNLOADS) throw new BrowserRefusal('Too many downloads are waiting for the person to answer.')
     const controller = new AbortController()
     if (signingIn(conversation)) throw new BrowserRefusal('A sign-in is in progress. Wait for it to finish.')
     const signedIn = question.kind === 'browser' ? conversation.signedIn.size > 0 :
@@ -929,8 +933,13 @@ export class BrowserAccessGate {
     // A conversation that closed while the person was deciding keeps nothing.
     if (this.#conversations.get(conversationKey(caller)) !== conversation) return
     if (call) {
-      if (answer === BROWSER_REFUSE) conversation.refusedCalls.add(key)
-      else if (answer !== null && allows(answer) && call !== conversation.downloads) call.allowed.add(key)
+      if (answer === BROWSER_REFUSE) {
+        conversation.refusedCalls.add(key)
+        // It answers for the site, so the other files from there are not asked about any more.
+        for (const [slot, pending] of conversation.downloads.asking) {
+          if (slot.startsWith(`${key}\nfile `)) pending.controller.abort(CALL_OVER)
+        }
+      } else if (answer !== null && allows(answer) && call !== conversation.downloads) call.allowed.add(key)
       return
     }
     switch (answer) {

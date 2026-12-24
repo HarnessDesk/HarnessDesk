@@ -974,6 +974,37 @@ test('a yes to one file a plugin’s call downloads is for no other file, and fo
   assert.equal(asked.length, 4)
 })
 
+test('a no to one download a plugin’s call started takes back the questions about its others from that site', async () => {
+  const { gate, asked, next } = rig({ turnRunning: () => true })
+  const one = pluginCall(), two = pluginCall()
+  const files = [gate.download(one.caller, 'https://example.com/one.zip'), gate.download(two.caller, 'https://example.com/two.zip')]
+  const cards = [await next(), await next()]
+  const elsewhere = gate.download(one.caller, 'https://acme.dev/three.zip')
+  const third = await next()
+  cards[0]!.answer(BROWSER_REFUSE)
+  assert.deepEqual(await Promise.all(files), [false, false])
+  assert.deepEqual([cards[1]!.signal.aborted, third.signal.aborted], [true, false])
+  third.answer(BROWSER_ALLOW_TURN)
+  assert.equal(await elsewhere, true)
+  assert.equal(asked.length, 3)
+})
+
+test('a page cannot open question after question by starting downloads in a plugin’s call', async () => {
+  const { gate, asked, next } = rig({ turnRunning: () => true })
+  const call = pluginCall()
+  const files = Array.from({ length: 5 }, (_, at) => gate.download(call.caller, `https://example.com/${at}.zip`))
+  const cards = []
+  for (const _ of files) cards.push(await next())
+  assert.equal(await gate.download(call.caller, 'https://acme.dev/six.zip'), false, 'no more are asked about while five wait')
+  assert.equal(asked.length, 5)
+  cards[0]!.answer(BROWSER_ALLOW_TURN)
+  assert.equal(await files[0], true)
+  const later = gate.download(call.caller, 'https://acme.dev/six.zip')
+  const card = await next()
+  card.answer(BROWSER_ALLOW_TURN)
+  assert.equal(await later, true, 'one answered makes room for one more')
+})
+
 test('a download that goes away takes the question about it along', async () => {
   const { gate, next } = rig({ turnRunning: () => true })
   const call = pluginCall(), gone = new AbortController()

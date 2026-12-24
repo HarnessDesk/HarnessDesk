@@ -616,7 +616,10 @@ Two limits of this. A page can start a download after the click that asked for i
 has answered, and nothing in the browser says which click that was. A download
 that starts during such a call, or within ten seconds of its end, is asked about
 as that call's, and one that starts later as the agent's own. While two such calls
-use one conversation's browser at once, it is asked about as the later one's. And where an
+use one conversation's browser at once, it is asked about as the later one's. Each
+file has its own question, so at most five wait for an answer at once and a further
+one is refused, and a no to one takes back the questions about the others from that
+site. And where an
 agent's client gives a call up before the person has answered, the question goes
 with the call instead of waiting for the agent to ask again.
 
