@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 import type { FlowPreview } from '@harnessdesk/protocol'
 import {
-  board, claimed, comparison, cwdOf, desk, E2E, execution, git, person, review, scopeOf, settled, shipped, start, TASK, UNKNOWN, whenChanged, write,
+  asked, board, claimed, comparison, cwdOf, desk, E2E, execution, git, person, review, scopeOf, settled, shipped, start, TASK, UNKNOWN, whenChanged, write,
 } from './fixtures/flow-host-evidence.js'
 
 /*
@@ -59,7 +59,7 @@ test('comparison advances when the judge picks between prose attempts at the sam
   const picked = candidates.find(candidate => candidate.card === competitors[1]!.id)!
   await d.host.teamPlane.recordReview({ intent: judge!.id, candidate: picked.id, verdict: 'picked' }, scope)
   assert.doesNotMatch(await d.host.teamPlane.complete(judge!.id, { outcome: 'picked' }, scope), /^Refused/)
-  const referee = await whenChanged(d, async () => (await board(d, run.goal)).find(one => one.role === 'referee') ?? null, 'the referee')
+  const referee = await asked(d, run, 'referee')
   assert.equal(referee.title, 'Accept the picked answer')
   assert.match(referee.detail ?? '', new RegExp(`#${picked.card}.*made no changes`))
   assert.deepEqual((await d.host.call('flow/person-card', { room: run.goal, card: referee.id }))?.outcomes, ['accepted'])
@@ -107,7 +107,7 @@ for (const changed of [true, false]) test(`a person can keep the ${changed ? 'ch
   }, 'both attempts')
   await d.host.teamPlane.recordReview({ intent: judge!.id, candidate: pick.id, verdict: 'picked' }, scope)
   assert.doesNotMatch(await d.host.teamPlane.complete(judge!.id, { outcome: 'picked' }, scope), /^Refused/)
-  const referee = await whenChanged(d, async () => (await board(d, run.goal)).find(one => one.role === 'referee') ?? null, 'the referee')
+  const referee = await asked(d, run, 'referee')
   const decision = await d.host.call('flow/person-card', { room: run.goal, card: referee.id })
   const verdict = changed ? 'merged' : 'accepted'
   assert.deepEqual(decision?.outcomes, ['accepted'])
@@ -146,7 +146,7 @@ test('an empty project check skips the check round and hands both attempts direc
   assert.equal((await board(d, run.goal)).some(card => card.role === 'verify'), false)
   assert.deepEqual(judge!.dependsOn, competitors.map(card => card.id), 'the judge reads the attempts themselves')
   await review(d, judge!, 'picked', heads[1]!)
-  const referee = await whenChanged(d, async () => (await board(d, run.goal)).find(one => one.role === 'referee') ?? null, 'the referee')
+  const referee = await asked(d, run, 'referee')
   assert.equal(referee.title, 'Merge the picked change')
   await assert.rejects(d.host.call('team/intent', { room: run.goal, id: referee.id, action: 'done', outcome: 'accepted' }), /committed changes/)
   assert.deepEqual((await d.host.call('flow/person-card', { room: run.goal, card: referee.id }))?.outcomes, ['merged'])
@@ -229,7 +229,7 @@ test('without an agent judge the referee offers both attempts and records the pe
   const competitors = await claimed(d, run.goal, 'competitor', 2)
   const heads: string[] = []
   for (const [index, card] of competitors.entries()) heads.push(await write(d, card, `attempt ${index + 1}`))
-  const referee = await whenChanged(d, async () => (await board(d, run.goal)).find(one => one.role === 'referee' && one.state === 'open') ?? null, 'the person referee')
+  const referee = await asked(d, run, 'referee')
   assert.equal((await board(d, run.goal)).some(one => one.role === 'judge'), false)
   const offered = await d.host.call('flow/review/candidates', { run: run.id, card: referee.id })
   assert.deepEqual(new Set(offered.map(one => one.at)), new Set(heads))
@@ -266,7 +266,7 @@ test('without an agent judge the person can accept only the selected unchanged a
   const [answer, change] = await claimed(d, run.goal, 'competitor', 2)
   assert.doesNotMatch(await d.host.teamPlane.complete(answer!.id, { handoff: 'Retry once after a gateway error.' }, scopeOf(answer!)), /^Refused/)
   await write(d, change!, 'Changed attempt')
-  const referee = await whenChanged(d, async () => (await board(d, run.goal)).find(one => one.role === 'referee') ?? null, 'the referee')
+  const referee = await asked(d, run, 'referee')
   const candidates = await d.host.call('flow/review/candidates', { run: run.id, card: referee.id })
   const unchanged = candidates.find(one => one.card === answer!.id)!
   const changed = candidates.find(one => one.card === change!.id)!

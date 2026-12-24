@@ -318,6 +318,17 @@ export const answer = async (d: Desk, card: Intent, outcome: string): Promise<vo
   assert.doesNotMatch(said, /^Refused/, said)
 }
 
+/**
+ * A person's card once it can be asked about: on the board, and kept by the Run as its round's. The board shows the
+ * card a moment before the Run keeps it, and until then the host has no step to say anything about.
+ */
+export const asked = async (d: Desk, run: FlowExecution, role: string): Promise<Intent> =>
+  explained(d, run.goal, whenChanged(d, async () => {
+    const card = (await board(d, run.goal)).find((one) => one.role === role && one.state !== 'done')
+    if (!card) return null
+    return (await execution(d, run.id)).rounds.some((one) => one.role === role && one.cards.includes(card.id)) ? card : null
+  }, `the ${role} card, kept by its run`))
+
 /** A person's card, answered from the board the way a window answers it. */
 export const person = async (d: Desk, goal: string, role: string, outcome: string): Promise<Intent> => {
   const card = await explained(d, goal, whenChanged(d, async () => (await board(d, goal)).find((one) => one.role === role && one.state !== 'done') ?? null,
