@@ -71,7 +71,8 @@ export class Services {
     const { host, hostname, origin, pathname } = new URL(request.url)
     const script = this.#scripts.get(host)
     if (script === undefined && LOOPBACK.has(hostname)) return fetch(url, init)
-    const { signal } = request
+    // The signal the desk holds: the request's own follows it only until memory is next cleared.
+    const signal = init.signal ?? request.signal
     signal.throwIfAborted()
     const got = {
       service: host,

@@ -425,19 +425,20 @@ interface ConsentCall {
   readonly scope: ScopeQuery
   /** The plugin running, as the kernel knows it now: absent once it is no longer loaded. */
   readonly known: () => ConsentOwner | undefined
-  readonly signal?: AbortSignal
+  /** Aborted when the call is gone, and once the tool has answered: work it left running is no longer this call's. */
+  readonly signal: AbortSignal
   readonly waiting?: (open: boolean) => void
-  /** Set once the tool has answered: work it left running is no longer this call's. */
-  over?: boolean
 }
 const consentCall = new AsyncLocalStorage<ConsentCall | undefined>()
 export const withConsentCall = async <T>(owner: string, scope: ScopeQuery, known: () => ConsentOwner | undefined, run: () => T | Promise<T>): Promise<T> => {
-  const signal = toolCallSignal(), waiting = toolCallWaiting()
-  const call: ConsentCall = { owner, scope, known, ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) }
+  const outer = toolCallSignal(), waiting = toolCallWaiting()
+  const answered = new AbortController()
+  const signal = outer ? AbortSignal.any([answered.signal, outer]) : answered.signal
+  const call: ConsentCall = { owner, scope, known, signal, ...(waiting ? { waiting } : {}) }
   try {
     return await consentCall.run(call, run)
   } finally {
-    call.over = true
+    answered.abort()
   }
 }
 
@@ -447,8 +448,8 @@ export const withConsentCall = async <T>(owner: string, scope: ScopeQuery, known
  */
 export const runningToolCall = (owner: string): { readonly call: object; readonly scope: ScopeQuery } & ToolCallLife | null => {
   const call = consentCall.getStore()
-  return call && call.owner === owner && !call.over && !call.signal?.aborted && call.known() !== undefined
-    ? { call, scope: call.scope, ...(call.signal ? { signal: call.signal } : {}), ...(call.waiting ? { waiting: call.waiting } : {}) }
+  return call && call.owner === owner && !call.signal.aborted && call.known() !== undefined
+    ? { call, scope: call.scope, signal: call.signal, ...(call.waiting ? { waiting: call.waiting } : {}) }
     : null
 }
 
@@ -628,16 +629,16 @@ const localEngine: ConsentEngine = {
   async request(input, owner) {
     const call = consentCall.getStore()
     const known = call?.owner === owner ? call.known() : undefined
-    if (!call || !known) return { answer: 'no', mode: 'ask', reason: OUTSIDE_A_CALL }
+    if (!call || !known || call.signal.aborted) return { answer: 'no', mode: 'ask', reason: OUTSIDE_A_CALL }
     return answerConsentRequest(input, known, {
       instance: owner, scope: call.scope, call, ledger: consentLedger, current: () => call.known() !== undefined,
-      ...(call.signal ? { signal: call.signal } : {}), ...(call.waiting ? { waiting: call.waiting } : {}),
+      signal: call.signal, ...(call.waiting ? { waiting: call.waiting } : {}),
     })
   },
   async use(token, spend, owner) {
     const call = consentCall.getStore()
-    if (!call || call.owner !== owner || call.signal?.aborted) return false
-    return spendConsentToken(token, cleanConsentSpend(spend), { instance: owner, scope: call.scope, call, current: () => call.known() !== undefined, ...(call.signal ? { signal: call.signal } : {}) })
+    if (!call || call.owner !== owner || call.signal.aborted) return false
+    return spendConsentToken(token, cleanConsentSpend(spend), { instance: owner, scope: call.scope, call, current: () => call.known() !== undefined, signal: call.signal })
   },
 }
 
