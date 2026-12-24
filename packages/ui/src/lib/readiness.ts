@@ -9,31 +9,38 @@ import { isBlocked, workingAccount } from './usage'
  * Before this, each surface answered a different question about the same
  * agent: settings said who you were signed in as, the dashboard said what you
  * had spent, the header said what was left — and none of them said whether a
- * turn sent right now would start. These seven states say exactly that, and
+ * turn sent right now would start. These eight states say exactly that, and
  * they are the only states any surface may draw.
  *
- * `unknown` is not a guess at any of the other six: an agent that has not
+ * `unknown` is not a guess at any of the others: an agent that has not
  * yet answered who is signed in — still loading, or a read that failed and
  * left no account behind — is not the same fact as one that answered "nobody
  * is signed in", and drawing it as `signin` before this claimed a sign-in was
  * needed for however long the read took. A surface draws `unknown` neutrally,
  * with no claim about sign-in one way or the other.
  *
+ * `missing` and `broken` both mean the agent cannot start, and they are two
+ * facts: `missing` is one whose program is not on this machine, so nothing has
+ * failed and it is drawn neutrally; `broken` is one that is there and fails.
+ * A new desk on a clean Mac used to open on a red "Not working" for an agent
+ * nobody had installed yet.
+ *
  * The order below is the order of urgency, and `worst` relies on it: an agent
  * that is both signed in and out of credit is out of credit. `unknown` sits
  * last — the state that asserts nothing outranks nothing.
  */
-export type Readiness = 'ready' | 'signin' | 'limit' | 'broken' | 'available' | 'starting' | 'unknown'
+export type Readiness = 'ready' | 'signin' | 'limit' | 'broken' | 'missing' | 'available' | 'starting' | 'unknown'
 
 /** Rank for `worst`: a smaller number outranks a larger one. */
 const RANK: Readonly<Record<Readiness, number>> = {
   broken: 0,
   signin: 1,
   limit: 2,
-  available: 3,
-  starting: 4,
-  ready: 5,
-  unknown: 6,
+  missing: 3,
+  available: 4,
+  starting: 5,
+  ready: 6,
+  unknown: 7,
 }
 
 /** What each state is called, everywhere it is named rather than drawn. */
@@ -43,6 +50,7 @@ export const READINESS_LABEL: Readonly<Record<Readiness, string>> = {
   signin: 'Sign in needed',
   limit: 'Limit reached',
   broken: 'Not working',
+  missing: 'Not installed',
   available: 'Not added',
   unknown: 'Not checked yet',
 }
@@ -50,7 +58,7 @@ export const READINESS_LABEL: Readonly<Record<Readiness, string>> = {
 /**
  * The one thing to do about it, in the imperative. Empty for `ready`, which is
  * the state that asks nothing of anyone — and for `unknown`, which has
- * nothing to ask until it becomes one of the other six.
+ * nothing to ask until it becomes one of the others.
  */
 export const READINESS_ACTION: Readonly<Record<Readiness, string>> = {
   ready: '',
@@ -58,6 +66,7 @@ export const READINESS_ACTION: Readonly<Record<Readiness, string>> = {
   signin: 'Sign in',
   limit: 'Wait, or use another runtime',
   broken: 'Fix, with the command',
+  missing: 'Install, with the command',
   available: 'Add',
   unknown: '',
 }
@@ -156,10 +165,18 @@ export const staleReading = (state: Readiness, stale: boolean, completedTurn: bo
   stale && (state === 'limit' || state === 'ready' && !completedTurn) ? 'unknown' : state
 
 /**
+ * What an agent the host cannot start reads as. The host already says why, so
+ * this only repeats it: `notInstalled` is no copy on this machine, and every
+ * other reason is a copy that is there and does not run.
+ */
+export const unavailableReadiness = (health: Extract<RuntimeHealth, { readonly state: 'unavailable' }>): 'missing' | 'broken' =>
+  health.reason === 'notInstalled' ? 'missing' : 'broken'
+
+/**
  * Whether a turn sent to this agent right now would start.
  *
  * The order of the checks is the order of what stops a session: an agent the
- * host cannot launch is broken whatever its credential says, an agent with no
+ * host cannot launch is missing or broken whatever its credential says, an agent with no
  * credential cannot sign a request, and a spent plan window is the last thing
  * between a request and a reply. A limit is not inferred from a failed request
  * alone — `limit` is the agent's own report, because a 429 from a proxy is
@@ -184,7 +201,7 @@ export const staleReading = (state: Readiness, stale: boolean, completedTurn: bo
  */
 export const readinessOf = (input: ReadinessInput): Readiness => {
   if (!input.registered) return 'available'
-  if (input.health?.state === 'unavailable') return 'broken'
+  if (input.health?.state === 'unavailable') return unavailableReadiness(input.health)
   if (input.health?.state === 'starting') return 'starting'
   if (input.accounts !== false) {
     // A reply that came back is the answer a missing account read cannot give.
@@ -268,6 +285,7 @@ const BLOCKING: Readonly<Record<Readiness, boolean>> = {
   signin: true,
   limit: true,
   broken: true,
+  missing: true,
   available: false,
   unknown: false,
   ready: false,
@@ -308,7 +326,7 @@ export const readinessOfRuntime = (info: Pick<RuntimeInfo, 'id' | 'capabilities'
 /**
  * The runtime a new draft should run on instead of `active`, or null to keep
  * it (#2333). Only a runtime that cannot run now — out of its window, signed
- * out, or broken (`isBlocking`) — is stepped away from, and only to one that
+ * out, not installed, or broken (`isBlocking`) — is stepped away from, and only to one that
  * reads `ready`, in the roster's own order. One still being answered for
  * (`unknown`, `starting`) is neither left nor taken: it has not said it
  * cannot run, nor that it can.

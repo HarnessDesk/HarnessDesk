@@ -2513,11 +2513,18 @@ one small secondary control: Sign in, Use or Add), the folder as a meta line
 with a **Change** link or one outline **Choose folder…** button, and three
 small secondary example buttons under a meta label. The draft's runtime is
 marked by an emphatic **Selected** chip beside its readiness chip, not by a
-second line (its hover names any runtime out of quota); only a broken
-runtime's error and an offer's **Installed on this Mac.** earn one. While
+second line (its hover names any runtime out of quota); only what a runtime
+that cannot start needs earns one. One that is not installed carries a neutral
+**Not installed** chip and the way to install it, each command as `CodeText`
+with its own `CopyButton`, on the same line as the command; red **Not
+working** is for a runtime that is there and fails, whose line says what went
+wrong first. `RuntimeSetup.tsx` draws both, here and in the survey the empty
+pane shows. The page is the one place that says it: a draft draws no notice
+above the composer for a runtime the page already explains. While
 nothing can run, the folder and examples give way to one meta line naming the
-moves (**Sign in to Alpha, or add Beta, and the desk is ready.**), and Add
-reads **Add and use**. The sidebar has no global empty-state text. Projects retains its heading and
+moves (**Sign in to Alpha, or add Beta, and the desk is ready.**), Add
+reads **Add and use**, and a runtime HarnessDesk carries a copy of leads the
+ones that are not installed, marked **Nothing to install**. The sidebar has no global empty-state text. Projects retains its heading and
 controls with zero or more projects; a project earns its own empty row. Draft Details shows facts: **Not chosen** or the folder name
 with a full-path title, a known branch, and a plan only when one exists; no
 context row stands there before usage is known. Unknown permission and branch prose earns no row in a draft.

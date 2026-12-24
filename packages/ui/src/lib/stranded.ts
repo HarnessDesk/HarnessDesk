@@ -47,7 +47,7 @@ export const holderBlocked = (claim: Claim, view: StrandedView): Exclude<Strande
   const runtime = view.runtimes.find(one => one.id === claim.runtime)
   if (!runtime) return 'missing'
   const state = view.readiness(runtime)
-  return state === 'signin' ? 'signed-out' : state === 'limit' ? 'limit' : state === 'broken' ? 'unavailable' : null
+  return state === 'signin' ? 'signed-out' : state === 'limit' ? 'limit' : state === 'broken' || state === 'missing' ? 'unavailable' : null
 }
 
 export const strandedCause = (claim: Claim, view: StrandedView): StrandedCause => holderBlocked(claim, view) ?? 'not-open'

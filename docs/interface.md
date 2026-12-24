@@ -857,7 +857,7 @@ truncate; full identity remains on hover. A second word distinguishes names
 that collide: the runtime across runtimes, or the domain within one runtime.
 With **Hide account addresses** on (Settings › General), names stand in for
 addresses everywhere, hover included.
-Not working and Sign in needed remain visible on the current account. **Add an
+Not working, Not installed and Sign in needed remain visible on the current account. **Add an
 account** and **Manage runtimes** live at the bottom of the picker.
 
 **Usage** opens a separate level with the current report's account identity,
@@ -1779,7 +1779,8 @@ Customize’s **Declared by** filter selects Agent roles, while **Loaded by**,
 **Install for**, and **Which runtimes load it** describe runtimes.
 
 While a draft’s runtime starts, its composer row shows **Starting**;
-an unavailable runtime shows an **Unavailable** chip that opens its page in
+a runtime that is not on this Mac shows a neutral **Not installed** chip, and
+one that is there and fails a red **Not working** chip; either opens its page in
 Settings › Runtimes. Send stays disabled and its hover title explains why,
 including **Choose a working installation in Settings** after a failed version
 check. Ready drafts omit the readiness chip and keep the same typing prompt.
@@ -1799,7 +1800,8 @@ another client or a history source.
 Until a conversation on this desk, archived ones included, has finished a
 turn, a new draft opens on a welcome instead: **Welcome to HarnessDesk**, one line on what the desk is
 for, and a list of runtimes. Each runtime on the desk shows its state and its
-one next move (Sign in, or Use for a ready one that is not the draft's); the
+one next move (Sign in, Use for a ready one that is not the draft's, or for one
+that is not installed the commands that install it, each with Copy); the
 draft's own carries a **Selected** chip on its name's line (its hover names
 any runtime that is out of quota); each runtime installed on this Mac is a row with **Add**, and a runtime
 an Add makes is asked at once, its chip reading **Checking…** until it answers
@@ -1808,8 +1810,10 @@ folder (**Working in storefront · Change**, or **Choose folder…**) and three
 examples (**Explain this project**, **Find and fix a failing test**, **Add a
 README**) that fill the text box without sending. While no runtime can run, the
 folder and examples give way to a line naming what would fix that, and Add
-reads **Add and use**; with no runtime on the desk and none installed, that
-line offers **Add a runtime…**. The welcome replaces the sign-in, plan-window and
+reads **Add and use**. On a Mac with no runtime installed, one that HarnessDesk
+carries a copy of comes first, marked **Nothing to install**, and the line
+under the list is **See every runtime you can add, and how to install it: Add a
+runtime…**, which opens Settings › Runtimes › Add a runtime. The welcome replaces the sign-in, plan-window and
 unavailable panes described below until the desk has worked, and it never
 appears before the desk's conversation index has answered.
 

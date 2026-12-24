@@ -391,11 +391,12 @@ const readinessTone = (state: Readiness): Tone | undefined => ({
   signin: 'brand',
   limit: 'warning',
   broken: 'danger',
+  missing: undefined,
 } as const)[state]
 
 /** A broken launch or sign-in requirement outranks a cached reading. */
 const figureOf = (seat: Seat): MenuAccountFigure | undefined =>
-  seat.state === 'broken' || seat.state === 'signin'
+  seat.state === 'broken' || seat.state === 'missing' || seat.state === 'signin'
     ? { kind: 'word', text: READINESS_LABEL[seat.state], tone: readinessTone(seat.state) }
     : seat.figure
       ? { kind: 'reading', text: seat.figure, tone: usageReadingTone(seat.tone) }

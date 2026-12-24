@@ -51,7 +51,7 @@ import {
 import { describeLimits, hostLimits, retainedLimits, formatReset } from '../lib/limits'
 import { describeHostReport, formatResetCountdown, pacingNote, usageAskedOf, workingAccount } from '../lib/usage'
 import { accountHasCompletedTurn } from '../lib/account-turn-proof'
-import { accountsOnRuntime, isBlocking, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, worstReadiness, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, isBlocking, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, unavailableReadiness, worstReadiness, type Readiness } from '../lib/readiness'
 import { splitHealth, type Unavailable } from '../lib/health'
 import { shortPath } from '../lib/paths'
 import { withCount } from '../lib/with-count'
@@ -166,7 +166,7 @@ const signedInReadiness = (
   const answered = siblings
     .map((entry): Readiness | null => {
       const health = view.healthByRuntime[entry.id] ?? null
-      if (health?.state === 'unavailable') return 'broken'
+      if (health?.state === 'unavailable') return unavailableReadiness(health)
       if (entry.slot?.gateway) return 'ready'
       const status = view.accountsByRuntime[entry.id] ?? null
       if ((status?.accounts.length ?? 0) === 0) return null
@@ -645,7 +645,7 @@ const AgentRow = ({
       </InlineParts>}
       desc={failure ? <Prose text={splitHealth(failure).lead} /> : lines ?? who ?? (state === 'signin' ? 'Signed out' : undefined)}
       truncateDesc={!failure && !lines}
-      control={state === 'limit' || state === 'broken' ? <Chip state={state} /> : undefined}
+      control={state === 'limit' || state === 'broken' || state === 'missing' ? <Chip state={state} /> : undefined}
       {...(signIn
         ? {
             action: (

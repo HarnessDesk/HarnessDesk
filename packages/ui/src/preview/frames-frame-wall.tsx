@@ -688,7 +688,7 @@ export const FrameWall = () => {
         healthByRuntime: {
           ...snapshot.healthByRuntime,
           [selected.id]: {
-            state: 'unavailable', reason: 'notInstalled',
+            state: 'unavailable', reason: 'spawnFailed',
             message: 'The selected runtime cannot start.',
             remediation: 'Install it in Settings, then try again.',
           },

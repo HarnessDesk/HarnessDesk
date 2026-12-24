@@ -17,7 +17,7 @@ import {
   registryRunSentence,
 } from '../lib/acp-registry'
 import { isDesktop, openExternal } from '../lib/desktop'
-import { accountsOnRuntime, hasCompletedTurn, readinessOf, statedLimitUntil, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, READINESS_LABEL, readinessOf, statedLimitUntil, type Readiness } from '../lib/readiness'
 import { useStatedLimitClock } from '../lib/use-stated-limit-clock'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot } from '../state/store'
@@ -25,6 +25,7 @@ import { SignInMode } from './SignInMode'
 import { AccountNameDialog } from './AccountNameDialog'
 import { RuntimeMark } from './BrandIcons'
 import { Prose } from './Prose'
+import { HealthWords, Remedy } from './RuntimeSetup'
 import {
   AlertIcon,
   CheckIcon,
@@ -153,8 +154,8 @@ const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot, now: number): Row => {
     completedTurn,
     statedLimitUntil: statedLimitUntil(snapshot.sessions, info.id, snapshot.usage, now, accountsOnRuntime(status, snapshot.usage, info.id)),
   })
-  if (state === 'broken') {
-    return { info, status: 'out', state, detail: 'Did not start', methods, pending }
+  if (state === 'broken' || state === 'missing') {
+    return { info, status: 'out', state, detail: state === 'missing' ? READINESS_LABEL.missing : 'Did not start', methods, pending }
   }
   if (account) {
     const key = account.kind === 'apiKey' || account.kind === 'externalKey'
@@ -307,7 +308,7 @@ export const SignIn = ({
                 subtitle={railLine(entry)}
                 trail={entry.pending ? (
                   <Spinner size="sm" tone="brand" aria-hidden="true" />
-                ) : entry.state === 'limit' || entry.state === 'broken' ? (
+                ) : entry.state === 'limit' || entry.state === 'broken' || entry.state === 'missing' ? (
                   <Dot state={entry.state} />
                 ) : undefined}
               />
@@ -461,12 +462,12 @@ const isConnected = (row: Row): boolean =>
   row.status !== 'out' && row.status !== 'asking' && row.status !== 'manual' && row.status !== 'unchecked'
 
 /**
- * Signed out, as far as anyone knows. One still starting, not checked yet, or
- * that did not start is not connected either, but nothing says its sign-in is
+ * Signed out, as far as anyone knows. One still starting, not checked yet, not
+ * installed, or that did not start is not connected either, but nothing says its sign-in is
  * missing, so it waits under "Not ready", where its line says which.
  */
 const needsSignIn = (row: Row): boolean =>
-  row.state !== 'broken' && row.state !== 'starting' && (row.status === 'out' || row.status === 'manual')
+  row.state !== 'broken' && row.state !== 'missing' && row.state !== 'starting' && (row.status === 'out' || row.status === 'manual')
 
 /**
  * A rail row's second line: only what its group does not already say. Under
@@ -477,7 +478,8 @@ const needsSignIn = (row: Row): boolean =>
 const railLine = (row: Row): ReactNode => {
   if (row.pending) return <Text role="meta" tone="brand">Waiting…</Text>
   if (!isConnected(row)) {
-    if (row.state === 'broken') return <Text role="meta" tone="danger">Did not start</Text>
+    if (row.state === 'broken') return <Text role="meta" tone="danger">{row.detail}</Text>
+    if (row.state === 'missing') return <Text role="meta">{row.detail}</Text>
     if (row.state === 'starting') return <Text role="meta">{STATUS_LABEL.asking}</Text>
     return row.status === 'asking' || row.status === 'manual' || row.status === 'unchecked'
       ? <Text role="meta">{row.detail}</Text>
@@ -717,16 +719,22 @@ const Agent = ({ row, onSelect }: { row: Row; onSelect: (runtime: RuntimeId) => 
   if (broken) return (
     <>
       <CardHead mark={<RuntimeMark runtime={info} size={20} />} name={info.presentation.name}>
-        Did not start.
+        {row.state === 'missing' ? `${READINESS_LABEL.missing}.` : 'Did not start.'}
       </CardHead>
       <div className={own.stack}>
-        <StatusSummary
-          tone="danger"
-          icon={<AlertIcon size={16} />}
-          title={`${info.presentation.name} did not start`}
-          description={broken.message}
-        />
-        {broken.remediation ? <Note className={own.noteFlush}>{broken.remediation}</Note> : null}
+        {row.state === 'missing' ? (
+          <Note className={own.noteFlush}><HealthWords health={broken} /></Note>
+        ) : (
+          <>
+            <StatusSummary
+              tone="danger"
+              icon={<AlertIcon size={16} />}
+              title={`${info.presentation.name} did not start`}
+              description={broken.message}
+            />
+            {broken.remediation ? <Note className={own.noteFlush}><Remedy text={broken.remediation} /></Note> : null}
+          </>
+        )}
         {info.slot?.removable ? (
           <div className={own.actions}>
             <Button variant="ghost" onClick={requestRemove}>

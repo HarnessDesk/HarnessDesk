@@ -46,6 +46,7 @@ const mount = async (
   accounts: Record<string, { accounts: { kind: string; label: string }[]; signInMethods: [] }>,
   active: string | null = null,
   extra: Partial<AppSnapshot> = {},
+  verbs: object = {},
 ) => {
   const onSignIn = vi.fn()
   const onOpenRuntimes = vi.fn()
@@ -64,6 +65,7 @@ const mount = async (
     getSnapshot: () => snapshot,
     loadAccounts: vi.fn(async () => {}),
     selectRuntime,
+    ...verbs,
   } as unknown as AppStore
   await act(async () => {
     root.render(
@@ -100,18 +102,44 @@ it('a dead agent carries its real error and the fix', async () => {
     {
       dead: {
         state: 'unavailable',
-        reason: 'notInstalled',
-        message: 'Dead Agent did not answer the ACP handshake: spawn ENOENT.',
+        reason: 'spawnFailed',
+        message: 'Dead Agent did not answer the ACP handshake: spawn EACCES.',
         remediation: 'Install it with `npm i -g dead-agent`.',
       },
     },
     { dead: signedOut },
   )
 
-  expect(container.textContent).toContain('spawn ENOENT')
-  expect(container.textContent).toContain('npm i -g dead-agent')
+  expect(container.textContent).toContain('spawn EACCES')
+  expect(container.textContent).toContain('Install it with npm i -g dead-agent')
+  expect(container.textContent).not.toContain('`')
+  expect(container.querySelector('[data-state="broken"]')?.textContent).toBe('Not working')
   // A dead agent is not offered a sign-in: signing in would not revive it.
   expect(button('Sign in')).toBeUndefined()
+})
+
+it('one that is not installed says so neutrally, below the one that needs nothing installed', async () => {
+  const addAgent = vi.fn(async () => 'beta')
+  await mount(
+    [runtime('gone', 'Gone')],
+    { gone: { state: 'unavailable', reason: 'notInstalled', message: 'Gone is not installed on this machine.', remediation: 'Install it with `npm i -g gone`.' } },
+    {},
+    'gone',
+    {},
+    {
+      agentCatalog: async () => [{ key: 'beta', name: 'Beta', available: true, registered: false, requires: { command: 'beta', found: false } }],
+      addAgent, checkRuntime: async () => {},
+    },
+  )
+
+  expect(container.querySelector('[data-state="missing"]')?.textContent).toBe('Not installed')
+  expect(container.querySelector('[data-state="broken"]')).toBeNull()
+  // The chip said it; the line under the name is the command, with its Copy.
+  expect(container.textContent).not.toContain('Gone is not installed on this machine.')
+  expect(container.querySelector('button[aria-label="Copy npm i -g gone"]')).not.toBeNull()
+  expect(container.textContent!.indexOf('Nothing to install')).toBeLessThan(container.textContent!.indexOf('Gone'))
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!.click())
+  expect(addAgent).toHaveBeenCalledWith({ template: 'beta' })
 })
 
 it('a signed-out agent gets its sign-in, a healthy one the offer to work', async () => {

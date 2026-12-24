@@ -1,7 +1,7 @@
 /*
  * The vocabulary every settings surface is built from.
  *
- * One dot with six states, one row anatomy, one control set. A surface that
+ * One dot with eight states, one row anatomy, one control set. A surface that
  * needs a switch reaches for `.toggle` here rather than growing its own, which
  * is how two pages that look alike stay alike after someone edits one of them.
  *
@@ -47,19 +47,21 @@
   background: var(--hd-danger);
 }
 
-/* Not added is an outline: there is nothing to report yet, and a filled dot
-   would claim there was. */
-.dot[data-state='available'] {
+/* Not added and not installed are an outline: there is nothing to report yet,
+   and a filled dot would claim there was. */
+.dot[data-state='available'],
+.dot[data-state='missing'] {
   background: none;
   box-shadow: inset 0 0 0 1.5px var(--hd-border-emphasis);
 }
 
-.dot[data-variant='navigation'][data-state='available'] {
+.dot[data-variant='navigation'][data-state='available'],
+.dot[data-variant='navigation'][data-state='missing'] {
   box-shadow: inset 0 0 0 1.5px var(--hd-sidebar-muted-foreground);
   opacity: 0.55;
 }
 
-.dot[data-variant='navigation']:not([data-state='available']) {
+.dot[data-variant='navigation']:not([data-state='available'], [data-state='missing']) {
   opacity: 1;
 }
 
@@ -279,7 +281,7 @@
    A ready state is all right and its dot already says so, so the word beside
    it (Default, Pro) is a fact too. */
 .chip[data-slot='chip'][data-variant='quiet'][data-tone='neutral'],
-.chip[data-slot='chip'][data-variant='quiet']:is([data-state='ready'], [data-state='available'], [data-state='unknown'], [data-state='starting']):not([data-tone]) {
+.chip[data-slot='chip'][data-variant='quiet']:is([data-state='ready'], [data-state='available'], [data-state='missing'], [data-state='unknown'], [data-state='starting']):not([data-tone]) {
   color: var(--hd-muted-foreground);
 }
 

@@ -825,7 +825,7 @@ it.each([
     runtimes: [AGENT],
     accountsByRuntime: { agent: answer },
     healthByRuntime: { agent: {
-      state: 'unavailable', reason: 'notInstalled',
+      state: 'unavailable', reason: 'spawnFailed',
       message: 'The agent executable was not found.', remediation: 'Install the agent CLI.',
     } },
   } as never, 'agent')
@@ -837,6 +837,25 @@ it.each([
   const rail = container.querySelector('nav')
   expect(rail?.querySelector('[aria-label="Signed in"]')).toBeNull()
   expect(rail?.querySelector('[aria-label="Not ready"]')?.textContent).toContain('Did not start')
+})
+
+it('one that is not installed says so, with its command to copy, and never that it did not start', async () => {
+  await mount({
+    runtimes: [AGENT],
+    accountsByRuntime: { agent: { accounts: [], signInMethods: [{ id: 'login', label: 'Sign in', flow: 'browser' }] } },
+    healthByRuntime: { agent: {
+      state: 'unavailable', reason: 'notInstalled',
+      message: 'Agent is not installed on this machine.', remediation: 'Install it with `npm i -g agent`.',
+    } },
+  } as never, 'agent')
+  const card = detail()
+  expect(card.textContent).toContain('Not installed.')
+  expect(card.textContent).toContain('Install it with npm i -g agent')
+  expect(card.textContent).not.toContain('`')
+  expect(card.textContent).not.toContain('did not start')
+  expect(card.querySelector('button[aria-label="Copy npm i -g agent"]')).not.toBeNull()
+  const rail = container.querySelector('nav')
+  expect(rail?.querySelector('[aria-label="Not ready"]')?.textContent).toContain('Not installed')
 })
 
 it.each([

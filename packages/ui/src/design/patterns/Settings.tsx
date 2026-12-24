@@ -211,6 +211,7 @@ const READINESS_TONE: Record<Readiness, Tone> = {
   signin: 'brand',
   limit: 'warning',
   broken: 'danger',
+  missing: 'neutral',
 }
 
 /** Whether any line of a chip's words is cut by its box right now. */

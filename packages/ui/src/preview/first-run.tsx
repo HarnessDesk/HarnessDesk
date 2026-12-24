@@ -31,17 +31,25 @@ const spent = {
   lanes: [{ id: 'session', label: 'Session', usedPercent: 100, windowMinutes: 300, resetsAt: null }],
   source: { kind: 'api', label: 'from the account' }, fetchedAt: Date.now(), staleAfterMs: 600_000,
 }
+// `clean`: a Mac with no runtime installed. Alpha is on the desk with its two install commands, Beta runs from the copy the app carries.
+const clean = query.has('clean')
+const missing = {
+  state: 'unavailable' as const, reason: 'notInstalled' as const, message: 'Alpha is not installed on this machine.',
+  remediation: 'Install it with `brew install alpha-cli` or `npm i -g @example/alpha`.',
+}
 const registered = quota ? [infos[0]!, infos[1]!] : [infos[0]!]
 const store = previewStore({
   status: 'open', theme: 'system', runtimes: registered, activeRuntime: runtimeId(quota ? 'beta' : 'alpha'),
-  health: { state: 'ready' }, healthByRuntime: Object.fromEntries(registered.map(info => [info.id, { state: 'ready' }])),
+  health: clean ? missing : { state: 'ready' }, healthByRuntime: Object.fromEntries(registered.map(info => [info.id, clean ? missing : { state: 'ready' }])),
   accountsByRuntime: Object.fromEntries(registered.map(info => [info.id, query.has('signedout') ? signedOut : signedIn])) as never,
   workspace: null, workspaces: [], worktrees: [], activeSessionKey: null, sessions: new Map(),
   // The desk's index has answered: a preview never connects, so it says so itself.
   history: worked, historyIdentity: worked, historyLoaded: true, deskWorked: worked.length > 0,
   teams: new Map(), goals: new Map(), draftOptions: [], tasks: new Map(), approvals: [], inbox: [], usage: (quota ? [spent] : []) as never,
 })
-store.agentCatalog = async () => query.has('none') ? [] : templates
+store.agentCatalog = async () => query.has('none') ? []
+  : clean ? [{ ...templates[0]!, requires: { command: 'beta-cli', found: false } }, { ...templates[1]!, available: false, requires: { command: 'gamma-cli', found: false } }]
+    : templates
 store.addAgent = async ({ template }) => {
   const added = infos.find(info => info.id === template)!
   store.patch({ runtimes: [...store.getSnapshot().runtimes, added] })
