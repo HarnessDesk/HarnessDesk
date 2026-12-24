@@ -139,10 +139,12 @@ export class Commands {
       const outcome = await this.run({ ...command, scope })
       return outcome.ran ? { ran: true } : { ran: false, refusal: outcome.refusal }
     }
-    const { job, input } = one.button
-    assertSent('jobs/start', { owner: one.owner, kind: job, ...(input === undefined ? {} : { input }) })
+    // As the window sends it: nothing for an input that is empty.
+    const { job } = one.button
+    const input = one.button.input ? { input: one.button.input } : {}
+    assertSent('jobs/start', { owner: one.owner, kind: job, ...input })
     const started = await this.parts.work.startJob({ id: one.plugin, permissions: NO_PERMISSIONS }, {
-      kind: job, ...(input === undefined ? {} : { input }), scope: { ...scope, workspaceRoot: this.parts.project }, startedBy: 'person',
+      kind: job, ...input, scope: { ...scope, workspaceRoot: this.parts.project }, startedBy: 'person',
     })
     return { ran: true, job: started.id }
   }

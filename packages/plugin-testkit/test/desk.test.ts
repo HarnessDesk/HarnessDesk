@@ -309,7 +309,8 @@ test('the network is put back when the kit is disposed, and when it could not st
   assert.equal(await (await sendHttp('https://acme.dev/', {})).text(), 'scripted')
   await kit.dispose()
   assert.equal(await (await sendHttp('https://acme.dev/', {})).text(), 'real')
-  await assert.rejects(startKit({ services: { 'https://acme.dev': {} } }), /named by its host/)
+  // Fails once the services are in place, as the host is made.
+  await assert.rejects(startKit({ services: { 'acme.dev': {} }, get invokeTimeoutMs(): number { throw new Error('no host today') } }), /no host today/)
   assert.equal(await (await sendHttp('https://acme.dev/', {})).text(), 'real')
   assert.deepEqual(reached, ['https://acme.dev/', 'https://acme.dev/'])
 })
