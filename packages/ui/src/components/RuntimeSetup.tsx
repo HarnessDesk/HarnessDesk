@@ -1,7 +1,7 @@
 import { codeSpans, type Unavailable } from '../lib/health'
 import { useShell } from '../panels/views'
 import { useStore } from '../state/context'
-import { Button, CodeText, CopyButton, InlineParts } from '../design'
+import { Button, InlineCommand } from '../design'
 import { Prose } from './Prose'
 
 /** What is left after the last command when it says nothing: the sentence's own full stop. */
@@ -20,11 +20,8 @@ export const Remedy = ({ text }: { text: string }) => {
   return (
     <>
       {spans.map((span, index) => span.code ? (
-        <InlineParts key={index} wrap={false} className="max-w-full gap-1 align-baseline">
-          <CodeText as="code">{span.text}</CodeText>
-          <CopyButton text={span.text} label={`Copy ${span.text}`}
-            onError={() => store.notice('warning', 'Could not copy to the clipboard.')} />
-        </InlineParts>
+        <InlineCommand key={index} text={span.text}
+          onCopyError={() => store.notice('warning', 'Could not copy to the clipboard.')} />
       ) : index === spans.length - 1 && index > 0 && ONLY_A_STOP.test(span.text)
         ? null
         : <span key={index}>{span.text}</span>)}
