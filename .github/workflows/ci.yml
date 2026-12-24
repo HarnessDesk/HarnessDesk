@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      linux: ${{ steps.pick.outputs.linux }}
+      own_machines: ${{ steps.own.outputs.idle }}
       tier: ${{ steps.paths.outputs.tier }}
       browser: ${{ steps.paths.outputs.browser }}
       native: ${{ steps.paths.outputs.native }}
@@ -68,9 +68,31 @@ jobs:
             ui-impact-map-${{ github.ref_name }}-
             ui-impact-map-main-
             ui-impact-map-
+      # Our own Linux machines, when they are on: each idle one takes one browser
+      # shard, and a complete pull request suite is cut into one more for each. Off, busy, unreadable, close to their
+      # evening stop or a fork's pull request: none, and everything runs hosted.
+      - name: Count our idle Linux machines
+        id: own
+        env:
+          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          # A pull request whose fork was deleted has no head repository; it
+          # must not pass for one of this repository's own branches.
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || (github.event.pull_request && 'deleted-fork' || github.repository) }}
+          SELF_HOSTED_UNTIL: ${{ vars.SELF_HOSTED_UNTIL || '1800' }}
+        run: |
+          idle=0
+          now=$(TZ=America/Los_Angeles date +%H%M)
+          if [ -n "$RUNNER_STATUS_TOKEN" ] && [ "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY" ] && (( 10#$now < 10#$SELF_HOSTED_UNTIL )); then
+            idle=$(GH_TOKEN="$RUNNER_STATUS_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" \
+              --jq '[.runners[] | select(.status == "online" and .busy == false and any(.labels[]; .name == "azure-linux"))] | length' 2>/dev/null || echo 0)
+          fi
+          [[ "$idle" =~ ^[0-8]$ ]] || idle=0
+          echo "idle=$idle" >> "$GITHUB_OUTPUT"
+          echo "Our idle Linux machines: $idle" >> "$GITHUB_STEP_SUMMARY"
       - name: Select UI integration jobs
         id: paths
         env:
+          CI_OWN_MACHINES: ${{ steps.own.outputs.idle }}
           EVENT_NAME: ${{ github.event_name }}
           UI_IMPACT_MAP: ui-impact-map.json
           CI_HEAD_BRANCH: ${{ github.head_ref }}
@@ -151,26 +173,6 @@ jobs:
 
       # Ask while selecting inputs: a separate runner-pick job consumed a
       # hosted slot and made Gates/typecheck wait through another queue.
-      - name: Pick the Linux runner
-        id: pick
-        env:
-          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
-          # A pull request whose fork was deleted has no head repository; it
-          # must not pass for one of this repository's own branches.
-          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || (github.event.pull_request && 'deleted-fork' || github.repository) }}
-          SELF_HOSTED_UNTIL: ${{ vars.SELF_HOSTED_UNTIL || '1830' }}
-        run: |
-          linux='"ubuntu-latest"'
-          now=$(TZ=America/Los_Angeles date +%H%M)
-          if [ -n "$RUNNER_STATUS_TOKEN" ] && [ "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY" ] && (( 10#$now < 10#$SELF_HOSTED_UNTIL )); then
-            online=$(GH_TOKEN="$RUNNER_STATUS_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" \
-              --jq '[.runners[] | select(.status == "online" and any(.labels[]; .name == "azure-linux"))] | length' 2>/dev/null || echo 0)
-            if [ "${online:-0}" -gt 0 ]; then
-              linux='["self-hosted","azure-linux"]'
-            fi
-          fi
-          echo "linux=$linux" >> "$GITHUB_OUTPUT"
-          echo "Linux runner for typecheck and gates: $linux" >> "$GITHUB_STEP_SUMMARY"
 
   # A separate check names the tier without changing branch protection's check
   # names. land-safe matches this proof to the required checks' check-suite id.
@@ -290,7 +292,7 @@ jobs:
   ui-typecheck:
     name: UI typecheck and desktop tests
     needs: changes
-    runs-on: ${{ fromJSON(needs.changes.outputs.linux) }}
+    runs-on: ubuntu-latest
     # These run once, alongside the shards. Fifteen minutes leaves ample room
     # for install/build/typecheck and desktop tests while bounding a runaway.
     timeout-minutes: 15
@@ -401,7 +403,7 @@ jobs:
   gates:
     name: Gates
     needs: changes
-    runs-on: ${{ fromJSON(needs.changes.outputs.linux) }}
+    runs-on: ubuntu-latest
     timeout-minutes: 25
 
     steps:
@@ -515,23 +517,73 @@ jobs:
       - name: Steps are documented
         run: node script/check-verify-steps.mjs
 
+  # The Mac tests run on a hosted Mac VM first. This job runs on Linux: it asks
+  # for the VM, follows its log and reports one verdict for the Swift suites and
+  # one for the app (build and native smoke): pass, fail or unproven. Only an
+  # unproven one sends its tests to a GitHub Mac below, so a VM that is busy,
+  # down or not set up (a fork's pull request has no key) costs time and never
+  # reads as a pass, and a test that failed is not asked again elsewhere.
+  mac-vm:
+    name: Mac tests on a hosted VM
+    needs: changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    outputs:
+      swift: ${{ steps.vm.outputs.swift }}
+      app: ${{ steps.vm.outputs.app }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Test this commit on a Mac VM
+        id: vm
+        env:
+          GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
+          MAC_VM_ENVIRONMENT: ${{ vars.MAC_VM_ENVIRONMENT }}
+          NATIVE: ${{ needs.changes.outputs.native }}
+        run: |
+          rc=0
+          node script/mac-vm-tests.mjs --sha "$GITHUB_SHA" --environment "$MAC_VM_ENVIRONMENT" --minutes 20 || rc=$?
+          if [ "$rc" = 3 ]; then
+            echo "::warning::The Mac VM proved nothing for this commit; GitHub's Macs run the tests instead."
+            exit 0
+          fi
+          # The app part decides only when this change reaches it.
+          if [ "$rc" = 1 ] && [ "$NATIVE" != "true" ] && ! grep -qx 'swift=fail' "$GITHUB_OUTPUT"; then
+            echo "::warning::The app part failed on the Mac VM. This change does not touch its inputs, so it does not decide."
+            exit 0
+          fi
+          exit "$rc"
+
+  # Only when the Mac VM proved nothing. xcode-27, because on an older Xcode the
+  # simulator suite cannot run; SWIFT_TESTS_REQUIRED makes that a failure, not a skip.
   ios-native-tests:
-    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci') && needs.mac-vm.outputs.swift != 'pass' && needs.mac-vm.outputs.swift != 'fail' }}
     name: Swift simulator tests
-    runs-on: macos-15
-    timeout-minutes: 10
+    needs: mac-vm
+    runs-on: xcode-27
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Require Xcode 27
+        run: xcodebuild -version | grep -E '^Xcode (2[7-9]|[3-9][0-9])'
       - run: node script/test-ios-control.mjs
+        env:
+          SWIFT_TESTS_REQUIRED: '1'
       - run: node script/test-mac-control.mjs
 
   verify:
     name: "${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && 'Label ignored: Build, typecheck, test' || 'Build, typecheck, test' }}"
     runs-on: ubuntu-latest
-    needs: [changes, node-tests, ui-tests, gates, ios-native-tests, plugins]
+    needs: [changes, node-tests, ui-tests, gates, mac-vm, ios-native-tests, plugins]
     if: always() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci')
     timeout-minutes: 5
 
@@ -542,6 +594,7 @@ jobs:
           UI_TESTS_RESULT: ${{ needs.ui-tests.result }}
           GATES_RESULT: ${{ needs.gates.result }}
           IOS_NATIVE_RESULT: ${{ needs.ios-native-tests.result }}
+          MAC_VM_SWIFT: ${{ needs.mac-vm.outputs.swift }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           PLUGINS_SELECTED: ${{ needs.changes.outputs.plugins }}
           PLUGINS_RESULT: ${{ needs.plugins.result }}
@@ -551,6 +604,10 @@ jobs:
           # counts only when the planner ran and said the change is off its path.
           if [ "$CHANGES_RESULT" = "success" ] && [ "$PLUGINS_SELECTED" = "false" ] && [ "$PLUGINS_RESULT" = "skipped" ]; then
             PLUGINS_RESULT=success
+          fi
+          # A GitHub Mac runs the Swift suites only when the Mac VM did not.
+          if [ "$MAC_VM_SWIFT" = "pass" ] && [ "$IOS_NATIVE_RESULT" = "skipped" ]; then
+            IOS_NATIVE_RESULT=success
           fi
           for part in "node-tests:$NODE_TESTS_RESULT" "ui-tests:$UI_TESTS_RESULT" "gates:$GATES_RESULT" "ios-native-tests:$IOS_NATIVE_RESULT" "plugins:$PLUGINS_RESULT"; do
             if [ "${part#*:}" != "success" ]; then
@@ -565,7 +622,8 @@ jobs:
     runs-on: macos-15
     needs: verify
     timeout-minutes: 30
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    # Not the implicit success(): it reads the skipped Mac fallback behind a green gate as a reason to skip.
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
 
     steps:
       - uses: actions/checkout@v7
@@ -659,19 +717,20 @@ jobs:
   ui-system-browser:
     needs: [changes, ui-system-build]
     if: needs.changes.outputs.browser == 'all'
-    name: UI system browser integration shard ${{ matrix.shard }}/${{ needs.changes.outputs.shard_count }}
-    runs-on: ubuntu-latest
+    name: "Browser tests: ${{ matrix.shard.name }}"
+    # The first shards go to our own idle machines, one each; the rest are hosted.
+    runs-on: ${{ matrix.shard.index <= fromJSON(needs.changes.outputs.own_machines || '0') && fromJSON('["self-hosted","azure-linux"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
-      # The planner balances built-page work into at most twelve complete
-      # shards, all eligible at once. Recording keeps its twenty-shard cap.
+      # The planner cuts the suite by topic into even shards, each named for
+      # what it runs, all eligible at once: at most twelve hosted ones and one
+      # per idle machine of ours. Recording keeps its twenty-shard cap.
       matrix:
-        # Up to twelve complete PR-matrix bins, or twenty recording bins.
         # PR selections target 600 two-worker-equivalent seconds; the complete
         # suite may carry more at the cap. The dealer accounts for static and
         # dev worker counts. script/ci-changes.mjs counts them; development pushes
-        # run the bounded selection. A skipped browser job keeps [1] so its
-        # matrix stays well formed.
+        # run the bounded selection. A skipped browser job keeps one entry so
+        # its matrix stays well formed.
         shard: ${{ fromJSON(needs.changes.outputs.shards) }}
     env:
       # What this run is: its theme matrix and the specs it covers. The shards
@@ -710,7 +769,7 @@ jobs:
           path: packages/ui/dist-e2e/
       - name: Run this shard's specs
         env:
-          UI_IMPACT_SHARD: ${{ matrix.shard }}
+          UI_IMPACT_SHARD: ${{ matrix.shard.index }}
           # A run of the whole suite also records which UI modules each spec ran, for the
           # pull requests that come after it (script/ui-impact.mjs); a pull request that
           # runs part of it records nothing.
@@ -719,7 +778,7 @@ jobs:
           # The pages downloaded above are the build under test; anywhere else the runner rebuilds them.
           UI_SYSTEM_PAGES: prebuilt
         run: |
-          mapfile -t specs < <(node script/ci-browser-shards.mjs ${{ matrix.shard }}/${{ needs.changes.outputs.shard_count }})
+          mapfile -t specs < <(node script/ci-browser-shards.mjs ${{ matrix.shard.index }}/${{ needs.changes.outputs.shard_count }})
           # An empty deal must never accidentally run the entire suite.
           test "${#specs[@]}" -gt 0
           if [ "$RECORD" = "true" ]; then
@@ -734,7 +793,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: success() && needs.changes.outputs.record == 'true'
         with:
-          name: ui-impact-${{ matrix.shard }}
+          name: ui-impact-${{ matrix.shard.index }}
           path: output/ui-impact/
           retention-days: 3
 
@@ -743,7 +802,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure() || cancelled()
         with:
-          name: ui-system-browser-report-${{ matrix.shard }}
+          name: ui-system-browser-report-${{ matrix.shard.index }}
           path: output/playwright/ui-system/
           retention-days: 3
 
@@ -904,10 +963,11 @@ jobs:
           echo "Browser selection/results did not agree ($BROWSER/$SHARDS_RESULT/$SERVER_RESULT)."
           exit 1
 
+  # Only when the Mac VM proved nothing about the app.
   ui-system-native:
     name: UI system native smoke
-    needs: changes
-    if: needs.changes.outputs.native == 'true'
+    needs: [changes, mac-vm]
+    if: ${{ !cancelled() && needs.changes.outputs.native == 'true' && needs.mac-vm.outputs.app != 'pass' && needs.mac-vm.outputs.app != 'fail' }}
     runs-on: macos-15
     timeout-minutes: 20
 
@@ -939,7 +999,7 @@ jobs:
   ui-system-native-integration:
     name: "${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && 'Label ignored: UI system native integration' || 'UI system native integration' }}"
     runs-on: ubuntu-latest
-    needs: [changes, ui-system-native]
+    needs: [changes, mac-vm, ui-system-native]
     if: always() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'full-ci')
     timeout-minutes: 5
 
@@ -949,12 +1009,17 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           NATIVE: ${{ needs.changes.outputs.native }}
           SMOKE_RESULT: ${{ needs.ui-system-native.result }}
+          MAC_VM_APP: ${{ needs.mac-vm.outputs.app }}
         run: |
           if [ "$CHANGES_RESULT" != "success" ]; then
             echo "UI integration input selection did not succeed ($CHANGES_RESULT)."
             exit 1
           fi
           if [ "$SMOKE_RESULT" = "success" ]; then
+            exit 0
+          fi
+          if [ "$MAC_VM_APP" = "pass" ] && [ "$SMOKE_RESULT" = "skipped" ]; then
+            echo "The Mac VM ran the native smoke."
             exit 0
           fi
           if [ "$NATIVE" = "false" ] && [ "$SMOKE_RESULT" = "skipped" ]; then

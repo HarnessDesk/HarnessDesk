@@ -7,7 +7,7 @@ it('uses the composer plate in flow and reserves the floating shadow for toasts'
     expect(composer).toContain(token)
     expect(css).toContain(token)
   }
-  expect(css).toContain('--hd-radius-lg')
+  expect(css).toMatch(/\.banner\s*\{[^}]*border-radius:\s*var\(--hd-notice-radius\)/s)
   expect(css).toMatch(/\.banner\s*\{[^}]*box-shadow:\s*inset 0 0 0 1px var\(--hd-border-emphasis\),\s*var\(--hd-composer-shell-shadow\)/s)
   const floating = css.match(/\.banner\[data-floating\]\s*\{([^}]+)\}/)?.[1]
   expect(floating).toContain('var(--hd-shadow-notice)')

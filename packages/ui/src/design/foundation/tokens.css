@@ -609,6 +609,9 @@ body {
   --hd-composer-radius: var(--hd-radius-2xl); /* desk: 28px, which nothing read → 22px, the corner the shell now draws */
   /* A message and the box it was written in are one shape, one above the other. */
   --hd-bubble-radius: var(--hd-radius-2xl);
+  /* Every notice has one corner: over the composer, in a page, floating, in the sidebar. A step under the box it
+     often stands on, and the same as a menu or a dialog. */
+  --hd-notice-radius: var(--hd-radius-xl);
   /* A danger notice marks its neutral composer plate with one narrow bar. */
   --hd-notice-bar: 3px;
   /* The box's edge is carried by its ring; the shadow is only a soft lift, the same at rest and in focus. */
