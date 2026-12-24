@@ -10787,9 +10787,9 @@ says so.
 
 - **Rejected:** falling back to a file only its owner can read. That is what the
   rule exists to refuse.
-- **Rejected as the default:** a credential the service manager opens at boot. The
-  machine could then unlock itself, which is convenient, and so could any program
-  of the same user that asks for it. It may become a choice a person makes.
+- **Rejected:** a credential the service manager opens at boot. The machine could
+  then unlock itself, which is convenient, and so could any program of the same
+  user that asks for it. After a restart a person types the passphrase again.
 - **Rejected as the default:** the Linux desktop keyring. A machine reached over
   SSH rarely runs one, and one that runs is often locked, so the answer would
   depend on how the person happened to log in.
