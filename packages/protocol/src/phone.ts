@@ -1221,6 +1221,37 @@ export interface BrowserWorkSnapshot {
   readonly items: readonly BrowserWorkItem[]
 }
 
+/** One thing a Run waits on its person for, as a browser reads it: what it is, without the ids an answer would take. */
+export interface BrowserRunNeed {
+  readonly kind: PhoneRunNeed['kind']
+  readonly title: string
+  readonly detail?: string
+  readonly risk?: 'low' | 'high'
+}
+
+/**
+ * A Team's latest Flow run as a paired browser reads it (its `workspace/team/run/read`). Built by naming what goes
+ * in, as the rows are: the phone's page without the name of whoever started the Run and without each need's `session`
+ * and `request`, which only the answer calls take and a browser can never make. A field added to the phone's page
+ * later reaches no browser unless it is added here.
+ */
+export interface BrowserTeamRun {
+  readonly run: string
+  readonly team: string
+  readonly flow: { readonly name: string }
+  readonly startedBy: PhoneTeamRun['startedBy']
+  readonly startedAt?: number
+  readonly endedAt?: number
+  readonly state: PhoneRunState
+  readonly reason?: string
+  readonly needs: readonly BrowserRunNeed[]
+  readonly steps: readonly PhoneRunStep[]
+  readonly subject: PhoneTeamRun['subject']
+  readonly checks: readonly PhoneRunCheck[]
+  readonly reviews: readonly PhoneRunReview[]
+  readonly landing: PhoneTeamRun['landing']
+}
+
 // ---------------------------------------------------------------- the phone's door: a saved Flow as a Team run
 
 /**

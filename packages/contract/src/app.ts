@@ -7,10 +7,11 @@ import { DeviceKind } from './pairing.js'
  * The first one from the phone is `auth` or `enroll`; nothing else is answered before that.
  */
 export const AuthMessage = z.object({ t: z.literal('auth'), dev: DeviceId, sig: Signature })
-/** `sig` is devicePub's signature over handshakeEnrollMessage(th) of the connection it is sent on: the key is shown to be held. */
 /**
- * `kind` is the device's own claim, and it can only cost it the pairing: a claim that is not the kind the desk made
- * the code for is refused with `code-rejected`, the code left good for the right device. Left out, the code's kind applies.
+ * `sig` is devicePub's signature over handshakeEnrollMessage(th) of the connection it is sent on: the key is shown to
+ * be held. `kind` is the device's own claim, and it can only cost it the pairing: a claim that is not the kind the
+ * desk made the code for is refused with `code-rejected`, the code left good for the right device. Left out, the
+ * code's kind applies.
  */
 export const EnrollMessage = z.object({ t: z.literal('enroll'), secret: Secret16, devicePub: PublicKey, name: Name, sig: Signature, kind: DeviceKind.optional() })
 export const FirstPhoneMessage = z.discriminatedUnion('t', [AuthMessage, EnrollMessage])
@@ -25,7 +26,6 @@ const Position = { epoch: z.string().min(1).max(64), seq: z.number().int().nonne
 export const DeskPlatform = z.enum(['mac', 'windows', 'linux'])
 export type DeskPlatform = z.infer<typeof DeskPlatform>
 
-/** `pushKey` and `kid` repeat the ones `enroll.ok` gave, so a phone that did not keep them has them again. Optional: an older desk leaves them out. */
 /** What the desk lets a device do, by its own names. */
 export const DeviceTier = z.enum(['read', 'run', 'answer', 'screen'])
 export type DeviceTier = z.infer<typeof DeviceTier>
@@ -36,6 +36,7 @@ export type DeviceTier = z.infer<typeof DeviceTier>
  */
 const Held = { kind: DeviceKind.optional(), tiers: z.array(DeviceTier).max(4).optional() }
 
+/** `pushKey` and `kid` repeat the ones `enroll.ok` gave, so a phone that did not keep them has them again. Optional: an older desk leaves them out. */
 export const AuthOk = z.object({ t: z.literal('auth.ok'), pushKey: Secret32.optional(), kid: z.number().int().min(1).optional(), platform: DeskPlatform.optional(), ...Held, ...Position })
 export const EnrollOk = z.object({
   t: z.literal('enroll.ok'),

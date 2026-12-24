@@ -1123,8 +1123,7 @@ export interface HostMethods {
     params: { readonly revision: number; readonly mayStart?: boolean; readonly dailyStarts?: number }
     result: import('./phone.js').PhoneStartsView
   }
-  /** A new single-use pairing code for a phone on the same network. */
-  /** A new pairing code, for a phone unless `kind` says a browser. Making one retires every other live code, of either kind. */
+  /** A new single-use pairing code, for a phone unless `kind` says a browser. Making one retires every other live code, of either kind. */
   'phone/pairing': { params: { readonly kind?: import('./phone.js').PhoneDeviceKind }; result: PhonePairing }
   'phone/allow': { params: { readonly id: string; readonly tiers?: readonly PhoneTier[] }; result: PhoneLinkState }
   'phone/deny': { params: { readonly id: string }; result: PhoneLinkState }
@@ -1209,6 +1208,7 @@ export interface HostMethods {
   /**
    * A Team's latest Flow run as a phone reads it (`id` is the Team's): what it needs, its steps, and its checks and
    * reviews with the commit each was made of. Every state is derived by the host from what it recorded. Read tier.
+   * A paired browser is answered with less, cut by name: `BrowserTeamRun`.
    */
   'workspace/team/run/read': { params: { readonly id: string }; result: import('./phone.js').PhoneTeamRun }
   /** The writing seat's change against where it began, in the shape `workspace/session/changes` answers. Read tier. */

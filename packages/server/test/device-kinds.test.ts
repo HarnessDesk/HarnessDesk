@@ -8,7 +8,7 @@ import { DeviceRegistry, type Device } from '@harnessdesk/phone-link'
 import { RelaySim } from '@harnessdesk/phone-link/relay-sim'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import type { HarnessDeskAccountStatus, PhoneLinkState, WireNotification } from '@harnessdesk/protocol'
-import { BROWSER_SURFACE, browserWorkSnapshot } from '../src/browser-device.js'
+import { BROWSER_SURFACE, browserResult, browserTeamRun, browserWorkSnapshot } from '../src/browser-device.js'
 import { Host, StateStore } from '../src/index.js'
 import { deviceKindsOf, savedDeviceKinds, withDeviceKinds } from '../src/linked-devices.js'
 import { Logger } from '../src/log.js'
@@ -139,12 +139,44 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
+const COMMIT = 'b4c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9'
+/** A Team's run page as a phone is sent it, every field filled, with fields a later change might add. */
+const RUN_PAGE = {
+  run: 'flow-run-1', team: 'goal-1', flow: { name: 'Build and review', laterField: 'later-value' }, startedBy: 'phone', startedByName: 'Jane’s phone', startedAt: 1_798_000_000_000, endedAt: 1_798_000_600_000,
+  state: 'needs-you', reason: 'Waiting for an answer', laterField: 'later-value',
+  needs: [
+    { kind: 'approval', title: 'Run the tests', detail: 'pnpm test', session: 'agent-a:s1', request: 'approval-7', risk: 'high', laterField: 'later-value' },
+    { kind: 'desk', title: 'Merge the change' },
+  ],
+  steps: [
+    { n: 1, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'Builder', model: 'fixture-model', brand: 'codex', laterField: 'later-value' }, laterField: 'later-value' },
+    { n: 2, role: 'verify', kind: 'check', state: 'running' },
+  ],
+  subject: { commit: COMMIT, branch: 'team/goal-1', candidates: 1, laterField: 'later-value' },
+  checks: [{ name: 'verify', command: 'pnpm test', state: 'passed', exit: 0, timedOut: true, outcome: 'pass', commit: COMMIT, at: 1_798_000_300_000, laterField: 'later-value' }, { name: 'lint', command: 'pnpm lint', state: 'not-run', exit: null, commit: null }],
+  reviews: [{ role: 'review', reviewer: { name: 'Reader' }, independent: true, verdict: 'approve', approves: true, commit: COMMIT, at: 1_798_000_400_000, stale: false, laterField: 'later-value' }],
+  landing: 'waiting-for-you',
+}
+const RUN_PAGE_FOR_A_BROWSER = {
+  run: 'flow-run-1', team: 'goal-1', flow: { name: 'Build and review' }, startedBy: 'phone', startedAt: 1_798_000_000_000, endedAt: 1_798_000_600_000,
+  state: 'needs-you', reason: 'Waiting for an answer',
+  needs: [{ kind: 'approval', title: 'Run the tests', detail: 'pnpm test', risk: 'high' }, { kind: 'desk', title: 'Merge the change' }],
+  steps: [
+    { n: 1, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'Builder', model: 'fixture-model', brand: 'codex' } },
+    { n: 2, role: 'verify', kind: 'check', state: 'running' },
+  ],
+  subject: { commit: COMMIT, branch: 'team/goal-1', candidates: 1 },
+  checks: [{ name: 'verify', command: 'pnpm test', state: 'passed', exit: 0, timedOut: true, outcome: 'pass', commit: COMMIT, at: 1_798_000_300_000 }, { name: 'lint', command: 'pnpm lint', state: 'not-run', exit: null, commit: null }],
+  reviews: [{ role: 'review', reviewer: { name: 'Reader' }, independent: true, verdict: 'approve', approves: true, commit: COMMIT, at: 1_798_000_400_000, stale: false }],
+  landing: 'waiting-for-you',
+}
+
 const start = async () => {
   const host = {
     call: async (method: string, params: unknown) => {
       calls.push(method)
       if (method === 'workspace/read') { reads.push(params); return snapshot }
-      if (method === 'workspace/team/run/read') return { run: 'flow-run-1', team: 'goal-1', state: 'needs-you' }
+      if (method === 'workspace/team/run/read') return RUN_PAGE
       if (method === 'phone/state') return control!.state()
       if (method === 'phone/unpair') return {}
       return { echoed: method }
@@ -257,8 +289,29 @@ test('a browser is allowed as a browser, reads only, and is held to four calls a
   assert.deepEqual(desk.state().devices[0]!.tiers, ['read'])
   assert.equal((await sim.request('workspace/team/stop', { id: 'goal-1', key: '0b9d4c1e-3a7f-4e2b-8c55-91d2a6f7e003' })).error.code, 'notOnPhoneSurface')
   // What is in its table works.
-  assert.deepEqual((await sim.request('workspace/team/run/read', { id: 'goal-1' })).result, { run: 'flow-run-1', team: 'goal-1', state: 'needs-you' })
+  // The run page too is built by naming what goes in. It comes without who started the Run by name and without the
+  // ids the answer calls take, which a browser can never make; and a field it does not name stays behind.
+  const page = (await sim.request('workspace/team/run/read', { id: 'goal-1' })).result
+  assert.deepEqual(page, RUN_PAGE_FOR_A_BROWSER)
+  for (const kept of ['startedByName', 'Jane’s phone', 'agent-a:s1', 'approval-7', 'laterField', 'later-value']) assert.ok(!JSON.stringify(page).includes(kept), kept)
   sim.close()
+})
+
+test('a browser’s run page is cut by name, whatever it is handed', () => {
+  assert.deepEqual(browserTeamRun(RUN_PAGE), RUN_PAGE_FOR_A_BROWSER)
+  // The plainest page: what is not said is not made up beyond an empty list.
+  assert.deepEqual(browserTeamRun({ run: 'r', team: 't', state: 'running' }),
+    { run: 'r', team: 't', flow: { name: '' }, startedBy: 'other', state: 'running', needs: [], steps: [], subject: { commit: null, candidates: 0 }, checks: [], reviews: [], landing: 'not-ready' })
+  // A value of the wrong kind is not passed on as it is: a word it does not know, a list that is not one, a row it cannot read.
+  const odd = browserTeamRun({ ...RUN_PAGE, startedBy: 'someone', landing: { open: true }, reason: 7, needs: 'none', steps: [null, { n: 'one' }, RUN_PAGE.steps[0]], checks: [{ name: 'verify' }], reviews: [RUN_PAGE.reviews[0], 'approve'],
+    subject: { commit: 7, branch: ['x'], candidates: 'two' } })
+  assert.deepEqual([odd.startedBy, odd.landing, odd.reason, odd.needs, odd.steps.length, odd.checks, odd.reviews.length, odd.subject], ['other', 'not-ready', undefined, [], 1, [], 1, { commit: null, candidates: 0 }])
+  // What is no run page at all is refused, never sent on as it came.
+  for (const not of [null, 'a page', [], { run: 'r', team: 't' }, { run: 'r', team: 't', state: 'made-up' }, { team: 't', state: 'running' }]) assert.throws(() => browserTeamRun(not), /cannot be shown/)
+  // Only that call's answer is cut this way; the work's rows have their own cut, and a change is content the person asked to read.
+  assert.deepEqual(browserResult('workspace/team/run/read', RUN_PAGE), RUN_PAGE_FOR_A_BROWSER)
+  const change = { files: [{ path: 'src/a.ts', diff: '+1' }], anything: true }
+  assert.equal(browserResult('workspace/team/changes', change), change)
 })
 
 test('a browser is sent the desk’s name and each row’s named fields, by the call and by the event, and nothing else of the snapshot', async () => {
