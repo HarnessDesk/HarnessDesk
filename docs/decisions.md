@@ -10822,7 +10822,9 @@ buttons passed an icon size of their own, so the same square held 11, 12, 13, 14
   of the box. Hover plates keep the inset; they never stand beside an edge at rest.
 - **The box picks the glyph.** 16 in 32 and 28, 14 in 24, set in `Button`. A
   screen passes an icon and no number. Rejected: a lint for wrong numbers, which
-  keeps the number in sixty places and argues about each.
+  keeps the number in sixty places and argues about each. The sidebar is the one
+  exception: its rows draw 16 in 24, so the tools beside Projects do too, and
+  stand on the rows' own trailing line.
 - **The page's act is last, filled, and flush right.** The eye goes to one place
   for it on every page. What is not the page's purpose (Refresh, a way back, Stop
   run…) says `quiet` and stays an outline there. Rejected: filled for every

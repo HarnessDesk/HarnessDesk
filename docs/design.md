@@ -403,7 +403,8 @@ in a row is a few pixels off its neighbour:
 **The square decides its glyph.** `Button` and a `Popover` trigger draw the size
 in the last column, and a screen passes the icon alone (`<CrossIcon />`, never
 `size={13}`). A glyph that has to differ says so on the icon
-(`className="size-3.5"`: a dialog's cross).
+(`className="size-3.5"`: a dialog's cross). The sidebar's list heading is the one
+place that keeps 16px in the 24px square, because the rows under it do.
 
 **One × and one ⋯.** In a bar both are `ghost` `icon-sm`. In a row, a card, a
 tab, a notice or a chip both are `muted` `icon-xs`: secondary ink, and a fill

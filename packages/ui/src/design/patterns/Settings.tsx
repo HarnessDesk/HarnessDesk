@@ -389,6 +389,7 @@ export const Search = ({
     data-slot="search"
     data-size={size}
     data-icon={icon}
+    {...(collapsed ? { 'data-collapsed': '' } : {})}
     {...(clear && value ? { 'data-clear': '' } : {})}
   >
     {icon === 'filter'

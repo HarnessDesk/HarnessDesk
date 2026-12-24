@@ -274,7 +274,7 @@ export const LeftColumnProjectsHead = ({ value, onChange, focused, onFocusChange
         } }} />
     </div>
     {options}
-    <Button variant="muted" size="icon-sm" edge="end" aria-label="Open a project folder" title="Open a project folder"
+    <Button variant="muted" size="icon-xs" aria-label="Open a project folder" title="Open a project folder"
       onClick={onBrowseFolders}><PlusIcon /></Button>
   </LeftColumnSectionHead>
 }

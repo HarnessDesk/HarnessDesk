@@ -539,6 +539,12 @@
   left: var(--hd-space-1-5);
 }
 
+/* Folded to its icon the field is a square button, so the icon is centred. */
+.search[data-collapsed] > svg {
+  left: 50%;
+  translate: -50%;
+}
+
 .search[data-size='compact'] .searchCompactInput {
   padding-left: calc(var(--hd-space-1-5) * 2 + var(--hd-space-3));
 }
