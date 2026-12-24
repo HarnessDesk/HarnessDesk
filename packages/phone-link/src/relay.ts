@@ -164,6 +164,13 @@ export class RelayLink {
    * the first drop after it waiting about a second, while a desk on a bad line still climbs from there.
    */
   #held = 0
+  /**
+   * Tries in a row where the account was asked for credentials, or may have been, and did not answer. A count of its
+   * own: it raises the one-minute wait and nothing else, and it starts over as soon as the account answers. An
+   * account that was silent for ten minutes says nothing about a relay that holds the desk off, so the first drop
+   * after it still waits about a second.
+   */
+  #unanswered = 0
   #refusals = 0
   #generation = 0
   /** Phones said to be revoked lately, and when: the relay may tell one revocation twice. */
@@ -180,6 +187,7 @@ export class RelayLink {
     this.#running = true
     this.#failures = 0
     this.#held = 0
+    this.#unanswered = 0
     this.#refusals = 0
     this.#set('connecting')
     this.#attempt(++this.#generation)
@@ -215,6 +223,7 @@ export class RelayLink {
     try {
       credentials = await this.#options.credentials(this.#refusals > 0)
       if (!this.#current(generation)) return
+      this.#unanswered = 0
     } catch (error) {
       this.#options.log?.('relay credentials failed', { error: error instanceof Error ? error.name : 'error' })
       if (error instanceof RelayUnavailableError && this.#current(generation)) {
@@ -227,8 +236,8 @@ export class RelayLink {
       const neverReached = (error as { readonly neverReached?: unknown } | null)?.neverReached
       if (neverReached === true) return this.#retry(generation, 'away')
       // It was sent, or may have been, and nothing came back in time (`neverReached` said as false). The account may
-      // be busy: it is not asked every few seconds, and the wait climbs as for a desk held off. But nobody said no,
-      // so it climbs to a minute and not to five.
+      // be busy: it is not asked every few seconds, and the wait climbs, on a count of its own. But nobody said no,
+      // so it climbs to a minute and not to five, and it does not raise the wait of a desk that is held off.
       if (neverReached === false) return this.#retry(generation, 'unanswered')
       // Otherwise the account answered and could not give them. That is the account's trouble, not a relay that is
       // away: asking it again every few seconds would wake it for nothing, so this keeps the long wait. Told it has
@@ -269,7 +278,7 @@ export class RelayLink {
       // A socket that stayed up a while starts the backoff over; one that drops right after `ready` keeps climbing it.
       const lasted = live.readyAt === null ? null : Date.now() - live.readyAt
       const stable = lasted !== null && lasted >= (this.#options.stableMs ?? STABLE_MS)
-      if (stable) { this.#failures = 0; this.#held = 0 }
+      if (stable) { this.#failures = 0; this.#held = 0; this.#unanswered = 0 }
       // Heard and held off: answered no at the door, or let go for what the desk itself sent, which it would only send
       // again. And a socket that was let in and did not last: that one keeps climbing, as it always did, so a desk on
       // a bad line does not show as here and away every few seconds to everyone watching. Anything else is a relay
@@ -330,11 +339,12 @@ export class RelayLink {
   #retry(generation: number, wait: RelayWait = 'away', atLeastMs = 0): void {
     if (!this.#current(generation)) return
     this.#failures++
-    if (wait !== 'away') this.#held++
+    if (wait === 'held') this.#held++
+    if (wait === 'unanswered') this.#unanswered++
     this.#set(this.#failures > QUIET_FAILURES ? 'unreachable' : 'connecting')
-    const ceiling = relayRetryCeilingMs(wait === 'away' ? this.#failures : this.#held, wait, { away: this.#options.maxBackoffMs, held: this.#options.maxHeldBackoffMs })
+    const ceiling = relayRetryCeilingMs(wait === 'away' ? this.#failures : wait === 'held' ? this.#held : this.#unanswered, wait, { away: this.#options.maxBackoffMs, held: this.#options.maxHeldBackoffMs })
     const delay = Math.max(Math.min(atLeastMs, HELD_WAIT_MS), Math.floor((this.#options.random ?? Math.random)() * ceiling))
-    this.#options.log?.('relay tries again', { wait, failures: this.#failures, held: this.#held, ms: delay })
+    this.#options.log?.('relay tries again', { wait, failures: this.#failures, held: this.#held, unanswered: this.#unanswered, ms: delay })
     this.#clearTimer()
     this.#timer = setTimeout(() => { this.#timer = null; this.#attempt(generation) }, delay)
     this.#timer.unref()

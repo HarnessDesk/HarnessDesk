@@ -10994,8 +10994,12 @@ can see.
   no answer (a reset, the request's own ten-second limit) waits at most a
   minute: the account may be busy or waking, so it is not asked every few
   seconds, but nobody said no, and five minutes away after one slow answer
-  is five minutes nobody asked for. Anything the account answered keeps the
-  long wait, or the time the answer asked for when that is longer.
+  is five minutes nobody asked for. Those tries are counted by themselves
+  and start over when the account answers: counted with the tries that were
+  turned away, ten silent minutes left the first dropped socket after the
+  return waiting up to five minutes (measured: 35 of 40 over 30 seconds).
+  Anything the account answered keeps the long wait, or the time the answer
+  asked for when that is longer.
 - **Still random.** The wait is a random part of the ceiling, so the desks of
   one relay spread over those 15 seconds when it returns.
 - **Rejected:** one shorter ceiling for everything. It fixes the return and

@@ -318,7 +318,7 @@ describe('the relay link', () => {
   // How long the desk waits before it tries again. The wait is a random part of a ceiling; these read the ceiling
   // from the link's own log line, with the random part held at its top.
   const waits = () => {
-    const seen: { wait: string; failures: number; held: number; ms: number }[] = []
+    const seen: { wait: string; failures: number; held: number; unanswered: number; ms: number }[] = []
     return { seen, log: (message: string, fields?: Record<string, unknown>) => { if (message === 'relay tries again') seen.push(fields as never) } }
   }
   const TOP = () => 1 - 1e-9
@@ -409,10 +409,19 @@ describe('the relay link', () => {
     // The request was sent, or may have been, and nothing came back in time. The account may be busy or waking, so
     // it is not asked every few seconds; but nobody said no, so the desk does not stay away for minutes either.
     const silent = waits()
-    let unanswered = 3
+    let unanswered = 9
     startLink({ credentials: async fresh => { if (unanswered-- > 0) throw Object.assign(new Error('could not reach the account'), { neverReached: false }); return give(fresh) }, log: silent.log, random: TOP, maxBackoffMs: 5, maxHeldBackoffMs: 60 })
     await until(() => link!.state === 'connected', 'connected once the account answered')
-    assert.deepEqual(silent.seen.map(one => [one.wait, one.held, one.ms >= 50]), [['unanswered', 1, true], ['unanswered', 2, true], ['unanswered', 3, true]])
+    // It climbs on a count of its own, and nothing of it is counted as the desk being held off.
+    assert.deepEqual(silent.seen.map(one => [one.wait, one.unanswered, one.held, one.ms >= 50]), Array.from({ length: 9 }, (_, n) => ['unanswered', n + 1, 0, true]))
+    assert.equal(relayRetryCeilingMs(silent.seen.at(-1)!.unanswered, 'unanswered'), 60_000, 'nine in a row is at the ceiling')
+    // So a socket that drops right after that return waits as the first drop it is, about a second, not as the tenth
+    // time the desk was turned away: an account that was silent says nothing about a relay that holds the desk off.
+    const before = silent.seen.length
+    relay.desk!.terminate()
+    await until(() => silent.seen.length > before, 'the drop after the account answered')
+    assert.deepEqual([silent.seen[before]!.wait, silent.seen[before]!.held, silent.seen[before]!.unanswered], ['held', 1, 0])
+    assert.equal(relayRetryCeilingMs(silent.seen[before]!.held, 'held'), 1000)
   })
 
   test('a socket that had lasted starts over as away, however it was let go', async () => {
