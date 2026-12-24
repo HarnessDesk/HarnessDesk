@@ -206,6 +206,13 @@ Look at what is running first: stopping the host ends its work. The unit starts
 the host once, when the machine starts. It does not bring back a host that you
 stopped or that failed later.
 
+**After a power cut it may stay down.** The lock that the host left can look like
+a host that still runs. `harnessdesk-host start` then says "The host did not
+start", and the host's log, `~/.harnessdesk-host/logs/host.ndjson`, says "Another
+desk holds this state directory". If `harnessdesk-host status` says that no host
+is running, move `desk-writer.lock` out of the data directory and start the host
+again.
+
 ## Replace it with a newer version
 
 A new archive goes in a folder of its own, never over the old one. Unpacking it
