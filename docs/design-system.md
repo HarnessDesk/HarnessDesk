@@ -315,6 +315,7 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-composer-line` | `20px` |
 | `--hd-composer-radius` | `22px` |
 | `--hd-bubble-radius` | `22px` |
+| `--hd-notice-radius` | `16px` |
 | `--hd-notice-bar` | `3px` |
 | `--hd-composer-shell-shadow` | `0 4px 16px rgba(0, 0, 0, 0.05)` |
 | `--hd-composer-shell-shadow-focus` | `0 4px 16px rgba(0, 0, 0, 0.05)` |

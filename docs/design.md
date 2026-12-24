@@ -1542,7 +1542,7 @@ wrapper; text roles keep their own token line heights without offsets.
 | Copy | Title above body, always stacked; a second line is earned, never a default explanation. |
 | Actions | Beside the text, centred; below at three or more actions or under about 400px. At most one primary. Label-only actions keep text-button width, including the ghost `icon` kind. |
 | Dismiss | Centred for one line; top-right for wrapped copy. Mute uses the existing dismiss menu. |
-| Shell | The composer's fill, edge and lift (`--hd-card`, inset `--hd-border-emphasis`, `--hd-composer-shell-shadow`) at the notice's own corner, `--hd-radius-lg`. |
+| Shell | The composer's fill, edge and lift (`--hd-card`, inset `--hd-border-emphasis`, `--hd-composer-shell-shadow`) at the notice's own corner, `--hd-notice-radius`. |
 | Padding | Standard: 12px top/right/bottom, 16px left (`--hd-space-3` / `--hd-space-4`). Compact and floating: 8px top/right/bottom, 12px left (`--hd-space-2` / `--hd-space-3`). |
 
 Standard notices read at 14px; compact notices at 13px. The placement host sets
