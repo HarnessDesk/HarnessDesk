@@ -278,6 +278,23 @@ test('a browser is allowed as a browser, reads only, and is held to four calls a
     ['phone/sessions/list', {}], ['phone/dashboard/read', {}], ['lead/inbox/read', {}], ['workspace/session/start', { text: 'Hello' }],
   ] as const
   for (const [method, params] of refusedForABrowser) assert.equal((await sim.request(method, params)).error.code, 'notOnPhoneSurface', method)
+  // A phone's later actions, each of them, the words for the Lead's worker included: none is on a browser's table.
+  const KEY = '0b9d4c1e-3a7f-4e2b-8c55-91d2a6f7e004'
+  const laterActions = [
+    ['workspace/session/steer', { id: 'agent-a:s1', text: 'Tests first', key: KEY }], ['workspace/session/queue', { id: 'agent-a:s1', action: 'now', queued: 'q1' }],
+    ['workspace/session/tasks', { id: 'agent-a:s1' }], ['workspace/session/task/stop', { id: 'agent-a:s1', task: 'bash_1', token: 't-0123456789abcdef' }],
+    ['workspace/session/unread', { id: 'agent-a:s1' }], ['workspace/team/findings', { id: 'goal-1' }],
+    ['workspace/team/check/preview', { id: 'goal-1', check: 'verify', key: KEY }], ['workspace/team/check/retry', { id: 'goal-1', check: 'verify', key: KEY }],
+    ['lead/steer', { text: 'Tests first', key: KEY }],
+  ] as const
+  for (const [method, params] of laterActions) {
+    assert.ok(Object.hasOwn(PHONE_POLICY.methods, method), `${method} is a phone’s`)
+    assert.ok(!Object.hasOwn(BROWSER_SURFACE.methods, method), `${method} is not a browser’s`)
+    assert.equal((await sim.request(method, params)).error.code, 'notOnPhoneSurface', method)
+  }
+  assert.deepEqual(calls.filter(method => laterActions.some(([refused]) => refused === method)), [], 'none of them reached the host')
+  // And of everything a phone may ask for, a browser may ask for exactly its four.
+  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(method => Object.hasOwn(BROWSER_SURFACE.methods, method)).sort(), ['phone/unpair', 'workspace/read', 'workspace/team/changes', 'workspace/team/run/read'])
   // (The link reads a few things for itself; what is checked is that no call a browser made was dispatched.)
   assert.deepEqual(calls.filter(method => refusedForABrowser.some(([refused]) => refused === method)), [], 'none of them reached the host')
   // Every method on the phone's surface is either in the browser's table or refused: the table is the whole of it.

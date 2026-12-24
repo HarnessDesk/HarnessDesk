@@ -67,13 +67,14 @@ const desk = async (t: TestContext) => {
   let tiers: readonly PhoneTier[] = ['read', 'run', 'answer']
   // When the phone paired, or null once it is removed: pairing it again is a later time.
   let pairedAt: number | null = 1
+  let kind: 'phone' | 'browser' = 'phone'
   host.attachPhoneLink({
     state: () => ({ ...phoneLinkOff, enabled: true, deskName: 'Studio', deskId: 'desk-1',
-      devices: pairedAt === null ? [] : [{ id: PHONE.phone, name: 'Jane’s phone', tiers, createdAt: pairedAt, lastSeenAt: null, route: 'nearby' }] }),
+      devices: pairedAt === null ? [] : [{ id: PHONE.phone, name: 'Jane’s phone', tiers, kind, createdAt: pairedAt, lastSeenAt: null, route: 'nearby' }] }),
     onChange: () => () => {}, refresh: () => {},
   } as unknown as PhoneLinkControl)
   const allow = async (mayStart: boolean) => host.call('phone/starts/set', { revision: (await host.call('phone/starts/get', {})).revision, mayStart })
-  return { host, runtime, work, project: basename(work), allow, stateDir, setTiers: (next: readonly PhoneTier[]) => { tiers = next }, setPaired: (at: number | null) => { pairedAt = at } }
+  return { host, runtime, work, project: basename(work), allow, stateDir, setTiers: (next: readonly PhoneTier[]) => { tiers = next }, setPaired: (at: number | null) => { pairedAt = at }, setKind: (next: 'phone' | 'browser') => { kind = next } }
 }
 
 test('a paired phone starts a saved Flow as a real Team run, stamped as the phone’s, once', async (t) => {
@@ -329,7 +330,7 @@ test('a Run whose seat asks needs its person: the page says what, the Inbox rais
 })
 
 test('a phone that loses its right while its start is being prepared gets no Team, and its place in the day goes back', async (t) => {
-  const { host, project, allow, setTiers, setPaired } = await desk(t)
+  const { host, project, allow, setTiers, setPaired, setKind } = await desk(t)
   await allow(true)
   const choice = (await host.call('workspace/team/flows', { project })).flows.find(flow => flow.id === 'fix-and-check')!
   // The last moment: the Run is journaled, and its Team is about to be kept.
@@ -357,12 +358,14 @@ test('a phone that loses its right while its start is being prepared gets no Tea
     // Removed and paired again while its start was under way, with the same rights: that is another pairing.
     ['the phone removed and paired again', () => setPaired(2), /no longer allowed/],
     ['starting turned off', () => allow(false), /is off on this computer/],
+    // Held as a browser by then, with Run still on its row: only a phone starts through the phone's door.
+    ['the device no longer a phone', () => setKind('browser'), /no longer allowed/],
   ] as const) {
     const { started, receipt } = await start(then)
     assert.deepEqual([started.id, started.code], ['', 'failed'], `${why}: ${JSON.stringify(started)}`)
     assert.match(started.problem ?? '', sentence, why)
     // The person gives the right back; what was refused stays refused, and nothing of it is left.
-    setTiers(['read', 'run', 'answer']); setPaired(1); await allow(true)
+    setTiers(['read', 'run', 'answer']); setPaired(1); setKind('phone'); await allow(true)
     assert.equal((await receipt()).state, 'failed', why)
     assert.deepEqual(await host.call('goal/list', {}), [], `${why}: no Team was made`)
     assert.equal((await host.call('phone/starts/get', {})).started, before, `${why}: its place in the day went back`)

@@ -18339,7 +18339,9 @@ export class Host {
    */
   #heldPhoneStart(device: string, pairing: number | null): () => void {
     return () => {
-      if (!this.#deviceMayRun(device) || this.#pairingOf(device) !== pairing) throw new Error('This phone is no longer allowed to start work on this computer.')
+      // A phone's start is a phone's: a device held as any other kind starts nothing here, whatever its row says it may do.
+      const phone = (this.#phoneLink?.state().devices.find(one => one.id === device)?.kind ?? 'phone') === 'phone'
+      if (!phone || !this.#deviceMayRun(device) || this.#pairingOf(device) !== pairing) throw new Error('This phone is no longer allowed to start work on this computer.')
       if (!this.#phoneStarts.onNow()) throw new Error(PHONE_STARTS_OFF)
     }
   }
