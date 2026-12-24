@@ -212,7 +212,7 @@ const BoardColumn = ({
          than how wide the pane is. The two are the same question on a board
          of one column and a very different one on a board of five inside a
          room's right half. */
-      '@container/board-column flex h-fit min-w-0 min-h-40 shrink-0 flex-col gap-2 rounded-(--hd-radius)',
+      '@container/board-column flex h-fit min-w-0 min-h-40 shrink-0 flex-col gap-2 rounded-(--hd-plate-radius)',
       'border border-(--hd-border-strong) bg-(--hd-muted) p-(--hd-inset-dense)',
       width === 'fluid' ? 'w-full' : 'w-(--hd-board-column-width)',
       collapsed && 'w-(--board-rail-width) self-stretch items-center px-(--hd-space-1-5)',
@@ -366,7 +366,7 @@ const BoardAddCard = ({
       data-slot="board-add"
       data-open=""
       className={cn(
-        'rounded-(--hd-radius) border border-(--hd-border-strong) bg-(--hd-card) p-1.5 shadow-(--hd-shadow-xs)',
+        'rounded-(--hd-plate-radius) border border-(--hd-border-strong) bg-(--hd-card) p-1.5 shadow-(--hd-shadow-xs)',
         className,
       )}
     >
@@ -499,7 +499,7 @@ const BoardCard = ({
            a card floating on the column's own grey needs to enclose, and the
            4%-black hairline it had reads as a fold in the ground rather than
            as the edge of an object. */
-        'flex min-w-0 flex-col gap-2.5 rounded-(--hd-radius) border border-(--hd-border-strong) bg-(--hd-card) [--stack-surface:var(--hd-card)] p-(--hd-inset-card) shadow-(--hd-shadow-xs)',
+        'flex min-w-0 flex-col gap-2.5 rounded-(--hd-plate-radius) border border-(--hd-border-strong) bg-(--hd-card) [--stack-surface:var(--hd-card)] p-(--hd-inset-card) shadow-(--hd-shadow-xs)',
         className,
       )}
       {...props}

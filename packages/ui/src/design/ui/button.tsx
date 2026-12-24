@@ -143,8 +143,10 @@ const VARIANTS = {
      to let a person read. Only the lead glyph and the name (the row's
      own `data-role`) fade; nothing marked `data-role=muted` — the
      reason — is touched, so it keeps its ink. */
+  /* A choice that holds a picture on a card is a card itself, so it takes the
+     card's corner rather than a row's. */
   choice:
-    'justify-start text-left border-(--hd-btn-border) bg-(--hd-card) text-(--hd-foreground) hover:bg-(--hd-hover) data-[selected]:bg-(--hd-active) data-[on]:bg-(--hd-active) aria-checked:bg-(--hd-active) data-[hard]:data-[on]:border-(--hd-danger) data-[hard]:data-[on]:bg-(--hd-danger-dim) data-[refused]:[&_[data-slot=icon-tile]]:opacity-45 data-[refused]:[&_[data-role=row]]:opacity-45',
+    'justify-start text-left has-[>[data-slot=card]]:rounded-(--hd-card-radius) border-(--hd-btn-border) bg-(--hd-card) text-(--hd-foreground) hover:bg-(--hd-hover) data-[selected]:bg-(--hd-active) data-[on]:bg-(--hd-active) aria-checked:bg-(--hd-active) data-[hard]:data-[on]:border-(--hd-danger) data-[hard]:data-[on]:bg-(--hd-danger-dim) data-[refused]:[&_[data-slot=icon-tile]]:opacity-45 data-[refused]:[&_[data-role=row]]:opacity-45',
   quiet:
     'bg-transparent text-(--hd-secondary-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) aria-expanded:bg-(--hd-hover) aria-pressed:bg-(--hd-hover) data-[on]:bg-(--hd-active) data-[on]:text-(--hd-foreground) data-[active]:bg-(--hd-accent-dim) data-[active]:text-(--hd-accent) data-[live]:bg-(--hd-success-dim) data-[live]:text-(--hd-success-ink)',
   muted:

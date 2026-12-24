@@ -186,7 +186,7 @@ Measured from the app rather than invented: a 4px base with half-steps, which is
 
 ### Shape
 
-Four radii carry the whole interface, and a fifth name says "pill". `sm` is a small mark — a chip, a tag, a swatch. `md` is a control: a button, an input, a segmented cell. The base is a container: a card or a panel. `lg` is a surface that floats over others, and `xl` is a menu, the small one you opened over whatever was there. `2xl` is the soft shape of a person's own words: the composer they are written in and the message bubble they become. Its corner is the send button's half plus the toolbar's inset, so the button sits in the corner on the same centre. A rung is named for what a thing IS, never for the one component that wears it: a rung named after a component is a second answer to a question the ladder already answers, which is the failure this file exists to prevent. So the transcript's bubble and the composer share `2xl` by being the same thing, and the corners dial moves the rung, not either of them. The ladder is deliberately the shadcn one, a step at a time: `sm` is its `rounded-md`, `md` its `rounded-lg` minus two, the base is `rounded-lg` rounded up by two, and `lg` is its `rounded-xl` plus two. A component picks its rung by what it *is* — a mark, a control, a container, a floating surface — which is what makes a screen read as one system. A page that reaches for `rounded-xl` on a button and `rounded-md` on the card beside it does not. `md` is the rung the ladder was missing, and without it a button and the chip beside it are the same shape. A button is 8px and a tag is 6: one rung apart, which is what stops a row of controls reading as a row of labels. Everything that was on `sm` and is a *control* moves up a rung; everything that is a mark stays.
+Four radii carry the whole interface, and a fifth name says "pill". `sm` is a small mark — a chip, a tag, a swatch. `md` is a control: a button, an input, a segmented cell. The base is a row that is picked from a list. `lg` is a container: a card, a panel, a framed table. `xl` floats over the page: a menu or a dialog. `2xl` is the soft shape of a person's own words: the composer they are written in and the message bubble they become. Its corner is the send button's half plus the toolbar's inset, so the button sits in the corner on the same centre. A rung is named for what a thing IS, never for the one component that wears it: a rung named after a component is a second answer to a question the ladder already answers, which is the failure this file exists to prevent. So the transcript's bubble and the composer share `2xl` by being the same thing, and the corners dial moves the rung, not either of them. The ladder is deliberately the shadcn one, a step at a time: `sm` is its `rounded-md`, `md` its `rounded-lg`, the base sits between, and `lg` is its `rounded-xl`. A component picks its rung by what it *is* — a mark, a control, a row, a container, a floating surface — which is what makes a screen read as one system. A page that reaches for `rounded-xl` on a button and `rounded-md` on the card beside it does not. `md` is the rung the ladder was missing, and without it a button and the chip beside it are the same shape. A button is 8px and a tag is 6: one rung apart, which is what stops a row of controls reading as a row of labels. Everything that was on `sm` and is a *control* moves up a rung; everything that is a mark stays.
 
 | token | value |
 | --- | --- |
@@ -195,11 +195,11 @@ Four radii carry the whole interface, and a fifth name says "pill". `sm` is a sm
 | `--hd-radius-sm` | `6px` |
 | `--hd-radius-md` | `8px` |
 | `--hd-radius` | `10px` |
-| `--hd-radius-lg` | `14px` |
+| `--hd-radius-lg` | `12px` |
 | `--hd-radius-xl` | `16px` |
 | `--hd-radius-2xl` | `22px` |
 | `--hd-radius-full` | `9999px` |
-| `--hd-radius-matted` | `calc(14px - 2px)` |
+| `--hd-radius-matted` | `calc(12px - 2px)` |
 | `--hd-face-radius` | `9999px` |
 | `--hd-face-radius-lg` | `9999px` |
 | `--hd-border-width` | `1px` |
@@ -315,6 +315,7 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-composer-line` | `20px` |
 | `--hd-composer-radius` | `22px` |
 | `--hd-bubble-radius` | `22px` |
+| `--hd-notice-radius` | `16px` |
 | `--hd-notice-bar` | `3px` |
 | `--hd-composer-shell-shadow` | `0 4px 16px rgba(0, 0, 0, 0.05)` |
 | `--hd-composer-shell-shadow-focus` | `0 4px 16px rgba(0, 0, 0, 0.05)` |
@@ -518,7 +519,8 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-card-fill` | `rgb(255, 255, 255)` |
 | `--hd-card-border` | `rgba(9, 12, 17, 0.12)` |
 | `--hd-card-divider` | `rgba(9, 12, 17, 0.05)` |
-| `--hd-card-radius` | `10px` |
+| `--hd-plate-radius` | `12px` |
+| `--hd-card-radius` | `12px` |
 | `--hd-inset-dense` | `8px` |
 | `--hd-inset-row` | `12px` |
 | `--hd-inset-card` | `16px` |
@@ -530,8 +532,9 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-mode-switch-cell-h` | `24px` |
 | `--hd-seg-trim` | `calc(2px * 2)` |
 | `--hd-seg-text` | `12px` |
-| `--hd-switcher-pad` | `1px` |
-| `--hd-switcher-item-h` | `30px` |
+| `--hd-switcher-pad` | `2px` |
+| `--hd-switcher-item-h` | `28px` |
+| `--hd-switcher-selected-fill` | `rgb(255, 255, 255)` |
 | `--hd-switcher-item-inset` | `12px` |
 | `--hd-tabs-h` | `32px` |
 | `--hd-tabs-inset` | `12px` |
@@ -548,11 +551,13 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-board-column-width` | `280px` |
 | `--hd-surface-fill` | `rgb(255, 255, 255)` |
 | `--hd-surface-radius` | `16px` |
+| `--hd-tooltip-radius` | `8px` |
 | `--hd-surface-shadow` | `0 16px 48px rgba(0, 0, 0, 0.2)` |
 | `--hd-scrim` | `rgba(7, 9, 14, 0.28)` |
 | `--hd-scrim-strong` | `color-mix(in srgb, rgba(7, 9, 14, 0.28), black 30%)` |
 | `--hd-palette-height` | `480px` |
 | `--hd-external-canvas` | `rgb(255, 255, 255)` |
+| `--hd-switcher-selected-fill` | `rgb(255, 255, 255)` |
 | `--hd-secondary-foreground` | `rgb(49, 49, 49)` |
 | `--hd-tertiary-foreground` | `rgb(107, 107, 107)` |
 | `--hd-disabled-foreground` | `color-mix(in srgb, rgb(177, 177, 177) 60%, rgb(27, 27, 27))` |
@@ -590,7 +595,7 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-card-fill` | `rgb(255, 255, 255)` |
 | `--hd-card-border` | `rgba(9, 12, 17, 0.12)` |
 | `--hd-card-divider` | `rgba(9, 12, 17, 0.05)` |
-| `--hd-card-radius` | `10px` |
+| `--hd-card-radius` | `12px` |
 | `--hd-composer-ring` | `` |
 | `--hd-control-h-lg` | `<cycle>` |
 | `--hd-seg-trim` | `calc(2px * 2)` |
@@ -606,7 +611,6 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-ring-muted` | `rgb(52, 88, 240)` |
 | `--hd-left-row-h` | `calc(32px + 2px)` |
 | `--hd-left-row-gap` | `0px` |
-| `--hd-nav-radius` | `10px` |
 | `--hd-field-h` | `32px` |
 | `--hd-btn-h` | `32px` |
 | `--hd-field-h` | `32px` |
@@ -645,7 +649,7 @@ The right panel is a stack of cards on the left column's ground: a piece of work
 | `--hd-panel-card-gap` | `8px` |
 | `--hd-panel-card-pad-y` | `10px` |
 | `--hd-panel-card-pad-x` | `12px` |
-| `--hd-panel-card-radius` | `10px` |
+| `--hd-panel-card-radius` | `12px` |
 | `--hd-panel-card-fill` | `rgb(255, 255, 255)` |
 | `--hd-panel-card-border` | `rgba(9, 12, 17, 0.12)` |
 | `--hd-panel-card-rule` | `transparent` |

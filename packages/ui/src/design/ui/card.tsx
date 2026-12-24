@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
  * density: py-4/px-4 where upstream says 6.
  *
  * The default is the app's one card (2026-11-01): the main ground, the strong
- * hairline, 10px corners — the same shape as a right-panel card. It is an
+ * hairline, one corner — the same shape as a right-panel card. It is an
  * object on a page (an account, a plan, a Seat), so it stays boxed under the
  * Sheet surface too; only groups of rows go flat there.
  *
@@ -21,7 +21,7 @@ import { cn } from '@/lib/utils'
 type CardProps<T extends React.ElementType = 'div'> = {
   as?: T
   variant?: 'default' | 'muted' | 'flush' | 'plate' | 'raised'
-  radius?: 'sm' | 'default' | 'lg'
+  radius?: 'sm' | 'default'
   /** `flush` zeroes the gap and vertical padding `variant="flush"` also
    *  carries, for a card whose surface is a visual variant on its own — a
    *  dense row on `plate`, say — and whose spacing is flush regardless. */
@@ -50,16 +50,15 @@ const Card = <T extends React.ElementType = 'div'>({
       data-content-inset={contentInset}
       style={{ ...style, '--card-content-inset': contentInset === 'row' ? 'var(--hd-inset-row)' : 'var(--hd-inset-card)' } as React.CSSProperties}
       className={cn(
-        '[--stack-surface:var(--hd-background)] bg-(--hd-background) text-card-foreground flex flex-col gap-4 rounded-(--hd-radius) border border-(--hd-border-strong) py-(--hd-inset-card)',
+        '[--stack-surface:var(--hd-background)] bg-(--hd-background) text-card-foreground flex flex-col gap-4 rounded-(--hd-plate-radius) border border-(--hd-border-strong) py-(--hd-inset-card)',
         variant === 'muted' && 'border-dashed bg-(--hd-muted) [--stack-surface:var(--hd-muted)]',
         variant === 'flush' && 'gap-0 overflow-hidden py-0',
         /* A card that stands on a canvas of its own, a step in a drawing of a
            Flow: the registry card with the one soft shadow under it. */
         variant === 'raised' && 'shadow-(--hd-shadow-sm)',
         variant === 'plate' &&
-          '[--stack-surface:var(--hd-card-fill,var(--hd-card))] overflow-hidden rounded-(--hd-card-radius,var(--hd-radius)) border-0 bg-(--hd-card-fill,var(--hd-card)) shadow-[inset_0_0_0_1px_var(--hd-card-border,var(--hd-border-strong))]',
+          '[--stack-surface:var(--hd-card-fill,var(--hd-card))] overflow-hidden rounded-(--hd-card-radius,var(--hd-plate-radius)) border-0 bg-(--hd-card-fill,var(--hd-card)) shadow-[inset_0_0_0_1px_var(--hd-card-border,var(--hd-border-strong))]',
         radius === 'sm' && 'rounded-(--hd-radius-sm)',
-        radius === 'lg' && 'rounded-(--hd-radius-lg)',
         spacing === 'compact' && 'gap-2 p-(--hd-inset-row)',
         spacing === 'flush' && 'gap-0 py-0',
         className,

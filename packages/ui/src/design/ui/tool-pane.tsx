@@ -50,7 +50,7 @@ const ToolPane = ({
     data-variant={variant}
     className={cn(
       'flex min-h-0 flex-col overflow-hidden bg-(--hd-card)',
-      variant === 'default' && 'rounded-(--hd-radius) border border-(--hd-border)',
+      variant === 'default' && 'rounded-(--hd-plate-radius) border border-(--hd-border)',
       variant === 'integrated' && 'size-full rounded-none border-0',
       className,
     )}
@@ -413,7 +413,7 @@ const ToolPaneActivity = ({ className, ...props }: React.ComponentProps<'div'>) 
   <div
     data-slot="tool-pane-activity"
     className={cn(
-      'absolute right-3 bottom-3 left-3 flex items-center gap-2.5 rounded-(--hd-radius) bg-(--hd-card) px-3 py-2 shadow-[var(--hd-shadow),inset_0_0_0_1px_var(--hd-border-strong)]',
+      'absolute right-3 bottom-3 left-3 flex items-center gap-2.5 rounded-(--hd-plate-radius) bg-(--hd-card) px-3 py-2 shadow-[var(--hd-shadow),inset_0_0_0_1px_var(--hd-border-strong)]',
       className,
     )}
     {...props}

@@ -447,8 +447,8 @@ it('starts the self-loop inside the rounded card and carries it across the visib
     const rect = host.querySelector('[data-step="s1"] rect')!, path = host.querySelector('[data-edge="s1>s1"] path')!
     const x = Number(rect.getAttribute('x')), y = Number(rect.getAttribute('y'))
     const w = Number(rect.getAttribute('width')), h = Number(rect.getAttribute('height'))
-    // The product's --hd-radius is 10px; SVG clamps each radius to half the corresponding dimension.
-    const rx = Math.min(10, w / 2), ry = Math.min(10, h / 2)
+    // A step card's --hd-plate-radius is 12px; SVG clamps each radius to half the corresponding dimension.
+    const rx = Math.min(12, w / 2), ry = Math.min(12, h / 2)
     const inside = (point: Point) => {
       if (point.x < x || point.x > x + w || point.y < y || point.y > y + h) return false
       const cx = Math.max(x + rx, Math.min(x + w - rx, point.x))

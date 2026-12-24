@@ -49,6 +49,16 @@ test('Appearance stays clear when text size crosses the sidebar breakpoint', asy
   await expect(nav.getByRole('searchbox')).toBeVisible()
 })
 
+test('a theme picture is less round than the card it sits in', async ({ page }) => {
+  await page.goto('/preview.html?frame-wall=settings&frame-section=appearance')
+  const cards = page.getByRole('radiogroup', { name: 'Theme' }).getByRole('radio')
+  await expect(cards).toHaveCount(3)
+  for (const card of await cards.all()) {
+    await expect(card).toHaveCSS('border-top-left-radius', '12px')
+    await expect(card.locator('[data-slot="card"]')).toHaveCSS('border-top-left-radius', '6px')
+  }
+})
+
 test('the keyboard opens Text size on the current value', async ({ page }) => {
   await page.goto('/preview.html?frame-wall=settings&frame-section=appearance')
   const row = page.locator('[data-slot="row"]').filter({ hasText: 'Text size' })

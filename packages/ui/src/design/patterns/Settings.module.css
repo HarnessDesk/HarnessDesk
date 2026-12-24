@@ -926,7 +926,7 @@
 .rows {
   --stack-surface: var(--hd-card-fill, var(--hd-card));
   border: var(--hd-card-border-width, var(--hd-border-width)) solid var(--hd-card-border, var(--hd-border)); /* desk: hairline → strong hairline, the one card edge (Cards surface) */
-  border-radius: var(--hd-card-radius, var(--hd-radius-lg));
+  border-radius: var(--hd-card-radius, var(--hd-plate-radius)); /* desk: 10px → 12px, the corner every card has */
   background: var(--hd-card-fill, var(--hd-card));
   overflow: hidden;
   margin-bottom: var(--hd-space-1-5);
@@ -1054,12 +1054,12 @@
    targets the card's own radius, a step on the scale, so their inset keyboard
    outline follows the card; the card's border covers the 1px between them. */
 .rows > .rowButton:first-child {
-  border-start-start-radius: var(--hd-card-radius, var(--hd-radius-lg));
-  border-start-end-radius: var(--hd-card-radius, var(--hd-radius-lg));
+  border-start-start-radius: var(--hd-card-radius, var(--hd-plate-radius));
+  border-start-end-radius: var(--hd-card-radius, var(--hd-plate-radius));
 }
 .rows > .rowButton:last-child {
-  border-end-start-radius: var(--hd-card-radius, var(--hd-radius-lg));
-  border-end-end-radius: var(--hd-card-radius, var(--hd-radius-lg));
+  border-end-start-radius: var(--hd-card-radius, var(--hd-plate-radius));
+  border-end-end-radius: var(--hd-card-radius, var(--hd-plate-radius));
 }
 
 /* A row that opens and also folds (`RowButton fold`): the button and the fold

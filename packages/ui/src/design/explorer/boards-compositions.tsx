@@ -2174,9 +2174,6 @@ const AdoptedBoard = () => {
               <CardDescription>A flush card lets a table or diff reach its edge.</CardDescription>
             </CardHeader>
           </Card>
-          <Card radius="lg" className="w-full">
-            <CardContent>Large-radius configuration surface.</CardContent>
-          </Card>
           <Card variant="flush" radius="sm" className="w-full">
             <CardContent className="py-2">Small-radius code or diff plate.</CardContent>
           </Card>

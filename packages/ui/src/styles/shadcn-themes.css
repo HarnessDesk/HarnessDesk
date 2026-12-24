@@ -400,7 +400,7 @@ body[data-hd-corners='round'] {
   --hd-radius-sm: 8px;
   --hd-radius-md: 10px;
   --hd-radius: 12px;
-  --hd-radius-lg: 16px;
+  --hd-radius-lg: 14px; /* desk: 16px → 14px, one step above this look's row, as in the default */
   --hd-radius-xl: 18px;
   --hd-radius-2xl: 26px;
 }
