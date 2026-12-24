@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import { readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -59,6 +61,29 @@ test('what the key seals opens only with it and only unchanged', async () => {
   assert.throws(() => cipher.decrypt(sealed.subarray(0, 20)))
   const other = await openHostKey(tempDir('hd-key-'), PASSPHRASE)
   assert.throws(() => hostKeyCipher(other).decrypt(sealed), 'the same words on another host are another key')
+})
+
+test('two texts are sealed under two nonces, whatever the random source gives', t => {
+  const nonceOf = (blob: Buffer) => blob.subarray(1, 13).toString('hex')
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  const fixed = t.mock.method(crypto, 'randomBytes', (bytes: number) => Buffer.alloc(bytes, 1))
+  syncBuiltinESMExports()
+  const cipher = hostKeyCipher(Buffer.alloc(32, 7))
+  const texts = ['', 'a', 'b', 'placeholder one', 'placeholder two', `${'x'.repeat(5000)}1`, `${'x'.repeat(5000)}2`]
+  const sealed = texts.map(text => cipher.encrypt(text))
+  assert.ok(fixed.mock.callCount() >= texts.length, 'the random source was the fixed one')
+  assert.equal(new Set(sealed.map(nonceOf)).size, texts.length)
+  assert.deepEqual(sealed.map(blob => cipher.decrypt(blob)), texts)
+  // Another key gives another nonce, so it is made from a secret and says nothing about the text.
+  assert.notEqual(nonceOf(hostKeyCipher(Buffer.alloc(32, 8)).encrypt('a')), nonceOf(sealed[1]!))
+  t.mock.restoreAll()
+  syncBuiltinESMExports()
+  assert.notEqual(nonceOf(cipher.encrypt('a')), nonceOf(cipher.encrypt('a')), 'and one text twice, under two')
+})
+
+test('what was sealed before the nonce came from the text still opens', () => {
+  const before = Buffer.from('AS+Z5fnMn+VakldWAIK8Q+bDtvgt5YcKFiops+TdXIHHzcLHyRRtjXTevPlIEq8=', 'base64')
+  assert.equal(hostKeyCipher(Buffer.alloc(32, 7)).decrypt(before), 'placeholder secret')
 })
 
 test('a host without its key seals nothing, and never falls back to file permissions', async () => {

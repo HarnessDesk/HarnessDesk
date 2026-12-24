@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { constants } from 'node:fs'
 import { link, open, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -98,23 +98,34 @@ export const openHostKey = async (home: string, passphrase: string): Promise<Buf
 const FORMAT = Buffer.from([1])
 const NONCE_BYTES = 12
 const TAG_BYTES = 16
+const NONCE_SEED_BYTES = 32
+const NONCE_KEY_USE = 'harnessdesk host seal nonce 1'
 
-/** AES-256-GCM under the unlocked key. A changed or foreign blob does not decrypt. */
-export const hostKeyCipher = (key: Buffer): CredentialCipher => ({
-  protection: PROTECTION,
-  encrypt: plaintext => {
-    const nonce = randomBytes(NONCE_BYTES)
-    const cipher = createCipheriv('aes-256-gcm', key, nonce).setAAD(FORMAT)
-    const sealed = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()])
-    return Buffer.concat([FORMAT, nonce, cipher.getAuthTag(), sealed])
-  },
-  decrypt: blob => {
-    if (blob.length < 1 + NONCE_BYTES + TAG_BYTES || blob[0] !== FORMAT[0]) throw new Error('This was not sealed with the passphrase of this host.')
-    const decipher = createDecipheriv('aes-256-gcm', key, blob.subarray(1, 1 + NONCE_BYTES)).setAAD(FORMAT)
-    decipher.setAuthTag(blob.subarray(1 + NONCE_BYTES, 1 + NONCE_BYTES + TAG_BYTES))
-    return Buffer.concat([decipher.update(blob.subarray(1 + NONCE_BYTES + TAG_BYTES)), decipher.final()]).toString('utf8')
-  },
-})
+/**
+ * AES-256-GCM under the unlocked key. A changed or foreign blob does not decrypt.
+ *
+ * The nonce is made from fresh random bytes and the text, under a key derived for that alone, so two texts have two
+ * nonces whatever the random bytes are. It is kept in the blob, so opening one does not depend on how it was made.
+ */
+export const hostKeyCipher = (key: Buffer): CredentialCipher => {
+  const nonceKey = Buffer.from(hkdfSync('sha256', key, Buffer.alloc(0), NONCE_KEY_USE, KEY_BYTES))
+  return {
+    protection: PROTECTION,
+    encrypt: plaintext => {
+      const text = Buffer.from(plaintext, 'utf8')
+      const nonce = createHmac('sha256', nonceKey).update(randomBytes(NONCE_SEED_BYTES)).update(text).digest().subarray(0, NONCE_BYTES)
+      const cipher = createCipheriv('aes-256-gcm', key, nonce).setAAD(FORMAT)
+      const sealed = Buffer.concat([cipher.update(text), cipher.final()])
+      return Buffer.concat([FORMAT, nonce, cipher.getAuthTag(), sealed])
+    },
+    decrypt: blob => {
+      if (blob.length < 1 + NONCE_BYTES + TAG_BYTES || blob[0] !== FORMAT[0]) throw new Error('This was not sealed with the passphrase of this host.')
+      const decipher = createDecipheriv('aes-256-gcm', key, blob.subarray(1, 1 + NONCE_BYTES)).setAAD(FORMAT)
+      decipher.setAuthTag(blob.subarray(1 + NONCE_BYTES, 1 + NONCE_BYTES + TAG_BYTES))
+      return Buffer.concat([decipher.update(blob.subarray(1 + NONCE_BYTES + TAG_BYTES)), decipher.final()]).toString('utf8')
+    },
+  }
+}
 
 const refusing = (protection: string, unavailable: string): CredentialCipher => {
   const refuse = () => { throw new Error(unavailable) }
