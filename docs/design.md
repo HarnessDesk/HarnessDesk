@@ -2465,7 +2465,7 @@ palette keep their own surface contracts.
 
 The search palette is a window-level surface, fixed at the top centre so its
 position does not change when results arrive or the query changes. Its content
-uses one 24px inset: query text, group labels and result icons share a left
+uses the dialog inset, 20px: query text, group labels and result icons share a left
 edge. The search field is borderless inside the header. Type tabs are **All**,
 **Sessions**, **Projects**, **Teams**, **Agents** and **Commands**; **Include tool output**
 remains a separate filter. With an empty query, **Recents** comes before

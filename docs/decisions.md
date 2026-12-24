@@ -10825,6 +10825,9 @@ looks the same wherever it stands, and the audit refuses the other two looks.
 
 - **Kept:** one filled act in every footer, a filled lone button, and the soft
   red for a page's own remove action.
+- **Followed:** the command palette reads the same inset, so it is 20px too. Its
+  picked row now stands 10px from both sides; it was cut 4px by its own scroller
+  on the left and stood 30px in on the right.
 - **Kept:** the rule under the head of a sheet of panes. Its panes run from that
   line, and without it their divider would start in mid-air.
 - **Rejected:** a line over the buttons in every dialog. It divides a short
