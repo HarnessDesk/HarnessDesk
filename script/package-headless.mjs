@@ -69,27 +69,77 @@ const hostLauncher = launcher('packages/server/dist/src/bin.js')
 // The background host keeps a home of its own, and the command alone would look for the desktop app's.
 const commandLauncher = launcher('packages/cli/dist/src/bin.js', 'export HARNESSDESK_HOME="${HARNESSDESK_HOME:-$HOME/.harnessdesk-host}"\n')
 
+/**
+ * Puts the archive's two programs on the person's own PATH. Another archive's place is taken only with --replace and
+ * only while its host is stopped: stopping ends the work it runs, so that stays the person's own step. The archive that
+ * was replaced is left where it is. It may not open data the newer one has since changed, so the way back is a copy of
+ * the data directory from before the newer one first ran, and the person is told while that is still possible.
+ */
 const install = `#!/bin/sh
 set -eu
+replace=
+case "$#:\${1:-}" in
+  0:) ;;
+  1:--replace) replace=yes ;;
+  *) echo "Usage: install.sh [--replace]" >&2; exit 2 ;;
+esac
 archive=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 launcher=$archive/bin/harnessdesk-host
 rm -f "$archive/node-path"
 "$launcher" --help >/dev/null
 node -p process.execPath > "$archive/node-path"
-mkdir -p "$HOME/.local/bin"
+link=$HOME/.local/bin/harnessdesk-host
 command=$HOME/.local/bin/harnessdesk
+version_of() { cat "$1/packages/server/host-version" 2>/dev/null || echo "(archive removed)"; }
+
+current=
+if [ -L "$link" ]; then current=$(readlink "$link"); fi
+other=
+if [ "$current" != "$launcher" ] && { [ -e "$link" ] || [ -L "$link" ]; }; then
+  case "$current" in /*/bin/harnessdesk-host) other=\${current%/bin/harnessdesk-host} ;; esac
+  if [ -z "$other" ] || { [ -e "$current" ] && [ ! -f "$other/packages/server/host-version" ]; }; then
+    echo "$link is not a HarnessDesk host launcher, so nothing was changed." >&2
+    exit 1
+  fi
+  if [ -z "$replace" ]; then
+    echo "Host $(version_of "$other") is installed from $other. Nothing was changed." >&2
+    echo "To use $(version_of "$archive") instead, stop that host, then run: sh $archive/install.sh --replace" >&2
+    exit 1
+  fi
+  # Either launcher may be the one that can still read what the running host wrote.
+  for asked in "$current" "$launcher"; do
+    if [ -x "$asked" ] && "$asked" status >/dev/null 2>&1; then
+      echo "The host is running, and stopping it ends its work. Nothing was changed." >&2
+      echo "When its work is done, run: $link stop" >&2
+      exit 1
+    fi
+  done
+fi
+
+mkdir -p "$HOME/.local/bin"
+# A rename, so there is no moment without a launcher.
+point() { ln -s "$1" "$2.$$" && mv -f "$2.$$" "$2"; }
 if [ -L "$command" ] && [ "$(readlink "$command")" = "$archive/bin/harnessdesk" ]; then :
+elif [ -n "$other" ] && [ -L "$command" ] && [ "$(readlink "$command")" = "$other/bin/harnessdesk" ]; then
+  point "$archive/bin/harnessdesk" "$command"
 elif [ -e "$command" ] || [ -L "$command" ]; then
   echo "$command is already there and was left alone. This host's own is $archive/bin/harnessdesk."
 else ln -s "$archive/bin/harnessdesk" "$command"
 fi
-link=$HOME/.local/bin/harnessdesk-host
-if [ -L "$link" ] && [ "$(readlink "$link")" = "$launcher" ]; then
+if [ "$current" = "$launcher" ]; then
   echo "Host launcher is already installed."
-  exit 0
+elif [ -n "$other" ]; then
+  point "$launcher" "$link"
+  echo "Host $(version_of "$other") was replaced with $(version_of "$archive"). Start it the way you started the old one."
+  data=\${HARNESSDESK_HOME:-$HOME/.harnessdesk-host}
+  if [ -d "$other" ] && [ -d "$data" ]; then
+    echo "The old one is still in $other, but it may not open your data once the new one has started."
+    echo "To be able to go back, first copy the data directory: cp -Rp \\"$data\\" \\"$data.before-$(version_of "$archive")\\""
+  fi
+else
+  ln -s "$launcher" "$link"
+  echo "Host launcher installed. Run $link start."
 fi
-ln -s "$launcher" "$link"
-echo "Host launcher installed. Run $link start."
 `
 
 /** Assemble the installed production graph without fetching or running dependency scripts. */

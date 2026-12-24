@@ -33,3 +33,16 @@ for (const args of [['allow', '-aB3dE6gH9jK2mN5pQ8sT0'], ['remove', '--B3dE6gH9j
     assert.match(result.stderr, /not running/)
   })
 }
+
+test('host service takes no option, because the host it starts would not have it', async t => {
+  const home = await mkdtemp('/tmp/hd-service-options-')
+  t.after(() => rm(home, { recursive: true, force: true }))
+  for (const options of [['--port', '9000'], ['--log-level=debug']]) {
+    const result = spawnSync(process.execPath, [bin, 'service', 'on', ...options], {
+      env: { ...process.env, HOME: home, HARNESSDESK_HOME: join(home, 'desk') }, encoding: 'utf8', timeout: 10_000,
+    })
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /takes none/)
+  }
+  assert.deepEqual(await readdir(home), [])
+})

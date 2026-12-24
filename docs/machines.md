@@ -51,8 +51,8 @@ with the version, protocol version, port and private launch token. Keep
 that output private. `stop` shuts down the host and its work. The default
 host data directory is `~/.harnessdesk-host`. If you set
 `HARNESSDESK_HOME`, set it consistently for every launcher command and use a
-dedicated directory. For a replacement archive, stop the old host before
-changing its launcher link, then start the replacement.
+dedicated directory. To move to a newer archive later, see
+[Replace it with a newer version](#replace-it-with-a-newer-version).
 
 The installer also adds the `harnessdesk` command, so you or a script on that
 machine can ask the host what is running. It uses the host's own data directory
@@ -153,8 +153,8 @@ host runs.
 
 A host started without `--unlock` is **locked**, and **Start** in Settings ›
 Machines starts it that way too. A locked host writes no secret in the clear and
-leaves what is sealed as it is. The host does not start by itself after the
-machine restarts: start it again, with `--unlock` if you use what needs it.
+leaves what is sealed as it is. A host that
+[starts by itself](#start-it-with-the-machine) is locked too.
 
 | | Unlocked | Locked, or no passphrase set |
 | --- | --- | --- |
@@ -172,6 +172,60 @@ programs. Give the host a user of its own to keep the machine's other programs o
 If you forget the passphrase, stop the host, move `host-key.json` and the
 `.sealed` files out of its data directory, set a new passphrase, and sign in
 again. Remove the old computer from your account page.
+
+## Start it with the machine
+
+On Linux with systemd, the host can come back by itself after a restart. It is
+off until you turn it on:
+
+```sh
+harnessdesk-host service on
+harnessdesk-host service status
+harnessdesk-host service off
+```
+
+It writes one systemd unit of your own, `harnessdesk-host.service`, and runs as
+you. It needs your programs to be allowed to run while you are signed out. Where
+only an administrator can allow that, it changes nothing and shows the one
+command to run. Turning it on or off never starts or stops a host that is
+running.
+
+**It starts locked.** The unit holds no passphrase, so your sessions, your agents
+and phones on the same network come back, and your HarnessDesk account, phones
+away from the network and API keys wait for you:
+
+```sh
+harnessdesk-host stop
+harnessdesk-host start --unlock
+```
+
+Look at what is running first: stopping the host ends its work. The unit starts
+the host once, when the machine starts. It does not bring back a host that you
+stopped or that failed later.
+
+## Replace it with a newer version
+
+A new archive goes beside the old one, never over it. Wait until the host has no
+work running, then:
+
+```sh
+harnessdesk-host stop
+cp -Rp ~/.harnessdesk-host ~/.harnessdesk-host.before-0.8.1
+mkdir ~/.local/share/harnessdesk-host-0.8.1
+tar -xzf ~/harnessdesk-host-0.8.1-linux-x64.tar.gz -C ~/.local/share/harnessdesk-host-0.8.1 --strip-components 1
+sh ~/.local/share/harnessdesk-host-0.8.1/install.sh --replace
+harnessdesk-host start --unlock
+```
+
+`--replace` moves the `harnessdesk-host` and `harnessdesk` commands to the new
+archive. It refuses while the host is running, and first checks that the new one
+runs on this machine. A host that starts by itself uses the new one from then on.
+
+The copy is your way back. A newer host may change its data so that an older one
+cannot open it. To go back, stop the host, put the copy in place of the data
+directory, and run the old archive's `install.sh --replace`. The copy holds
+everything the data directory does, so remove it, and the old archive, once you
+are happy with the new version.
 
 ## Sign its agents in
 

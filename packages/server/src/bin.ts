@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util'
 import { accountCloudUrl, accountStayCloudUrl, runsFromCheckout } from './cloud-origin.js'
 import { ACCOUNT_USAGE, PHONE_USAGE, managedCommand } from './managed-commands.js'
 import type { ManagedDoor } from './managed-host.js'
+import { SERVICE_USAGE, serviceCommand, serviceIo } from './managed-service.js'
 import { askLine, askSecret, interactive } from './terminal-input.js'
 
 const usage = `Usage: harnessdesk-host [command] [options]
@@ -18,6 +19,7 @@ Requires Node.js 22.19 or later.
 
 Commands:
   start | status | stop     The background host
+${SERVICE_USAGE}
 ${PHONE_USAGE}
 ${ACCOUNT_USAGE}
 
@@ -74,9 +76,13 @@ const main = async (): Promise<number> => {
   if (values.help) { process.stdout.write(usage); return 0 }
   const command = positionals[0]
   const asking = command === 'phone' || command === 'account'
-  if ((positionals.length > 1 && !asking) || (command && !asking && !['start', 'status', 'stop', '__managed-serve'].includes(command)) ||
+  const service = command === 'service'
+  if ((positionals.length > 1 && !asking && !service) || (command && !asking && !service && !['start', 'status', 'stop', '__managed-serve'].includes(command)) ||
     (values.unlock && command !== 'start' && command !== '__managed-serve') || (values['local-only'] && command !== 'account')) {
     throw new Error(usage)
+  }
+  if (service && tokens.some(token => token.kind === 'option')) {
+    throw new Error('The host starts by itself with no options, so "harnessdesk-host service" takes none.')
   }
   const managed = command !== undefined
   if (managed && process.platform !== 'darwin' && process.platform !== 'linux') {
@@ -92,6 +98,7 @@ const main = async (): Promise<number> => {
     async () => (JSON.parse(await readFile(resolve(here, '../../../desktop/package.json'), 'utf8')) as { version: string }).version) : '0.1.0'
   const home = resolve(process.env['HARNESSDESK_HOME'] ?? join(homedir(), managed ? '.harnessdesk-host' : '.harnessdesk'))
   if (managed) process.env['HARNESSDESK_HOME'] = home
+  if (service) return serviceCommand(positionals.slice(1), await serviceIo(here, home))
   if (asking) {
     const { runningManagedHost } = await import('./managed-host.js')
     return managedCommand({ host: await runningManagedHost(home), command, args: positionals.slice(1), localOnly: values['local-only'] === true,

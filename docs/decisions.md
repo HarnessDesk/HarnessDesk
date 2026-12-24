@@ -10799,6 +10799,40 @@ says so.
   SSH rarely runs one, and one that runs is often locked, so the answer would
   depend on how the person happened to log in.
 
+## A background host starts with its machine only when asked, and locked — 2026-12-24
+
+A machine that restarts at night should not wait for its person to notice, so
+`harnessdesk-host service on` writes one systemd unit that starts the host. The
+passphrase decision above stays: the unit holds none and names no place to find
+one. What comes back is what a locked host can do.
+
+- **It never starts or stops a host itself.** A host that is running unlocked
+  could not be brought back without its person, so turning this on, off or on
+  again leaves it alone.
+- **A unit of the person's own, not of the machine.** It needs no administrator
+  to write and runs as them. Running while they are signed out is the machine's
+  own setting; where that takes an administrator, the command says which one line
+  to run and changes nothing.
+- **Rejected:** turning it on at install. A program that starts by itself on
+  somebody's server is theirs to ask for.
+- **Rejected:** starting a host that failed again and again. It would come back
+  locked, and look well while the phone away from its network cannot reach it.
+
+## A newer host replaces a stopped one, from beside it — 2026-12-24
+
+An archive is unpacked in a folder of its own, and `install.sh --replace` moves
+the two commands to it. It refuses while the host runs, because stopping a host
+ends its work and that is the person's step.
+
+- **Going back needs a copy made first.** An older build refuses data a newer one
+  has changed. The installer says so before the new host has started, while a copy
+  is still worth making, and gives the command. It does not make the copy itself:
+  the directory can be large and holds everything the host knows.
+- **Rejected:** a command that downloads and installs by itself. Nobody publishes
+  these archives yet, so there is nothing to check one against.
+- **Rejected:** replacing without `--replace`. Unpacking a second archive to look
+  at it should not change which one runs.
+
 ## Signing an agent in from a phone is a permission of its own — 2026-12-23
 
 A machine with no screen still needs its agents signed in, and a phone has the
