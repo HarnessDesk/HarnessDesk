@@ -36,7 +36,7 @@ const MOBILE_KEYWORDS: readonly string[] = [
   'feature', 'features', 'enable mobile', 'disable mobile', 'enable phone', 'disable phone',
   'enabling mobile', 'disabling mobile', 'enabling phone', 'disabling phone', 'turn on mobile', 'turn off mobile',
   'nearby phone', 'nearby mobile', 'phone', 'pair', 'pairing', 'qr', 'code', 'mobile', 'devices', 'allow', 'remove',
-  'linked phones', 'reachable', 'relay', 'account', 'iphone', 'connect a phone', 'add a phone', 'use apps', 'this computer\'s apps',
+  'linked phones', 'linked devices', 'browser', 'reachable', 'relay', 'account', 'iphone', 'connect a phone', 'add a phone', 'use apps', 'this computer\'s apps',
 ]
 export const settingsGroups = (snapshot: AppSnapshot, runtime: RuntimeInfo, interval?: import('../lib/host-clock').HostTimeInterval | null): readonly SettingsNavGroup[] => {
   const accountCount = snapshot.runtimes.reduce((n, info) => n + (snapshot.accountsByRuntime[info.id]?.accounts.length ?? 0), 0)

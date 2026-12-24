@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PHONE_ALERTS_REASONS, phoneAlertsOf, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { ALERTS_WHILE_CLOSED, alertsWhileClosed, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
+import { ALERTS_WHILE_CLOSED, alertsWhileClosed, BROWSER_ALLOW_WORDS, BROWSER_LINK_DESC, BROWSER_LINK_NEEDS, BROWSER_LINK_STOPPED, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -594,7 +594,7 @@ it('words the unmatched code, the full desk and the overflow without a call to a
   expect(box.textContent).toContain('its pairing code is not one this desk can match.')
   expect(box.textContent).toContain('it could not prove it is the phone it claims to be.')
   expect(box.textContent).not.toContain('could not prove it is the phone it claims to be. Pair')
-  expect(box.textContent).toContain('this desk is already at its limit of paired phones. Remove one to add another.')
+  expect(box.textContent).toContain('this desk is already at its limit of paired devices. Remove one to add another.')
   expect(box.textContent).toContain("“Eve 'x'” tried to connect")
   expect(box.textContent).not.toMatch(/[‮​]/)
   expect(box.textContent).toContain('and 3 more')
@@ -910,4 +910,109 @@ it('an Off pressed before Mobile was turned off and on again is not sent to the 
   expect(sent.filter(one => one.method === 'phone/starts/set')).toHaveLength(1)
   expect(held.mayStart).toBe(true)
   expect(phone.starts).toBeNull()
+})
+
+// ------------------------------------------------------------------ a browser: its own button, its own list, its own dialog
+
+const online: PhoneLinkState = { ...linked, relay: 'connected', pending: [] }
+const browserRow = { id: 'b1', kind: 'browser' as const, name: 'Jane Doe’s browser', tiers: ['read'] as const, createdAt: 1, lastSeenAt: null, route: 'account' as const }
+const browserLink = (expiresAt: number): PhonePairing => ({ id: 'link-1', kind: 'browser', url: 'harnessdesk://pair?c=browser', expiresAt, addresses: [], away: true })
+const buttonNamed = (box: ParentNode, name: string) => [...box.querySelectorAll('button')].find(button => button.textContent === name)
+
+it('a browser has its own button: off until the computer can be reached through the account, then a link with no code to scan', () => {
+  // Signed out or Reachable off: the row says what is missing and makes nothing.
+  const off = mount({ ...linked, pending: [] })
+  expect(off.box.textContent).toContain(BROWSER_LINK_NEEDS)
+  expect(buttonNamed(off.box, 'Show link')?.disabled).toBe(true)
+  // The relay stopped on purpose here (another copy of this desk took its place, or the account refused it): the desk
+  // would refuse the link, so the button is off, and the row does not ask for a sign-in that may already be done.
+  for (const relay of ['replaced', 'refused'] as const) {
+    const stopped = mount({ ...online, relay })
+    expect(buttonNamed(stopped.box, 'Show link')?.disabled).toBe(true)
+    expect(stopped.box.textContent).toContain(BROWSER_LINK_STOPPED)
+    expect(stopped.box.textContent).not.toContain(BROWSER_LINK_NEEDS)
+  }
+  // Still connecting, or out of reach for the moment: the desk makes the link, so the button is on.
+  for (const relay of ['connecting', 'unreachable'] as const) expect(buttonNamed(mount({ ...online, relay }).box, 'Show link')?.disabled).toBe(false)
+  // Reachable: the button makes a browser's link, and only that.
+  const on = mount(online)
+  expect(on.box.textContent).toContain(BROWSER_LINK_DESC)
+  act(() => { buttonNamed(on.box, 'Show link')!.click() })
+  expect(on.onPair).toHaveBeenCalledWith('browser')
+  act(() => { buttonNamed(on.box, 'Show code')!.click() })
+  expect(on.onPair.mock.calls.at(-1)).toEqual([])
+  // With a browser's link live: the link to paste, no code to scan, and the phone's row offers a code of its own.
+  const now = Date.now()
+  const shown = mount(online, browserLink(now + 300_000))
+  expect(shown.box.querySelector('[data-slot="browser-link"]')?.textContent).toBe('harnessdesk://pair?c=browser')
+  // The live link's own lines are a browser's: it goes on the website, and is never scanned, with a phone or at all.
+  // Nor is it pasted "in the browser", which reads as the address bar, where the link would open the app instead.
+  const browserRows = [...shown.box.querySelectorAll('[data-slot="row"]')].filter(one => /Browser link|browser-link|pair\?c=browser/.test(one.outerHTML)).map(one => one.textContent ?? '')
+  expect(browserRows).toHaveLength(2)
+  expect(browserRows[0]).toContain('Works once, on the HarnessDesk website. Expires in')
+  expect(browserRows[1]).toContain('Paste it on the HarnessDesk website')
+  for (const words of browserRows) expect(words).not.toMatch(/scan|phone|in the browser/i)
+  expect(shown.box.textContent).not.toContain('Scan it with the phone')
+  expect(shown.box.querySelector('[data-slot="pairing-link"]')).toBeNull()
+  expect(shown.box.textContent).not.toContain('Scan with the phone')
+  expect(buttonNamed(shown.box, 'New link')).toBeTruthy()
+  expect(buttonNamed(shown.box, 'Show code')).toBeTruthy()
+  // And the other way round: a phone's code live leaves the browser's row at rest.
+  const phoneCode = mount(online, code(now + 300_000))
+  expect(phoneCode.box.querySelector('[data-slot="browser-link"]')).toBeNull()
+  expect(buttonNamed(phoneCode.box, 'Show link')).toBeTruthy()
+  expect(buttonNamed(phoneCode.box, 'New code')).toBeTruthy()
+  // A link a newer code replaced says so on its own row.
+  const replaced = mount({ ...online, replacedCodes: ['link-1'] }, browserLink(now + 300_000))
+  expect(replaced.box.textContent).toContain('A newer code replaced this one.')
+})
+
+it('a paired browser is listed apart, as read only, and removed as a browser; a phone’s switches never list it', () => {
+  const state: PhoneLinkState = { ...online, devices: [...online.devices, browserRow] }
+  const { box, onUseApps } = mountScreen(ready, state)
+  const sections = [...box.querySelectorAll('section, [data-slot="section"]')].map(section => section.textContent ?? '')
+  expect(box.textContent).toContain('Browsers')
+  expect(box.textContent).toContain('Read only')
+  // Use apps is a phone's: the browser has no switch.
+  expect(box.querySelector('[aria-label="Let Jane Doe’s browser use apps"]')).toBeNull()
+  expect(box.querySelector('[aria-label="Let Jane Doe’s phone use apps"]')).not.toBeNull()
+  expect(onUseApps).not.toHaveBeenCalled()
+  expect(sections.length).toBeGreaterThan(0)
+  // Remove asks about a browser, in a browser's words.
+  const removes = [...box.querySelectorAll('button')].filter(button => button.textContent === 'Remove')
+  act(() => { removes.at(-1)!.click() })
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Remove Jane Doe’s browser?')
+  expect(dialog.textContent).toContain('needs a new link to come back')
+  expect([...dialog.querySelectorAll('button')].map(button => button.textContent)).toContain('Remove browser')
+  // A desk with no browser has no Browsers section at all.
+  expect(mount(online).box.textContent).not.toContain('Browsers')
+})
+
+it('Allow this browser? is asked from the desk’s record of the link it made, and says a browser only reads', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  store.phone.changed({ method: 'phone/changed', params: { ...online, pending: [{ id: 'p9', kind: 'browser', name: 'Jane Doe’s browser', deviceId: 'b7c9d1e3f5a7', requestedAt: 2 }] } })
+  const allow = vi.spyOn(store.phone, 'allow').mockResolvedValue(undefined as never)
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  await act(async () => { root.render(<StoreProvider store={store}><PhoneAsk /></StoreProvider>) })
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Allow this browser?')
+  expect(dialog.textContent).toContain('Jane Doe’s browser showed this desk\'s browser link')
+  expect(dialog.textContent).toContain(BROWSER_ALLOW_WORDS)
+  expect(dialog.textContent).not.toContain(PHONE_ALLOW_WORDS)
+  expect(BROWSER_ALLOW_WORDS).toContain('cannot start, answer or stop')
+  expect(dialog.querySelector('code')!.textContent).toBe(phoneMatchCode('b7c9d1e3f5a7'))
+  await act(async () => { [...dialog.querySelectorAll('button')].find(b => b.textContent?.startsWith('Allow'))!.click() })
+  expect(allow).toHaveBeenCalledWith('p9')
+})
+
+it('asking for a browser’s link sends its kind, and a phone’s code sends none', async () => {
+  const sent: unknown[] = []
+  const phone = createPhoneState({ request: (async (method: string, params: unknown) => { sent.push([method, params]); return browserLink(1) }) as never })
+  await phone.pairing('browser')
+  await phone.pairing()
+  await phone.pairing('phone')
+  expect(sent).toEqual([['phone/pairing', { kind: 'browser' }], ['phone/pairing', {}], ['phone/pairing', {}]])
 })

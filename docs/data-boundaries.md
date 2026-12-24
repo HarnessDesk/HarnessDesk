@@ -420,7 +420,18 @@ category, state, round, and a repository-relative file and line). With Run it
 is sent, before a check is run again, that check's exact command and the commit
 it would run at; a command that names a home folder or holds what reads as a
 key is not sent and not run from a phone. The Lead's timetable reaches a phone
-with each project's name in place of its folder's path. With Settings › Mobile › **Let paired phones start a saved Flow** on (it starts
+with each project's name in place of its folder's path.
+A paired browser (`docs/device-kinds.md`) is a device of its own kind, made
+with **Show link** and reaching this computer through the account's relay only.
+It is granted reading and nothing else, and is sent less than a phone: the
+desk's name and, for each row of the work, its id, whether it is a session or
+a Team, its title, project name, archived mark, phase, one status line, when
+it last changed, and a Team's run id, state and count of things waiting. It
+can also read one Team's run and that Team's change as a phone reads them, and
+remove itself. It is sent no usage, no Lead board, memory or autonomy, no
+models or agents, no seat, cost or plugin job, and no notification. The desk
+tells a device its kind and grants as it pairs or signs in. A pairing code
+says which kind it pairs. With Settings › Mobile › **Let paired phones start a saved Flow** on (it starts
 off), a phone with Run can start a Flow saved in an open project as a Team run
 (`docs/phone-team.md`). It sends the project's name, the Flow's catalogue id, a
 revision, a goal of at most 2,000 characters and a key it made; never Flow
@@ -1081,7 +1092,7 @@ never become the desktop's desk token.
 | `POST /v1/links/revoke` | Desk bearer token, desk id and phone device id | When Unlink is confirmed in Settings › Mobile; followed by an account refresh |
 | `POST /v1/desks/revoke` | Desk bearer token and this desk's id | On ordinary sign-out, or best-effort cleanup of an approved but unfinished sign-in; local-only sign-out makes no account request |
 | `POST /v1/account/delete` | Desk bearer token and an empty JSON object | After confirming Delete account; session renewal may first obtain a challenge and session |
-| `POST /v1/invites` | Desk bearer token and an empty JSON object | When Show code or New code is chosen in Settings › Mobile while signed in, Reachable from your phone is on and the phone link runs; the one-time invite goes into the pairing code only |
+| `POST /v1/invites` | Desk bearer token and an empty JSON object; for a browser's link, `{ "kind": "browser" }` | When Show code or New code is chosen in Settings › Mobile while signed in, Reachable from your phone is on and the phone link runs; the one-time invite goes into the pairing code only |
 | `POST /v1/links/revoke` (queued) | As above | After a phone the account linked is removed in Settings › Mobile; while the account cannot be reached, the device id waits in `relay-unlinks.json`, in the phone link's folder under the HarnessDesk home, and is sent once it can |
 | `POST /v1/push/send` | Desk bearer token; the phone's device id, its push key's number (`kid`), a 12-byte nonce, the sealed push, priority `high`, and a collapse tag (22 characters of a SHA-256 hash of the item's Inbox id, or of the note's id) | When something newly needs you in the Inbox, a Team's Run finishes with completion alerts enabled, or a plugin allowed **Show cards on your phone** sends a note. With Reachable from your phone on and Mobile running, the signed-in desk sends one request per account-linked phone paired here with Read. An Inbox item already waiting when pushing began is skipped, as is one that returns within ten minutes, unless you answered it in between: a conversation whose last open request you answered is pushed again when it asks for something new. The desk sends at most 30 a minute and 12 a minute per phone, and notes at most 6 a minute counted apart from those, so a note never holds back an ask; it holds off for a minute after the service says too many, and leaves an unregistered phone alone for ten minutes. A push refused with 401, the service no longer accepting this desk's session, also holds pushes for a minute and has the account read, which signs the desk out here if the read is refused too. A failure is logged and dropped |
 

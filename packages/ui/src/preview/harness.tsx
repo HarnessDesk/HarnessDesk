@@ -1025,7 +1025,10 @@ class PreviewStore {
       this.phoneStarts = { ...this.phoneStarts, revision: this.phoneStarts.revision + 1, ...(mayStart === undefined ? {} : { mayStart }) }
       return this.phoneStarts
     }
-    if (method === 'phone/pairing') return { id: `preview-${++this.#pairingSerial}`, url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [], away: false }
+    if (method === 'phone/pairing') {
+      const browser = (params as { kind?: string } | undefined)?.kind === 'browser'
+      return { id: `preview-${++this.#pairingSerial}`, ...(browser ? { kind: 'browser' as const } : {}), url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [], away: browser }
+    }
     if (method === 'screen/state') return this.screenState
     if (method === 'screen/settings/update') { this.screenState = this.#screen((params as { enabled: boolean }).enabled); return this.screenState }
     if (method === 'screen/stop') { this.screenState = { ...this.screenState, session: null }; return { restored: true } }

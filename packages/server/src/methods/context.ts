@@ -151,6 +151,12 @@ export interface HostContext {
   readonly state: StateStore
   readonly logger: Logger
   readonly harnessDeskAccount: HarnessDeskAccount
+  /**
+   * The account's status as the window is sent it: each device the account links here with what this computer's own
+   * device list holds it as, a phone or a browser. The account's list does not say, and a device this computer has no
+   * record of gets no kind.
+   */
+  accountForWindow(status: import('@harnessdesk/protocol').HarnessDeskAccountStatus): Promise<import('@harnessdesk/protocol').HarnessDeskAccountStatus>
   readonly credentials: CredentialBroker
   readonly audit: AuditLog
   /** Whether MCP clients may start work, and today's count. The window sets it; the client door admits against it. */

@@ -88,6 +88,13 @@ const PHONE_APPS_UNSUPPORTED: ScreenState = { enabled: false, available: false, 
 const PHONE_APPS_ACTIONS = { onEnable: () => {}, onAllowPermission: () => {}, onUseApps: () => {}, onStop: () => {} }
 const PHONE_LINK_PAIRED = { ...PHONE_LINK_FIXTURE, pending: [] } as const satisfies PhoneLinkState
 
+/** A browser's link on screen, with one browser already paired: the link's own row, and the Browsers list under Phones. */
+const PHONE_LINK_BROWSER = {
+  ...PHONE_LINK_PAIRED,
+  devices: [...PHONE_LINK_PAIRED.devices, { id: 'b1', kind: 'browser', name: 'Jane Doe’s browser', tiers: ['read'], createdAt: 1, lastSeenAt: 3, route: 'account' }],
+} as const satisfies PhoneLinkState
+const PHONE_BROWSER_LINK = { id: 'link-preview', kind: 'browser', url: 'harnessdesk://pair?c=preview-browser-link', expiresAt: Date.now() + 600_000, addresses: [], away: true } as const satisfies PhonePairing
+
 /** A phone that was turned away with no one paired: the notice, with a placeholder name. */
 const PHONE_LINK_REFUSED = {
   ...PHONE_LINK_FIXTURE, devices: [], pending: [],
@@ -184,6 +191,12 @@ export const SettingsFrames = () => {
           </div>
         </Frame>
       ))}
+      <Frame id="settings-phone-browser" title="Settings › Phone — a browser link, and a paired browser">
+        <div className="p-4">
+          <PhoneSettings state={PHONE_LINK_BROWSER} pairing={PHONE_BROWSER_LINK} error={null} busy={false}
+            onPair={() => {}} onRevoke={() => {}} />
+        </div>
+      </Frame>
       <Frame id="settings-archive" title="Settings › Archive">
         <div className="p-4">
           <ArchiveSection />

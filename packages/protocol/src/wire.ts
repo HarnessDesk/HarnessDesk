@@ -976,6 +976,12 @@ export interface HarnessDeskPhone {
   readonly deviceId: string
   readonly name: string
   readonly lastSeenAt: number | null
+  /**
+   * What this computer's own device list holds the device as, joined by its id on the host: the account's list says
+   * of none which it is. Absent when this computer has no record of the device, which is then called a device and
+   * never a phone.
+   */
+  readonly kind?: 'phone' | 'browser'
 }
 export interface HarnessDeskAccountStatus {
   readonly status: 'signedOut' | 'pending' | 'signedIn'
@@ -985,6 +991,11 @@ export interface HarnessDeskAccountStatus {
   readonly pending?: { readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number; readonly openFailed?: boolean }
   readonly phones: readonly HarnessDeskPhone[]
   readonly error?: string
+  /**
+   * On `signedOut` only: this desk still holds a sign-in it cannot use right now, in storage it could not open or with
+   * an account it could not read yet. Absent, the desk holds none: it signed out, or the account signed it out.
+   */
+  readonly held?: true
 }
 
 /** A Host incarnation, record generation, body revision and contiguous session notification cursor. */
@@ -1112,8 +1123,8 @@ export interface HostMethods {
     params: { readonly revision: number; readonly mayStart?: boolean; readonly dailyStarts?: number }
     result: import('./phone.js').PhoneStartsView
   }
-  /** A new single-use pairing code for a phone on the same network. */
-  'phone/pairing': { params: Record<string, never>; result: PhonePairing }
+  /** A new single-use pairing code, for a phone unless `kind` says a browser. Making one retires every other live code, of either kind. */
+  'phone/pairing': { params: { readonly kind?: import('./phone.js').PhoneDeviceKind }; result: PhonePairing }
   'phone/allow': { params: { readonly id: string; readonly tiers?: readonly PhoneTier[] }; result: PhoneLinkState }
   'phone/deny': { params: { readonly id: string }; result: PhoneLinkState }
   'phone/revoke': { params: { readonly device: string }; result: PhoneLinkState }
@@ -1197,6 +1208,7 @@ export interface HostMethods {
   /**
    * A Team's latest Flow run as a phone reads it (`id` is the Team's): what it needs, its steps, and its checks and
    * reviews with the commit each was made of. Every state is derived by the host from what it recorded. Read tier.
+   * A paired browser is answered with less, cut by name: `BrowserTeamRun`.
    */
   'workspace/team/run/read': { params: { readonly id: string }; result: import('./phone.js').PhoneTeamRun }
   /** The writing seat's change against where it began, in the shape `workspace/session/changes` answers. Read tier. */

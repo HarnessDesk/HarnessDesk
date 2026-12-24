@@ -3,7 +3,7 @@ import type { MethodsUnder } from './context.js'
 /** The window's side of the phone link: pair a phone, answer "Allow this phone?", remove one; and a phone removing itself. */
 export const phoneMethods = {
   'phone/state': ctx => ctx.phone.state(),
-  'phone/pairing': ctx => ctx.phone.pairing(),
+  'phone/pairing': (ctx, params) => ctx.phone.pairing(params.kind),
   // The window only: whether a paired phone may start a saved Flow here, and how many a day.
   'phone/starts/get': ctx => ctx.phoneStarts.view(),
   'phone/starts/set': (ctx, params) => ctx.phoneStarts.set(params.revision, params),

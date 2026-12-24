@@ -1492,7 +1492,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/state': parseLeadEmpty,
   'phone/starts/get': parseLeadEmpty,
   'phone/starts/set': goalShape({ revision: goalInteger(0), mayStart: optional(isBoolean), dailyStarts: optional(phoneDailyStarts) }),
-  'phone/pairing': parseLeadEmpty,
+  'phone/pairing': shape({ kind: optional(literalUnion('phone', 'browser')) }),
   'phone/allow': shape({ id: isString, tiers: optional(arrayOf(phoneTier)) }),
   'phone/deny': shape({ id: isString }),
   'phone/revoke': shape({ device: isString }),

@@ -994,3 +994,48 @@ test('Flow consent pushes open the Team and deduplicate each question independen
     assert.equal(inbox.items[2]?.target, undefined)
   } finally { sender.dispose() }
 })
+
+test('no push is sealed for a browser: a paired browser the account links is sent none, and the phone beside it is', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'hd-phone-push-'))
+  const linked = device('Linked phone')
+  // A browser is in the file's second list, linked by the account like the phone, with a push key it never uses.
+  const browser = device('Jane’s browser', { kind: 'browser', tiers: ['read'] })
+  await mkdir(join(home, 'phone-link'), { recursive: true })
+  await writeFile(join(home, 'phone-link', 'phone-devices.json'), JSON.stringify({ v: 1, devices: [linked], revoked: {}, others: [browser] }))
+  const pushes: SealedPhonePush[] = []
+  const status = signedIn([linked, browser])
+  const account: PhoneRelayAccount = {
+    status: async () => status, onChange: () => () => {},
+    relayAccess: async () => { throw new Error('no relay in this test') },
+    createPhoneInvite: async () => { throw new Error('no invites in this test') },
+    unlinkPhone: async () => status,
+    sendPush: async push => { pushes.push(push); return 'sent' },
+  }
+  let inbox = inboxOf(), inboxReads = 0
+  let broadcast: (notification: WireNotification) => void = () => {}
+  let control: PhoneLinkControl | null = null
+  const host = {
+    call: async (method: string) => {
+      if (method === 'lead/inbox/read') { inboxReads++; return inbox }
+      if (method === 'lead/thread/read') return { settings: { name: 'dex' } }
+      return {}
+    },
+    addBroadcaster: (listener: (notification: WireNotification) => void) => { broadcast = listener; return () => {} },
+    attachPhoneLink: (attached: PhoneLinkControl) => { control = attached },
+  }
+  const running = await startPhoneLink(host as never, new Logger('test', { console: false }), { home, host: '127.0.0.1', name: 'Test desk', account, pushDelayMs: 5 })
+  try {
+    assert.deepEqual(control!.state().devices.map(one => [one.name, one.kind ?? 'phone']), [['Linked phone', 'phone'], ['Jane’s browser', 'browser']], 'both are paired here')
+    broadcast({ method: 'lead/changed', params: {} } as never)
+    await until(() => inboxReads >= 1, 5_000, 'the first Inbox read')
+    await new Promise(resolve => setTimeout(resolve, 60))
+    inbox = inboxOf(waiting('team:g1', 'team', 'Fix the banner', { detail: 'writer is waiting for your approval.' }))
+    broadcast({ method: 'lead/changed', params: {} } as never)
+    await until(() => pushes.length >= 1, 5_000, 'the push for the Team')
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.deepEqual(pushes.map(push => push.deviceId), [linked.id], 'one push, to the phone')
+  } finally {
+    await running.close()
+    await rm(home, { recursive: true, force: true })
+  }
+})

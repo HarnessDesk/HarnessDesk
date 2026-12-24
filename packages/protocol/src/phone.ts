@@ -24,8 +24,16 @@ export type PhoneRoute = 'nearby' | 'account'
  */
 export type PhoneRelayState = 'off' | 'connecting' | 'connected' | 'unreachable' | 'replaced' | 'refused'
 
+/**
+ * What a paired device is: a phone, or a browser that only reads. Fixed by the button the person pressed at the desk
+ * to make its code, and never changed after. Absent on a row means a phone, as every device paired before kinds is.
+ */
+export type PhoneDeviceKind = 'phone' | 'browser'
+
 export interface PhoneDeviceView {
   readonly id: string
+  /** Absent for a phone. */
+  readonly kind?: PhoneDeviceKind
   readonly name: string
   readonly tiers: readonly PhoneTier[]
   readonly createdAt: number
@@ -42,6 +50,8 @@ export interface PhoneDeviceView {
 /** A phone that showed a valid pairing code and is waiting for the person at the desk. */
 export interface PhonePendingView {
   readonly id: string
+  /** What the code it showed pairs, from the desk's own record of that code. Absent for a phone. */
+  readonly kind?: PhoneDeviceKind
   readonly name: string
   readonly deviceId: string
   readonly requestedAt: number
@@ -94,6 +104,8 @@ export interface PhoneRefusalView {
 export interface PhonePairing {
   /** Names this code in `PhoneLinkState.usedCodes` and `replacedCodes`. It is not the code's secret and pairs nothing. */
   readonly id: string
+  /** What this code pairs. Absent for a phone's. */
+  readonly kind?: PhoneDeviceKind
   /** The `harnessdesk://pair?c=…` link the code carries. */
   readonly url: string
   /** Epoch milliseconds. */
@@ -1194,6 +1206,66 @@ export type PhoneLeadSettingsProposal = import('./lead-autonomy.js').LeadSetting
  * the person's stops (and ones the desk did not see) count toward the two; the Lead's own stops do not.
  */
 export type PhoneLeadWorkStop = import('./lead-work.js').LeadWorkStop
+
+// ---------------------------------------------------------------- what a browser is told of the work
+
+/**
+ * One row of the work as a paired browser reads it. Built by naming what goes in: nothing else of a work item reaches
+ * a browser, whatever a later change adds to the phone's.
+ */
+export interface BrowserWorkItem {
+  readonly id: string
+  readonly kind: 'session' | 'team'
+  readonly title: string
+  readonly project?: string
+  readonly archived?: boolean
+  readonly phase: PhoneWorkPhase
+  readonly line: string
+  readonly updatedAt: number
+  /** A Team's latest Flow run in its light form, without who started it. */
+  readonly team?: { readonly run?: { readonly id: string; readonly state: PhoneRunState; readonly needs: number } }
+}
+
+/**
+ * The work as a paired browser reads it: the desk's name and its rows. Not the phone's snapshot, which also carries
+ * usage, the Lead's board, autonomy and memory, models, agents and plugin jobs. It answers a browser's `workspace/read`
+ * and is what its `workspace` event carries.
+ */
+export interface BrowserWorkSnapshot {
+  readonly deskName: string
+  readonly items: readonly BrowserWorkItem[]
+}
+
+/** One thing a Run waits on its person for, as a browser reads it: what it is, without the ids an answer would take. */
+export interface BrowserRunNeed {
+  readonly kind: PhoneRunNeed['kind']
+  readonly title: string
+  readonly detail?: string
+  readonly risk?: 'low' | 'high'
+}
+
+/**
+ * A Team's latest Flow run as a paired browser reads it (its `workspace/team/run/read`). Built by naming what goes
+ * in, as the rows are: the phone's page without the name of whoever started the Run and without each need's `session`
+ * and `request`, which only the answer calls take and a browser can never make. A field added to the phone's page
+ * later reaches no browser unless it is added here.
+ */
+export interface BrowserTeamRun {
+  readonly run: string
+  readonly team: string
+  readonly flow: { readonly name: string }
+  readonly startedBy: PhoneTeamRun['startedBy']
+  readonly startedAt?: number
+  readonly endedAt?: number
+  readonly state: PhoneRunState
+  readonly reason?: string
+  readonly needs: readonly BrowserRunNeed[]
+  readonly steps: readonly PhoneRunStep[]
+  readonly subject: PhoneTeamRun['subject']
+  readonly checks: readonly PhoneRunCheck[]
+  readonly reviews: readonly PhoneRunReview[]
+  readonly landing: PhoneTeamRun['landing']
+}
 
 // ---------------------------------------------------------------- the phone's door: a saved Flow as a Team run
 
