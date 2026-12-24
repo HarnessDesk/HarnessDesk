@@ -1351,11 +1351,12 @@ export const PrivacyRows = () => {
 }
 
 /**
- * Export and restore, side by side, with the two promises that make them
- * safe to press. Export never includes credentials — they live in the OS
- * keystore and would not decrypt elsewhere. Restore only adds: agents
- * already registered and conversations with a newer local copy are left
- * alone, and the sentence under the row afterwards counts what happened.
+ * Export and restore, side by side, with what a person needs to know before
+ * pressing either. Export never includes credentials — they live in the OS
+ * keystore and would not decrypt elsewhere. Restore adds what is missing:
+ * agents already registered and conversations with a newer local copy are
+ * left alone. Preferences are the exception, they take the file's values, so
+ * the row says so first and counts what happened afterwards.
  */
 export const BackupRows = () => {
   const store = useStore()
@@ -1411,7 +1412,7 @@ export const BackupRows = () => {
       />
       <Row
         title="Restore from a backup"
-        desc={outcome ?? 'Adds what the file holds. Nothing here is replaced or deleted.'}
+        desc={outcome ?? 'Adds the runtimes, Agents and conversations that are not here yet. Your preferences on this Mac are replaced by the ones in the file.'}
         control={
           <FileButton
             label={busy === 'restore' ? 'Restoring…' : 'Restore…'}
