@@ -15,7 +15,11 @@ const kit = await readFile(new URL('./assets/app-kit/kit.js', import.meta.url), 
 
 const page = async () => {
   const sent = []
-  const port = { postMessage: (text) => sent.push(text), onmessage: null }
+  const closing = new Set()
+  const port = {
+    postMessage: (text) => sent.push(text), onmessage: null,
+    addEventListener: (type, listener) => { if (type === 'close') closing.add(listener) },
+  }
   const listeners = new Set()
   const window = {
     addEventListener: (type, listener) => { if (type === 'message') listeners.add(listener) },
@@ -30,7 +34,7 @@ const page = async () => {
   } }
   vm.runInNewContext(kit, { window, document, queueMicrotask, Object, Map, Set, JSON, Promise, Error })
   const app = await window.HarnessDesk.connect()
-  return { app, sent, look, reply: (message) => port.onmessage({ data: JSON.stringify(message) }) }
+  return { app, sent, look, reply: (message) => port.onmessage({ data: JSON.stringify(message) }), close: () => { for (const listener of closing) listener({}) } }
 }
 
 test('a call the desk can read is sent, and its reply settles it', async () => {
@@ -41,6 +45,23 @@ test('a call the desk can read is sent, and its reply settles it', async () => {
   assert.deepEqual(call, { t: 'call', id: 1, method: 'render', params: { file: 'launch.json' } })
   reply({ t: 'reply', id: 1, result: { frames: 3 } })
   assert.deepEqual(await answer, { frames: 3 })
+})
+
+test('what a page still waits for when its line closes is refused, and so is what it asks after', async () => {
+  const { app, sent, reply, close } = await page()
+  const answered = app.call('render')
+  const call = app.call('render')
+  const run = app.run('publish')
+  reply({ t: 'reply', id: 1, result: 'done' })
+  close()
+  assert.equal(await answered, 'done')
+  await assert.rejects(call, /This screen was closed before its answer came\./)
+  // Not `false`, which says the command did not run: one already allowed runs on, and the page cannot know.
+  await assert.rejects(run, /This screen was closed before its answer came\./)
+  const before = sent.length
+  await assert.rejects(app.call('render'), /This screen is closed\./)
+  await assert.rejects(app.run('publish'), /This screen is closed\./)
+  assert.equal(sent.length, before)
 })
 
 test('a call the desk would drop is refused in the page, and never sent', async () => {

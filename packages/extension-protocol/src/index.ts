@@ -190,7 +190,8 @@ import type {
 //    takes the caller from the pipe and the conversation from the lease, and
 //    checks both manifests, the source agreed to and the gate itself. From the
 //    parent, `tool/invoke` names the plugin a call is made for, `calledBy`;
-//    `InspectedPlugin` carries the manifest's `calls` and `offers`.
+//    `InspectedPlugin` carries the manifest's `calls` and `offers`. Also from
+//    the parent, `command/run` names the folder the command keeps, `folder`.
 export const EXTENSION_PROTOCOL_VERSION = 40
 
 const MAX_HOOK_FAILURE_LENGTH = 2_000
@@ -372,7 +373,7 @@ export interface PluginHostMethods {
     result: null
   }
   'command/run': {
-    params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly name: string; readonly argument: string; readonly registrationId: ContributionId; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
+    params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly name: string; readonly argument: string; readonly registrationId: ContributionId; readonly scope: ScopeQuery; /** The folder the command runs in for as long as it runs; null when none is open. */ readonly folder: string | null; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: { readonly handled: boolean }
   }
   'tool/invoke': {

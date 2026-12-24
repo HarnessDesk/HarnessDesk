@@ -3,15 +3,15 @@ import { asAppJson, assertAppEventFits, isAppName, namesAppProposal, screenWitho
 import { readAppInfo, servedAppRoot, type MemberApp } from './app-page.js'
 import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import { FLOWS_PROPOSAL, PLUGIN_FLOW_LIMIT, isPluginFlowId, isPluginFlowSource } from '@harnessdesk/cordis-host'
-import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
+import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, commandJobScope, keepsFolder, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
 import { manifestDigest, pinProjectPlugin, projectConfig, projectInstallRefusal, projectRefusal, requirementsRefusal, standProjectPlugins, type InstalledPluginFacts } from '@harnessdesk/cordis-host'
 import {
   agreedCopy, assertNamesPlugin, boundPluginAnswer, CALLER_GONE_REFUSAL, callingPlugin, CALLS_AT_ONCE_REFUSAL, CALLS_IN_ALL_REFUSAL, cleanPluginCall, coversCopy, namesPluginCall, NO_PLUGIN_CALLS_REFUSAL, notNamedRefusal, OUTSIDE_TOOL_CALL_REFUSAL,
   PLUGINS_PROPOSAL, pluginCallNow, pluginSourceKey, resumePluginCall, rolledBack, runningToolCall, THIRD_PLUGIN_REFUSAL, withCallingPlugin, withToolCall,
   type AgreedCall, type ConsentBinding, type PluginCaller, type PluginCallNow, type PluginCallRequest, type PluginCallStatus, type PluginCopy, type RawPluginCall, type ToolCallLife,
 } from '@harnessdesk/cordis-host'
-import { describePluginCalls, parsePluginCallName, PLUGIN_CALL_LIMITS, shownPluginName, type CalledPluginFacts, type PluginGrantChange, type PluginSource, type PluginUpdateReview } from '@harnessdesk/protocol'
-import { clearPluginStore, cleanNote, PermissionDenied, readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, type PluginNotes } from '@harnessdesk/cordis-host'
+import { describePluginCalls, parsePluginCallName, PLUGIN_CALL_LIMITS, shownPluginName, type CalledPluginFacts, type PluginGrantChange, type PluginReplaces, type PluginSource, type PluginUninstalled, type PluginUpdateReview } from '@harnessdesk/protocol'
+import { clearPluginStore, pluginStoreHolds, readInstalledForReview, cleanNote, PermissionDenied, readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, type PluginNotes } from '@harnessdesk/cordis-host'
 import { parseRunRecordQuery, type ProjectPlugins } from '@harnessdesk/protocol'
 import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
 import type { ComputerCapability } from '@harnessdesk/protocol'
@@ -201,6 +201,8 @@ const HOOK_REPLY_GRACE_MS = 1_000
 const PLUGIN_UPDATES_TIMEOUT_MS = 150_000
 /** How long a stopped job's code may run on before its process is ended with it. */
 const DEFAULT_JOB_STOP_GRACE_MS = 10_000
+/** How many ended jobs a process is remembered for, so what is left of their code starts no program. */
+const ENDED_JOBS = 1_000
 /** Restart delays; after the last one the host stays down until asked again. */
 const BACKOFF_MS = [250, 1000, 4000]
 /** How long a page call stopped at its deadline may run on before its process is restarted. */
@@ -575,6 +577,9 @@ export class PluginHostProcess {
     }
   }>()
 
+  /** The leases of jobs that have ended, the latest of them: code of theirs that still runs starts no program. */
+  readonly #endedJobs = new Set<string>()
+
   /**
    * The invocation a request from the process names, if it is one in flight.
    * One made for another plugin whose own call is over is refused here, never
@@ -724,13 +729,13 @@ export class PluginHostProcess {
       capabilityLease = randomUUID()
       const root = request.scope.workspaceRoot
       this.#capabilityLeases.set(capabilityLease, {
-        lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true, jobFolder: request.workDir, jobRunning: () => !settled },
+        lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true, ...(keepsFolder(request) && root !== undefined ? { folder: root } : {}), jobFolder: request.workDir, jobRunning: () => !settled },
         hold: () => lifetime.hold(),
         // A job this job starts is started by whoever started this one, as it
         // is in the host's own process: an agent's job stays an agent's.
         started: { scope: request.scope, by: request.startedBy },
-        // The job's Stop ends the programs it asked the host to run.
-        job: signal,
+        // The job's Stop, and its own end, end the programs it asked the host to run.
+        job: AbortSignal.any([signal, lifetime.controller.signal]),
       })
     }
     const { plugin: _plugin, registrationId, ...rest } = request
@@ -764,7 +769,11 @@ export class PluginHostProcess {
       signal.removeEventListener('abort', cancel)
       release()
       lifetime.controller.abort()
-      if (capabilityLease) this.#capabilityLeases.delete(capabilityLease)
+      if (capabilityLease) {
+        this.#capabilityLeases.delete(capabilityLease)
+        this.#endedJobs.add(capabilityLease)
+        if (this.#endedJobs.size > ENDED_JOBS) this.#endedJobs.delete(this.#endedJobs.values().next().value!)
+      }
     }
   }
 
@@ -813,7 +822,9 @@ export class PluginHostProcess {
           throw new Error('Use declared Flow steps or start the job from a separate invocation.')
         }
         const kind = text('kind')
-        const scope = leased?.started ? leased.started.scope : await this.#options.openProject?.()
+        const folder = leased?.lease?.folder
+        const scope = !leased?.started ? await this.#options.openProject?.()
+          : folder === undefined ? leased.started.scope : commandJobScope(leased.started.scope, folder, this.#openRoot)
         return waiting(() => work.startJob(plugin, {
           kind,
           ...(params['input'] !== undefined ? { input: params['input'] } : {}),
@@ -2354,6 +2365,7 @@ export class PluginHostProcess {
     if (!capabilities) throw new Error('The installer process runs no plugin.')
     const params = typeof raw === 'object' && raw !== null ? raw as { readonly lease?: unknown; readonly call?: unknown } : {}
     const leased = this.#leased(params.lease)
+    const jobOver = typeof params.lease === 'string' && this.#endedJobs.has(params.lease) ? AbortSignal.abort() : undefined
     const call = readCapabilityRequest(params.call)
     // While the host does the work, the invocation's deadline waits for it,
     // up to the call's own bound: a plugin is not timed out for waiting on
@@ -2368,7 +2380,7 @@ export class PluginHostProcess {
     const bound = setTimeout(release, capabilityWorkMs(call) * (this.#options.requestTimeoutScale ?? 1))
     bound.unref?.()
     try {
-      return await resumePluginCall(leased?.behind, () => capabilities.serve(call, leased?.lease, leased?.job ?? leased?.over, this.#programOutput(call)))
+      return await resumePluginCall(leased?.behind, () => capabilities.serve(call, leased?.lease, leased?.job ?? leased?.over ?? jobOver, this.#programOutput(call)))
     } finally {
       clearTimeout(bound)
       release()
@@ -2492,9 +2504,11 @@ export class PluginHostProcess {
   /**
    * The checkout an invocation's capability calls run in: the one the host
    * admitted for a tool call or a context read, as the kernel runs those in
-   * the host; the open workspace for a command or a hook, as there.
+   * the host; the folder a command started in, for as long as it runs; and
+   * the open workspace for a hook, as there.
    */
   #leaseFor(method: string, params: unknown): CapabilityLease {
+    if (method === 'command/run') return { enterCheckout: false, folder: (params as PluginHostMethods['command/run']['params']).folder }
     if (method !== 'tool/invoke' && !method.startsWith('context/')) return { enterCheckout: false }
     const input = params as { readonly scope?: ScopeQuery; readonly query?: ScopeQuery }
     const scope = input.scope ?? input.query
@@ -4290,16 +4304,29 @@ export class SupervisedExtensionHost {
   /** Runs a job where its plugin runs: in its own process when it is installed, here when it is built in. */
   async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
     const member = this.#members.get(request.plugin)
-    if (!member) return this.#kernel.runJob(request, signal)
+    if (!member) {
+      if (keepsFolder(request)) this.#sameFolder(request)
+      return this.#kernel.runJob(request, signal)
+    }
     const proc = member.proc
     if (!member.enabled || !proc) throw new Error('The plugin is not running.')
     const registrationId = request.registrationId ?? proc.contributions.find(entry => entry.kind === 'job' && entry.name === request.kind)?.id
     if (registrationId && !proc.owns(registrationId)) throw new Error(`The plugin no longer defines the job "${request.kind}".`)
+    // A command's job is held to the folder the command ran in, which must still be the open one when its turn comes.
+    if (keepsFolder(request)) {
+      this.#sameFolder(request)
+      return proc.runJob({ ...request, ...(registrationId ? { registrationId } : {}) }, signal)
+    }
     // Admitted here, as a tool call's scope is: the job's checkout is the one the host resolves, never a hint,
     // and it must still be the one the job was started in.
     const scope = await this.#shellScope(request.scope)
     sameJobProject(request.scope, scope)
     return proc.runJob({ ...request, scope, ...(registrationId ? { registrationId } : {}) }, signal)
+  }
+
+  /** A command's job runs in the folder its command ran in, or not at all. */
+  #sameFolder({ scope }: JobRunRequest): void {
+    sameJobProject(scope, this.#workspace.root === null ? {} : { workspaceRoot: this.#workspace.root })
   }
 
   /** Resolve in the parent: installed plugins never get a shell-root setter. */
@@ -4559,7 +4586,9 @@ export class SupervisedExtensionHost {
     owner?: string,
     expected?: CommandContribution,
   ): Promise<boolean> {
-    if (await this.#kernel.runCommand(name, argument, scope, owner, expected)) return true
+    // Read before anything is awaited: the folder that is open as the command starts is the one a yes was given for.
+    const folder = this.#workspace.root
+    if (await this.#kernel.runCommand(name, argument, scope, owner, expected, folder)) return true
     const proc = this.#commandMember(name, owner)?.proc
     if (!proc) return false
     const command = proc.contributions.find(entry => entry.kind === 'command' && entry.name === name
@@ -4568,7 +4597,7 @@ export class SupervisedExtensionHost {
     const profile = this.#browserResolver(scope)
     try {
       const { handled } = await proc.call('command/run', {
-        name, argument, scope, registrationId: contributionId(proc.strip(command.id)),
+        name, argument, scope, folder, registrationId: contributionId(proc.strip(command.id)),
         ...(profile ? { browser: { invocation: 'pending-parent-lease', profile } } : {}),
       }, { registrationId: command.id })
       return handled
@@ -4642,7 +4671,7 @@ export class SupervisedExtensionHost {
    * proc runs no plugins, so whether one with this id is already installed,
    * and would be replaced, is the host's to answer from its own inventory.
    */
-  async inspectPlugin(specifier: string, options: { readonly index?: string | null; readonly projectPlugin?: string; readonly gitCommit?: string } = {}): Promise<InspectedPlugin & { readonly refused?: string }> {
+  async inspectPlugin(specifier: string, options: { readonly index?: string | null; readonly projectPlugin?: string; readonly gitCommit?: string } = {}): Promise<InspectedPlugin & { readonly refused?: string; readonly replaces?: PluginReplaces }> {
     const read = await this.#inspectResolved(await this.#resolveIndexed(specifier, options.index), options.gitCommit)
     const { baselineDigest, update, calls: _calls, offers: _offers, ...inspected } = read
     // An update lists only what changes against the manifest agreed to. An
@@ -4651,12 +4680,27 @@ export class SupervisedExtensionHost {
     const agreed = update !== undefined && baselineDigest !== undefined
       && (await this.#consent.entry(inspected.id).catch(() => undefined))?.manifest === baselineDigest
     const refused = await this.#installRefusal(inspected, options.projectPlugin)
+    const replaces = await this.#replacesAnother(inspected)
     return {
       ...inspected,
       ...await this.#reviewCalls(read, agreed ? update : undefined),
       alreadyInstalled: this.#members.has(inspected.id),
+      ...(replaces ? { replaces } : {}),
       ...(refused ? { refused } : {}),
     }
+  }
+
+  /**
+   * Where the installed copy of this id came from, when that is another place
+   * than this package or was not recorded: what the installed one saved, and
+   * the secrets stored for it, are kept by its id, so this one takes them over.
+   */
+  async #replacesAnother(inspected: InspectedPlugin): Promise<PluginReplaces | null> {
+    const member = this.#members.get(inspected.id)
+    const source = member && (await readInstalledForReview(inspected.id, this.#root))?.source
+    if (!member || !source || pluginSourceKey(source) === pluginSourceKey(inspected.source)) return null
+    // A copy with no record of its source knows only the folder it is in.
+    return source.kind === 'local' && source.path === member.directory ? {} : { source }
   }
 
   /**
@@ -4744,8 +4788,9 @@ export class SupervisedExtensionHost {
     let previous: ConsentEntry | undefined
     try {
       previous = await this.#consent.entry(id)
-      // A plugin that is new here starts with nothing kept: what an uninstall could not remove is another package's.
-      if (!existing && !previous) await this.#clearStore(id)
+      // A plugin that is not installed starts with nothing kept: what an uninstall left behind is another package's,
+      // and so is what is there with the plugin's folder gone, whatever the record of the yes still says.
+      if (!existing) await this.#clearStore(id)
       await this.#consent.record(id, manifestDigest, agreed.bound)
     } catch (error) {
       if (existing?.enabled) await this.#start(existing)
@@ -4965,7 +5010,7 @@ export class SupervisedExtensionHost {
    * built-in now answers to that id left the only thing that resolves the
    * situation permanently disabled.
    */
-  async uninstallPlugin(pluginId: string): Promise<void> {
+  async uninstallPlugin(pluginId: string): Promise<PluginUninstalled> {
     const member = this.#members.get(pluginId)
     if (!member) {
       throw new Error('Built-in plugins are part of HarnessDesk and cannot be uninstalled.')
@@ -4978,7 +5023,7 @@ export class SupervisedExtensionHost {
     return this.#serially(pluginId, () => this.#uninstall(member))
   }
 
-  async #uninstall(member: Member): Promise<void> {
+  async #uninstall(member: Member): Promise<PluginUninstalled> {
     const pluginId = member.id
     // Off first, so nothing restarts it while its files go.
     member.enabled = false
@@ -5001,15 +5046,33 @@ export class SupervisedExtensionHost {
       this.#logger.error?.('the plugin consent record could not forget an uninstalled plugin', { plugin: pluginId, error: String(error) }),
     )
     // What it kept in `ctx.store` goes with it: a package installed later
-    // under the same id may be another's. That install tries again when this fails.
-    await this.#clearStore(pluginId).catch((error: unknown) =>
-      this.#logger.error?.('the data an uninstalled plugin kept could not be removed', { plugin: pluginId, error: String(error) }),
-    )
+    // under the same id may be another's. That install tries again when this
+    // fails, and the person is told that it is still there.
+    try {
+      await this.#clearStore(pluginId)
+      return {}
+    } catch (error) {
+      this.#logger.error?.('the data an uninstalled plugin kept could not be removed', { plugin: pluginId, error: String(error) })
+      return { dataLeft: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /**
+   * Whether uninstalling a plugin would delete data it kept, in any project;
+   * null when that cannot be told. False for a copy a built-in of the same id
+   * superseded: what is kept there is the built-in's now, and stays.
+   */
+  async pluginDataKept(pluginId: string): Promise<boolean | null> {
+    return this.#builtinHas(pluginId) ? false : pluginStoreHolds(pluginId)
+  }
+
+  #builtinHas(pluginId: string): boolean {
+    return this.#kernel.plugins().some((plugin) => plugin.identity.id === pluginId)
   }
 
   /** Forgets what an installed plugin kept. A built-in of the same id, which superseded it, keeps what it holds there now. */
   async #clearStore(pluginId: string): Promise<void> {
-    if (!this.#kernel.plugins().some((plugin) => plugin.identity.id === pluginId)) await clearPluginStore(pluginId)
+    if (!this.#builtinHas(pluginId)) await clearPluginStore(pluginId)
   }
 
   // ------------------------------------------------- updates, rollback and the index

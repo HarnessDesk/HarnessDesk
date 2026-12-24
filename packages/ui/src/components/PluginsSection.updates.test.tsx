@@ -84,6 +84,7 @@ const mount = (over: Partial<AppSnapshot> = {}) => {
     rollbackPlugin: vi.fn(async () => {}),
     setPluginIndex: vi.fn(async () => {}),
     uninstallPlugin: vi.fn(async () => {}),
+    pluginDataKept: vi.fn(async (_pluginId: string): Promise<boolean | null> => false),
     listPluginSecrets: vi.fn(async (pluginId: string): Promise<PluginSecretsView> => ({
       pluginId, protection: 'test encryption', available: true,
       items: [
@@ -200,6 +201,43 @@ it('Uninstall counts the secrets an earlier version stored that this one no long
   expect(both.textContent).toContain('Its 3 stored secrets, Test token, 2 from earlier versions, are deleted too.')
   await act(async () => button('Uninstall', both)!.click())
   expect(store.uninstallPlugin).toHaveBeenLastCalledWith('word-count', {})
+})
+
+it('Uninstall says that the data the plugin saved goes too, apart from the choice about secrets, only when there is any or it cannot be told', async () => {
+  const { store } = mount()
+  const askUninstall = async () => {
+    const opener = [...container.querySelectorAll('button[class*="_rowButton_"]')].find((one) => one.textContent?.includes('Word count'))
+    // Keeping it leaves the plugin's own page open.
+    if (opener) await act(async () => (opener as HTMLButtonElement).click())
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click())
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) => one.textContent === 'Uninstall…')!
+    await act(async () => item.click())
+    return document.querySelector('[role="alertdialog"]')!
+  }
+  const said = (dialog: Element) => [...dialog.querySelectorAll('p')].map((one) => one.textContent).filter((text) => text?.includes('data'))
+  const close = async (dialog: Element) => { await act(async () => button('Keep installed', dialog)!.click()) }
+
+  // While it is not known, nothing can be agreed to.
+  let answer!: (kept: boolean) => void
+  store.pluginDataKept.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+  let dialog = await askUninstall()
+  expect(store.pluginDataKept).toHaveBeenCalledWith('word-count')
+  expect(button('Uninstall', dialog)?.disabled ?? true).toBe(true)
+  await act(async () => answer(true))
+  expect(said(dialog)).toEqual(['The data it saved in HarnessDesk is deleted too, for every project.'])
+  expect(dialog.querySelectorAll('[role="checkbox"]')).toHaveLength(1)
+  await close(dialog)
+
+  dialog = await askUninstall()
+  expect(said(dialog)).toEqual([])
+  await close(dialog)
+
+  for (const cannotTell of [async () => null, async () => { throw new Error('an older host') }]) {
+    store.pluginDataKept.mockImplementationOnce(cannotTell)
+    dialog = await askUninstall()
+    expect(said(dialog)).toEqual(['Any data it saved in HarnessDesk is deleted too, for every project.'])
+    await close(dialog)
+  }
 })
 
 it('Uninstall on a plugin’s page asks first, names the stored secrets it deletes, and can keep them (#2768)', async () => {

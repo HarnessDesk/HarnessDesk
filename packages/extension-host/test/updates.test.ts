@@ -144,6 +144,35 @@ test('an update is reviewed against the manifest agreed to: an installed copy ed
   }
 })
 
+test('a package from another place than the installed one says where that one came from, and a new version from the same place does not', async () => {
+  const d = await desk('another place')
+  try {
+    const v1 = `git+${d.repo}#v1.0.0`
+    const initial = await d.host.inspectPlugin(v1)
+    assert.equal(initial.replaces, undefined, 'nothing is installed yet')
+    await d.host.installPlugin(v1, initial.manifestDigest, { gitCommit: reviewedCommit(initial) })
+    assert.equal((await d.host.inspectPlugin(`git+${d.repo}#v1.1.0`)).replaces, undefined, 'the same repository and folder')
+
+    // The same manifest from a folder: it asks for nothing new, and is another package all the same.
+    const folder = join(d.dir, 'elsewhere')
+    await cp(join(FIXTURES, 'plugin-good'), folder, { recursive: true })
+    await writeFile(join(folder, 'harnessdesk.plugin.json'), JSON.stringify(GOOD, null, 2))
+    const other = await d.host.inspectPlugin(folder)
+    assert.deepEqual(other.update?.changes, [])
+    assert.deepEqual(other.source, { kind: 'local', path: folder })
+    assert.deepEqual(other.replaces, { source: initial.source })
+
+    // Agreed to, it is what a later version is compared with.
+    await d.host.installPlugin(folder, other.manifestDigest)
+    assert.equal((await d.host.inspectPlugin(folder)).replaces, undefined)
+    assert.deepEqual((await d.host.inspectPlugin(v1)).replaces, { source: { kind: 'local', path: folder } })
+
+    // An installed copy with no record of its source cannot be told to be the same package.
+    await rm(join(d.store, 'good', '.harnessdesk-source.json'))
+    assert.deepEqual((await d.host.inspectPlugin(folder)).replaces, {})
+  } finally { await cleanup(d) }
+})
+
 test('an install from the index goes through the same review, and a package without the listed digest is refused', async () => {
   const d = await desk('index install')
   try {

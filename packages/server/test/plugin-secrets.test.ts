@@ -170,7 +170,8 @@ test('uninstalling forgets a plugin’s secrets unless the person keeps them, an
   let declared: readonly { name: string; label: string; kind: string }[] = [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }, { name: 'ci', label: 'CI login', kind: 'basic' }]
   // The plugin was loaded, not installed, so the removal of its files is recorded rather than done.
   Object.assign(kernel, {
-    uninstallPlugin: async (pluginId: string) => { uninstalled.push(pluginId) },
+    uninstallPlugin: async (pluginId: string) => { uninstalled.push(pluginId); return uninstalled.length === 1 ? { dataLeft: 'the disk said no' } : {} },
+    pluginDataKept: async (pluginId: string) => pluginId === 'acme-deploy' ? true : null,
     inspectPlugin: async () => ({
       id: 'acme-deploy', name: 'Acme deploy', source: { kind: 'local', path: '/work/acme-deploy' },
       permissions: [], alreadyInstalled: false, manifestDigest: 'a'.repeat(64), secrets: declared,
@@ -182,7 +183,9 @@ test('uninstalling forgets a plugin’s secrets unless the person keeps them, an
   const set = () => client.call('plugin/secrets/set', { pluginId: 'acme-deploy', name: 'deploy', value: { kind: 'bearer', token: TOKEN }, owner: 'person', role: '' })
 
   await set()
-  await client.call('plugin/uninstall', { pluginId: 'acme-deploy', keepSecrets: true })
+  assert.deepEqual(await client.call('plugin/data/read', { pluginId: 'acme-deploy' }), { kept: true })
+  assert.deepEqual(await client.call('plugin/data/read', { pluginId: 'another' }), { kept: null })
+  assert.deepEqual(await client.call('plugin/uninstall', { pluginId: 'acme-deploy', keepSecrets: true }), { dataLeft: 'the disk said no' })
   assert.deepEqual(uninstalled, ['acme-deploy'])
   assert.deepEqual(await harness.host.credentials.resolvePluginSecret('acme-deploy', 'deploy'), { kind: 'bearer', token: TOKEN })
   // Installing the same id again is told, before it is agreed to, which kept secrets it will sign with,
@@ -196,7 +199,7 @@ test('uninstalling forgets a plugin’s secrets unless the person keeps them, an
   assert.equal(other.keptSecrets, undefined)
   declared = [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }]
 
-  await client.call('plugin/uninstall', { pluginId: 'acme-deploy' })
+  assert.deepEqual(await client.call('plugin/uninstall', { pluginId: 'acme-deploy' }), {})
   assert.equal(await harness.host.credentials.resolvePluginSecret('acme-deploy', 'deploy'), null)
   const again = await client.call('plugin/inspect', { specifier: '/work/acme-deploy' }) as { keptSecrets?: readonly string[] }
   assert.equal(again.keptSecrets, undefined)

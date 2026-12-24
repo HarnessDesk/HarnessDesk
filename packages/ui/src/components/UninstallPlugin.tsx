@@ -12,9 +12,10 @@ import { useStore } from '../state/context'
  * The question names them, and offers to keep them for a later install of the
  * same plugin, whose review then says it will use them again. Secrets an
  * earlier version stored that this one no longer declares are deleted too, so
- * they are counted in. While the list is read the action waits, so nothing is
- * deleted unannounced; a host that cannot say still gets the sentence, about
- * "any" secret.
+ * they are counted in. The data the plugin saved with the desk goes too, in
+ * every project and with no choice about it, so it is said on its own. While
+ * both are read the action waits, so nothing is deleted unannounced; a host
+ * that cannot say still gets the sentence, about "any" of it.
  */
 export const UninstallPlugin = ({ pluginId, name, onCancel, onConfirmed }: {
   readonly pluginId: string
@@ -25,6 +26,8 @@ export const UninstallPlugin = ({ pluginId, name, onCancel, onConfirmed }: {
 }) => {
   const store = useStore()
   const [secrets, setSecrets] = useState<{ readonly labels: readonly string[]; readonly earlier: number } | 'unknown' | null>(null)
+  /** Whether it saved data an uninstall deletes; 'unknown' when the host cannot say. */
+  const [data, setData] = useState<boolean | 'unknown' | null>(null)
   const [keep, setKeep] = useState(false)
   useEffect(() => {
     let live = true
@@ -35,6 +38,12 @@ export const UninstallPlugin = ({ pluginId, name, onCancel, onConfirmed }: {
       .then(
         found => { if (live) setSecrets(found) },
         () => { if (live) setSecrets('unknown') },
+      )
+    Promise.resolve()
+      .then(() => store.pluginDataKept(pluginId))
+      .then(
+        kept => { if (live) setData(kept ?? 'unknown') },
+        () => { if (live) setData('unknown') },
       )
     return () => { live = false }
   }, [store, pluginId])
@@ -51,10 +60,13 @@ export const UninstallPlugin = ({ pluginId, name, onCancel, onConfirmed }: {
   return (
     <ConfirmDialog title={`Uninstall ${name}?`} confirmLabel="Uninstall" tone="destructive"
       cancelLabel="Keep installed"
-      pending={secrets === null}
+      pending={secrets === null || data === null}
       onCancel={onCancel}
       onConfirm={() => onConfirmed?.(store.uninstallPlugin(pluginId, keep && stored ? { keepSecrets: true } : {}))}>
       <Text as="p">Its process stops and its copy is removed from HarnessDesk. Files it wrote elsewhere are left as they are.</Text>
+      {(data === true || data === 'unknown') && <Text as="p">
+        {data === true ? 'The data it saved' : 'Any data it saved'} in HarnessDesk is deleted too, for every project.
+      </Text>}
       {stored && <>
         <Text as="p">
           {keep

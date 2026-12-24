@@ -490,6 +490,7 @@ export interface ExtensionHost extends CapabilityRegistry {
     refused?: string
     packageDigest?: string
     update?: import('@harnessdesk/protocol').PluginUpdateReview
+    replaces?: import('@harnessdesk/protocol').PluginReplaces
     proposedApi?: readonly string[]
     secrets?: readonly { name: string; label: string; kind: string }[]
   }>
@@ -505,7 +506,9 @@ export interface ExtensionHost extends CapabilityRegistry {
   projectPlugins?(): Promise<import('@harnessdesk/protocol').ProjectPlugins | null>
   /** Pins an installed plugin in the open project's file. */
   pinToProject?(pluginId: string): Promise<import('@harnessdesk/protocol').ProjectPlugins>
-  uninstallPlugin(pluginId: string): Promise<void>
+  uninstallPlugin(pluginId: string): Promise<import('@harnessdesk/protocol').PluginUninstalled>
+  /** Whether uninstalling a plugin deletes data it saved, in any project; null when it cannot be told. */
+  pluginDataKept?(pluginId: string): Promise<boolean | null>
   /** An installed plugin's recent stderr and exits; absent where plugins run in no process of their own. */
   pluginLog?(pluginId: string): readonly string[]
 }
@@ -3177,7 +3180,8 @@ export class Host {
         const admitted = await this.#shellWorkspace(scope)
         return admitted ? consentProject(typeof admitted === 'string' ? admitted : admitted.root) : null
       },
-      openProject: async () => this.#pluginFolder === null ? null : consentProject(this.#pluginFolder),
+      openProject: async () => this.#pluginFolder === null ? null : consentProject(this.#pluginFolder.path),
+      openFolder: () => this.#pluginFolder?.path ?? null,
       modeFor: (project, plugin, action) => this.#consentPolicy.modeFor(project, plugin, action),
       record: entry => this.#consentRecord.append(entry),
     })
@@ -6888,7 +6892,16 @@ export class Host {
   #shellProject: string | null = null
   #shellCheckoutRoot: string | null = null
   /** The folder plugins were told is open: where a command that belongs to no conversation runs. */
-  #pluginFolder: string | null = null
+  #pluginFolder: { readonly path: string; readonly real: string } | null = null
+
+  #openForPlugins(folder: { readonly path: string; readonly real: string }, branch: string | null, identity: ShellProjectIdentity): void {
+    const last = this.#pluginFolder
+    this.#pluginFolder = folder
+    this.#extensions?.setWorkspace({ root: folder.path, branch, admitted: [identity.checkoutRoot, identity.project] })
+    // A link opened again can lead somewhere else by now.
+    if (last?.path !== folder.path || last.real !== folder.real) this.#commands.folderChanged()
+  }
+
 
   /** A preview may inspect the selected folder; only Start persists its admission. */
   async #teamProjectIdentity(folder: string): Promise<ShellProjectIdentity> {
@@ -10129,10 +10142,7 @@ export class Host {
     if (this.#disposed || this.#state.state.workspaces[0] !== latest) return
     this.#shellProject = identity.project
     this.#shellCheckoutRoot = identity.checkoutRoot
-    this.#pluginFolder = latest.path
-    this.#extensions?.setWorkspace({
-      root: latest.path, branch: git?.branch ?? null, admitted: [identity.checkoutRoot, identity.project],
-    })
+    this.#openForPlugins({ path: latest.path, real: folder.path }, git?.branch ?? null, identity)
   }
 
   async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']) {
@@ -10173,10 +10183,7 @@ export class Host {
     this.#shellCheckoutRoot = shellIdentity.checkoutRoot
     // A conversation here uses the folder's checkout or its project's main checkout as a fallback. Both can
     // run in the folder as opened; #shellWorkspace distinguishes a Seat's own checkout from that fallback.
-    this.#pluginFolder = described.path
-    this.#extensions?.setWorkspace({
-      root: described.path, branch: git?.branch ?? null, admitted: [shellIdentity.checkoutRoot, shellIdentity.project],
-    })
+    this.#openForPlugins({ path: described.path, real: realPath }, git?.branch ?? null, shellIdentity)
     // Fire-and-forget: opening a folder must not wait on re-pointing the
     // roster's watch, which walks every open project's ancestors afresh.
     void this.#watchProjects()

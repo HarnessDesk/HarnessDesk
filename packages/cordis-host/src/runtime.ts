@@ -89,6 +89,19 @@ export class HostRuntime {
     return this.#contextWorkspace.run(workspace, run)
   }
 
+  /** The folder open now, whatever folder the call that asks runs in. */
+  get openRoot(): string | null {
+    return this.#workspace.root
+  }
+
+  /**
+   * A command runs in the folder that was open when it started, and keeps it: the open workspace while that is still
+   * the folder, and the folder itself, its branch no longer known, once the person has opened another.
+   */
+  withFolder<T>(folder: string | null, run: () => T): T {
+    return this.#contextWorkspace.run(folder === this.#workspace.root ? this.#workspace : { root: folder, branch: null }, run)
+  }
+
   /** Records a plugin and returns the context metadata that identifies it. */
   register(
     instanceId: PluginInstanceId,

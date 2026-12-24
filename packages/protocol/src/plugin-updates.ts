@@ -9,6 +9,8 @@
  * fetches without credentials (`docs/data-boundaries.md`).
  */
 
+import type { PluginSource } from './capability.js'
+
 /** A plugin version read for ordering: its numbers, and its pre-release parts. */
 export interface PluginVersion {
   readonly parts: readonly number[]
@@ -95,6 +97,22 @@ export interface PluginUpdateReview {
    * one: the two majors, and the upgrade guide for that step.
    */
   readonly apiStep?: { readonly from: number; readonly to: number; readonly guide: string }
+}
+
+/**
+ * The installed plugin a package would replace, when it came from another
+ * place: another npm package, git repository or folder. What it saved and the
+ * secrets stored for it are kept by the plugin's id, so they pass on.
+ */
+export interface PluginReplaces {
+  /** Where the installed one came from; absent when that was not recorded. */
+  readonly source?: PluginSource
+}
+
+/** What an uninstall left. The plugin itself is gone either way. */
+export interface PluginUninstalled {
+  /** Why the data it had saved with the desk could not be removed, so that it is still there. */
+  readonly dataLeft?: string
 }
 
 /** What an update check found for one installed plugin. */

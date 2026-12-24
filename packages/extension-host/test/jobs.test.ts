@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,7 +31,7 @@ const until = async (check: () => boolean, ms = 10_000): Promise<void> => {
 }
 
 const PLUGIN = `export const plugin = {
-  name: 'clips', inject: ['shell'],
+  name: 'clips', inject: ['shell', 'commands'],
   apply(ctx) {
     ctx.jobs.define('render', {
       title: 'Render a clip',
@@ -63,6 +64,7 @@ const PLUGIN = `export const plugin = {
       title: 'Start another job',
       run: async () => (await ctx.jobs.start('note')).id,
     })
+    ctx.commands.register({ name: 'wait', description: 'Start a wait', run: async () => { await ctx.jobs.start('wait') } })
     ctx.jobs.define('wait', {
       title: 'Wait to be stopped',
       run: (_input, job) => new Promise((_resolve, reject) => {
@@ -557,4 +559,62 @@ test('the parent refuses an unleased child job request while a Flow job runs', a
   assert.equal(parent.state, 'succeeded', parent.error ?? 'the parent job failed')
   assert.match(String(parent.result), /declared Flow steps/)
   assert.equal(board.list().length, 1)
+})
+
+test('a job a command started that waited while another folder was opened fails, though both are worktrees of one project', async (t) => {
+  const { host, board, project } = await setup(t, undefined, { concurrency: 1 })
+  const other = await realpath(await mkdtemp(join(tmpdir(), 'hd-child-worktree-')))
+  t.after(() => rm(other, { recursive: true, force: true }))
+  // As the host admits a call that belongs to no conversation: to the project's main checkout, whichever worktree is open.
+  const main = join(project, '..')
+  host.setShellWorkspaceResolver(async () => ({ root: main, enterCheckout: false }))
+  host.setWorkspace({ root: project, branch: 'one', admitted: [project, main] })
+  assert.equal(await host.runCommand('wait', '', {}), true)
+  assert.equal(await host.runCommand('wait', '', {}), true)
+  const [first, second] = [...board.list()].sort((a, b) => a.createdAt - b.createdAt)
+  await until(() => board.get(first!.id)?.state === 'running')
+  assert.equal(first!.project, project, 'the record names the folder it runs in')
+  assert.equal(board.get(second!.id)?.state, 'queued')
+  host.setWorkspace({ root: other, branch: 'two', admitted: [other, main] })
+  assert.equal(board.stop(first!.id), true)
+  const ended = await board.settled(second!.id)
+  assert.equal(ended.state, 'failed')
+  assert.equal(ended.error, JOB_PROJECT_MOVED)
+})
+
+const LEAVES_PROGRAMS = `
+export const plugin = { name: 'clips', inject: ['shell', 'tools', 'fs'], apply(ctx) {
+  const answers = []
+  ctx.jobs.define('leave', {
+    title: 'Leave a program running',
+    run: async () => {
+      void ctx.shell.run('/bin/sh', ['-c', 'sleep 60 & echo $! > left.pid; wait'], { timeoutMs: 120000 })
+        .then(left => { answers.push(left); return ctx.shell.run('/usr/bin/touch', ['after.txt']) })
+        .then(after => { answers.push(after) })
+      while (!await ctx.fs.exists('left.pid') || !(await ctx.fs.read('left.pid')).trim()) await new Promise(resolve => setTimeout(resolve, 20))
+    },
+  })
+  ctx.tools.register({ name: 'answers', description: 'What its programs answered', inputSchema: {}, execute: () => JSON.stringify(answers) })
+} }
+`
+
+test('a program an installed plugin’s job started and did not wait for ends with the job, and none is started after it', { skip: process.platform === 'win32' }, async (t) => {
+  const { host, board, project, work } = await setup(t, undefined, { source: LEAVES_PROGRAMS })
+  const plugin = { id: 'clips', permissions: host.plugins().find((one) => one.identity.id === 'clips')!.permissions }
+  const job = await work.startJob(plugin, { kind: 'leave', startedBy: 'person', scope: { workspaceRoot: project } })
+  const done = await board.settled(job.id)
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  const pid = Number(await readFile(join(project, 'left.pid'), 'utf8'))
+  assert.ok(pid > 0)
+  const alive = (): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
+  const answers = async (): Promise<{ exitCode: number; stderr: string }[]> => {
+    const said = await host.invokeTool(host.list('tool').find((tool) => tool.name === 'answers')!.id, {}, { workspaceRoot: project })
+    return said.ok && said.content[0]?.type === 'text' ? JSON.parse(said.content[0].text) : []
+  }
+  await until(() => !alive())
+  let said = await answers()
+  for (const end = Date.now() + 5000; said.length < 2 && Date.now() < end; said = await answers()) await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.deepEqual(said.map((one) => one.exitCode), [-1, -1])
+  for (const one of said) assert.match(one.stderr, /was stopped with its job/)
+  assert.equal(existsSync(join(project, 'after.txt')), false)
 })

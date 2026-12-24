@@ -34,6 +34,7 @@ import {
   type PluginSecretDeclaration,
   type PluginSource,
   type PluginState,
+  type PluginUninstalled,
   type PluginUpdateReview,
   type ScopeQuery,
   type WorkspaceAdmission,
@@ -75,7 +76,7 @@ import { IosService } from './ios.js'
 import type { IosCapability } from './ios-types.js'
 import { AndroidService } from './android.js'
 import './flows.js'
-import { attachJobWiring, JobWiring, sameJobProject, type JobRunRequest, type PluginWork } from './jobs.js'
+import { attachJobWiring, JobWiring, keepsFolder, sameJobProject, type JobRunRequest, type PluginWork } from './jobs.js'
 // Defines the `config` proposal, so every process that runs a plugin offers it.
 import './config.js'
 import { requirementsRefusal } from './requirements.js'
@@ -733,11 +734,15 @@ export class ExtensionKernel implements CapabilityRegistry {
    * the person or the agent that started it, and only until its signal.
    */
   async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
-    const admission = await this.#shellScope(request.scope)
+    // A command's job keeps the folder the host recorded for it, which whoever asked for the run has just compared.
+    const folder = keepsFolder(request) ? request.scope.workspaceRoot : undefined
+    const admission = folder === undefined ? await this.#shellScope(request.scope) : { scope: request.scope, enterCheckout: true }
     sameJobProject(request.scope, admission.scope)
     const actor = request.startedBy === 'agent' ? 'agent' : request.startedBy === 'person' ? 'human' : 'plugin'
-    return this.#jobs.run({ ...request, scope: admission.scope }, signal, async (root, body) =>
-      this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => asActor(actor, () => body(this.#runtime.workspace.root ?? undefined))), admission.enterCheckout))
+    return this.#jobs.run({ ...request, scope: admission.scope }, signal, async (root, body) => {
+      const run = () => inShellWorkspace(root, () => asActor(actor, () => body(this.#runtime.workspace.root ?? undefined)))
+      return folder === undefined ? this.#runtime.withContextWorkspace(root, run, admission.enterCheckout) : this.#runtime.withFolder(folder, run)
+    })
   }
 
   #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => scope.workspaceRoot === undefined
@@ -987,6 +992,8 @@ export class ExtensionKernel implements CapabilityRegistry {
     scope: ScopeQuery,
     owner?: string,
     expected?: { readonly id: string },
+    /** The folder the command runs in, for as long as it runs: the one that is open now. */
+    folder: string | null = this.#runtime.openRoot,
   ): Promise<boolean> {
     const found = this.#store.list('command', scope).find((entry) => entry.name === name && (owner === undefined || String(entry.owner) === owner))
     if (!found || (expected && found.id !== expected.id) || toolCallSignal()?.aborted) return false
@@ -995,7 +1002,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     try {
       // A command is a person: they typed it, or pressed a control that names
       // it. An agent's slash commands go to the agent, never here.
-      await asActor('human', () => inForgeInvocation(String(found.owner), scope, () => handler(argument, scope)))
+      await this.#runtime.withFolder(folder, () => asActor('human', () => inForgeInvocation(String(found.owner), scope, () => handler(argument, scope), folder)))
     } catch (error) {
       // A command that exists and fails is not "unhandled" — it failed, and
       // the person who typed it deserves the reason, named.
@@ -1088,9 +1095,10 @@ export class ExtensionKernel implements CapabilityRegistry {
     return installed.id
   }
 
-  async uninstallPlugin(pluginId: string): Promise<void> {
+  async uninstallPlugin(pluginId: string): Promise<PluginUninstalled> {
     await this.unload(pluginId)
     await uninstall(pluginId)
+    return {}
   }
 
   /**

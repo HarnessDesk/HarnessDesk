@@ -58,7 +58,7 @@ import type {
   ScopeQuery,
 } from './capability.js'
 import type { EditorDocument, EditorEvent } from './editor.js'
-import type { PluginIndexState, PluginUpdateReview, PluginUpdatesResult } from './plugin-updates.js'
+import type { PluginIndexState, PluginReplaces, PluginUninstalled, PluginUpdateReview, PluginUpdatesResult } from './plugin-updates.js'
 import type { BoardEvidence, CeilingLevel, ProjectChecks, SeatId, SeatRecord, SessionPointer, Sha } from './evidence.js'
 import type { GoalMemoryIndex, MemoryFile, MemoryResolution, MemorySnapshot } from './memory.js'
 import type { FlowDryRun, FlowFile, FlowPermission, FlowRun, FlowSeat } from './flow.js'
@@ -3620,6 +3620,8 @@ export interface HostMethods {
       readonly packageDigest?: string
       /** When a plugin with this id is installed: only what this package changes in its grants. */
       readonly update?: PluginUpdateReview
+      /** When a plugin with this id is installed and came from another place: it takes over what that one kept. */
+      readonly replaces?: PluginReplaces
       /** The proposed APIs its manifest names; it starts only where they are allowed. */
       readonly proposedApi?: readonly string[]
       /** Labels of secrets kept from an earlier install of this id that this package would sign with again. */
@@ -3655,8 +3657,10 @@ export interface HostMethods {
    * project as it then stands.
    */
   'plugin/project/pin': { params: { readonly pluginId: string }; result: ProjectPlugins }
-  /** Removes an installed plugin, and its stored secrets unless `keepSecrets`. */
-  'plugin/uninstall': { params: { readonly pluginId: string; readonly keepSecrets?: boolean }; result: null }
+  /** Removes an installed plugin, the data it saved, and its stored secrets unless `keepSecrets`. */
+  'plugin/uninstall': { params: { readonly pluginId: string; readonly keepSecrets?: boolean }; result: PluginUninstalled }
+  /** Whether uninstalling a plugin deletes data it saved with the desk, in any project; null when it cannot be told. */
+  'plugin/data/read': { params: { readonly pluginId: string }; result: { readonly kept: boolean | null } }
   /** What an installed plugin's process wrote to stderr lately, and how it ended: its app page's Show its log. */
   /** What this desk offers plugins: the plugin API version, the services of `ctx`, and the proposals with whether each runs here. */
   'plugin/api': { params: Record<string, never>; result: PluginApiOffer }

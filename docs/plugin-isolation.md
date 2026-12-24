@@ -367,8 +367,10 @@ some other way: in a confined process there is no other way.
 
 **Where a call runs.** A tool call or a context read runs in the checkout the
 host admitted for its conversation, as the same call made by a built-in
-plugin would. A command, a hook and work outside any lease run in the open
-workspace.
+plugin would. A command keeps the folder that was open when it started, for as
+long as it runs, and a job it starts is held to that folder: with another one
+open when its turn comes, another worktree of the project included, the job
+fails and says so. A hook and work outside any lease run in the open workspace.
 
 **Android devices need a live lease.** A device acts for a conversation, so
 a `capability/call` for one is refused when it comes from startup, a timer,
@@ -377,7 +379,8 @@ or a lease that ended, whatever the plugin was granted.
 **Hosted work stops with the plugin.** A program, a request or a device
 command the host runs for a plugin is ended when that plugin's process
 exits, is turned off or is uninstalled. It does not finish for a plugin that
-is gone.
+is gone. What a job asked for ends with the job, stopped or done, and code it
+left running starts no program after that.
 
 **Secrets are used in the host, not handed over.** Secrets are the `secrets`
 proposed API, so the first check is the parent's own record of whether it gave
@@ -394,7 +397,8 @@ header or query parameter the declaration names, the request does
 not follow a redirect, and the answer the plugin gets has the credential
 replaced with `[secret]` where it appears as it is, escaped or in base64. An
 answer in a compression the host cannot undo is refused, since it could not be
-searched. What keeps a secret is the hosts it may be sent to, not the search.
+searched, and so is a request for a part of an answer (`Range`), before it is
+sent. What keeps a secret is the hosts it may be sent to, not the search.
 `ctx.secrets.describe` answers
 whether a secret is set, whose it is and its role; the value crosses to the
 plugin process only through `ctx.secrets.read`, for a secret whose declaration
@@ -643,7 +647,7 @@ record says `stopped`: how it ended is not known.
 | **Memory** | Every 5 s the host reads each plugin process's memory from the operating system on macOS and Linux. Two readings in a row over the limit, 1 GB unless the host says otherwise, and the host kills the process from its own side. The runtime's heap limit is set to the same figure, so a heap that fills between readings stops the process there too; on Windows, where the host has no reader of its own yet, that heap limit is what holds the figure. The calls and jobs in flight fail with the reason, the plugin's page says it under *Last stopped* until the plugin is turned off, updated or removed, and the crash path then takes over: a plugin stopped this way again after its restarts waits for the person, with that reason. |
 | **Silence** | Every 5 s the host asks each plugin process a question it answers from its own loop. A process that leaves six questions in a row unanswered (30 s) while the host has nothing else in flight with it is killed from the host's side, with the reason on its page, and the crash path takes over. A call or a job in flight, however long, is the plugin working, so it never counts; nor does a question that went out late because the machine slept or the host was itself held up. Its run counts as healthy only until it last answered, so a plugin that goes silent each time it starts uses up its restarts and then waits for the person. |
 | **Wedge** | A call that overruns its deadline (30 s unless the host says otherwise) gets the process killed from the host's side. The crash path then takes over. A call from the plugin's own page is answered at its deadline instead, and its handler is told to stop; the process runs on. A handler that has not ended five seconds later has its process restarted at once, logged as a call that would not stop and not counted as a crash; after three such restarts within ten minutes, the next stops the plugin until the person starts it again. |
-| **Uninstall** | The process is stopped, then the installed directory and the consent record's entry are removed. Once the directory is gone the plugin is gone, even if its entry cannot be: one left behind grants nothing new, since an install writes its own entry first. Once an uninstall begins, turning the plugin on or installing it again is refused until it ends. |
+| **Uninstall** | The process is stopped, then the installed directory and the consent record's entry are removed. Once the directory is gone the plugin is gone, even if its entry cannot be: one left behind grants nothing new, since an install writes its own entry first. What the plugin kept in its store goes too, for every project; when it cannot be removed the person is told, and an install with no copy of the plugin in place removes it first or does not go ahead. Once an uninstall begins, turning the plugin on or installing it again is refused until it ends. |
 | **Host shutdown** | Every process is asked to stop by closing its pipe. After 2 s it is killed. |
 
 Install, reload, uninstall and enable or disable of one plugin run one at a time, in the order they were asked for, so none of them acts on a plugin another has changed under it.
@@ -699,7 +703,9 @@ from everything but its own plugin process.
   pressed something in the page, which it reads from the input the page was
   given and not from the page; each press asks once, so a page cannot ask
   over and over. The answer that runs it does nothing for the first moment
-  the question is up, so a press meant for the page is not taken for a yes.
+  the question is up, so a press meant for the page is not taken for a yes. A
+  yes is for the folder that was open when the desk asked: opening another one
+  withdraws the question.
 
 **What the page cannot do:**
 - **Reach the network.** Every request that is not to its own origin is

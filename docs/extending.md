@@ -125,10 +125,10 @@ permissions: {
 granted is refused, not followed. A hop to another origin drops the request's
 `Authorization` and `Cookie` headers.
 
-A request a job makes ends when the job is stopped, whether it is still waiting
-for the answer or part of the way through it, and the call rejects. One it makes
-after that is sent as usual, so a stopped job can still cancel what it started
-elsewhere in the time it has to finish.
+A request a job makes ends when the job is stopped or returns, whether it is
+still waiting for the answer or part of the way through it, and the call
+rejects. One it makes after that is sent as usual, so a stopped job can still
+cancel what it started elsewhere in the time it has to finish.
 
 #### Bytes over the network
 
@@ -161,8 +161,8 @@ needs a few names them instead:
 {
   "id": "acme-render",
   "engines": { "harnessdesk": "^1.9" },
-  "permissions": { "shell": { "programs": ["ffmpeg", "xcrun"], "env": ["QUALITY"] } },
-  "proposedApi": ["programs"]
+  "permissions": { "shell": { "programs": ["ffmpeg", "xcrun"], "env": ["QUALITY"] }, "storage": true },
+  "proposedApi": ["programs", "jobs"]
 }
 ```
 
@@ -187,7 +187,8 @@ other program is refused, for `ctx.shell.run` and `ctx.programs.run` alike.
 - `ctx.servers` runs a command line, so it needs `shell: true`.
 
 `ctx.programs`, a [proposed API](#proposed-apis), runs a program the way long
-work needs it:
+work needs it. With the manifest above, a [job](#jobs-and-artifacts) keeps a
+picture it made in its own folder:
 
 ```ts
 async run(input, job) {
@@ -204,8 +205,10 @@ async run(input, job) {
 
 - `env` adds to the environment a `ctx.shell` program gets: up to 64
   variables and 32 KB in all.
-- `cwd` is a folder in the checkout, as it is for `ctx.shell.run`, or one in
-  the running job's own folder, which needs `storage`.
+- `cwd` is the running job's own folder or one in it, which needs `storage`, or
+  a folder in the checkout, as it is for `ctx.shell.run`, which needs
+  `workspace.read`. A program that names none runs in the open checkout, so it
+  needs `workspace.read` as well.
 - `onOutput(text, stream)` gets what the program writes while it runs, and
   `stream` is `stdout` or `stderr`. A piece is text, not a line: keep the end of
   one that stops half way. Each stream comes in order; the two are not timed
@@ -296,7 +299,9 @@ the host puts the credential is replaced, a query parameter it set there is refu
 JSON, an address or HTML does it, or in base64), the plugin sees `[secret]` in its
 place. For that the host has to be able to read the answer: it chooses which
 compression to accept itself, and refuses an answer in an encoding it cannot
-undo. An echo changed in any other way, such as one inside a compressed file, is
+undo. A signed request with a `Range` header is refused before it is sent: half
+a credential does not read as one, so ask for the whole answer and take the part
+you need. An echo changed in any other way, such as one inside a compressed file, is
 not recognised, so what keeps a credential safe is the hosts it may be sent to.
 
 `ctx.secrets.describe(name)` answers `{ set, owner, role }`: whether the person
@@ -1429,7 +1434,7 @@ up to 64 KB) and its Stop. `run` gets the job's `input`, and `job` gives:
 | --- | --- |
 | `job.progress(fraction, message?)` | How far along, 0 to 1, or `null` when you cannot say |
 | `job.log(line)` | A line in the job's log |
-| `job.signal` | Aborts when someone presses Stop or the desk shuts down; a program the job runs through `ctx.shell` is ended with it, along with everything that program started, and your own waits should listen for it |
+| `job.signal` | Aborts when someone presses Stop or the desk shuts down; your own waits should listen for it. A program the job runs through `ctx.shell` or `ctx.programs`, with everything it started, and a request still under way end then, and also when `run` returns, so wait for what you still need. After either, a program you ask for is not started: it answers `exitCode: -1` |
 | `job.workDir` | A folder the desk made for this job alone, removed when it ends. Your own code writes there with [`ctx.fs`](#data-and-files) |
 | `job.project` | The project the job was started in (for one your page or your own background work started, the one open then), or `null` |
 | `job.artifacts.put(spec)` | Keeps a file this job made (below) |
@@ -1599,7 +1604,8 @@ await ctx.store.delete('run:12')
   and then set the same key do not wait for each other, and the last one wins.
 - It is a file in the desk's data folder, in plain text. Do not keep a
   credential there: that is what [secrets](#secrets) are for.
-- Uninstalling the plugin removes it. Turning it off or updating it does not.
+- Uninstalling the plugin removes it, for every project, and the question about
+  uninstalling says so. Turning it off or updating it does not.
 
 **`files`** adds bytes and folders to `ctx.fs`, and `ctx.files`:
 
@@ -1789,13 +1795,17 @@ publish.onclick = async () => {
   saying that the plugin does not say whether it can be undone.
 - `run` resolves to `true` when the command ran and `false` when it did not:
   the person said no, or the question closed. It rejects, with the reason,
-  when it could not be asked or when the command failed.
+  when it could not be asked, when the command failed, or when the page is
+  closed first, since a command already allowed runs on.
 - Call it from a click or a key. The desk asks only within five seconds of a
   press in the page, once for each press, and one question at a time. It sees
   the press itself, so a click the page makes up does not count.
 - The answer is for that one time. A step the person set to act without asking
   still asks when a page starts it, and a step they turned off in the open
   project is refused.
+- It runs in the folder that was open when the desk asked, for as long as it
+  runs. Opening another folder first, another worktree of the project included,
+  closes the question.
 - The command runs as the person's own, in no conversation, and the desk's
   record keeps the answer with the command and its argument. Install shows the
   grant as **Ask you, from its own screen, to run /publish**.
@@ -2294,6 +2304,9 @@ compares with the manifest you agreed to; an installed copy whose manifest is
 no longer that one gets every grant listed instead. A version made for a
 newer major plugin API links to that step's upgrade guide in
 `docs/plugin-api/upgrades/`. **Update from source** shows the same dialog.
+A package with the same id from another place takes over what the installed one
+saved and the secrets stored for it, so the dialog names both places first and
+says so.
 What is installed is the package the dialog showed, held to its package
 digest. For git, the install fetches the reviewed commit by SHA, even when
 its tag moves. If npm's `latest` now serves different bytes, install
@@ -2775,7 +2788,8 @@ assert.equal(await page.press(() => page.app.run('publish', 'launch cut')), true
 
 `page.desk({ scheme: 'dark' })` and `page.desk({ online: false })` change what the
 page hears through `onDesk`, `page.get(address)` loads a file of the page's folder
-as the page would, and `page.closed` says why the desk closed it, if it did. What
+as the page would, and `page.closed` says why the desk closed it, if it did. After
+`page.close()`, whatever `page.app` still waits for rejects. What
 only a browser shows, such as the layout, needs the app.
 
 `agent.tape()` turns a sitting into a recording, and `agent.replay(tape)` plays

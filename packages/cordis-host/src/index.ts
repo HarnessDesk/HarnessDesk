@@ -10,7 +10,7 @@ export type { PreparedSignIn } from './browser-sign-in.js'
 export type { PictureEngine, Comparison } from './pictures.js'
 export type { ServerEngine, ServerRequest } from './servers.js'
 export { ArtifactStore, artifactKindOf, artifactMimeType, readRetention, type ArtifactPutRequest } from './artifact-store.js'
-export { PluginStore, PLUGIN_STORE_LIMITS, STORE_PROPOSAL, clearPluginStore, setPluginStore, type PluginStoreOptions, type StoreApi } from './plugin-store.js'
+export { PluginStore, PLUGIN_STORE_LIMITS, STORE_PROPOSAL, clearPluginStore, pluginStoreHolds, setPluginStore, type PluginStoreOptions, type StoreApi } from './plugin-store.js'
 export { FILES_PROPOSAL, type FilesApi } from './files.js'
 export { BINARY_BYTES_LIMIT, BINARY_PROPOSAL, type BinaryApi, type BinaryRequestInit, type BinaryResponse } from './binary.js'
 export type { ProgramOutput, ProgramStream } from './program-output.js'
@@ -28,6 +28,8 @@ export {
   jobForAgent,
   JOB_PROJECT_MOVED,
   pluginIdOf,
+  commandJobScope,
+  keepsFolder,
   sameJobProject,
   type ArtifactPut,
   type ArtifactPutSpec,

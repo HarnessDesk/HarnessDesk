@@ -46,6 +46,21 @@ const probePlugin = {
   },
 } as unknown as HarnessPlugin
 
+/** A command that says where it is, waits for `go`, and says it again. */
+const slowCommand = (say: (where: string) => void, go: Promise<void>) => ({
+  manifest: { id: 'slow', name: 'Slow', permissions: { workspace: { read: true }, shell: true } },
+  plugin: {
+    name: 'slow', inject: ['commands', 'fs', 'workspace', 'harness', 'shell'],
+    apply(ctx: HarnessContext) {
+      const where = async () => {
+        const { stdout } = await ctx.shell.run(process.execPath, ['-e', 'process.stdout.write(process.cwd())'])
+        say([basename(ctx.workspace.root ?? ''), ctx.workspace.branch, basename(ctx.harness.workspaceRoot ?? ''), await ctx.fs.read('brief.md'), basename(stdout)].join(' '))
+      }
+      ctx.commands.register({ name: 'slow', description: '', run: async () => { await where(); await go; await where() } })
+    },
+  },
+}) as unknown as HarnessPlugin
+
 const probing = async (kernel: ExtensionKernel) => {
   await kernel.load(probePlugin)
   await settle()
@@ -173,4 +188,25 @@ test('a call admitted to the checkout of the open folder runs in that folder as 
   assert.deepEqual(await answer(other), { root: 'other', harness: 'other', branch: null, brief: 'other brief', names: ['brief.md', 'only-other.md'], hasOne: false })
   admitted = other
   assert.equal((await answer(undefined)).root, 'other')
+})
+
+test('a command keeps the folder it started in when the person opens another one while it runs', async (t) => {
+  const root = await folders(t, 'one', 'two')
+  const [one, two] = [join(root, 'one'), join(root, 'two')]
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  const said: string[] = []
+  let go = (): void => {}
+  await kernel.load(slowCommand((where) => { said.push(where) }, new Promise((resolve) => { go = resolve })))
+  await settle()
+  // Two worktrees of one repository: each is admitted for the other's conversations, by the main checkout they share.
+  kernel.setWorkspace({ root: one, branch: 'one', admitted: [one, root] })
+  const running = kernel.runCommand('slow', '', {})
+  while (said.length === 0) await settle()
+  kernel.setWorkspace({ root: two, branch: 'two', admitted: [two, root] })
+  go()
+  assert.equal(await running, true)
+  assert.deepEqual(said, ['one one one one brief one', 'one one one one brief one'])
+  assert.equal(await kernel.runCommand('slow', '', {}), true)
+  assert.equal(said.at(-1), 'two two two two brief two', 'the next one runs in the folder open now')
 })

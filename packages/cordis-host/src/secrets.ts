@@ -459,6 +459,16 @@ const assertCarriesSafely = (url: string): void => {
   throw new Error(`A request that carries a secret goes over https: ${parsed.protocol}//${parsed.host} was not sent.`)
 }
 
+/**
+ * An answer is searched for the credential before the plugin sees it, which needs the whole of it: a part that starts or
+ * ends inside an echo does not read as one. Refused rather than left out, so nobody takes the whole for the part.
+ */
+const assertWholeAnswer = (headers: Readonly<Record<string, string>> | undefined): void => {
+  if (Object.keys(headers ?? {}).some((name) => name.toLowerCase() === 'range')) {
+    throw new Error('A signed request is for the whole answer, which is searched for the credential first: leave out its Range header.')
+  }
+}
+
 /** The stored value for a declaration, or a refusal saying what to do. */
 const storedValue = async (pluginId: string, declared: PluginSecretDeclaration): Promise<PluginSecretValue> => {
   if (!vault) throw noVault()
@@ -483,7 +493,7 @@ const withQuery = (url: string, name: string, value: string): string => {
  *
  * In this order, so nothing is read before every check has passed: the
  * `secrets` proposal, the secret's declaration, the network grant, the secret's own
- * hosts, https (or loopback). Redirects are returned to the plugin rather than followed, so the
+ * hosts, https (or loopback), and no part of an answer asked for. Redirects are returned to the plugin rather than followed, so the
  * secret goes to the host that was checked and to no other. `read` turns the
  * answer into what the plugin gets, with the strings to take out of it.
  */
@@ -500,6 +510,7 @@ export const signedExchange = async <T>(
   const pluginId = pluginIdOf(owner)
   const declared = owner.gate.assertSecretHost(auth.secret, url)
   assertCarriesSafely(url)
+  assertWholeAnswer(init.headers)
   return withDeadline(init.timeoutMs, stopped, async (signal) => {
     let hidden: readonly string[] = []
     try {

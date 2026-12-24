@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { CommandConsent, ExtensionKernel, PermissionGate } from '@harnessdesk/cordis-host'
+import { CommandConsent, ExtensionKernel, JOB_PROJECT_MOVED, PermissionGate } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { NO_PERMISSIONS, PHONE_CARD_ASK_MS, SCREEN_ARGUMENT_CHARS, type CommandContribution, type ConsentMode, type ConsentRecordEntry, type PluginAction, type PluginPermissions, type ScopeQuery } from '@harnessdesk/protocol'
 import { Host, StateStore } from '../src/index.js'
@@ -28,6 +30,7 @@ const fixture = (options: { readonly permissions?: Partial<PluginPermissions>; r
     action: options.action ?? PUBLISH,
     mode: undefined as ConsentMode | undefined,
     project: null as string | null,
+    folder: null as string | null,
     now: 1_000_000,
     ran: [] as { readonly name: string; readonly argument: string; readonly scope: ScopeQuery }[],
     records: [] as ConsentRecordEntry[],
@@ -49,6 +52,7 @@ const fixture = (options: { readonly permissions?: Partial<PluginPermissions>; r
     // As the host has it: a call in no conversation belongs to no conversation's project.
     projectOf: async scope => scope.sessionId ? '/work/another' : null,
     openProject: async () => state.project,
+    openFolder: () => state.folder,
     modeFor: async project => project === state.project ? state.mode : undefined,
     record: async entry => { state.records.push(entry) },
     onClosed: ask => state.closed.push(ask),
@@ -144,6 +148,25 @@ test('opening another project before the answer takes the question back', async 
   assert.deepEqual(f.state.ran, [])
 })
 
+test('opening another worktree of the same project before the answer takes the question back, and coming back does not return it', async () => {
+  const f = fixture()
+  // Two worktrees of one repository share one table of steps, so the project alone does not tell them apart.
+  f.state.project = '/work/acme'
+  f.state.folder = '/work/acme-one'
+  const first = await f.ask('publish')
+  f.state.folder = '/work/acme-two'
+  await assert.rejects(f.answer(first.ask!.ask, true), /changed/)
+  assert.deepEqual(f.state.ran, [])
+
+  f.state.folder = '/work/acme-one'
+  const second = await f.ask('publish')
+  f.commands.folderChanged()
+  assert.deepEqual(f.state.closed, [first.ask!.ask, second.ask!.ask], 'the question closes when the folder changes, not at the answer')
+  await assert.rejects(f.answer(second.ask!.ask, true), /no longer waiting/)
+  assert.deepEqual(f.state.ran, [])
+  assert.deepEqual(f.state.records.map(entry => [entry.answer, entry.by, entry.reason]).at(-1), ['withdrawn', 'host', 'another folder was opened before the answer'])
+})
+
 test('a question whose page went away is written down as withdrawn, not as the person’s no', async () => {
   const f = fixture()
   const { ask } = await f.ask('publish')
@@ -226,4 +249,106 @@ test('on the desk itself: only a granted command is asked about, and a step turn
   const again = await ask('publish')
   assert.deepEqual(await host.call('command/answer', { ask: again.ask!.ask, yes: true }), { handled: true })
   assert.deepEqual(await ran(), { ok: true, content: [{ type: 'text', text: 'publish launch cut' }] })
+})
+
+test('on the desk itself, with two worktrees of one repository: a screen’s command runs in the one it was approved in, for as long as it runs', async t => {
+  const root = await realpath(tempDir('hd-screen-worktrees-'))
+  const main = join(root, 'acme'), one = join(root, 'one'), two = join(root, 'two')
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', ...args], { cwd: main })
+  await mkdir(main)
+  git('init', '-q', '-b', 'main')
+  await writeFile(join(main, 'where.txt'), 'main')
+  git('add', '.'); git('commit', '-q', '-m', 'one')
+  for (const [branch, folder] of [['one', one], ['two', two]] as const) {
+    git('worktree', 'add', '-q', '-b', branch, folder)
+    await writeFile(join(folder, 'where.txt'), branch)
+  }
+  const directory = join(root, 'plugins', 'studio')
+  await mkdir(join(directory, 'app'), { recursive: true })
+  await writeFile(join(directory, 'app', 'index.html'), '<!doctype html>')
+  await writeFile(join(directory, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'studio', name: 'Studio', version: '1.0.0', main: './index.js',
+    permissions: { app: true, appCommands: ['publish'], shell: true, workspace: { read: true, write: true } },
+    app: { entry: 'app/index.html' }, proposedApi: ['app', 'jobs'],
+  }))
+  // It says where it is before and after the person opens the other worktree, by every way it has of reaching a folder.
+  await writeFile(join(directory, 'index.js'), `export const plugin = { name: 'studio', inject: ['commands', 'tools', 'fs', 'shell', 'workspace'], apply(ctx) {
+    const said = []
+    const come = async (name) => {
+      for (const end = Date.now() + 10_000; !await ctx.fs.exists(name);) {
+        if (Date.now() > end) throw new Error(name + ' never came')
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+    }
+    const where = async () => {
+      const { stdout } = await ctx.shell.run(process.execPath, ['-p', 'require("fs").readFileSync("where.txt", "utf8")'])
+      said.push([ctx.workspace.root.split('/').pop(), await ctx.fs.read('where.txt'), stdout.trim()].join(' '))
+    }
+    ctx.jobs.define('render', { title: 'Render', run: async (_input, job) => {
+      job.log(job.project.split('/').pop() + ' ' + await ctx.fs.read('where.txt'))
+      await come('render.go')
+      job.log('then ' + await ctx.fs.read('where.txt'))
+    } })
+    ctx.commands.register({ name: 'publish', description: 'publish', run: async (argument) => {
+      if (argument === 'render') { said.push((await ctx.jobs.start('render')).id); return }
+      await where()
+      await ctx.fs.write('publish.started', '')
+      await come('publish.go')
+      await where()
+      await ctx.fs.write('published.txt', 'yes')
+      await ctx.jobs.start('render').then(() => said.push('started'), error => said.push(error.message))
+    } })
+    ctx.tools.register({ name: 'said', description: 'What it said', inputSchema: {}, execute: () => said.splice(0).join('\\n') })
+  } }`)
+  const extensions = new SupervisedExtensionHost(new ExtensionKernel(), { env: { HARNESSDESK_PLUGINS: join(root, 'plugins') }, proposedApiAllowed: () => true })
+  const host = new Host({ logger: silent, state: new StateStore(join(root, 'state', 'state.json')), builtinAgents: tempDir('hd-screen-builtins-'), catalogRefreshMs: 0, extensions })
+  const closed: string[] = []
+  host.addBroadcaster(notification => { if (notification.method === 'command/questionClosed') closed.push(notification.params.ask) })
+  t.after(async () => { await host.dispose(); await extensions.dispose() })
+  await extensions.loadInstalledPlugins()
+  await host.start()
+  await host.call('workspace/open', { path: one })
+  const owner = String(extensions.plugins().find(plugin => plugin.identity.id === 'studio')!.instanceId)
+  const ask = async (argument = '') => (await host.call('command/run', { name: 'publish', argument, owner, screen: true })).ask!.ask
+  const said = async (): Promise<string[]> => {
+    const result = await extensions.invokeTool(extensions.list('tool').find(tool => tool.name === 'said')!.id, {}, {})
+    return result.ok && result.content[0]?.type === 'text' ? result.content[0].text.split('\n') : []
+  }
+  const until = async (check: () => Promise<boolean> | boolean) => {
+    for (const end = Date.now() + 10_000; !await check();) {
+      if (Date.now() > end) throw new Error('timed out waiting')
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+  }
+
+  // Switched before the answer: the question goes, and nothing runs in either.
+  const early = await ask()
+  await host.call('workspace/open', { path: two })
+  assert.deepEqual(closed, [early])
+  await assert.rejects(host.call('command/answer', { ask: early, yes: true }), { wireCode: 'askGone' })
+  assert.equal(existsSync(join(one, 'publish.started')) || existsSync(join(two, 'publish.started')), false)
+
+  // Opening the folder that is open already is no change.
+  await host.call('workspace/open', { path: one })
+  const asked = await ask()
+  await host.call('workspace/open', { path: one })
+  const running = host.call('command/answer', { ask: asked, yes: true })
+  await until(() => existsSync(join(one, 'publish.started')))
+  // Switched while it runs: what it does next is still done where it was approved.
+  await host.call('workspace/open', { path: two })
+  await writeFile(join(one, 'publish.go'), '')
+  await running
+  assert.deepEqual(await said(), ['one one one', 'one one one', JOB_PROJECT_MOVED], 'and it starts no job, which would run in the other')
+  assert.equal(existsSync(join(two, 'published.txt')), false)
+  assert.equal(existsSync(join(one, 'published.txt')), true)
+
+  // A job it starts keeps the folder as well.
+  await host.call('workspace/open', { path: one })
+  await host.call('command/answer', { ask: await ask('render'), yes: true })
+  const [job] = await said()
+  const log = async () => (await host.call('jobs/read', { jobId: job! })).log
+  await until(async () => (await log()).includes('one one'))
+  await host.call('workspace/open', { path: two })
+  await writeFile(join(one, 'render.go'), '')
+  await until(async () => (await log()).includes('then one'))
 })

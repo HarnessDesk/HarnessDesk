@@ -68,6 +68,7 @@ export class Commands {
       run: (command, argument, scope) => host.runCommand(command.name, argument, scope, String(command.owner), command),
       projectOf: async (scope) => scope.sessionId ? project : null,
       openProject: async () => project,
+      openFolder: () => project,
       // Nobody has set a step to anything: each is as its manifest has it, as on a new desk.
       modeFor: async () => undefined,
       record: async () => {},

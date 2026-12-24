@@ -36,6 +36,16 @@
     const deskListeners = new Set()
     const desk = { online: true, scheme: window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' }
     const send = (message) => port.postMessage(JSON.stringify(message))
+    // The desk let go of the page: nothing it still waits for will be answered. A command it asked for may have been
+    // allowed already and run on, so that is an error too rather than the `false` of one that did not run.
+    let closed = false
+    port.addEventListener('close', () => {
+      closed = true
+      const left = [...waiting.values()]
+      waiting.clear()
+      for (const call of left) call.reject(new Error('This screen was closed before its answer came.'))
+    })
+    const CLOSED = 'This screen is closed.'
     port.onmessage = ({ data }) => {
       let message
       try { message = JSON.parse(data) } catch { return }
@@ -64,6 +74,10 @@
       call: (method, params) => new Promise((resolve, reject) => {
         if (typeof method !== 'string' || !METHOD.test(method)) {
           reject(new Error('A method is a name of letters, digits and _ . : - that starts with a letter, at most 64 long.'))
+          return
+        }
+        if (closed) {
+          reject(new Error(CLOSED))
           return
         }
         const id = next++
@@ -101,6 +115,10 @@
         }
         if (typeof argument !== 'string' || argument.length > ARGUMENT_LIMIT) {
           reject(new Error(`A command’s argument is text of at most ${ARGUMENT_LIMIT} characters, so the person can read it all.`))
+          return
+        }
+        if (closed) {
+          reject(new Error(CLOSED))
           return
         }
         const id = next++

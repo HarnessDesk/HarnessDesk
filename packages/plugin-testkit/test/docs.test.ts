@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { manifestActionsProblem, parseManifest } from '@harnessdesk/cordis-host'
+
+import { startKit } from '../src/index.js'
 
 /**
  * Every manifest the documentation shows is one the manifest reader accepts.
@@ -71,4 +75,29 @@ test('a manifest example the reader would refuse is caught, with where it is', (
     () => parseManifest({ id: 'acme.release' }, { path: 'docs/extending.md:1', directory: REPO, source: { kind: 'local', path: REPO } }),
     /docs\/extending\.md:1.*id must be lowercase letters, digits, and hyphens/,
   )
+})
+
+test('the guide’s program example runs with the manifest beside it', { skip: process.platform === 'win32' }, async (t) => {
+  const guide = readFileSync(join(REPO, 'docs', 'extending.md'), 'utf8')
+  const section = guide.slice(guide.indexOf('#### Running programs'), guide.indexOf('#### Secrets'))
+  const manifest = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(section)![1]!) as Record<string, unknown>
+  const run = /```ts\n(async run\(input, job\)[\s\S]*?)\n```/.exec(section)![1]!
+  const folder = await mkdtemp(join(tmpdir(), 'hd-guide-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  await writeFile(join(folder, 'harnessdesk.plugin.json'), JSON.stringify({ name: 'Acme Render', version: '1.0.0', main: './index.js', ...manifest }))
+  await writeFile(join(folder, 'index.js'), `export const plugin = { name: 'acme-render', inject: [], apply(ctx) {
+    ctx.jobs.define('poster', { title: 'Poster', ${run} })
+  } }`)
+  const kit = await startKit({ programs: { ffmpeg: async ({ args, cwd }, env) => {
+    await writeFile(join(cwd, args.at(-1)!), `${args[1]} at ${env['QUALITY']}`)
+    return { stdout: 'one frame\n' }
+  } } })
+  t.after(() => kit.dispose())
+  await kit.load(folder)
+  const id = await kit.startJob('poster', { source: 'launch.mov' })
+  const done = await kit.settled(id)
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  assert.match(await kit.jobLog(id), /one frame/)
+  const [poster] = kit.artifacts({ job: id })
+  assert.equal((await kit.readArtifact(poster!.id)).toString(), 'launch.mov at high')
 })

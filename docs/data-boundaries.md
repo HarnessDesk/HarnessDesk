@@ -74,7 +74,8 @@ between runs. They are in `plugin-store/` in the same state folder: one folder
 for each plugin and one file for each project, readable only by the account
 that runs the desk, in plain text and up to 4 MB. No call gives them to
 another plugin, an agent or the window, nothing sends them anywhere, and
-uninstalling the plugin removes them. They are files, so an open project that
+uninstalling the plugin removes them, which the question about it says. The
+window can ask only whether there are any. They are files, so an open project that
 contains the state folder, such as the home folder, contains them too. A file
 that cannot be read is copied aside beside it before a new one is started.
 
