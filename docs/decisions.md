@@ -10878,13 +10878,16 @@ one. What comes back is what a locked host can do.
   includes one from another machine or container, so a host whose container was
   killed may still need the lock removed by hand. A number that is free here is
   taken over, as before.
-- **Another boot is proof only on a disk that one machine mounts at a time.** Two
-  machines made from one image can have the same id, and their boots differ while
-  both run. So the old host and the new one must both have had the folder on ext,
-  XFS, Btrfs, ZFS or F2FS. One side is not enough, because a disk that is local
-  here can be shared from here.
-- **Not told apart:** a machine cloned while it runs, and a container that shares
-  its host's process and time namespaces and has the same machine id.
+- **Another boot is proof only when both hosts had the lock on a disk of their own.**
+  Two machines made from one image can have the same id, and their boots differ
+  while both run. So each host asks its own kernel by which file system the lock
+  file it has open is mounted, and only ext, XFS, Btrfs, ZFS and F2FS count, which
+  one machine mounts at a time. The old host's answer is in its lock. One side is
+  not enough, because a disk that is local here can be shared from here, and the
+  type a folder reports is not asked, because a file server can pass on its own.
+- **Not told apart:** a machine cloned while it runs, a container that shares its
+  host's process and time namespaces and has the same machine id, and a host that
+  was frozen and restored in place, which keeps its number and has a new start.
 - **Still for a hand:** a cut while the lock is being written, or while an old one
   is being taken over. Both are short, and neither is guessed at.
 - **Rejected:** turning it on at install. A program that starts by itself on
