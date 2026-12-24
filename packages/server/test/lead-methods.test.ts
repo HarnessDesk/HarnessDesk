@@ -2093,6 +2093,24 @@ test('turning the limit Off releases a thread held only by an unreadable cost, a
   } finally { s.controls.close() }
 })
 
+test('turning the limit Off does not end a wait for another reason that lands while the setting is saved', async () => {
+  const s = await rig({ configured: true, service: { async send() { return { status: 'refused', reason: 'lead-management-paused' } } } })
+  try {
+    await s.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'goal-1', executionId: 'run-1' })
+    await s.call('lead/thread/send', { idempotencyKey: 'send-1', text: 'Re-plan it' })
+    await s.controls.idle()
+    assert.equal(s.journal.state.managementReason, 'lead-budget-unknown')
+    const save = s.journal.setSpendLimit.bind(s.journal)
+    // The Lead's process ends again just after the setting is stored, and before the thread is let go on.
+    let exited: Promise<void> | undefined
+    s.journal.setSpendLimit = async (...args) => { await save(...args); exited = s.journal.setManagementPhase('waiting-for-user', 'lead-child-exited-again') }
+    await s.controls.setSpendLimit({ usdMicros: null, expectedRevision: s.journal.state.seq })
+    await exited
+    assert.equal(s.journal.state.phase, 'waiting-for-user')
+    assert.equal(s.journal.state.managementReason, 'lead-child-exited-again')
+  } finally { s.controls.close() }
+})
+
 test('turning the limit Off keeps a thread that a request with no known outcome still holds', async () => {
   const s = await rig({ configured: true, service: { async send() { return { status: 'refused', reason: 'lead-management-paused' } } } })
   try {

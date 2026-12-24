@@ -10826,9 +10826,11 @@ and Usage are where the desk reports cost.
 - **A failure sentence says what happened and what to do.** It no longer says
   what the try cost, which the 2026-12-10 entry on failed requests had it do.
   The ledger counts each try as before.
-- **A limit set while workers run is checked at once.** The desk reads their
-  cost when the person saves the limit, so a cost it cannot read stops the
-  goal then, not at the next reading.
+- **A limit set while workers run is checked at once.** Whether it is set in
+  Settings, in the goal's Limits or with a card, the desk starts reading their
+  cost as it is saved, so a cost it cannot read stops the goal then, not at
+  the next reading. Nothing waits for that reading, the person's Stop least
+  of all.
 - **Turning the limit Off releases what only the limit held.** A thread that
   waited because a cost was unreadable goes on, and a message left unanswered
   keeps its Resume, since saving a setting should not itself send a model

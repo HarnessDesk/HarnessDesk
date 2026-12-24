@@ -185,7 +185,10 @@ export class LeadControls {
     throw leadRefusal('lead-operation-refused')
   }
   #queue<T>(operation: () => Promise<T>): Promise<T> {
-    const next = this.#tail.then(operation).catch(error => {
+    const next = this.#tail.then(async () => {
+      const uncapped = this.#uncapped()
+      try { return await operation() } finally { if (uncapped && !this.#uncapped()) this.#readNewLimit() }
+    }).catch(error => {
       // Provider, cipher and validation errors may contain user input. Only closed codes leave this owner.
       const code = (error as { wireCode?: unknown })?.wireCode
       if (typeof code === 'string' && (LEAD_CONTROL_REFUSALS as readonly string[]).includes(code)) throw leadRefusal(code as LeadControlRefusal)
@@ -193,6 +196,17 @@ export class LeadControls {
     })
     this.#tail = next.catch(() => {})
     return next
+  }
+  #uncapped(): boolean {
+    const budget = this.options.journal.state.budget
+    return !!budget && leadNoSpendLimit(budget.caps.usdMicros)
+  }
+  /** Without a limit an unreadable cost held nothing. A goal that has just been given one, from Settings, its own Limits
+   * or a card, has to know it now, not at the next reading. Nobody waits for the reading: a slow one never holds the
+   * person's Stop, which takes its turn in the same queue. */
+  #readNewLimit(): void {
+    if (this.#closed) return
+    void Promise.resolve().then(() => this.options.meterSpend?.()).catch(() => { /* The next round and the Lead's own requests still check the ledger. */ })
   }
   #expectRevision(revision: number): void {
     if (!leadDecisionRevisionMatches(this.options.journal.state, revision)) throw leadRefusal('lead-revision-stale')
@@ -738,13 +752,11 @@ export class LeadControls {
   setSpendLimit(value: LeadSpendLimitSet): Promise<LeadWindowProjection> { return this.#queue(async () => {
     const input = parseLeadSpendLimitSet(value)
     await this.options.journal.setSpendLimit(input.usdMicros, input.expectedRevision, this.options.now(), this.options.stopEffects)
-    // Without a limit an unreadable cost held nothing. A limit set while workers run has to know it now, not at the next reading.
-    if (input.usdMicros !== null) try { await this.options.meterSpend?.() } catch { /* The next round and the Lead's own requests still check the ledger. */ }
     // Turned Off, an unreadable cost holds nothing more: a thread that waited on it alone goes on. The setting asks the
-    // model nothing itself, so a message left unanswered keeps its Resume.
-    const state = this.options.journal.state
-    if (input.usdMicros === null && state.managementReason === 'lead-budget-unknown' && !leadBudgetWorkHeld(state.budget, this.options.now()) && this.#wayOut(state) === 'resume')
-      await this.options.journal.resume()
+    // model nothing itself, so a message left unanswered keeps its Resume. Asked again once earlier writes are in: a
+    // wait for another reason that landed meanwhile is not this one's to end.
+    const costOnly = (state: LeadState) => state.managementReason === 'lead-budget-unknown' && !leadBudgetWorkHeld(state.budget, this.options.now()) && this.#wayOut(state) === 'resume'
+    if (input.usdMicros === null && costOnly(this.options.journal.state)) await this.options.journal.resume(undefined, false, undefined, costOnly)
     return this.#projection()
   }) }
   /** A schedule slot redeems only a previously person-approved contract, and gets

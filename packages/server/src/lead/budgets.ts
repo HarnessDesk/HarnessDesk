@@ -285,7 +285,8 @@ export class LeadBudgets implements FlowLeadGuard {
       source: 'worker-samples', sourceIds: [source], goalId: budget.goalId!, executionIds: budget.executionIds,
       quality: complete ? 'known' : 'unknown', usdMicros: total === null ? null : Math.min(LEAD_LIMITS.maxUsdMicros, total) })
     // Under a limit, unknown spend stops work that can still spend. Once every run has ended, the Lead's own refusal to spend is enough.
-    const live = runs.some(one => one.state === 'running' || one.state === 'stalled')
+    // The runs are read again here: one may have ended while the usage read was out.
+    const live = this.port.runs().some(one => one.lead?.logicalGoalId === id && (one.state === 'running' || one.state === 'stalled'))
     const ledger = journal.state.budget!
     if (!complete && live && !ledger.stop && !leadNoSpendLimit(ledger.caps.usdMicros)) await journal.updateBudget({ version: 1, type: 'stop', now, reason: 'unknown-spend' })
     return false

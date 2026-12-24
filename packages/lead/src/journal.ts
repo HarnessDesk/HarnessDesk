@@ -550,7 +550,9 @@ export class LeadJournal {
     if (this.#state.phase === phase && this.#state.managementReason === reason) return
     await this.#append({ type: 'management', phase, reason })
   }) }
-  resume(expectedRevision?: number, unanswered = false, committed?: () => void): Promise<void> { return this.#queue(async () => {
+  /** `still` is asked once every earlier write is in: when it says no, another decision came first and nothing is written. */
+  resume(expectedRevision?: number, unanswered = false, committed?: () => void, still?: (state: LeadState) => boolean): Promise<void> { return this.#queue(async () => {
+    if (still && !still(this.#state)) return
     this.#expectRevision(expectedRevision)
     if (this.#state.cards.some(card => card.type === 'plan' && !this.#state.decidedCards.includes(`${card.id}:${card.revision}`)))
       throw Object.assign(new Error('lead-plan-pending'), { wireCode: 'lead-plan-pending' })
