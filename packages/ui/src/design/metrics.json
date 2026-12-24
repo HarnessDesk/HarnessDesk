@@ -236,7 +236,7 @@
     "text": 14,
     "weight": "400",
     "line": 20,
-    "pad": "1 1 1 1",
+    "pad": "2 2 2 2",
     "radius": 8
   },
   "badge/tabs-list/variant/line": {
@@ -256,7 +256,7 @@
     "radius": 0
   },
   "badge/tabs-trigger/size/icon": {
-    "h": 30,
+    "h": 28,
     "text": 13,
     "weight": "400",
     "line": 20,

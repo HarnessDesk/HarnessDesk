@@ -8,8 +8,9 @@ for (const theme of ['light', 'dark'] as const) {
     const pre = markdown.locator('pre.shiki')
     await expect(pre).toBeVisible()
     expect(await pre.evaluate((node: HTMLElement) => node.style.backgroundColor)).toBe('')
-    const plateFill = await markdown.locator('[data-code-block]').evaluate((node) => getComputedStyle(node).backgroundColor)
-    await expect(pre).toHaveCSS('background-color', plateFill)
+    // The plate paints the fill and draws its edge inside itself, so a fill here would cover the edge.
+    await expect(pre).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(markdown.locator('[data-code-block]')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     const diff = page.getByTestId('diff-sample')
     const gutters = diff.locator('td[class*="_gutter_"]')
     expect(await gutters.count()).toBeGreaterThan(0)
