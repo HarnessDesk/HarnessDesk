@@ -140,10 +140,10 @@ export const SideBySide = ({
   /* A tile never claims the keyboard that what encloses the grid says is
      elsewhere; it can only narrow it to one tile. */
   const keyboardAbove = useContext(KeyboardHereContext) !== false
-  /* What a browser tile ends above. The message box's own height counts as it
-     changes; the lines and cards over it, which come and go with every turn,
-     take space at once and give it back late, so a live page is not resized
-     for each of them. */
+  /* What the bottom row of a two-row grid is made taller by, when a browser
+     sits in it. The message box's own height counts as it changes; the lines
+     and cards over it, which come and go with every turn, take space at once
+     and give it back late, so a live page is not resized for each of them. */
   const clearance = room.box + useHeldHeight(room.dock - room.box, OVER_BOX_HELD_MS)
   const fitting = displayFor(state, width)
   const fittingRows = Math.ceil(fitting.shown.length / fitting.columns)
@@ -294,7 +294,7 @@ export const SideBySide = ({
     Array.from({ length: count }, () => 'minmax(0, 1fr)').join(' var(--hd-space-px) ')
   // The bottom track includes the dock's clearance, leaving equal usable
   // tile heights instead of taking all that space from half-height tiles. A
-  // browser there ends above the dock, so its row is sized by what it clears.
+  // live page there resizes with its row, so its row takes the held clearance.
   const browserAtBottom = shown.shown.some((key, at) => Math.floor(at / columns) === rows - 1 && state.modes[key] === 'browser')
   const clear = browserAtBottom ? 'var(--browser-clear-h, var(--composer-h, 0px))' : 'var(--composer-h, 0px)'
   const gridStyle = {
