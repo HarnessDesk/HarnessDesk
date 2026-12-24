@@ -11043,3 +11043,36 @@ a browser that only reads.
   opened on the wrong link, the code names its kind, and the code still works.
 - **Rejected:** telling a device of an unknown kind it is not paired. It would
   delete a key that is still good on the build that made it.
+
+## An assistant elsewhere is a paired device, and one list holds both — 2026-12-23
+
+An assistant on this computer is a program that speaks to the desk's own socket.
+One used on the web, or in an app of its own, runs on another company's servers.
+It needs a way in from outside, and it cannot keep a key: the account's service
+keeps one for it and can read what passes.
+
+- **It is a third kind of device, not a second door.** Pairing, the one-time
+  code, the ceiling, removal and the account link were already right for a
+  browser that only reads. A grant kept anywhere else would be a second answer
+  to "what may it do".
+- **The person sees one list.** Settings › Permissions › Assistants shows both,
+  with the same page, ticks, words and daily number. A chip says which came
+  through the account. Two places to look is how one gets forgotten.
+- **The same name opens nothing.** A program's name is what it says of itself.
+  An answer given to one on this computer does not cover one from the account.
+- **It is told four kinds of words.** Project names, Flow names, a Team's goal
+  and a Run's state. The answers are built from that list and the page the
+  person allows it on says it, in the same words as the data boundaries. A test
+  compares the list with what is sent, so a wider answer has to be a decision.
+- **What a Run waits for is a number.** The question itself can hold a command
+  or code, so it is read on the desk or the phone.
+- **Start work is a tick on its own page**, off, and not the phones' switch. It
+  covers saved Flows only, and its starts come out of the assistants' one number.
+- **Rejected:** using a browser's kind with one more grant. The ceiling would
+  then rest on who asked, and a browser would be one mistake from starting work.
+- **Rejected:** a match code on both screens. The person has just pasted a
+  one-time code into a page signed in to their own account, and a second one
+  would prove the same thing.
+- **Rejected:** a switch for all of them. Each is allowed, changed and removed by
+  itself, and none is there until the person makes a code.
+- **Not yet:** allowing an assistant from the phone, and stopping a Run from one.

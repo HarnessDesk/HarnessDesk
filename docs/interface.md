@@ -2502,14 +2502,13 @@ auto-answer held peer actions.
 asks (`AssistantAsk`, mounted beside the phone's), and the window comes forward
 once for it. It gives the name the program calls itself, in code type, and says
 that HarnessDesk can't check it. **Where** says it is only on this computer, with
-no account; it is text because there is one answer today, and the line keeps the
-place of the choice an assistant elsewhere will need. **What it may do** has
-three ticks: Read, on and not to be taken off here; Start work and Change
+no account. It is text, not a choice: the way the assistant came decides it (one
+that came through the account is below). **What it may do** has three ticks: Read, on and not to be taken off here; Start work and Change
 settings, off, with **Asked for** beside what the call needs. Read says what it
 covers, that the person's own chats are not in it, and that what is read goes to
 the assistant's provider; Start work says it is held to the projects open here
 and shows **Up to 20 a day** in a chip. A line says what no tick gives. The words
-are one table (`ASSISTANT_PERMISSION_WORDS`), so the page, Settings and a host's
+are one table (`ASSISTANT_PLACES`), so the page, Settings and a host's
 terminal cannot differ. Escape is Don't allow, a click outside does nothing, and
 no control is focused. One question shows at a time, after a phone's.
 
@@ -2527,12 +2526,25 @@ no control is focused. One question shows at a time, after a phone's.
   answers on that computer, in a terminal, with `harnessdesk-host assistants`,
   which asks the same three questions and also lists and removes. A browser
   connected to that host shows the page as well.
+- **Connected through the account:** the same page, with its own words. It says
+  to allow it only if you are connecting it now. **Where** says from anywhere,
+  through your account; **Who can read it** says that this is not end-to-end
+  encrypted and names what passes; and there are two ticks, Read and Start work.
+  Settings › Mobile asks nothing about it.
 
 **Settings › Permissions › Assistants** lists everyone who has asked: the name,
-a chip with what it may do or **Not allowed**, and when it was last used.
-**Change** opens the same three ticks, where Read can be taken away too, and that
-takes the rest with it. **Remove** disconnects it now; it asks again next time,
-and work it started goes on. Under them, **Starts a day** (1, 3, 5, 10, 20 or 50;
+a chip with what it may do or **Not allowed**, an **Account** chip on one that
+came through the account, and when it was last used.
+**Change** opens the ticks it was asked with, where Read can be taken away too, and that
+takes the rest with it. **Remove** disconnects it now; one on this computer asks
+again next time, one from the account needs a new pairing code, and work it
+started goes on. **Connect an assistant** is for one used on the web or in an app
+of its own. **Connect** makes a one-time code, which the dialog shows on one line
+with **Copy code**, how long it is good for, and what to do with it. The dialog
+gives way to the page above when the code is used, and offers **New code** when
+it expires or is replaced. While this computer can't be reached through the
+account, the row says what is missing and its button opens Settings › Mobile.
+Under them, **Starts a day** (1, 3, 5, 10, 20 or 50;
 20 unless changed) is one number for all assistants together, counted from local
 midnight, and its row says how many are used; a start that fails is not counted.
 All of it is host state (`assistants/*`, `app/mcpStarts/*`), checked on every

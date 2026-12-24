@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
-import type { FlowExecution, PhoneTier } from '@harnessdesk/protocol'
+import { ASSISTANT_PLACES, type FlowExecution, type PhoneTier } from '@harnessdesk/protocol'
 import { ASSISTANT_SURFACE, assistantError, assistantParams, assistantResult } from '../src/assistant-device.js'
 import { AssistantStarts } from '../src/assistant-starts.js'
 import { Host, StateStore } from '../src/index.js'
@@ -85,6 +85,11 @@ const listed = async () => {
     return [names(call!)[0]!, { needs: names(needs!)[0]!, asked: unique(names(asked!)), answered: unique(names(answered!)) }] as const
   }))
 }
+
+test('the page about what leaves this computer says who can read it, in the words the person allows it on', async () => {
+  const page = await readFile(new URL('../../../../docs/data-boundaries.md', import.meta.url), 'utf8')
+  assert.ok(page.replace(/\s+/g, ' ').includes(ASSISTANT_PLACES.account.reads!), 'docs/data-boundaries.md and ASSISTANT_PLACES.account.reads differ')
+})
 
 test('an assistant is told exactly the fields the page lists, and nothing else a phone is told', async () => {
   const table = await listed()

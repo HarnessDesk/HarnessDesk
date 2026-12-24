@@ -1068,7 +1068,8 @@ and reads account name, email, picture URL and linked-phone metadata. The
 host fetches the picture over HTTPS without browser cookies or a referrer,
 accepting only a bounded raster image at a public address. It passes image
 data to the renderer; the renderer keeps its local-only image policy. No prompt, file, transcript,
-agent credential or project path is sent through this lane; a push to a linked phone travels sealed, as described
+agent credential or project path is sent through this lane (the names, goals and states an assistant you connect may
+read are the one thing apart: [below](#an-assistant-connected-through-your-account--only-after-you-make-its-code-and-press-allow)); a push to a linked phone travels sealed, as described
 below, and the service cannot read it.
 
 The desktop host's complete account request inventory is below. Paths are
@@ -1092,8 +1093,8 @@ never become the desktop's desk token.
 | `POST /v1/links/revoke` | Desk bearer token, desk id and phone device id | When Unlink is confirmed in Settings › Mobile; followed by an account refresh |
 | `POST /v1/desks/revoke` | Desk bearer token and this desk's id | On ordinary sign-out, or best-effort cleanup of an approved but unfinished sign-in; local-only sign-out makes no account request |
 | `POST /v1/account/delete` | Desk bearer token and an empty JSON object | After confirming Delete account; session renewal may first obtain a challenge and session |
-| `POST /v1/invites` | Desk bearer token and an empty JSON object; for a browser's link, `{ "kind": "browser" }` | When Show code or New code is chosen in Settings › Mobile while signed in, Reachable from your phone is on and the phone link runs; the one-time invite goes into the pairing code only |
-| `POST /v1/links/revoke` (queued) | As above | After a phone the account linked is removed in Settings › Mobile; while the account cannot be reached, the device id waits in `relay-unlinks.json`, in the phone link's folder under the HarnessDesk home, and is sent once it can |
+| `POST /v1/invites` | Desk bearer token and an empty JSON object; for a browser's link, `{ "kind": "browser" }`, and for an assistant's code, `{ "kind": "assistant" }` | When Show code or New code is chosen in Settings › Mobile, or Connect or New code for an assistant in Settings › Permissions, while signed in, Reachable from your phone is on and the phone link runs; the one-time invite goes into the pairing code only |
+| `POST /v1/links/revoke` (queued) | As above | After a phone the account linked is removed in Settings › Mobile, or an assistant in Settings › Permissions; while the account cannot be reached, the device id waits in `relay-unlinks.json`, in the phone link's folder under the HarnessDesk home, and is sent once it can |
 | `POST /v1/push/send` | Desk bearer token; the phone's device id, its push key's number (`kid`), a 12-byte nonce, the sealed push, priority `high`, and a collapse tag (22 characters of a SHA-256 hash of the item's Inbox id, or of the note's id) | When something newly needs you in the Inbox, a Team's Run finishes with completion alerts enabled, or a plugin allowed **Show cards on your phone** sends a note. With Reachable from your phone on and Mobile running, the signed-in desk sends one request per account-linked phone paired here with Read. An Inbox item already waiting when pushing began is skipped, as is one that returns within ten minutes, unless you answered it in between: a conversation whose last open request you answered is pushed again when it asks for something new. The desk sends at most 30 a minute and 12 a minute per phone, and notes at most 6 a minute counted apart from those, so a note never holds back an ask; it holds off for a minute after the service says too many, and leaves an unregistered phone alone for ten minutes. A push refused with 401, the service no longer accepting this desk's session, also holds pushes for a minute and has the account read, which signs the desk out here if the read is refused too. A failure is logged and dropped |
 
 New room user actors may record the host-known account id and the nickname or provider display name at the initiating action. Email addresses, credentials and pictures never enter an actor. Historical user actors without recorded identity remain anonymous; later sign-ins never relabel them. This stamp reads current host metadata synchronously and makes no account request.
@@ -1226,6 +1227,37 @@ contains the deleted profile or device registrations. Agents and local work
 on this Mac are unaffected.
 Agent accounts and all local work stay available. Turning Reachable from your
 phone off closes the relay connection.
+
+### An assistant connected through your account — only after you make its code and press Allow
+
+Unlike your phone, an assistant is not end-to-end encrypted. HarnessDesk’s
+service and the assistant’s company can read what passes: the names of your
+projects and Flows, each Team’s goal, and the state of each Run. HarnessDesk
+keeps none of it and writes none of it to a log. What the assistant’s company
+keeps is up to that company. Your conversations, code, commands, check output
+and file paths are never sent.
+
+An assistant on another company's servers cannot hold a device's key, so
+HarnessDesk's service holds one for it. The session between that service and
+this computer is still encrypted, and the relay between them reads nothing.
+This computer makes every answer for an assistant from a list of its own, field
+by field, before anything is encrypted. Beside the words above an answer carries
+ids, times, counts and yes or no. The whole list is in
+[Device kinds](device-kinds.md#an-assistant), and a test fails when an answer
+and that list differ. An assistant hears no event and gets no notification.
+
+With **Start work** it can start a saved Flow in a project open here, and the
+goal it sends for that passes the same way. Its code names no computer.
+
+**Retention:** the service keeps that the connection exists: which assistant, the
+ids of its device and of this computer, its device key sealed with the
+assistant's own token, and times. This computer keeps the assistant's entry, with
+the name it gave and what you allowed, in `phone-devices.json` beside your
+phones; the keys of its start requests and what became of each in
+`assistant-starts.json`; and its share of the day's starts in
+`client-starts.json`. The connection ends when you remove it in Settings ›
+Permissions, when the account ends its link, when this computer signs out, or
+after 30 days without use.
 
 ## Account transport boundary
 
