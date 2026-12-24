@@ -376,6 +376,9 @@ test('an overrunning preToolUse hook replies before the supervisor stops its pro
 test('synchronous hook preparation spends the child’s reply budget', async (t) => {
   const harness = await start(['hook-outcomes'], { invokeTimeoutMs: 500 })
   t.after(() => cleanup(harness))
+  // What the start sent is answered first. The hook holds the child for longer than this test's reply limit, so a call
+  // still waiting then would have the child stopped as wedged.
+  await harness.host.stats()
 
   assert.deepEqual(await harness.host.runHooks({ event: 'preToolUse', toolName: 'prepared_tool', scope }), { decision: 'allow' })
   await until(() => harness.host.pluginLog('hook-outcomes').some((line) => line.includes('plugin hook timed out')), 150)
