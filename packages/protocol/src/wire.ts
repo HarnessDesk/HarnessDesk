@@ -1071,6 +1071,15 @@ export interface BriefResult extends BriefRun {
   readonly error?: string
 }
 
+/**
+ * Who is asking, on a phone method that needs it: the link fills both from the device it proved (`phoneDeviceRef`
+ * and the paired device's own id), over anything the phone sent. Absent when the window calls the method.
+ */
+export interface PhoneCaller {
+  readonly device?: import('./lead-presence.js').LeadDeviceRef
+  readonly phone?: string
+}
+
 export interface HostMethods {
   'brief/start': {
     params: { readonly brief: string; readonly cwd?: string; readonly seat?: FlowSeat; readonly mode?: BriefMode
@@ -1093,6 +1102,16 @@ export interface HostMethods {
 
 
   'phone/state': { params: Record<string, never>; result: PhoneLinkState }
+  /** Whether a paired phone may start a saved Flow here, and today's count. Window only: no phone method reaches it. */
+  'phone/starts/get': { params: Record<string, never>; result: import('./phone.js').PhoneStartsView }
+  /**
+   * The switch in Settings › Mobile, and the number of starts a day. Refused with `phoneStartsStale` when `revision`
+   * is not the current one: the one refusal a window answers by reading the settings again.
+   */
+  'phone/starts/set': {
+    params: { readonly revision: number; readonly mayStart?: boolean; readonly dailyStarts?: number }
+    result: import('./phone.js').PhoneStartsView
+  }
   /** A new single-use pairing code for a phone on the same network. */
   'phone/pairing': { params: Record<string, never>; result: PhonePairing }
   'phone/allow': { params: { readonly id: string; readonly tiers?: readonly PhoneTier[] }; result: PhoneLinkState }
@@ -1156,7 +1175,38 @@ export interface HostMethods {
    * one or more of the permission controls the snapshot's `startDefaults.permissions` lists (option id to a listed
    * choice's value), for a start on the default agent only. A high-risk choice is never accepted from a phone.
    */
-  'workspace/team/start': { params: { readonly goal: string; readonly project: string; readonly flow: 'plan' }; result: { readonly id: string; readonly problem?: string } }
+  /**
+   * `flow: 'plan'` and no `key`: an isolated Goal the person plans at the desk, as before. Any other `flow` is a saved
+   * Flow's catalogue id, started as a Team run for the paired phone the link names: `key` must name that phone's live
+   * `workspace/team/preview` of the same project, Flow and goal. The same key again answers the first result and
+   * starts nothing. `device` and `phone` are the link's, over anything sent.
+   */
+  'workspace/team/start': {
+    params: { readonly goal: string; readonly project: string; readonly flow: string; readonly key?: string } & PhoneCaller
+    result: { readonly id: string; readonly run?: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneStartRefusal }
+  }
+  /** The saved Flows a phone can start in one project. Read tier; nothing is weighed or spent. */
+  'workspace/team/flows': { params: { readonly project: string }; result: import('./phone.js').PhoneFlowsResult }
+  /** What starting this saved Flow would do. Run tier. The desk keeps the token, tied to the phone, the key and these inputs. */
+  'workspace/team/preview': {
+    params: { readonly project: string; readonly flow: string; readonly revision: string; readonly goal: string; readonly key: string } & PhoneCaller
+    result: import('./phone.js').PhoneFlowPreviewResult
+  }
+  /** What became of a key this phone sent, for a start whose answer never arrived. */
+  'workspace/team/receipt': { params: { readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneStartReceipt }
+  /**
+   * A Team's latest Flow run as a phone reads it (`id` is the Team's): what it needs, its steps, and its checks and
+   * reviews with the commit each was made of. Every state is derived by the host from what it recorded. Read tier.
+   */
+  'workspace/team/run/read': { params: { readonly id: string }; result: import('./phone.js').PhoneTeamRun }
+  /** The writing seat's change against where it began, in the shape `workspace/session/changes` answers. Read tier. */
+  'workspace/team/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
+  /**
+   * Stops one Run of the Team, the one `run` names, for the paired phone the link names: never the Run the Team has
+   * gone on to since. `not-running` when that Run has already ended. The same `key` again answers the same. Refused
+   * when `run` is not a Run of that Team. Run tier.
+   */
+  'workspace/team/stop': { params: { readonly id: string; readonly run: string; readonly key: string } & PhoneCaller; result: { readonly state: 'stopped' | 'not-running' } }
   'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>> }; result: { readonly id: string; readonly problem?: string } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
   'workspace/session/send': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[] }; result: { readonly queued?: boolean } }

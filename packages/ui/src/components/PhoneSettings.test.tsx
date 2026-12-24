@@ -791,3 +791,123 @@ it('a device-tried notice can be closed, stays closed on a later visit, and come
   again.render({ ...refused, refusals: [...refused.refusals, { reason: 'not-paired', at: Date.now(), name: null }] })
   expect(again.box.textContent).toContain('A device tried to connect')
 })
+
+const STARTS = 'Let paired phones start a saved Flow'
+const startsOff = { version: 1 as const, revision: 0, mayStart: false, dailyStarts: 10, day: '2026-12-23', started: 0, remaining: 10 }
+const mountStarts = (starts: typeof startsOff | null) => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box), onStarts = vi.fn()
+  act(() => root.render(<PhoneSettings state={{ ...linked, pending: [] }} pairing={null} error={null} busy={false} onPair={vi.fn()} onRevoke={vi.fn()} starts={starts} onStarts={onStarts} />))
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  return { box, onStarts }
+}
+
+it('starting a saved Flow from a phone is off until the person turns it on, and the row says what is left of the day once on', () => {
+  const off = mountStarts(startsOff)
+  const control = off.box.querySelector(`[aria-label="${STARTS}"]`)!
+  expect(control.getAttribute('aria-checked')).toBe('false')
+  expect(off.box.textContent).toContain('checkout of their own')
+  expect(off.box.textContent).not.toContain('starts left today')
+  toggle(STARTS, off.box)
+  expect(off.onStarts).toHaveBeenCalledWith(true)
+  const on = mountStarts({ ...startsOff, revision: 1, mayStart: true, started: 3, remaining: 7 })
+  expect(on.box.querySelector(`[aria-label="${STARTS}"]`)!.getAttribute('aria-checked')).toBe('true')
+  expect(on.box.textContent).toContain('7 of 10 starts left today.')
+  toggle(STARTS, on.box)
+  expect(on.onStarts).toHaveBeenCalledWith(false)
+  // Until the host's answer is read the row is left out: the page never shows a switch it has not read.
+  expect(mountStarts(null).box.querySelector(`[aria-label="${STARTS}"]`)).toBeNull()
+})
+
+it('the switch is saved against the revision the window read, and read again when the page comes back', async () => {
+  const sent: { method: string; params: unknown }[] = []
+  let held = { ...startsOff }
+  const phone = createPhoneState({ request: (async (method: string, params: unknown) => {
+    sent.push({ method, params })
+    if (method === 'phone/starts/set') held = { ...held, revision: held.revision + 1, mayStart: (params as { mayStart: boolean }).mayStart }
+    return held
+  }) as never })
+  expect(phone.starts).toBeNull()
+  await phone.refreshStarts()
+  expect(phone.starts?.mayStart).toBe(false)
+  await phone.setMayStart(true)
+  expect(sent.at(-1)).toEqual({ method: 'phone/starts/set', params: { revision: 0, mayStart: true } })
+  expect(phone.starts).toMatchObject({ revision: 1, mayStart: true })
+  phone.reset()
+  expect(phone.starts).toBeNull()
+})
+
+it('a switch another window changed is read again when this one is refused, and Off still ends up off', async () => {
+  const sent: { method: string; params: unknown }[] = []
+  let held = { ...startsOff, mayStart: true, revision: 3 }
+  const phone = createPhoneState({ request: (async (method: string, params: { revision?: number; mayStart?: boolean }) => {
+    sent.push({ method, params })
+    if (method === 'phone/starts/set') {
+      // As the window receives it: the host's own name for this refusal, on the error.
+      if (params.revision !== held.revision) throw Object.assign(new Error('These phone settings changed. Read them again before saving.'), { code: 'phoneStartsStale' })
+      held = { ...held, revision: held.revision + 1, mayStart: params.mayStart! }
+    }
+    return held
+  }) as never })
+  await phone.refreshStarts()
+  // Another window saves these settings, so the revision this window holds is old. The person presses Off here.
+  held = { ...held, revision: 4 }
+  await phone.setMayStart(false)
+  expect(held.mayStart).toBe(false)
+  expect(phone.starts).toMatchObject({ revision: 5, mayStart: false })
+  expect(sent.map(one => one.method)).toEqual(['phone/starts/get', 'phone/starts/set', 'phone/starts/get', 'phone/starts/set'])
+  // On is never pressed for the person. It is refused once, the page then shows what is saved, and the next press is sent against that.
+  held = { ...held, revision: 9 }
+  await expect(phone.setMayStart(true)).rejects.toThrow(/changed/)
+  expect(phone.starts).toMatchObject({ revision: 9, mayStart: false })
+  await phone.setMayStart(true)
+  expect(phone.starts).toMatchObject({ revision: 10, mayStart: true })
+  // Off asked for where another window already turned it off: read again, and nothing more to save.
+  held = { ...held, revision: 14, mayStart: false }
+  const before = sent.length
+  await phone.setMayStart(false)
+  expect(phone.starts).toMatchObject({ revision: 14, mayStart: false })
+  expect(sent.slice(before).map(one => one.method)).toEqual(['phone/starts/set', 'phone/starts/get'])
+})
+
+it('only that refusal is tried again: any other failure of the switch is shown as it is, and nothing more is sent', async () => {
+  const sent: string[] = []
+  const phone = createPhoneState({ request: (async (method: string) => {
+    sent.push(method)
+    if (method === 'phone/starts/set') throw Object.assign(new Error('The record of phone starts could not be read.'), { code: 'methodFailed' })
+    return { ...startsOff, mayStart: true, revision: 3 }
+  }) as never })
+  await phone.refreshStarts()
+  await expect(phone.setMayStart(false)).rejects.toThrow(/could not be read/)
+  expect(sent).toEqual(['phone/starts/get', 'phone/starts/set'])
+})
+
+it('an Off pressed before Mobile was turned off and on again is not sent to the Mobile that is there now', async () => {
+  const sent: { method: string; params: { revision?: number; mayStart?: boolean } }[] = []
+  let held = { ...startsOff, mayStart: true, revision: 3 }
+  let answer!: () => void
+  const pending = new Promise<void>(resolve => { answer = resolve })
+  const phone = createPhoneState({ request: (async (method: string, params: { revision?: number; mayStart?: boolean }) => {
+    sent.push({ method, params })
+    if (method === 'phone/starts/set') {
+      // The first save waits for its answer, which comes back refused as stale, after Mobile has been turned off and on.
+      if (sent.filter(one => one.method === 'phone/starts/set').length === 1) {
+        await pending
+        throw Object.assign(new Error('These phone settings changed. Read them again before saving.'), { code: 'phoneStartsStale' })
+      }
+      held = { ...held, revision: held.revision + 1, mayStart: params.mayStart! }
+    }
+    return held
+  }) as never })
+  await phone.refreshStarts()
+  const saving = phone.setMayStart(false)
+  await Promise.resolve()
+  // Mobile is turned off and on while the save is out: what the page holds belongs to the Mobile before.
+  phone.reset()
+  held = { ...held, mayStart: true, revision: 1 }
+  answer()
+  await expect(saving).rejects.toThrow()
+  expect(sent.filter(one => one.method === 'phone/starts/set')).toHaveLength(1)
+  expect(held.mayStart).toBe(true)
+  expect(phone.starts).toBeNull()
+})

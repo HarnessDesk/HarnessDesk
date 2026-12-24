@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { test } from 'node:test'
-import { folderName, commandForApproval, commandTitle, scrub, scrubAnswer, scrubProjectText, scrubText, type AnswerLstat } from '../src/phone-redact.js'
+import { folderName, commandForApproval, commandTitle, scrub, scrubAnswer, scrubProjectText, scrubText, withoutAddresses, type AnswerLstat } from '../src/phone-redact.js'
 
 const cwd = '/Users/jane/proj'
 
@@ -35,7 +35,8 @@ for (const [name, source, baseline] of [
   ['escaped opener', '\\`/v2/headers`', '\\`…`'],
   ['two-backtick span', '``/v2/headers``', '``…``'],
   ['legacy key shape', '`/v2/sk-abcdefghijklmnop`', '`…`'],
-  ['a preceding secret removes the candidate’s Markdown context', '`GET /callback?authorization=Bearer placeholder` `/v2/headers`', '`GET /callback?authorization=… `…`'],
+  // A scheme and its credential: the value may go on, so the rest of that line goes, the route after it included.
+  ['a preceding secret removes the candidate’s Markdown context', '`GET /callback?authorization=Bearer placeholder` `/v2/headers`', '`GET /callback?authorization=…'],
   ['email redaction removes the closing delimiter', 'Path: `/v2/headers`@example.com', 'Path: `……'],
   ['leading whitespace cleanup opens a fence', '    ```\n`/v2/headers`', '```\n`…`'],
 ] as const) {
@@ -338,4 +339,129 @@ test('the home directory never becomes a project display name', () => {
   assert.equal(folderName(homedir()) === null, true)
   assert.equal(folderName(`${homedir()}/`) === null, true)
   assert.equal(folderName('/workspace/alpha'), 'alpha')
+})
+
+test('a cookie header is a secret whole: every pair in it, in a command, in output and in a title', () => {
+  for (const [text, gone] of [
+    ['curl -H "Cookie: sid=abc123; theme=dark" https://example.com/api', ['sid=abc123', 'abc123', 'theme=dark']],
+    ['< Set-Cookie: session=s3cr3t; Path=/; HttpOnly', ['s3cr3t', 'session=']],
+    ['cookie: a=1; b=2\nnext line stays', ['a=1', 'b=2']],
+  ] as const) {
+    const cleaned = scrubText(text)
+    for (const leak of gone) assert.ok(!cleaned.includes(leak), `${leak} in ${cleaned}`)
+    assert.ok(!scrub(text).includes(gone[0]), scrub(text))
+  }
+  // What follows the header's value is kept: the closing quote and the rest of the command, and the next line.
+  // The quote that ends the header cannot be told from one inside a pair's value, so the rest of the line goes with it.
+  assert.equal(scrubText('curl -H "Cookie: sid=abc123; theme=dark" https://example.com/api'), 'curl -H "Cookie: …')
+  assert.match(scrubText('cookie: a=1; b=2\nnext line stays'), /next line stays$/)
+})
+
+test('every key shape the desk’s own credential screen knows is taken out of what a phone is sent', () => {
+  for (const [text, secret] of [
+    ['upload --profile ci AKIAIOSFODNN7EXAMPLE', 'AKIAIOSFODNN7EXAMPLE'], // hd-secrets-ok: a made-up lookalike the cleaning must take out
+    ['token is eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXZhbHVlLTEyMw here', 'eyJhbGciOiJIUzI1NiJ9'], // hd-secrets-ok: a made-up lookalike the cleaning must take out
+    ['token is eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXZhbHVlLTEyMw here', 'eyJzdWIiOiIxMjM0In0'], // hd-secrets-ok: a made-up lookalike the cleaning must take out
+    ['refresh ghr_abcdefghijklmnopqrstuvwxyz0123456789 now', 'ghr_abcdefghijklmnopqrstuvwxyz0123456789'], // hd-secrets-ok: a made-up lookalike the cleaning must take out
+    ['curl -H "x-api-key: k-123456" https://example.com', 'k-123456'],
+  ] as const) {
+    for (const cleaned of [scrubText(text), scrub(text, 400)]) assert.ok(!cleaned.includes(secret), `${text} → ${cleaned}`)
+  }
+  assert.match(scrubText('upload --profile ci AKIAIOSFODNN7EXAMPLE'), /^upload --profile ci …$/) // hd-secrets-ok: a made-up lookalike the cleaning must take out
+})
+
+// What a secret's or a cookie's name is followed by is either a shape read whole, or everything to the end of its line.
+const HIDES = [
+  // A cookie's value is a list of pairs in whatever quoting its printer used: the rest of the line goes.
+  ['Set-Cookie: sid="abc123def"; Path=/', ['abc123def', 'Path=/']],
+  ['{"cookie":"sid=abc123def; theme=dark"}', ['abc123def', 'theme=dark']],
+  ["'set-cookie': [ 'sid=abc123def; Path=/' ]", ['abc123def']],
+  ["cookie: 'sid=abc123def',", ['abc123def']],
+  ['Cookie: sid="abc123def"; uid=777', ['abc123def', '777']],
+  // A header's value runs to the end of its line, whatever scheme word it begins with.
+  ['Authorization: Token abc123def', ['abc123def']],
+  ['Authorization: Digest username="jane", response="abc123def"', ['abc123def', 'jane']],
+  ['x-api-key: live abc123def', ['abc123def']],
+  ['token: abc123def and more', ['abc123def', 'and more']],
+  // A quote that never closes, and a value that goes on past where a plain one would end.
+  ['password="abc123def ghi', ['abc123def', 'ghi']],
+  ['password=abc"123def ghi"', ['123def', 'ghi']],
+  ['authorization=Bearer abc123def', ['abc123def']],
+  ['token=Token abc123def', ['abc123def']],
+  ['password=my abc123def phrase', ['abc123def', 'phrase']],
+  // A name inside JSON that is itself inside a string: the quote after it is escaped, once or more.
+  ['body: "{\\"password\\":\\"abc123def\\"}"', ['abc123def']],
+  ['{\\"cookie\\":\\"sid=abc123def\\"}', ['abc123def']],
+  ['{\\\\\\"api_key\\\\\\":\\\\\\"abc123def\\\\\\"}', ['abc123def']],
+  // A line break or a tab that is written out, not real, stands right before the name: in a command, in a string.
+  ["printf 'GET /\\r\\nCookie: sid=abc123def'", ['abc123def']],
+  ['"ok\\npassword=abc123def"', ['abc123def']],
+  ['x\\tapi_key=abc123def', ['abc123def']],
+  ['log\\rtoken: abc123def', ['abc123def']],
+  // White space that is written out, between the name's closing quote and the colon, at any depth of escaping.
+  ["printf '%s' '{\\\"password\\\"\\t:\\\"abc123def\\\"}'", ['abc123def']],
+  ['{\\"cookie\\" \\n : \\"sid=abc123def\\"}', ['abc123def']],
+  ['{\\\\\\"secret\\\\\\"\\\\\\t\\\\\\r:\\\\\\"abc123def\\\\\\"}', ['abc123def']],
+  ['password\\t=abc123def', ['abc123def']],
+  ["secret='abc123def", ['abc123def']],
+] as const
+
+test('a secret or a cookie whose value is not a shape read whole loses the rest of its line, and nothing after that line', () => {
+  for (const [text, secrets] of HIDES) {
+    for (const [how, cleaned] of [['text', scrubText(text)], ['title', scrub(text, 400)], ['with a line after', scrubText(`${text}\nthe next line stays`)]] as const) {
+      for (const secret of secrets) assert.ok(!cleaned.includes(secret), `${how}: ${text} → ${cleaned}`)
+    }
+    assert.match(scrubText(`${text}\nthe next line stays`), /the next line stays$/, text)
+  }
+  // The shapes that are read whole keep what follows them on the line.
+  assert.equal(scrubText('PASSWORD="hunter2 x"'), 'PASSWORD=…')
+  assert.equal(scrubText('{"token":"abc123","user":"jane"}'), '{"token":…,"user":"jane"}')
+  assert.equal(scrubText('api_key=abc123def; next=1'), 'api_key=…; next=1')
+  assert.equal(scrubText('message="PASSWORD=hunter2"'), 'message="PASSWORD=…"')
+  assert.equal(scrubText('password: hunter2'), 'password: …')
+  // A plain value with more words after it may go on, as a scheme and its credential do: the line ends there.
+  assert.equal(scrubText('authorization=Bearer abc123def'), 'authorization=…')
+  assert.equal(scrubText('password=hunter2 --verbose'), 'password=…')
+  // Cleaning what was already cleaned changes nothing: a line is cleaned once as its message and again as a search hit.
+  for (const [text] of HIDES) assert.equal(scrubText(scrubText(text)), scrubText(text), text)
+  assert.equal(scrubText('{"token":…,"user":"jane"}'), '{"token":…,"user":"jane"}')
+  // The mark is no cover for what follows it: a value that begins with it and goes on is hidden like any other.
+  assert.equal(scrubText('Cookie: … sid=abc123def'), 'Cookie: …')
+  assert.equal(scrubText('Authorization: … abc123def'), 'Authorization: …')
+  assert.equal(scrubText('password=… abc123def'), 'password=…')
+  assert.equal(scrubText('PASSWORD="hunter2 x" abc123def'), 'PASSWORD=…')
+  // A value in quotes over two lines is hidden to its closing quote and on to the end of that line, not only on its first line.
+  assert.equal(scrubText('password="first-part\nabc123def" is set\nthe next line stays'), 'password=…\nthe next line stays')
+  assert.equal(scrubText('{"token": "first\nabc123def", "user": "jane"}'), '{"token": …, "user": "jane"}')
+})
+
+test('a name that only looks like one after a written-out break is left alone when it is no secret’s', () => {
+  // `\nname=` is `name`, which is nobody's secret; and a word that really begins with n, r or t is still read as it is.
+  assert.equal(scrubText('"ok\\nname=Jane"'), '"ok\\nname=Jane"')
+  assert.equal(scrubText('retries=3 timeout=30'), 'retries=3 timeout=30')
+  assert.equal(scrubText('token=abc123def'), 'token=…')
+})
+
+test('an address is found by reading each character a few times, however long the run it stands in', () => {
+  // The rule as it was written, kept here as the measure of what the reading must find.
+  const before = /[^\s@<>()"']+@[^\s@<>()"']+\.[^\s@<>()"']+/g
+  for (const text of [
+    'mail dev@example.com today', 'dev@example.com', 'a@b', 'a@b.', 'a@.b', 'a@b.c.', '@example.com', 'x @example.com', 'dev@@example.com', 'a@b.c@d.e',
+    'a@b@c.d', '<dev@example.com>', '("dev@example.com")', 'one@example.com two@acme.dev', 'no address here', 'trailing@', 'a.b.c@d-e.f.g/h?i=j', 'dev@example.com\njane@acme.dev',
+    'a@b.c d@e', 'x'.repeat(50) + '@example.com' + 'y'.repeat(50), '@@@', 'a@b.c@', '.@..', 'a@b..c', 'a@..b', 'a@b.c.d.', 'a@.b.c', 'a@a@a@a.b',
+    'no.dot.before@sign', 'a.b@c', 'x@y.z'.repeat(4),
+  ]) assert.equal(withoutAddresses(text), text.replace(before, '…'), JSON.stringify(text))
+  // The work is counted, not timed: characters looked at, against the length of the text.
+  for (const [what, make] of [
+    ['one long run', (n: number) => 'x'.repeat(n)], ['a long run and then an address', (n: number) => `${'x'.repeat(n)}@example.com`], ['an address and then a long run', (n: number) => `dev@${'x'.repeat(n)}`],
+    ['at signs all the way', (n: number) => 'a@'.repeat(n / 2)], ['dots all the way', (n: number) => 'a.'.repeat(n / 2)], ['many addresses', (n: number) => 'dev@example.com '.repeat(n / 16)],
+  ] as const) {
+    for (const n of [20_000, 200_000]) {
+      const work = { steps: 0 }
+      withoutAddresses(make(n), work)
+      assert.ok(work.steps <= 3 * (n + 16), `${what}, ${n} characters: ${work.steps} steps`)
+      // And it is counted: the run before an address is read once, back from the sign.
+      if (what === 'a long run and then an address') assert.ok(work.steps >= n, `${work.steps} steps were counted for ${n} characters`)
+    }
+  }
 })

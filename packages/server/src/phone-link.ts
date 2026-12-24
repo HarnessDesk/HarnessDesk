@@ -38,6 +38,8 @@ export interface PhoneLinkControl {
    */
   notes(note: import('@harnessdesk/protocol').PhoneCardNote | null, mutedOn: ReadonlySet<string>): void
   onChange(listener: () => void): () => void
+  /** Something the phone's snapshot carries moved with no desk event to say so (the switch that lets a phone start a Flow): build it again. */
+  refresh(): void
   /** What this computer's apps on a phone reach through the link: the phone, its media lane, the `screen` topic. */
   readonly screen: PhoneScreenLink
 }
@@ -81,6 +83,15 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/read': 'read',
     'workspace/sessions/list': 'read',
     'workspace/team/start': 'run',
+    // The phone's door to a saved Flow (docs/phone-team.md). Listing what can start is a read; looking at one start
+    // and making it are Run. What became of a key the phone itself sent is a read of its own request.
+    'workspace/team/flows': 'read',
+    'workspace/team/preview': 'run',
+    'workspace/team/receipt': 'read',
+    // A Team's Run and its change are reads, as a session's are; stopping a Run is Run, as stopping a session is.
+    'workspace/team/run/read': 'read',
+    'workspace/team/changes': 'read',
+    'workspace/team/stop': 'run',
     'workspace/session/start': 'run',
     'workspace/session/send': 'run',
     // One of a session's permission controls, never to a risky choice: the desk keeps those (`PhoneWork.sessionOption`).
@@ -269,10 +280,12 @@ const PHONE_DEVICE_METHODS = new Set([
   'phone/unpair', 'phone/alerts/read',
   // A phone reads its own notes and mutes a plugin for itself only.
   'phone/cards/notes', 'phone/cards/mute',
+  // A saved Flow is started by a phone the link proved, under that phone's own key: the origin is never the phone's word.
+  'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
   'screen/state', 'screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
 ])
 /** Methods about the asking phone itself: the link names it as `phone`, over anything the phone sent. */
-const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute'])
+const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop'])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,
   label: device.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 40) || 'Phone',
@@ -723,6 +736,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       }
       return phoneAlertsOf(push ? await push.reach(device, reports.get(device)) : 'no-account')
     },
+    refresh: () => { if (!closed) feed.poke() },
     onChange: listener => {
       listeners.add(listener)
       const off = service.onChange(() => listener())

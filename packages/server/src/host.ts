@@ -59,7 +59,7 @@ import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './le
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
-import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults } from './phone-work.js'
+import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { PhoneDone } from './phone-done.js'
 import { pacingPort } from './lead/pacing.js'
@@ -91,6 +91,7 @@ import { GatewaySupervisor } from '@harnessdesk/responses-gateway'
 
 import {
   brandForRuntime,
+  brandKeyField,
   browserProfileStorageName,
   sessionBrowserProfile,
   browserProfileSession,
@@ -267,6 +268,8 @@ import { grantedSession, grantedSettings, NO_WORK_FOLDER } from './grants/settin
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { McpStarts } from './mcp-starts.js'
+import { PhoneStarts } from './phone-starts.js'
+import { PhoneFlowDoor } from './phone-flow-door.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
 
 /** An agent's browser call that no conversation owns: nobody can answer for it. */
@@ -1214,6 +1217,8 @@ export class Host {
   readonly #audit: AuditLog
   /** Whether MCP clients may start work, and today's count (`client-starts.json`). */
   readonly #mcpStarts: McpStarts
+  /** Whether a paired phone may start a saved Flow, today's count, and the keys phones sent. */
+  readonly #phoneStarts: PhoneStarts
   /** Which sites an agent's browser tools may act on, as the person answered (`browser-sites.json`). */
   readonly #browserSites: BrowserAccessGate
   /** Sidebar metadata; the transcript store continues to own conversation bodies. */
@@ -1663,6 +1668,7 @@ export class Host {
     })
     this.#audit = new AuditLog(join(this.#state.directory, 'audit.ndjson'))
     this.#mcpStarts = new McpStarts(join(this.#state.directory, 'client-starts.json'))
+    this.#phoneStarts = new PhoneStarts(join(this.#state.directory, 'phone-starts.json'), undefined, undefined, sameDay => this.#flows.phoneStartsWhere(sameDay))
     this.#browserSites = new BrowserAccessGate({
       credentials: this.#credentials,
       path: join(this.#state.directory, 'browser-sites.json'),
@@ -8139,6 +8145,15 @@ export class Host {
       harnessDeskAccount: this.#harnessDeskAccount,
       audit: this.#audit,
       mcpStarts: this.#mcpStarts,
+      phoneStarts: {
+        view: () => this.#phoneStarts.view(),
+        // The switch moves what the phone's snapshot says it may do, and no desk event says so: the link builds it again.
+        set: async (revision, patch) => {
+          const view = await this.#phoneStarts.set(revision, patch)
+          this.#phoneLink?.refresh()
+          return view
+        },
+      },
       browserSites: this.#browserSites,
       transcripts: this.#transcripts,
       archive: this.#archive,
@@ -18213,6 +18228,81 @@ export class Host {
     await this.#goals.wrap(team, preview.stamp, choices).catch(short)
   }
 
+  /**
+   * What the desk recorded of a Team's latest Flow run, for the phone's reading of it: the Run, its board, every fact
+   * as written, and the commit its change is on now. That commit is read from git in the checkout of the latest
+   * writing round's Seat, so a check or a review of an earlier commit can be told from one of this one. It is no
+   * commit at all until that Seat has committed something (its checkout still stands where it was cut), while tracked
+   * work there is uncommitted, and with several writing checkouts (a comparison).
+   *
+   * `brief` is for the snapshot, which asks this of several Teams at once and again whenever the desk moves: the git
+   * read and the evidence file are then taken from a read made in the last second or two. The page asks fresh.
+   */
+  async #phoneTeamRun(team: string, brief = false): Promise<PhoneTeamRunSource | null> {
+    // The Run first, from memory: a Team with none of the current format costs nothing more.
+    const execution = this.#flows.executionsFor(team).at(-1)
+    if (!execution || execution.document.format !== 'agents') return null
+    let board: ReturnType<Team['stateFor']>
+    try {
+      if (this.#goalStore.standing(team as import('@harnessdesk/protocol').GoalId) === undefined) return null
+      board = this.#team.stateFor(team)
+    } catch { return null }
+    const policy = execution.document.flow
+    const writing = new Set(policy.roles.flatMap(role => role.kind === 'agent' && role.grant !== 'read' ? [role.id] : []))
+    const round = execution.rounds.findLast(one => writing.has(one.role))
+    const writers = (round?.seats ?? []).flatMap(id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? [seat] : [] })
+    const checkouts = [...new Map(writers.map(seat => [seat.checkout.cwd, seat])).values()]
+    let subject: PhoneTeamRunSource['facts']['subject'] = { commit: null, branch: null, candidates: checkouts.length }
+    const writer = checkouts.length === 1 ? checkouts[0]! : null
+    if (writer) {
+      const revision = await this.#phoneBrief(`head:${writer.checkout.cwd}`, brief, () => revisionOf(writer.checkout.cwd).catch(() => null))
+      if (revision) {
+        // The checkout as its Seat found it holds nothing of the Run's yet: a check or a review of that commit is of
+        // the project as it was, not of a change. Tracked work not yet committed is on no commit either.
+        const untouched = writers.every(seat => seat.checkout.head === revision.head)
+        subject = { commit: untouched || (revision.trackedDirty ?? revision.dirty) ? null : revision.head, branch: revision.branch ?? null, candidates: 1 }
+      }
+    }
+    const records = await this.#phoneBrief(`facts:${team}`, brief, () => this.#evidence.recordsForGoal(team).catch(() => []))
+    const labelOf = (seat: SeatRecord): import('@harnessdesk/protocol').PhoneAgentLabel => {
+      const known = this.#runtimes.get(seat.session.runtime)
+      // "Agent · Model · Effort", read back when the Seat was kept: what follows the agent's name is what it runs.
+      const model = seat.seatLabel.split(' · ').slice(1).join(' · ')
+      return { name: known ? this.#infoOf(known).presentation.name : 'Agent', ...(model ? { model } : {}), ...brandKeyField(known ? brandForRuntime(this.#infoOf(known)) : null) }
+    }
+    const members = this.#evidence.seats.all().filter(seat => seat.board === team && seat.closed === null && !seat.restored)
+    return {
+      facts: {
+        execution, cards: board.intents, records, subject,
+        // The Lead's part in a Run is not in what a window is sent of it, so the phone is told here: a Run the Lead
+        // started is somebody else's, never "started at this computer".
+        lead: this.#flows.isLeadManaged(execution.id),
+        seat: id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? { role: seat.role, agent: labelOf(seat) } : null },
+      },
+      seats: members.map(seat => ({
+        runtime: runtimeId(seat.session.runtime), session: makeSessionId(seat.session.sessionId),
+        name: board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))] ?? seat.role ?? seat.agent?.name ?? seat.seatLabel,
+      })),
+      writer: writer ? { runtime: runtimeId(writer.session.runtime), session: makeSessionId(writer.session.sessionId) } : null,
+    }
+  }
+
+  /** Reads made for the phone's snapshot in the last moments, by what was read. In memory only. */
+  readonly #phoneBriefs = new Map<string, { readonly at: number; readonly value: Promise<unknown> }>()
+
+  /**
+   * A read for the phone: fresh for a page, and for a snapshot the one made within the last two seconds when there is
+   * one. A fresh read replaces what was kept, so a snapshot built after a page read is never older than the page.
+   */
+  #phoneBrief<T>(key: string, brief: boolean, read: () => Promise<T>): Promise<T> {
+    const now = Date.now(), held = this.#phoneBriefs.get(key)
+    if (brief && held && now - held.at < 2_000) return held.value as Promise<T>
+    const value = read()
+    this.#phoneBriefs.set(key, { at: now, value })
+    if (this.#phoneBriefs.size > 256) for (const [one, entry] of this.#phoneBriefs) if (now - entry.at >= 2_000) this.#phoneBriefs.delete(one)
+    return value
+  }
+
   /** The phone's snapshot, conversation and approval answers, built on first use over the same planes. */
   #phoneWorkView(): PhoneWork {
     // Phone snapshots have their own lifetime, but each Lead-backed projection
@@ -18239,6 +18329,27 @@ export class Host {
       imageInput: id => this.#runtimes.get(id)?.info.capabilities.imageInput === true,
       markPhone: (runtime, id) => this.#sessionIndex.markPhone(runtime, id),
       startTeam: async (root, goal) => (await this.call('goal/start', { root, sentence: `Phone · ${goal}`, checkout: 'isolated' })).goal.id,
+      // The phone's own door to a saved Flow: the catalogue's text, the window's own preview and start, the phone's stamp.
+      flowDoor: new PhoneFlowDoor({
+        starts: this.#phoneStarts,
+        now: () => Date.now(),
+        deskName: () => this.#phoneLink?.state().deskName ?? '',
+        catalog: root => this.#flows.catalogWithSource(root),
+        // Attended work with the Flow's own seats: a phone sends no seat choice, and no ceiling a seat cannot hold is waived.
+        preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
+        start: (request, startedBy) => startGoal(this.#context, { ...request, attended: true }, startedBy),
+        runOfRequest: (device, key, since) => this.#flows.startedFromPhone(device, key, since),
+        // Asked again right before a start begins: a phone removed, or no longer allowed to run things, starts nothing.
+        paired: device => this.#phoneLink?.state().devices.some(one => one.id === device && one.tiers.includes('run')) ?? false,
+        brand: runtime => {
+          const known = this.#runtimes.get(runtime)
+          return known ? brandForRuntime(this.#infoOf(known)) : null
+        },
+      }),
+      teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
+      // The person's own stop, as the window's is: the Run records who stopped it and why.
+      stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
+      runOf: run => this.#flows.runOf(run),
       workspace: this.#phoneWorkspaceView(),
       transcripts: this.#transcripts,
       noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,

@@ -1023,6 +1023,13 @@ removing the last phone also turns **Use this computer's apps from a phone**
 off, and the confirmation says so while that switch is on. This
 local pairing requires no account link.
 
+**Start work from a phone** holds one switch, **Let paired phones start a
+saved Flow**, off until turned on and kept across launches ([starting a saved
+Flow from a phone](phone-team.md)). Its description says what a start does (a
+new Team, its writers in a checkout of their own); once on it also says how
+many of the day's starts are left. Turning it off refuses the next start at
+once and leaves running Teams as they are.
+
 **This computer's apps** holds one switch, **Use this computer's apps from a
 phone**, off until turned on and kept across launches ([phone
 screen](phone-screen.md)). Turning it off ends a running session. While it is
