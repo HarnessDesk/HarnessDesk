@@ -3,13 +3,17 @@ import type { RuntimeId } from './ids.js'
 import type { WorkspaceFolderBinding } from './wire.js'
 
 /**
- * An assistant on this computer that the person lets use the desk.
+ * An assistant that the person lets use the desk.
  *
- * An assistant is a program that serves an MCP client: it says a name and
- * asks. The person answers once, on the page the desk shows, and the answer is
- * kept here, in the desk's own words. The name is what the program calls
- * itself, so this is the person's consent and not a lock: another program the
- * same user runs can say the same name (`docs/decisions.md`).
+ * On this computer it is a program that serves an MCP client: it says a name
+ * and asks. The person answers once, on the page the desk shows, and the
+ * answer is kept here, in the desk's own words. The name is what the program
+ * calls itself, so this is the person's consent and not a lock: another
+ * program the same user runs can say the same name (`docs/decisions.md`).
+ *
+ * One connected through the person's account is a paired device
+ * (`docs/device-kinds.md`). It is asked about, listed and changed in the same
+ * places and by the same words, and it may do less.
  */
 
 /** What an assistant may be allowed: Read, Start work and Change settings, in the words the person sees. */
@@ -26,6 +30,33 @@ export const ASSISTANT_PERMISSION_WORDS: Readonly<Record<AssistantPermission, { 
 /** Said before a person allows anything: what no permission gives. */
 export const ASSISTANT_NEVER = 'It can’t answer an agent’s requests, give an agent more access, add a project, merge or install.'
 
+/** Where an assistant is used from: a program on this computer, or a service that reaches it through the person's account. */
+export type AssistantWhere = 'this-computer' | 'account'
+
+/** What the person is told of each place, the same on the page, in Settings and in a terminal. */
+export const ASSISTANT_PLACES: Readonly<Record<AssistantWhere, {
+  readonly where: string
+  /** What passes, and who can read it on the way. Nothing passes anywhere on this computer. */
+  readonly reads: string | null
+  /** What can be allowed there at all. */
+  readonly permissions: readonly AssistantPermission[]
+  readonly words: Readonly<Record<AssistantPermission, { readonly label: string; readonly covers: string }>>
+  readonly never: string
+}>> = {
+  'this-computer': { where: 'Only on this computer. No account needed.', reads: null, permissions: ASSISTANT_PERMISSIONS, words: ASSISTANT_PERMISSION_WORDS, never: ASSISTANT_NEVER },
+  account: {
+    where: 'From anywhere, through your HarnessDesk account.',
+    reads: 'Unlike your phone, an assistant is not end-to-end encrypted. HarnessDesk’s service and the assistant’s company can read what passes: the names of your projects and Flows, each Team’s goal, and the state of each Run. HarnessDesk keeps none of it and writes none of it to a log. What the assistant’s company keeps is up to that company. Your conversations, code, commands, check output and file paths are never sent.',
+    permissions: ['look', 'start'],
+    words: {
+      look: { label: ASSISTANT_PERMISSION_WORDS.look.label, covers: 'The names of your projects and Flows, each Team’s goal and the state of each Run.' },
+      start: { label: ASSISTANT_PERMISSION_WORDS.start.label, covers: 'Saved Flows, in the projects you have open. This can use your agents’ plans.' },
+      settings: { label: ASSISTANT_PERMISSION_WORDS.settings.label, covers: 'Only an assistant on this computer can.' },
+    },
+    never: 'It can’t answer an agent’s requests, change a setting, stop a Run, add a project, merge or install.',
+  },
+}
+
 /** The tier of the client door each permission opens. `answer` is no assistant's: only the person answers an agent. */
 export const ASSISTANT_TIERS: Readonly<Record<AssistantPermission, ClientTier>> = { look: 'read', start: 'run', settings: 'settings' }
 
@@ -33,9 +64,11 @@ export interface Assistant extends AssistantMay {
   readonly id: string
   /** What the program calls itself. Stated, never proof. */
   readonly name: string
-  /** Where it may be used from. Only this computer today. */
-  readonly where: 'this-computer'
-  /** The HarnessDesk account it was allowed through. None is needed on this computer. */
+  readonly where: AssistantWhere
+  /**
+   * Always `null`: none is needed on this computer, and one connected through an account came through the one signed in
+   * here. Signing out removes it, so there is never another account to name.
+   */
   readonly account: null
   /** What the person has been asked about and answered, so the same thing is not asked twice. */
   readonly asked: readonly AssistantPermission[]
@@ -47,7 +80,8 @@ export interface Assistant extends AssistantMay {
 export interface AssistantAsk {
   readonly id: string
   readonly name: string
-  /** What the call that asked needs. */
+  readonly where: AssistantWhere
+  /** What the call that asked needs. Connecting through the account asks to read, and the person adds the rest. */
   readonly needs: readonly AssistantPermission[]
   /** What it is already allowed, or `null` when it has never been allowed. */
   readonly may: AssistantMay | null
@@ -74,7 +108,7 @@ export interface AssistantsState {
   readonly asking: readonly AssistantAsk[]
   /** The page to open next, until a window says it has. A folder is a question, so it stays until it is answered. */
   readonly page: AssistantPage | null
-  /** A scripted desk lets every assistant do everything, through `HARNESSDESK_ASSISTANTS=1` in its environment. */
+  /** A scripted desk lets every assistant on this computer do everything, through `HARNESSDESK_ASSISTANTS=1` in its environment. */
   readonly everyone: boolean
 }
 

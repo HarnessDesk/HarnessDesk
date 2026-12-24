@@ -6,6 +6,8 @@ import {
   type Assistant, type AssistantAsk, type AssistantHelloAsk, type AssistantMay, type AssistantPage, type AssistantPageRequest, type AssistantPermission, type AssistantsState,
 } from '@harnessdesk/protocol'
 
+import { AccountAssistants, type AccountLink } from './account-assistants.js'
+
 /**
  * Which assistants the person lets use this desk, and the ones asking now.
  *
@@ -16,6 +18,10 @@ import {
  * (`docs/decisions.md`). What it does hold is that nothing is read, started or
  * changed under a name nobody has allowed, and that a refusal is remembered
  * rather than asked again.
+ *
+ * An assistant connected through the person's account is in the same list and
+ * is answered, changed and removed by the same calls. What it may do is on its
+ * paired device's record and not in this file (`account-assistants.ts`).
  */
 
 /** How long a page stays for the person when the call that brought it up has already gone. */
@@ -68,6 +74,7 @@ export class Assistants {
   readonly #options: AssistantsOptions
   readonly #now: () => number
   readonly #listeners = new Set<(state: AssistantsState) => void>()
+  readonly #account: AccountAssistants
   /** By name: one page for a name, however many calls it makes. */
   readonly #waiting = new Map<string, Waiting>()
   #assistants: readonly Assistant[] = []
@@ -82,6 +89,7 @@ export class Assistants {
   constructor(options: AssistantsOptions) {
     this.#options = options
     this.#now = options.now ?? Date.now
+    this.#account = new AccountAssistants((event, name, may) => options.record?.(event, name, may))
   }
 
   onChange(listener: (state: AssistantsState) => void): () => void {
@@ -104,7 +112,13 @@ export class Assistants {
     return this.#view()
   }
 
-  /** What a name may do right now. Read after `admit`, and again for every request, so a change applies at once. */
+  /** The link to the person's phones, where assistants connected through the account are: up, moved, or gone. */
+  follow(link: AccountLink | null): void {
+    // The link can come up before the file was read, and a window told then would lose every assistant the file holds.
+    if (this.#account.follow(link)) void this.#load().then(() => this.#changed(), () => {})
+  }
+
+  /** What a name may do right now, on this computer. Read after `admit`, and again for every request, so a change applies at once. */
   may(stated: string): AssistantMay {
     if (this.#everyone()) return EVERYTHING
     const held = this.#held(assistantName(stated))
@@ -146,6 +160,7 @@ export class Assistants {
   /** The person's answer to a page. */
   answer(id: string, answer: AssistantAnswer): Promise<AssistantsState> {
     return this.#transact(async () => {
+      if (this.#account.asks(id)) return this.#account.answer(id, answer)
       const found = [...this.#waiting].find(([, one]) => one.ask.id === id)
       if (!found) throw refusal('assistantAskGone', 'This request is no longer waiting. Ask the assistant to try again.')
       const [name, { ask }] = found
@@ -168,6 +183,7 @@ export class Assistants {
    */
   update(id: string, permission: AssistantPermission, allowed: boolean): Promise<AssistantsState> {
     return this.#transact(async () => {
+      if (this.#account.holds(id)) return this.#account.update(id, permission, allowed)
       const held = this.#byId(id)
       if (allowed && permission !== 'look' && !held.look) throw refusal('refused', `“${held.name}” may no longer read. Allow Read first.`)
       const may: AssistantMay = permission === 'look' && !allowed ? NOTHING : { ...mayOf(held), [permission]: allowed }
@@ -180,6 +196,7 @@ export class Assistants {
 
   remove(id: string): Promise<AssistantsState> {
     return this.#transact(async () => {
+      if (this.#account.holds(id)) return this.#account.remove(id)
       const held = this.#byId(id)
       await this.#write(this.#assistants.filter(one => one !== held))
       this.#options.record?.('removed', held.name, null)
@@ -270,7 +287,7 @@ export class Assistants {
       const expiry = setTimeout(() => { this.#close(name, false); this.#changed() }, ASSISTANT_ASK_MS)
       expiry.unref()
       waiting = {
-        ask: { id: randomUUID(), name, needs: wider, may: held?.look ? mayOf(held) : null, askedAt: this.#now() },
+        ask: { id: randomUUID(), name, where: 'this-computer', needs: wider, may: held?.look ? mayOf(held) : null, askedAt: this.#now() },
         expiry, calls: before?.calls ?? new Set(),
       }
       this.#waiting.set(name, waiting)
@@ -307,7 +324,8 @@ export class Assistants {
   }
 
   #view(): AssistantsState {
-    return { assistants: this.#assistants, asking: [...this.#waiting.values()].map(one => one.ask), page: this.#page?.asked ?? null, everyone: this.#everyone() }
+    const { assistants, asking } = this.#account.view
+    return { assistants: [...this.#assistants, ...assistants], asking: [...[...this.#waiting.values()].map(one => one.ask), ...asking].sort((a, b) => a.askedAt - b.askedAt), page: this.#page?.asked ?? null, everyone: this.#everyone() }
   }
 
   #changed(): void {
@@ -408,7 +426,7 @@ const readAssistant = (value: unknown): Assistant | null => {
   const instant = (at: unknown): at is number => Number.isSafeInteger(at) && (at as number) >= 0
   const { id, name, look, start, settings, asked, decidedAt, lastUsedAt } = one
   if (typeof id !== 'string' || !id || typeof name !== 'string' || assistantName(name) !== name) return null
-  // One this desk has no words for (another computer, an account) is not a grant it can show, so not one it can honour.
+  // This file holds assistants on this computer. One written here as an account's is no grant: that is its device's record.
   if (one.where !== 'this-computer' || one.account !== null) return null
   if (typeof look !== 'boolean' || typeof start !== 'boolean' || typeof settings !== 'boolean' || (!look && (start || settings))) return null
   if (!Array.isArray(asked) || !asked.every(permission => ASSISTANT_PERMISSIONS.includes(permission))) return null

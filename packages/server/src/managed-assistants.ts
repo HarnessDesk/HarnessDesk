@@ -1,5 +1,5 @@
 import {
-  ASSISTANT_NEVER, ASSISTANT_PERMISSIONS, ASSISTANT_PERMISSION_WORDS as WORDS,
+  ASSISTANT_NEVER, ASSISTANT_PERMISSIONS, ASSISTANT_PERMISSION_WORDS as WORDS, ASSISTANT_PLACES,
   type Assistant, type AssistantAsk, type AssistantMay, type HostMethodName, type HostParams, type HostResult,
 } from '@harnessdesk/protocol'
 
@@ -32,20 +32,22 @@ const yes = (answer: string): boolean => /^y(es)?$/i.test(answer.trim())
 const count = (n: number, one: string, more: string): string => `${n} ${n === 1 ? one : more}`
 
 const listed = (assistants: readonly Assistant[]): string => assistants.length === 0 ? 'No assistant has been allowed.\n'
-  : 'Assistants:\n' + assistants.map(one => `  ${one.id}\n    "${plain(one.name)}" (${mayWords(one)})\n`).join('')
+  : 'Assistants:\n' + assistants.map(one => `  ${one.id}\n    "${plain(one.name)}" (${mayWords(one)})${one.where === 'account' ? ' through your account' : ''}\n`).join('')
 
 /** One question for each permission it does not have yet, Read first: without it there is nothing to allow. */
 async function answer(host: AssistantsHost, io: AssistantsIo, ask: AssistantAsk): Promise<void> {
   const name = `"${plain(ask.name)}"`
-  io.write(ask.may
+  const place = ASSISTANT_PLACES[ask.where]
+  if (ask.where === 'account') io.write(`\nAn assistant that calls itself ${name} wants to connect through your HarnessDesk account. HarnessDesk can’t check that name.\nAllow it only if you are connecting it now. ${place.reads} ${place.never}\n`)
+  else io.write(ask.may
     ? `\nThe assistant you allowed as ${name} asks for more. HarnessDesk can’t check that name.\nAllow it only if you just asked for this. ${ASSISTANT_NEVER}\n`
     : `\nA program on this computer calls itself ${name} and wants to use HarnessDesk. HarnessDesk can’t check that name.\nAllow it only if you just asked for this. ${ASSISTANT_NEVER}\n`)
   const daily = await host.call('app/mcpStarts/get', {}).then(view => ` Up to ${view.dailyStarts} a day.`, () => '')
   const may: Record<'look' | 'start' | 'settings', boolean> = { look: false, start: false, settings: false, ...ask.may }
-  for (const one of ASSISTANT_PERMISSIONS) {
+  for (const one of place.permissions) {
     if (may[one]) continue
     const asked = ask.needs.includes(one) && one !== 'look' ? ' (it asks for this)' : ''
-    may[one] = yes(await io.ask(`  ${WORDS[one].label}${asked}: ${WORDS[one].covers}${one === 'start' ? daily : ''}\n  Allow? [y/N] `))
+    may[one] = yes(await io.ask(`  ${place.words[one].label}${asked}: ${place.words[one].covers}${one === 'start' ? daily : ''}\n  Allow? [y/N] `))
     if (one === 'look' && !may.look) break
   }
   const allow = ask.may ? ASSISTANT_PERMISSIONS.some(one => may[one] && !ask.may?.[one]) : may.look

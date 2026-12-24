@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
@@ -7,8 +7,9 @@ import { CloseCode, decodePairingOffer } from '@harnessdesk/contract'
 import { DeviceRegistry, type Device } from '@harnessdesk/phone-link'
 import { RelaySim } from '@harnessdesk/phone-link/relay-sim'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
-import type { HarnessDeskAccountStatus, PhoneLinkState, PhoneTier, WireNotification } from '@harnessdesk/protocol'
+import { assistantName, type AssistantsState, type HarnessDeskAccountStatus, type PhoneLinkState, type PhoneTier, type WireNotification } from '@harnessdesk/protocol'
 import { ASSISTANT_SURFACE } from '../src/assistant-device.js'
+import { Assistants } from '../src/assistants.js'
 import { BROWSER_SURFACE, browserWorkSnapshot } from '../src/browser-device.js'
 import { Host, StateStore } from '../src/index.js'
 import { deviceKindsOf, savedDeviceKinds, withDeviceKinds } from '../src/linked-devices.js'
@@ -382,6 +383,106 @@ test('an assistant is held to its seven calls, sent only what they name, and ref
   await settled()
   assert.equal(sim.inbox.filter(m => m.t === 'evt').length, 0)
   sim.close()
+})
+
+test('an assistant from the account is asked about, listed, changed and removed beside those on this computer', async t => {
+  const desk = await online()
+  const path = join(tempDir('hd-account-assistants-'), 'assistants.json')
+  const events: [string, string, unknown][] = []
+  const assistants = new Assistants({ path, record: (event, name, may) => { events.push([event, name, may && [may.look, may.start, may.settings]]) } })
+  t.after(() => assistants.dispose())
+  const pushed: AssistantsState[] = []
+  assistants.onChange(state => { pushed.push(state) })
+  // One on this computer, of the very name the other will give.
+  const local = assistants.admit('Example Assistant', { needs: [], waitMs: 5_000 })
+  await until(() => pushed.at(-1)?.asking.length === 1, 'the local one to ask')
+  assert.equal(pushed.at(-1)!.asking[0]!.where, 'this-computer')
+  await assistants.answer(pushed.at(-1)!.asking[0]!.id, { allow: true, start: false, settings: true })
+  await local
+  assistants.follow(desk)
+  desk.onChange(() => assistants.follow(desk))
+  const phone = await pairPhone(desk)
+  events.length = 0
+
+  // It pairs: the same page asks, says where it is from, and never offers to change settings.
+  const enroll = async (name: string) => {
+    const link = await desk.pairing('assistant')
+    const sim = await PhoneSim.fromCode(link.url)
+    await sim.connect(`${relay.url}/v1/phone/${DESK}`, sim.offer!.deskPub, { authorization: `Bearer ${await relay.ticketFor(sim)}` })
+    await sim.enroll(sim.offer!.enroll, name, 'assistant')
+    await until(() => pushed.at(-1)?.asking.some(one => one.name === assistantName(name)) === true, 'the page to ask')
+    return { sim, ask: pushed.at(-1)!.asking.find(one => one.name === assistantName(name))! }
+  }
+  const { sim, ask } = await enroll('Example Assistant')
+  assert.deepEqual([ask.where, ask.needs, ask.may], ['account', ['look'], null])
+  await assert.rejects(assistants.answer(ask.id, { allow: true, start: true, settings: true }), /can’t change settings/)
+  assert.equal(desk.state().pending.length, 1, 'and an answer that says so allows nothing')
+  await assistants.answer(ask.id, { allow: true, start: true, settings: false })
+  assert.equal((await sim.next(message => message.t === 'enroll.ok')).t, 'enroll.ok')
+  await until(() => pushed.at(-1)?.assistants.length === 2, 'both to be listed')
+  const [here, away] = pushed.at(-1)!.assistants
+  assert.deepEqual([here!.where, here!.look, here!.start, here!.settings], ['this-computer', true, false, true])
+  assert.deepEqual([away!.where, away!.id, away!.look, away!.start, away!.settings], ['account', sim.id, true, true, false], 'and the phone is no assistant')
+  await assert.rejects(assistants.answer(ask.id, { allow: true, start: true, settings: false }), { wireCode: 'assistantAskGone' })
+
+  // The name opens nothing on this computer, and this file holds only what is on this computer.
+  assert.deepEqual(assistants.may('Example Assistant'), { look: true, start: false, settings: true })
+  assert.deepEqual((JSON.parse(await readFile(path, 'utf8')) as { assistants: { id: string }[] }).assistants.map(one => one.id), [here!.id])
+
+  // Each change is the device's own, at once.
+  const tiers = () => desk.state().devices.find(device => device.id === sim.id)?.tiers
+  await assistants.update(sim.id, 'start', false)
+  assert.deepEqual(tiers(), ['read'])
+  await assert.rejects(assistants.update(sim.id, 'settings', true), /can’t change settings/)
+  await assistants.update(sim.id, 'start', true)
+  await assistants.update(sim.id, 'look', false)
+  assert.deepEqual(tiers(), [], 'without Read, nothing')
+  assert.equal((await sim.request('workspace/read', {})).error.code, 'tierNotGranted')
+  await assert.rejects(assistants.update(sim.id, 'start', true), /Allow Read first/)
+  const back = await assistants.update(sim.id, 'look', true)
+  assert.deepEqual(tiers(), ['read'], 'Read comes back alone')
+  assert.deepEqual([back.assistants[0]!.settings, back.assistants[1]!.start], [true, false], 'and the one on this computer did not move')
+
+  // Refused, it is not paired and not remembered. A phone's pairing is not this page's to answer.
+  const second = await enroll('Second\u202e assistant')
+  assert.equal(second.ask.name, 'Second assistant')
+  await assistants.answer(second.ask.id, { allow: false })
+  assert.equal((await assistants.state()).assistants.length, 2)
+  await assert.rejects(assistants.remove(phone.id), { wireCode: 'assistantGone' })
+  assert.ok(desk.state().devices.some(device => device.id === phone.id))
+
+  // Removed here, or by the account: gone from the list, and on the record either way.
+  await assistants.remove(sim.id)
+  assert.deepEqual((await assistants.state()).assistants.map(one => one.id), [here!.id])
+  assert.ok(!desk.state().devices.some(device => device.id === sim.id))
+  const third = await enroll('Third assistant')
+  await assistants.answer(third.ask.id, { allow: true, start: false, settings: false })
+  await until(() => pushed.at(-1)?.assistants.length === 2, 'the third to be listed')
+  relay.notifyRevoked(third.sim.id)
+  await until(() => pushed.at(-1)?.assistants.length === 1, 'the third to go')
+  assert.deepEqual(events, [
+    ['asked', 'Example Assistant', null], ['allowed', 'Example Assistant', [true, true, false]],
+    ['changed', 'Example Assistant', [true, false, false]], ['changed', 'Example Assistant', [true, true, false]],
+    ['changed', 'Example Assistant', [false, false, false]], ['changed', 'Example Assistant', [true, false, false]],
+    ['asked', 'Second assistant', null], ['refused', 'Second assistant', [false, false, false]],
+    ['removed', 'Example Assistant', null],
+    ['asked', 'Third assistant', null], ['allowed', 'Third assistant', [true, false, false]], ['removed', 'Third assistant', null],
+  ])
+
+  // With Mobile off none is listed, and that is no removal. A window is told of both kinds even when nobody read the file first.
+  const fourth = await enroll('Fourth assistant')
+  await assistants.answer(fourth.ask.id, { allow: true, start: false, settings: false })
+  await until(() => pushed.at(-1)?.assistants.length === 2, 'the fourth to be listed')
+  events.length = 0
+  assistants.follow(null)
+  await until(() => pushed.at(-1)?.assistants.length === 1, 'only the local one to be left')
+  assert.deepEqual(events, [])
+  const again = new Assistants({ path })
+  t.after(() => again.dispose())
+  const told = new Promise<AssistantsState>(resolve => { again.onChange(resolve) })
+  again.follow(desk)
+  assert.deepEqual((await told).assistants.map(one => one.where), ['this-computer', 'account'])
+  phone.close(); sim.close(); second.sim.close(); third.sim.close(); fourth.sim.close()
 })
 
 test('the desk lets an assistant go as it does a browser: its link ended, or the desk signed out', async () => {

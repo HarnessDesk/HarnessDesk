@@ -18,7 +18,7 @@ export const assistantsFixture = (now: number): AssistantsState => ({
 /** One asking: for the first time, or for more than it already has. */
 export const assistantAskFixture = (now: number, more = false): AssistantsState => ({
   everyone: false, page: null, assistants: [],
-  asking: [{ id: 'ask-1', name: ASSISTANT_NAME, needs: ['look', 'start'], may: more ? MAY : null, askedAt: now }],
+  asking: [{ id: 'ask-1', name: ASSISTANT_NAME, where: 'this-computer', needs: ['look', 'start'], may: more ? MAY : null, askedAt: now }],
 })
 
 /** An allowed assistant that asked for a folder nobody has added yet. */

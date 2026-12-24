@@ -214,6 +214,8 @@ const desk = async (t: TestContext) => {
 test('an assistant starts a saved Flow by its own permission and the assistants’ count, and the Run says so', async t => {
   const { host, project, setTiers } = await desk(t)
   const goal = 'Fix the reconnect banner'
+  // It is in the one list of assistants, by the window's own call, and the phone is not.
+  assert.deepEqual((await host.call('assistants/state', {})).assistants.map(one => [one.name, one.where, one.look, one.start, one.settings]), [['Example Assistant', 'account', true, true, false]])
   // The phones' switch is off here and stays off: it says nothing about an assistant, and an assistant's says nothing about a phone.
   assert.equal(((await host.call('workspace/team/flows', { project, ...PHONE })) as { code?: string }).code, 'off')
   const flows = await host.call('workspace/team/flows', { project, ...ASSISTANT })

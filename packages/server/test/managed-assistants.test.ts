@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 
+import { ASSISTANT_PLACES } from '@harnessdesk/protocol'
+
 import { createDefaultHost } from '../src/bootstrap.js'
 import { openClientDoor } from '../src/client-door.js'
 import { assistantsCommand, type AssistantsIo } from '../src/managed-assistants.js'
@@ -62,6 +64,28 @@ test('the person allows an assistant in a terminal, and only there', async t => 
   await assert.rejects(run(['remove', 'nobody']), /No assistant has that id/)
   assert.match(await run(['remove', assistants[0]!.id.slice(0, 8)]), /Removed "example-client"/)
   assert.deepEqual((await host.call('assistants/state', {})).assistants, [])
+})
+
+test('one that connects through the account is asked about in its own words, and never offered Change settings', async () => {
+  const calls: [string, unknown][] = []
+  const held = { id: 'device-1', name: 'Example Assistant', where: 'account' as const, account: null, look: true, start: true, settings: false, asked: ['look' as const], decidedAt: 1, lastUsedAt: null }
+  const host = {
+    call: async (method: string, params: unknown) => {
+      calls.push([method, params])
+      if (method === 'app/mcpStarts/get') return { revision: 0, dailyStarts: 20, day: '', started: 0, remaining: 20 }
+      return { everyone: false, page: null, assistants: calls.some(([called]) => called === 'assistants/answer') ? [held] : [],
+        asking: [{ id: 'pending-1', name: 'Example Assistant', where: 'account', needs: ['look'], may: null, askedAt: 1 }] }
+    },
+  } as unknown as Parameters<typeof assistantsCommand>[0]['host']
+  let out = ''
+  const answers = ['y', 'y']
+  await assistantsCommand({ host, args: [], io: { interactive: true, write: text => { out += text }, ask: async question => { out += question; return answers.shift()! } } })
+  assert.deepEqual(answers, [], 'two questions, Read and Start work')
+  assert.match(out, /through your HarnessDesk account\. HarnessDesk can’t check that name/)
+  assert.ok(out.includes(ASSISTANT_PLACES.account.reads!), 'and who can read what passes')
+  assert.ok(!out.includes('Change settings'))
+  assert.match(out, /"Example Assistant" \(Read, Start work\) through your account/)
+  assert.deepEqual(calls.find(([method]) => method === 'assistants/answer')![1], { id: 'pending-1', allow: true, start: true, settings: false })
 })
 
 test('No to Read asks nothing else, and is remembered', async t => {

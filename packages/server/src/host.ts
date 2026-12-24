@@ -18778,7 +18778,8 @@ export class Host {
   attachPhoneLink(control: import('./phone-link.js').PhoneLinkControl): () => void {
     this.#phoneUnsubscribe?.()
     this.#phoneLink = control
-    const unsubscribe = control.onChange(() => { this.#push({ method: 'phone/changed', params: control.state() }); this.#deviceKindsMoved() })
+    this.assistants.follow(control)
+    const unsubscribe = control.onChange(() => { this.#push({ method: 'phone/changed', params: control.state() }); this.assistants.follow(control); this.#deviceKindsMoved() })
     this.#phoneUnsubscribe = unsubscribe
     const detachScreen = this.options.phoneScreen?.attach(control.screen)
     return () => {
@@ -18789,6 +18790,7 @@ export class Host {
       try { this.#savedDeviceKinds = deviceKindsOf(control.state().devices) } catch { /* the link is gone; the saved list is read when next needed */ }
       this.#phoneLink = null
       this.#phoneUnsubscribe = null
+      this.assistants.follow(null)
       this.#push({ method: 'phone/changed', params: phoneLinkOff })
     }
   }
