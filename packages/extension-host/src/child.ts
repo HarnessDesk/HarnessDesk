@@ -31,6 +31,7 @@ import {
   setConsentEngine,
   setProjectConfigEngine,
   setRunRecordEngine,
+  withCallingPlugin,
   withUpstreamConsent,
   capabilityWorkMs,
   runBrowserInvocation,
@@ -238,6 +239,8 @@ const PERSON_METHODS: ReadonlySet<string> = new Set([
   'browser/events',
   'browser/close',
   'browser/handoff',
+  // Another plugin's tool: held to its own deadline, and any step of it may wait on the person.
+  'plugins/call',
 ])
 const PERSON_REPLY_TIMEOUT_MS = 35 * 60_000
 /** Copying a large file into the artifact store is the host's work, and can take minutes. */
@@ -558,6 +561,12 @@ kernel.setPluginWork(remoteWork)
 /** `ctx.notify` for the plugin in this process: the note crosses to the parent, which sends it under the plugin's name. */
 kernel.setPluginNotes((_owner, note) => askHost('notify/send', note))
 
+/** `ctx.plugins` for the plugin in this process: the parent makes the call, or says why not. */
+kernel.setPluginCalls({
+  call: (_owner, request) => askHost('plugins/call', { ...leaseParams(), ...request }),
+  status: (_owner, plugin) => askHost('plugins/status', { plugin }),
+})
+
 /** The jobs this process runs now, by id, so `job/cancel` reaches the right signal. */
 const runningJobs = new Map<string, AbortController>()
 
@@ -700,7 +709,8 @@ const handlers: Handlers = {
   }),
   'tool/invoke': (params) => withCapabilityLease(params.capabilityLease, () =>
     withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () =>
-      withUpstreamConsent(params.consent, () => kernel.invokeTool(params.id as never, params.args, params.scope, params.browser ?? null))))),
+      withUpstreamConsent(params.consent, () => withCallingPlugin(params.calledBy === undefined ? null : { id: params.calledBy, name: params.calledBy },
+        () => kernel.invokeTool(params.id as never, params.args, params.scope, params.browser ?? null)))))),
   'hooks/run': (params) => withCapabilityLease(params.capabilityLease, () =>
     withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHooks(params.invocation)))),
   'hooks/runOne': async (params) => {

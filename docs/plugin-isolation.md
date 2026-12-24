@@ -92,7 +92,9 @@ The promises come in two kinds:
 
 1. **The host never acts for one plugin on another's request.** A request is
    attributed to the pipe it came from. Nothing a plugin writes into a
-   request changes that.
+   request changes that. The one thing a plugin can have another do is run a
+   tool that plugin offers and the person agreed to
+   ([a call to another plugin](#a-call-to-another-plugin)).
 2. **The host never grants more than the person agreed to.** At install, the
    host records the permissions the person saw and accepted. It checks every
    call against that record. It refuses to start a plugin whose manifest has
@@ -104,7 +106,8 @@ The promises come in two kinds:
    ends.
 4. **The host never shows one plugin another's work.** The host sends each
    call, and each lease, down the pipe of the plugin it is for, and no
-   other.
+   other. A tool used by another plugin hands that plugin its answer, as it
+   would an agent.
 
 ### What a plugin can do without asking
 
@@ -553,6 +556,34 @@ request.
   the checkout, or a host its record does not list, the broker refuses. It
   uses the same `Permission denied` message a built-in plugin gets.
 
+## A call to another plugin
+
+`ctx.plugins.call` (proposed) has one plugin use a tool another offers. The two
+processes never speak: the caller asks the host, and the host makes the call an
+agent would have made. On every call, before anything runs, the host checks its
+own copies of what was agreed, never what a process says:
+
+1. The caller was given the `plugins` proposal, and its manifest names this
+   plugin and tool under `calls`.
+2. The request names a live tool call of the caller's own. That call's lease
+   gives the conversation, the project and Stop; the request has no field for
+   them. A lease that itself runs for another plugin is refused, so there is
+   never a third in the chain.
+3. The plugin with that id is the one the person agreed to. The consent record
+   keeps, for each plugin a caller may call, where that plugin was installed
+   from; a package that takes the id over later does not match.
+4. The called plugin is on and running, and its manifest offers the tool.
+
+The call then enters by the server's gate, from a context of its own, so nothing
+the calling tool was admitted for goes with it: not its answer from the person,
+its checkout or its grants. The ceiling, the pins, the hooks and the person are
+asked as for an agent. The called tool runs in its own plugin's process with its
+own plugin's grants, and is told who called. A step that waits is asked about
+under both names, and an answer given for one caller, or for an agent, is not an
+answer for another. The caller's deadline waits for the call, which has its own.
+Both the call and a refusal are written to the desk's record, without what was
+said.
+
 ## Lifecycle
 
 | Event | What happens |
@@ -718,6 +749,7 @@ says it opens in the HarnessDesk app.
 | `ctx.binary` (proposed) | `network.hosts`, and `binary` in `proposedApi`; with `auth`, `secrets` in `proposedApi` too | host, which measures the body before it is decoded and the answer as it arrives | pipe | none; a running job's Stop ends its requests, as it does for `ctx.http` |
 | `ctx.shell` | `shell`, whole or naming the program | host, which finds a named program on its own PATH | pipe | lease's checkout, else the open workspace |
 | `ctx.programs` (proposed) | `shell`, as for `ctx.shell`; each variable it sets, when the grant names programs; `storage` for a job's own folder; and `programs` in `proposedApi` | host, which sends the output to the call that asked for it | pipe | lease's checkout, else the open workspace; the lease of the running job, for that job's own folder (required) |
+| `ctx.plugins` (proposed) | `calls`, naming the plugin and the tool, and `plugins` in `proposedApi`; `offers` in the called plugin's manifest | the called plugin's process, with that plugin's grants, through the server's gate | pipe | the lease of a tool call (required), and never one made for another plugin |
 | `ctx.browser` | `browser` | host's browser, a page per plugin and profile | pipe | lease (required) |
 | `ctx.editor` | `editor` | host's editor plane | pipe | — |
 | `ctx.team` | `team` | host's team engine | pipe | lease (required) |

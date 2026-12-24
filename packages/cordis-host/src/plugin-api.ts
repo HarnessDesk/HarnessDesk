@@ -15,7 +15,7 @@
  * A manifest with no `engines.harnessdesk` was written before the version
  * existed and is accepted as it always was.
  */
-export const PLUGIN_API_VERSION = '1.10.0'
+export const PLUGIN_API_VERSION = '1.11.0'
 
 interface Version {
   readonly major: number

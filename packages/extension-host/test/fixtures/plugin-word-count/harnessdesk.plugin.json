@@ -1,0 +1,10 @@
+{
+  "id": "word-count",
+  "name": "Word count",
+  "version": "1.0.0",
+  "main": "./index.js",
+  "permissions": { "workspace": { "read": true }, "calls": ["third/anything"] },
+  "actions": [{ "id": "publish", "sentence": "Publish {build}", "undoable": false, "default": "ask", "fromNowOn": true }],
+  "proposedApi": ["consent", "plugins"],
+  "offers": ["count_words", "misbehave", "publish", "publish_midway", "call_third", "not_registered"]
+}

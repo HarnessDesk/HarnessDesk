@@ -81,6 +81,7 @@ never runs half-wired.
 | `ctx.editor` | The file the person is looking at — show it, mark it, edit it |
 | `ctx.team` | The shared board and messages between conversations |
 | `ctx.consent` | A [proposed API](#proposed-apis): ask the person before a step that waits for them, and spend the answer once — see [steps that wait for a person](#steps-that-wait-for-a-person) |
+| `ctx.plugins` | A tool of another plugin, used with that plugin's own reach. A proposed API: name `plugins` in `proposedApi`; it also needs the tool named under `permissions.calls`. See [using another plugin's tools](#using-another-plugins-tools) |
 | `ctx.agents` | One read-only question to another agent, answered once (`agents.invoke`); the host decides whether the calling conversation may ask, whom and how often |
 | `ctx.forge` | Signing and transcript publication (`forge.publish`); host-executed push, PR, review, comment and review-thread writes (`forge.write`): “Push branches and open, update and merge pull requests through HarnessDesk, as you, recorded in the project's Git record.” |
 | `ctx.ios` | The iOS Simulator, via `simctl` |
@@ -115,6 +116,7 @@ permissions: {
   app: false,        // a screen of its own; see below
   appCommands: [],   // the commands that screen may ask you to run
   storage: false,    // data of its own, outside the project
+  calls: [],         // tools of other plugins it may use: 'word-count/count_words'
 }
 ```
 
@@ -752,6 +754,72 @@ shows the outcome in the tool's result.
 row is asked about until the person chooses it again. Choosing a row keeps the
 damaged file beside a new one; a Lead's proposal is refused meanwhile, so it
 never puts the person's rows aside.
+
+### Using another plugin's tools
+
+A plugin can use a tool that another plugin offers, instead of asking for the
+access that tool needs or keeping a copy of its code. Both plugins say so in
+their manifests. The one that has the tool lists it under `offers`:
+
+```json
+{ "id": "word-count", "permissions": { "workspace": { "read": true } }, "offers": ["count_words"] }
+```
+
+The one that uses it names the plugin and the tool under `permissions.calls`,
+and names the `plugins` [proposed API](#proposed-apis):
+
+```json
+{ "id": "acme-release", "permissions": { "calls": ["word-count/count_words"] }, "proposedApi": ["plugins"] }
+```
+
+```ts
+const { on } = await ctx.plugins.status('word-count')     // { installed, on }
+const answer = await ctx.plugins.call('word-count', 'count_words', { path: 'README.md' })
+if (answer.ok) use(answer.content)                        // else answer.error says why not
+```
+
+A call never throws: a refusal, a failure and a plugin that is not there all
+come back as `{ ok: false, error }`, so write the tool to do without. Only tools
+can be called, up to 32 of them by name, and a plugin can offer up to 64. A tool
+nobody lists under `offers` stays the agents' alone.
+
+**Who agrees.** The author of the called plugin does, with `offers`. The person
+does, when they install the calling plugin: its review has a line for each tool
+with what that tool's plugin can reach, such as "Use count_words from Word count,
+which can read files in the open project". If the called plugin is installed
+later, its own review says who will use it. And the person is asked again at
+[each step that waits](#steps-that-wait-for-a-person), every time: the card says
+"Asked by Release, through Word count", it has no "From now on", and a project
+set to **Act** for that step still asks, because that answer was given for the
+other plugin. **Off** and **Observe** hold as they are.
+
+**What the called tool can reach** is what its own plugin was granted, and none
+of it passes to the caller. It runs in the caller's conversation and project,
+which a caller cannot choose, and goes the way an agent's call goes: the
+conversation's ceiling, the project's pins, every hook, Stop and the tool's own
+time limit. The calling tool's time limit waits meanwhile.
+
+**What each side sees.** The caller sees the answer, up to 1 MB, and for a plugin
+it names, whether that is installed and on. The called tool sees its arguments,
+the conversation and project as for any call, and which plugin called it:
+`ctx.plugins.caller()` answers `{ plugin: 'acme-release' }` there, and null for an
+agent's call. A called plugin that wants to know names `plugins` in `proposedApi`
+too. The desk's record keeps who called what and how it ended, and not the
+arguments or the answer.
+
+**What is refused:**
+- A call outside one of the plugin's own tool calls. A job, a command, a hook, a
+  panel, its own page and work a tool left running have no conversation to call
+  for. Have a tool make the call and hand the answer on.
+- A third plugin. A tool that runs for another plugin cannot call one itself.
+- Another plugin with the same id. The yes is for the plugin that was installed
+  then, from where it came from: a version from elsewhere is refused until the
+  person installs the caller again and agrees to it. A new version from the same
+  place is the same plugin, and when it asks for more, its review names the
+  plugins that will get it.
+- A plugin that is off, missing or not running, and a tool it does not offer.
+
+A built-in plugin is held to the same rules, and calls only other built-ins.
 
 ### Context and composer chips
 
@@ -2141,7 +2209,7 @@ runtime and the plugin as registered there, which owns them.
 `harnessdesk plugin inspect` lists the proposals a desk offers, and whether
 each runs there.
 
-This version offers thirteen: `app`, the plugin's side of its own screen
+This version offers fourteen: `app`, the plugin's side of its own screen
 ([A screen of its own](#a-screen-of-its-own)); `jobs` and `artifacts`
 ([jobs and artifacts](#jobs-and-artifacts)); `consent`, its say before a step
 ([steps that wait for a person](#steps-that-wait-for-a-person)); `notify`, a
@@ -2155,8 +2223,9 @@ the host signs with the secrets the plugin declares ([Secrets](#secrets));
 ([running programs](#running-programs));
 `config`, its settings for the project a call runs in
 ([project settings and pins](#project-settings-and-pins)); `flows`, the Flows
-it ships ([Contributing Flows](#contributing-flows)); and `store` and `files`, the data it keeps and the bytes and folders
-it writes ([data and files](#data-and-files)).
+it ships ([Contributing Flows](#contributing-flows)); `store` and `files`, the data it keeps and the bytes and folders
+it writes ([data and files](#data-and-files)); and `plugins`, the tools other
+plugins offer it ([using another plugin's tools](#using-another-plugins-tools)).
 
 ### Installation and development
 
@@ -2481,7 +2550,7 @@ privileged path:
 | Plugin | Engine | What it adds |
 | --- | --- | --- |
 | git | `ctx.shell`, `ctx.forge` | status, diff, log; branch context; the "Uncommitted changes" and "GitHub issue or PR" context chips; `git_push`, the PR/comment writes and `pr_thread_settle` through the host's pinned gateway, signed for the conversation's seat and recorded in it; `pr_view`, `pr_checks` and `issue_view` read through `gh`; `pr_threads` reads a PR's review threads through the host |
-| files | `ctx.fs` | read and list within the workspace (read-only &mdash; see [the editor-plane decision](decisions.md#writing-a-file-belongs-to-the-editor-plane)) |
+| files | `ctx.fs` | read and list within the workspace (read-only &mdash; see [the editor-plane decision](decisions.md#writing-a-file-belongs-to-the-editor-plane)); it [offers](#using-another-plugins-tools) `read_file` and `list_directory` to other plugins |
 | search | `ctx.shell` | content and filename search, through ripgrep (`rg`) in the workspace |
 | task list | — | `todo_write` / `todo_read` for an agent whose runtime has no plan tool of its own; the sidebar's Tasks panel is the app's and is read from the conversation, not from here |
 | team | `ctx.team` | shared task board tools and cross-conversation messaging; the "Team board" context chip |
@@ -2620,6 +2689,10 @@ runtime can confine it). From there the test plays everyone the plugin talks to:
   asks for. `kit.secret(id, name, null)` takes one away again.
 - **Other agents.** `agents` is a recording of what `ctx.agents.ask` answers, in
   order. An ask the recording does not have is refused.
+- **Other plugins.** A plugin that [uses another's tools](#using-another-plugins-tools)
+  is loaded beside it: `kit.load` both, in either order. A stand-in will do, with
+  the same id and `offers` and tools that answer what the test needs. The question
+  a step puts has the caller in `kit.consent.asked[0].callingPlugin`.
 
 What the manifest does not grant is refused at the gate exactly as in the app,
 and the refusal is the tool's answer:

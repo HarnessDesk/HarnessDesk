@@ -11,6 +11,7 @@ move is real work and is not news to a person weighing an upgrade.
 - **Plugins can work with more online services.** A plugin can now send and receive images, audio and other files, not only text. A service's API key can go where that service expects it, and the plugin still never sees the key. The install review names the place. Stopping a plugin's background job now also ends the request it was waiting for.
 - **Plugins can ask for less, and show more as they work.** A plugin can now name the programs it runs, so the install review says "Run ffmpeg and xcrun" where it used to say "Run programs", and it is refused any other. A plugin's background job can show what a program reports while it is still running, such as how far an export has come.
 - **A plugin's own screen can do more, and still asks you first.** It can show the pictures and videos its plugin made. It can ask to run one of its plugin's commands, such as Publish: HarnessDesk asks you over the screen, shows exactly what will run, and runs it only when you say yes, that one time. The install review names the commands it may ask for. A plugin's screen also follows light and dark.
+- **A plugin can use another plugin's tools, if you agree.** The install review names each tool and what the plugin behind it can reach. When such a tool comes to a step that waits for you, HarnessDesk asks every time and says which plugin is asking. The other plugin's access is never handed over, only its answer.
 
 ## 0.8.0-beta.2 — 2026-12-24
 

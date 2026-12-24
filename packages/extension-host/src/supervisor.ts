@@ -5,6 +5,12 @@ import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocatio
 import { FLOWS_PROPOSAL, PLUGIN_FLOW_LIMIT, isPluginFlowId, isPluginFlowSource } from '@harnessdesk/cordis-host'
 import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
 import { manifestDigest, pinProjectPlugin, projectConfig, projectInstallRefusal, projectRefusal, requirementsRefusal, standProjectPlugins, type InstalledPluginFacts } from '@harnessdesk/cordis-host'
+import {
+  assertNamesPlugin, boundPluginAnswer, callingPlugin, cleanPluginCall, namesPluginCall, NO_PLUGIN_CALLS_REFUSAL, notNamedRefusal, OUTSIDE_TOOL_CALL_REFUSAL,
+  PLUGINS_PROPOSAL, pluginSourceKey, rolledBack, runningToolCall, THIRD_PLUGIN_REFUSAL, withCallingPlugin, withToolCall,
+  type ConsentBinding, type PluginCaller, type PluginCallRequest, type PluginCallStatus, type ToolCallLife,
+} from '@harnessdesk/cordis-host'
+import { describePluginCalls, parsePluginCallName, type CalledPluginFacts, type PluginGrantChange, type PluginSource, type PluginUpdateReview } from '@harnessdesk/protocol'
 import { clearPluginStore, cleanNote, PermissionDenied, readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, type PluginNotes } from '@harnessdesk/cordis-host'
 import { parseRunRecordQuery, type ProjectPlugins } from '@harnessdesk/protocol'
 import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
@@ -340,6 +346,8 @@ export interface PluginHostOptions {
   readonly pluginWork?: PluginWork | null
   /** What the plugin's `ctx.notify` becomes on the host. Host-owned, as the planes above. */
   readonly pluginNotes?: PluginNotes | null
+  /** What the plugin's `ctx.plugins` asks. Host-owned, as the planes above. */
+  readonly pluginCalls?: PluginCallsFor
   /**
    * The open project, as the host admits it for no conversation: what a job
    * started outside a person's or an agent's call (its page's, its own
@@ -418,6 +426,39 @@ interface LimitWatch {
   reading: boolean
 }
 
+/** The tool call a plugin's call to another one is made in: its conversation and project, its life, and who it runs for. */
+interface PluginCallOrigin extends ToolCallLife {
+  readonly scope: ScopeQuery
+  /** Set when the calling tool itself runs for another plugin: it calls no third one. */
+  readonly calledBy?: PluginCaller
+}
+
+/** The host's answers to one plugin's `ctx.plugins`. `origin` is null for a call made outside any of its tool calls. */
+interface PluginCallsFor {
+  call(request: PluginCallRequest, origin: PluginCallOrigin | null): Promise<ToolResult>
+  status(plugin: string): PluginCallStatus
+}
+
+/** One call of a plugin to another, for the desk's record. */
+export interface PluginCallRecord {
+  readonly caller: string
+  readonly plugin: string
+  readonly tool: string
+  /** The calling conversation and project. */
+  readonly scope: ScopeQuery
+  /** `refused`: the host did not make the call. `failed`: it was made, and the answer was no or an error. */
+  readonly outcome: 'answered' | 'failed' | 'refused'
+  /** Why the host did not make it. Never what the tool said. */
+  readonly reason?: string
+  readonly durationMs: number
+}
+
+/** What a call between plugins goes through: the same door an agent's call does, and the desk's record of it. */
+export interface PluginCallGate {
+  invoke(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult>
+  record?(call: PluginCallRecord): void
+}
+
 /** How long a browser call's say may take before it is taken to be waiting on the person. */
 const BROWSER_HOLD_AFTER_MS = 250
 
@@ -494,7 +535,11 @@ export class PluginHostProcess {
      * it waits on the person. One object per call, so it is also the call's identity: a token issued to it is spent
      * in it or not at all.
      */
-    readonly call?: { readonly scope: ScopeQuery; readonly signal: () => AbortSignal; readonly waiting?: (open: boolean) => void }
+    readonly call?: {
+      readonly scope: ScopeQuery; readonly signal: () => AbortSignal; readonly waiting?: (open: boolean) => void
+      /** The plugin the call is made for, when another plugin made it: named on every step it puts to the person. */
+      readonly calledBy?: PluginCaller
+    }
   }>()
   /** The open folder, as last told to the process: where a put outside any call is read from. */
   #openRoot: string | null = null
@@ -1508,6 +1553,10 @@ export class PluginHostProcess {
         reply({ response: request.request, result: await notes(String(installedInstanceId(bound.id)), note) })
         return
       }
+      if (request.method === 'plugins/call' || request.method === 'plugins/status') {
+        reply({ response: request.request, result: await this.#servePluginCalls(request.method, request.params) })
+        return
+      }
       if (request.method === 'app/post') {
         // An event for the plugin's own pages. The pipe names the plugin;
         // nothing in the request can name another one's pages.
@@ -2310,15 +2359,51 @@ export class PluginHostProcess {
       return { answer: 'no', mode: 'ask', reason: 'Refused: `ctx.consent` asks only during one of this plugin’s own tool calls, for that call’s conversation.' }
     }
     const release = leased.hold()
+    const { calledBy } = leased.call
     try {
-      return await answerConsentRequest(
+      // This frame carries nothing of the call it belongs to: the plugin the call is made for is said again here.
+      return await withCallingPlugin(calledBy, () => answerConsentRequest(
         cleanConsentRequest(params),
         { plugin: plugin.id, pluginName: plugin.identity.name, actions: plugin.actions ?? [] },
         {
-          instance: owner, scope: leased.call.scope, call: leased.call, ledger: consentLedger, signal: leased.call.signal(), current,
-          ...(leased.call.waiting ? { waiting: leased.call.waiting } : {}),
+          instance: owner, scope: leased.call!.scope, call: leased.call!, ledger: consentLedger, signal: leased.call!.signal(), current,
+          ...(leased.call!.waiting ? { waiting: leased.call!.waiting } : {}),
         },
-      )
+      ))
+    } finally {
+      release()
+    }
+  }
+
+  /**
+   * `ctx.plugins` for the plugin this process runs. The caller is the plugin
+   * on this pipe and the conversation is the leased call's; the request names
+   * only the other plugin, its tool and the arguments. The call's deadline
+   * waits meanwhile, because the other tool is held to its own.
+   */
+  async #servePluginCalls(method: 'plugins/call' | 'plugins/status', raw: unknown): Promise<unknown> {
+    const plugin = this.#options.plugin, calls = this.#options.pluginCalls
+    if (!plugin || !this.#capabilities || this.#plugins[0]?.enabled === false) throw new Error('This plugin is not running.')
+    this.#capabilities.assertProposal(PLUGINS_PROPOSAL)
+    const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
+    if (method === 'plugins/status') {
+      const named = String(params['plugin'])
+      assertNamesPlugin(plugin.permissions, named)
+      return calls?.status(named) ?? { installed: false, on: false }
+    }
+    if (!calls) return { ok: false, error: NO_PLUGIN_CALLS_REFUSAL }
+    const request = cleanPluginCall(params)
+    if ('refused' in request) return { ok: false, error: request.refused }
+    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
+    const call = leased?.call
+    if (!leased || !call) return calls.call(request, null)
+    const release = leased.hold()
+    try {
+      return await calls.call(request, {
+        scope: call.scope, signal: call.signal(),
+        ...(call.waiting ? { waiting: call.waiting } : {}),
+        ...(call.calledBy ? { calledBy: call.calledBy } : {}),
+      })
     } finally {
       release()
     }
@@ -2486,7 +2571,7 @@ export class PluginHostProcess {
       if (this.#capabilities) {
         // The agent's call itself, from the host: a question the plugin asks is withdrawn when it is gone, and its
         // caller told while it waits on the person.
-        const callSignal = toolCallSignal(), callWaiting = toolCallWaiting()
+        const callSignal = toolCallSignal(), callWaiting = toolCallWaiting(), calledBy = callingPlugin()
         capabilityLease = randomUUID()
         const callScope = (params as { readonly scope?: ScopeQuery }).scope
         const by: PluginJobStarter | undefined = method === 'tool/invoke' ? 'agent' : method === 'command/run' ? 'person' : undefined
@@ -2498,6 +2583,7 @@ export class PluginHostProcess {
                 scope: (params as PluginHostMethods['tool/invoke']['params']).scope,
                 signal: () => callSignal ? AbortSignal.any([lifetime.controller.signal, callSignal]) : lifetime.controller.signal,
                 ...(callWaiting ? { waiting: callWaiting } : {}),
+                ...(calledBy ? { calledBy } : {}),
               } }
             : {}),
         })
@@ -3120,6 +3206,19 @@ export class SupervisedExtensionHost {
       onEvent: (event) => this.#emit(event),
     })
     kernel.subscribe((event) => this.#emit(event))
+    // A built-in's `ctx.plugins`, held to the same checks as an installed plugin's.
+    kernel.setPluginCalls({
+      call: (owner, request) => {
+        const plugin = kernel.plugins().find((one) => String(one.instanceId) === owner)
+        const running = runningToolCall(owner), calledBy = callingPlugin()
+        if (!plugin) return Promise.resolve({ ok: false, error: OUTSIDE_TOOL_CALL_REFUSAL })
+        return this.#callPlugin(
+          { id: plugin.identity.id, name: plugin.identity.name, permissions: plugin.permissions }, request,
+          running ? { ...running, ...(calledBy ? { calledBy } : {}) } : null,
+        )
+      },
+      status: (_owner, plugin) => Promise.resolve(this.#callStatus(plugin)),
+    })
     // The constructor option must reach *both* halves — every plugin proc
     // (through `#engines`) and the in-proc kernel's module state — exactly
     // as the setter does; an option accepted but half-honoured is a builtin
@@ -3225,6 +3324,7 @@ export class SupervisedExtensionHost {
         source: pkg.manifest.source ?? { kind: 'local', path: member.directory },
       }
       member.configSchema = pkg.manifest.configSchema ?? null
+      member.offers = pkg.manifest.offers ?? []
       const installed = await readInstallRecord(member.id, this.#root).catch(() => undefined)
       if (!current()) return
       member.installed = installed
@@ -3305,6 +3405,10 @@ export class SupervisedExtensionHost {
         ...(this.#engines.agents ? { agentsEngine: this.#engines.agents } : {}),
         ...(this.#pluginWork ? { pluginWork: this.#pluginWork } : {}),
         ...(this.#pluginNotes ? { pluginNotes: this.#pluginNotes } : {}),
+        pluginCalls: {
+          call: (request, origin) => this.#callPlugin({ id: member.id, name: member.identity?.name ?? member.id, permissions: member.permissions }, request, origin),
+          status: (plugin) => this.#callStatus(plugin),
+        },
         openProject: async () => {
           const { workspaceRoot } = await this.#shellScope({})
           return workspaceRoot === undefined ? undefined : { workspaceRoot }
@@ -3450,6 +3554,7 @@ export class SupervisedExtensionHost {
       // The host's reading of the agreed manifest and of where it came from, never the process's report.
       ...(member.identity ? { identity: member.identity } : {}),
       actions: member.actions,
+      offers: member.offers ?? [],
       ...(member.app ? { app: appInfo(member) } : {}),
       ...(member.installed ? { installed: member.installed } : {}),
       ...(member.lastStop ? { lastStop: member.lastStop } : {}),
@@ -3477,6 +3582,7 @@ export class SupervisedExtensionHost {
       ...(member.configSchema ? { configSchema: member.configSchema } : {}),
       ...(member.config ? { config: member.config } : {}),
       ...(member.actions.length ? { actions: member.actions } : {}),
+      ...(member.offers?.length ? { offers: member.offers } : {}),
       ...(member.app ? { app: appInfo(member) } : {}),
       ...(member.installed ? { installed: member.installed } : {}),
       ...(member.lastStop ? { lastStop: member.lastStop } : {}),
@@ -3776,6 +3882,197 @@ export class SupervisedExtensionHost {
     for (const proc of this.#processes()) proc.setPluginNotes(notes)
   }
 
+  // ------------------------------------------------ calls between plugins
+
+  #callGate: PluginCallGate | null = null
+  /**
+   * The context this host was made in, which belongs to no call. A call
+   * between plugins starts from it, so nothing the calling tool was admitted
+   * for (its gate's answer, its consent, its checkout) reaches the called one.
+   */
+  readonly #ofNoCall = AsyncLocalStorage.snapshot()
+
+  /**
+   * What calls between plugins go through: the server's gate, where an agent's
+   * calls go, and the desk's record. With none set, every such call is refused.
+   */
+  setPluginCallGate(gate: PluginCallGate | null): void {
+    this.#callGate = gate
+  }
+
+  /** The plugin with that id: a built-in before an installed copy that shadows it, as everywhere. */
+  #pluginCalled(id: string): PluginInstance | undefined {
+    return this.plugins().find((plugin) => plugin.identity.id === id)
+  }
+
+  #callStatus(id: string): PluginCallStatus {
+    const plugin = this.#pluginCalled(id)
+    return { installed: plugin !== undefined, on: plugin !== undefined && plugin.enabled && plugin.state.type === 'active' }
+  }
+
+  /** Where the plugin with that id was installed from, as the host recorded it at the install. */
+  async #sourceOf(id: string): Promise<string | undefined> {
+    if (this.#kernelPluginIds().has(id)) return 'builtin'
+    const member = this.#members.get(id)
+    if (!member) return undefined
+    const recorded = (await this.#consent.entry(id).catch(() => undefined))?.source
+    // Installed before the record kept sources: the installer's own note, for a copy nothing has replaced since.
+    return recorded ?? (member.identity ? pluginSourceKey(member.identity.source) : undefined)
+  }
+
+  /**
+   * One plugin's call to a tool of another. Everything is checked here, on
+   * every call and for built-in and installed plugins alike: a process is
+   * believed about nothing but the names and the arguments.
+   */
+  async #callPlugin(
+    caller: PluginCaller & { readonly permissions: PluginPermissions | null },
+    request: PluginCallRequest,
+    origin: PluginCallOrigin | null,
+  ): Promise<ToolResult> {
+    const startedAt = Date.now()
+    const done = (outcome: PluginCallRecord['outcome'], result: ToolResult): ToolResult => {
+      const reason = outcome === 'refused' && !result.ok ? result.error : undefined
+      const member = this.#members.get(caller.id)
+      if (reason && member) remember(member.log, `${new Date().toISOString()} ctx.plugins.call ${request.plugin}/${request.tool}: ${reason}`)
+      try {
+        this.#callGate?.record?.({
+          caller: caller.id, plugin: request.plugin, tool: request.tool, scope: origin?.scope ?? {}, outcome,
+          ...(reason ? { reason } : {}), durationMs: Date.now() - startedAt,
+        })
+      } catch (error) {
+        this.#logger.warn?.('a call between plugins could not be recorded', { plugin: caller.id, error: String(error) })
+      }
+      return result
+    }
+    const refuse = (error: string): ToolResult => done('refused', { ok: false, error })
+
+    if (!namesPluginCall(caller.permissions, request.plugin, request.tool)) return refuse(notNamedRefusal(request.plugin, request.tool))
+    if (origin?.calledBy) return refuse(THIRD_PLUGIN_REFUSAL)
+    if (!origin || origin.signal?.aborted) return refuse(OUTSIDE_TOOL_CALL_REFUSAL)
+    const gate = this.#callGate
+    if (!gate) return refuse(NO_PLUGIN_CALLS_REFUSAL)
+    const called = this.#pluginCalled(request.plugin)
+    if (!called) return refuse(`Not done: the plugin ${request.plugin} is not installed.`)
+    const name = called.identity.name
+    // The yes was for the plugin of that id that was there, or that the person was told of when it came: from one source.
+    const own = this.#kernelPluginIds().has(caller.id)
+    const agreed = own ? 'builtin' : (await this.#consent.entry(caller.id).catch(() => undefined))?.calls?.[request.plugin]
+    if (agreed === undefined || agreed !== await this.#sourceOf(request.plugin)) {
+      return refuse(own
+        ? `Refused: ${caller.name} is part of HarnessDesk and calls only plugins that are.`
+        : `Refused: ${name} is not the plugin ${caller.name} was allowed to call, or comes from another place than it did then. Install ${caller.name} again to allow it.`)
+    }
+    if (!called.enabled) return refuse(`Not done: ${name} is turned off.`)
+    if (called.state.type !== 'active') return refuse(`Not done: ${name} is not running.`)
+    if (!called.offers?.includes(request.tool)) return refuse(`Refused: ${name} does not offer ${request.tool} to other plugins.`)
+    const tool = this.list('tool', origin.scope).find((entry) => entry.owner === called.instanceId && entry.name === request.tool)
+    if (!tool) return refuse(`Not done: ${name} has no tool called ${request.tool} here.`)
+
+    const { signal, waiting } = origin
+    let stop: (() => void) | undefined
+    const stopped = new Promise<ToolResult>((resolve) => {
+      stop = () => resolve({ ok: false, error: CONSENT_WITHDRAWN })
+      signal?.addEventListener('abort', stop, { once: true })
+    })
+    try {
+      const result = await Promise.race([stopped, this.#ofNoCall(() =>
+        withToolCall({ ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) }, () =>
+          withCallingPlugin({ id: caller.id, name: caller.name }, () => gate.invoke(tool.id, request.args, origin.scope))))])
+      return done(result.ok ? 'answered' : 'failed', boundPluginAnswer(request.tool, result))
+    } catch (error) {
+      return done('failed', { ok: false, error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      if (stop) signal?.removeEventListener('abort', stop)
+    }
+  }
+
+  // ------------------------------------------- what a call is agreed to with
+
+  /**
+   * What the last review of each plugin id showed about calls, which an
+   * install of that same manifest agrees to: the plugins it would call, as
+   * they are installed now, and the plugins here that would call it.
+   */
+  readonly #callsShown = new Map<string, { readonly digest: string; readonly calls: Readonly<Record<string, string>>; readonly source: string; readonly callers: readonly string[] }>()
+
+  /** What the review says about a plugin another one would call. Null grants: it is here, and nobody agreed to its manifest. */
+  #calledFacts(id: string): CalledPluginFacts | undefined {
+    const plugin = this.#pluginCalled(id)
+    if (!plugin) return undefined
+    const member = this.#kernelPluginIds().has(id) ? undefined : this.#members.get(id)
+    return { name: plugin.identity.name, offers: plugin.offers ?? [], permissions: member && !member.permissions ? null : plugin.permissions }
+  }
+
+  /** The review's lines for calls between plugins, which only this host can word: it knows the other plugins. */
+  async #reviewCalls(inspected: InspectedPlugin, update: PluginUpdateReview | undefined): Promise<Pick<InspectedPlugin, 'permissions' | 'update'>> {
+    const before = await this.#consent.entry(inspected.id).catch(() => undefined)
+    const calls = inspected.calls ?? []
+    const words = (lines: readonly string[]): Map<string, string> =>
+      new Map(lines.flatMap((line) => { const [plain] = describePluginCalls([line]), [full] = describePluginCalls([line], (id) => this.#calledFacts(id)); return plain && full ? [[plain, full] as const] : [] }))
+    const worded = words([...calls, ...(this.#members.get(inspected.id)?.permissions?.calls ?? [])])
+    const said = (line: string): string => worded.get(line) ?? line
+
+    const bound: Record<string, string> = {}
+    const changes: PluginGrantChange[] = (update?.changes ?? []).map((change) => change.area === 'permission' ? { ...change, line: said(change.line) } : change)
+    for (const value of calls) {
+      const id = parsePluginCallName(value)?.plugin
+      if (id === undefined) continue
+      const now = this.#calledFacts(id)?.permissions === null ? undefined : await this.#sourceOf(id)
+      if (now === undefined) continue
+      bound[id] = now
+      const [line] = describePluginCalls([value], (one) => this.#calledFacts(one))
+      // The same words in the manifest, and another plugin behind them: that is asked again.
+      if (line && before?.calls?.[id] !== now && !changes.some((change) => change.line === line)) changes.push({ area: 'permission', change: 'added', line })
+    }
+
+    // The other way round: the plugins here that name a tool of this one.
+    const source = pluginSourceKey(inspected.source)
+    const offered = this.#pluginCalled(inspected.id)?.offers ?? []
+    const widened = (update?.changes ?? []).some((change) => change.area === 'permission' && change.change === 'added')
+    const callers: string[] = [], lines: string[] = []
+    for (const member of this.#members.values()) {
+      if (member.id === inspected.id) continue
+      const agreed = (await this.#consent.entry(member.id).catch(() => undefined))?.calls?.[inspected.id]
+      const name = member.identity?.name ?? member.id
+      for (const value of member.permissions?.calls ?? []) {
+        const call = parsePluginCallName(value)
+        if (call?.plugin !== inspected.id || !inspected.offers?.includes(call.tool)) continue
+        const line = `Let ${name} use its ${call.tool} tool`
+        if (agreed !== undefined && agreed !== source) {
+          // Said once, when this copy takes the place of the one it was agreed for.
+          if (agreed === await this.#sourceOf(inspected.id)) changes.push({ area: 'permission', change: 'removed', line, note: `This comes from another place than the plugin ${name} was allowed to call. Install ${name} again to allow it` })
+          continue
+        }
+        if (agreed === undefined) callers.push(member.id)
+        lines.push(line)
+        if (agreed === undefined || !offered.includes(call.tool)) changes.push({ area: 'permission', change: 'added', line })
+        else if (widened) changes.push({ area: 'permission', change: 'changed', line, note: 'That tool gets what this version adds' })
+      }
+    }
+    this.#callsShown.delete(inspected.id)
+    // Reviews nobody went on with are not kept for ever: the oldest goes first.
+    for (const old of [...this.#callsShown.keys()].slice(0, Math.max(0, this.#callsShown.size - 63))) this.#callsShown.delete(old)
+    this.#callsShown.set(inspected.id, { digest: inspected.manifestDigest, calls: bound, source, callers })
+    return { permissions: [...inspected.permissions.map(said), ...lines], ...(update ? { update: { ...update, changes } } : {}) }
+  }
+
+  /** What the person agreed to about calls when they were shown this manifest, for the record. */
+  async #agreedCalls(id: string, digest: string, source: PluginSource): Promise<{ readonly bound: ConsentBinding; readonly callers: readonly string[] }> {
+    const key = pluginSourceKey(source)
+    const shown = this.#callsShown.get(id)
+    if (shown?.digest !== digest || shown.source !== key) {
+      // Nothing was shown since this desk started. The same manifest from the same place keeps what it was agreed to with.
+      const before = await this.#consent.entry(id).catch(() => undefined)
+      const same = before?.manifest === digest && before.source === key
+      return { bound: { source: key, ...(same && before.calls ? { calls: before.calls } : {}) }, callers: [] }
+    }
+    const calls: Record<string, string> = {}
+    // Only a plugin that is still the one the review named.
+    for (const [called, was] of Object.entries(shown.calls)) if (await this.#sourceOf(called) === was) calls[called] = was
+    return { bound: { source: key, calls }, callers: shown.callers }
+  }
+
   /** True when the plugin, running, defines the kind. */
   definesJob(plugin: string, kind: string): boolean {
     const member = this.#members.get(plugin)
@@ -3860,13 +4157,14 @@ export class SupervisedExtensionHost {
       consent = decided
     }
     try {
-      const profile = this.#browserResolver(scope)
+      const profile = this.#browserResolver(scope), calledBy = callingPlugin()
       return await proc.call('tool/invoke', {
         id: proc.strip(id),
         args,
         scope,
         ...(profile ? { browser: { invocation: 'pending-parent-lease', profile } } : {}),
         ...(consent ? { consent } : {}),
+        ...(calledBy ? { calledBy: calledBy.id } : {}),
       }, { registrationId: id, checkoutCurrent: checkout.recheck })
     } catch (error) {
       // The failure is the answer: the turn goes on, told plainly why.
@@ -4132,7 +4430,8 @@ export class SupervisedExtensionHost {
    * and would be replaced, is the host's to answer from its own inventory.
    */
   async inspectPlugin(specifier: string, options: { readonly index?: string | null; readonly projectPlugin?: string; readonly gitCommit?: string } = {}): Promise<InspectedPlugin & { readonly refused?: string }> {
-    const { baselineDigest, update, ...inspected } = await this.#inspectResolved(await this.#resolveIndexed(specifier, options.index), options.gitCommit)
+    const read = await this.#inspectResolved(await this.#resolveIndexed(specifier, options.index), options.gitCommit)
+    const { baselineDigest, update, calls: _calls, offers: _offers, ...inspected } = read
     // An update lists only what changes against the manifest agreed to. An
     // installed copy that is not that manifest is no baseline, so the dialog
     // shows every grant instead, as for a first install.
@@ -4141,7 +4440,7 @@ export class SupervisedExtensionHost {
     const refused = await this.#installRefusal(inspected, options.projectPlugin)
     return {
       ...inspected,
-      ...(agreed ? { update } : {}),
+      ...await this.#reviewCalls(read, agreed ? update : undefined),
       alreadyInstalled: this.#members.has(inspected.id),
       ...(refused ? { refused } : {}),
     }
@@ -4207,7 +4506,8 @@ export class SupervisedExtensionHost {
       throw new Error(`${inspected.name} is being uninstalled; install it again once that is done.`)
     }
     const packageDigest = resolved.packageDigest ?? shown ?? (options.projectPlugin !== undefined ? inspected.packageDigest : undefined)
-    return this.#serially(inspected.id, () => this.#install(inspected.id, inspected.name, resolved.specifier, manifestDigest, {
+    const agreed = await this.#agreedCalls(inspected.id, manifestDigest, inspected.source)
+    return this.#serially(inspected.id, () => this.#install(inspected.id, inspected.name, resolved.specifier, manifestDigest, agreed, {
       ...(packageDigest ? { packageDigest } : {}),
       ...(gitCommit !== undefined ? { gitCommit } : {}),
       ...(resolved.index ? { index: resolved.index } : {}),
@@ -4216,6 +4516,7 @@ export class SupervisedExtensionHost {
 
   async #install(
     id: string, name: string, specifier: string, manifestDigest: string,
+    agreed: { readonly bound: ConsentBinding; readonly callers: readonly string[] },
     held: { readonly packageDigest?: string; readonly index?: string; readonly gitCommit?: string } = {},
   ): Promise<string> {
     const existing = this.#members.get(id)
@@ -4231,7 +4532,7 @@ export class SupervisedExtensionHost {
       previous = await this.#consent.entry(id)
       // A plugin that is new here starts with nothing kept: what an uninstall could not remove is another package's.
       if (!existing && !previous) await this.#clearStore(id)
-      await this.#consent.record(id, manifestDigest)
+      await this.#consent.record(id, manifestDigest, agreed.bound)
     } catch (error) {
       if (existing?.enabled) await this.#start(existing)
       throw error
@@ -4246,6 +4547,12 @@ export class SupervisedExtensionHost {
       )
       if (existing?.enabled) await this.#start(existing)
       throw error
+    }
+    // The plugins the review named as calling this one, whose calls waited for a plugin to be here.
+    for (const caller of agreed.callers) {
+      await this.#consent.bindCall(caller, id, agreed.bound.source!).catch((error: unknown) =>
+        this.#logger.error?.('a yes to call this plugin could not be recorded, so those calls stay refused', { plugin: id, caller, error: String(error) }),
+      )
     }
     const directory = join(this.#root, id)
     const member = this.#members.get(id) ?? { id, directory, proc: null, enabled: true, problem: null, config: this.#installedPluginConfig(id), identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0, app: null, log: [], lastExit: null, actions: [] }
@@ -4612,10 +4919,11 @@ export class SupervisedExtensionHost {
   async #rollback(member: Member): Promise<void> {
     const name = member.identity?.name ?? member.id
     const before = await this.#consent.entry(member.id)
-    if (!before?.previous) throw new Error(`There is no earlier copy of ${name} to go back to.`)
+    const earlier = rolledBack(before)
+    if (!before?.previous || !earlier) throw new Error(`There is no earlier copy of ${name} to go back to.`)
     await this.#stop(member)
     try {
-      await this.#consent.put(member.id, { manifest: before.previous, previous: before.manifest })
+      await this.#consent.put(member.id, earlier)
       await this.#installer.call('plugin/rollback', { pluginId: member.id, expect: before.previous })
     } catch (error) {
       await this.#consent.put(member.id, before).catch((restoreError: unknown) =>
@@ -4751,6 +5059,8 @@ interface Member {
   generation: number
   /** The steps that wait for a person, from the agreed manifest; empty until one has matched. */
   actions: readonly PluginAction[]
+  /** Its tools other plugins may use, by the manifest on disk. Read by the host only beside grants that were agreed to. */
+  offers?: readonly string[]
   /** The screen its installed manifest declares, agreed to or not; null when it has none. */
   app: MemberApp | null
   /** How its process last quit on its own; drawn only once the desk has stopped restarting it. */

@@ -184,7 +184,14 @@ import type {
 //    `program/output`, which carries it: one piece at a time, each answered
 //    before the next, all of them before the call's own answer. Served only to
 //    a process whose plugin has the `programs` proposal.
-export const EXTENSION_PROTOCOL_VERSION = 39
+// 40 adds, from the child, `plugins/call` — `{ lease?, plugin, tool, args }`, a
+//    tool of another plugin, answered with that tool's result — and
+//    `plugins/status` — `{ plugin }`, answered `{ installed, on }`. The parent
+//    takes the caller from the pipe and the conversation from the lease, and
+//    checks both manifests, the source agreed to and the gate itself. From the
+//    parent, `tool/invoke` names the plugin a call is made for, `calledBy`;
+//    `InspectedPlugin` carries the manifest's `calls` and `offers`.
+export const EXTENSION_PROTOCOL_VERSION = 40
 
 const MAX_HOOK_FAILURE_LENGTH = 2_000
 
@@ -219,6 +226,9 @@ export interface InspectedPlugin {
   readonly proposedApi?: readonly string[]
   /** The secrets its manifest declares: name, label and kind, never a value. */
   readonly secrets?: readonly { readonly name: string; readonly label: string; readonly kind: string }[]
+  /** Tools of other plugins its manifest asks to use, and its own that others may use. For the parent, never passed on. */
+  readonly calls?: readonly string[]
+  readonly offers?: readonly string[]
 }
 
 /** Resource accounting the child reports about itself. */
@@ -375,6 +385,8 @@ export interface PluginHostMethods {
       readonly browser?: { readonly invocation: string; readonly profile: string }
       /** The parent's yes or dry run for a tool that waits for a person. Absent, such a tool is refused. */
       readonly consent?: ConsentWire
+      /** The id of the plugin this call is made for, when another plugin made it. */
+      readonly calledBy?: string
     }
     result: ToolResult
   }
@@ -630,6 +642,10 @@ export interface ChildToHostMethods {
   'editor/close': { params: { readonly path: string }; result: null }
   /** An event for the plugin's open pages; `delivered` is how many it reached. */
   'app/post': { params: { readonly name: string; readonly data: unknown }; result: { readonly delivered: number } }
+  /** A tool of another plugin (`ctx.plugins.call`), in the tool call the lease names. Waits as long as that tool does. */
+  'plugins/call': { params: { readonly lease?: string; readonly plugin: string; readonly tool: string; readonly args: unknown }; result: ToolResult }
+  /** Whether a plugin this one names in `permissions.calls` is installed and on. */
+  'plugins/status': { params: { readonly plugin: string }; result: { readonly installed: boolean; readonly on: boolean } }
   /** A note for the person's phone, under the plugin's name (`ctx.notify`); `folded` when the hour's three are spent. */
   'notify/send': { params: { readonly title: string; readonly card?: string }; result: { readonly status: 'sent' | 'folded' } }
   /**

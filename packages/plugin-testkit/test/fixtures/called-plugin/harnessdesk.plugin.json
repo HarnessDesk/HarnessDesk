@@ -1,0 +1,13 @@
+{
+  "id": "word-count",
+  "name": "Word count",
+  "description": "A plugin that lets others use its tools, for the test kit's own tests.",
+  "version": "1.0.0",
+  "engines": { "harnessdesk": "^1.11" },
+  "main": "./index.js",
+  "permissions": { "workspace": { "read": true } },
+  "actions": [
+    { "id": "publish", "sentence": "Publish the count of {path}", "undoable": false }
+  ],
+  "offers": ["count_words", "publish_count"]
+}

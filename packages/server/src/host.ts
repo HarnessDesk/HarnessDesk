@@ -6316,6 +6316,16 @@ export class Host {
     this.#audit.append({ at: Date.now(), via: 'client', ...entry })
   }
 
+  /** One plugin's use of another's tool, or its refusal, in the desk's record: who called what and how it ended, never what was said. */
+  recordPluginCall(call: import('@harnessdesk/extension-host').PluginCallRecord): void {
+    const { runtime, sessionId, workspaceRoot } = call.scope
+    this.#audit.append({
+      at: Date.now(), runtime: runtime ?? runtimeId(''), sessionId: String(sessionId ?? ''), ...(workspaceRoot !== undefined ? { cwd: workspaceRoot } : {}),
+      kind: 'plugin/call', name: call.caller, op: `${call.plugin}/${call.tool}`, status: call.outcome, durationMs: call.durationMs,
+      ...(call.reason !== undefined ? { detail: call.reason } : {}),
+    })
+  }
+
   addBroadcaster(broadcast: Broadcast): Unsubscribe {
     this.#broadcasters.add(broadcast)
     return () => this.#broadcasters.delete(broadcast)

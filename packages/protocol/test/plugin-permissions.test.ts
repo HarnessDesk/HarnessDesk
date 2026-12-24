@@ -103,6 +103,7 @@ const EVERY_GRANT: Record<keyof PluginPermissions, PluginPermissions> = {
   app: grant({ app: true }),
   appCommands: grant({ appCommands: ['publish'] }),
   storage: grant({ storage: true }),
+  calls: grant({ calls: ['word-count/count_words'] }),
 }
 
 test('a screen of its own is one sentence, with the hint the install dialog draws under it', () => {

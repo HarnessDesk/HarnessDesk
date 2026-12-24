@@ -22,7 +22,7 @@ import {
   type WorkspaceAdmission,
 } from '@harnessdesk/protocol'
 
-import { admitToolWorkspace, TOOL_CHECKOUT_CHANGED, toolCallSignal, toolCallWaiting, toolConsentQuestion, toolIsGated, toolWorkspaceFor, upstreamFrom, withToolCallSignal, withToolWorkspace, withUpstreamConsent } from '@harnessdesk/cordis-host'
+import { admitToolWorkspace, askedByPlugin, TOOL_CHECKOUT_CHANGED, toolCallSignal, toolCallWaiting, toolConsentQuestion, toolIsGated, toolWorkspaceFor, upstreamFrom, withToolCallSignal, withCallingPlugin, withToolWorkspace, withUpstreamConsent } from '@harnessdesk/cordis-host'
 
 import type { ConsentGate } from '../consent/gate.js'
 import type { GrantResolution } from '../grants/resolve.js'
@@ -382,15 +382,27 @@ export class GatedRegistry implements CapabilityRegistry {
   }
 
   invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
-    return this.#invokeTool(id, args, scope)
+    return withCallingPlugin(null, () => this.#invokeTool(id, args, scope))
   }
 
   invokeDelegatedTool(id: ContributionId, args: unknown, scope: ScopeQuery, child: AbortSignal): Promise<ToolResult> {
-    return withToolCallSignal(child, () => this.#invokeTool(id, args, scope, true))
+    return withCallingPlugin(null, () => withToolCallSignal(child, () => this.#invokeTool(id, args, scope, true)))
   }
 
-  #invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery, delegated?: true): Promise<ToolResult> {
-    return withToolCallSignal(this.approval?.signalFor(scope, delegated), async () => {
+  /**
+   * A plugin's call to a tool of another (`ctx.plugins.call`), judged as an
+   * agent's: the conversation's ceiling and grant, the project's pins, every
+   * hook, and the person for a step that waits. Only the host's own broker
+   * calls it, as the plugin it has checked (`withCallingPlugin`), which is
+   * named on every card. The calling tool's life was tied to its turn when it
+   * was admitted and is carried here, so only a Stop is added to it.
+   */
+  invokePluginTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
+    return this.#invokeTool(id, args, scope, undefined, this.approval?.signalFor(scope, true))
+  }
+
+  #invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery, delegated?: true, life = this.approval?.signalFor(scope, delegated)): Promise<ToolResult> {
+    return withToolCallSignal(life, async () => {
       try {
         const snapshot = copyToolArguments(args)
         return await this.#inWorkspace(scope, admitted => {
@@ -416,9 +428,9 @@ export class GatedRegistry implements CapabilityRegistry {
     name: string, server: string, args: unknown, scope: ScopeQuery, current: () => boolean, invoke: (args: unknown, scope: ScopeQuery) => Promise<unknown>,
   ): Promise<Reviewed<unknown>> {
     const snapshot = copyToolArguments(args)
-    return this.#inWorkspace(scope, admitted => this.#review(
+    return withCallingPlugin(null, () => this.#inWorkspace(scope, admitted => this.#review(
       { name, title: `${server}/${name}`, inputSchema: {} }, snapshot, admitted, current, () => invoke(snapshot, admitted),
-    ))
+    )))
   }
 
   async #review<T>(
@@ -511,11 +523,11 @@ export class GatedRegistry implements CapabilityRegistry {
           registration?.id, registration?.revision, scope.turnId, scope.workspaceRoot,
           questions.map(({ words }) => words.question), delegated ? randomUUID() : reviewed.digest,
         ])
-        const decided = await approval.consent().decide({
+        const decided = await approval.consent().decide(askedByPlugin({
           ...reviewed, digest, current,
           ...(checkout ? { recheck: checkout.recheck } : {}),
           ...(questions.length ? { accessReasons: questions.map(({ words }) => `${words.question.summary} ${words.question.reason}`) } : {}),
-        }).catch(() => null)
+        })).catch(() => null)
         if (checkout?.changed) return changed
         const grant = decided && upstreamFrom(question, decided)
         if (!grant || !current() || signal.aborted) {

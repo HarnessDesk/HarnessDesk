@@ -35,8 +35,42 @@ export interface ConsentEntry {
    * while its manifest is still this one.
    */
   readonly previous?: string
+  /** Where this copy was installed from (`pluginSourceKey`), as the person was shown it. */
+  readonly source?: string
+  /**
+   * The source each plugin this one may call had when the person agreed to
+   * it, by that plugin's id. A plugin under the same id from another source
+   * is not the one they agreed to, so a call to it is refused.
+   */
+  readonly calls?: Readonly<Record<string, string>>
+  /** `source` and `calls` of the copy kept for rollback. */
+  readonly earlier?: Pick<ConsentEntry, 'source' | 'calls'>
 }
 type Entry = ConsentEntry
+
+/** What a yes is bound to besides the manifest: see `ConsentEntry`. */
+export type ConsentBinding = Pick<ConsentEntry, 'source' | 'calls'>
+
+const boundTo = (entry: ConsentBinding | undefined): ConsentBinding => ({
+  ...(entry?.source !== undefined ? { source: entry.source } : {}),
+  ...(entry?.calls && Object.keys(entry.calls).length > 0 ? { calls: { ...entry.calls } } : {}),
+})
+
+/** The entry a rollback writes: the kept copy's, with this one kept in its place. Null when nothing is kept. */
+export const rolledBack = (entry: ConsentEntry | undefined): ConsentEntry | null =>
+  entry?.previous === undefined ? null
+    : { manifest: entry.previous, ...boundTo(entry.earlier), previous: entry.manifest, earlier: boundTo(entry) }
+
+/** A binding as it was written, or nothing: one that does not read only means the calls it covered are refused. */
+const readBinding = (value: unknown): ConsentBinding => {
+  const { source, calls } = (typeof value === 'object' && value !== null ? value : {}) as { source?: unknown; calls?: unknown }
+  const kept = typeof calls === 'object' && calls !== null && !Array.isArray(calls)
+    ? Object.entries(calls).filter((one): one is [string, string] => typeof one[1] === 'string') : []
+  return {
+    ...(typeof source === 'string' ? { source } : {}),
+    ...(kept.length > 0 ? { calls: Object.fromEntries(kept) } : {}),
+  }
+}
 
 /**
  * The digest of a manifest file's bytes: what the install dialog shows the
@@ -60,12 +94,16 @@ export class ConsentRecord {
    *
    * Resolves to the digest it replaced, if there was one, so a caller whose
    * next step fails can put it back with `restore`.
+   *
+   * `bound` is what else that yes covers: where the package came from, and
+   * the plugins it may call.
    */
-  record(id: string, manifest: string): Promise<string | undefined> {
+  record(id: string, manifest: string, bound: ConsentBinding = {}): Promise<string | undefined> {
     return this.#serialised(async () => {
       const entries = await this.#read()
-      const previous = entries[id]?.manifest
-      entries[id] = { manifest, ...(previous !== undefined ? { previous } : {}) }
+      const before = entries[id]
+      const previous = before?.manifest
+      entries[id] = { manifest, ...boundTo(bound), ...(previous !== undefined ? { previous, earlier: boundTo(before) } : {}) }
       await this.#write(entries)
       return previous
     })
@@ -81,7 +119,26 @@ export class ConsentRecord {
     if (entry === undefined) return this.forget(id)
     return this.#serialised(async () => {
       const entries = await this.#read()
-      entries[id] = { manifest: entry.manifest, ...(entry.previous !== undefined ? { previous: entry.previous } : {}) }
+      entries[id] = {
+        manifest: entry.manifest, ...boundTo(entry),
+        ...(entry.previous !== undefined ? { previous: entry.previous, earlier: boundTo(entry.earlier) } : {}),
+      }
+      await this.#write(entries)
+    })
+  }
+
+  /**
+   * Binds the calls `id` may make to `called` to the source that plugin is
+   * installed from now, which the person agreed to when they installed it.
+   * Only for a plugin whose calls were bound to nothing: it was not installed
+   * when `id` was agreed to. One bound to another source keeps that binding.
+   */
+  bindCall(id: string, called: string, source: string): Promise<void> {
+    return this.#serialised(async () => {
+      const entries = await this.#read()
+      const entry = entries[id]
+      if (!entry || Object.hasOwn(entry.calls ?? {}, called)) return
+      entries[id] = { ...entry, calls: { ...entry.calls, [called]: source } }
       await this.#write(entries)
     })
   }
@@ -174,7 +231,10 @@ export class ConsentRecord {
       }
       // The kept copy's manifest: one that does not read only means no rollback is offered.
       const previous = (value as { previous?: unknown }).previous
-      out[id] = { manifest, ...(typeof previous === 'string' && /^[0-9a-f]{64}$/.test(previous) ? { previous } : {}) }
+      out[id] = {
+        manifest, ...readBinding(value),
+        ...(typeof previous === 'string' && /^[0-9a-f]{64}$/.test(previous) ? { previous, earlier: readBinding((value as { earlier?: unknown }).earlier) } : {}),
+      }
     }
     return out
   }

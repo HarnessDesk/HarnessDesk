@@ -69,8 +69,10 @@ const cleanup = async (d: Desk): Promise<void> => {
   await rm(d.dir, { recursive: true, force: true })
 }
 
-const agreed = async (d: Desk): Promise<{ manifest: string; previous?: string } | undefined> =>
-  (JSON.parse(await readFile(consentPath(d.store), 'utf8')) as Record<string, { manifest: string; previous?: string }>)['good']
+const agreed = async (d: Desk): Promise<{ manifest: string; previous?: string } | undefined> => {
+  const entry = (JSON.parse(await readFile(consentPath(d.store), 'utf8')) as Record<string, { manifest: string; previous?: string }>)['good']
+  return entry && { manifest: entry.manifest, ...(entry.previous !== undefined ? { previous: entry.previous } : {}) }
+}
 
 const installed = (d: Desk) => d.host.plugins().find((plugin) => plugin.identity.id === 'good')
 

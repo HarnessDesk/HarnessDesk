@@ -409,6 +409,8 @@ export interface ConsentRecordEntry {
   readonly plugin: string
   /** The plugin providing the tool when a hook asked for this decision. */
   readonly toolPlugin?: string
+  /** The plugin that called this one's tool, when another plugin did (`plugin-calls.ts`). */
+  readonly callingPlugin?: string
   /** Null for a tool that asks before every call without naming an action. */
   readonly action: string | null
   readonly sentence: string

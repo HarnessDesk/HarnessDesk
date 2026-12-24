@@ -17,8 +17,8 @@ import { manifestActionsProblem, parseManifest } from '@harnessdesk/cordis-host'
  */
 
 const REPO = fileURLToPath(new URL('../../../../', import.meta.url))
-const FIELDS = new Set(['id', 'name', 'main', 'engines', 'description', 'toolsDescription', 'version', 'permissions', 'configSchema', 'proposedApi', 'app', 'actions'])
-const MANIFEST_ONLY = ['name', 'main', 'engines', 'toolsDescription', 'permissions', 'configSchema', 'proposedApi', 'app', 'actions']
+const FIELDS = new Set(['id', 'name', 'main', 'engines', 'description', 'toolsDescription', 'version', 'permissions', 'configSchema', 'proposedApi', 'app', 'actions', 'offers'])
+const MANIFEST_ONLY = ['name', 'main', 'engines', 'toolsDescription', 'permissions', 'configSchema', 'proposedApi', 'app', 'actions', 'offers']
 
 const markdown = (directory: string): string[] => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
   const path = join(directory, entry.name)
