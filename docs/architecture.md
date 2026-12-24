@@ -1295,12 +1295,16 @@ heartbeat and send pacing, so a late close of an old one touches nothing in
 use. The link heartbeats, reconnects with full jitter, renews a refused token once, and
 stops for a replaced desk or a second refusal until the person turns Reachable
 off and on. The wait before a new try is a random part of a ceiling that
-doubles from one second. For a relay that is away (no answer, a 5xx, a dropped
-socket) the ceiling stops at 15 seconds, so the computer is back within
-seconds of the relay returning. Where the desk was heard and turned away (a
-4xx, a close for sending too much, the retry after a refused token), or the
-account could not give it credentials, the ceiling goes on to five minutes, so
-it does not knock every few seconds. A socket that never says `ready` is dropped and tried again, and an
+doubles from one second. For a relay that is away (no answer, a 5xx, a socket that
+had lasted and dropped, a room that never says `ready`) the ceiling stops at
+15 seconds, so the computer is back within seconds of the relay returning.
+The ceiling goes on to five minutes where coming back sooner would change
+nothing or would cost others: the desk was heard and turned away (a 4xx, a
+close for what it sent, the retry after a refused token), the account could
+not give it credentials, or its socket was let in and dropped before it had
+lasted half a minute. A wait the answer itself asks for (`Retry-After`) is
+obeyed, and an account that says it has had too many tries is left for its
+minute. A socket that never says `ready` is dropped and tried again, and an
 account that names no relay token leaves the link off (`RelayUnavailableError`).
 `phone/state` reports the link's state and each phone's route
 (nearby or through the account), and `phone/pairing` adds an account invite

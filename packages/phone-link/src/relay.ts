@@ -78,11 +78,30 @@ const BASE_BACKOFF_MS = 1000
  */
 export const AWAY_WAIT_MS = 15_000
 /**
- * The most it waits after it was heard and turned away: the relay answered no (a 4xx, a close for sending too much,
- * the first refusal of its token), or the account could not give it credentials. Coming back sooner would change
- * nothing, and a desk that is turned away must not knock every few seconds.
+ * The most it waits where coming back sooner would change nothing, or would cost others something:
+ *
+ * - it was heard and turned away: the relay answered no (a 4xx), or let it go for what the desk itself sent (too
+ *   much, too large, not a frame), or refused its token the first time;
+ * - the account could not give it credentials, which is the account's trouble and not a relay that is away;
+ * - its socket was let in and dropped again before it had lasted. Each such round has the relay tell every waiting
+ *   phone that the computer is here and then away, so a desk on a bad line must not go round every few seconds.
  */
 export const HELD_WAIT_MS = 300_000
+/** The account service counts tries by the minute: told it has had too many, a desk waits that minute out. */
+const ACCOUNT_WINDOW_MS = 60_000
+
+/**
+ * How long an answer asked the desk to wait (`Retry-After`: seconds, or a date), in milliseconds; 0 when it asked for
+ * nothing it can read. Never more than the longest wait the desk has.
+ */
+export const retryAfterMs = (value: string | readonly string[] | null | undefined, now: number): number => {
+  const said = (Array.isArray(value) ? value[0] : value as string | null | undefined)?.trim()
+  if (!said) return 0
+  // Seconds, or the one date form HTTP sends. Anything else is not read as a date: a loose parse finds one in "-5".
+  const ms = /^\d{1,9}$/.test(said) ? Number(said) * 1000
+    : /^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(said) ? Date.parse(said) - now : Number.NaN
+  return Number.isFinite(ms) && ms > 0 ? Math.min(ms, HELD_WAIT_MS) : 0
+}
 
 /** Why the next try waits: the relay is away, or the desk was heard and held off. */
 export type RelayWait = 'away' | 'held'
@@ -94,7 +113,8 @@ export const relayRetryCeilingMs = (failures: number, wait: RelayWait, most: { r
 /** The relay answered a request with a status that is not success. */
 class RelayAnswered extends Error {
   override readonly name = 'RelayAnswered'
-  constructor(readonly status: number) { super(`relay answered ${status}`) }
+  /** `waitMs`: how long the answer asked the desk to wait, when it did. */
+  constructor(readonly status: number, readonly waitMs = 0) { super(`relay answered ${status}`) }
   /** It heard the desk and said no, as opposed to being unable to serve just now. */
   get turnedAway(): boolean { return this.status >= 400 && this.status < 500 }
 }
@@ -186,15 +206,16 @@ export class RelayLink {
         return this.#set('off')
       }
       // The account could not give them. That is the account's trouble, not a relay that is away: asking it again
-      // every few seconds would wake it for nothing, so this keeps the long wait.
-      return this.#retry(generation, 'held')
+      // every few seconds would wake it for nothing, so this keeps the long wait. Told it has had too many tries, the
+      // desk waits out the minute the account counts by.
+      return this.#retry(generation, 'held', (error as { readonly status?: unknown } | null)?.status === 429 ? ACCOUNT_WINDOW_MS : 0)
     }
     try {
       challenge = await this.#challenge(credentials.url)
       if (!this.#current(generation)) return
     } catch (error) {
       this.#options.log?.('relay challenge failed', { error: error instanceof Error ? error.name : 'error' })
-      return this.#retry(generation, error instanceof RelayAnswered && error.turnedAway ? 'held' : 'away')
+      return this.#retry(generation, error instanceof RelayAnswered && error.turnedAway ? 'held' : 'away', error instanceof RelayAnswered ? error.waitMs : 0)
     }
     let proof: string
     try { proof = await credentials.prove(challenge) } catch { return this.#retry(generation, 'held') }
@@ -207,7 +228,7 @@ export class RelayLink {
     socket.binaryType = 'nodebuffer'
     const live = new Live(socket, this.#options.framesPerSecond ?? PACED_FRAMES_PER_SECOND)
     this.#live = live
-    const end = (code: number, turnedAway = false) => {
+    const end = (code: number, turnedAway = false, atLeastMs = 0) => {
       // Teardown already let this socket's phones go; only the socket still in use decides what happens next.
       if (this.#live !== live) return
       this.#live = null
@@ -221,15 +242,21 @@ export class RelayLink {
       }
       if (code === CloseCode.UNAUTHORIZED) return this.#refused(generation)
       // A socket that stayed up a while starts the backoff over; one that drops right after `ready` keeps climbing it.
-      if (live.readyAt !== null && Date.now() - live.readyAt >= (this.#options.stableMs ?? STABLE_MS)) this.#failures = 0
-      // Let go for sending too much, or answered no at the door: heard and held off. Anything else is a relay that is away.
-      this.#retry(generation, turnedAway || code === CloseCode.RATE_LIMITED ? 'held' : 'away')
+      const lasted = live.readyAt === null ? null : Date.now() - live.readyAt
+      const stable = lasted !== null && lasted >= (this.#options.stableMs ?? STABLE_MS)
+      if (stable) this.#failures = 0
+      // Heard and held off: answered no at the door, or let go for what the desk itself sent, which it would only send
+      // again. And a socket that was let in and did not last: that one keeps climbing, as it always did, so a desk on
+      // a bad line does not show as here and away every few seconds to everyone watching. Anything else is a relay
+      // that is away: it never let the desk in, or the socket had lasted when it dropped.
+      const sent = code === CloseCode.RATE_LIMITED || code === CloseCode.FRAME_TOO_LARGE || code === CloseCode.BAD_FRAME
+      this.#retry(generation, turnedAway || sent || (lasted !== null && !stable) ? 'held' : 'away', atLeastMs)
     }
     // The relay answers a refused upgrade over HTTP, before there is a socket to carry a close code.
     socket.on('unexpected-response', (_request, response) => {
       const status = response.statusCode ?? 0
       response.resume()
-      end(status === 401 || status === 403 ? CloseCode.UNAUTHORIZED : CloseCode.UNAVAILABLE, status >= 400 && status < 500)
+      end(status === 401 || status === 403 ? CloseCode.UNAUTHORIZED : CloseCode.UNAVAILABLE, status >= 400 && status < 500, retryAfterMs(response.headers['retry-after'], Date.now()))
       socket.terminate()
     })
     socket.on('open', () => {
@@ -268,18 +295,19 @@ export class RelayLink {
   async #challenge(relay: string): Promise<string> {
     const url = new URL('/v1/challenge', relay.replace(/^ws/, 'http'))
     const response = await (this.#options.fetch ?? fetch)(url, { redirect: 'error', signal: AbortSignal.timeout(10_000) })
-    if (!response.ok) throw new RelayAnswered(response.status)
+    if (!response.ok) throw new RelayAnswered(response.status, retryAfterMs(response.headers.get('retry-after'), Date.now()))
     const body = await response.json() as { challenge?: unknown }
     if (typeof body?.challenge !== 'string' || !/^[A-Za-z0-9_-]{40,64}$/.test(body.challenge)) throw new Error('relay challenge was not understood')
     return body.challenge
   }
 
-  #retry(generation: number, wait: RelayWait = 'away'): void {
+  /** `atLeastMs`: a wait the other side asked for (`Retry-After`, the account's minute). It is obeyed over the random one. */
+  #retry(generation: number, wait: RelayWait = 'away', atLeastMs = 0): void {
     if (!this.#current(generation)) return
     this.#failures++
     this.#set(this.#failures > QUIET_FAILURES ? 'unreachable' : 'connecting')
     const ceiling = relayRetryCeilingMs(this.#failures, wait, { away: this.#options.maxBackoffMs, held: this.#options.maxHeldBackoffMs })
-    const delay = Math.floor((this.#options.random ?? Math.random)() * ceiling)
+    const delay = Math.max(Math.min(atLeastMs, HELD_WAIT_MS), Math.floor((this.#options.random ?? Math.random)() * ceiling))
     this.#options.log?.('relay tries again', { wait, failures: this.#failures, ms: delay })
     this.#clearTimer()
     this.#timer = setTimeout(() => { this.#timer = null; this.#attempt(generation) }, delay)

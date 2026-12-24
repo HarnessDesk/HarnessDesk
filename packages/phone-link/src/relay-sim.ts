@@ -30,6 +30,8 @@ export class RelaySim {
   answers: number | null = null
   /** Lets each desk socket go right after `ready` with this close code. */
   closeAfterReady: number | null = null
+  /** Sent as `Retry-After` with every refusal over HTTP while set, as the network in front of a relay may. */
+  retryAfter: string | null = null
   #desk: WebSocket | null = null
   #phones = new Map<number, WebSocket>()
   /** The device each phone connection signed in as. */
@@ -47,13 +49,14 @@ export class RelaySim {
     if (typeof address !== 'object' || address === null) throw new Error('no port')
     const relay = new RelaySim(server, `ws://127.0.0.1:${address.port}`, deskId)
     server.on('request', (request, response) => {
-      if (relay.down) return void response.writeHead(503).end()
-      if (relay.answers !== null) return void response.writeHead(relay.answers).end()
+      const asked = relay.retryAfter === null ? {} : { 'retry-after': relay.retryAfter }
+      if (relay.down) return void response.writeHead(503, asked).end()
+      if (relay.answers !== null) return void response.writeHead(relay.answers, asked).end()
       if (request.url === '/v1/challenge') return void response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ challenge: CHALLENGE, expiresAt: 0 }))
       response.writeHead(404).end()
     })
     server.on('upgrade', (request, socket, head) => {
-      const refuse = (status: number) => { socket.end(`HTTP/1.1 ${status} No\r\nconnection: close\r\n\r\n`) }
+      const refuse = (status: number) => { socket.end(`HTTP/1.1 ${status} No\r\n${relay.retryAfter === null ? '' : `retry-after: ${relay.retryAfter}\r\n`}connection: close\r\n\r\n`) }
       if (relay.down) return refuse(503)
       if (relay.answers !== null) return refuse(relay.answers)
       const bearer = (request.headers.authorization ?? '').replace(/^Bearer /, '')

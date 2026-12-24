@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { CloseCode } from '@harnessdesk/contract'
 import { PhoneLinkService, RelayLink, RelayUnavailableError, type PhonePolicy, type RelayCredentials, type RelayState } from '../src/index.js'
-import { AWAY_WAIT_MS, HELD_WAIT_MS, relayRetryCeilingMs } from '../src/relay.js'
+import { AWAY_WAIT_MS, HELD_WAIT_MS, relayRetryCeilingMs, retryAfterMs } from '../src/relay.js'
 import { CHALLENGE, RelaySim } from '../src/relay-sim.js'
 import { PhoneSim } from '../src/sim.js'
 import WebSocket from 'ws'
@@ -332,10 +332,9 @@ describe('the relay link', () => {
     assert.equal(HELD_WAIT_MS, 300_000)
   })
 
-  test('a relay that cannot serve, drops the socket or never says ready counts as away', async () => {
+  test('a relay that cannot serve, or never says ready, counts as away', async () => {
     for (const [what, set, unset] of [
       ['answers 503', () => { relay.down = true }, () => { relay.down = false }],
-      ['drops the socket after ready', () => { relay.dropAfterReady = true }, () => { relay.dropAfterReady = false }],
       ['never says ready', () => { relay.withholdReady = true }, () => { relay.withholdReady = false }],
     ] as const) {
       const { seen, log } = waits()
@@ -356,6 +355,11 @@ describe('the relay link', () => {
       ['answers 429 at the door', () => { relay.answers = 429 }, () => { relay.answers = null }],
       ['answers 404 at the door', () => { relay.answers = 404 }, () => { relay.answers = null }],
       ['lets the desk go for sending too much', () => { relay.closeAfterReady = CloseCode.RATE_LIMITED }, () => { relay.closeAfterReady = null }],
+      ['lets the desk go for a frame that is too large', () => { relay.closeAfterReady = CloseCode.FRAME_TOO_LARGE }, () => { relay.closeAfterReady = null }],
+      ['lets the desk go for what is not a frame', () => { relay.closeAfterReady = CloseCode.BAD_FRAME }, () => { relay.closeAfterReady = null }],
+      // Let in, and dropped before it had lasted: a desk on a bad line. It keeps climbing, so the people watching do
+      // not see the computer here and away every few seconds.
+      ['lets the desk in and drops it before it has lasted', () => { relay.dropAfterReady = true }, () => { relay.dropAfterReady = false }],
     ] as const) {
       const { seen, log } = waits()
       set()
@@ -385,6 +389,56 @@ describe('the relay link', () => {
     startLink({ credentials: async fresh => { if (fails-- > 0) throw new Error('account unreachable'); return give(fresh) }, log: account.log, random: TOP, maxBackoffMs: 5, maxHeldBackoffMs: 60 })
     await until(() => link!.state === 'connected', 'connected after the account answered')
     assert.deepEqual(account.seen.map(one => [one.wait, one.ms >= 50]), [['held', true], ['held', true], ['held', true]])
+  })
+
+  test('a socket that had lasted starts over as away, however it was let go', async () => {
+    const { seen, log } = waits()
+    // Stable after 20 ms here; the relay then goes away under it.
+    startLink({ log, random: TOP, stableMs: 20, maxBackoffMs: 30, maxHeldBackoffMs: 5000 })
+    await until(() => link!.state === 'connected', 'connected')
+    await new Promise(r => setTimeout(r, 60))
+    relay.down = true
+    relay.desk!.terminate()
+    await until(() => seen.length >= 2, 'two tries')
+    assert.deepEqual([seen[0]!.wait, seen[0]!.failures], ['away', 1], 'the count starts over, and the wait is the short one')
+    assert.ok(seen.every(one => one.wait === 'away' && one.ms < 30))
+    relay.down = false
+    await until(() => link!.state === 'connected', 'connected again')
+  })
+
+  test('a wait the answer asks for is obeyed, up to the longest wait the desk has', async () => {
+    // What the network in front of a relay may say while it is being changed. Read as seconds or as a date.
+    assert.deepEqual([retryAfterMs('7', 0), retryAfterMs(' 120 ', 0), retryAfterMs('Thu, 01 Jan 1970 00:00:30 GMT', 10_000), retryAfterMs(['3'], 0)], [7000, 120_000, 20_000, 3000])
+    assert.deepEqual([retryAfterMs('99999', 0), retryAfterMs('Thu, 01 Jan 1970 02:00:00 GMT', 0)], [HELD_WAIT_MS, HELD_WAIT_MS], 'never more than the longest wait')
+    assert.deepEqual([retryAfterMs(null, 0), retryAfterMs('', 0), retryAfterMs('soon', 0), retryAfterMs('-5', 0), retryAfterMs('Thu, 01 Jan 1970 00:00:01 GMT', 5000)], [0, 0, 0, 0, 0], 'nothing it can read, or a time already past, asks for nothing')
+    // On the challenge and on the upgrade alike, over a random wait that would have been shorter.
+    for (const [what, set] of [['the relay is away', () => { relay.down = true }], ['the relay says no', () => { relay.answers = 429 }]] as const) {
+      const { seen, log } = waits()
+      set()
+      relay.retryAfter = '45'
+      startLink({ log, random: () => 0, maxBackoffMs: 5, maxHeldBackoffMs: 60 })
+      await until(() => seen.length >= 1, `${what}: a try`)
+      assert.equal(seen[0]!.ms, 45_000, what)
+      link!.stop()
+      link = null
+      relay.down = false
+      relay.answers = null
+      relay.retryAfter = null
+    }
+  })
+
+  test('an account that says it has had too many tries is left alone for its minute', async () => {
+    const { seen, log } = waits()
+    startLink({ credentials: async () => { throw Object.assign(new Error('The account could not be reached.'), { status: 429 }) }, log, random: () => 0, maxBackoffMs: 5, maxHeldBackoffMs: 60 })
+    await until(() => seen.length >= 1, 'a try')
+    assert.deepEqual([seen[0]!.wait, seen[0]!.ms], ['held', 60_000])
+    link!.stop()
+    link = null
+    // Any other trouble at the account keeps the long, random wait and no fixed minute.
+    const other = waits()
+    startLink({ credentials: async () => { throw Object.assign(new Error('The account service is unavailable.'), { status: 503 }) }, log: other.log, random: () => 0, maxBackoffMs: 5, maxHeldBackoffMs: 60 })
+    await until(() => other.seen.length >= 1, 'a try')
+    assert.deepEqual([other.seen[0]!.wait, other.seen[0]!.ms], ['held', 0])
   })
 
   test('holds at the number of phones the relay allows', async () => {

@@ -10807,10 +10807,23 @@ person who walks back to a phone finds the computer missing for no reason they
 can see.
 
 - **Two waits, by what the failure says.** A relay that is away (no answer, a
-  timeout, a 5xx, a dropped socket, a room that never says `ready`) is tried
-  again within 15 seconds at most. A desk that was heard and turned away (a
-  4xx at the door, a close for sending too much, the one retry after a refused
-  token) keeps the five-minute ceiling: coming back sooner changes nothing.
+  timeout, a 5xx, a socket that had lasted and dropped, a room that never says
+  `ready`) is tried again within 15 seconds at most. A desk that was heard and
+  turned away (a 4xx at the door, a close for what the desk itself sent, the
+  one retry after a refused token) keeps the five-minute ceiling: coming back
+  sooner changes nothing, and it would only send the same thing again.
+- **A socket that did not last keeps climbing.** Let in and dropped again
+  within half a minute is a desk on a bad line. Each round has the relay tell
+  every waiting phone that the computer is here and then away, so at a short
+  ceiling the computer would flicker for everyone watching.
+- **A wait that is asked for is obeyed.** The relay itself never sends
+  `Retry-After`; the network in front of it can. It is obeyed up to five
+  minutes, over a random wait that would have been shorter. The account
+  service counts tries by the minute, so told it has had too many, the desk
+  waits that minute out.
+- **Fifteen seconds was agreed with the relay's side.** A try is two requests,
+  each desk has a room of its own, and the relay has no rate limit and no
+  database: N desks returning inside 15 seconds is ordinary traffic for it.
 - **The account's trouble is not the relay's.** When the account cannot give
   the desk its credentials, the long wait stays. A short one would have every
   desk asking the account every few seconds while it is down.
