@@ -10797,3 +10797,26 @@ already share.
   Rejected: the service keeping a request until the desk comes back (the desk
   gives no preview while it is off, so the person would agree to nothing they
   could read, and a start hours later is unattended in all but name).
+
+## The desk comes back within seconds of its relay, and still backs off when turned away — 2026-12-23
+
+After each failed try the desk waited a random part of a ceiling that doubled
+to five minutes, whatever the failure was. Measured after a one-minute relay
+outage: 8 of 20 desks took more than 30 seconds to return, the longest 102. A
+person who walks back to a phone finds the computer missing for no reason they
+can see.
+
+- **Two waits, by what the failure says.** A relay that is away (no answer, a
+  timeout, a 5xx, a dropped socket, a room that never says `ready`) is tried
+  again within 15 seconds at most. A desk that was heard and turned away (a
+  4xx at the door, a close for sending too much, the one retry after a refused
+  token) keeps the five-minute ceiling: coming back sooner changes nothing.
+- **The account's trouble is not the relay's.** When the account cannot give
+  the desk its credentials, the long wait stays. A short one would have every
+  desk asking the account every few seconds while it is down.
+- **Still random.** The wait is a random part of the ceiling, so the desks of
+  one relay spread over those 15 seconds when it returns.
+- **Rejected:** one shorter ceiling for everything. It fixes the return and
+  makes a refused desk a nuisance.
+- **Rejected:** starting the wait over as soon as the relay answers anything.
+  A relay that answers no is not back.

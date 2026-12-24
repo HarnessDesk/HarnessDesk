@@ -1294,7 +1294,13 @@ relay's own token (`relayToken`) goes to it. Each socket owns its phones,
 heartbeat and send pacing, so a late close of an old one touches nothing in
 use. The link heartbeats, reconnects with full jitter, renews a refused token once, and
 stops for a replaced desk or a second refusal until the person turns Reachable
-off and on. A socket that never says `ready` is dropped and tried again, and an
+off and on. The wait before a new try is a random part of a ceiling that
+doubles from one second. For a relay that is away (no answer, a 5xx, a dropped
+socket) the ceiling stops at 15 seconds, so the computer is back within
+seconds of the relay returning. Where the desk was heard and turned away (a
+4xx, a close for sending too much, the retry after a refused token), or the
+account could not give it credentials, the ceiling goes on to five minutes, so
+it does not knock every few seconds. A socket that never says `ready` is dropped and tried again, and an
 account that names no relay token leaves the link off (`RelayUnavailableError`).
 `phone/state` reports the link's state and each phone's route
 (nearby or through the account), and `phone/pairing` adds an account invite

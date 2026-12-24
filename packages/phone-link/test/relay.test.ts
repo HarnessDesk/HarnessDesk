@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { CloseCode } from '@harnessdesk/contract'
 import { PhoneLinkService, RelayLink, RelayUnavailableError, type PhonePolicy, type RelayCredentials, type RelayState } from '../src/index.js'
+import { AWAY_WAIT_MS, HELD_WAIT_MS, relayRetryCeilingMs } from '../src/relay.js'
 import { CHALLENGE, RelaySim } from '../src/relay-sim.js'
 import { PhoneSim } from '../src/sim.js'
 import WebSocket from 'ws'
@@ -312,6 +313,78 @@ describe('the relay link', () => {
     assert.ok(asked.length > 3, `tried ${asked.length} times`)
     relay.down = false
     await until(() => link!.state === 'connected', 'connected once it is back')
+  })
+
+  // How long the desk waits before it tries again. The wait is a random part of a ceiling; these read the ceiling
+  // from the link's own log line, with the random part held at its top.
+  const waits = () => {
+    const seen: { wait: string; failures: number; ms: number }[] = []
+    return { seen, log: (message: string, fields?: Record<string, unknown>) => { if (message === 'relay tries again') seen.push(fields as never) } }
+  }
+  const TOP = () => 1 - 1e-9
+
+  test('a relay that is away is tried again within fifteen seconds however long it was away, and a desk that is turned away keeps the long wait', () => {
+    // Away: the ceiling doubles from one second and stops at fifteen, on the eighth failure as on the thirtieth.
+    assert.deepEqual([1, 2, 3, 4, 5, 6, 8, 30].map(failures => relayRetryCeilingMs(failures, 'away')), [1000, 2000, 4000, 8000, 15_000, 15_000, 15_000, 15_000])
+    assert.equal(AWAY_WAIT_MS, 15_000)
+    // Heard and held off: it goes on doubling to five minutes, as every wait did before.
+    assert.deepEqual([1, 5, 8, 9, 10, 30].map(failures => relayRetryCeilingMs(failures, 'held')), [1000, 16_000, 128_000, 256_000, 300_000, 300_000])
+    assert.equal(HELD_WAIT_MS, 300_000)
+  })
+
+  test('a relay that cannot serve, drops the socket or never says ready counts as away', async () => {
+    for (const [what, set, unset] of [
+      ['answers 503', () => { relay.down = true }, () => { relay.down = false }],
+      ['drops the socket after ready', () => { relay.dropAfterReady = true }, () => { relay.dropAfterReady = false }],
+      ['never says ready', () => { relay.withholdReady = true }, () => { relay.withholdReady = false }],
+    ] as const) {
+      const { seen, log } = waits()
+      set()
+      startLink({ log, random: TOP, maxBackoffMs: 30, maxHeldBackoffMs: 5000, readyMs: 30 })
+      await until(() => seen.length >= 3, `${what}: three tries`)
+      assert.deepEqual([...new Set(seen.map(one => one.wait))], ['away'], what)
+      assert.ok(seen.every(one => one.ms < 30), `${what}: every wait under the away ceiling, ${JSON.stringify(seen.map(one => one.ms))}`)
+      unset()
+      await until(() => link!.state === 'connected', `${what}: connected once it is back`)
+      link!.stop()
+      link = null
+    }
+  })
+
+  test('a relay that hears the desk and says no is not knocked on every few seconds', async () => {
+    for (const [what, set, unset] of [
+      ['answers 429 at the door', () => { relay.answers = 429 }, () => { relay.answers = null }],
+      ['answers 404 at the door', () => { relay.answers = 404 }, () => { relay.answers = null }],
+      ['lets the desk go for sending too much', () => { relay.closeAfterReady = CloseCode.RATE_LIMITED }, () => { relay.closeAfterReady = null }],
+    ] as const) {
+      const { seen, log } = waits()
+      set()
+      startLink({ log, random: TOP, maxBackoffMs: 5, maxHeldBackoffMs: 60 })
+      await until(() => seen.length >= 3, `${what}: three tries`)
+      assert.deepEqual([...new Set(seen.map(one => one.wait))], ['held'], what)
+      assert.ok(seen.every(one => one.ms >= 50), `${what}: each wait is the long one, not the away one, ${JSON.stringify(seen.map(one => one.ms))}`)
+      unset()
+      await until(() => link!.state === 'connected', `${what}: connected once it is let in`)
+      link!.stop()
+      link = null
+    }
+  })
+
+  test('the one retry after a refused token, and an account that cannot give credentials, keep the long wait too', async () => {
+    // The token is refused once: a fresh session is asked for, after the long wait, and a second refusal stops the link.
+    const refused = waits()
+    startLink({ credentials: credentials(() => 'not-a-token'), log: refused.log, random: TOP, maxBackoffMs: 5, maxHeldBackoffMs: 60 })
+    await until(() => link!.state === 'refused', 'refused')
+    assert.deepEqual(refused.seen.map(one => [one.wait, one.ms >= 50]), [['held', true]], 'one retry, held off, and then it stops')
+    link!.stop()
+    link = null
+    // The account cannot give credentials now: its trouble, not a relay that is away.
+    const account = waits()
+    let fails = 3
+    const give = credentials()
+    startLink({ credentials: async fresh => { if (fails-- > 0) throw new Error('account unreachable'); return give(fresh) }, log: account.log, random: TOP, maxBackoffMs: 5, maxHeldBackoffMs: 60 })
+    await until(() => link!.state === 'connected', 'connected after the account answered')
+    assert.deepEqual(account.seen.map(one => [one.wait, one.ms >= 50]), [['held', true], ['held', true], ['held', true]])
   })
 
   test('holds at the number of phones the relay allows', async () => {
