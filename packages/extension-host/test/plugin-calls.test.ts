@@ -6,7 +6,7 @@ import { after as afterAll, afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import {
-  consentPath, manifestDigest, pluginCallNow, setBrowserAccess, setConsentPort, withComputerInvocation, withToolCall, withToolCallSignal,
+  ConsentRecord, consentPath, manifestDigest, pluginCallNow, setBrowserAccess, setConsentPort, withComputerInvocation, withToolCall, withToolCallSignal,
   type ConsentAnswer, type ConsentQuestion, type ForgeEngine, type PluginCallNow, type TeamEngine,
 } from '@harnessdesk/cordis-host'
 import { runtimeId, sessionId, type ComputerCapability, type ToolResult } from '@harnessdesk/protocol'
@@ -759,7 +759,7 @@ test('a yes to call a plugin is for a copy whose own record says it came from th
   } finally { await d.cleanup() }
 })
 
-test('a yes to call a plugin is one for the copy of the caller it was given to', async () => {
+test('a yes to call a plugin is one for the copy of the caller it was given to', async (t) => {
   const d = await desk('record of a caller')
   try {
     await d.both()
@@ -767,6 +767,17 @@ test('a yes to call a plugin is one for the copy of the caller it was given to',
     const note = join(d.store, 'release', '.harnessdesk-source.json')
     await writeFile(note, JSON.stringify({ ...JSON.parse(await readFile(note, 'utf8')) as object, path: join(d.dir, 'elsewhere'), real: join(d.dir, 'elsewhere') }))
     assert.equal(refusal(await d.use('count_words', { path: 'notes.txt' })), 'Refused: nobody has allowed Release to call Word count yet. Install Release again to allow it.')
+    // A record that cannot be read for a moment is no yes, though it could be read just before.
+    const read = ConsentRecord.prototype.entry
+    let last = ''
+    const failing = t.mock.method(ConsentRecord.prototype, 'entry', function (this: ConsentRecord, id: string) {
+      const again = last === id
+      last = again ? '' : id
+      return again ? Promise.reject(new Error('EIO')) : read.call(this, id)
+    })
+    const said = refusal(await d.use('count_words', { path: 'notes.txt' }))
+    failing.mock.restore()
+    assert.match(said, /^Refused: nobody has allowed Release to call Word count yet/)
     // The other plugin's review promises no call that it could not give.
     const called = join(d.dir, 'word-count')
     const shown = await d.host.inspectPlugin(called)

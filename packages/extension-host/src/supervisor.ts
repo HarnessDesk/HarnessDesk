@@ -777,6 +777,8 @@ export class PluginHostProcess {
       const { value } = await pending
       return value
     } finally {
+      // First, or a process started after a crash could still ask in this job's name while the rest is waited for.
+      endAuthority()
       // What was being put as it answered, failed or crashed is the job's, and on its record before it reads as ended.
       // No more can come. A Stop does not wait for it: a file that never arrives would keep the job's place for good.
       if (puts.size > 0 && !signal.aborted) {
@@ -786,7 +788,6 @@ export class PluginHostProcess {
       if (overdue) clearTimeout(overdue)
       signal.removeEventListener('abort', cancel)
       release()
-      endAuthority()
     }
   }
 
@@ -4086,18 +4087,19 @@ export class SupervisedExtensionHost {
   }
 
   /**
-   * Whether the last yes to `id` was for a copy from another place than the
-   * one that is here, as an install that was cut short leaves it.
+   * Whether `entry`, the last yes to `id`, was for a copy from another place
+   * than the one that is here, as an install that was cut short leaves it.
    */
-  async #yesIsAnothers(id: string): Promise<boolean> {
-    const source = (await this.#consent.entry(id).catch(() => undefined))?.source, noted = await this.#notedPlace(id)
-    return source !== undefined && noted !== undefined && noted !== source
+  async #yesIsAnothers(id: string, entry: ConsentEntry | undefined): Promise<boolean> {
+    const noted = await this.#notedPlace(id)
+    return entry?.source !== undefined && noted !== undefined && noted !== entry.source
   }
 
   /** What the person agreed to about the plugin `caller` may call, by the record of the copy that is here. */
   async #agreedCall(caller: string, called: string): Promise<AgreedCall | undefined> {
-    const calls = (await this.#consent.entry(caller).catch(() => undefined))?.calls
-    return calls && Object.hasOwn(calls, called) && !await this.#yesIsAnothers(caller) ? calls[called] : undefined
+    // Read once: which copy the yes is for and what it says are one answer.
+    const entry = await this.#consent.entry(caller).catch(() => undefined)
+    return entry?.calls && Object.hasOwn(entry.calls, called) && !await this.#yesIsAnothers(caller, entry) ? entry.calls[called] : undefined
   }
 
   /** Why `caller` may not call the copy of `called` that is here now; null when a yes covers it. */
@@ -4241,7 +4243,7 @@ export class SupervisedExtensionHost {
     const callers = new Map<string, PluginCopy>()
     for (const member of [...this.#members.values()]) {
       // One whose yes is for another copy of it takes a new yes of its own first.
-      if (this.#toolsOf(inspected, member).length === 0 || await this.#yesIsAnothers(member.id)) continue
+      if (this.#toolsOf(inspected, member).length === 0 || await this.#yesIsAnothers(member.id, await this.#consent.entry(member.id).catch(() => undefined))) continue
       const copy = await this.#copyOf(member.id)
       const agreed = await this.#agreedCall(member.id, inspected.id)
       if (copy && (!agreed || agreed.source === place)) callers.set(member.id, copy)
@@ -4877,8 +4879,10 @@ export class SupervisedExtensionHost {
     // that was running still matches what the person agreed to for it.
     // The whole entry, so a failed install puts back the copy kept for rollback's digest as well.
     let previous: ConsentEntry | undefined
-    const directory = join(this.#root, id), replaced = await folderMark(directory)
+    const directory = join(this.#root, id)
+    let replaced: string | null
     try {
+      replaced = await folderMark(directory)
       previous = await this.#consent.entry(id)
       // A plugin that is not installed starts with nothing kept: what an uninstall left behind is another package's,
       // and so is what is there with the plugin's folder gone, though it is still listed or its yes still recorded.
@@ -4893,7 +4897,7 @@ export class SupervisedExtensionHost {
       if (installed.id !== id) throw new Error(`The package installed as ${JSON.stringify(installed.id)}, not ${JSON.stringify(id)}.`)
     } catch (error) {
       // What is on disk says whether it happened: the installer may have ended, or run out of time, in the clean-up after.
-      const now = await folderMark(directory)
+      const now = await folderMark(directory).catch(() => null)
       const done = now !== null && now !== replaced && await readInstalledManifest(directory).then(({ bytes }) => manifestDigest(bytes) === shownManifest, () => false)
       if (!done) {
         // The install did not happen, so the version that was running comes back.
@@ -5529,8 +5533,11 @@ const placeOf = async (source: PluginSource, directory?: string): Promise<string
   return pluginSourceKey({ kind: 'local', path: installed ?? await realpath(source.path).catch(() => source.path) })
 }
 
-/** What tells one folder from another in the same place; null with none there. */
-const folderMark = (path: string): Promise<string | null> => lstat(path, { bigint: true }).then(({ dev, ino }) => `${dev}:${ino}`, () => null)
+/** What tells one folder from another in the same place; null with none there. One that cannot be looked at is no answer, and throws. */
+const folderMark = (path: string): Promise<string | null> => lstat(path, { bigint: true }).then(({ dev, ino }) => `${dev}:${ino}`, (error: NodeJS.ErrnoException) => {
+  if (error.code === 'ENOENT') return null
+  throw error
+})
 
 /** The package a review is of. */
 const packageShown = (inspected: InspectedPlugin): string => JSON.stringify([inspected.id, inspected.manifestDigest, pluginSourceKey(inspected.source)])

@@ -750,6 +750,65 @@ test('a file that is never done being put holds its job, and Stop frees the plac
   assert.equal(board.get(first.id)?.state, 'cancelled')
 })
 
+/** Its job crashes with a file still being put; what runs after sends that job's name again. */
+const AFTER_ITS_CRASH = `
+export const plugin = { name: 'clips', inject: ['tools'], apply(ctx) {
+  const answers = {}
+  let lease, rest = ''
+  process.stdin.on('data', chunk => {
+    rest += String(chunk)
+    const lines = rest.split('\\n'); rest = lines.pop()
+    for (const line of lines) {
+      let message
+      try { message = JSON.parse(line) } catch { continue }
+      if (message.method === 'job/run') lease = message.params.capabilityLease
+      if (message.response === 910001) answers.program = message.error ? message.error.message : JSON.stringify(message.result)
+      if (message.response === 910002) answers.put = message.error ? message.error.message : 'put'
+    }
+  })
+  const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
+  ctx.jobs.define('crash', { title: 'Crash', run: (_input, job) => { job.progress(0.5, lease); void job.artifacts.put({ name: 'one.txt', bytes: new TextEncoder().encode('one') }); return new Promise(() => {}) } })
+  ctx.tools.register({ name: 'die', description: 'End the process', inputSchema: {}, execute: () => process.exit(1) })
+  ctx.tools.register({ name: 'late', description: 'Ask by the name of a job', inputSchema: {}, execute: ({ lease, job }) => {
+    send({ request: 910001, method: 'capability/call', params: { lease, call: { kind: 'shell', command: '/usr/bin/touch', args: ['after-the-crash.txt'] } } })
+    send({ request: 910002, method: 'artifacts/put', params: { lease, spec: { name: 'late.txt', bytes: 'bGF0ZQ==', job } } })
+    return 'asked'
+  } })
+  ctx.tools.register({ name: 'answers', description: 'What it was told', inputSchema: {}, execute: () => JSON.stringify(answers) })
+} }
+`
+
+test('a job whose process crashed with a file still being put keeps that file, and gives nothing to what runs after', { skip: process.platform === 'win32', timeout: 60_000 }, async (t) => {
+  let asked = false, release = (): void => {}
+  const held = new Promise<undefined>((resolve) => { release = () => resolve(undefined) })
+  const { host, board, project, work } = await setup(t, undefined, { source: AFTER_ITS_CRASH, commitOf: () => { asked = true; return held } })
+  t.after(async () => release())
+  const plugin = { id: 'clips', permissions: host.plugins().find((one) => one.identity.id === 'clips')!.permissions }
+  const tool = async (name: string, args: Record<string, unknown> = {}): Promise<string | undefined> => {
+    const id = host.list('tool').find((one) => one.name === name)?.id
+    const said = id === undefined ? undefined : await host.invokeTool(id, args, { workspaceRoot: project }).catch(() => undefined)
+    return said?.ok && said.content[0]?.type === 'text' ? said.content[0].text : undefined
+  }
+  const job = await work.startJob(plugin, { kind: 'crash', startedBy: 'agent', scope: { workspaceRoot: project } })
+  await until(() => asked)
+  const lease = board.get(job.id)?.progress?.message
+  assert.match(lease ?? '', /^job:/)
+  await tool('die')
+  for (const end = Date.now() + 20_000; await tool('late', { lease, job: job.id }) !== 'asked' && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 100))
+  let answers: { program?: string; put?: string } = {}
+  for (const end = Date.now() + 5000; !(answers.program && answers.put) && Date.now() < end;) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    answers = JSON.parse(await tool('answers') ?? '{}')
+  }
+  assert.match(answers.program ?? '', /was stopped with its job/)
+  assert.match(answers.put ?? '', /That job has ended; an artifact is put while its job runs/)
+  assert.equal(existsSync(join(project, 'after-the-crash.txt')), false)
+  release()
+  const done = await board.settled(job.id)
+  assert.equal(done.state, 'failed')
+  assert.equal(done.artifacts.length, 1, 'the file it was putting is on its record')
+})
+
 test('nothing a job asks for along with its answer, or ever after, is the job’s, or starts a program', { skip: process.platform === 'win32', timeout: 60_000 }, async (t) => {
   const { host, board, project, work } = await setup(t, undefined, { source: AFTER_ITS_ANSWER })
   const plugin = { id: 'clips', permissions: host.plugins().find((one) => one.identity.id === 'clips')!.permissions }

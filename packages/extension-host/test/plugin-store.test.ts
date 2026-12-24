@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import fs, { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -303,6 +304,37 @@ test('an install or uninstall is what is on disk, though the clean-up after it n
   assert.deepEqual(await host.uninstallPlugin('keeper'), {})
   assert.equal(host.plugins().some((plugin) => plugin.identity.id === 'keeper'), false)
   assert.equal(await stored.get('keeper', projects[0], 'state'), undefined)
+})
+
+test('an install refused by the installer is not taken for done where the folder it would replace could not be looked at', async (t) => {
+  const { base, host } = await setup(t)
+  const plugins = join(base, 'plugins'), source = join(base, 'again')
+  await cp(join(plugins, 'keeper'), source, { recursive: true })
+  const first = await host.inspectPlugin(source)
+  await host.installPlugin(source, first.manifestDigest, { review: first.review })
+  // Other code under the same manifest, and a file where the installer stages its copy.
+  await writeFile(join(source, 'more.mjs'), '')
+  await rm(join(plugins, '.staging'), { recursive: true, force: true })
+  await writeFile(join(plugins, '.staging'), '')
+  const shown = await host.inspectPlugin(source)
+  const record = await readFile(join(base, 'plugin-consent.json'), 'utf8')
+  const look = fs.lstat as (path: unknown, options?: { readonly bigint?: boolean }) => Promise<unknown>
+  let failed = false
+  const failing = t.mock.method(fs, 'lstat', ((path: unknown, options?: { readonly bigint?: boolean }) => {
+    if (failed || !options?.bigint || path !== join(plugins, 'keeper')) return look(path, options)
+    failed = true
+    return Promise.reject(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }))
+  }) as typeof fs.lstat)
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(host.installPlugin(source, shown.manifestDigest, { review: shown.review }), /EIO|\.staging/)
+  } finally {
+    failing.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.equal(failed, true)
+  assert.equal(await readFile(join(base, 'plugin-consent.json'), 'utf8'), record)
+  assert.equal(host.plugins().find((plugin) => plugin.identity.id === 'keeper')?.state.type, 'active', 'the version that was running runs again')
 })
 
 test('an uninstall whose question named no saved data is not done once there is some', async (t) => {
