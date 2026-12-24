@@ -965,9 +965,11 @@ export class CodexRuntime implements AgentRuntime {
    * Abandons a sign-in. Codex answers `notFound` for a login it has already
    * superseded and a JSON-RPC error for an id it never issued; both mean the
    * same thing to the caller — nothing is in flight under that id — so
-   * neither is surfaced.
+   * neither is surfaced. Nor is a server that is not up: a sign-in lives in
+   * the server that started it, and ended with it.
    */
   async cancelLogin(loginId: string): Promise<void> {
+    if (this.#server.state.type !== 'ready') return
     try {
       await this.#server.request('account/login/cancel', { loginId })
     } catch (error) {

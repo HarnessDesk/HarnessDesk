@@ -35,6 +35,7 @@ const CHECK_DEADLINE_MS = 20_000
 /** A refused conversation is answered before the agent is asked, so the next read is its own; another may land between. */
 const CHECK_READS = 3
 const CODE_SHOWN_LIMIT = 64
+const FLOWS_KEPT = 64
 const URL_LIMIT = 8_192
 
 /** One agent as the host knows it, in the words the desk already shows. */
@@ -54,14 +55,20 @@ export interface PhoneSignInRuntime {
   readonly command?: string
 }
 
+/** A flow the agent started, and the way to end that one: whatever became of the agent since, or took its place. */
+export interface PhoneLogin {
+  readonly start: LoginStart
+  stop(): Promise<unknown>
+}
+
 export interface PhoneSignInPorts {
   runtimes(): readonly PhoneSignInRuntime[]
   account(runtime: RuntimeId): Promise<AccountStatus>
   /** What the host has learned since: a turn refused for want of a sign-in, a usage read that asked for one. */
   needsSignIn(runtime: RuntimeId): boolean
   ensureStarted(runtime: RuntimeId): Promise<void>
-  login(runtime: RuntimeId, method: string): Promise<LoginStart | null>
-  cancelLogin(runtime: RuntimeId, loginId: string): Promise<unknown>
+  /** Starts the agent's own sign-in. `check` runs last before the agent is told, and throws when it may no longer be. */
+  login(runtime: RuntimeId, method: string, check: () => void): Promise<PhoneLogin>
   submitCode(runtime: RuntimeId, loginId: string, code: string): Promise<unknown>
   /** Never the page, the code or what a person typed. */
   log(message: string, fields: Record<string, unknown>): void
@@ -88,6 +95,8 @@ interface Attempt {
   readonly expiresAt: number
   step: PhoneSignInStep
   loginId: string | null
+  /** Ends the agent's flow, once there is one. */
+  stop: (() => Promise<unknown>) | null
   url?: string
   code?: string
   takesCode: boolean
@@ -139,6 +148,10 @@ export class PhoneSignIns {
   #detach: (() => void) | null = null
   /** Every sign-in started from a phone: open ones, and ended ones while their phone may still ask. */
   readonly #attempts = new Map<string, Attempt>()
+  /** Attempts the agent was asked to start and has not named yet, over or not. */
+  readonly #unnamed = new Set<Attempt>()
+  /** Flows started from a phone, by the agent's name for them, until the agent says how each ended. */
+  readonly #flows = new Set<string>()
 
   constructor(private readonly ports: PhoneSignInPorts) {}
 
@@ -163,6 +176,20 @@ export class PhoneSignIns {
   /** Ends every open sign-in and forgets the rest. */
   close(): void {
     for (const attempt of [...this.#attempts.values()]) this.#drop(attempt, 'link')
+  }
+
+  /** Whether a phone's sign-in on this agent is open, so that the agent is not put to rest under it. */
+  holds(runtime: RuntimeId): boolean { return this.#openOn(runtime) !== null }
+
+  /**
+   * How a sign-in ended, as the rest of the desk may hear it. In the agent's words the end of a phone's own may repeat
+   * its code, so those words go to that phone alone, and nobody else was waiting for them.
+   */
+  forOthers(runtime: RuntimeId, event: LoginEnd): LoginEnd {
+    const ours = event.loginId !== null && this.#flows.delete(event.loginId)
+    if (!ours && ![...this.#unnamed].some(attempt => attempt.runtime === runtime)) return event
+    const { error: _said, ...rest } = event
+    return rest
   }
 
   /** What the agents say of their sign-ins, from the host's event stream. */
@@ -223,8 +250,7 @@ export class PhoneSignIns {
     const attempt = this.#begin(known.runtime, phone, params.way)
     void this.#run(attempt, known, stopped).catch((error: unknown) => {
       if (attempt.endedAt !== null) return
-      // What the agent says goes to the phone that asked, without paths, addresses or keys.
-      const said = scrub(error instanceof Error ? error.message : String(error), 300)
+      const said = this.#said(attempt, error instanceof Error ? error.message : String(error))
       if (error instanceof Refused) attempt.refused = error
       void this.#end(attempt, 'failed', said || 'The sign-in could not be started.', true)
     })
@@ -279,21 +305,30 @@ export class PhoneSignIns {
     const way = status.signInMethods.find(method => method.id === attempt.way)
     if (!way || !finishesOnPhone(way)) throw new Refused('notFromPhone', `${name} cannot be signed in this way from a phone.`)
     this.ports.log('phone sign-in started', { id: attempt.id, device: attempt.phone, runtime: attempt.runtime, way: attempt.way })
-    const login = await this.ports.login(attempt.runtime, attempt.way)
-    if (!login) throw new Error(`${name} started no sign-in.`)
+    this.#unnamed.add(attempt)
+    const flow = await this.ports.login(attempt.runtime, attempt.way, () => {
+      if (!this.#stillOpen(attempt)) throw new Error('This sign-in is over.')
+    }).finally(() => this.#unnamed.delete(attempt))
+    const login = flow.start
     attempt.loginId = login.loginId
+    attempt.stop = () => flow.stop()
     const early = attempt.early.get(login.loginId)
+    attempt.early.clear()
+    if (!early || early === 'code') this.#flows.add(login.loginId)
+    // An agent that went away never says how its flow ended.
+    if (this.#flows.size > FLOWS_KEPT) this.#flows.delete([...this.#flows][0]!)
     // Cancelled, timed out or no longer allowed while the agent was starting: it is stopped now that it has a name.
     if (!this.#stillOpen(attempt)) return this.#stop(attempt)
+    const code = login.type === 'deviceCode' ? login.code.trim() : null
+    // Known from here on, so that no way of ending keeps it.
+    if (code) attempt.code = code
     if (early && early !== 'code') return this.#completed(attempt, early)
     const page = pageOf(login.url)
     if (!page) throw new Error(`${name} gave no page a phone can open.`)
     attempt.url = page
-    if (login.type === 'deviceCode') {
-      const code = login.code.trim()
+    if (code !== null) {
       if (!code || code.length > CODE_SHOWN_LIMIT || /[\u0000-\u001f\u007f-\u009f]/.test(code)) throw new Error(`${name} gave no code a phone can show.`)
-      attempt.code = code
-    } else if (login.pasteCode || early === 'code') attempt.takesCode = true
+    } else if ((login.type === 'browser' && login.pasteCode) || early === 'code') attempt.takesCode = true
     attempt.step = 'open'
     attempt.settle()
     this.#publish()
@@ -314,7 +349,7 @@ export class PhoneSignIns {
     let settle = () => {}
     const settled = new Promise<void>(resolve => { settle = resolve })
     const attempt: Attempt = {
-      id: randomBytes(16).toString('hex'), runtime, phone, way, expiresAt: this.#now() + waitMs, step: 'starting', loginId: null,
+      id: randomBytes(16).toString('hex'), runtime, phone, way, expiresAt: this.#now() + waitMs, step: 'starting', loginId: null, stop: null,
       takesCode: false, codeRefused: false, endedAt: null, early: new Map(), timer: null, settled, settle,
     }
     attempt.timer = setTimeout(() => void this.#end(attempt, 'failed', 'This sign-in ran out of time.', true), waitMs)
@@ -325,8 +360,17 @@ export class PhoneSignIns {
 
   #completed(attempt: Attempt, event: LoginEnd): void {
     if (event.success) return void this.#end(attempt, 'done', undefined, false)
-    const said = event.reason === 'wait-expired' ? 'This sign-in ran out of time.' : scrub(event.error ?? '', 300)
+    const said = event.reason === 'wait-expired' ? 'This sign-in ran out of time.' : this.#said(attempt, event.error ?? '')
     void this.#end(attempt, 'failed', said || 'The agent did not finish this sign-in.', false)
+  }
+
+  /**
+   * An agent's words for the phone that asked: without paths, addresses or keys, and none at all when they repeat the
+   * code it gave, however they write it. An ended sign-in keeps no code.
+   */
+  #said(attempt: Attempt, words: string): string {
+    const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+    return attempt.code && plain(words).includes(plain(attempt.code)) ? '' : scrub(words, 300)
   }
 
   /** Over: the page and the code go at once, and how it ended stays a while for the phone that asked. */
@@ -334,8 +378,8 @@ export class PhoneSignIns {
     if (attempt.endedAt !== null) return Promise.resolve()
     attempt.step = step
     attempt.endedAt = this.#now()
-    // An agent may repeat its own code as it gives up, and an ended sign-in keeps none.
-    if (error) attempt.error = attempt.code ? error.replaceAll(attempt.code, '…') : error
+    if (error) attempt.error = error
+    attempt.early.clear()
     delete attempt.url
     delete attempt.code
     attempt.takesCode = false
@@ -356,8 +400,8 @@ export class PhoneSignIns {
 
   /** Tells the agent to stop its flow. One still starting has no name yet; `#run` stops it when it has. */
   async #stop(attempt: Attempt): Promise<void> {
-    if (attempt.loginId === null) return
-    try { await this.ports.cancelLogin(attempt.runtime, attempt.loginId) } catch {
+    if (!attempt.stop) return
+    try { await attempt.stop() } catch {
       this.ports.log('phone sign-in could not be stopped', { id: attempt.id, runtime: attempt.runtime })
     }
   }

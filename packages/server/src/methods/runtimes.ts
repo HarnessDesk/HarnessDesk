@@ -1,9 +1,9 @@
-import { findOption, refuseOptionValue, type AgentRuntime, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
+import { findOption, refuseOptionValue, type AgentRuntime, type ConfigOption, type LoginStart, type OptionValue } from '@harnessdesk/protocol'
 
 import { assertAbsoluteCwd } from '../workspace.js'
 import { readRuntimeAccount } from '../account-reads.js'
 import type { AccountRuntimePrefix, InstallRuntimePrefix } from './accounts.js'
-import type { MethodsUnder } from './context.js'
+import type { HostContext, MethodsUnder } from './context.js'
 import type { RuntimeExtensionPrefix } from './runtime-extensions.js'
 
 /**
@@ -92,13 +92,7 @@ export const runtimeMethods = {
     return runtime.listHooks ? runtime.listHooks(params.cwd) : []
   },
 
-  'runtime/login': async (ctx, params) => {
-    const runtime = ctx.runtimes.resolve(params)
-    if (!runtime.login) throw new Error(signInUnavailable(runtime))
-    if (runtime.loginRequiresStart?.(params.method)) await ctx.runtimes.ensureStarted(runtime)
-    await ctx.usage().forgetHistory(runtime.info.id)
-    return runtime.login(params.method)
-  },
+  'runtime/login': (ctx, params) => startLogin(ctx, ctx.runtimes.resolve(params), params.method),
 
   'runtime/login/cancel': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
@@ -125,6 +119,22 @@ export const runtimeMethods = {
     return null
   },
 } satisfies MethodsUnder<'runtime/', AccountRuntimePrefix | InstallRuntimePrefix | RuntimeExtensionPrefix>
+
+/**
+ * Starts an agent's own sign-in. A caller whose right to ask can end meanwhile gives a `check`: it runs once everything
+ * that takes time is done, with nothing between it and the agent, and throws to start nothing.
+ */
+export const startLogin = async (ctx: HostContext, runtime: AgentRuntime, method: string, check?: () => void): Promise<LoginStart> => {
+  if (!runtime.login) throw new Error(signInUnavailable(runtime))
+  if (runtime.loginRequiresStart?.(method)) await ctx.runtimes.ensureStarted(runtime)
+  await ctx.usage().forgetHistory(runtime.info.id)
+  if (check) {
+    // Again, and last: an agent that went meanwhile would be started inside `login`, after the check.
+    await ctx.runtimes.ensureStarted(runtime)
+    check()
+  }
+  return runtime.login(method)
+}
 
 /**
  * Refuses a value the option does not take, in the protocol's own words, so a

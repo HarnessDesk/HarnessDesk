@@ -9,8 +9,9 @@ import { runtimeId, type PhoneSignInAnswer, type PhoneSignInAttempt, type PhoneS
 
 import { Logger } from '../src/index.js'
 import { PHONE_POLICY } from '../src/phone-link.js'
+import { UsageService } from '../src/usage/service.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
-import { start, stop, until } from './fixtures/harness.js'
+import { halt, start, stop, until } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
 /** A paired phone signing a real ACP agent in: the encrypted link, the whole Host, and the agent's own command. */
@@ -29,15 +30,16 @@ const eventually = async (condition: () => Promise<boolean>): Promise<void> => {
   }
 }
 
-const rig = async (t: TestContext) => {
-  const home = tempDir('hd-phone-signin-')
+const rig = async (t: TestContext, options: object = {}, again?: { home: string; at: string }) => {
+  const home = again?.home ?? tempDir('hd-phone-signin-')
   const file = join(home, 'host.log')
   const logger = new Logger('test', { level: 'debug', console: false, file })
   const runtime = new AcpRuntime({ id: 'rig-agent', name: 'Rig Agent', command: process.execPath, args: [PEER], logger,
+    env: { FAKE_ACP_SPAWNS: join(home, 'spawns') },
     account: { status: { command: process.execPath, args: [CLI, 'status'], env: { FAKE_CLI_KEEP: join(home, 'signed-in') } },
       login: { command: process.execPath, args: [CLI, 'login'], env: { FAKE_CLI_KEEP: join(home, 'signed-in'), FAKE_CLI_LOGIN: 'paste', FAKE_CLI_CODE: CODE },
       pasteCode: 'Paste code here if prompted', pasteCodeRejected: 'Invalid code. Please make sure the full code was copied.' } } })
-  const harness = await start({ logger, mobileEnabled: true, phoneLink: { host: '127.0.0.1', port: 0, includeLoopback: true } } as never, undefined, runtime as unknown as FakeRuntime)
+  const harness = await start({ ...options, logger, mobileEnabled: true, phoneLink: { host: '127.0.0.1', port: 0, includeLoopback: true } } as never, again?.at, runtime as unknown as FakeRuntime)
   t.after(() => stop(harness))
   const { host } = harness
   const pair = async (name: string, tiers?: readonly PhoneTier[]): Promise<{ phone: PhoneSim; id: string }> => {
@@ -60,7 +62,18 @@ const rig = async (t: TestContext) => {
     assert.ok('attempt' in answer, JSON.stringify(answer))
     return answer.attempt
   }
-  return { host, home, runtime, logger, file, pair, rowOf, attempt }
+  /** A phone with an open sign-in, and how each sign-in on this host ended. */
+  const signingIn = async () => {
+    const ended: (string | undefined)[] = []
+    host.addBroadcaster(notification => {
+      if (notification.method === 'event' && notification.params.event.type === 'account/loginCompleted') ended.push(notification.params.event.success ? 'done' : notification.params.event.error ?? 'failed')
+    })
+    const { phone, id } = await pair('Jane’s phone', ['read', 'signIn'])
+    attempt(await phone.request('phone/signin/start', { agent: 'rig-agent', way: 'cli-browser' }))
+    await eventually(async () => (await rowOf(phone)).attempt?.step === 'open')
+    return { phone, id, ended }
+  }
+  return { harness, host, home, runtime, logger, file, pair, rowOf, attempt, signingIn }
 }
 
 test('signing agents in is a permission of its own that no paired phone has by default', async t => {
@@ -167,6 +180,27 @@ test('an account the agent still lists is not replaced after a conversation was 
   phone.close()
 })
 
+test('a refusal remembered from before a restart does not replace a listed account either', { timeout: 60_000 }, async t => {
+  const before = await rig(t)
+  await writeFile(join(before.home, 'signed-in'), '')
+  const asked = () => before.host.call('runtime/account', { runtime: runtimeId('rig-agent') })
+  await eventually(async () => (await asked()).accounts.length === 1)
+  await halt(before.harness)
+  // The computer asks again soon after a refusal, so the empty answer is on disk only when it stopped in between.
+  const file = join(before.harness.stateDir, 'runtime-cache.json')
+  const kept = JSON.parse(await readFile(file, 'utf8')) as { runtimes: Record<string, { account?: { accounts: unknown[] } }> }
+  assert.equal(kept.runtimes['rig-agent']!.account!.accounts.length, 1)
+  kept.runtimes['rig-agent']!.account!.accounts = []
+  await writeFile(file, JSON.stringify(kept))
+
+  const { pair, runtime } = await rig(t, {}, { home: before.home, at: before.harness.stateDir })
+  const { phone } = await pair('Jane’s other phone', ['read', 'signIn'])
+  const logins = t.mock.method(runtime, 'login')
+  assert.equal((await phone.request('phone/signin/start', { agent: 'rig-agent', way: 'cli-browser' })).result.code, 'signedIn')
+  assert.equal(logins.mock.callCount(), 0)
+  phone.close()
+})
+
 test('turning phone access off ends sign-ins at once, whatever else is still finishing', { timeout: 60_000 }, async t => {
   const { host, runtime, pair, rowOf, attempt } = await rig(t)
   const ended: string[] = []
@@ -213,6 +247,63 @@ test('a sign-in still starting when phone access goes off never reaches the agen
   assert.equal(logins.mock.callCount(), 0)
 })
 
+test('a sign-in ends with its phone’s permission also when its agent is gone and will not start again', { timeout: 60_000 }, async t => {
+  const { host, home, runtime, signingIn } = await rig(t)
+  const { id, ended } = await signingIn()
+  const starts = t.mock.method(runtime, 'start', async () => { throw new Error('It will not start.') })
+  process.kill(Number((await readFile(join(home, 'spawns'), 'utf8')).trim().split('\n').at(-1)), 'SIGKILL')
+  await until(() => runtime.health().state === 'unavailable')
+  const before = starts.mock.callCount()
+  await host.call('phone/device/update', { device: id, tiers: ['read'] })
+  await until(() => ended.length === 1)
+  assert.deepEqual(ended, ['failed'], 'its command was stopped, and a window hears that without the agent’s words')
+  assert.equal(starts.mock.callCount(), before, 'ending it starts nothing')
+})
+
+test('a sign-in ends where it was started, also when that agent was removed or the host stops', { timeout: 60_000 }, async t => {
+  for (const goes of ['removed', 'stopped'] as const) {
+    const { harness, host, runtime, signingIn } = await rig(t)
+    const { id } = await signingIn()
+    const completed: boolean[] = []
+    runtime.subscribe(event => { if (event.type === 'account/loginCompleted') completed.push(event.success) })
+    if (goes === 'stopped') await host.dispose()
+    else {
+      await host.unregister(runtimeId('rig-agent'))
+      await host.call('phone/revoke', { device: id })
+    }
+    await until(() => completed.length === 1)
+    assert.deepEqual(completed, [false], goes)
+    void harness
+  }
+})
+
+test('a phone that loses its permission while the computer prepares starts no sign-in', { timeout: 60_000 }, async t => {
+  const { host, runtime, pair } = await rig(t)
+  const { phone, id } = await pair('Jane’s phone', ['read', 'signIn'])
+  const logins = t.mock.method(runtime, 'login')
+  let release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  const preparing = t.mock.method(UsageService.prototype, 'forgetHistory', () => held)
+  const asked = phone.request('phone/signin/start', { agent: 'rig-agent', way: 'cli-browser' })
+  await until(() => preparing.mock.callCount() > 0)
+  await host.call('phone/device/update', { device: id, tiers: ['read'] })
+  release()
+  assert.equal((await asked).ok, false)
+  assert.equal(logins.mock.callCount(), 0)
+  phone.close()
+})
+
+test('an agent is not put to rest while a phone is signing it in', { timeout: 60_000 }, async t => {
+  const { runtime, signingIn, host } = await rig(t, { idleStopMs: 25 })
+  const { phone, id } = await signingIn()
+  const rests = t.mock.method(runtime, 'stopForIdle')
+  await new Promise(resolve => setTimeout(resolve, 400))
+  assert.deepEqual([rests.mock.callCount(), runtime.health().state], [0, 'ready'])
+  await host.call('phone/device/update', { device: id, tiers: ['read'] })
+  await until(() => rests.mock.callCount() > 0)
+  phone.close()
+})
+
 test('an account a person named reaches a phone by its number, not by that name', { timeout: 60_000 }, async t => {
   const row = (id: string, name: string): FakeRuntime => {
     const runtime = new FakeRuntime({ id: runtimeId(id), name })
@@ -224,7 +315,8 @@ test('an account a person named reaches a phone by its number, not by that name'
   t.after(() => stop(harness))
   const { host } = harness
   host.register(row('alpha-1a2b3c', 'Acme payroll'))
-  host.register(row('alpha-4d5e6f', 'Agent Alpha 2'))
+  // It looks like a name the desk gives, and nothing tells that a person typed it.
+  host.register(row('alpha-4d5e6f', 'Agent Alpha 4155550100'))
   const phone = await PhoneSim.fromCode((await host.call('phone/pairing', {})).url)
   await phone.open((await host.call('phone/state', {})).port!, phone.offer!.deskPub)
   await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
@@ -232,6 +324,6 @@ test('an account a person named reaches a phone by its number, not by that name'
   await host.call('phone/allow', { id: (await host.call('phone/state', {})).pending[0]!.id, tiers: ['signIn'] })
   await phone.next(m => m.t === 'enroll.ok')
   const list = (await phone.request('phone/signin/list', {})).result as PhoneSignInList
-  assert.deepEqual(list.agents.map(one => [one.agent, one.name]), [['alpha', 'Agent Alpha'], ['alpha-1a2b3c', 'Agent Alpha (account 2)'], ['alpha-4d5e6f', 'Agent Alpha 2']])
+  assert.deepEqual(list.agents.map(one => [one.agent, one.name]), [['alpha', 'Agent Alpha'], ['alpha-1a2b3c', 'Agent Alpha (account 2)'], ['alpha-4d5e6f', 'Agent Alpha (account 3)']])
   phone.close()
 })

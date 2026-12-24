@@ -74,6 +74,7 @@ import { SessionWorktrees } from './session-worktrees.js'
 import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
+import { startLogin } from './methods/runtimes.js'
 import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
 import { retainRuntimeNotice } from './runtime-notices.js'
@@ -1004,7 +1005,7 @@ const READ_REST_MS = 60_000
 const READ_HELD_MAX = 3
 const LIVE_RUNTIME_METHODS = new Set<PropertyKey>([
   'createSession', 'resumeSession', 'forkSession', 'readSession', 'sourceOf', 'searchSessions', 'archiveSession',
-  'deleteSession', 'setOption', 'setSkillEnabled', 'login', 'cancelLogin', 'submitLoginCode',
+  'deleteSession', 'setOption', 'setSkillEnabled', 'login', 'submitLoginCode',
   'logout', 'refreshCatalog', 'checkInstallation', 'listHooks',
 ])
 const CACHED_RUNTIME_READ_METHODS = new Set<PropertyKey>([
@@ -3659,6 +3660,9 @@ export class Host {
         if (key === 'accountIdentitySnapshot') {
           return () => this.#withRuntimeRead(target, () => Reflect.apply(member, target, []) as Promise<{ key: string; generation: number } | null>)
         }
+        // Ending a sign-in starts nothing. Its command can outlive the agent that started it, and is stopped whether or not
+        // that agent would come up again; a flow that lived in the agent ended with it.
+        if (key === 'cancelLogin') return (...args: unknown[]) => this.#withRuntimeActivity(target, async () => Reflect.apply(member, target, args) as unknown)
         if (LIVE_RUNTIME_METHODS.has(key)) {
           return (...args: unknown[]) => this.#withRuntimeActivity(target, async () => {
             if (key !== 'listHooks' && typeof args[0] === 'string') await this.#restingSessions.get(sessionKey(id, args[0]))
@@ -4530,6 +4534,8 @@ export class Host {
 
   #runtimeIsIdle(id: RuntimeId, includeReads = true): boolean {
     if ((this.#runtimeActivity.get(String(id)) ?? 0) > 0) return false
+    // A person is on the vendor's page, and the sign-in would go with the agent. It ends by itself (`SIGN_IN_WAIT_MS`).
+    if (this.#phoneSignIns.holds(id)) return false
     if (includeReads && (this.#runtimeReads.get(String(id)) ?? 0) > 0) return false
     if (this.registry.all().some((record) => record.runtime === id && (
       record.live !== null || record.running.size > 0 || record.approvals.size > 0 ||
@@ -16440,6 +16446,7 @@ export class Host {
           this.#logger.warn('the limits of a conversation could not be held again after its turn ended', { runtime: String(runtime), session: String(event.sessionId), error: describeError(error) }))
       }
     }
+    if (event.type === 'account/loginCompleted') outgoing = this.#phoneSignIns.forOthers(runtime, event)
     const bodyEvent = event.type === 'session/started' || event.type.startsWith('turn/') || event.type.startsWith('item/') || event.type === 'notice' || event.type === 'error'
     if (record?.transcriptIncomplete && bodyEvent) this.#invalidateTranscriptCache(record)
     else this.#push({ method: 'event', params: { runtime, event: outgoing, ...(record ? { transcriptFence: { epoch: this.#transcriptEpoch, generation: record.bodyGeneration, revision: record.bodyRevision } } : {}) } })
@@ -18237,15 +18244,14 @@ export class Host {
 
   /**
    * An agent's name for a phone that signs agents in. A second account may carry a name a person typed for it, which
-   * says whose it is; that phone is told the agent and which of its accounts this is.
+   * says whose it is, and nothing tells that name from one the desk gave; that phone is told the agent and which of its
+   * accounts this is.
    */
   #nameWithoutAccount(info: RuntimeInfo): string {
     const slot = this.options.accounts?.slotOf(info)
     if (!slot?.removable || !slot.asksName) return info.presentation.name
     const original = this.#runtimes.get(slot.agent)
     const agent = original ? this.#infoOf(original).presentation.name : 'Agent'
-    // The name the desk gives by itself is a number already, and the same on the computer.
-    if (info.presentation.name.startsWith(`${agent} `) && /^\d+$/.test(info.presentation.name.slice(agent.length + 1))) return info.presentation.name
     const accounts = [...this.#runtimes.values()].map(one => one.info).filter(one => this.options.accounts?.slotOf(one)?.agent === slot.agent)
     return `${agent} (account ${accounts.findIndex(one => one.id === info.id) + 1})`
   }
@@ -18270,8 +18276,12 @@ export class Host {
         const target = this.#runtimes.get(runtime)
         if (target) await this.#ensureStarted(target)
       },
-      login: (runtime, method) => this.call('runtime/login', { runtime, method }),
-      cancelLogin: (runtime, loginId) => this.call('runtime/login/cancel', { runtime, loginId }),
+      login: async (runtime, method, check) => {
+        const target = this.#runtime({ runtime })
+        const start = await startLogin(this.#context, target, method, check)
+        // Ended where it was started: another agent may answer to this id by then.
+        return { start, stop: async () => target.cancelLogin?.(start.loginId) }
+      },
       submitCode: (runtime, loginId, code) => this.call('runtime/login/code', { runtime, loginId, code }),
       log: (message, fields) => this.#logger.info(message, fields),
     })

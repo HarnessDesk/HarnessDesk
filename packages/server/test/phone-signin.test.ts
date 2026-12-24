@@ -24,15 +24,21 @@ const rig = (over: { agents?: PhoneSignInRuntime[]; status?: AccountStatus; star
     agents: over.agents ?? [agent()], status: over.status ?? signedOut(DEVICE, PASTE), needs: false, started: 0, published: 0,
     logins: [] as string[], cancelled: [] as string[], codes: [] as string[], logged: [] as string[],
     account: async (): Promise<AccountStatus> => s.status,
-    login: async (method: string): Promise<LoginStart | null> => method === 'device'
+    prepare: async (): Promise<void> => {},
+    login: async (method: string): Promise<LoginStart> => method === 'device'
       ? { type: 'deviceCode', loginId: `login-${s.logins.length}`, url: PAGE, code: 'ABCD-1234' }
       : { type: 'browser', loginId: `login-${s.logins.length}`, url: PAGE },
     submit: async (_code: string): Promise<void> => {},
   }
   const service = new PhoneSignIns({
     runtimes: () => s.agents, account: () => s.account(), needsSignIn: () => s.needs, ensureStarted: async () => { s.started++ },
-    login: (_runtime, method) => { s.logins.push(method); return s.login(method) },
-    cancelLogin: async (_runtime, id) => { s.cancelled.push(id) },
+    login: async (_runtime, method, check) => {
+      await s.prepare()
+      check()
+      s.logins.push(method)
+      const start = await s.login(method)
+      return { start, stop: async () => { s.cancelled.push(start.loginId) } }
+    },
     submitCode: async (_runtime, id, code) => { s.codes.push(`${id}:${code}`); return s.submit(code) },
     log: (message, fields) => { s.logged.push(`${message} ${JSON.stringify(fields)}`) },
     ...(over.startAnswerMs !== undefined ? { startAnswerMs: over.startAnswerMs } : {}), ...(over.waitMs !== undefined ? { waitMs: over.waitMs } : {}),
@@ -137,11 +143,58 @@ test('an agent whose last word is a session’s refusal is asked itself before a
 })
 
 test('an ended sign-in keeps no code, even one its agent repeats as it gives up', async () => {
-  const { start, says, row } = rig()
-  attemptOf(await start())
-  says({ loginId: 'login-1', success: false, error: 'The code ABCD-1234 was not used in time.' })
-  const ended = (await row()).attempt!
-  assert.deepEqual([ended.step, ended.error, ended.code], ['failed', 'The code … was not used in time.', undefined])
+  const generic = 'The agent did not finish this sign-in.'
+  // However it writes the code, and wherever the kept words are cut.
+  for (const error of ['The code ABCD-1234 was not used in time.', 'abcd 1234 has expired', `${'x '.repeat(147)}ABCD-1234`]) {
+    const { start, says, row } = rig()
+    attemptOf(await start())
+    says({ loginId: 'login-1', success: false, error })
+    const ended = (await row()).attempt!
+    assert.deepEqual([ended.step, ended.error, ended.code], ['failed', generic, undefined])
+  }
+  // And when it gives up before it has answered with the code.
+  const { s, start, says } = rig()
+  s.login = async () => {
+    says({ loginId: 'login-1', success: false, error: 'The code ABCD-1234 was not used in time.' })
+    return { type: 'deviceCode', loginId: 'login-1', url: PAGE, code: 'ABCD-1234' }
+  }
+  const early = attemptOf(await start())
+  assert.deepEqual([early.step, early.error, early.code], ['failed', generic, undefined])
+})
+
+test('what an agent says as a phone’s sign-in ends goes to that phone alone', async () => {
+  const { s, service, start, devices, tiers } = rig()
+  const end = (loginId: string | null) => ({ type: 'account/loginCompleted' as const, runtime: ALPHA, loginId, success: false, error: 'ABCD-1234' })
+  const heard = (loginId: string | null) => service.forOthers(ALPHA, end(loginId)).error
+  const first = attemptOf(await start())
+  assert.deepEqual([heard('login-1'), heard('the computer’s own')], [undefined, 'ABCD-1234'])
+  await service.cancel({ id: first.id, phone: 'jane' })
+  // Nor when the phone was removed before the agent had named the flow, or before it said how it ended.
+  let answer = (_: LoginStart) => {}
+  s.login = () => new Promise(resolve => { answer = resolve })
+  const asked = start('other').catch(() => {})
+  await until(() => s.logins.length === 2)
+  devices(() => tiers.delete('other'))
+  assert.equal(heard('login-2'), undefined)
+  answer({ type: 'deviceCode', loginId: 'login-2', url: PAGE, code: 'ABCD-1234' })
+  await until(() => s.cancelled.includes('login-2'))
+  assert.deepEqual([heard('login-2'), heard('the computer’s own')], [undefined, 'ABCD-1234'])
+  await asked
+})
+
+test('a phone that may no longer ask starts nothing, however late the agent is told', async () => {
+  const { s, start, tiers, devices } = rig({ startAnswerMs: 20 })
+  let release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  let preparing = false
+  s.prepare = () => { preparing = true; return held }
+  const asked = start().catch((error: { wireCode?: string }) => error.wireCode)
+  await until(() => preparing)
+  devices(() => tiers.set('jane', ['read']))
+  release()
+  assert.equal(await asked, 'tierNotGranted')
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.deepEqual([s.logins, s.cancelled], [[], []])
 })
 
 test('a resting agent is woken before it is signed in, so a sign-in made at a terminal since is not replaced', async () => {

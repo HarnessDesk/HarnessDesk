@@ -427,6 +427,14 @@ test('starting a second sign-in supersedes the first, and stale cancels are harm
   await tape.until((events) => loginEvents(events).some((event) => event.loginId === second.loginId))
 })
 
+test('a sign-in ended with the server that ran it, so cancelling it then is no error', async () => {
+  const runtime = makeRuntime({ FAKE_CODEX_ACCOUNT: 'signedOut' })
+  await runtime.start()
+  const started = await runtime.login('chatgpt')
+  await runtime.dispose()
+  await runtime.cancelLogin(started.loginId)
+})
+
 /*
  * The scripted Codex can say what a signed-in 0.160.0 says unprompted
  * (`script/probe/account-notice.mjs`): `account/updated`, once, shortly after it
