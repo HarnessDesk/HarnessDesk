@@ -187,24 +187,27 @@ network, sign in under [your HarnessDesk account](#your-harnessdesk-account) on
 the computer, then turn on **Reachable from your phone** in Settings › Mobile.
 **Remove** disconnects a phone, which then has to be paired again.
 
-## From Codex or Claude
+## Use HarnessDesk from another assistant
 
-An assistant you already use can see what this desk is doing and start work on
-it, through the `harnessdesk` command as an MCP server.
+An assistant you already use can see what this desk is doing and, when you allow
+it, start work on it.
 
-1. In HarnessDesk's menu, choose **HarnessDesk › Install command-line tool…**.
-2. Add it once to the assistant you use:
+1. In the HarnessDesk menu, under **Settings…**, choose **Install command-line
+   tool…**. If the message after it says the folder is not on your PATH, these
+   commands will not find `harnessdesk`.
+2. Add it once, for every project, to the assistant you use:
 
    ```bash
    codex mcp add harnessdesk -- harnessdesk mcp
    claude mcp add --scope user harnessdesk -- harnessdesk mcp
    ```
 
-3. Keep HarnessDesk open, and ask the assistant for the status of your desk.
+3. Then ask the assistant to open HarnessDesk. The first time, HarnessDesk asks
+   **Allow this assistant?**. **Read** is on; tick **Start work** or **Change
+   settings** if you want it to do that too. Change or remove it later in
+   Settings › Permissions › Assistants.
 
-Reading is allowed from the start. Starting work is not: turn on **Let MCP
-clients start work** in Settings › Permissions, which also sets how many starts
-a day. Any other MCP client, and every tool it gets, is in
+Any other MCP client, and every tool it gets, is in
 [cli.md](cli.md#using-it-from-an-agent-mcp).
 
 ## Your HarnessDesk account
