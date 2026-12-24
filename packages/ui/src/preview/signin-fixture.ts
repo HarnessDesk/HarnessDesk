@@ -110,6 +110,7 @@ export const SIGN_IN_SCENES = [
   'code',
   'paste code',
   'connected',
+  'connected, on its own',
   'not checked',
 ] as const
 export type SignInScene = (typeof SIGN_IN_SCENES)[number]
@@ -125,6 +126,7 @@ export const SIGN_IN_SELECTED: Record<SignInScene, RuntimeId> = {
   code: runtimeId('devin'),
   'paste code': runtimeId('claude'),
   connected: runtimeId('claude'),
+  'connected, on its own': runtimeId('codex'),
   'not checked': runtimeId('gemini'),
 }
 

@@ -48,6 +48,7 @@ import {
   DialogBody,
   DialogContent,
   DialogHead,
+  ModalDialogFooter,
   modalSurfaceClass,
   DialogRoot,
   Dot,
@@ -270,6 +271,11 @@ export const SignIn = ({
      of its siblings, so moving to it stays in the same sheet. */
   const one = !roster && runtime !== undefined && rows.some((entry) => entry.info.id === runtime)
   const nextUp = rows.find((entry) => entry.status === 'out' && entry.info.id !== row?.info.id)
+  // About one runtime that holds an account, with no sign-in under way: the
+  // job is over, so the window says that and ends on Done. Beside the roster
+  // the "next one waiting" strip ends it instead.
+  const done = one && row && (row.status === 'in' || row.status === 'key') && row.state !== 'starting' && !row.pending ? row : null
+  const title = one && row ? `${done ? 'Signed in' : 'Sign in'} to ${row.info.presentation.name}` : 'Sign in'
 
   useEffect(() => {
     void store.loadAccounts()
@@ -384,7 +390,7 @@ export const SignIn = ({
             onAdded={(added) => setSelected(added)}
           />
         ) : row ? (
-          <Agent key={row.info.id} row={row} onSelect={setSelected} />
+          <Agent key={row.info.id} row={row} footed={done !== null} onSelect={setSelected} />
         ) : (
           <Note>No runtimes are registered yet.</Note>
         )}
@@ -428,13 +434,13 @@ export const SignIn = ({
         bleed
         className={one ? modalSurfaceClass('xl') : own.dialog}
         portalled={false}
-        aria-label={one && row ? `Sign in to ${row.info.presentation.name}` : 'Sign in'}
+        aria-label={title}
         showCloseButton={false}
         {...(embedded ? { initialFocus: false, finalFocus: false } : {})}
       >
         {/* The head every dialog wears: its name, one inset, the rule under
             it and the way out. Closing through it is the root's own close. */}
-        <DialogHead title={one && row ? `Sign in to ${row.info.presentation.name}` : 'Sign in'} />
+        <DialogHead title={title} />
 
         {one ? card : (
           <div className={own.split}>
@@ -443,6 +449,14 @@ export const SignIn = ({
             {card}
           </div>
         )}
+        {done ? (
+          <ModalDialogFooter actions={
+            <>
+              <Button variant="default" onClick={close}>Done</Button>
+              {canAddAnother(done) ? <AddAnotherAccount key={done.info.id} info={done.info} onAdded={setSelected} /> : null}
+            </>
+          } />
+        ) : null}
       </DialogContent>
     </DialogRoot>
   )
@@ -651,8 +665,49 @@ const MethodRow = ({ method, onChoose }: { method: AuthMethod; onChoose: () => v
   )
 }
 
+/** A second account is offered beside a sign-in, never beside a key. */
+const canAddAnother = (row: Row): boolean => row.status === 'in' && row.info.slot?.canAdd === true
+
+/**
+ * Makes another account of the same runtime and goes to it. Ordinary
+ * wherever it stands: the person came to sign in, and that is done.
+ */
+const AddAnotherAccount = ({ info, onAdded }: { info: RuntimeInfo; onAdded: (runtime: RuntimeId) => void }) => {
+  const store = useStore()
+  const [adding, setAdding] = useState(false)
+  const [naming, setNaming] = useState(false)
+  const add = async (name?: string): Promise<void> => {
+    if (adding) return
+    setAdding(true)
+    try {
+      const added = await store.addAccount(info.id, name)
+      if (added) { setNaming(false); onAdded(added) }
+    } finally { setAdding(false) }
+  }
+  return (
+    <>
+      <Button
+        variant="secondary"
+        disabled={adding}
+        onClick={() => {
+          if (info.slot?.asksName) setNaming(true)
+          else void add()
+        }}
+      >
+        {adding ? 'Adding…' : 'Add another account'}
+      </Button>
+      {naming && <AccountNameDialog info={info} adding={adding} onAdd={add} onClose={() => setNaming(false)} />}
+    </>
+  )
+}
+
 /** The selected agent: who it is, what state it is in, and the way in. */
-const Agent = ({ row, onSelect }: { row: Row; onSelect: (runtime: RuntimeId) => void }) => {
+const Agent = ({ row, footed, onSelect }: {
+  row: Row
+  /** The window's footer holds "Add another account", so the card does not. */
+  footed: boolean
+  onSelect: (runtime: RuntimeId) => void
+}) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const { info } = row
@@ -666,8 +721,6 @@ const Agent = ({ row, onSelect }: { row: Row; onSelect: (runtime: RuntimeId) => 
   const health = snapshot.healthByRuntime[info.id] ?? (info.id === snapshot.activeRuntime ? snapshot.health : null)
   const broken = health?.state === 'unavailable' ? health : null
   const account = status?.accounts[0]
-  const [adding, setAdding] = useState(false)
-  const [namingAccount, setNamingAccount] = useState(false)
   const [confirmingRemove, setConfirmingRemove] = useState(false)
   const requestRemove = () => info.slot?.forgetUnknown ? setConfirmingRemove(true) : void store.removeAccount(info.id)
   const removalConfirmation = confirmingRemove ? (
@@ -676,14 +729,6 @@ const Agent = ({ row, onSelect }: { row: Row; onSelect: (runtime: RuntimeId) => 
       Removes this account from HarnessDesk. Its agent or system credentials may remain. Conversations stay with the runtime.
     </ConfirmDialog>
   ) : null
-  const addAccount = async (name?: string): Promise<void> => {
-    if (adding) return
-    setAdding(true)
-    try {
-      const added = await store.addAccount(info.id, name)
-      if (added) { setNamingAccount(false); onSelect(added) }
-    } finally { setAdding(false) }
-  }
   const driveable = row.methods.filter((method) => method.flow !== 'external')
   const external = row.methods.filter((method) => method.flow === 'external')
   // The ways in that are a press come first, as rows. A key is a field, and
@@ -801,20 +846,7 @@ const Agent = ({ row, onSelect }: { row: Row; onSelect: (runtime: RuntimeId) => 
           </Rows>
           <SignOut
               runtime={info.id}
-              lead={
-                info.slot?.canAdd ? (
-                  <Button
-                    variant="default"
-                    disabled={adding}
-                    onClick={() => {
-                      if (info.slot?.asksName) setNamingAccount(true)
-                      else void addAccount()
-                    }}
-                  >
-                    {adding ? 'Adding…' : 'Add another account'}
-                  </Button>
-                ) : null
-              }
+              lead={canAddAnother(row) && !footed ? <AddAnotherAccount info={info} onAdded={onSelect} /> : null}
             />
           <CredentialHome info={info} label="Credential" />
         </div>
@@ -897,8 +929,6 @@ const Agent = ({ row, onSelect }: { row: Row; onSelect: (runtime: RuntimeId) => 
           sign-in worked.
         </FinePrint>
       ) : null}
-      {namingAccount && <AccountNameDialog info={info} adding={adding}
-        onAdd={addAccount} onClose={() => setNamingAccount(false)} />}
       {removalConfirmation}
     </>
   )

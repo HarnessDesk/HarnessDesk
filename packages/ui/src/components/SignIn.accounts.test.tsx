@@ -83,7 +83,7 @@ const detail = (): HTMLElement => {
   return pane
 }
 
-const mount = async (over: Partial<AppSnapshot>, on = 'codex', onClose: () => void = () => {}, overrides: Partial<AppStore> = {}): Promise<AppStore> => {
+const mount = async (over: Partial<AppSnapshot>, on = 'codex', onClose: () => void = () => {}, overrides: Partial<AppStore> = {}, roster = true): Promise<AppStore> => {
   const snapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -105,7 +105,7 @@ const mount = async (over: Partial<AppSnapshot>, on = 'codex', onClose: () => vo
   await act(async () => {
     root.render(
       <StoreProvider store={store}>
-        <SignIn runtime={on as never} roster onClose={onClose} />
+        <SignIn runtime={on as never} roster={roster} onClose={onClose} />
       </StoreProvider>,
     )
   })
@@ -901,6 +901,55 @@ it('opened for one runtime, is about that runtime alone', async () => {
   expect(dialog.querySelector('[role="group"][aria-label="Signed in"]')).toBeNull()
   // Nor the roster's "next one waiting" — there is no roster to walk.
   expect(dialog.textContent).not.toContain('is still waiting')
+})
+
+/** The window's buttons that read as the one act, in the order they stand. */
+const filled = (): (string | undefined)[] =>
+  [...container.querySelectorAll('button[data-variant="default"]')].map((node) => node.textContent?.trim())
+
+describe('opened for one runtime, once it is signed in', () => {
+  const signedIn = { accountsByRuntime: { codex: status([{ kind: 'chatgpt', label: 'dev@example.com' }], ['browser']) } } as never
+
+  it('says so, and Done is the act that closes it', async () => {
+    const onClose = vi.fn()
+    await mount(signedIn, 'codex', onClose, {}, false)
+    expect(container.querySelector('[role=dialog]')?.getAttribute('aria-label')).toBe('Signed in to Codex')
+    expect(filled()).toEqual(['Done'])
+    const footer = container.querySelector('[data-slot="dialog-footer-actions"]')
+    expect([...footer!.querySelectorAll('button')].map((node) => node.textContent?.trim())).toEqual(['Done', 'Add another account'])
+    await act(async () => footer!.querySelector('button')!.click())
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('adds another account from beside Done, and moves to it', async () => {
+    const store = await mount(signedIn, 'codex', () => {}, { addAccount: vi.fn(async () => SECOND.id) as never }, false)
+    const add = [...container.querySelectorAll('button')].find((node) => node.textContent?.trim() === 'Add another account')!
+    await act(async () => add.click())
+    expect(store.addAccount).toHaveBeenCalledWith('codex', undefined)
+    // The new account is signed out, so its way in is what the window shows.
+    expect(container.querySelector('[data-slot="dialog-footer-actions"]')).toBeNull()
+    expect(container.querySelector('[role=dialog]')?.getAttribute('aria-label')).toBe('Sign in to Codex')
+  })
+
+  it('ends on Done for a stored key too, with no second account to offer', async () => {
+    const info = runtime({ id: 'codex', name: 'Codex', presentation: { name: 'Codex' } })
+    await mount({ runtimes: [info], accountsByRuntime: { codex: status([{ kind: 'apiKey', label: 'Key' }], ['apiKey']) } } as never, 'codex', () => {}, {}, false)
+    const footer = container.querySelector('[data-slot="dialog-footer-actions"]')
+    expect([...footer!.querySelectorAll('button')].map((node) => node.textContent?.trim())).toEqual(['Done'])
+  })
+
+  it('has no Done while a sign-in is still running', async () => {
+    await mount({ ...(signedIn as object), logins: { codex: { start: { type: 'browser', loginId: 'l1', url: null }, outcome: { type: 'pending' } } } } as never, 'codex', () => {}, {}, false)
+    expect(container.querySelector('[data-slot="dialog-footer-actions"]')).toBeNull()
+  })
+})
+
+it('has one act beside the roster as well: adding an account does not compete with going on', async () => {
+  await mount({ accountsByRuntime: {
+    codex: status([{ kind: 'chatgpt', label: 'dev@example.com' }], ['browser']),
+    [SECOND.id]: status([{ kind: 'chatgpt', label: 'jane@example.com' }], ['browser']),
+  } } as never)
+  expect(filled()).toEqual(['Done'])
 })
 
 it('names connected accounts without their addresses while addresses are hidden', async () => {

@@ -1861,8 +1861,12 @@ An ACP browser sign-in that has not answered after five minutes stops waiting
 and returns to its sign-in choices. The desk says the agent may still finish;
 that wait ending does not sign the agent out or cancel its own browser request.
 
+Opened for one runtime, the sign-in window ends when the account is there: its
+title becomes **Signed in to** the runtime and **Done** closes it, the one
+filled button of its footer.
+
 A runtime that can hold more than one account offers **Add another account**
-once signed in. Antigravity asks for a name first; an empty one gives
+once signed in, beside Done. Antigravity asks for a name first; an empty one gives
 “Antigravity 2”, “Antigravity 3” and so on. Each account is its own row over a
 folder of its own, keeps its own conversations, and is removed on its own:
 removal asks it to sign out and moves its folder to the Trash.
