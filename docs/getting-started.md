@@ -189,12 +189,12 @@ the computer, then turn on **Reachable from your phone** in Settings › Mobile.
 
 ## Use HarnessDesk from another assistant
 
-An assistant you already use can see what this desk is doing and, when you allow
-it, start work on it.
+An assistant you already use can see what this desk is doing and start work on
+it, once you allow it. This is not offered on Windows yet.
 
 1. In the HarnessDesk menu, under **Settings…**, choose **Install command-line
-   tool…**. If the message after it says the folder is not on your PATH, these
-   commands will not find `harnessdesk`.
+   tool…**. If the message after it says the folder is not on your PATH, add the
+   line it gives you and open a new terminal window first.
 2. Add it once, for every project, to the assistant you use:
 
    ```bash
@@ -202,10 +202,13 @@ it, start work on it.
    claude mcp add --scope user harnessdesk -- harnessdesk mcp
    ```
 
-3. Then ask the assistant to open HarnessDesk. The first time, HarnessDesk asks
-   **Allow this assistant?**. **Read** is on; tick **Start work** or **Change
-   settings** if you want it to do that too. Change or remove it later in
-   Settings › Permissions › Assistants.
+3. Then ask the assistant to open HarnessDesk. On Linux, open it yourself
+   first. The first time, HarnessDesk asks **Allow this assistant?**. **Read** is
+   on; tick **Start work** or **Change settings** if you want it to do that too.
+   Change or remove it later in Settings › Permissions › Assistants.
+
+An assistant works only in the projects open in HarnessDesk. For another folder,
+HarnessDesk asks **Add this folder as a project?**.
 
 Any other MCP client, and every tool it gets, is in
 [cli.md](cli.md#using-it-from-an-agent-mcp).
