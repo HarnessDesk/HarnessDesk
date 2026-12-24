@@ -40,6 +40,16 @@ host data directory is `~/.harnessdesk-host`. If you set
 dedicated directory. For a replacement archive, stop the old host before
 changing its launcher link, then start the replacement.
 
+The installer also adds the `harnessdesk` command, so you or a script on that
+machine can ask the host what is running. It uses the host's own data directory
+unless you set `HARNESSDESK_HOME` or pass `--home`. If a `harnessdesk` is
+already in `~/.local/bin`, the installer leaves it alone and prints where this
+one is. [The command line](cli.md) lists what it can do.
+
+```sh
+"$HOME/.local/bin/harnessdesk" status
+```
+
 ## Connect from your Mac
 
 1. Connect once in Terminal with your SSH alias or destination. Verify the host

@@ -34,7 +34,8 @@ const runtimeFiles = (root, source) => {
   return true
 }
 
-const launcher = `#!/bin/sh
+/** One launcher per program in the archive: `program` is its entry, `setup` what it needs first. */
+const launcher = (program, setup = '') => `#!/bin/sh
 set -eu
 entry=$0
 while [ -L "$entry" ]; do
@@ -61,8 +62,12 @@ if [ -z "$node" ]; then
   echo "HarnessDesk host requires Node.js 22.19 or later. Install it, then run install.sh again." >&2
   exit 69
 fi
-exec "$node" "$archive/packages/server/dist/src/bin.js" "$@"
+${setup}exec "$node" "$archive/${program}" "$@"
 `
+
+const hostLauncher = launcher('packages/server/dist/src/bin.js')
+// The background host keeps a home of its own, and the command alone would look for the desktop app's.
+const commandLauncher = launcher('packages/cli/dist/src/bin.js', 'export HARNESSDESK_HOME="${HARNESSDESK_HOME:-$HOME/.harnessdesk-host}"\n')
 
 const install = `#!/bin/sh
 set -eu
@@ -72,6 +77,12 @@ rm -f "$archive/node-path"
 "$launcher" --help >/dev/null
 node -p process.execPath > "$archive/node-path"
 mkdir -p "$HOME/.local/bin"
+command=$HOME/.local/bin/harnessdesk
+if [ -L "$command" ] && [ "$(readlink "$command")" = "$archive/bin/harnessdesk" ]; then :
+elif [ -e "$command" ] || [ -L "$command" ]; then
+  echo "$command is already there and was left alone. This host's own is $archive/bin/harnessdesk."
+else ln -s "$archive/bin/harnessdesk" "$command"
+fi
 link=$HOME/.local/bin/harnessdesk-host
 if [ -L "$link" ] && [ "$(readlink "$link")" = "$launcher" ]; then
   echo "Host launcher is already installed."
@@ -119,6 +130,8 @@ export const stageHeadless = async ({ root, destination, version, target }) => {
   }
 
   await stage(server)
+  // The harnessdesk command: how a person on the machine, or an assistant there, asks this host.
+  await stage(await realpath(join(root, 'packages/cli')))
   // The agent bridges are not host dependencies; the host runs them by path.
   for (const bridge of bridges) {
     const source = join(root, 'packages', bridge)
@@ -128,7 +141,8 @@ export const stageHeadless = async ({ root, destination, version, target }) => {
   if (!(await stat(join(ui, 'index.html')).then(file => file.isFile(), () => false))) throw new Error('Build the host interface first.')
   await cp(ui, join(destination, 'packages/ui/dist'), { recursive: true })
   await mkdir(join(destination, 'bin'))
-  await writeFile(join(destination, 'bin/harnessdesk-host'), launcher, { mode: 0o755 })
+  await writeFile(join(destination, 'bin/harnessdesk-host'), hostLauncher, { mode: 0o755 })
+  await writeFile(join(destination, 'bin/harnessdesk'), commandLauncher, { mode: 0o755 })
   await writeFile(join(destination, 'install.sh'), install, { mode: 0o755 })
   await writeFile(join(destination, 'packages/server/host-version'), version + '\n')
   await writeFile(join(destination, 'target'), target + '\n')
