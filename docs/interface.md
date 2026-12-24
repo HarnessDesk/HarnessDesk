@@ -2548,8 +2548,9 @@ first line then still says so. **Connect** makes a one-time code, which the
 dialog shows on one line with **Copy code**, how long it is good for, and what to
 do with it. The dialog gives way to the page above when the code is used, and
 offers **New code** when it expires or is replaced; a code that could not be made
-says why in the row. While Mobile or Reachable from your phone is off, the row
-names what is off, and its button opens Settings › Mobile.
+says why in the row, or in the dialog when **New code** was asked for there. While
+Mobile or Reachable from your phone is off, the row names what is off, its button
+opens Settings › Mobile, and a dialog that was open is gone for good, as its code is.
 
 Under them, **Starts a day** (1, 3, 5, 10, 20 or 50;
 20 unless changed) is one number for all assistants together, counted from local

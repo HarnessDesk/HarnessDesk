@@ -840,14 +840,17 @@ export class HarnessDeskAccount {
   createPhoneInvite(kind?: 'browser' | 'assistant'): Promise<PhoneInvite> { return this.#serialize(async () => {
     if (!this.#desk().reachable) throw new Error('Reachable from your phone is off.')
     const generation = this.#generation
-    const session = await this.#relaySession(generation, false)
+    let session = await this.#relaySession(generation, false)
     // A phone's invite is asked for as it always was. A browser's and an assistant's say so, so the account links the
     // device as what it is and gives that kind's ticket for it alone; an account service that does not take the word
     // yet refuses the invite.
-    const answer = await this.#request('/invites', kind ? { kind } : {}, session.token).catch(async error => {
-      // Refused for who is asking, not for what: this desk was signed out elsewhere, and hears it here first.
-      if (this.#current(generation) && error instanceof CloudError && error.status === 401) await this.#refusedHere(generation)
-      throw error
+    const ask = () => this.#request('/invites', kind ? { kind } : {}, session.token)
+    const answer = await ask().catch(async error => {
+      if (!this.#current(generation) || !(error instanceof CloudError) || error.status !== 401) throw error
+      // Refused for who is asking, not for what. The session may only be one the account no longer takes, or this desk
+      // was signed out elsewhere: renewing it says which, and a desk refused there is signed out here (`#renew`).
+      session = await this.#relaySession(generation, true)
+      return ask()
     })
     const invite = this.#parse(CreateInviteResponse, answer)
     if (!this.#current(generation)) throw new Error('This desk signed out.')

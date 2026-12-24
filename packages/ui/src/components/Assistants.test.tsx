@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ASSISTANT_NEVER, ASSISTANT_PLACES, type AssistantPage, type AssistantsState, type HostMethodName, type McpStartsView, type PhoneLinkState } from '@harnessdesk/protocol'
+import { ASSISTANT_NEVER, ASSISTANT_PLACES, type AssistantPage, type AssistantsState, type HostMethodName, type McpStartsView, type PhoneLinkState, type PhonePairing } from '@harnessdesk/protocol'
 
 import { accountWithAssistants, answerAssistants, assistantAccountAskFixture, assistantAskFixture, assistantProjectFixture, assistantsFixture } from '../preview/assistants-fixture'
 import { previewStore } from '../preview/harness'
@@ -390,6 +390,35 @@ it('takes the code away when the account service no longer offers it', async () 
   await act(async () => { offered(store) })
   expect(row(box, 'Connect an assistant')).toBeDefined()
   expect(dialog()).toBeNull()
+})
+
+it('takes the code away when Mobile or Reachable is turned off, which ends it, and never brings it back', async () => {
+  const { store } = desk(assistantsFixture(Date.now()))
+  let answer: ((made: PhonePairing) => void) | undefined
+  const made = (id: string): PhonePairing => ({ id, kind: 'assistant', url: `harnessdesk://pair?c=${id}`, expiresAt: Date.now() + 600_000, addresses: [], away: true })
+  vi.spyOn(store.phone, 'pairing').mockImplementation(() => new Promise(resolve => { answer = resolve }))
+  link(store, {}); offered(store)
+  const box = await settings(store)
+  const off = [
+    // Each switch is told off while the relay still says it is connected: it stops a moment after.
+    [() => link(store, { enabled: false }), () => link(store, {}), CONNECT_NEEDS_MOBILE],
+    [() => offered(store, true, false), () => offered(store), CONNECT_NEEDS_REACHABLE],
+  ] as const
+  for (const [turnOff, turnOn, why] of off) {
+    await press(box, 'Connect'); await act(async () => answer!(made('code-1')))
+    expect(code()).toBe('harnessdesk://pair?c=code-1')
+    await act(async () => { turnOff() })
+    expect(dialog()).toBeNull()
+    expect(row(box, 'Connect an assistant').textContent).toContain(why)
+    await act(async () => { turnOn() })
+    expect(dialog()).toBeNull()
+    // One asked for before the switch and made after it is as dead.
+    await press(box, 'Connect')
+    await act(async () => { turnOff() }); await act(async () => { turnOn() })
+    await act(async () => answer!(made('code-2')))
+    expect(dialog()).toBeNull()
+    expect(button(row(box, 'Connect an assistant'), 'Connect')).toBeDefined()
+  }
 })
 
 it('says beside the row why no code was made, and takes that away with the row', async () => {
