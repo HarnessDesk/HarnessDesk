@@ -84,11 +84,14 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
   assert.match(unknown.error!.message, /Unknown tool watch/)
 
   await t.test('tools/list is the generated table, nothing more', async () => {
-    const listed = (await server.request('tools/list')).result.tools as { name: string; inputSchema: { additionalProperties: boolean } }[]
+    const listed = (await server.request('tools/list')).result.tools as { name: string; inputSchema: { additionalProperties: boolean }; annotations: { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean } }[]
     assert.equal(listed.length, 31)
     assert.deepEqual(listed.map(tool => tool.name), toolsOf(COMMANDS).map(tool => tool.name))
     assert.ok(listed.every(tool => tool.inputSchema.additionalProperties === false))
     assert.ok(!listed.some(tool => Object.hasOwn(MCP_EXCLUDED, tool.name)))
+    const hints = Object.fromEntries(listed.map(tool => [tool.name, Object.values(tool.annotations).map(Number).join('')]))
+    assert.deepEqual([hints['agents'], hints['run_wait'], hints['connect'], hints['agent_set'], hints['run_start'], hints['run_stop'], hints['plugin_use']],
+      ['100', '100', '000', '000', '011', '011', '011'])
   })
 
   await t.test('nothing answers until the person allows it, and the call that asked goes on', async () => {

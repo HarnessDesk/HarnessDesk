@@ -54,6 +54,21 @@ export interface McpTool {
   readonly toArgv: (input: Readonly<Record<string, unknown>>) => string[]
 }
 
+/** Reading tools that also bring a page of HarnessDesk's forward: they change nothing, and are not only a read. */
+const OPENS_THE_APP: ReadonlySet<string> = new Set(['connect', 'agent_sign_in', 'plugin_install'])
+/** Undone by the same call with the other value, or by nothing at all. Every other tool that is not a read may start work or end it. */
+const REVERSIBLE: ReadonlySet<string> = new Set(['agent_set', 'plugin_set', 'open'])
+
+/**
+ * What a client is told about a tool, so it can leave the person alone for a read and ask about the rest. It is a
+ * hint to the client: what an assistant may do is decided at the desk, on every call.
+ */
+export function annotationsOf(tool: Pick<McpTool, 'name' | 'tier'>): { readonly readOnlyHint: boolean; readonly destructiveHint: boolean; readonly openWorldHint: boolean } {
+  const reads = tool.tier === 'read'
+  const quiet = reads || REVERSIBLE.has(tool.name)
+  return { readOnlyHint: reads && !OPENS_THE_APP.has(tool.name), destructiveHint: !quiet, openWorldHint: !quiet }
+}
+
 /** A tool call whose arguments cannot become a command line. It is answered as a usage error. */
 export class ToolInputError extends Error {}
 

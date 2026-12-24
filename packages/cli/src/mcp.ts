@@ -20,7 +20,7 @@
 import { ASSISTANT_WAIT_MAX_MS } from '@harnessdesk/protocol'
 
 import { COMMANDS, errorText, runCommand, type CommandIo } from './cli.js'
-import { MCP_RUN_WAIT_DEFAULT, ToolInputError, toolsOf, type McpTool } from './mcp-tools.js'
+import { annotationsOf, MCP_RUN_WAIT_DEFAULT, ToolInputError, toolsOf, type McpTool } from './mcp-tools.js'
 
 /** How often a long `run_wait` reports progress when the client asked for it. */
 export const MCP_PROGRESS_EVERY_MS = 15_000
@@ -175,7 +175,7 @@ export async function serveMcp(argv: readonly string[]): Promise<number> {
         respond(id, {})
         return
       case 'tools/list':
-        respond(id, { tools: [...tools.values()].map(tool => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: tool.inputSchema })) })
+        respond(id, { tools: [...tools.values()].map(tool => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: tool.inputSchema, annotations: annotationsOf(tool) })) })
         return
       case 'tools/call': {
         const key = JSON.stringify(id ?? null)
