@@ -11,6 +11,7 @@ import {
   fillActionSentenceParts,
   PLUGIN_ACTION_LIMITS,
   readPluginActions,
+  visibleLine,
   visibleText,
 } from '../src/index.js'
 
@@ -113,6 +114,19 @@ test('a fact cut short or made to fit one line carries its whole value, with eve
   assert.equal(hidden.full, 'ok\\u202etxt.exe\nnext')
   assert.equal(consentDetails({ build: '42' }, ['build'])[0]!.full, undefined, 'a value shown whole has nothing more')
   assert.equal(visibleText('a\u200bb\tc'), 'a\\u200bb\tc')
+  // Everything a display may leave out, not only the marks above: soft hyphens, fillers, tags, variation selectors.
+  assert.equal(visibleText('a\u00ad\u061c\u2060\u3164\ufe01\u{e0041}b'), 'a\\u00ad\\u061c\\u2060\\u3164\\ufe01\\u{e0041}b')
+  assert.equal(visibleText('Ship it ❤\ufe0f, a\ufe0f'), 'Ship it ❤\ufe0f, a\\ufe0f', 'an emoji keeps its colours; the same mark after a letter does not hide')
+  assert.equal(consentDetails({ note: `ok${'\u{e0041}'}` }, ['note'])[0]!.full, 'ok\\u{e0041}')
+})
+
+test('a value on one line has no gap to hide behind', () => {
+  assert.equal(visibleLine('launch cut'), 'launch cut')
+  assert.equal(visibleLine('one\ntwo\tthree  four'), 'one\\ntwo\\tthree  four')
+  assert.equal(visibleLine(`draft${'\n'.repeat(900)}--everyone`), 'draft ⟨900 blank characters⟩ --everyone')
+  assert.equal(visibleLine(`draft${' \u3000\u2800'.repeat(30)}--everyone`), 'draft ⟨90 blank characters⟩ --everyone')
+  assert.equal(visibleLine('a\u3000b\u00a0c\u{e0041}'), 'a\\u3000b\\u00a0c\\u{e0041}')
+  assert.equal(visibleLine('发布 ❤\ufe0f 版本'), '发布 ❤\ufe0f 版本')
 })
 
 test('a step whose values are too large to show in full is refused before anyone is asked', () => {

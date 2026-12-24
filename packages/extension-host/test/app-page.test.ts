@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { ArtifactStore, ExtensionKernel, JobBoard, PluginWorkHost } from '@harnessdesk/cordis-host'
+import { NO_PERMISSIONS } from '@harnessdesk/protocol'
 import { SupervisedExtensionHost, type SupervisedExtensionHostOptions } from '../src/index.js'
 
 /**
@@ -482,10 +483,12 @@ const kept = async (t: TestContext) => {
   const board = new JobBoard({ directory: join(root, 'state', 'jobs') })
   await board.load()
   t.after(() => board.dispose())
-  host.setPluginWork(new PluginWorkHost({ board, store: new ArtifactStore({ directory: join(root, 'state', 'artifacts') }), describeKind: () => null }))
+  const work = new PluginWorkHost({ board, store: new ArtifactStore({ directory: join(root, 'state', 'artifacts') }), describeKind: () => null })
+  host.setPluginWork(work)
   const store = join(root, 'plugins')
   const screen = { permissions: { app: true }, app: { entry: 'app/index.html' }, proposedApi: ['app', 'artifacts'] }
   for (const id of ['first', 'second']) await install(store, id, screen, keeper(id))
+  await install(store, 'worker', { ...screen, proposedApi: ['app', 'jobs'] }, "export const plugin = { name: 'worker', apply() {} }\n")
   await host.loadInstalledPlugins()
   const keep = async (id: string, text: string): Promise<string> => {
     const served = await host.appPage(id)
@@ -493,7 +496,7 @@ const kept = async (t: TestContext) => {
     const line = host.connectApp(id, () => {}, () => {}, served.ticket)
     try { return await line.call('keep', text) as string } finally { line.close() }
   }
-  return { host, keep }
+  return { host, keep, work }
 }
 
 test("a page is shown its own plugin's artifact by reference, and no other plugin's", async (t) => {
@@ -511,9 +514,12 @@ test("a page is shown its own plugin's artifact by reference, and no other plugi
 })
 
 test('a page is shown no artifact unless its plugin named the proposal and has a screen', async (t) => {
-  const { host } = await kept(t)
+  const { host, work } = await kept(t)
   assert.deepEqual(await host.appArtifact('studio', 'artifact:anything'), { ok: false, reason: 'It has no such artifact.' }, 'a screen without the proposal')
   assert.deepEqual(await host.appArtifact('plain', 'artifact:anything'), { ok: false, reason: 'It has no screen of its own.' })
+  const kind = { id: 'worker', permissions: NO_PERMISSIONS }
+  const made = await work.putArtifact(kind, { name: 'out.txt', kind: 'document', mimeType: 'text/plain', bytes: new TextEncoder().encode('made') })
+  assert.deepEqual(await host.appArtifact('worker', made.reference), { ok: false, reason: 'It has no such artifact.' }, 'jobs alone does not open artifacts, here or in its process')
 })
 
 test('a plugin turned off while its page reads an artifact serves no more of it', async (t) => {

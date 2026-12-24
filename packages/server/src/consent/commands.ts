@@ -39,6 +39,8 @@ interface Ports {
   readonly assertScreen?: (target: CommandTarget) => void
   readonly run: (command: CommandContribution, argument: string, scope: ScopeQuery) => Promise<boolean>
   readonly projectOf: (scope: ScopeQuery) => Promise<string | null>
+  /** The project open in the desk, which a command that belongs to no conversation runs in: where a screen's is decided. */
+  readonly openProject?: () => Promise<string | null>
   readonly modeFor: (project: string, plugin: string, action: PluginAction) => Promise<ConsentMode | undefined>
   readonly record: (entry: ConsentRecordEntry) => Promise<void>
   readonly now?: () => number
@@ -123,6 +125,11 @@ export class CommandConsent {
   }
 
   async answer(params: HostParams<'command/answer'>): Promise<HostResult<'command/answer'>> {
+    if (params.withdrawn === true) {
+      const held = this.#asks.get(params.ask)
+      if (held?.press.surface === 'desk') await this.#withdraw(held, 'what asked was closed or left before the answer')
+      return { handled: held?.press.surface === 'desk' }
+    }
     return { handled: await this.answerFrom('desk', params.ask, params.yes) !== 'missing' }
   }
 
@@ -137,7 +144,7 @@ export class CommandConsent {
     press = { ...press, ...(signal ? { signal } : {}), ...(current ? { current } : {}) }
     await this.#expire()
 
-    const project = await this.ports.projectOf(press.scope)
+    const project = await this.#projectOf(press)
     const action = target.action
     const decided = await this.#mode(project, target)
     // A yes given once and for all was given to an agent's or a person's own press, never to a page's word.
@@ -167,7 +174,7 @@ export class CommandConsent {
     if (mode !== 'ask') {
       await this.#answered(held, mode === 'act' ? 'yes' : mode === 'observe' ? 'observe' : 'no', 'policy', undefined, mode)
       if (mode !== 'act') return { status: 'declined', refusal: `This step is set to ${mode === 'off' ? 'Off' : 'Observe'} in this project.` }
-      const currentProject = await this.ports.projectOf(press.scope)
+      const currentProject = await this.#projectOf(press)
       const currentMode = await this.#mode(currentProject, target)
       const current = this.#matches(press, identity)
       if (current && currentProject === project && currentMode === 'act') return this.#run(press, current)
@@ -204,7 +211,7 @@ export class CommandConsent {
     }
     await this.#answered(held, yes ? 'yes' : 'no', 'person')
     if (!yes) return 'declined'
-    const project = await this.ports.projectOf(held.press.scope)
+    const project = await this.#projectOf(held.press)
     const target = this.#matches(held.press, held.signature)
     const mode = target ? await this.#mode(project, target) : 'off'
     const current = this.#matches(held.press, held.signature)
@@ -237,6 +244,11 @@ export class CommandConsent {
       const reason = held.press.gone?.()
       if (reason) await this.#withdraw(held, reason).catch(() => {})
     }
+  }
+
+  /** Whose table of steps decides: the conversation's project, or, for a screen, the open one its command runs in. */
+  #projectOf(press: CommandPress): Promise<string | null> {
+    return press.screen ? this.ports.openProject?.() ?? Promise.resolve(null) : this.ports.projectOf(press.scope)
   }
 
   async #mode(project: string | null, target: CommandTarget): Promise<ConsentMode> {

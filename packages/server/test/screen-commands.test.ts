@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict'
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import test from 'node:test'
-import { PermissionGate } from '@harnessdesk/cordis-host'
+import { ExtensionKernel, PermissionGate } from '@harnessdesk/cordis-host'
+import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { NO_PERMISSIONS, PHONE_CARD_ASK_MS, SCREEN_ARGUMENT_CHARS, type CommandContribution, type ConsentMode, type ConsentRecordEntry, type PluginAction, type PluginPermissions, type ScopeQuery } from '@harnessdesk/protocol'
 import { CommandConsent } from '../src/consent/commands.js'
+import { Host, StateStore } from '../src/index.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
+import { silent } from './fixtures/harness.js'
+import { tempDir } from './scratch.js'
 
 /**
  * A command a plugin's own screen asks to run (`app.run`). The page is the
@@ -41,15 +47,17 @@ const fixture = (options: { readonly permissions?: Partial<PluginPermissions>; r
       state.ran.push({ name: command.name, argument, scope })
       return true
     },
-    projectOf: async () => state.project,
-    modeFor: async () => state.mode,
+    // As the host has it: a call in no conversation belongs to no conversation's project.
+    projectOf: async scope => scope.sessionId ? '/work/another' : null,
+    openProject: async () => state.project,
+    modeFor: async project => project === state.project ? state.mode : undefined,
     record: async entry => { state.records.push(entry) },
     onClosed: ask => state.closed.push(ask),
     now: () => state.now,
   })
   const ctx = { commands } as unknown as HostContext
   return {
-    state, command, commands,
+    state, command, commands, ctx,
     ask: (name: string, argument = '', extra: object = {}) => dispatch(ctx, 'command/run', { name, argument, owner, screen: true, ...extra }),
     answer: (ask: string, yes: boolean) => dispatch(ctx, 'command/answer', { ask, yes }),
   }
@@ -128,6 +136,27 @@ test('a standing yes never answers for a screen; a step turned off is refused', 
   assert.deepEqual(f.state.ran, [])
 })
 
+test('opening another project before the answer takes the question back', async () => {
+  const f = fixture()
+  f.state.project = '/work/acme'
+  const { ask } = await f.ask('publish')
+  f.state.project = '/work/other'
+  await assert.rejects(f.answer(ask!.ask, true), /changed while your answer was saved/)
+  assert.deepEqual(f.state.ran, [])
+})
+
+test('a question whose page went away is written down as withdrawn, not as the person’s no', async () => {
+  const f = fixture()
+  const { ask } = await f.ask('publish')
+  assert.deepEqual(await dispatch(f.ctx, 'command/answer', { ask: ask!.ask, yes: false, withdrawn: true }), { handled: true })
+  await assert.rejects(f.answer(ask!.ask, true), /no longer waiting/)
+  assert.deepEqual(await dispatch(f.ctx, 'command/answer', { ask: ask!.ask, yes: false, withdrawn: true }), { handled: false })
+  const other = await f.ask('publish')
+  await dispatch(f.ctx, 'command/answer', { ask: other.ask!.ask, yes: true, withdrawn: true }).catch(() => undefined)
+  assert.deepEqual(f.state.ran, [], 'a withdrawal is never a yes')
+  assert.deepEqual(f.state.records.map(entry => [entry.answer, entry.by]), [['withdrawn', 'host'], ['withdrawn', 'host']])
+})
+
 test('a yes counts only while the grant and the command are as they were asked about', async () => {
   const f = fixture()
   const granted = f.state.permissions
@@ -158,4 +187,44 @@ test('a command that failed says why to the one who asked', async () => {
   const { ask } = await f.ask('publish')
   f.state.fail = 'The upload was refused.'
   await assert.rejects(f.answer(ask!.ask, true), /The upload was refused/)
+})
+
+test('on the desk itself: only a granted command is asked about, and a step turned off in the open project is refused', async t => {
+  const root = await realpath(tempDir('hd-screen-command-'))
+  const work = join(root, 'work')
+  const directory = join(root, 'plugins', 'studio')
+  await mkdir(work)
+  await mkdir(join(directory, 'app'), { recursive: true })
+  await writeFile(join(directory, 'app', 'index.html'), '<!doctype html>')
+  await writeFile(join(directory, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'studio', name: 'Studio', version: '1.0.0', main: './index.js',
+    permissions: { app: true, appCommands: ['publish'] }, app: { entry: 'app/index.html' }, proposedApi: ['app'],
+    actions: [{ id: 'publish', sentence: 'Publish the cut', undoable: true, fromNowOn: true }],
+  }))
+  await writeFile(join(directory, 'index.js'), `export const plugin = { name: 'studio', inject: ['commands', 'tools'], apply(ctx) {
+    const ran = []
+    for (const name of ['publish', 'erase']) ctx.commands.register({ name, description: name, ...(name === 'publish' ? { action: 'publish' } : {}), run: (argument) => { ran.push(name + ' ' + argument) } })
+    ctx.tools.register({ name: 'ran', description: 'What ran', inputSchema: {}, execute: () => ran.join(', ') })
+  } }`)
+  const extensions = new SupervisedExtensionHost(new ExtensionKernel(), { env: { HARNESSDESK_PLUGINS: join(root, 'plugins') }, proposedApiAllowed: () => true })
+  const host = new Host({ logger: silent, state: new StateStore(join(root, 'state', 'state.json')), builtinAgents: tempDir('hd-screen-builtins-'), catalogRefreshMs: 0, extensions })
+  t.after(async () => { await host.dispose(); await extensions.dispose() })
+  await extensions.loadInstalledPlugins()
+  await host.start()
+  await host.call('workspace/open', { path: work })
+  const owner = String(extensions.plugins().find(plugin => plugin.identity.id === 'studio')!.instanceId)
+  const ask = (name: string) => host.call('command/run', { name, argument: 'launch cut', owner, screen: true })
+  const ran = async () => extensions.invokeTool(extensions.list('tool').find(tool => tool.name === 'ran')!.id, {}, {})
+
+  await assert.rejects(ask('erase'), /not granted \/erase/)
+  await host.call('consent/policy/set', { project: work, plugin: 'studio', action: 'publish', mode: 'act' })
+  const asked = await ask('publish')
+  assert.equal(asked.ask?.sentence, 'Publish the cut', 'a lasting yes for this project still asks')
+  await host.call('consent/policy/set', { project: work, plugin: 'studio', action: 'publish', mode: 'off' })
+  await assert.rejects(host.call('command/answer', { ask: asked.ask!.ask, yes: true }), { wireCode: 'askGone' })
+  assert.match((await ask('publish')).refusal ?? '', /set to Off/)
+  await host.call('consent/policy/set', { project: work, plugin: 'studio', action: 'publish', mode: 'ask' })
+  const again = await ask('publish')
+  assert.deepEqual(await host.call('command/answer', { ask: again.ask!.ask, yes: true }), { handled: true })
+  assert.deepEqual(await ran(), { ok: true, content: [{ type: 'text', text: 'publish launch cut' }] })
 })

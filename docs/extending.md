@@ -1685,7 +1685,9 @@ publish.onclick = async () => {
 
 - The desk asks, over the page, in its own words: the sentence of the
   `action` the command declares, whether it can be undone, and the command
-  with its whole argument, which is text of at most 1,000 characters. A
+  with its whole argument, which is text of at most 1,000 characters. The
+  argument is shown on one line: a line break is written `\n`, a character
+  that does not show as its code, and a long gap as how many blanks it holds. A
   command that declares no action is asked about as **Run /name**, with a line
   saying that the plugin does not say whether it can be undone.
 - `run` resolves to `true` when the command ran and `false` when it did not:
@@ -1695,7 +1697,8 @@ publish.onclick = async () => {
   press in the page, once for each press, and one question at a time. It sees
   the press itself, so a click the page makes up does not count.
 - The answer is for that one time. A step the person set to act without asking
-  still asks when a page starts it, and a step they turned off is refused.
+  still asks when a page starts it, and a step they turned off in the open
+  project is refused.
 - The command runs as the person's own, in no conversation, and the desk's
   record keeps the answer with the command and its argument. Install shows the
   grant as **Ask you, from its own screen, to run /publish**.

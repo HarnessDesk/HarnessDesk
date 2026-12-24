@@ -309,6 +309,7 @@ describe('a command its page asks to run', () => {
       getSnapshot: () => snapshot,
       askScreenCommand: vi.fn(asks),
       answerScreenCommand: vi.fn(answers),
+      withdrawScreenCommand: vi.fn(async (_ask: string) => {}),
     }
     await mountPage(store as unknown as AppStore)
     ;(guest() as HTMLElement & { getWebContentsId?: () => number }).getWebContentsId = () => 41
@@ -326,13 +327,14 @@ describe('a command its page asks to run', () => {
 
   it('asks in the desk’s own words, over the page, with the command and the whole argument', async () => {
     const { store, press } = await asking()
-    const whole = `launch cut\n${'x'.repeat(700)}\u202e the end`
+    const whole = `launch cut\n${'x'.repeat(700)}\u202e the end${'\n'.repeat(200)}--everyone`
     await press(1, whole)
     expect(store.askScreenCommand).toHaveBeenCalledWith('video-studio', 'publish', whole)
     const said = dialog()!.textContent!
     expect(said).toContain('Publish this video?')
     expect(said).toContain('Asked by Video Studio, from its own screen. It cannot be undone.')
-    expect(said).toContain('/publish launch cut')
+    expect(said).toContain('/publish launch cut\\nxxx')
+    expect(said).toContain('the end ⟨200 blank characters⟩ --everyone')
     expect(said).toContain('x'.repeat(700))
     expect(said).toContain('the end')
     expect(said).not.toContain('\u202e')
@@ -351,11 +353,29 @@ describe('a command its page asks to run', () => {
     expect(dialog()).toBeNull()
   })
 
+  it('waits again after each press made before it takes a yes', async () => {
+    vi.useFakeTimers()
+    try {
+      const { store, press } = await asking()
+      await press()
+      const run = () => answer('Run /publish') as HTMLButtonElement
+      for (let pressed = 0; pressed < 4; pressed += 1) {
+        await act(async () => { vi.advanceTimersByTime(APP_QUESTION_SETTLES_MS - 100) })
+        await act(async () => { run().dispatchEvent(new Event('pointerdown', { bubbles: true })); run().click() })
+        expect(run().disabled).toBe(true)
+      }
+      expect(store.answerScreenCommand).not.toHaveBeenCalled()
+      await act(async () => { vi.advanceTimersByTime(APP_QUESTION_SETTLES_MS) })
+      expect(run().disabled).toBe(false)
+    } finally { vi.useRealTimers() }
+  })
+
   it('runs nothing on Don’t, and tells the page so', async () => {
     const { store, press } = await asking()
     await press()
     await act(async () => answer('Don\'t').click())
     expect(store.answerScreenCommand).toHaveBeenCalledExactlyOnceWith('held-1', false)
+    expect(store.withdrawScreenCommand).not.toHaveBeenCalled()
     expect(ran).toHaveBeenCalledExactlyOnceWith(41, 1, false)
     expect(guest()!.hasAttribute('inert')).toBe(false)
   })
@@ -365,6 +385,15 @@ describe('a command its page asks to run', () => {
     await press(1, '')
     expect(dialog()!.textContent).toContain('Video Studio does not say whether it can be undone.')
     expect(dialog()!.querySelector('[data-slot="code-block-body"]')).toBeNull()
+  })
+
+  it('shows a plugin’s name on one line, short, with nothing in it hidden', async () => {
+    const { press } = await asking(async () => ({ ...ASK, name: `Video\u202e Studio${'\n'.repeat(40)}${'x'.repeat(300)}` }))
+    await press(1, '')
+    const said = dialog()!.textContent!
+    expect(said).toContain('Asked by Video\\u202e Studio ⟨40 blank characters⟩ xxx')
+    expect(said).toMatch(/x…, from its own screen\. It cannot be undone\./)
+    expect(said).not.toContain('x'.repeat(100))
   })
 
   it('tells the page why it could not be asked, or why it failed', async () => {
@@ -396,7 +425,7 @@ describe('a command its page asks to run', () => {
       expect(dialog()).toBeTruthy()
       await act(async () => way(page))
       expect(dialog()).toBeNull()
-      expect(page.store.answerScreenCommand.mock.calls.filter(([, yes]) => yes)).toEqual([])
+      expect(page.store.answerScreenCommand, 'nobody answered it').not.toHaveBeenCalled()
       expect(ran).toHaveBeenCalledExactlyOnceWith(41, 1, false)
       act(() => root.render(null))
     }
@@ -409,7 +438,8 @@ describe('a command its page asks to run', () => {
     act(() => pageEvents!({ pluginId: 'video-studio', state: 'run-withdrawn', guestId: 41, id: 1 }))
     await act(async () => bring(ASK))
     expect(dialog()).toBeNull()
-    expect(store.answerScreenCommand).toHaveBeenCalledExactlyOnceWith('held-1', false)
+    expect(store.withdrawScreenCommand).toHaveBeenCalledExactlyOnceWith('held-1')
+    expect(store.answerScreenCommand).not.toHaveBeenCalled()
   })
 
   it('hears no question from a page it is not drawing', async () => {

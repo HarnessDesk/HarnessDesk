@@ -13226,6 +13226,11 @@ export class AppStore {
     }
   }
 
+  /** Takes back a screen's question nobody answered: its page went away, or the person did. */
+  async withdrawScreenCommand(ask: string): Promise<void> {
+    await this.transport.request('command/answer', { ask, yes: false, withdrawn: true })
+  }
+
   dismissCommandQuestion(ask: string): void {
     if (this.#snapshot.commandQuestion?.ask.ask === ask) this.#patch({ commandQuestion: null })
   }

@@ -3742,7 +3742,8 @@ export interface HostMethods {
   }
   /** Answers the desk's question about the exact command call it is holding. */
   'command/answer': {
-    params: { readonly ask: string; readonly yes: boolean }
+    /** `withdrawn` says nobody answered, whatever `yes` says: what asked is gone. The record then says so, and not that the person refused. */
+    params: { readonly ask: string; readonly yes: boolean; readonly withdrawn?: boolean }
     result: { readonly handled: boolean }
   }
   /** A context chip's text, produced by its plugin when the message is sent. */

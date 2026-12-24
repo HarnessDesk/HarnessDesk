@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { visibleText, type CommandAsk } from '@harnessdesk/protocol'
+import { visibleLine, type CommandAsk } from '@harnessdesk/protocol'
 
 import { CodeBlock, ConfirmDialog } from '../design'
 import { answerAppPage, type AppPageAsk, type AppPageAskWithdrawn } from '../lib/desktop'
 import { useSnapshot, useStore } from '../state/context'
 
-/** How long the answer that runs it waits after the question appears: a press meant for the page is not an answer. */
+/** As much of a plugin's name as the question shows. */
+const NAME_SHOWN = 80
+/** How long the answer that runs it waits after the question appears, and after any press while it waits: a press meant for the page is not an answer. */
 export const APP_QUESTION_SETTLES_MS = 600
 
 const words = (thrown: unknown): string => thrown instanceof Error ? thrown.message : String(thrown)
@@ -40,14 +42,18 @@ export const useAppCommandQuestion = (owner: string, here: boolean): {
     waiting.current = null
     answerAppPage(page.guestId, page.id, outcome)
   }, [])
-  /** Ends the question with nothing run, and says so to the page and the host. */
-  const drop = useCallback(() => {
+  /** Ends the question with nothing run, and says so to the page and the host: as the person's no, or as nobody's answer. */
+  const close = useCallback((refused: boolean) => {
     const page = waiting.current
     const asked = heldNow.current
     hold(null)
-    if (asked) void store.answerScreenCommand(asked.ask.ask, false).catch(() => { /* it is closed there already */ })
+    if (asked) {
+      void (refused ? store.answerScreenCommand(asked.ask.ask, false) : store.withdrawScreenCommand(asked.ask.ask))
+        .catch(() => { /* it is closed there already */ })
+    }
     if (page) finish(page, false)
   }, [finish, hold, store])
+  const drop = useCallback(() => close(false), [close])
 
   const hear = useCallback((event: AppPageAsk | AppPageAskWithdrawn): void => {
     if (event.state === 'run-withdrawn') {
@@ -59,7 +65,7 @@ export const useAppCommandQuestion = (owner: string, here: boolean): {
     void store.askScreenCommand(owner, event.name, event.argument).then(
       ask => {
         if (waiting.current === event) hold({ page: event, ask })
-        else void store.answerScreenCommand(ask.ask, false).catch(() => { /* it is closed there already */ })
+        else void store.withdrawScreenCommand(ask.ask).catch(() => { /* it is closed there already */ })
       },
       (error: unknown) => finish(event, { error: words(error) }),
     )
@@ -68,7 +74,7 @@ export const useAppCommandQuestion = (owner: string, here: boolean): {
   const answer = useCallback((yes: boolean) => {
     const asked = heldNow.current
     if (!asked) return
-    if (!yes) return drop()
+    if (!yes) return close(true)
     hold(null)
     // Answered: from here it is a command that runs, which nothing on this side takes back.
     waiting.current = null
@@ -77,7 +83,7 @@ export const useAppCommandQuestion = (owner: string, here: boolean): {
       () => answerAppPage(guestId, id, true),
       (error: unknown) => answerAppPage(guestId, id, { error: words(error) }),
     )
-  }, [drop, hold, store])
+  }, [close, hold, store])
 
   // Closed by the host while it was still unanswered: its time ran out, or its plugin changed.
   const closed = held !== null && commandWithdrawals.has(held.ask.ask)
@@ -95,21 +101,37 @@ export const useAppCommandQuestion = (owner: string, here: boolean): {
 const AppCommandQuestion = ({ page, ask, answer }: Held & { readonly answer: (yes: boolean) => void }) => {
   const [settled, setSettled] = useState(false)
   useEffect(() => {
-    const timer = window.setTimeout(() => setSettled(true), APP_QUESTION_SETTLES_MS)
-    return () => window.clearTimeout(timer)
-  }, [])
-  const undo = ask.unnamed ? `${ask.name} does not say whether it can be undone.` : ask.undoable ? 'It can be undone.' : 'It cannot be undone.'
+    if (settled) return
+    let timer = 0
+    // Someone still pressing where the page's button was has not read the question: the wait starts over.
+    const wait = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => setSettled(true), APP_QUESTION_SETTLES_MS)
+    }
+    wait()
+    window.addEventListener('pointerdown', wait, true)
+    window.addEventListener('keydown', wait, true)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pointerdown', wait, true)
+      window.removeEventListener('keydown', wait, true)
+    }
+  }, [settled])
+  // Its plugin wrote its own name: whole, it could be long enough to push the rest away.
+  const letters = [...visibleLine(ask.name)]
+  const name = letters.length > NAME_SHOWN ? `${letters.slice(0, NAME_SHOWN).join('')}…` : letters.join('')
+  const undo = ask.unnamed ? `${name} does not say whether it can be undone.` : ask.undoable ? 'It can be undone.' : 'It cannot be undone.'
   return (
     <ConfirmDialog
-      title={`${ask.sentence}?`}
+      title={`${visibleLine(ask.sentence)}?`}
       confirmLabel={`Run /${page.name}`}
       cancelLabel="Don't"
       pending={!settled}
       onConfirm={() => answer(true)}
       onCancel={() => answer(false)}
     >
-      <p>{`Asked by ${ask.name}, from its own screen. ${undo}`}</p>
-      {page.argument !== '' && <CodeBlock unfolded output={`/${page.name} ${visibleText(page.argument)}`} />}
+      <p>{`Asked by ${name}, from its own screen. ${undo}`}</p>
+      {page.argument !== '' && <CodeBlock unfolded output={`/${page.name} ${visibleLine(page.argument)}`} />}
     </ConfirmDialog>
   )
 }

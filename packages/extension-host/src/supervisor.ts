@@ -3525,7 +3525,7 @@ export class SupervisedExtensionHost {
     const { member, refused } = found
     const missing = { ok: false, reason: 'It has no such artifact.' } as const
     const work = this.#pluginWork
-    if (!work || !member.proposedApi?.some((name) => name === ARTIFACTS_PROPOSAL || name === JOBS_PROPOSAL)) return missing
+    if (!work || !member.proposedApi?.includes(ARTIFACTS_PROPOSAL)) return missing
     const plugin = { id: member.id, permissions: member.permissions ?? NO_PLUGIN_PERMISSIONS }
     const facts = (await work.listArtifacts(plugin)).find((one) => one.reference === reference)
     const after = refused()

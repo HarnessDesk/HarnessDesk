@@ -3181,6 +3181,7 @@ export class Host {
         const admitted = await this.#shellWorkspace(scope)
         return admitted ? consentProject(typeof admitted === 'string' ? admitted : admitted.root) : null
       },
+      openProject: async () => this.#pluginFolder === null ? null : consentProject(this.#pluginFolder),
       modeFor: (project, plugin, action) => this.#consentPolicy.modeFor(project, plugin, action),
       record: entry => this.#consentRecord.append(entry),
     })
@@ -6880,6 +6881,8 @@ export class Host {
   /** The last project opened by the host, never a runtime-reported session directory. */
   #shellProject: string | null = null
   #shellCheckoutRoot: string | null = null
+  /** The folder plugins were told is open: where a command that belongs to no conversation runs. */
+  #pluginFolder: string | null = null
 
   /** A preview may inspect the selected folder; only Start persists its admission. */
   async #teamProjectIdentity(folder: string): Promise<ShellProjectIdentity> {
@@ -10120,6 +10123,7 @@ export class Host {
     if (this.#disposed || this.#state.state.workspaces[0] !== latest) return
     this.#shellProject = identity.project
     this.#shellCheckoutRoot = identity.checkoutRoot
+    this.#pluginFolder = latest.path
     this.#extensions?.setWorkspace({
       root: latest.path, branch: git?.branch ?? null, admitted: [identity.checkoutRoot, identity.project],
     })
@@ -10163,6 +10167,7 @@ export class Host {
     this.#shellCheckoutRoot = shellIdentity.checkoutRoot
     // A conversation here uses the folder's checkout or its project's main checkout as a fallback. Both can
     // run in the folder as opened; #shellWorkspace distinguishes a Seat's own checkout from that fallback.
+    this.#pluginFolder = described.path
     this.#extensions?.setWorkspace({
       root: described.path, branch: git?.branch ?? null, admitted: [shellIdentity.checkoutRoot, shellIdentity.project],
     })
