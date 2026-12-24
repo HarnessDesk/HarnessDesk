@@ -3660,20 +3660,14 @@ overrides are marked, and recorded check results retain the command and checkout
 revision when available. Missing evidence is shown explicitly. Comparing two
 existing Runs starts no work.
 
-Standalone Run surfaces retain **Timeline** and **Flow** views. Their Flow
-view draws the frozen policy on the same canvas as the shape editor's graph.
-Unified Work uses that canvas in a finite-height viewport above its pending
-actions and recorded activity. It opens centred at 100% when the drawing fits;
-a smaller pane shrinks it. Pan and zoom explore the path. Fit recalculates
-the view up to 100%, so a previously reduced plan can become readable again.
-Zoom out, zoom in and Fit share its top-right controls;
-**The path this Run took** sits at the top left, and the minimap, where a clear
-spot is left, never covers it. The minimap appears only when steps extend beyond
-the viewport after panning or zooming. Nodes cannot be moved or edited. The accessible
+Standalone Run surfaces retain **Timeline** and **Flow** views. Both a Flow
+view and Unified Work draw the frozen policy as a row of step cards, laid out at
+the width there is and never shrunk: a step that does not fit starts the next
+line, and there is nothing to pan or zoom. Steps cannot be moved or edited. The accessible
 Steps and Rules list retains state and selection. Unified Work keeps that list
 as its text alternative at every width; **Full record** exposes the round rows
-in the same page scroll owner. Standalone Flow views can show the list below a
-fitted drawing in a narrow pane. The text alternative adds no invisible keyboard
+in the same page scroll owner. Standalone Flow views show the list below the
+drawing. The text alternative adds no invisible keyboard
 stops. The file action in Details reads the Flow's current catalogue file in a
 read-only dialog; the Run keeps the revision it started with.
 

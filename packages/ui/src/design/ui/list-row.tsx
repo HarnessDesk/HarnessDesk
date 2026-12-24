@@ -31,7 +31,8 @@ import { ChipLook } from './tone'
  * the description and any metadata follow beneath it at full width. Faces
  * centre on that heading, rather than the combined heading and description.
  * This supports narrow panes whose
- * remaining text column cannot hold a readable sentence.
+ * remaining text column cannot hold a readable sentence. On a small row the
+ * lead is one 16px icon, so the words keep the name's own left edge.
  */
 
 /* `title` is omitted from the div's own props before being re-declared. It is
@@ -217,6 +218,7 @@ const ListRow = ({
         size === 'sm' ? 'text-xs' : !inline && 'mt-(--hd-table-line-gap)',
         inline && 'flex-[1_999_auto]',
         below && size === 'sm' && 'mt-(--hd-table-line-gap)',
+        below && size === 'sm' && lead != null && 'ps-(--hd-space-6)',
         size === 'default' && (wrapSubtitle ? 'text-(length:--hd-table-sentence-size)' : 'text-(length:--hd-table-fact-size)'),
         wrapSubtitle ? 'whitespace-normal [overflow-wrap:normal]' : 'truncate',
         density === 'compact' && 'leading-(--hd-line-xs)',

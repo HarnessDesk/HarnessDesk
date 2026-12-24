@@ -1,5 +1,5 @@
 import { expectTitleRoom } from './title-contract'
-import { expect, type Locator } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 /** Canonical Team slots, scoped to one synthetic fixture's shell. */
 export const teamBar = (frame: Locator): Locator => frame.locator('[data-slot="top-bar"]:visible').first()
@@ -92,6 +92,10 @@ export const seatActions = async (frame: Locator, name: string): Promise<Locator
   await row.getByRole('button', { name: `Actions for ${name}`, exact: true }).click()
   return frame.page().getByRole('menu').filter({ has: frame.page().getByRole('menuitem', { name: /^Open conversation(?:\s|$)/ }) })
 }
+
+/** A finding's row leads with its title; the literal id is the title's own hover text. */
+export const findingRow = (scope: Locator | Page, id: string): Locator =>
+  scope.getByRole('button').filter({ has: ('page' in scope ? scope.page() : scope).locator(`[data-slot="row-title"] [title="#${id}"]`) })
 
 export const closeTeamDetails = async (frame: Locator): Promise<void> => {
   if (await frame.locator('[data-frame-region="rail"] [data-slot="tool-body"]:visible').count()) {

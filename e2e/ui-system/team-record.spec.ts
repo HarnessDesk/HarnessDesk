@@ -227,6 +227,21 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto(`/preview.html?team-record&isolate&theme=${theme}`)
     const rows = async (scene: string) => (await members(page.locator(`#team-record-${scene}`))).locator('[data-slot="list-row"]')
     for (const name of ['Alpha', 'Beta']) await expect((await rows('shared')).filter({ has: page.getByRole('button', { name: `Actions for ${name}`, exact: true }) })).toHaveCount(1)
+    /* The menu comes with the pointer or the keyboard. Were the words beside it to wrap again, the row would grow and
+       the next one would move out from under a press. */
+    const places = async () => (await rows('unlinked')).evaluateAll(all => all.map(row => [row, row.querySelector('[data-slot="list-row-subtitle"]')!].map(node => {
+      const { top, height, width } = node.getBoundingClientRect()
+      return [top - all[0]!.getBoundingClientRect().top, height, width].map(value => Math.round(value * 10) / 10)
+    })))
+    await page.mouse.move(1, 1)
+    const atRest = await places()
+    for (const row of await (await rows('unlinked')).all()) {
+      await row.hover()
+      expect(await places()).toEqual(atRest)
+      await page.mouse.move(1, 1)
+      await row.getByRole('button').focus()
+      expect(await places()).toEqual(atRest)
+    }
     for (const name of ['Alpha', 'Beta']) {
       const row = (await rows('unlinked')).filter({ has: page.getByRole('button', { name: `Actions for ${name}`, exact: true }) })
       await expect(row.locator('[title="Conversation not kept"]')).toHaveCount(1)
