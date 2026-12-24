@@ -7,6 +7,7 @@ import {
 import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { brandKeyField, declinedWithReason, NO_MODELS_AVAILABLE, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
+import type { BackgroundTask, FindingPage, FindingView, PhoneActRefusal, PhoneFinding, PhoneTask } from '@harnessdesk/protocol'
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
@@ -26,12 +27,18 @@ import type { TranscriptStore } from './transcripts.js'
 
 const identifier = (value: string | undefined): value is string => !!value && /^[a-zA-Z0-9._:-]{1,128}$/.test(value)
 
-/** Even an older phone can open the Team. Never interpret a request id as a Team or conversation. */
-export const phoneInbox = (inbox: LeadInbox): LeadInbox => ({
+/**
+ * Even an older phone can open the Team. Never interpret a request id as a Team or conversation.
+ *
+ * `answerable` names the questions this phone can answer where it is: one that reaches it whole, on a phone that may
+ * answer. Only the others are pointed at the desk. With none named, every question is.
+ */
+export const phoneInbox = (inbox: LeadInbox, answerable?: ReadonlySet<string>): LeadInbox => ({
   ...inbox,
   items: inbox.items.map((item): LeadInboxItem => {
     if (item.kind !== 'consent') return item
-    const base = { id: item.id, at: item.at, needsYou: true, title: 'Review a Flow step', detail: 'Continue on desktop' }
+    const here = item.target !== undefined && answerable?.has(item.target) === true
+    const base = { id: item.id, at: item.at, needsYou: true, title: 'Review a Flow step', detail: here ? 'Waiting for your answer' : 'Continue on desktop' }
     return identifier(item.team)
       ? { ...base, kind: 'team', target: item.team, ...(item.target ? { consentId: item.target } : {}) }
       : { ...base, kind: 'notice', read: false }
@@ -207,7 +214,13 @@ export interface PhoneWorkPorts {
    */
   readonly queue: (params: HostParams<'turn/queue'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>, releases?: boolean) => Promise<HostResult<'turn/queue'>>
   /** Continues a held queue, or discards one waiting reply (`reply`) or all of them. Host-only receipt as `queue`. */
-  readonly queueControl?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly action: 'continue' | 'discard'; readonly reply?: string }, effectStarted?: () => void) => Promise<void>
+  /** The keys of a phone's once-only actions (`PhoneActs`). A host with none refuses those actions. */
+  readonly acts?: import('./phone-acts.js').PhoneActs
+  /** Whether this agent takes words into a turn that is running. */
+  readonly steers?: (runtime: RuntimeId) => boolean
+  /** Adds the person's words to the turn in flight and to nothing else: it rejects once that turn is over, and starts none. */
+  readonly steerTurn?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly text: string }) => Promise<void>
+  readonly queueControl?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string }, effectStarted?: () => void) => Promise<void>
   readonly interrupt: (params: HostParams<'turn/interrupt'>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>) => Promise<void>
   /** A session's option list as the desk already holds it, never by opening the session; null when it holds none. */
   readonly options?: (runtime: RuntimeId, id: SessionId) => readonly ConfigOption[] | null
@@ -604,7 +617,55 @@ export const phoneMemory = (memory: PhoneLeadMemory): PhoneLeadMemory => ({
   ...memory, inbox: memory.inbox.map(candidate => ({ ...candidate, text: scrub(candidate.text, LEAD_MEMORY_LIMITS.textChars) || 'Note' })),
 })
 
+const ONLY_A_PHONE = 'Only a paired phone does this.'
+const TURN_ENDED = 'The turn has ended. Send this as a reply.'
+const REPLY_WAITS = 'This agent cannot take a reply while it works. It goes when the turn ends.'
+const LOOK_AGAIN = 'This check or its checkout changed since you looked. Look again.'
+const TASKS_LISTED = 30
+const FINDINGS_LISTED = 50
+const CHECK_COMMAND = 2000
+const CHECK_LOOK_MS = 10 * 60 * 1000
+const CHECK_LOOKS_HELD = 64
+
+/** A refusal the person can act on, as a phone's later actions answer it: a result beside its sentence, never an error. */
+const said = <C extends PhoneActRefusal>(code: C, problem: string): { readonly problem: string; readonly code: C } => ({ problem, code })
+
+/** What the desk's own look at running a check again holds: the token it minted, and what it would run and where. */
+export interface PhoneCheckLook { readonly token: string; readonly command: string; readonly commit: string; readonly timeout: number }
+
+/**
+ * Names a task as it was listed: an agent can use an id again for another task, and a stop must reach the one the
+ * person saw. Made from what identifies the task and never changes while it runs.
+ */
+export const phoneTaskToken = (task: BackgroundTask): string =>
+  `t-${createHash('sha256').update(JSON.stringify([task.id, task.kind, task.startedAt ?? null, task.command ?? task.label])).digest('hex').slice(0, 16)}`
+
+/** A session's background tasks as a phone lists them, running first: each cut to named fields, with no output. */
+export const phoneTasks = (tasks: readonly BackgroundTask[]): PhoneTask[] =>
+  tasks.map((task): PhoneTask => {
+    const command = task.command ? scrubText(task.command, 200) : '', summary = task.summary ? scrub(task.summary, 200) : ''
+    return {
+      id: task.id, token: phoneTaskToken(task), label: scrub(task.label, 120) || 'Task',
+      kind: task.server ? 'server' : task.job ? 'job' : task.kind, state: task.state,
+      ...(command ? { command } : {}), ...(task.startedAt !== undefined ? { startedAt: task.startedAt } : {}), ...(task.endedAt !== undefined ? { endedAt: task.endedAt } : {}),
+      ...(summary ? { summary } : {}), canStop: task.state === 'running' && task.stoppable !== false,
+    }
+  }).sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running'))
+
+/** A review's findings as a phone reads them: what holds the round first, then what is open, each cut to named fields. */
+export const phoneFindings = (rows: readonly FindingView[]): PhoneFinding[] =>
+  rows.map((row): PhoneFinding => {
+    const blocking = row.activeBlocking ?? row.blocking, file = row.anchor ? scrub(row.anchor.path, 200) : '', problem = row.problem ? scrub(row.problem, 200) : ''
+    return {
+      id: scrub(String(row.id), 128), title: scrub(row.title, 160) || 'Finding', body: scrubText(row.body, 1200), category: row.category, blocking,
+      state: row.lifecycle.state, confirmed: row.lifecycle.confirmed, round: row.origin.round,
+      ...(file ? { file, line: row.anchor!.line } : {}), ...(problem ? { problem } : {}),
+    }
+  }).sort((a, b) => Number(b.blocking && b.state === 'open') - Number(a.blocking && a.state === 'open') || Number(b.state === 'open') - Number(a.state === 'open'))
+
 export class PhoneWork {
+  /** The looks a phone took at running a check again, by phone and key: the desk's token stays here. */
+  readonly #checkLooks = new Map<string, { readonly team: string; readonly check: string; readonly run: string; readonly card: number; readonly token: string; readonly expiresAt: number }>()
   readonly #ports: PhoneWorkPorts
   /** What the phone answered lately, so a thread read after the answer still shows it. In memory only. */
   readonly #decided = new Map<string, { turn: PhoneApprovalTurn; turnId?: string; session: string; at: number }>()
@@ -992,8 +1053,8 @@ export class PhoneWork {
    * The paired phone a call came from, as the link filled it in: its own id and the name it is called. The window
    * sends neither, and a saved Flow is not started this way from there.
    */
-  #caller(params: { readonly device?: { readonly label: string }; readonly phone?: string }): PhoneCallerDevice {
-    if (!params.phone) return refuse('Only a paired phone starts a saved Flow this way.')
+  #caller(params: { readonly device?: { readonly label: string }; readonly phone?: string }, otherwise = 'Only a paired phone starts a saved Flow this way.'): PhoneCallerDevice {
+    if (!params.phone) return refuse(otherwise)
     return { id: params.phone, name: params.device?.label ?? 'Phone' }
   }
 
@@ -1103,6 +1164,164 @@ export class PhoneWork {
       await stop(execution.id, `Stopped from ${scrub(device.name, 40) || 'a phone'}`)
       return 'stopped'
     }))
+  }
+
+  // ------------------------------------------------------------------ later actions (docs/phone-actions.md)
+
+  /**
+   * Adds the person's words to the turn that is running, once per key. They are the person's own message under the
+   * session's present permissions, and change none of them. It never starts a turn and never stops one: with no turn
+   * running, or an agent that cannot take words while it works, nothing is sent and the phone keeps the words.
+   */
+  async sessionSteer(params: HostParams<'workspace/session/steer'>): Promise<HostResult<'workspace/session/steer'>> {
+    const { runtime, session, key: target } = this.#target(params.id)
+    const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts, steer = this.#ports.steerTurn
+    if (!acts || !steer) return refuse('Add to a running turn on the desk.')
+    return guarded(() => acts.once<HostResult<'workspace/session/steer'>>(device.id, params.key, 'steer', target, async () => {
+      if (this.#ports.leadHolds?.(runtime, session)) return said('leadHolds', 'The Lead is managing this conversation. Take it over on the desk to add to its turn.')
+      if (!this.#ports.live(runtime, session).running) return said('notRunning', TURN_ENDED)
+      if (!this.#ports.steers?.(runtime)) return said('cannotSteer', 'This agent cannot take words while it works. Send them as a reply and they wait for the turn to end.')
+      this.#target(params.id)
+      try { await steer({ runtime, sessionId: session, text: params.text }) } catch (error) {
+        // The turn ended between the look and the words: nothing joined it, and nothing was started.
+        if (!this.#ports.live(runtime, session).running) return said('notRunning', TURN_ENDED)
+        return said('failed', scrub(error instanceof Error ? error.message : '', 200) || 'The desk could not add that.')
+      }
+      return { state: 'added' }
+    }))
+  }
+
+  /** The opposite of `sessionOpened`: the desk's list shows the session unread again. */
+  sessionUnread(params: HostParams<'workspace/session/unread'>, handler: (params: HostParams<'session/markUnread'>) => null): null {
+    const { runtime, session } = this.#target(params.id, true)
+    return handler({ runtime, sessionId: session })
+  }
+
+  /** A session's background tasks, named and never with their output: agent output is read in the conversation. */
+  async sessionTasks(params: HostParams<'workspace/session/tasks'>, list: (address: { runtime: RuntimeId; sessionId: SessionId }) => Promise<readonly BackgroundTask[]>): Promise<HostResult<'workspace/session/tasks'>> {
+    const { runtime, session } = this.#target(params.id)
+    const listed = phoneTasks(await guarded(() => list({ runtime, sessionId: session })))
+    return { tasks: listed.slice(0, TASKS_LISTED), more: Math.max(0, listed.length - TASKS_LISTED) }
+  }
+
+  /**
+   * Stops one background task: the one that was listed. The desk reads the list again and stops the task only when
+   * the id still names the task the token was made for, since an agent can use an id again.
+   */
+  async sessionTaskStop(params: HostParams<'workspace/session/task/stop'>, list: Parameters<PhoneWork['sessionTasks']>[1],
+    stop: (address: { runtime: RuntimeId; sessionId: SessionId; taskId: string }) => Promise<{ readonly stopped: boolean }>): Promise<HostResult<'workspace/session/task/stop'>> {
+    const { runtime, session } = this.#target(params.id)
+    return guarded(async () => {
+      const find = async () => (await list({ runtime, sessionId: session })).find(task => task.id === params.task)
+      const task = await find()
+      if (!task) return { state: 'gone' as const }
+      if (phoneTaskToken(task) !== params.token) return said('taskChanged', 'That task is no longer the one listed. Read the list again.')
+      if (task.state !== 'running') return { state: 'gone' as const }
+      this.#target(params.id)
+      const { stopped } = await stop({ runtime, sessionId: session, taskId: task.id })
+      if (stopped) return { state: 'stopped' as const }
+      // Not stopped: it ended by itself meanwhile, or this agent cannot stop one.
+      return (await find())?.state === 'running' ? said('cannotStop', 'This agent could not stop that task. Stop it on the desk.') : { state: 'gone' as const }
+    })
+  }
+
+  /**
+   * A review's findings for a Team, to read. Deciding one stays at the desk. While a review round is still out its
+   * findings stay unseen, here as for the reviewers, so the list is empty and says so.
+   */
+  async teamFindings(params: HostParams<'workspace/team/findings'>, read: {
+    readonly list: (goal: string) => Promise<FindingPage>
+    readonly sealed: (goal: string, run: string) => Promise<boolean>
+  }): Promise<HostResult<'workspace/team/findings'>> {
+    const none = { run: null, open: 0, blocking: 0, sealed: false, findings: [], more: 0 }
+    const team = await this.#teamRun(params.id).catch(() => null)
+    if (!team) {
+      // No Flow run of the current format: nothing was reviewed here in a way that leaves findings.
+      if (!this.#ports.teamRun || !identifier(params.id)) return refuse(NO_TEAM_RUN)
+      return none
+    }
+    const goal = team.source.facts.execution.goal, run = team.source.facts.execution.id
+    return guarded(async () => {
+      const sealed = await read.sealed(goal, run).catch(() => false)
+      const page = await read.list(goal)
+      const totals = page.totals
+      const base = { run, open: totals?.open ?? null, blocking: totals?.blocking ?? null, ...(page.problem ? { problem: scrub(page.problem, 200) } : {}) }
+      if (sealed) return { ...base, sealed: true, findings: [], more: 0 }
+      const findings = phoneFindings(page.rows)
+      const shown = findings.slice(0, FINDINGS_LISTED)
+      return { ...base, sealed: false, findings: shown, more: Math.max(0, (totals?.all ?? findings.length) - shown.length) }
+    })
+  }
+
+  /** The check card of the Team's latest Run that has this name, when that Run has one. */
+  #checkCard(source: PhoneTeamRunSource, check: string): { readonly run: string; readonly card: number } | null {
+    const execution = source.facts.execution
+    const policy = execution.document?.format === 'agents' ? execution.document.flow : null
+    const role = policy?.roles.find(one => one.kind === 'check' && (scrub(one.id, 60) || 'check') === check)
+    const round = role ? [...execution.rounds].reverse().find(one => one.role === role.id) : undefined
+    const card = round?.cards.at(-1)
+    return card === undefined ? null : { run: execution.id, card }
+  }
+
+  /**
+   * What running a check of the Team's Run again would do, for a phone to show before the person asks for it: the
+   * exact command the Flow already has and the commit its checkout is on now. The phone sends a name and never a
+   * command. The desk decides whether the check can run again, as it does for its own window, and keeps the look under
+   * this phone's key.
+   */
+  async teamCheckPreview(params: HostParams<'workspace/team/check/preview'>, look: (run: string, card: number) => Promise<PhoneCheckLook>): Promise<HostResult<'workspace/team/check/preview'>> {
+    const device = this.#caller(params, ONLY_A_PHONE), key = params.key
+    const { source } = await this.#teamRun(params.id)
+    const found = this.#checkCard(source, params.check)
+    if (!found) return { key, ...said('noCheck', 'This Team’s Run has no check by that name.') }
+    let seen: PhoneCheckLook
+    try { seen = await look(found.run, found.card) } catch (error) {
+      return { key, ...said('checkBusy', scrub(error instanceof Error ? error.message : '', 200) || 'This check cannot be run again now.') }
+    }
+    if (scrubText(seen.command, CHECK_COMMAND) !== seen.command.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()) {
+      return { key, ...said('commandHidden', 'This check’s command cannot be shown whole on a phone. Run it again on the desk.') }
+    }
+    const expiresAt = this.#ports.now() + CHECK_LOOK_MS
+    for (const [slot, held] of this.#checkLooks) if (held.expiresAt <= this.#ports.now()) this.#checkLooks.delete(slot)
+    if (this.#checkLooks.size >= CHECK_LOOKS_HELD) this.#checkLooks.delete(this.#checkLooks.keys().next().value!)
+    this.#checkLooks.set(`${device.id}\u0000${key}`, { team: params.id, check: params.check, run: found.run, card: found.card, token: seen.token, expiresAt })
+    return { key, check: params.check, command: scrubText(seen.command, CHECK_COMMAND), commit: seen.commit, timeout: seen.timeout, expiresAt }
+  }
+
+  /** Runs the looked-at check again, once per key. The token of the look is the desk's own: the phone never holds it. */
+  async teamCheckRetry(params: HostParams<'workspace/team/check/retry'>, retry: (run: string, card: number, token: string) => Promise<unknown>): Promise<HostResult<'workspace/team/check/retry'>> {
+    const device = this.#caller(params, ONLY_A_PHONE), key = params.key, acts = this.#ports.acts
+    if (!acts) return refuse('Run this check again on the desk.')
+    await this.#teamRun(params.id)
+    const slot = `${device.id}\u0000${key}`
+    const answer = await guarded(() => acts.once<{ readonly state: 'started'; readonly run: string }>(device.id, key, 'check-retry', `${params.id}\u0000${params.check}`, async () => {
+      const held = this.#checkLooks.get(slot)
+      if (!held || held.expiresAt <= this.#ports.now() || held.team !== params.id || held.check !== params.check) return said('previewGone', LOOK_AGAIN)
+      // Still that Team's latest Run and that check's card: a newer Run, or a later round of the check, is looked at again.
+      const now = this.#checkCard((await this.#teamRun(params.id)).source, params.check)
+      if (!now || now.run !== held.run || now.card !== held.card) { this.#checkLooks.delete(slot); return said('previewGone', LOOK_AGAIN) }
+      this.#checkLooks.delete(slot)
+      try { await retry(held.run, held.card, held.token) } catch (error) {
+        const message = error instanceof Error ? error.message : ''
+        return /changed/i.test(message) ? said('previewGone', LOOK_AGAIN) : said('checkBusy', scrub(message, 200) || 'This check cannot be run again now.')
+      }
+      return { state: 'started', run: held.run }
+    }))
+    return { key, ...answer }
+  }
+
+  /**
+   * Words for the worker the Lead has running on the goal in hand, once per key. The answer is the Lead's window; a
+   * repeat of a key that already sent answers the window as it is now.
+   */
+  async leadSteer(params: HostParams<'lead/steer'>, steer: (params: { readonly text: string }) => Promise<HostResult<'lead/steer'>>, read: () => Promise<HostResult<'lead/steer'>>): Promise<HostResult<'lead/steer'>> {
+    const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts
+    if (!acts || params.key === undefined) return refuse('Send a key with words for the Lead’s worker.')
+    let window: HostResult<'lead/steer'> | null = null
+    // The Lead's own refusal keeps its code: nothing was sent, and the key is free.
+    const answer = await acts.once<{ readonly state: 'sent' }>(device.id, params.key, 'lead-steer', 'lead', async () => { window = await steer({ text: params.text }); return { state: 'sent' } })
+    if ('code' in answer) throw Object.assign(new PhoneWorkRefusal(answer.problem), { wireCode: answer.code })
+    return window ?? read()
   }
 
   /**
@@ -1220,6 +1439,17 @@ export class PhoneWork {
     const control = this.#ports.queueControl
     if (!control) return refuse('Continue or discard waiting replies on the desk.')
     if (params.action === 'continue' && params.reply !== undefined) return refuse('Continue releases every waiting reply.')
+    if (params.action === 'now') {
+      // One waiting reply, sent now. Mid-turn it joins the turn where the agent takes words; where it cannot, the
+      // desk's own "send now" would stop the turn, and a phone's never does: the reply stays waiting.
+      if (params.reply === undefined) return refuse('Name the waiting reply to send.')
+      if (this.#ports.live(runtime, session).running && !this.#ports.steers?.(runtime)) return said('cannotSteer', REPLY_WAITS)
+      try { await control({ runtime, sessionId: session, action: 'now', reply: params.reply }) } catch (error) {
+        if (wireCodeOf(error) === 'cannotSteer') return said('cannotSteer', REPLY_WAITS)
+        return guarded(() => Promise.reject(error))
+      }
+      return {}
+    }
     await guarded(() => control({ runtime, sessionId: session, action: params.action, ...(params.reply !== undefined ? { reply: params.reply } : {}) }))
     return {}
   }

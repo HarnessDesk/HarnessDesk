@@ -7,6 +7,7 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **More to do from your phone.** With the phone app paired you can add words to a turn while the agent is working, send a waiting reply now, see and stop a session's background tasks, mark a session unread, read a review's findings, run a failed check again after seeing the exact command, and say something to the worker the Lead has running. Each needs the same permission on the phone as its nearest neighbour: reading needs Read, and anything that makes an agent or a process act needs Run.
 - **Start a saved Flow from your phone.** With the phone app paired, you can start a Flow saved in an open project as a new Team, see what it will do before it starts, follow it, and stop it. It is off until you turn it on in Settings › Mobile › Let paired phones start a saved Flow, and it allows ten starts a day. Only a Flow whose writers work in a checkout of their own can be started this way, so your project's own files are not touched. Sending the same request twice starts one run.
 - **The phone shows whether a Team's work can be trusted.** For each run it lists the checks with the command, its exit status and the commit it ran at, and each review with the commit it read. A check or a review of an older commit is marked as out of date and does not count. The merge is still decided at the computer.
 - **A run started from a phone says so.** The run's details and the runs list name the phone and show the same Run ID the phone shows.

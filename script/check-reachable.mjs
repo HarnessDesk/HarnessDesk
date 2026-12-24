@@ -121,6 +121,20 @@ const UNREACHED = {
     'likewise — a paired phone reads the writing seat\u2019s change; the window opens Review on the seat',
   'workspace/team/stop':
     'likewise — a paired phone stops a Team\u2019s Run under its own key; the window stops with flow/execution/stop',
+  'workspace/session/steer':
+    'For a paired phone: adds the person’s words to the turn that is running, once per key (docs/phone-actions.md). The window has `turn/steer`.',
+  'workspace/session/unread':
+    'For a paired phone: the opposite of `workspace/session/opened`. The window has `session/markUnread`.',
+  'workspace/session/tasks':
+    'For a paired phone: a session’s background tasks by name, with no output. The window has `tasks/list`.',
+  'workspace/session/task/stop':
+    'For a paired phone: stops the one task that was listed. The window has `tasks/stop`.',
+  'workspace/team/findings':
+    'For a paired phone: a review’s findings, to read. The window has `finding/list`.',
+  'workspace/team/check/preview':
+    'For a paired phone: what running a check of the Team’s Run again would do, held under the phone’s key. The window has `flow/preview`.',
+  'workspace/team/check/retry':
+    'For a paired phone: runs the looked-at check again, once per key. The window has `flow/check/retry`.',
   'workspace/team/wrap':
     'likewise — the native phone wraps a Team whose Lead result the person accepted; the window wraps through goal/preview and goal/wrap',
   'team/rooms':

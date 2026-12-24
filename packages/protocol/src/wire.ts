@@ -1222,7 +1222,20 @@ export interface HostMethods {
    * away. Run tier, as a reply is; `capabilities.queue` says a desk takes it. Answers `{}`; the queue as it now stands
    * arrives with the next thread read.
    */
-  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard'; readonly reply?: string }; result: Record<string, never> }
+  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string }; result: Record<string, never> | import('./phone.js').PhoneActProblem }
+  /**
+   * A phone's later actions on what it is already shown (docs/phone-actions.md). `steer` adds the person's words to
+   * the turn that is running, once per key, and never starts or stops one. `unread` is the opposite of `opened`.
+   * `tasks` lists a session's background tasks by name, and `task/stop` stops the one that was listed.
+   */
+  'workspace/session/steer': { params: { readonly id: string; readonly text: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneSteerResult }
+  'workspace/session/unread': { params: { readonly id: string }; result: null }
+  'workspace/session/tasks': { params: { readonly id: string }; result: import('./phone.js').PhoneTasksResult }
+  'workspace/session/task/stop': { params: { readonly id: string; readonly task: string; readonly token: string }; result: import('./phone.js').PhoneTaskStopResult }
+  /** A review's findings, to read. A check of the Team's Run again: a look at the exact command first, then the act under the same key. */
+  'workspace/team/findings': { params: { readonly id: string }; result: import('./phone.js').PhoneFindingsResult }
+  'workspace/team/check/preview': { params: { readonly id: string; readonly check: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneCheckPreview }
+  'workspace/team/check/retry': { params: { readonly id: string; readonly check: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneCheckRetryResult }
   /** One session's conversation for the phone: its words scrubbed, no command output, no lines of a change. */
   /** One session's change, read from its checkout rather than from what its agent reported. Read tier, as the thread is. */
   'workspace/session/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
@@ -1290,7 +1303,8 @@ export interface HostMethods {
   'lead/stop': { params: { readonly expectedRevision: number }; result: LeadWindowProjection }
   'lead/resume': { params: { readonly expectedRevision: number }; result: LeadWindowProjection }
   /** Say something to the goal's running worker mid-turn, without restarting it. */
-  'lead/steer': { params: { readonly text: string }; result: LeadWindowProjection }
+  /** `key` and the caller are a phone's: the link fills the caller in, and one key sends the words once. The window sends neither. */
+  'lead/steer': { params: { readonly text: string; readonly key?: string } & PhoneCaller; result: LeadWindowProjection }
   /** The Lead's own timetable: goals it opens when idle, and the hours it opens none. */
   'lead/repeat/control': { params: LeadRepeatControl; result: LeadSchedule }
   'lead/budget/raise': { params: LeadBudgetRaise; result: LeadWindowProjection }

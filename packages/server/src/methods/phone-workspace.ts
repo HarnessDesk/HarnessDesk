@@ -1,4 +1,6 @@
+import { flowMethods } from './flows.js'
 import { sessionMethods } from './sessions.js'
+import { turnMethods } from './turns.js'
 import type { HostMethodTable } from './context.js'
 import { sessionChanges } from './walkthrough.js'
 
@@ -41,10 +43,34 @@ export const phoneWorkspaceMethods = {
   },
   // The desk strip's own answers for waiting replies: continue a held queue, take one back, or discard them all.
   'workspace/session/queue': (ctx, params) => ctx.phoneWork.sessionQueue(params),
+  // A phone's later actions on what it is already shown (docs/phone-actions.md). Each goes through the desk's own
+  // call for it, behind the phone's lookup of the session or Team, and each answer is cut for a phone.
+  'workspace/session/steer': (ctx, params) => ctx.phoneWork.sessionSteer(params),
+  'workspace/session/unread': (ctx, params) => ctx.phoneWork.sessionUnread(params, address => sessionMethods['session/markUnread'](ctx, address)),
+  'workspace/session/tasks': (ctx, params) => ctx.phoneWork.sessionTasks(params, address => turnMethods['tasks/list'](ctx, address)),
+  'workspace/session/task/stop': (ctx, params) => ctx.phoneWork.sessionTaskStop(params, address => turnMethods['tasks/list'](ctx, address), address => turnMethods['tasks/stop'](ctx, address)),
+  'workspace/team/findings': (ctx, params) => ctx.phoneWork.teamFindings(params, {
+    list: goal => ctx.findings.list({ goal: goal as never, filter: 'all' }),
+    sealed: async (goal, run) => (await ctx.findings.run({ goal: goal as never, run })).embargoed,
+  }),
+  // The look is the desk's own preview of a check retry, bound to the run's saved source and inputs; the act redeems
+  // that look's token through the desk's own retry. The phone names the Team and the check, and holds no token.
+  'workspace/team/check/preview': (ctx, params) => ctx.phoneWork.teamCheckPreview(params, async (run, card) => {
+    const stored = ctx.flows.storedRun(run), execution = ctx.flows.executionOf(run)
+    if (!stored || !execution) throw new Error('This Run can no longer run a check. Start a new Run.')
+    const goal = await ctx.goals.view(execution.goal)
+    const preview = await ctx.flowPreviews.preview(goal.goal.root, stored.source, stored.vars, { run, card })
+    const problem = preview.problems.find(one => one.level === 'error')
+    const bound = preview.token ? ctx.flowPreviews.retryCheck(preview.token) : undefined
+    if (problem || !preview.token || !bound) throw new Error(problem?.text ?? 'This check is not waiting to be run again.')
+    if (bound.at === null) throw new Error('This check’s checkout is on no commit. Run it again on the desk.')
+    return { token: preview.token, command: bound.command.run, commit: bound.at, timeout: bound.command.timeout }
+  }),
+  'workspace/team/check/retry': (ctx, params) => ctx.phoneWork.teamCheckRetry(params, (run, card, token) => flowMethods['flow/check/retry'](ctx, { run, card, token })),
   'workspace/session/changes': (ctx, params) => ctx.phoneWork.sessionChanges(params, (address, session) => sessionChanges(ctx, address, session)),
   'workspace/thread/photos': (ctx, params) => ctx.phoneWork.threadPhotos(params),
   'workspace/thread/read': (ctx, params) => ctx.phoneWork.threadReadForPhone(params),
   'workspace/question/answer': (ctx, params) => ctx.phoneWork.questionAnswer(params),
   'workspace/approval/decide': (ctx, params) => ctx.phoneWork.approvalDecide(params),
   'workspace/team/wrap': (ctx, params) => ctx.phoneWork.teamWrap(params),
-} satisfies Pick<HostMethodTable, 'workspace/read' | 'workspace/sessions/list' | 'workspace/session/start' | 'workspace/session/opened' | 'workspace/session/send' | 'workspace/session/option' | 'workspace/session/rename' | 'workspace/session/archive' | 'workspace/session/pin' | 'workspace/session/delete' | 'workspace/stop' | 'workspace/session/queue' | 'workspace/session/changes' | 'workspace/thread/photos' | 'workspace/thread/read' | 'workspace/question/answer' | 'workspace/approval/decide' | 'workspace/team/start' | 'workspace/team/flows' | 'workspace/team/preview' | 'workspace/team/receipt' | 'workspace/team/run/read' | 'workspace/team/changes' | 'workspace/team/stop' | 'workspace/team/wrap'>
+} satisfies Pick<HostMethodTable, 'workspace/read' | 'workspace/sessions/list' | 'workspace/session/start' | 'workspace/session/opened' | 'workspace/session/steer' | 'workspace/session/unread' | 'workspace/session/tasks' | 'workspace/session/task/stop' | 'workspace/team/findings' | 'workspace/team/check/preview' | 'workspace/team/check/retry' | 'workspace/session/send' | 'workspace/session/option' | 'workspace/session/rename' | 'workspace/session/archive' | 'workspace/session/pin' | 'workspace/session/delete' | 'workspace/stop' | 'workspace/session/queue' | 'workspace/session/changes' | 'workspace/thread/photos' | 'workspace/thread/read' | 'workspace/question/answer' | 'workspace/approval/decide' | 'workspace/team/start' | 'workspace/team/flows' | 'workspace/team/preview' | 'workspace/team/receipt' | 'workspace/team/run/read' | 'workspace/team/changes' | 'workspace/team/stop' | 'workspace/team/wrap'>

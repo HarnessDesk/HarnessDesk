@@ -1,0 +1,126 @@
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+
+import type { PhoneActProblem } from '@harnessdesk/protocol'
+
+/**
+ * The keys a phone sent with an action that must happen once (docs/phone-actions.md): words added to a turn, a check
+ * run again, words for the Lead's worker.
+ *
+ * The relay keeps no buffer, so a phone that hears no answer asks again with the same key. The desk writes the key
+ * down before the action begins and the answer after it, and answers every later call from that record: the action
+ * is done once, across a restart too. A key whose action began and never recorded an answer is not settled, and the
+ * phone is told to look before sending again, never that it failed. A refusal that did nothing frees its key.
+ *
+ * The file holds keys, what each was for and the small answer. It never holds the words a phone sent.
+ */
+
+const KEPT_MS = 48 * 60 * 60 * 1000
+const KEPT_PER_DEVICE = 40
+
+export const NOT_SETTLED = 'This may already have been done. Look before sending it again.'
+export const KEY_USED_ELSEWHERE = 'That key was already used for something else. Send this again as a new request.'
+
+interface Act {
+  readonly device: string
+  readonly key: string
+  readonly kind: string
+  readonly target: string
+  readonly at: number
+  readonly state: 'pending' | 'done'
+  readonly answer?: Record<string, unknown>
+}
+
+const problem = (text: string): PhoneActProblem => ({ problem: text, code: 'keyUsed' })
+const isProblem = (answer: unknown): answer is PhoneActProblem =>
+  typeof answer === 'object' && answer !== null && typeof (answer as { code?: unknown }).code === 'string' && typeof (answer as { problem?: unknown }).problem === 'string'
+
+const parse = (text: string): Act[] => {
+  try {
+    const stored = JSON.parse(text) as { version?: unknown; acts?: unknown }
+    if (stored?.version !== 1 || !Array.isArray(stored.acts)) return []
+    return stored.acts.flatMap((one): Act[] => {
+      const act = one as Partial<Act> | null
+      if (!act || typeof act.device !== 'string' || typeof act.key !== 'string' || typeof act.kind !== 'string' || typeof act.target !== 'string' ||
+        typeof act.at !== 'number' || (act.state !== 'pending' && act.state !== 'done')) return []
+      const answer = act.answer && typeof act.answer === 'object' && !Array.isArray(act.answer) ? { answer: act.answer } : {}
+      return [{ device: act.device, key: act.key, kind: act.kind, target: act.target, at: act.at, state: act.state, ...answer }]
+    })
+  } catch { return [] }
+}
+
+export class PhoneActs {
+  #acts: Act[] | null = null
+  #writes: Promise<void> = Promise.resolve()
+  readonly #running = new Map<string, { readonly kind: string; readonly target: string; readonly done: Promise<unknown> }>()
+
+  constructor(private readonly path: string, private readonly now: () => number = Date.now) {}
+
+  async #load(): Promise<Act[]> {
+    if (this.#acts) return this.#acts
+    let text = ''
+    try { text = await readFile(this.path, 'utf8') } catch { /* No file yet: no key was ever sent. */ }
+    return this.#acts ??= parse(text)
+  }
+
+  #kept(acts: readonly Act[]): Act[] {
+    const fresh = acts.filter(act => act.at > this.now() - KEPT_MS)
+    const seen = new Map<string, number>()
+    // Newest first per phone, so what is dropped is the oldest.
+    return fresh.slice().reverse().filter(act => { const count = (seen.get(act.device) ?? 0) + 1; seen.set(act.device, count); return count <= KEPT_PER_DEVICE }).reverse()
+  }
+
+  #save(acts: Act[]): Promise<void> {
+    this.#acts = this.#kept(acts)
+    const body = JSON.stringify({ version: 1, acts: this.#acts })
+    const write = this.#writes.then(async () => {
+      await mkdir(dirname(this.path), { recursive: true })
+      await writeFile(`${this.path}.tmp`, body, { mode: 0o600 })
+      await rename(`${this.path}.tmp`, this.path)
+    })
+    this.#writes = write.catch(() => {})
+    return write
+  }
+
+  /**
+   * Does `act` once for this phone's key and answers what it answered; a later call with the key answers the same and
+   * does nothing. `kind` and `target` are what the key is for: the same key for anything else is refused. An answer
+   * that is a refusal did nothing, so its key is free again. An error from `act` is passed on with the key freed too:
+   * the caller turns what the desk said into a refusal before it gets here, and what is left is a desk that could not
+   * begin.
+   */
+  async once<T extends object>(device: string, key: string, kind: string, target: string, act: () => Promise<T | PhoneActProblem>): Promise<T | PhoneActProblem> {
+    const slot = `${device}\u0000${key}`
+    const under = this.#running.get(slot)
+    if (under) return under.kind === kind && under.target === target ? under.done as Promise<T | PhoneActProblem> : problem(KEY_USED_ELSEWHERE)
+    const done = (async (): Promise<T | PhoneActProblem> => {
+      // What is past its two days is forgotten here too, not only when the file is next written.
+      const acts = this.#kept(await this.#load())
+      const mine = (one: Act): boolean => one.device === device && one.key === key
+      const held = acts.find(mine)
+      if (held) {
+        if (held.kind !== kind || held.target !== target) return problem(KEY_USED_ELSEWHERE)
+        return held.state === 'done' && held.answer ? held.answer as T : problem(NOT_SETTLED)
+      }
+      // Written before the action begins: a desk that stops in the middle still knows the key was taken.
+      await this.#save([...acts, { device, key, kind, target, at: this.now(), state: 'pending' }])
+      let answer: T | PhoneActProblem
+      try { answer = await act() } catch (error) {
+        await this.#save((this.#acts ?? []).filter(one => !mine(one))).catch(() => {})
+        throw error
+      }
+      if (isProblem(answer)) {
+        await this.#save((this.#acts ?? []).filter(one => !mine(one))).catch(() => {})
+        return answer
+      }
+      // The action is done whether or not this write lands: a record left pending reads as not settled, never as free.
+      await this.#save((this.#acts ?? []).map(one => mine(one) ? { ...one, state: 'done' as const, answer: answer as Record<string, unknown> } : one)).catch(() => {})
+      return answer
+    })()
+    this.#running.set(slot, { kind, target, done })
+    try { return await done } finally { this.#running.delete(slot) }
+  }
+
+  /** Waits for what is being written, for a host that is closing. */
+  async idle(): Promise<void> { await this.#writes }
+}

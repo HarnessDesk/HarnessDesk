@@ -396,7 +396,19 @@ has an opaque runtime id, the adapter's own scrubbed name and that agent's
 model list; none carries a path or account. A snapshot never starts an agent
 for this. An agent other than the default shows the models the desk already
 holds, or none if the read is slow or fails. A start may name one of those
-agents; its model and effort are checked against that agent's own catalogue. With Settings › Mobile › **Let paired phones start a saved Flow** on (it starts
+agents; its model and effort are checked against that agent's own catalogue. A phone can also do six more things with what it is shown
+(`docs/phone-actions.md`). With Run it sends words to add to a running turn or
+to the Lead's worker, each with a key it made; the desk keeps, for 48 hours in
+`phone-acts.json` in its state directory, each such key with the device id
+that sent it, what it was for and its short answer, and never the words. With
+Read it is sent a session's background tasks (each one's id, label, kind,
+state, command line, times and a one-line summary, never its output) and a
+review's findings (each one's title, text of at most 1,200 characters,
+category, state, round, and a repository-relative file and line). With Run it
+is sent, before a check is run again, that check's exact command and the commit
+it would run at; a command that names a home folder or holds what reads as a
+key is not sent and not run from a phone. The Lead's timetable reaches a phone
+with each project's name in place of its folder's path. With Settings › Mobile › **Let paired phones start a saved Flow** on (it starts
 off), a phone with Run can start a Flow saved in an open project as a Team run
 (`docs/phone-team.md`). It sends the project's name, the Flow's catalogue id, a
 revision, a goal of at most 2,000 characters and a key it made; never Flow

@@ -10737,6 +10737,38 @@ of turn would put on the queue.
 - **Rejected:** interrupting the turn to deliver it. A refusal is an answer to
   one request, not a request to stop.
 
+## A phone acts on what it is shown, through the desk's own calls — 2026-12-23
+
+A paired phone could read the work and answer it, and for six ordinary things
+it still sent the person back to the desk: adding a word to a running turn,
+sending a waiting reply now, stopping a forgotten task, marking a session
+unread, reading a review's findings, running a failed check again, and telling
+the Lead's worker something. The owner opened the six (`docs/phone-actions.md`).
+
+- **No new way to do any of them.** Each is the call the window already uses,
+  reached behind the phone's own lookup of the session or Team, with its
+  answer cut for a phone. A second implementation would be a second thing to
+  keep right.
+- **A phone's version is never the stronger one.** The window's "send now"
+  stops a turn for an agent that cannot take words; a phone's leaves the reply
+  waiting. Added words join the turn in flight or go nowhere, so a phone never
+  starts a turn by adding to one.
+- **Once means once, across a restart.** The relay keeps no buffer, so a phone
+  that hears nothing asks again. A key the phone made is written down before
+  the action and its answer after. A key left without an answer says "look
+  before sending again": saying "failed" would have the words sent twice.
+- **A stop names the task that was listed.** An agent can use an id again. The
+  list hands out a token made from what identifies each task, and a stop whose
+  token no longer fits is refused.
+- **A check runs again only after its command was shown.** The look is the
+  desk's own retry preview, and its token stays at the desk under the phone's
+  key. A phone names a check and never sends a command.
+- **Rejected:** a switch of its own for these, as the door to a saved Flow
+  has. That door starts new work; these act on work the person already has in
+  front of them, at the tier its nearest neighbour already needs.
+- **Rejected:** findings a phone can decide. Reading is what is wanted before
+  a merge; deciding changes what a round may close on, and stays at the desk.
+
 ## A phone starts a saved Flow through a door of its own — 2026-12-23
 
 A paired phone could ask this computer for a plan and nothing more. Work that

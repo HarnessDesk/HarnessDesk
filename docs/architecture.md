@@ -1475,6 +1475,12 @@ key, `workspace/team/receipt`), read the Run from what the host recorded
 on in Settings › Mobile, with its own count and the phone's own stamp on the
 Run; `docs/phone-team.md` has its rules. `workspace/team/start` with
 `flow: 'plan'` and no key is the plan path it always was.
+Six more actions on what a phone is already shown (words added to a running
+turn, a waiting reply sent now, a session's background tasks, marking unread,
+a review's findings, a check run again, words for the Lead's worker) each go
+through the desk's own call behind the phone's lookup, with Read for a read and
+Run for anything that makes an agent or a process act; `docs/phone-actions.md`
+has their rules.
 `workspace/team/wrap` needs Run, as stopping does, and wraps only a Team the Lead started
 whose result the person accepted, once every card on it is finished or
 dropped; the desk writes the receipt from the board, and wrapping keeps every

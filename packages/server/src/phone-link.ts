@@ -14,7 +14,8 @@ import { phoneReach, PhonePushSender, type PushNoticeRequest } from './phone-pus
 import type { PhoneDone } from './phone-done.js'
 import { PhoneCardsFeed } from './phone-cards.js'
 import type { PhoneScreenLink } from './phone-screen.js'
-import { phoneAutonomy, phoneConsentCall, phoneInbox, WorkspaceFeed } from './phone-work.js'
+import { phoneAutonomy, phoneConsent, phoneConsentCall, phoneInbox, WorkspaceFeed } from './phone-work.js'
+import { folderName } from './phone-redact.js'
 import { phoneAlertsOf } from '@harnessdesk/protocol'
 import type { Approval } from '@harnessdesk/protocol'
 
@@ -108,6 +109,17 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/thread/photos': 'read',
     'workspace/thread/read': 'read',
     'workspace/session/opened': 'read',
+    // A phone's later actions on what it is already shown (docs/phone-actions.md). A read is Read; whatever makes an
+    // agent or a process do something is Run. Unread is the opposite of opened, at its tier.
+    'workspace/session/unread': 'read',
+    'workspace/session/steer': 'run',
+    'workspace/session/tasks': 'read',
+    'workspace/session/task/stop': 'run',
+    'workspace/team/findings': 'read',
+    'workspace/team/check/preview': 'run',
+    'workspace/team/check/retry': 'run',
+    // Words for the worker the Lead has running: a message to an agent, as a reply to the Lead is.
+    'lead/steer': 'run',
     'workspace/approval/decide': 'answer',
     'workspace/question/answer': 'answer',
     // Only a Team whose Lead result the person accepted, and only when nothing on it needs a choice. Run, as stop is:
@@ -282,10 +294,13 @@ const PHONE_DEVICE_METHODS = new Set([
   'phone/cards/notes', 'phone/cards/mute',
   // A saved Flow is started by a phone the link proved, under that phone's own key: the origin is never the phone's word.
   'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
+  // A once-only action is remembered under the key of the phone the link proved, never one the phone names.
+  'workspace/session/steer', 'workspace/team/check/preview', 'workspace/team/check/retry', 'lead/steer',
   'screen/state', 'screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
 ])
 /** Methods about the asking phone itself: the link names it as `phone`, over anything the phone sent. */
-const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop'])
+const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
+  'workspace/session/steer', 'workspace/team/check/preview', 'workspace/team/check/retry', 'lead/steer'])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,
   label: device.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 40) || 'Phone',
@@ -305,9 +320,22 @@ const PHONE_RESULTS: Record<AutonomyViewMethod, (result: LeadAutonomyView) => Le
   'lead/deadline/set': phoneAutonomy,
   'lead/settings/decide': phoneAutonomy,
 }
+/**
+ * The Lead's timetable as a phone is sent it: each task's project by its name. The desk's own record names a project
+ * by its folder's path, in the task and in the contract the person approved for it, and a phone is sent names.
+ */
+export const phoneSchedule = (schedule: HostResult<'lead/schedule/read'>): HostResult<'lead/schedule/read'> => ({
+  ...schedule,
+  tasks: schedule.tasks.map(task => ({
+    ...task,
+    ...(task.project === undefined ? {} : { project: folderName(task.project) ?? 'Project' }),
+    ...(task.approved ? { approved: { ...task.approved, contract: { ...task.approved.contract, project: { ...task.approved.contract.project, path: folderName(task.approved.contract.project.path) ?? 'Project' } } } } : {}),
+  })),
+})
 /** A host answer as the phone may have it. */
-export const phoneResult = (method: string, result: unknown): unknown => {
-  if (method === 'lead/inbox/read') return phoneInbox(result as HostResult<'lead/inbox/read'>)
+export const phoneResult = (method: string, result: unknown, answerable?: ReadonlySet<string>): unknown => {
+  if (method === 'lead/inbox/read') return phoneInbox(result as HostResult<'lead/inbox/read'>, answerable)
+  if ((method === 'lead/schedule/read' || method === 'lead/repeat/control') && result && typeof result === 'object' && Array.isArray((result as { tasks?: unknown }).tasks)) return phoneSchedule(result as HostResult<'lead/schedule/read'>)
   const projected = Object.hasOwn(PHONE_RESULTS, method) && result && typeof result === 'object' ? PHONE_RESULTS[method as AutonomyViewMethod](result as LeadAutonomyView) : result
   if (!method.startsWith('lead/') || !projected || typeof projected !== 'object' || Array.isArray(projected) || !Object.hasOwn(projected, 'recordedStepInFlight')) return projected
   const { recordedStepInFlight: _desktopOnly, ...phone } = projected as Record<string, unknown>
@@ -372,7 +400,14 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
           answer: choice => host.call('consent/pending/answer', { ...choice, device: phoneDeviceRef(device) }),
         }, device.tiers, method, parsed.params)
       }
-      return phoneResult(method, await host.call(parsed.method as HostMethodName, parsed.params as never))
+      const answer = await host.call(parsed.method as HostMethodName, parsed.params as never)
+      // A Flow step's question is pointed at the desk only when this phone cannot answer it: it may not answer at all,
+      // or the question does not reach it whole. The pending questions say which; if they cannot be read, all are.
+      let answerable: ReadonlySet<string> | undefined
+      if (method === 'lead/inbox/read' && device.tiers.includes('answer') && (answer as HostResult<'lead/inbox/read'>).items.some(item => item.kind === 'consent')) {
+        answerable = await host.call('consent/pending/read', {}).then(rows => new Set(rows.filter(row => !phoneConsent(row).deskOnly).map(row => row.id)), () => undefined)
+      }
+      return phoneResult(method, answer, answerable)
     } catch (error) {
       if (error instanceof PhoneCallError) throw error
       // The log names the code the phone is sent: an error with no wire code of its own goes out as `methodFailed`, and

@@ -11,7 +11,7 @@ import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE } from '@harnessdesk/protocol'
+import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE, recordDeskInput } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
@@ -270,6 +270,7 @@ import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { McpStarts } from './mcp-starts.js'
 import { PhoneStarts } from './phone-starts.js'
+import { PhoneActs } from './phone-acts.js'
 import { PhoneFlowDoor } from './phone-flow-door.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
 
@@ -1220,6 +1221,8 @@ export class Host {
   readonly #mcpStarts: McpStarts
   /** Whether a paired phone may start a saved Flow, today's count, and the keys phones sent. */
   readonly #phoneStarts: PhoneStarts
+  /** The keys of a paired phone's once-only actions, kept across a restart (docs/phone-actions.md). */
+  readonly #phoneActs: PhoneActs
   /** Which sites an agent's browser tools may act on, as the person answered (`browser-sites.json`). */
   readonly #browserSites: BrowserAccessGate
   /** Sidebar metadata; the transcript store continues to own conversation bodies. */
@@ -1670,6 +1673,7 @@ export class Host {
     this.#audit = new AuditLog(join(this.#state.directory, 'audit.ndjson'))
     this.#mcpStarts = new McpStarts(join(this.#state.directory, 'client-starts.json'))
     this.#phoneStarts = new PhoneStarts(join(this.#state.directory, 'phone-starts.json'))
+    this.#phoneActs = new PhoneActs(join(this.#state.directory, 'phone-acts.json'))
     this.#browserSites = new BrowserAccessGate({
       credentials: this.#credentials,
       path: join(this.#state.directory, 'browser-sites.json'),
@@ -18346,6 +18350,16 @@ export class Host {
       teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.
       stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
+      // A phone's once-only actions (docs/phone-actions.md): their keys, and the words for a turn in flight.
+      acts: this.#phoneActs,
+      steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,
+      steerTurn: async ({ runtime, sessionId, text }) => {
+        if (!this.#sessionIndex.isOwn(runtime, sessionId)) throw new Error('That is not a session this desk can show.')
+        this.#assertDispatchable({ runtime, sessionId })
+        this.#noteReach({ runtime, sessionId })
+        // The person's own words, into this turn only: when it ended first this rejects, and nothing is started.
+        await this.#dispatch({ runtime, sessionId }, live => live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true }))
+      },
       workspace: this.#phoneWorkspaceView(),
       transcripts: this.#transcripts,
       noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,
@@ -18522,6 +18536,19 @@ export class Host {
           this.#pushQueue(record)
           // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
           if (!this.#queueBusy(record)) void this.#drain(record)
+          return
+        }
+        if (params.action === 'now') {
+          // One waiting reply, now. Idle, it goes first. Mid-turn it joins the turn where the agent takes words. A
+          // phone's "now" never stops a turn to make room, which is what the window's does for an agent that cannot.
+          if (params.reply === undefined) return
+          const steer = this.#runtimes.get(params.runtime)?.info.capabilities.steer === true
+          const refused = (): never => { throw Object.assign(new Error('This agent cannot take a reply while it works.'), { wireCode: 'cannotSteer' }) }
+          if (!steer && (record.running.size > 0 || this.#sendingNow.has(recordKey(record)))) refused()
+          this.#assertDispatchable(params)
+          this.#noteReach(params)
+          effectStarted?.()
+          await this.#sendQueuedNow(record, params.reply, { steer, stop: async () => { refused() } })
           return
         }
         effectStarted?.()

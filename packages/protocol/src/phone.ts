@@ -1225,6 +1225,89 @@ export const PHONE_FLOW_GOAL_CHARS = 2000
  * Whether a paired phone may start a saved Flow on this desk, and how many starts phones have had today. Host-owned,
  * set only from the window (Settings › Mobile): no phone method reads or changes it. Off until the person turns it on.
  */
+/**
+ * Why the desk would not do one of a phone's later actions (docs/phone-actions.md): adding to a turn, stopping a task,
+ * running a check again. As a start's refusal, it arrives as a result beside `problem`, the sentence to show.
+ */
+export type PhoneActRefusal =
+  /** No turn is running in this session now. */
+  | 'notRunning'
+  /** This agent cannot take words while it works. */
+  | 'cannotSteer'
+  /** The Lead is managing this conversation. */
+  | 'leadHolds'
+  /** The task under that id is not the one that was listed. */
+  | 'taskChanged'
+  /** This agent cannot stop that task. */
+  | 'cannotStop'
+  /** This Team's Run has no check by that name. */
+  | 'noCheck'
+  /** The check is running, or the desk says it is not waiting to be run again; `problem` says which. */
+  | 'checkBusy'
+  /** The check's command cannot be shown whole on a phone. */
+  | 'commandHidden'
+  /** No live look under this key, or the checkout moved since. */
+  | 'previewGone'
+  /** This key was already used, or what it did is not settled: look before sending again. */
+  | 'keyUsed'
+  /** Anything else; `problem` says what the desk said. */
+  | 'failed'
+
+export interface PhoneActProblem { readonly problem: string; readonly code: PhoneActRefusal }
+
+/** Words added to a running turn: joined it, or refused with nothing sent. */
+export type PhoneSteerResult = { readonly state: 'added' } | PhoneActProblem
+
+/** One background task of a session, as a phone lists it: named, never with its output. */
+export interface PhoneTask {
+  readonly id: string
+  /** Names this task as listed here, so a stop cannot reach another task that later took the id. */
+  readonly token: string
+  readonly label: string
+  readonly kind: 'command' | 'agent' | 'server' | 'job' | 'other'
+  readonly state: 'running' | 'completed' | 'failed' | 'stopped'
+  readonly command?: string
+  readonly startedAt?: number
+  readonly endedAt?: number
+  readonly summary?: string
+  readonly canStop: boolean
+}
+export interface PhoneTasksResult { readonly tasks: readonly PhoneTask[]; readonly more: number }
+export type PhoneTaskStopResult = { readonly state: 'stopped' | 'gone' } | PhoneActProblem
+
+/** One finding of a review, for reading: cut to these fields, and deciding it stays at the desk. */
+export interface PhoneFinding {
+  readonly id: string
+  readonly title: string
+  readonly body: string
+  readonly category: 'ordinary' | 'regression' | 'security'
+  readonly blocking: boolean
+  readonly state: 'open' | 'repaired' | 'withdrawn'
+  readonly confirmed: boolean
+  readonly round: number
+  readonly file?: string
+  readonly line?: number
+  readonly problem?: string
+}
+export interface PhoneFindingsResult {
+  readonly run: string | null
+  readonly open: number | null
+  readonly blocking: number | null
+  /** A review round is still out: its findings stay unseen until it closes, and the list is empty. */
+  readonly sealed: boolean
+  readonly findings: readonly PhoneFinding[]
+  readonly more: number
+  readonly problem?: string
+}
+
+/** What running a check again would do, shown before it is done. */
+export type PhoneCheckPreview =
+  | { readonly key: string; readonly check: string; readonly command: string; readonly commit: string; readonly timeout: number; readonly expiresAt: number }
+  | ({ readonly key: string } & PhoneActProblem)
+export type PhoneCheckRetryResult =
+  | { readonly key: string; readonly state: 'started'; readonly run: string }
+  | ({ readonly key: string } & PhoneActProblem)
+
 export interface PhoneStartsView {
   readonly version: 1
   readonly revision: number

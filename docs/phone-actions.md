@@ -1,0 +1,72 @@
+# What a paired phone may do with what it is shown
+
+A paired phone reads the work, answers what waits on the person, and starts a
+saved Flow ([the phone's door](phone-team.md)). This page is six more things it
+may do, each to something it is already shown. The code is
+`packages/server/src/phone-work.ts` (the calls), `phone-acts.ts` (the keys) and
+`methods/phone-workspace.ts` (where each meets the desk's own call).
+
+## The rules
+
+- **A read is Read. Whatever makes an agent or a process do something is Run.**
+  The link refuses a phone without the tier before the desk reads the request.
+- **Only what the phone is shown.** A session, a Team, a check, a task and a
+  finding are named by the id or name the desk listed, and the desk looks each
+  one up. Nothing a phone sends is used as a path or a command.
+- **The desk's own call, behind a lookup and a cut.** Each action goes through
+  the call the window uses. What comes back is cut to named fields, to a
+  length, and through the filter a thread's text goes through.
+- **A refusal the person can act on is a result**, `{ problem, code }`, with a
+  sentence that says what to do. It is never an error with no words.
+- **Once means once.** An action that must not happen twice carries a key the
+  phone made. The desk writes the key down before the action begins and its
+  answer after, in `phone-acts.json`, for 48 hours. A later call with the key
+  answers the same and does nothing. A key whose action began and recorded no
+  answer reads `keyUsed`, "look before sending again", never "failed". A
+  refusal did nothing, so its key is free. The file never holds the words.
+
+## The six
+
+| What | Call | Tier |
+|---|---|---|
+| Add words to the running turn | `workspace/session/steer` | Run |
+| Send one waiting reply now | `workspace/session/queue` with `now` | Run |
+| A session's background tasks | `workspace/session/tasks`, `workspace/session/task/stop` | Read, Run |
+| Mark a session unread | `workspace/session/unread` | Read |
+| A review's findings | `workspace/team/findings` | Read |
+| Run a check again | `workspace/team/check/preview`, `workspace/team/check/retry` | Run |
+| Words for the Lead's worker | `lead/steer` | Run |
+
+- **Added words are the person's own message**, under the session's present
+  permissions, and change none of them. They join the turn that is running or
+  go nowhere: with no turn running, or an agent that cannot take words while
+  it works, nothing is sent and the phone keeps the words. A phone never
+  starts a turn this way, and never stops one to make room. The desk's own
+  "send now" stops the turn for an agent that cannot take words; a phone's
+  leaves the reply waiting.
+- **A task is stopped only if it is the one that was listed.** An agent can
+  use an id again, so each listed task carries a token made from what
+  identifies it, and a stop with a token that no longer fits is refused. A
+  task's output is never sent: it is read in the conversation.
+- **Findings are read, not decided.** While a review round is still out its
+  findings stay unseen, as they do for its reviewers, and the list is empty.
+- **A check is run again only after a look.** The look is the desk's own
+  preview of a check retry, bound to the Run's saved source and inputs: the
+  exact command, and the commit its checkout is on. The desk keeps that look's
+  token under the phone's key, and the act redeems it. A command that cannot
+  be shown whole on a phone is not run from one. The phone names a Team and a
+  check, and never sends a command.
+- **Words for the Lead's worker** go where the window's go. The Lead's own
+  refusal (`lead-steer-unavailable`) reaches the phone with its code.
+
+## What a phone is told beside these
+
+- A Flow step's question in the inbox is pointed at the desk ("Continue on
+  desktop") only when this phone cannot answer it: it may not answer, or the
+  question does not reach it whole.
+- The Lead's timetable names each task's project, never its folder's path.
+
+## Not here
+
+A Team seat's turn or tasks, photos with added words, deciding a finding, and
+anything on a paired browser: none of these calls is on a browser's table.
