@@ -40,6 +40,9 @@ export const splitHealth = (health: Unavailable): HealthParts => {
   }
 }
 
+/** The same text where nothing can be set as code: a hover, a notification. The words between backticks stay, the backticks go. */
+export const plainWords = (text: string): string => codeSpans(text).map((span) => span.text).join('')
+
 export interface TextSpan {
   readonly text: string
   /** True for what was written between backticks: a command, a path, a key. */

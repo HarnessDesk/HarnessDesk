@@ -3225,6 +3225,12 @@ Inline parts of one value, wrapped together with the shared chip gap.
 A folder, a branch or a Flow as a row's value: one line, cut at its end and whole on hover while it is cut. `trail`
 is a word about it (a "worktree" chip) that keeps its place beside the cut name.
 
+### `InlineCommand`
+
+`packages/ui/src/design/patterns/Settings.tsx`
+
+A command inside a sentence, with its own Copy beside it: the two stay on one line and never leave the row's width.
+
 ### `SettingsBack`
 
 `packages/ui/src/design/patterns/Settings.tsx`

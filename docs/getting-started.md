@@ -1,29 +1,15 @@
 # Getting started
 
-## HarnessDesk account and local phone access
+## Install HarnessDesk
 
-Open Settings › Account and choose Sign in. The system browser shows the desk
-name and a code matching the app; approve that desk there. Account settings
-then offer Rename, linked-phone removal, Sign out and Delete account. Deletion
-requires its own confirmation and a successful service response; an offline
-failure leaves the account available to retry. Agent sign-ins and local files
-are separate. [Data boundaries](data-boundaries.md#harnessdesk-account--only-after-you-choose-sign-in)
-lists the requests and local-only sign-out behavior.
+Download the app for macOS 13 or later, Apple silicon or Intel, from the
+[latest release](https://github.com/HarnessDesk/HarnessDesk/releases/latest),
+open the disk image and drag HarnessDesk to Applications. It is signed and
+notarized, and it updates itself. No account is needed.
 
-For LAN access, launch with `HARNESSDESK_PHONE_LINK=1`, then open Settings › Phone.
-Choose Show code, scan it on the same network and allow the waiting phone on
-the desktop. A code works once for ten minutes. Remove phone disconnects it
-and requires pairing again. No HarnessDesk account link is needed. The
-account's Reachable from your phone switch, when signed in, lets paired phones
-reach the desk through the account relay when they are away from its network;
-it is off until turned on.
-
-Lead is separately enabled at startup with `HARNESSDESK_LEAD=1`. Its child
-process needs a runtime whose permission model blocks the network: the desktop
-app carries one, and a standalone host needs Node 26. Where none passes, an
-enabled Lead shows the reason it is unavailable and disables sending.
-A compatible host offers plan approval, allowances, worker questions and
-required checks in the Lead conversation. Ordinary sessions remain available.
+Then, in order: [install an agent](#install-an-agent--or-three),
+[sign it in](#sign-in), and [open a project](#first-run). Working on HarnessDesk
+itself starts from [the source](#build-and-run) instead.
 
 ## Install an agent — or three
 
@@ -146,7 +132,7 @@ Settings › Runtimes signs in each agent through its own flow. For Codex the
 first-run screen offers
 **Sign in with ChatGPT** (opens your browser) or **Sign in with a code** (for a
 machine whose browser cannot reach localhost). Codex runs the flow and keeps the
-credential in `~/.codex`; HarnessDesk never stores it. The CLI works too, and the
+sign-in in `~/.codex`; HarnessDesk makes no copy of it. The CLI works too, and the
 window notices either way:
 
 ```bash
@@ -162,9 +148,9 @@ cursor-agent login
 ```
 
 Agents requiring an API key (such as Gemini CLI or DeepSeek Harness) accept it in
-Settings › Runtimes or from their environment variables. HarnessDesk stores
-pasted keys in the host credential broker (backed by macOS Keychain in the
-desktop app) and passes them to the agent environment at startup.
+Settings › Runtimes or from their environment variables. HarnessDesk does keep a
+key you paste: on this Mac, encrypted through the macOS Keychain in the desktop
+app, and handed to the agent when it starts.
 
 ## First run
 
@@ -177,6 +163,76 @@ desktop app) and passes them to the agent environment at startup.
 3. Set the agent, model, reasoning effort, approval policy and mode from the
    controls under the composer.
 4. Press `⌘K` for anything else: sessions, files, agents, commands, settings.
+
+In a Git project, a new conversation starts in a **new worktree**: a checkout
+and branch of its own, so your folder stays as it was until you bring the work
+back. To have the agent change the folder itself, choose **Local** under the
+message box before the first message.
+
+## From your phone
+
+The phone app is in testing and is not in the App Store yet.
+[harnessdesk.app/phone](https://harnessdesk.app/phone) says when it is, and
+**Get the phone app** in Settings › Mobile copies that address.
+
+1. On the computer, open Settings › Mobile and turn on **Enable Mobile**. With
+   no phone paired yet, a pairing code appears; **Show code** makes another.
+2. On the phone, choose **Pair a computer** and scan the code, or paste its link.
+   The phone has to be on the same network. A code works once, for ten minutes.
+3. The computer asks **Allow this phone?** Check that both screens show the same
+   code, then choose **Allow**.
+
+No HarnessDesk account is needed for that. To reach the computer from another
+network, sign in under [your HarnessDesk account](#your-harnessdesk-account) on
+the computer, then turn on **Reachable from your phone** in Settings › Mobile.
+**Remove** disconnects a phone, which then has to be paired again.
+
+## Use HarnessDesk from another assistant
+
+An assistant you already use can see what this desk is doing and start work on
+it, once you allow it. This is not offered on Windows yet.
+
+1. In the HarnessDesk menu, under **Settings…**, choose **Install command-line
+   tool…**. If the message after it says the folder is not on your PATH, add the
+   line it gives you and open a new terminal window first.
+2. Add it once, for every project, to the assistant you use:
+
+   ```bash
+   codex mcp add harnessdesk -- harnessdesk mcp
+   claude mcp add --scope user harnessdesk -- harnessdesk mcp
+   ```
+
+3. Then ask the assistant to open HarnessDesk. On Linux, open it yourself
+   first. The first time, HarnessDesk asks **Allow this assistant?**. **Read** is
+   on; tick **Start work** or **Change settings** if you want it to do that too.
+   Change or remove it later in Settings › Permissions › Assistants.
+
+An assistant works only in the projects open in HarnessDesk. For another folder,
+HarnessDesk asks **Add this folder as a project?**.
+
+Any other MCP client, and every tool it gets, is in
+[cli.md](cli.md#using-it-from-an-agent-mcp).
+
+## Your HarnessDesk account
+
+The account is optional. It lets your phone reach this computer from another
+network, and it is separate from the agents' own sign-ins and from your files.
+
+Open Settings › Account and choose Sign in. Your browser shows this computer's
+name and a code that matches the app; approve it there. Account settings then
+offer Rename, linked-phone removal, Sign out and Delete account. Deleting asks
+again first and needs the service to answer, so when you are offline the account
+stays and you can try again. [Data
+boundaries](data-boundaries.md#harnessdesk-account--only-after-you-choose-sign-in)
+lists every request it makes and what signing out does on this computer.
+
+## Lead
+
+[Lead](interface.md#lead) is one conversation that plans work, asks you to
+approve the plan and follows it. It is off until you turn it on in Settings ›
+Lead, and your other conversations work the same either way. The desktop app
+carries everything it needs; a [headless](#running-headless) host needs Node 26.
+Where it cannot run, it says why and does not send.
 
 ## Keyboard
 
@@ -276,8 +332,9 @@ HarnessDesk keeps its main local data in two folders:
 
 - `~/.harnessdesk` — the host's own state: the conversation index and its daily
   snapshots, transcripts, work evidence, Teams, worktrees, downloaded agents,
-  your HarnessDesk account file and `logs/`. Setting `HARNESSDESK_HOME` moves
-  it. Settings › Storage measures part of it.
+  your HarnessDesk account file, the keys you pasted (`credentials.json`), a
+  folder for each extra account you added (`accounts/`) and `logs/`. Setting
+  `HARNESSDESK_HOME` moves it. Settings › Storage measures part of it.
 - `~/Library/Application Support/HarnessDesk` — the window's own data: the
   browser pane's cache, cookies and sign-ins.
 

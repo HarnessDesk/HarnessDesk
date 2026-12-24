@@ -873,6 +873,11 @@ export interface AgentTemplateInfo {
   readonly requires?: {
     readonly command: string
     readonly found: boolean
+    /**
+     * Whether this build carries a copy of it for this computer, which answers while none is found. Only this
+     * makes "nothing to install" true: `available` says the bridge is here and does not insist on the program.
+     */
+    readonly carried?: boolean
     readonly installCommand?: string
     /** The copy that would answer, when one was found. */
     readonly version?: string | null

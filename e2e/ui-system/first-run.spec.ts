@@ -130,10 +130,10 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(gamma.getByText('Gamma Classic', { exact: true })).toBeInViewport()
     expect(await gamma.locator('[data-slot="inline-parts"]').evaluate(words => words.scrollWidth <= words.clientWidth)).toBe(true)
     await page.screenshot({ path: testInfo.outputPath('installed-agents.png') })
-    const show = list.getByRole('button', { name: 'Show more installed agents' })
+    const show = list.getByRole('button', { name: 'Show more installed runtimes' })
     await show.press('Enter')
     const menu = page.getByRole('menu')
-    await expect(menu.getByText('Add to check whether an agent is ready.')).toBeInViewport()
+    await expect(menu.getByText('Add to check whether a runtime is ready.')).toBeInViewport()
     await page.keyboard.press('ArrowDown')
     await expect(menu.getByRole('menuitem', { name: 'Add Delta' })).toBeFocused()
     await page.keyboard.press('ArrowDown')
@@ -168,6 +168,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.setViewportSize({ width: 900, height: 900 })
     await page.getByRole('button', { name: 'Toggle rail', exact: true }).click()
     const place = page.locator('[data-composer-track="work-in"] button').filter({ hasText: 'New worktree' })
+    await expect(welcome(page)).toContainText('Changes go to a separate copy, a new worktree, until you merge them.')
     await expect(place).toHaveAttribute('title', /^Starts in a fresh worktree.*each session gets its own\. To work in the folder itself, choose Local\.$/)
     const word = place.getByText('New worktree', { exact: true })
     const clippedBy = await word.evaluate(node => {
@@ -200,6 +201,38 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByRole('group', { name: 'Installed on this Mac' }).getByRole('button', { name: 'Add Beta', exact: true }).click()
     await expect(chooser).toHaveAccessibleName(/^Beta/)
     await expect(page.locator('[data-slot="composer-text"]')).toHaveValue('Review the checkout flow.')
+  })
+
+  test(`a Mac with no runtime installed leads with the one that needs nothing installed in ${theme}`, async ({ page }, testInfo) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { document.documentElement.dataset.copied = text } } })
+    })
+    await open(page, theme, '&clean')
+    const rows = welcome(page).locator('[aria-label="Runtimes"] [data-slot="row"]')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.first()).toContainText('Nothing to install')
+    await expect(rows.first().getByRole('button', { name: 'Add Beta', exact: true })).toHaveAttribute('data-variant', 'default')
+    // One not installed is said once, in the neutral tone; the red word is for one that is there and fails.
+    await expect(rows.last().locator('[data-slot="chip"][data-state="missing"]')).toHaveText('Not installed')
+    await expect(page.locator('[data-slot="composer-tools"] [data-slot="chip"][data-state="missing"]')).toHaveText('Not installed')
+    await expect(page.getByText('Not working')).toHaveCount(0)
+    await expect(page.locator('[data-slot="composer-notice"], [data-slot="notice-strip"]')).toHaveCount(0)
+    await expect(page.getByText('brew install alpha-cli', { exact: true })).toHaveCount(1)
+    await expect(rows.last()).not.toContainText('`')
+    for (const command of ['brew install alpha-cli', 'npm i -g @example/alpha']) {
+      const code = rows.last().getByText(command, { exact: true })
+      const copy = rows.last().getByRole('button', { name: `Copy ${command}`, exact: true })
+      // A command and its Copy share a line, wherever the sentence wraps.
+      const [words, button] = [(await code.boundingBox())!, (await copy.boundingBox())!]
+      expect(Math.abs(words.y + words.height / 2 - (button.y + button.height / 2))).toBeLessThanOrEqual(2)
+      await copy.click()
+      await expect(page.locator('html')).toHaveAttribute('data-copied', command)
+    }
+    await page.screenshot({ path: testInfo.outputPath('nothing-installed.png') })
+    await rows.first().getByRole('button', { name: 'Add Beta', exact: true }).click()
+    // It keeps the place it was pressed in, and takes the draft.
+    await expect(rows.first()).toContainText('Beta')
+    await expect(rows.first().locator('[data-slot="chip"]', { hasText: 'Selected' })).toBeVisible()
   })
 
   test(`nothing installed leaves no offer in ${theme}`, async ({ page }) => {

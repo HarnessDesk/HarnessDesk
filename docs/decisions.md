@@ -7395,6 +7395,13 @@ Rejected: a third outcome on the person step in the Flow file (`review-again` be
 
 Rejected: a three-step checklist in the pane (Option B: a fixed sequence for something most people finish in one click, and a "Hide it" control to keep), and a one-time dialog that picks the runtime before the pane (Option C: a modal in front of the first thing a person sees, and a choice the composer's runtime menu already offers). Also not done: a runtime that comes with the app (none does today), and a reset time on an out-of-quota row (only the draft's runtime's window is read).
 
+Revised 2026-12-23, after walking the published app on a Mac made to look new, with no runtime on it. The welcome opened on a red **Not working** for a runtime that was only not installed, said the same install sentence twice (in the row and above the composer) with its backticks showing, and offered nothing to press except a question, "Another runtime program on this Mac?", that such a person can only answer no.
+
+- **Not installed is a state of its own.** `readinessOf` answers `missing` for `notInstalled` health, in the neutral tone; `broken` is for a program that is there and fails. An ACP agent whose program was found and would not start used to report `notInstalled` too, so the adapter now says `spawnFailed`, as `RuntimeHealth` always asked, with the way to see why instead of a way to install it. One failure is told apart: a program whose own interpreter was not found (`#!/usr/bin/env node` on the short PATH an app opened from Finder starts with), which `env` and a shell answer with exit 127. That is `unreadable`, as it already was for Codex, so the look that follows the shell's PATH asks again and the agent comes up. Rejected: asking every `spawnFailed` again, which would start a program that fails for reasons of its own over and over.
+- **A runtime that can be added without its program is offered first.** Something does come with the app now: the host says a template's program was not found and that this build carries a copy of it for this computer (`requires.carried`, the same lookup sign-in uses). `available` alone is not asked, because it only says that the bridge is here and does not insist on the program: a build without a copy for this computer answers that too, and **Nothing to install** would be untrue there. Settings › Runtimes says a runtime works without its program on the same answer. `useInstalledAgents` returns those as `included`, apart from `offers`, because every list of `offers` says installed on this Mac. They show only while nothing can take the task. The page reads the host's answer; it names no runtime.
+- **The page says it once.** `agent:health` gives way to a draft's page as `agent:signin` already did. A conversation with turns to show keeps its notice.
+- **The last line says where it leads**, and opens the Add page itself rather than the list one press before it.
+
 ## A saved project command is a terminal command — 2026-11-22
 
 A project keeps one run command in the host’s existing local project preferences, keyed by its resolved main checkout so worktrees share it (#2330). Project settings admits the canonical main checkout of an open linked worktree through the same repository-aware admission as provenance controls; unrelated repositories remain refused. Project settings edits it; conversation Details runs it in that conversation’s checkout on an explicit click. The command is sent as shell text to terminal/open; the host selects the same executable as an ordinary terminal (COMSPEC on Windows, SHELL or /bin/sh elsewhere) and its command flags, using the same provider selection, sandbox, permission inheritance, startup acknowledgement and confinement as an ordinary terminal. It never starts an agent turn. A terminal/stop control kills only the existing provider handle and keeps scrollback; Run again remains the terminal’s restart action. Rejected: another host process runner, automatic command execution on save, and guessing a command from repository files.
@@ -10765,6 +10772,11 @@ count and leave hosted slots free instead.
 The doubts that answered "hosted" still do. The count stops at 18:00 Pacific by
 default (`SELF_HOSTED_UNTIL`), an hour before the machines switch off, because a
 browser shard starts later in a run and takes longer than the old two jobs did.
+
+*Amended 2026-12-24:* the first idle machine starts the hosted Mac VM instead of
+taking a shard. That job only asks for the VM and follows its log, yet it once
+waited 25 minutes in the hosted queue for tests that took under six. With no
+machine idle it stays on a hosted one.
 
 - **Rejected:** a hand-written list of specs per job. It goes out of balance
   with the next spec and lets a new one go unrun; a spec no topic claims runs

@@ -857,7 +857,7 @@ truncate; full identity remains on hover. A second word distinguishes names
 that collide: the runtime across runtimes, or the domain within one runtime.
 With **Hide account addresses** on (Settings › General), names stand in for
 addresses everywhere, hover included.
-Not working and Sign in needed remain visible on the current account. **Add an
+Not working, Not installed and Sign in needed remain visible on the current account. **Add an
 account** and **Manage runtimes** live at the bottom of the picker.
 
 **Usage** opens a separate level with the current report's account identity,
@@ -991,6 +991,12 @@ signed in. Account relay access still needs **Reachable from your phone**.
 **Enable Mobile** is the one way on. Turned on from this page with no phone
 paired yet, it shows the pairing code at once, which is the step a phone's
 instructions name; with a phone already paired, it only brings that phone back.
+**Get the phone app** stands under it whether Mobile is on or off, because the
+app has to be on the phone before a ten-minute code is any use. The row says the
+app is in testing and not in the App Store yet, shows the short address to open
+on the phone, and copies it. That address is a page on harnessdesk.app rather
+than a store link, so what it answers can change without a new HarnessDesk; it
+is written once, as `PHONE_APP_URL` in `PhoneApp.tsx`.
 With Mobile on, Show code displays a QR code that works once for
 ten minutes; New code creates another. Scan it from a phone on the same network,
 or, while Reachable from your phone is on, from anywhere: the row says which,
@@ -1795,7 +1801,8 @@ Customize’s **Declared by** filter selects Agent roles, while **Loaded by**,
 **Install for**, and **Which runtimes load it** describe runtimes.
 
 While a draft’s runtime starts, its composer row shows **Starting**;
-an unavailable runtime shows an **Unavailable** chip that opens its page in
+a runtime that is not on this Mac shows a neutral **Not installed** chip, and
+one that is there and fails a red **Not working** chip; either opens its page in
 Settings › Runtimes. Send stays disabled and its hover title explains why,
 including **Choose a working installation in Settings** after a failed version
 check. Ready drafts omit the readiness chip and keep the same typing prompt.
@@ -1815,17 +1822,23 @@ another client or a history source.
 Until a conversation on this desk, archived ones included, has finished a
 turn, a new draft opens on a welcome instead: **Welcome to HarnessDesk**, one line on what the desk is
 for, and a list of runtimes. Each runtime on the desk shows its state and its
-one next move (Sign in, or Use for a ready one that is not the draft's); the
+one next move (Sign in, Use for a ready one that is not the draft's, or for one
+that is not installed the commands that install it, each with Copy); the
 draft's own carries a **Selected** chip on its name's line (its hover names
 any runtime that is out of quota); each runtime installed on this Mac is a row with **Add**, and a runtime
 an Add makes is asked at once, its chip reading **Checking…** until it answers
 Ready or the reason it cannot run. Below it, the
 folder (**Working in storefront · Change**, or **Choose folder…**) and three
 examples (**Explain this project**, **Find and fix a failing test**, **Add a
-README**) that fill the text box without sending. While no runtime can run, the
+README**) that fill the text box without sending. Last, while the draft
+defaults to a new worktree, **Changes go to a separate copy, a new worktree,
+until you merge them.**: under everything else, so choosing a folder moves
+nothing on the page. While no runtime can run, the
 folder and examples give way to a line naming what would fix that, and Add
-reads **Add and use**; with no runtime on the desk and none installed, that
-line offers **Add a runtime…**. The welcome replaces the sign-in, plan-window and
+reads **Add and use**. On a Mac with no runtime installed, one that this
+build of HarnessDesk carries a copy of comes first, marked **Nothing to install**, and the line
+under the list is **See every runtime you can add, and how to install it: Add a
+runtime…**, which opens Settings › Runtimes › Add a runtime. The welcome replaces the sign-in, plan-window and
 unavailable panes described below until the desk has worked, and it never
 appears before the desk's conversation index has answered.
 
@@ -1873,8 +1886,12 @@ An ACP browser sign-in that has not answered after five minutes stops waiting
 and returns to its sign-in choices. The desk says the agent may still finish;
 that wait ending does not sign the agent out or cancel its own browser request.
 
+Opened for one runtime, the sign-in window ends when the account is there: its
+title becomes **Signed in to** the runtime and **Done** closes it, the one
+filled button of its footer.
+
 A runtime that can hold more than one account offers **Add another account**
-once signed in. Antigravity asks for a name first; an empty one gives
+once signed in, beside Done. Antigravity asks for a name first; an empty one gives
 “Antigravity 2”, “Antigravity 3” and so on. Each account is its own row over a
 folder of its own, keeps its own conversations, and is removed on its own:
 removal asks it to sign out and moves its folder to the Trash.

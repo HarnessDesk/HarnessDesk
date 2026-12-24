@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest'
 
-import { codeSpans, splitHealth, type Unavailable } from './health'
+import { codeSpans, plainWords, splitHealth, type Unavailable } from './health'
 
 const health = (message: string, remediation?: string): Unavailable => ({
   state: 'unavailable',
   reason: 'unknown',
   message,
   ...(remediation ? { remediation } : {}),
+})
+
+describe('plainWords', () => {
+  it('leaves the commands and takes the marks around them, for text that cannot set code', () => {
+    expect(plainWords('Install it with `brew install x` or `npm i -g x`.')).toBe('Install it with brew install x or npm i -g x.')
+    expect(plainWords('Nothing to set.')).toBe('Nothing to set.')
+  })
 })
 
 describe('splitHealth', () => {

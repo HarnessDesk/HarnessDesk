@@ -1,6 +1,7 @@
 import { UserIcon } from '../../components/Icons'
 import { FaceBadge } from '../ui/icon-tile'
 import { Button } from '../ui/button'
+import { CopyButton } from './CopyButton'
 import { Children, Fragment, createContext, createElement, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type FocusEventHandler, type HTMLAttributes, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
 
 import { READINESS_LABEL, type Readiness } from '../../lib/readiness'
@@ -211,6 +212,7 @@ const READINESS_TONE: Record<Readiness, Tone> = {
   signin: 'brand',
   limit: 'warning',
   broken: 'danger',
+  missing: 'neutral',
 }
 
 /** Whether any line of a chip's words is cut by its box right now. */
@@ -1615,6 +1617,14 @@ export const InlineParts = ({ children, className, wrap = true, actionHeight, ..
  */
 export const InlineName = ({ children, trail }: { readonly children: ReactNode; readonly trail?: ReactNode }) => (
   <InlineParts wrap={false} className="max-w-full align-bottom"><Clipped truncate className="min-w-0">{children}</Clipped>{trail}</InlineParts>
+)
+
+/** A command inside a sentence, with its own Copy beside it: the two stay on one line and never leave the row's width. */
+export const InlineCommand = ({ text, onCopyError }: { readonly text: string; readonly onCopyError?: () => void }) => (
+  <InlineParts wrap={false} className="max-w-full gap-1 align-baseline">
+    <CodeText as="code">{text}</CodeText>
+    <CopyButton text={text} label={`Copy ${text}`} onError={onCopyError} />
+  </InlineParts>
 )
 
 export const AccountMark = ({

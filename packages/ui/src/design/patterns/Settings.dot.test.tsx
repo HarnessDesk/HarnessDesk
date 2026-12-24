@@ -60,7 +60,8 @@ describe('Dot', () => {
     const dot = container.querySelector<HTMLElement>('[data-slot="dot"]')
     expect(dot?.dataset['variant']).toBe('navigation')
     expect(css).toMatch(/\.dot\[data-variant='navigation'\]\s*\{[^}]*width:\s*7px[^}]*height:\s*7px/s)
-    expect(css).toMatch(/\.dot\[data-variant='navigation'\]\[data-state='available'\]\s*\{[^}]*var\(--hd-sidebar-muted-foreground\)/s)
+    // Not added and not installed are the same outline: neither has anything to report yet.
+    expect(css).toMatch(/\.dot\[data-variant='navigation'\]\[data-state='available'\],\s*\.dot\[data-variant='navigation'\]\[data-state='missing'\]\s*\{[^}]*var\(--hd-sidebar-muted-foreground\)/s)
   })
 
   it('hangs a member’s presence off its tile’s corner, ringed in the ground the tile stands on', () => {

@@ -5,13 +5,14 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { sessionBrowserProfile, wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type GoalView, type Session } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type AgentTemplateInfo, type GoalView, type Session } from '@harnessdesk/protocol'
 
 import { seatAgentKey } from '../lib/agents'
 import { KeyboardHereContext, PaneProvider, StoreProvider } from '../state/context'
 import { emptyWorkbench } from '../state/workbench'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
 import { Conversation } from './Conversation'
+import { WELCOME_PITCH } from './FirstRunWelcome'
 import styles from './Conversation.module.css'
 import { TopBarProvider, TopBarOutlet, WorkDetailsOutlet } from '../panels/top-bar'
 import * as harness from '../preview/harness'
@@ -1337,7 +1338,7 @@ it('a refused local file entry consumes the link instead of falling through to b
 
 const installedTemplate = (key: string, name: string) => ({
   key, name, available: true, registered: false,
-  requires: { command: key, found: true },
+  requires: { command: key, found: true } as NonNullable<AgentTemplateInfo['requires']>,
 })
 
 it('offers two installed runtimes and registers each through the Add page path', async () => {
@@ -1689,6 +1690,23 @@ it('does not offer a registered runtime even when the scan has a stale unregiste
   render(store, null)
   await act(async () => {})
   expect(container.querySelector('[aria-label="Installed on this Mac"]')).toBeNull()
+})
+
+it.each([
+  ['browser', false],
+  ['apiKey', true],
+] as const)('says what is kept where before a %s sign-in', async (flow, keepsKey) => {
+  const info = harness.runtime('alpha', 'Alpha')
+  const { store } = rig(null, new Map(), {
+    runtimes: [{ ...info, capabilities: { ...info.capabilities, account: true } }],
+    activeRuntime: info.id,
+    accountsByRuntime: { [info.id]: { accounts: [], signInMethods: [{ id: flow, label: 'Sign in', flow }] } },
+  })
+  render(store, null)
+  await act(async () => {})
+  expect(container.textContent).toContain('your sign-in stays with it')
+  expect(container.textContent?.includes('A key you paste is kept by HarnessDesk on this Mac.')).toBe(keepsKey)
+  expect(container.textContent).not.toContain('never stores')
 })
 
 it('offers installed alternatives even while the selected runtime needs sign-in', async () => {
@@ -2239,6 +2257,20 @@ describe('the first-run welcome (#2346)', () => {
     expect(welcome()?.textContent).toContain('Working in repo')
   })
 
+  it.each([
+    ['a committed repository, whose first task gets a worktree', { git: { branch: 'main', sha: 'a'.repeat(40) }, repo: { root: '/repo', worktree: false } }, null, true],
+    ['a repository whose folder itself was chosen', { git: { branch: 'main', sha: 'a'.repeat(40) }, repo: { root: '/repo', worktree: false } }, { kind: 'existing', path: '/repo', branch: 'main' }, false],
+    ['a folder outside git', { git: null, repo: null }, null, false],
+  ])('says where the changes will be for %s', async (_name, facts, draftPlace, separate) => {
+    const workspace = { path: '/repo', name: 'repo', lastOpenedAt: 1, realPath: '/repo', checkoutRoot: '/repo', ...facts }
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, workspace, draftPlace } as never)
+    Object.assign(store, { worktreeStartingPoint: vi.fn(async () => null) })
+    render(store, null)
+    await act(async () => {})
+    expect(welcome()?.textContent).toContain('Working in repo')
+    expect(welcome()!.textContent!.includes('Changes go to a separate copy, a new worktree, until you merge them.')).toBe(separate)
+  })
+
   it('checks a runtime as soon as Add makes it, and says so until it answers', async () => {
     const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false })
     vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])
@@ -2389,7 +2421,7 @@ describe('the first-run welcome (#2346)', () => {
     await act(async () => buttons().find(button => button.textContent === 'Show')!.click())
     expect(adds()).toEqual(['Add Beta', 'Add Gamma'])
     const menu = document.querySelector('[role="menu"]')!
-    expect(menu.textContent).toContain('Add to check whether an agent is ready.')
+    expect(menu.textContent).toContain('Add to check whether a runtime is ready.')
     expect([...menu.querySelectorAll('[role="menuitem"]')].map(row => row.textContent?.trim())).toEqual(['Add Delta', 'Add Epsilon'])
   })
 
@@ -2401,6 +2433,102 @@ describe('the first-run welcome (#2346)', () => {
     expect(welcome()?.textContent).not.toContain('Or start from an example')
     expect(welcome()?.textContent).not.toContain('Choose folder…')
     expect([...welcome()!.querySelectorAll('button')].some(button => button.textContent === 'Add a runtime…')).toBe(true)
+  })
+
+  describe('on a Mac with no runtime installed', () => {
+    const missing = {
+      state: 'unavailable' as const, reason: 'notInstalled' as const,
+      message: 'Codex is not installed on this machine.',
+      remediation: 'Install it with `brew install codex` or `npm i -g @openai/codex`.',
+    }
+    /** What the host answers for a runtime whose program it carries: addable, and its own program is not here. */
+    const carried = (key: string, name: string) => ({ ...installedTemplate(key, name), requires: { command: key, found: false, carried: true } })
+    const open = async (templates: readonly ReturnType<typeof installedTemplate>[], over: Partial<AppSnapshot> = {}) => {
+      const { store } = rig(null, new Map(), {
+        historyLoaded: true, deskWorked: false, activeRuntime: runtimeId('codex'), health: missing, healthByRuntime: { codex: missing }, ...over,
+      })
+      vi.mocked(store.agentCatalog).mockResolvedValue(templates as never)
+      vi.mocked(store.addAgent).mockImplementation(async ({ template }) => runtimeId(template!))
+      store.selectRuntime = vi.fn(async () => {})
+      render(store, null)
+      await act(async () => {})
+      return store
+    }
+    const rows = () => [...welcome()!.querySelectorAll<HTMLElement>('[aria-label="Runtimes"] [data-slot="row"]')]
+
+    it('offers the one with nothing to install first, with its own button', async () => {
+      const store = await open([carried('beta', 'Beta'), { ...carried('gamma', 'Gamma'), available: false }])
+      expect(rows().map(row => row.querySelector('[data-slot="row-title"]')?.textContent)).toEqual([
+        expect.stringContaining('BetaNothing to install'), expect.stringContaining('Codex'),
+      ])
+      const add = rows()[0]!.querySelector<HTMLButtonElement>('button[aria-label="Add Beta"]')!
+      expect(add.textContent).toBe('Add and use')
+      expect(add.getAttribute('data-variant')).toBe('default')
+      expect(add.title).toBe('Add Beta to HarnessDesk. HarnessDesk comes with a copy of it, so there is nothing to install; it uses its own sign-in.')
+      // It is not on this Mac, so nothing here may say it is.
+      expect(container.textContent).not.toContain('nstalled on this Mac')
+      expect(welcome()?.textContent).not.toContain('Gamma')
+      await act(async () => add.click())
+      expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
+      expect(store.selectRuntime).toHaveBeenCalledWith(runtimeId('beta'), { remember: false })
+    })
+
+    it('promises nothing to install only when the host says this build carries the copy', async () => {
+      // Available without its program and without a copy: a build that carries none for this computer.
+      await open([{ ...carried('beta', 'Beta'), requires: { command: 'beta', found: false, carried: false } }])
+      expect(rows()).toHaveLength(1)
+      expect(welcome()?.textContent).not.toContain('Nothing to install')
+      expect(welcome()?.querySelector('button[aria-label="Add Beta"]')).toBeNull()
+    })
+
+    it('says Not installed in the neutral tone, on the page and in the composer', async () => {
+      await open([])
+      const chips = [...container.querySelectorAll<HTMLElement>('[data-slot="chip"][data-state="missing"]')]
+      expect(chips.map(chip => chip.textContent)).toEqual(['Not installed', 'Not installed'])
+      expect(chips[1]!.closest('[data-slot="composer-tools"]')).not.toBeNull()
+      expect(container.textContent).not.toContain('Not working')
+      expect(container.querySelector('[data-state="broken"]')).toBeNull()
+    })
+
+    it('says how to install once, each command as code with its own Copy', async () => {
+      const store = await open([])
+      const wrote = vi.fn(async (_text: string) => {})
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: wrote } })
+      try {
+        expect(container.textContent!.split('brew install codex')).toHaveLength(2)
+        expect(container.textContent).not.toContain('`')
+        const desc = rows()[0]!.querySelector('[data-slot="row-desc"]')!
+        expect(desc.textContent).toBe('Install it with brew install codex or npm i -g @openai/codex')
+        expect([...desc.querySelectorAll('code')].map(code => code.textContent)).toEqual(['brew install codex', 'npm i -g @openai/codex'])
+        for (const command of ['brew install codex', 'npm i -g @openai/codex']) {
+          await act(async () => desc.querySelector<HTMLButtonElement>(`button[aria-label="Copy ${command}"]`)!.click())
+          expect(wrote).toHaveBeenLastCalledWith(command)
+        }
+        expect(store.notice).not.toHaveBeenCalled()
+        expect(container.querySelector('[data-slot="composer-notice"]')).toBeNull()
+        expect(container.querySelector<HTMLButtonElement>('[aria-label="Send"]')!.title)
+          .toBe('Codex is not installed on this machine. Install it with brew install codex or npm i -g @openai/codex.')
+      } finally { vi.unstubAllGlobals() }
+    })
+
+    it('keeps the red word for one that is there and fails, and says what went wrong', async () => {
+      const failed = { state: 'unavailable' as const, reason: 'spawnFailed' as const, message: 'Codex stopped before it answered.' }
+      await open([], { health: failed, healthByRuntime: { codex: failed } })
+      expect(rows()[0]!.querySelector('[data-state="broken"]')?.textContent).toBe('Not working')
+      expect(rows()[0]!.querySelector('[data-slot="row-desc"]')?.textContent).toBe('Codex stopped before it answered.')
+    })
+
+    it('says what Add a runtime opens, and uses one word for the thing', async () => {
+      await open([carried('beta', 'Beta')])
+      expect(welcome()?.textContent).toContain('See every runtime you can add, and how to install it: Add a runtime…')
+      expect(welcome()!.textContent!.replace(WELCOME_PITCH, '')).not.toMatch(/\bagents?\b/i)
+    })
+
+    it('leaves the one with nothing to install out once a runtime can take the task', async () => {
+      await open([carried('beta', 'Beta')], { health: { state: 'ready' }, healthByRuntime: { codex: { state: 'ready' } } })
+      expect(welcome()?.textContent).toContain('Codex')
+      expect(welcome()?.textContent).not.toContain('Beta')
+    })
   })
 
   it('Add and use on a desk with no runtime makes the added one the draft runtime', async () => {

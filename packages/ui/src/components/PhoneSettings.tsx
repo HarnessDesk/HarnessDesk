@@ -1,5 +1,6 @@
 import { FeatureSettings } from './FeatureSettings'
 import { HarnessDeskMobileSection } from './HarnessDeskAccount'
+import { PhoneAppRow } from './PhoneApp'
 import { useSnapshot } from '../state/context'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneAlerts, type PhoneAlertsReason, type PhoneDeviceKind, type PhoneDeviceView, type PhoneLinkState, type PhoneRefusalReason, type PhoneRefusalView, type PhonePairing, type PhoneStartsView, type PhoneTier, type ScreenState } from '@harnessdesk/protocol'
@@ -538,6 +539,7 @@ export const PhoneSettingsSection = () => {
   const answered = useCallback(() => setCodeAsked(false), [])
   const asked = useCallback(() => setCodeAsked(true), [])
   return <><FeatureSettings feature="mobile" onTurnedOn={asked} />
+    <PhoneAppRow />
     {features?.mobile && !features.problem && <EnabledPhoneSettingsSection codeAsked={codeAsked} onCodeAsked={answered} />}
     <HarnessDeskMobileSection />
   </>

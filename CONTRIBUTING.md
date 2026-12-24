@@ -39,9 +39,10 @@ contracts execute `/bin/zsh`. These tests use scripted agents and local remotes.
 
 Account, Git publication and phone access are separate host services. Account
 requests use the desktop's encrypted storage and system-browser opener; local
-phone pairing is opt-in through `HARNESSDESK_PHONE_LINK=1` and appears in
-Settings › Phone without an account link. Lead is opt-in through
-`HARNESSDESK_LEAD=1`; a host below its runtime floor reports it unavailable.
+phone pairing is a switch in Settings › Mobile and needs no account link. Lead
+is a switch in Settings › Lead; a host below its runtime floor reports it
+unavailable. `HARNESSDESK_PHONE_LINK=1` and `HARNESSDESK_LEAD=1` set only what a
+desk starts with before the person has chosen.
 See [data boundaries](docs/data-boundaries.md) for each service's requests and
 retained state, and [architecture](docs/architecture.md#the-git-gateway) for the
 publication engine. Use isolated homes, placeholder identities and local
@@ -221,7 +222,7 @@ entries use non-recording dev-server timings. The planner cuts the
 suite by topic, and each job is named for what it runs (`TOPICS` in
 `script/ci-browser-shards.mjs`; a spec no topic claims runs under "Other
 screens"). It caps the PR matrix at twelve hosted shards, plus one for each idle
-Linux machine of our own, and the full recording matrix at twenty. The browser
+Linux machine of our own after the first, which starts the Mac VM, and the full recording matrix at twenty. The browser
 plan tests check the 25-minute planned wall-time budget for both.
 
 Non-recording browser shards share one build of `preview.html`, `design.html`,

@@ -7,6 +7,7 @@ import { accountsOnRuntime, hasCompletedTurn, isBlocking, readinessOf, readyInst
 // Keys of a full record, so a state added later is a compile error here.
 const STATES = Object.keys({
   broken: true,
+  missing: true,
   signin: true,
   limit: true,
   available: true,
@@ -53,8 +54,17 @@ describe('readinessOf', () => {
   })
 
   it('puts a broken host ahead of a missing credential', () => {
-    const health = { state: 'unavailable', reason: 'notInstalled', message: 'no binary' } as const
+    const health = { state: 'unavailable', reason: 'spawnFailed', message: 'would not start' } as const
     expect(readinessOf({ registered: true, health, account: noAccount })).toBe('broken')
+  })
+
+  it('calls an agent whose program is not on this machine missing, not broken', () => {
+    const health = { state: 'unavailable', reason: 'notInstalled', message: 'no binary' } as const
+    expect(readinessOf({ registered: true, health, account: noAccount })).toBe('missing')
+    expect(isBlocking('missing')).toBe(true)
+    for (const reason of ['unreadable', 'versionTooOld', 'spawnFailed', 'crashed', 'unknown'] as const) {
+      expect(readinessOf({ registered: true, health: { state: 'unavailable', reason, message: 'there, and not running' }, account })).toBe('broken')
+    }
   })
 
   it('asks for a sign-in when no identity is present', () => {
@@ -173,7 +183,7 @@ describe('isBlocking', () => {
 
   it('answers for every state', () => {
     const answers = Object.fromEntries(STATES.map((state) => [state, isBlocking(state)]))
-    expect(answers).toEqual({ broken: true, signin: true, limit: true, available: false, ready: false, unknown: false, starting: false })
+    expect(answers).toEqual({ broken: true, missing: true, signin: true, limit: true, available: false, ready: false, unknown: false, starting: false })
   })
 
   // The nav dot asks `isBlocking(worstReadiness(...))` and the Runtimes page
@@ -220,7 +230,7 @@ describe('an agent that has completed a turn', () => {
 
   it('still says what the agent reports now: dead, signed out or out of credit', () => {
     const dead = { state: 'unavailable', reason: 'notInstalled', message: 'no binary' } as const
-    expect(readinessOf({ registered: true, health: dead, account: null, completedTurn: true })).toBe('broken')
+    expect(readinessOf({ registered: true, health: dead, account: null, completedTurn: true })).toBe('missing')
     expect(readinessOf({ registered: true, health: { state: 'ready' }, account: noAccount, completedTurn: true })).toBe('signin')
     expect(readinessOf({ registered: true, health: { state: 'ready' }, account, completedTurn: true, usage: [report('weekly', { lanes: [lane({ id: 'weekly', usedPercent: 100 })] })] })).toBe('limit')
   })

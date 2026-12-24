@@ -246,6 +246,31 @@ test('the catalogue reports availability from this machine, not from hope', asyn
   assert.ok(cursor.requires?.installCommand)
 })
 
+test('a template says whether this build carries the program it drives', async (t) => {
+  // `available` is the bridge being here and the program not being required. A build without a copy for this
+  // computer answers that too, and "nothing to install" would be untrue there.
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = new AgentRegistryStore(join(dir, 'agents.json'))
+  const templates = async (copy: { path: string; version: string } | null) => {
+    const directory = new AgentDirectory({
+      store,
+      build: (config) => new FakeRuntime({ id: config.id as RuntimeId, name: config.name }),
+      usageFor: () => null,
+      which: async () => null,
+      installs: new InstallService({ stateDir: dir, store, embeddedCopy: () => copy, locate: { env: { PATH: '' }, home: dir, exists: () => false, probe: async () => null } }),
+    })
+    return new Map((await directory.templates(new Set())).map((entry) => [entry.key, entry] as const))
+  }
+
+  const carrying = await templates({ path: '/Applications/Desk.app/copy/claude', version: '2.1.334' })
+  assert.deepEqual([carrying.get('claude-code')?.available, carrying.get('claude-code')?.requires?.found, carrying.get('claude-code')?.requires?.carried], [true, false, true])
+  assert.equal(carrying.get('cursor')?.requires?.carried, false, 'a bridge that ships no program carries none')
+
+  const without = await templates(null)
+  assert.deepEqual([without.get('claude-code')?.available, without.get('claude-code')?.requires?.found, without.get('claude-code')?.requires?.carried], [true, false, false])
+})
+
 test("DeepSeek Harness is a template: its own ACP server, the key it keeps in its own store", async (t) => {
   // It could not be one while the only ACP server worth using was ours and
   // needed a machine-specific --config. DSH now ships its own, which takes a

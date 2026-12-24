@@ -87,6 +87,7 @@ export {
   MetaList,
   DescLines,
   DescLine,
+  InlineCommand,
   InlineName,
   InlineParts,
   DetailMark,

@@ -571,12 +571,13 @@ const WorktreeDialogs = ({ which, onClose }: { which: 'remove' | 'bring back'; o
 /**
  * Sign-in on a roster of its own: every state the dialog draws is one scene
  * of `signin-fixture.ts`, and each scene opens on the agent that shows it.
+ * "On its own" is the window a runtime's own Sign in opens: no roster.
  */
 const SignInPreview = ({ scene, onClose }: { scene: SignInScene; onClose: () => void }) => {
   const own = useMemo(() => previewStore(signInSeed(scene)), [scene])
   return (
     <StoreProvider store={own}>
-      <SignIn runtime={SIGN_IN_SELECTED[scene]} roster onClose={onClose} />
+      <SignIn runtime={SIGN_IN_SELECTED[scene]} roster={scene !== 'connected, on its own'} onClose={onClose} />
     </StoreProvider>
   )
 }

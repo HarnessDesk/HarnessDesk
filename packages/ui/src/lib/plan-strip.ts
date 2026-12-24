@@ -72,7 +72,7 @@ export type StripAnchor =
 export interface StripAside {
   readonly runtime: RuntimeId
   readonly info: RuntimeInfo
-  /** "Sign in needed", "Not working", "No usage reported". */
+  /** "Sign in needed", "Not working", "Not installed", "No usage reported". */
   readonly detail: string
 }
 
@@ -249,7 +249,7 @@ const entryFor = (info: RuntimeInfo, input: StripInput): Entry => {
     // told us what it has left is not an agent to ask for a password.
     needsSignIn: state === 'signin' && meters.length === 0,
     detail:
-      state === 'signin' || state === 'broken' ? READINESS_LABEL[state] : 'No usage reported',
+      state === 'signin' || state === 'broken' || state === 'missing' ? READINESS_LABEL[state] : 'No usage reported',
   }
 }
 
