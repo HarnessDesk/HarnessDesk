@@ -68,7 +68,7 @@ test('a lock is left over when its number means another process now, and only wh
     ['another container, this boot', { ...same, space: 'container-1' }, now],
     ['another container, which says another boot', { ...was, space: 'container-1' }, now],
     ['another machine from the same image, both over the network', { ...was, localDisk: undefined }, now, { disk: false }],
-    ['another machine from the same image, on this one\'s disk over the network', { ...was, localDisk: undefined }, now],
+    ['another machine from the same image, which has the folder from this file server over the network', { ...was, localDisk: undefined }, now],
     ['another machine from the same image, whose disk this one has over the network', was, now, { disk: false }],
     ['a lock from before locks said this', undefined, now],
     ['a start that is none', 'boot-1', now],
@@ -80,7 +80,7 @@ test('a lock is left over when its number means another process now, and only wh
     ['no tick', { ...was, tick: undefined }, now],
     ['an empty tick', { ...same, tick: '' }, now],
     ['a tick that is a number', { ...same, tick: 80 }, now],
-    ['a disk that is text', { ...was, localDisk: 'true' }, now],
+    ...[undefined, null, false, 'true', 1, {}, [true]].map((localDisk): [string, unknown, Look] => [`a disk that is ${JSON.stringify(localDisk)}`, { ...was, localDisk }, now]),
     ['a machine that does not say', was, null, { mine: null }],
   ]
   for (const [why, start, number, here] of kept) {
