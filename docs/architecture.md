@@ -807,7 +807,7 @@ and fallback commands), `credentials.json`, `usage.sqlite` (the spend ledger),
 `sessions.sqlite` (the conversation index, turn metadata, items and search),
 `sessions-YYYY-MM-DD.sqlite` (the newest three daily snapshots),
 `transcripts/` (legacy files retained after the list-only seed),
-`plugins/`, `worktrees/`, `chats/` (the default location for fresh per-conversation
+`plugins/`, `plugin-store/` (the values each plugin keeps for each project), `worktrees/`, `chats/` (the default location for fresh per-conversation
 folders when no project is chosen), `logs/` (`host.ndjson`, set aside at 10 MB as `host.1.ndjson` and `host.2.ndjson`),
 `audit.ndjson`, `run/` (`tools.sock`), `accounts.json`, `archive.json`,
 `names.json`, `session-picks.json` (the model and effort each conversation's

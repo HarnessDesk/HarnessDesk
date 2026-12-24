@@ -65,8 +65,18 @@ token-gated loopback connection as everything else, for the plugin that made
 them. `jobs/start` and `artifacts/read` act as the person who holds that
 connection's token, for any installed plugin that is turned on, naming it as
 the panel that asks. Jobs and artifacts add no network request of their own: a job reaches
-the network only through the plugin's granted `ctx.http`, as any plugin call
-does.
+the network only through the plugin's granted `ctx.http` and `ctx.binary`, as any
+plugin call does. Both send what the plugin wrote to a host its manifest names
+and its install review showed; `ctx.binary` carries bytes, up to 64 MB each way.
+
+A plugin with the `storage` permission can also keep small values of its own
+between runs. They are in `plugin-store/` in the same state folder: one folder
+for each plugin and one file for each project, readable only by the account
+that runs the desk, in plain text and up to 4 MB. No call gives them to
+another plugin, an agent or the window, nothing sends them anywhere, and
+uninstalling the plugin removes them. They are files, so an open project that
+contains the state folder, such as the home folder, contains them too. A file
+that cannot be read is copied aside beside it before a new one is started.
 
 ## Insight observations
 
@@ -190,7 +200,9 @@ of the same plugin; that install's review names them before you agree to it.
 The host uses a secret only to sign a request the plugin asked for, to a host
 in the plugin's network grant (and in the secret's pinned hosts, when it has
 them), over `https:` unless it is to this machine's loopback address; that
-request goes where the plugin sends it and nowhere else. A Google
+request goes where the plugin sends it and nowhere else. The value goes in the
+`Authorization` header, or in the one header or query parameter the plugin's
+manifest names for it, which the install sentence says. A Google
 service account key adds one request of the host's own: the host exchanges a
 signed assertion for an access token at the key's token endpoint (by default
 `oauth2.googleapis.com`), sending the account's email, the scopes the plugin
@@ -1138,8 +1150,16 @@ A phone that comes while the desk is not connected may say it can wait
 (`RelayHeaders.wait` in `packages/contract/src/relay.ts`). The relay then keeps
 its socket instead of closing it, and announces it to the desk the moment the
 desk connects, exactly as a phone arriving then would be. While it waits, the
-relay tells that phone only whether a desk is connected (`away`, `here`),
-nothing else about it, and the desk sends and receives nothing new.
+relay tells that phone only whether a desk is connected (`away`, `here`) and,
+when the relay saw the desk's connection end, when that was (`since`, by the
+relay's own clock), nothing else about it, and the desk sends and receives
+nothing new.
+
+So that a computer that is off can be called offline, and since when, the relay
+keeps two times for each desk: when it last connected, and when the relay last
+saw its connection end. They hold no content and no address. They are told to
+that desk's own account: its signed-in pages, and its linked phones as `since`
+above. Removing the computer from the account deletes both.
 
 The relay is also how the desk hears of account changes, since nothing reads the
 account on a timer. When the account ends a phone's link, the relay closes that
@@ -1177,7 +1197,8 @@ holds no key, token or account detail. Interrupted approvals are cleaned up on
 Cancel or startup using the desk key, best effort.
 
 **Retention:** the cloud keeps the account's desk registration and phone-link
-revocation records; signing out revokes this desk and its links rather than
+revocation records, and the relay keeps the two connection times above for each
+desk until the next ones replace them or the computer is removed; signing out revokes this desk and its links rather than
 deleting the cloud account. Settings › Mobile can unlink a phone; Settings › Account can sign out
 of HarnessDesk. Sign-out clears the local key, token and cached account
 identity and drops any account read waiting to retry; it keeps the record id
@@ -1203,6 +1224,52 @@ phone off closes the relay connection.
 Signing in does not enable hosted execution or work synchronization, and opens
 no relay connection until Reachable from your phone is turned on. Local phone
 pairing and agent/provider connections have their own boundaries above.
+
+## Planned, not built yet: a sealed list of recent Runs
+
+**The app does not do this today.** It has no switch for it and sends nothing,
+and our service has no place to keep it. Only the format exists, in
+`packages/crypto/src/page.ts`, and nothing uses it. This section says what the
+list will be allowed to hold, before anyone builds the rest.
+
+**What it is for:** reading on your phone how the last Runs went while the
+computer is off. It will be off until you turn it on, with a switch of its own,
+and will need a signed-in HarnessDesk account with Reachable from your phone on.
+
+**What it will hold:** the format's version, the time it was made and, for at
+most 50 Runs that ended or changed in the 30 days before that: the Run's id,
+title (at most 80 characters) and project name (at most 60, never its path); its
+state, start and end; why it ended, from a fixed list of reasons; how many checks
+passed, failed or did not run; how many reviews approved or asked for changes;
+and whether it waits on you. A title is free text and holds whatever was typed
+into it. Nothing else will be in it: no conversation, code, diff, output, file
+name, path, branch, account, cost or model name.
+
+| Request | What it will carry | When |
+| --- | --- | --- |
+| Write the list | The desk's token and the sealed list | When a Run ends or its state changes, at most every five minutes; at once after a phone is paired or removed |
+| Read the list, from a phone | An authorization for that phone, that computer and that account, checked against the live link | When the phone shows a computer that is not connected |
+| Delete the list | The desk's token | When the switch is turned off, repeated until the service confirms |
+
+**Who will be able to open it:** only phones paired with that computer, allowed to
+read there and linked to the same account. The computer will seal each list under
+a new key, seal that key separately for each of those phones, and sign the whole.
+Our service will hold no key that opens it, and cannot recover it for you: the
+original is on your computer. A browser or an assistant will never be given a key.
+
+**What our service will see:** which computer has a list and which account it
+belongs to; which phones it is for, with a key number for each; the format's
+version and a counter, so how many lists were made; which of four padded sizes it
+is; and when it is written, read and deleted, and from which address. The service
+could hold back a new list, so the phone will always show when the list was made.
+
+**Retention:** one list per computer, replaced each time. It will be deleted when
+you turn the switch off, remove the computer or delete the account. 30 days after
+it was written it will no longer be served, and then it will be deleted, so a Run
+on it can be up to 60 days old. Signing out everywhere will not delete it, but
+your phones cannot fetch it until they sign in again. The computer will say it is
+deleted only when the service answers that there is none. A phone you removed can
+still open the lists made for it before that.
 
 ## Local provenance
 

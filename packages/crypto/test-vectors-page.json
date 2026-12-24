@@ -1,0 +1,27 @@
+{
+  "note": "Seeds are filled bytes: desk=0x01*32, phones=0x02*32 and 0x03*32, their push keys=0x07*32 and 0x08*32, random=0x09*32. The sealed text is zeros after its length and content, so the page is given up to there and as a hash.",
+  "deskPub": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+  "sequence": "258",
+  "text": "{\"v\":1,\"title\":\"Fix the été build\"}",
+  "phones": [
+    {
+      "id": "6a3803d5f059902a1c6dafbc9ba47292",
+      "kid": 1,
+      "salt": "14e687d5bb6d4237d54a3da9b64e64f94b97b2604a44f7d3231bcbf1dccd3dfa",
+      "wrappingKey": "9ae0866e65bdc23af0f760547ce713648bff75c3c09fabadf8d2d2e5d08c42cd"
+    },
+    {
+      "id": "b62e867fa2f33afe62d5d6b1642e1621",
+      "kid": 4,
+      "salt": "3db50b172e9b9cda50cbd3c22ed4c46d85d81cd8241b9073585bd2f6ae5ce86e",
+      "wrappingKey": "b4e0fa037da2d51d0a6f06b3bb84987cd8e52cee4e2f74aebc3b87274a27fcf2"
+    }
+  ],
+  "beforeSealedText": "484450470134750f98bd59fcfc946da45aaabe933b0000000000000102026a3803d5f059902a1c6dafbc9ba47292000000018d385c67692946d84d98cebe0a5bba98cc0c99e61f0c6299c3bdce7f86e5102b4fc9c965b0db84407d8e5c3602f69ae80278210d5f9fc373e37fb130b62e867fa2f33afe62d5d6b1642e1621000000049f5e45badceb5f9800ca38ad3ba4b4523bca747ae6238fd386949f2536e9d29540810e0da857843ce10470cb07f7779a3bcd6c0b7cbccaf1363689a500004010",
+  "sealedTextStart": "df785d636a5e14ea4fdeb3da62d601222b8553a74bddca5e7adaca5082ea9f32dc125e7aabeaa2cce84cd9b2cb77c4140394da962c43d13b84570c37933e65f1",
+  "sealedTextTag": "1c6dd3389680161dc6fd328854c8efd8",
+  "signature": "767d34a62fd8f23ea207269360e1bf2507bffd2b63a1098aab58f67c7a6b807b49fed3f2c21d317f8c2e3fdaece67a519b5fb2af4dfb94d8c725da9704fcc107",
+  "digest": "191ea7140f9c7f625db94b4b7955dcfa75bde07ee2145598be9acd3c96c54e53",
+  "length": 16658,
+  "pageSha256": "361808a889aa5f8410a6ecce3ad9d69e9b8a8bc64f9de1340b783191d737368f"
+}

@@ -10761,6 +10761,11 @@ The doubts that answered "hosted" still do. The count stops at 18:00 Pacific by
 default (`SELF_HOSTED_UNTIL`), an hour before the machines switch off, because a
 browser shard starts later in a run and takes longer than the old two jobs did.
 
+*Amended 2026-12-24:* the first idle machine starts the hosted Mac VM instead of
+taking a shard. That job only asks for the VM and follows its log, yet it once
+waited 25 minutes in the hosted queue for tests that took under six. With no
+machine idle it stays on a hosted one.
+
 - **Rejected:** a hand-written list of specs per job. It goes out of balance
   with the next spec and lets a new one go unrun; a spec no topic claims runs
   under "Other screens".
@@ -10815,3 +10820,34 @@ and no other permission implies, for the list as well as the action.
 - **Rejected:** letting a phone store an API key, sign an agent out or replace a
   working sign-in. Each can be done on the machine, and a lost phone should not be
   able to.
+
+## The relay says since when a desk has been away — 2026-12-23
+
+A phone or a page asked about a computer that was off could say only "offline".
+Nothing recorded when the desk had last been there, so no surface could say
+"last connected at 11:42", and an assistant asked to start work could not tell a
+computer asleep for a minute from one gone for a week.
+
+The relay room is the only thing that sees a desk connect and leave, so it keeps
+two times in its own storage: when its desk last connected, and when it last saw
+that connection end. `away` carries the second as `since` (`RelayToPhone`),
+optional, so a phone or a relay that predates it loses nothing. The account
+service can ask the room for both, with a request signed by the secret the two
+already share.
+
+- **Only what the relay saw.** A leave is reported only when it is not older than
+  the last connect. A room that lost a desk without seeing it go (the runtime
+  restarted) has no time to give and gives none: the surface then says "last
+  connected at", never an invented "offline since".
+- **The relay's clock, said as the relay's.** `since` is not the desk's word and
+  says nothing of what the desk was doing.
+- **Two times, not a history.** Each replaces the last. Rejected: a log of
+  connections (a record of when a person's computer was on is more than "is it
+  there now" needs), and the desk reporting its own last-seen to the account (a
+  desk that is off cannot report, which is the case that matters).
+- **Presence is not a queue.** Knowing a desk is away is the whole of it: nothing
+  is held for the desk's return. A start is sent to a desk that is there, with
+  its key, or it is not sent; the person's draft stays on their own device.
+  Rejected: the service keeping a request until the desk comes back (the desk
+  gives no preview while it is off, so the person would agree to nothing they
+  could read, and a start hours later is unattended in all but name).

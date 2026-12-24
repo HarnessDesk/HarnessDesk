@@ -123,7 +123,8 @@ The promises come in two kinds:
 ### What it does not protect
 
 - **A granted permission is real power.** A plugin granted `shell: true` can
-  run programs as you. One granted `workspace.write` can change your
+  run programs as you. One whose grant names its programs can run only those,
+  but what they go on to start is theirs. One granted `workspace.write` can change your
   checkout. One granted `browser` drives a browser, which can open the files
   your account can read. Isolation makes sure a plugin gets *only* what it
   was granted. It does not make a broad grant safe. Read what a plugin asks
@@ -210,8 +211,8 @@ one plugin, from its installed directory, and refuses to load a second.
 
   Not even the search path, home or proxy: since
   [layer 4](#4-capabilities-are-served-not-handed-over) the host serves the
-  plugin's files, network and programs, and the programs `ctx.shell` starts
-  get those variables from the host. A process never inherits the host's
+  plugin's files, network and programs, and the programs `ctx.shell` and
+  `ctx.programs` start get those variables from the host. A process never inherits the host's
   environment, so a token the host was started with does not reach plugin
   code. `NODE_OPTIONS` is never passed.
 - **No sharing between plugins:** each process has its own kernel, module
@@ -385,9 +386,13 @@ to have signed (`ctx.http.fetch(url, { auth: { secret } })`) is checked,
 signed and made in the host: the secret must be declared, the host must be
 in the network grant and in the secret's pinned hosts if it has any, the
 request must go over `https:` (or to a loopback address), and only then is the
-stored value read. The header is built there, the request does
+stored value read. The credential is put there in `Authorization`, or in the
+header or query parameter the declaration names, the request does
 not follow a redirect, and the answer the plugin gets has the credential
-replaced with `[secret]` wherever it appears. `ctx.secrets.describe` answers
+replaced with `[secret]` where it appears as it is, escaped or in base64. An
+answer in a compression the host cannot undo is refused, since it could not be
+searched. What keeps a secret is the hosts it may be sent to, not the search.
+`ctx.secrets.describe` answers
 whether a secret is set, whose it is and its role; the value crosses to the
 plugin process only through `ctx.secrets.read`, for a secret whose declaration
 asks for it with `read: true`.
@@ -600,6 +605,25 @@ from everything but its own plugin process.
   plugin at once, and a call keeps its place until its handler has ended,
   not only until it is answered, so reloading the page frees none. Past
   that, a call is answered "busy".
+- **Its plugin's artifacts, to show.** An artifact its own plugin kept has an
+  address on the page's origin. The desk looks it up under the plugin whose
+  session asked, so another plugin's reads as missing; it needs `artifacts`
+  in `proposedApi` as `ctx.artifacts` does; and the plugin's grant and state
+  are checked again for each piece, so one turned off part way serves no
+  more. It is served as data: its content policy admits no script and
+  sandboxes it, and anything but a picture, video, sound or JSON is plain
+  text or bytes.
+- **A question to the person.** A page may ask for one of its plugin's own
+  commands to be run, if the manifest names it in `appCommands`. The page
+  gives the name and the argument, and nothing else in the question is its
+  own: the desk draws it over the page, with the sentence the manifest
+  declares, the command and the whole argument. The host checks the grant
+  when it is asked and again when it is answered, and never takes a standing
+  "act without asking" for a page. The desk asks only just after a person
+  pressed something in the page, which it reads from the input the page was
+  given and not from the page; each press asks once, so a page cannot ask
+  over and over. The answer that runs it does nothing for the first moment
+  the question is up, so a press meant for the page is not taken for a yes.
 
 **What the page cannot do:**
 - **Reach the network.** Every request that is not to its own origin is
@@ -630,7 +654,8 @@ from everything but its own plugin process.
   the desk's own record, never a name the plugin gives itself. The page
   cannot set a badge, a count or a colour on its row, and it
   cannot draw or imitate a consent ask: while the desk asks, the page is
-  dimmed and takes no input.
+  dimmed and takes no input. It hears only whether its command ran, or why
+  it did not.
 
 **The bridge adds no authority.** A method a page calls runs in its plugin's
 process, with that plugin's grants, checked at the point of use like every
@@ -681,11 +706,18 @@ says it opens in the HarnessDesk app.
 | Slash commands | — | plugin process | pipe | lease (actor *person*) |
 | Panels and UI blocks | `ui.contribute` | renderer, as data | pipe | — |
 | The plugin's own page | `app` | a sealed web view on the plugin's own origin ([below](#a-plugins-own-screen)) | the page's port, bound to its plugin by the desk | — |
+| A page's artifacts (proposed) | `app`, and `app` and `artifacts` in `proposedApi` | host, which serves them on the page's own origin | the session the page runs in, bound to its plugin by the desk | — |
+| A command a page asks for (proposed) | `appCommands`, naming it, with `app`, and `app` in `proposedApi`; then the person's yes, each time | plugin process, as the person's command | the page's port, bound to its plugin by the desk | none |
 | `ctx.app` (proposed) | `app`, and `app` in `proposedApi` | plugin process, answering its own page | pipe | none: its capability calls run in the open workspace, for no conversation |
 | `ctx.workspace` | — | host, as data | pipe | lease's checkout, else the open workspace |
 | `ctx.fs` | `workspace.read` / `write` | host | pipe | lease's checkout, else the open workspace |
+| `ctx.fs` bytes and folders, `ctx.files` (proposed) | `workspace.read` / `write`, and `files` in `proposedApi` | host | pipe | lease's checkout, else the open workspace |
+| `ctx.fs` in a job's own folder (proposed) | `storage`, and `files` in `proposedApi` | host | pipe | the lease of the running job, which names the folder (required) |
+| `ctx.store` (proposed) | `storage`, and `store` in `proposedApi` | host, in its data folder | pipe, as the plugin whose data it is | the project of the lease's checkout, else of the open workspace |
 | `ctx.http` | `network.hosts` | host | pipe | — |
-| `ctx.shell` | `shell` | host | pipe | lease's checkout, else the open workspace |
+| `ctx.binary` (proposed) | `network.hosts`, and `binary` in `proposedApi`; with `auth`, `secrets` in `proposedApi` too | host, which measures the body before it is decoded and the answer as it arrives | pipe | none; a running job's Stop ends its requests, as it does for `ctx.http` |
+| `ctx.shell` | `shell`, whole or naming the program | host, which finds a named program on its own PATH | pipe | lease's checkout, else the open workspace |
+| `ctx.programs` (proposed) | `shell`, as for `ctx.shell`; each variable it sets, when the grant names programs; `storage` for a job's own folder; and `programs` in `proposedApi` | host, which sends the output to the call that asked for it | pipe | lease's checkout, else the open workspace; the lease of the running job, for that job's own folder (required) |
 | `ctx.browser` | `browser` | host's browser, a page per plugin and profile | pipe | lease (required) |
 | `ctx.editor` | `editor` | host's editor plane | pipe | — |
 | `ctx.team` | `team` | host's team engine | pipe | lease (required) |
