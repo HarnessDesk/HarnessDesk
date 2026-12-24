@@ -221,7 +221,7 @@ entries use non-recording dev-server timings. The planner cuts the
 suite by topic, and each job is named for what it runs (`TOPICS` in
 `script/ci-browser-shards.mjs`; a spec no topic claims runs under "Other
 screens"). It caps the PR matrix at twelve hosted shards, plus one for each idle
-Linux machine of our own, and the full recording matrix at twenty. The browser
+Linux machine of our own after the first, which starts the Mac VM, and the full recording matrix at twenty. The browser
 plan tests check the 25-minute planned wall-time budget for both.
 
 Non-recording browser shards share one build of `preview.html`, `design.html`,

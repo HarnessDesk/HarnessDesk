@@ -17,17 +17,22 @@ const job = (name) => {
   return match[1]
 }
 
-test('only as many browser shards as we have idle machines leave the hosted ones, decided in the input-selection job', () => {
+test('our idle machines start the Mac VM, then take one browser shard each, decided in the input-selection job', () => {
   assert.doesNotMatch(workflow, /^  runners:$/m)
   const changes = job('changes')
   assert.ok(changes.indexOf('id: own') < changes.indexOf('id: paths'), 'the plan is made with the count in hand')
   assert.match(changes, /own_machines: \$\{\{ steps\.own\.outputs\.idle \}\}/)
   assert.match(changes, /CI_OWN_MACHINES: \$\{\{ steps\.own\.outputs\.idle \}\}/)
-  assert.equal(workflow.match(/self-hosted/g).length, 1, 'one job may name our machines')
+  assert.equal(workflow.match(/self-hosted/g).length, 2, 'two jobs may name our machines')
   const expression = job('ui-system-browser').match(/^    runs-on: \$\{\{ (.*) \}\}$/m)[1]
   const machine = (index, own) => runInNewContext(expression, { matrix: { shard: { index } }, needs: { changes: { outputs: { own_machines: own } } }, fromJSON: JSON.parse })
   for (const none of ['0', '', undefined]) assert.equal(machine(1, none), 'ubuntu-latest')
   assert.deepEqual([1, 2, 3, 4].map(index => machine(index, '3') === 'ubuntu-latest'), [false, false, false, true])
+  assert.match(changes, /own_mac_launch: \$\{\{ steps\.own\.outputs\.mac \}\}/)
+  const launch = job('mac-vm').match(/^    runs-on: \$\{\{ (.*) \}\}$/m)[1]
+  const launcher = own_mac_launch => runInNewContext(launch, { needs: { changes: { outputs: { own_mac_launch } } }, fromJSON: JSON.parse })
+  for (const none of ['false', '', undefined]) assert.equal(launcher(none), 'ubuntu-latest')
+  assert.deepEqual([...launcher('true')], ['self-hosted', 'azure-linux'])
 })
 
 test('a machine that is off, busy, near its stop or asked by a fork counts as none', t => {
@@ -43,12 +48,13 @@ test('a machine that is off, busy, near its stop or asked by a fork counts as no
     assert.equal(run.status, 0, run.stderr)
     return readFileSync(output, 'utf8').trim()
   }
-  assert.equal(idle('echo 3'), 'idle=3')
-  assert.equal(idle('return 1'), 'idle=0')
-  assert.equal(idle('echo nonsense'), 'idle=0')
-  assert.equal(idle('echo 3', { HEAD_REPOSITORY: 'fork/desk' }), 'idle=0')
-  assert.equal(idle('echo 3', { RUNNER_STATUS_TOKEN: '' }), 'idle=0')
-  assert.equal(idle('echo 3', { SELF_HOSTED_UNTIL: '0900' }), 'idle=0')
+  assert.equal(idle('echo 3'), 'mac=true\nidle=2', 'the first idle machine starts the Mac VM and no browser shard counts on it')
+  assert.equal(idle('echo 1'), 'mac=true\nidle=0')
+  assert.equal(idle('return 1'), 'mac=false\nidle=0')
+  assert.equal(idle('echo nonsense'), 'mac=false\nidle=0')
+  assert.equal(idle('echo 3', { HEAD_REPOSITORY: 'fork/desk' }), 'mac=false\nidle=0')
+  assert.equal(idle('echo 3', { RUNNER_STATUS_TOKEN: '' }), 'mac=false\nidle=0')
+  assert.equal(idle('echo 3', { SELF_HOSTED_UNTIL: '0900' }), 'mac=false\nidle=0')
   assert.match(block, /\.status == "online" and \.busy == false/)
 })
 
