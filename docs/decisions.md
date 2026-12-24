@@ -10869,6 +10869,14 @@ one. What comes back is what a locked host can do.
   is shown.
 - **It runs the installed command, never an archive's own path,** so a newer
   archive that takes its place is what starts next.
+- **A cut in the power leaves nothing for its person to repair.** A host that ends
+  without closing leaves `desk-writer.lock` with its process number, and the next
+  boot gives the same low numbers out again, so a host could be refused by its own
+  old lock at every boot. On Linux the lock now also says which boot and which start
+  of a process took it, and it is left over once its number means another process.
+  Whatever cannot be told counts as running. That includes a process on another
+  machine or in another container, which cannot be seen, so a host whose container
+  was killed may still need the lock removed by hand.
 - **Rejected:** turning it on at install. A program that starts by itself on
   somebody's server is theirs to ask for.
 - **Rejected:** starting a host that failed again and again. It would come back
