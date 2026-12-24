@@ -9,7 +9,7 @@ You run agents, and you will never read this repository's source.
 
 | | |
 | --- | --- |
-| [getting-started.md](getting-started.md) | Install an agent — or three — sign in, run a first session; keyboard; troubleshooting |
+| [getting-started.md](getting-started.md) | Install the app and an agent — or three — sign in, run a first session; work from your phone, or from Codex or Claude; keyboard; troubleshooting |
 | [interface.md](interface.md) | Every window surface, including Account, Phone, Git records and the optional Lead conversation |
 | [cli.md](cli.md) | The `harnessdesk` command line: installing it from the app's menu, and every command, flag, `--json` shape and exit code — generated from the command table by `pnpm cli:doc` |
 | [agents.md](agents.md) | Who does the work: an Agent's brief, the most it may do and the seats it prefers; the ten that ship; starting as one, and saving your own |
