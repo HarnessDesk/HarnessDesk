@@ -129,14 +129,16 @@ test('a message timed for later neither keeps the runtime running nor counts as 
   const record = host.registry.get(runtime.info.id, session.id as never)!
   host.registry.detachAll(runtime.info.id)
   const queued = await host.call('turn/queue', {
-    runtime: runtime.info.id, sessionId: session.id as never, input: [{ type: 'text', text: 'at its time' }], sendAt: Date.now() + 400,
+    runtime: runtime.info.id, sessionId: session.id as never, input: [{ type: 'text', text: 'at its time' }], sendAt: Date.now() + 2_000,
   }) as { sent: boolean }
   assert.equal(queued.sent, false)
   assert.equal(host.workInProgress(), 0, 'a quit with agents kept running does not wait days for it')
-  await new Promise((resolve) => setTimeout(resolve, 150))
+  const rested = Date.now() + 1_900
+  while (runtime.stops === 0 && Date.now() < rested) await new Promise((resolve) => setTimeout(resolve, 10))
   assert.equal(runtime.stops, 1, 'the runtime rests while the message waits for its time')
+  assert.equal(record.queue.messages.length, 1, 'and the message is still waiting')
   const startsBefore = runtime.starts
-  const deadline = Date.now() + 3_000
+  const deadline = Date.now() + 6_000
   while (record.queue.messages.length > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(record.queue.messages.length, 0, 'sent at its time')
   assert.ok(runtime.starts > startsBefore, 'the alarm started the runtime again to send it')

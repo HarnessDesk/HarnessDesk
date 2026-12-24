@@ -15,8 +15,14 @@ const server = createServer((request, response) => {
   response.end(request.headers.cookie ?? '')
 })
 const fixture = fileURLToPath(new URL('./fixtures/browser-cookie-child.mjs', import.meta.url))
+// macOS answers EPERM, not ESRCH, for a group whose last process has ended and
+// is not reaped yet: still there, and gone a moment later.
 const groupPresent = pid => {
-  try { process.kill(-pid, 0); return true } catch (error) { if (error.code === 'ESRCH') return false; throw error }
+  try { process.kill(-pid, 0); return true } catch (error) {
+    if (error.code === 'ESRCH') return false
+    if (error.code === 'EPERM') return true
+    throw error
+  }
 }
 // Only detached children spawned by this proof are ever signalled. Keep the
 // profile until every such process group is demonstrably absent.
