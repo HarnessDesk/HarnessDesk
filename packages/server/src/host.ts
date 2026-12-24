@@ -270,6 +270,8 @@ import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { McpStarts } from './mcp-starts.js'
 import { PhoneStarts } from './phone-starts.js'
+import { deviceKindsOf, savedDeviceKinds, withDeviceKinds, type DeviceKinds } from './linked-devices.js'
+import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
 import { PhoneFlowDoor } from './phone-flow-door.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
 
@@ -1207,6 +1209,13 @@ export class Host {
    * tidy): disposal waits for them, so nothing writes into a home after the host has let it go. */
   readonly #leadMemoryWork = new Set<Promise<unknown>>()
   #phoneLink: import('./phone-link.js').PhoneLinkControl | null = null
+  /** What each paired device is, as the saved device list had it when the phone link last was not running; null until first read. */
+  #savedDeviceKinds: DeviceKinds | null = null
+  #savedDeviceKindsRead: Promise<void> | null = null
+  /** The kinds the window was last sent with the account's list, so a pairing or a removal sends the list again once. */
+  #sentDeviceKinds: string | null = null
+  /** Account statuses waiting to go to the window behind one that is still reading the saved device list: they keep their order. */
+  #accountQueue: Promise<void> | null = null
   #phoneWorkspace: PhoneWorkspace | null = null
   #phoneWork: PhoneWork | null = null
   #leadAssembly: LeadAssembly | null = null
@@ -1643,7 +1652,7 @@ export class Host {
       state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, staySignedInAt: options.accountStayCloudUrl, deskName: options.deskName,
       openExternal: options.accountOpenExternal,
       changed: (status) => {
-        this.#push({ method: 'account/changed', params: { status } })
+        this.#sendAccount(status)
         if (this.#phoneLink) this.#push({ method: 'phone/changed', params: this.#phoneLink.state() })
       },
     })
@@ -8144,6 +8153,7 @@ export class Host {
       logger: this.#logger,
       credentials: this.#credentials,
       harnessDeskAccount: this.#harnessDeskAccount,
+      accountForWindow: status => this.accountForWindow(status),
       audit: this.#audit,
       mcpStarts: this.#mcpStarts,
       phoneStarts: {
@@ -18562,16 +18572,61 @@ export class Host {
   /** The account, as the phone link uses it: relay credentials, pairing invites and unlinking. */
   phoneRelayAccount(): import('./phone-link.js').PhoneRelayAccount { return this.#harnessDeskAccount }
 
+  /** What each paired device is, when it is known without waiting: from the phone link while it runs, else from the saved list once read. */
+  #deviceKinds(): DeviceKinds | null {
+    return this.#phoneLink ? deviceKindsOf(this.#phoneLink.state().devices) : this.#savedDeviceKinds
+  }
+
+  /**
+   * The account's status as the window is sent it. The account's list of what it links here names phones and browsers
+   * alike and says of none which it is; this computer's own device list does, so each linked device is given its kind
+   * here. While the phone link is off the kinds come from the saved list, read once.
+   */
+  async accountForWindow(status: HarnessDeskAccountStatus): Promise<HarnessDeskAccountStatus> {
+    if (status.phones.length === 0) return status
+    if (!this.#phoneLink && !this.#savedDeviceKinds) {
+      await (this.#savedDeviceKindsRead ??= savedDeviceKinds(this.#state.directory).then(kinds => { this.#savedDeviceKinds ??= kinds }))
+    }
+    const kinds = this.#deviceKinds() ?? new Map()
+    this.#sentDeviceKinds = JSON.stringify([...kinds])
+    return withDeviceKinds(status, kinds)
+  }
+
+  /** Sends the account's status to the window, in the order the account said them. */
+  #sendAccount(status: HarnessDeskAccountStatus): void {
+    const kinds = this.#deviceKinds()
+    if (!this.#accountQueue && (kinds || status.phones.length === 0)) {
+      if (kinds && status.phones.length > 0) this.#sentDeviceKinds = JSON.stringify([...kinds])
+      this.#push({ method: 'account/changed', params: { status: withDeviceKinds(status, kinds ?? new Map()) } })
+      return
+    }
+    // The saved device list is still being read, the one time it is: this status, and any said meanwhile, wait for it.
+    const queued: Promise<void> = (this.#accountQueue ?? Promise.resolve())
+      .then(async () => { const seen = await this.accountForWindow(status); if (!this.#disposed) this.#push({ method: 'account/changed', params: { status: seen } }) })
+      .catch(() => {})
+      .then(() => { if (this.#accountQueue === queued) this.#accountQueue = null })
+    this.#accountQueue = queued
+  }
+
+  /** A device paired or removed changes what the account's list should call its entries: the window is sent it again. */
+  #deviceKindsMoved(): void {
+    const kinds = this.#deviceKinds()
+    if (!kinds || this.#sentDeviceKinds === null || JSON.stringify([...kinds]) === this.#sentDeviceKinds) return
+    void this.#harnessDeskAccount.status().then(status => { if (!this.#disposed && status.phones.length > 0) this.#sendAccount(status) }, () => {})
+  }
+
   attachPhoneLink(control: import('./phone-link.js').PhoneLinkControl): () => void {
     this.#phoneUnsubscribe?.()
     this.#phoneLink = control
-    const unsubscribe = control.onChange(() => this.#push({ method: 'phone/changed', params: control.state() }))
+    const unsubscribe = control.onChange(() => { this.#push({ method: 'phone/changed', params: control.state() }); this.#deviceKindsMoved() })
     this.#phoneUnsubscribe = unsubscribe
     const detachScreen = this.options.phoneScreen?.attach(control.screen)
     return () => {
       unsubscribe()
       detachScreen?.()
       if (this.#phoneLink !== control) return
+      // What the link held is what the saved list holds: kept, so the account's list reads the same with Mobile off.
+      try { this.#savedDeviceKinds = deviceKindsOf(control.state().devices) } catch { /* the link is gone; the saved list is read when next needed */ }
       this.#phoneLink = null
       this.#phoneUnsubscribe = null
       this.#push({ method: 'phone/changed', params: phoneLinkOff })

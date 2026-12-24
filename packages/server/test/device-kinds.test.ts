@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 import { CloseCode, decodePairingOffer } from '@harnessdesk/contract'
+import { DeviceRegistry, type Device } from '@harnessdesk/phone-link'
 import { RelaySim } from '@harnessdesk/phone-link/relay-sim'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import type { HarnessDeskAccountStatus, PhoneLinkState, WireNotification } from '@harnessdesk/protocol'
 import { BROWSER_SURFACE, browserWorkSnapshot } from '../src/browser-device.js'
+import { Host, StateStore } from '../src/index.js'
+import { deviceKindsOf, savedDeviceKinds, withDeviceKinds } from '../src/linked-devices.js'
 import { Logger } from '../src/log.js'
-import { BROWSER_NEEDS_ACCOUNT, BROWSER_NOT_YET, PHONE_POLICY, startPhoneLink, type PhoneLinkControl, type PhoneRelayAccount, type RunningPhoneLink } from '../src/phone-link.js'
+import { BROWSER_NEEDS_ACCOUNT, BROWSER_NOT_YET, PHONE_POLICY, phoneLinkOff, startPhoneLink, type PhoneLinkControl, type PhoneRelayAccount, type RunningPhoneLink } from '../src/phone-link.js'
+import { silent } from './fixtures/harness.js'
+import { tempDir } from './scratch.js'
 
 /*
  * A paired browser on the real phone link, with the desk's real tables: what the person's two buttons make, what a
@@ -464,4 +469,49 @@ test('a browser’s read is run with nothing but what its table allows: it canno
   await phone.request('workspace/read', { refreshUsage: true })
   assert.equal(refreshed(), 1, 'a phone’s own read is run as it asked')
   sim.close(); phone.close()
+})
+
+test('the account’s list of what it links here reaches the window with what this computer holds each device as', async t => {
+  // The account's own list: three devices, and nothing that says which is a phone.
+  const P = 'P'.repeat(22), B = 'B'.repeat(22), X = 'X'.repeat(22)
+  const listed: HarnessDeskAccountStatus = {
+    status: 'signedIn', account: { name: 'Jane Doe', email: 'dev@example.com', pictureUrl: null }, desk: { name: 'Studio', reachable: true },
+    phones: [{ deviceId: P, name: 'Jane’s phone', lastSeenAt: 5 }, { deviceId: B, name: 'Jane’s browser', lastSeenAt: null }, { deviceId: X, name: 'Something linked', lastSeenAt: null }],
+  }
+  const kindsSent = (status: HarnessDeskAccountStatus) => status.phones.map(phone => [phone.name, phone.kind])
+  // The join itself: by id, from this computer's record. A device stored with no kind is a phone, as before kinds; a
+  // device this computer has no record of, or holds as a kind this build has no word for, gets none.
+  const kinds = deviceKindsOf([{ id: P }, { id: B, kind: 'browser' }, { id: 'Z'.repeat(22), kind: 'assistant' }])
+  assert.deepEqual(kindsSent(withDeviceKinds(listed, kinds)), [['Jane’s phone', 'phone'], ['Jane’s browser', 'browser'], ['Something linked', undefined]])
+  assert.deepEqual(withDeviceKinds(listed, kinds).phones[0], { deviceId: P, name: 'Jane’s phone', lastSeenAt: 5, kind: 'phone' }, 'nothing else of an entry is touched')
+  const signedOut: HarnessDeskAccountStatus = { status: 'signedOut', desk: listed.desk, phones: [] }
+  assert.equal(withDeviceKinds(signedOut, kinds), signedOut, 'a status with no list is sent as it is')
+
+  // On a real host with Mobile off, the kinds come from the saved device list, which is only read.
+  const stateDir = tempDir('hd-linked-devices-')
+  const device = (id: string, kind?: 'browser'): Device => ({ id, ...(kind ? { kind } : {}), pub: 'p', name: id, tiers: ['read'], pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null })
+  await mkdir(join(stateDir, 'phone-link'), { recursive: true })
+  const saved = await DeviceRegistry.open(join(stateDir, 'phone-link', 'phone-devices.json'))
+  await saved.add(device(P))
+  await saved.add(device(B, 'browser'))
+  assert.deepEqual([...await savedDeviceKinds(stateDir)], [[P, 'phone'], [B, 'browser']])
+  assert.deepEqual([...await savedDeviceKinds(tempDir('hd-linked-devices-none-'))], [], 'no saved list names nothing')
+  const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents: tempDir('hd-linked-devices-builtins-'), catalogRefreshMs: 0 })
+  t.after(() => host.dispose())
+  assert.deepEqual(kindsSent(await host.accountForWindow(listed)), [['Jane’s phone', 'phone'], ['Jane’s browser', 'browser'], ['Something linked', undefined]])
+  // Every account answer goes to the window that way: signed out here, it has no list and is sent as it is.
+  assert.deepEqual((await host.call('account/status', {})).phones, [])
+
+  // With the phone link running, its live list is what counts: here it has since paired the third device as a browser.
+  let live = [{ id: P }, { id: B, kind: 'browser' as const }, { id: X, kind: 'browser' as const }]
+  const detach = host.attachPhoneLink({
+    state: () => ({ ...phoneLinkOff, enabled: true, deskName: 'Studio', deskId: 'desk-1',
+      devices: live.map(one => ({ ...one, name: one.id, tiers: ['read'] as const, createdAt: 1, lastSeenAt: null, route: null })) }),
+    onChange: () => () => {}, refresh: () => {},
+  } as unknown as PhoneLinkControl)
+  assert.deepEqual(kindsSent(await host.accountForWindow(listed)).map(([, kind]) => kind), ['phone', 'browser', 'browser'])
+  // Mobile turned off: what the link held is what the list goes on reading as.
+  live = [{ id: P }, { id: X, kind: 'browser' }]
+  detach()
+  assert.deepEqual(kindsSent(await host.accountForWindow(listed)).map(([, kind]) => kind), ['phone', undefined, 'browser'])
 })

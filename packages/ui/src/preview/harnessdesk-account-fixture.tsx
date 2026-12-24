@@ -35,7 +35,13 @@ export const HarnessDeskAccountPreview = () => {
     const status: HarnessDeskAccountStatus = {
       status: pending ? 'pending' : stage === 'signed-out' ? 'signedOut' : 'signedIn',
       desk: { name: 'Work Mac', reachable: true },
-      phones: stage === 'signed-out' || pending ? [] : [{ deviceId: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'iPhone', lastSeenAt: Math.floor(Date.now() / 1000) - 120 }],
+      // `linked=mixed`: a phone and a browser, as the list reads once a browser is paired. `linked=unknown` adds a
+      // device this computer has no record of, which carries no kind.
+      phones: stage === 'signed-out' || pending ? [] : [
+        { deviceId: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'iPhone', kind: 'phone', lastSeenAt: Math.floor(Date.now() / 1000) - 120 },
+        ...(params.get('linked') === 'mixed' || params.get('linked') === 'unknown' ? [{ deviceId: 'BBBBBBBBBBBBBBBBBBBBBB', name: 'Jane Doe’s browser', kind: 'browser' as const, lastSeenAt: Math.floor(Date.now() / 1000) - 3600 }] : []),
+        ...(params.get('linked') === 'unknown' ? [{ deviceId: 'CCCCCCCCCCCCCCCCCCCCCC', name: 'Jane Doe’s old phone', lastSeenAt: null }] : []),
+      ],
       ...(pending ? { pending: { userCode: 'ABCD-EFGH', verifyUrl: `https://${stage === 'pending-staging' ? 'staging.example.com' : 'app.harnessdesk.app'}/link#code=ABCD-EFGH`, expiresAt: Math.floor(Date.now() / 1000) + 600, ...(stage === 'pending-no-browser' ? { openFailed: true } : {}) } }
         : stage === 'signed-out' ? {} : { account: { id: 'jane', name: 'Jane Doe', nickname: 'Jane at work', email: 'jane@example.com', pictureUrl: null } }),
       ...(stage === 'settings-offline' ? { error: 'Your account is unavailable. Retrying when connected.' } : {}),

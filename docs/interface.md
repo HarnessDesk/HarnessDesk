@@ -1033,7 +1033,10 @@ and the other way round. A browser that shows the link is asked about in the
 same dialog, titled **Allow this browser?**, which says it can read and cannot
 start, answer or stop anything. A paired browser is listed under **Browsers**,
 marked **Read only**, with **Remove**; the section is absent while there is
-none. A browser never appears among the phones' Use apps switches.
+none. A browser never appears among the phones' Use apps switches. The
+account's own list below it is **Linked phones** while it holds only phones.
+Once it holds a browser it is **Linked devices**, each row says Phone, Browser
+or Device, and the account menu counts it under the same name.
 
 **Start work from a phone** holds one switch, **Let paired phones start a
 saved Flow**, off until turned on and kept across launches ([starting a saved

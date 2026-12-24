@@ -132,6 +132,23 @@ nothing and removes itself.
   after the last phone is removed, and is not a phone whose leaving turns it
   off.
 
+## The account's own list
+
+The account's list of what it links to this computer (Settings › Mobile, and
+the count in the account menu) names every device it links, phones and
+browsers alike, and says of none which it is. This computer's device list
+does. So the host joins the two by the device's id before the list reaches the
+window (`accountForWindow`, `packages/server/src/linked-devices.ts`): from the
+phone link's live list while Mobile is on, and from the saved list, which it
+only reads, while Mobile is off.
+
+- While every entry is a phone the list is **Linked phones**, as it always
+  was. Once one is not, it is **Linked devices**, and each row says in a word
+  what it is: Phone, Browser or Device.
+- A device the account links that this computer has no record of gets no kind.
+  The page calls it a device, never a phone.
+- Unlink is the same act for every kind.
+
 ## What is not here yet
 
 A third kind is named on the wire (`assistant`) and has no table in this

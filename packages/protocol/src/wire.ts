@@ -976,6 +976,12 @@ export interface HarnessDeskPhone {
   readonly deviceId: string
   readonly name: string
   readonly lastSeenAt: number | null
+  /**
+   * What this computer's own device list holds the device as, joined by its id on the host: the account's list says
+   * of none which it is. Absent when this computer has no record of the device, which is then called a device and
+   * never a phone.
+   */
+  readonly kind?: 'phone' | 'browser'
 }
 export interface HarnessDeskAccountStatus {
   readonly status: 'signedOut' | 'pending' | 'signedIn'

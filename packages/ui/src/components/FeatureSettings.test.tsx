@@ -71,7 +71,7 @@ it('puts macOS controls first and discloses detailed routing without hiding reco
 it.each(['off', 'problem'] as const)('keeps account phone access controls usable with local Mobile %s without starting its listener', async scene => {
   const store = previewStore({ features: scene === 'problem' ? { lead: true, mobile: true, problem: { kind: 'preferences', message: 'Repair required.' } } : { lead: false, mobile: false },
     harnessDeskAccount: { status: 'signedIn', account: { name: 'Jane Doe', email: 'dev@example.com', pictureUrl: null },
-      desk: { name: 'Studio', reachable: true }, phones: [{ deviceId: 'demo-phone', name: 'Demo phone', lastSeenAt: null }] } })
+      desk: { name: 'Studio', reachable: true }, phones: [{ deviceId: 'demo-phone', name: 'Demo phone', kind: 'phone', lastSeenAt: null }] } })
   const refresh = vi.spyOn(store.phone, 'refresh'), enable = vi.spyOn(store, 'setFeature')
   const reachable = vi.spyOn(store, 'setHarnessDeskReachable'), unlink = vi.spyOn(store, 'unlinkHarnessDeskPhone')
   await mount(<PhoneSettingsSection />, store)
