@@ -1288,6 +1288,7 @@ export type PhoneTaskStopResult = { readonly state: 'stopped' | 'gone' } | Phone
 
 /** One finding of a review, for reading: cut to these fields, and deciding it stays at the desk. */
 export interface PhoneFinding {
+  /** A short id the desk makes from the ledger's own (`f-` and 16 hex characters): the same at every read, taken by no call. */
   readonly id: string
   readonly title: string
   readonly body: string

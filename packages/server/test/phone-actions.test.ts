@@ -10,7 +10,8 @@ import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { KEY_USED_ELSEWHERE, NOT_SETTLED, PhoneActs, PhoneActUnsettled, steerRejection } from '../src/phone-acts.js'
 import { phoneLinkOff, PHONE_POLICY, phoneResult, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
-import { phoneFindings, phoneInbox, phoneTasks, phoneTaskToken, PhoneWork, type PhoneTeamRunSource } from '../src/phone-work.js'
+import { scrub, scrubText } from '../src/phone-redact.js'
+import { phoneFindingId, phoneFindings, phoneInbox, phoneTasks, phoneTaskToken, PhoneWork, type PhoneTeamRunSource } from '../src/phone-work.js'
 
 /*
  * Six more things a paired phone may do with what it is already shown (docs/phone-actions.md), asked the way a phone
@@ -415,8 +416,8 @@ test('a review’s findings are read as named fields, what holds the round first
     ]
     const read = (await phone.request('workspace/team/findings', { id: TEAM })).result
     assert.deepEqual([read.run, read.open, read.blocking, read.sealed, read.more], [RUN, 2, 1, false, 0])
-    assert.deepEqual(read.findings.map((one: { id: string }) => one.id), ['f-3', 'f-2', 'f-1'], 'what holds the round, then what is open, then the rest')
-    assert.deepEqual(read.findings[0], { id: 'f-3', title: 'Finding f-3', body: 'The retry never backs off.', category: 'ordinary', blocking: true, state: 'open', confirmed: false, round: 3, file: 'src/Reconnect.tsx', line: 41, problem: 'Its details are missing.' })
+    assert.deepEqual(read.findings.map((one: { id: string }) => one.id), ['f-3', 'f-2', 'f-1'].map(phoneFindingId), 'what holds the round, then what is open, then the rest')
+    assert.deepEqual(read.findings[0], { id: phoneFindingId('f-3'), title: 'Finding f-3', body: 'The retry never backs off.', category: 'ordinary', blocking: true, state: 'open', confirmed: false, round: 3, file: 'src/Reconnect.tsx', line: 41, problem: 'Its details are missing.' })
     assert.deepEqual([read.findings[2].state, read.findings[2].confirmed], ['repaired', true])
     const security = read.findings[1]
     assert.ok(security.body.length <= 1200 && !('file' in security))
@@ -447,7 +448,7 @@ test('a review’s findings are read as named fields, what holds the round first
       finding('late-1', { blocking: true, activeBlocking: true } as never), finding('late-2', { blocking: true, activeBlocking: true } as never)]
     d.state.listed.length = 0
     const long = (await phone.request('workspace/team/findings', { id: TEAM })).result
-    assert.deepEqual(long.findings.slice(0, 4).map((one: { id: string }) => one.id), ['late-2', 'late-1', 'old-127', 'old-126'])
+    assert.deepEqual(long.findings.slice(0, 4).map((one: { title: string }) => one.title), ['Finding late-2', 'Finding late-1', 'Finding old-127', 'Finding old-126'])
     assert.deepEqual([long.findings.length, long.more, long.open, long.blocking], [50, 80, 10, 2])
     assert.deepEqual(d.state.listed, ['blocking:', 'open:', 'all:', 'all:100'], 'the filters first, then the pages of the rest')
     // A Team with no Run of the current format has none; a Team this phone cannot name is refused.
@@ -455,6 +456,15 @@ test('a review’s findings are read as named fields, what holds the round first
     assert.deepEqual((await phone.request('workspace/team/findings', { id: TEAM })).result, { run: null, open: 0, blocking: 0, sealed: false, findings: [], more: 0 })
     assert.equal((await phone.request('workspace/team/findings', { id: '../etc' })).error.code, 'methodFailed')
     assert.deepEqual(phoneFindings([finding('f-9', { title: '' })])[0]!.title, 'Finding')
+    // The ledger's own id is long enough to read as a key, and was sent as "…" for every finding. The phone gets a
+    // short one the desk makes from it: the same at every read, one per finding, and whole after cleaning.
+    const ledger = ['finding-3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b', 'finding-3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5c', 'finding-00000000-0000-4000-8000-000000000001']
+    const sent = phoneFindings(ledger.map(id => finding(id))).map(one => one.id)
+    assert.ok(sent.every(id => /^f-[0-9a-f]{16}$/.test(id)), JSON.stringify(sent))
+    assert.equal(new Set(sent).size, ledger.length)
+    assert.deepEqual(phoneFindings(ledger.map(id => finding(id, { title: 'Read again', sequence: 9 }))).map(one => one.id), sent, 'the same finding keeps its id')
+    assert.deepEqual(sent.map(id => [scrub(id, 128), scrubText(id)]), sent.map(id => [id, id]))
+    assert.ok(!JSON.stringify(sent).includes('finding-'), 'the ledger’s id is not sent')
   } finally { await d.done() }
 })
 

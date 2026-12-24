@@ -62,7 +62,10 @@ may do, each to something it is already shown. The code is
   list is empty. A seal that cannot be read is not an open round: nothing is
   sent, and the page says so. What holds the round is read first, then what
   is open, then the rest, each by the ledger's own filter and through its
-  pages, newest first, since the ledger answers oldest first.
+  pages, newest first, since the ledger answers oldest first. Each finding
+  carries a short id the desk makes from the ledger's own, the same at every
+  read: the ledger's id is long enough to be taken for a key when text is
+  cleaned, and would reach the phone as nothing.
 - **A check is run again only after a look.** The look is the desk's own
   preview of a check retry, bound to the Run's saved source and inputs: the
   exact command, and the commit its checkout is on. The desk keeps that look's

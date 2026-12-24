@@ -666,12 +666,19 @@ export const phoneTasks = (tasks: readonly BackgroundTask[]): PhoneTask[] =>
     }
   }).sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running'))
 
+/**
+ * A finding's id as a phone gets it. The ledger's own is long enough to read as a key, and cleaning it leaves `…`
+ * for every finding; so the desk makes a short one from it, the same at every read. It names a row for the phone to
+ * keep in step between reads, and no call takes it: deciding a finding stays at the desk.
+ */
+export const phoneFindingId = (id: string): string => `f-${createHash('sha256').update(id).digest('hex').slice(0, 16)}`
+
 /** A review's findings as a phone reads them: what holds the round first, then what is open, each cut to named fields. */
 export const phoneFindings = (rows: readonly FindingView[]): PhoneFinding[] =>
   rows.map((row): PhoneFinding => {
     const blocking = row.activeBlocking ?? row.blocking, file = row.anchor ? scrub(row.anchor.path, 200) : '', problem = row.problem ? scrub(row.problem, 200) : ''
     return {
-      id: scrub(String(row.id), 128), title: scrub(row.title, 160) || 'Finding', body: scrubText(row.body, 1200), category: row.category, blocking,
+      id: phoneFindingId(String(row.id)), title: scrub(row.title, 160) || 'Finding', body: scrubText(row.body, 1200), category: row.category, blocking,
       state: row.lifecycle.state, confirmed: row.lifecycle.confirmed, round: row.origin.round,
       ...(file ? { file, line: row.anchor!.line } : {}), ...(problem ? { problem } : {}),
     }
