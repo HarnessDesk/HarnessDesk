@@ -99,14 +99,16 @@ const byLine = (text: string, keeps: (line: string) => boolean = line => !holdsS
 
 /** Longer than this, a file is not searched for a key, and what was found in it is left out. */
 const SEARCHED_FILE = 4 * 1024 * 1024
-/** Whether a file in this folder has a private key in it: one line of a key says nothing about itself. Null when there is no such file. */
+/** Whether a file in this folder has a private key in it: one line of a key says nothing about itself. Null when there is no such file, or it cannot be read. */
 const keyFile = async (root: string, path: string): Promise<boolean | null> => {
   // A path read out of a match can be what the matched line says, so where it leads is looked at before the file is.
   const real = await realpath(resolve(root, path)).catch(() => null)
   if (real === null || !isWithinPath(root, real)) return null
   const info = await stat(real).catch(() => null)
   if (!info?.isFile()) return null
-  return info.size > SEARCHED_FILE || PRIVATE_KEY.test(await readFile(real, 'latin1').catch(() => ''))
+  if (info.size > SEARCHED_FILE) return true
+  const text = await readFile(real, 'latin1').catch(() => null)
+  return text === null ? null : PRIVATE_KEY.test(text)
 }
 
 /** A line with more `:12:` in it than this is left out: which file it is from cannot be told without looking for each. */
