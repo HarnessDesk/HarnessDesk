@@ -662,6 +662,29 @@ describe('a browser or an assistant on the link', () => {
     }
   })
 
+  test('one that is removed while it is signing in is told so, and is not let in', async t => {
+    await start()
+    for (const kind of ['phone', 'assistant'] as const) {
+      const { sim } = await enroll(kind)
+      await allowNext()
+      await sim.next(m => m.t === 'enroll.ok')
+      sim.close()
+      const { touch } = DeviceRegistry.prototype
+      let release = () => {}, asked = () => {}
+      const gate = new Promise<void>(resolve => { release = resolve }), signing = new Promise<void>(resolve => { asked = resolve })
+      const held = t.mock.method(DeviceRegistry.prototype, 'touch', async function (this: DeviceRegistry, ...args: Parameters<typeof touch>) { asked(); await gate; return touch.apply(this, args) })
+      const back = await PhoneSim.create(sim.key)
+      await connect(back, sim.offer!.deskPub, kind === 'phone' ? 'nearby' : 'account')
+      await back.auth()
+      await signing
+      await service.revoke(sim.id)
+      release()
+      assert.deepEqual(await back.closedWith(), { code: CloseCode.REVOKED, reason: 'this device was removed' }, kind)
+      assert.deepEqual(back.inbox.filter(m => m.t !== 'ready'), [{ t: 'error', code: CloseCode.REVOKED, message: 'this device was removed', reason: 'removed' }], kind)
+      held.mock.restore()
+    }
+  })
+
   test('a device of a kind this build does not know is not let in, and is not told it is unpaired', async () => {
     await start()
     const { sim } = await enroll('phone')

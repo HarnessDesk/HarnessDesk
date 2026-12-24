@@ -295,9 +295,12 @@ export class PhoneEndpoint {
       if (this.deps.nearby && kindOf(device) !== 'phone') return this.#refuse(CloseCode.UNAUTHORIZED, 'this device comes in through the account only')
       await registry.touch(id, this.deps.now())
       if (this.closed) return
-      this.#device = registry.get(id)
+      const now = registry.get(id)
+      // Removed while it was signing in, when there was no open session yet for the removal to tell: the answer it
+      // would have had a moment later.
+      if (!now) return this.#refuse(CloseCode.REVOKED, 'this device was removed', 'removed')
+      this.#device = now
       this.#signedIn()
-      const now = this.#device ?? device
       // The push key rides every sign-in too, so a phone paired before it kept one, or one that lost it, has it again.
       await this.#send({ t: 'auth.ok', ...(this.#hears(now) ? { pushKey: device.pushKey, kid: device.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq } : {}), ...this.#held(now) })
       return
