@@ -127,6 +127,10 @@ test('a value on one line has no gap to hide behind', () => {
   assert.equal(visibleLine(`draft${' \u3000\u2800'.repeat(30)}--everyone`), 'draft ⟨90 blank characters⟩ --everyone')
   assert.equal(visibleLine('a\u3000b\u00a0c\u{e0041}'), 'a\\u3000b\\u00a0c\\u{e0041}')
   assert.equal(visibleLine('发布 ❤\ufe0f 版本'), '发布 ❤\ufe0f 版本')
+  // The mark that colours an emoji draws nothing after a plain digit, and the program would still get it.
+  assert.equal(visibleLine('1\ufe0f000 #\ufe0fa 1\ufe0f\u20e3 ❤\ufe0f'), '1\\ufe0f000 #\\ufe0fa 1\ufe0f\u20e3 ❤\ufe0f')
+  assert.equal(visibleLine(`draft${' \u{16fe4}'.repeat(100)}--everyone`), 'draft ⟨200 blank characters⟩ --everyone')
+  assert.equal(visibleLine('a\ufff9b\ufffcc\u{13430}d\u{1d159}e'), 'a\\ufff9b\\ufffcc\\u{13430}d\\u{1d159}e')
 })
 
 test('a step whose values are too large to show in full is refused before anyone is asked', () => {

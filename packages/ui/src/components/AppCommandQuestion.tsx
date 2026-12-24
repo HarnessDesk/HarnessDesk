@@ -10,6 +10,12 @@ const NAME_SHOWN = 80
 /** How long the answer that runs it waits after the question appears, and after any press while it waits: a press meant for the page is not an answer. */
 export const APP_QUESTION_SETTLES_MS = 600
 
+/** Letters written right to left, and the single spaces between their words. */
+const RIGHT_TO_LEFT = /([\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]+(?: [\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]+)*)/u
+/** Text in the order it is given to the command: letters written right to left would otherwise move the numbers and signs beside them. */
+const inOrder = (text: string): ReactNode =>
+  text.split(RIGHT_TO_LEFT).map((piece, index) => piece && <bdi key={index}>{piece}</bdi>)
+
 const words = (thrown: unknown): string => thrown instanceof Error ? thrown.message : String(thrown)
 
 interface Held {
@@ -120,7 +126,7 @@ const AppCommandQuestion = ({ page, ask, answer }: Held & { readonly answer: (ye
   // Its plugin wrote its own name: whole, it could be long enough to push the rest away.
   const letters = [...visibleLine(ask.name)]
   const name = letters.length > NAME_SHOWN ? `${letters.slice(0, NAME_SHOWN).join('')}…` : letters.join('')
-  const undo = ask.unnamed ? `${name} does not say whether it can be undone.` : ask.undoable ? 'It can be undone.' : 'It cannot be undone.'
+  const undo = ask.unnamed ? <><bdi>{name}</bdi> does not say whether it can be undone.</> : ask.undoable ? 'It can be undone.' : 'It cannot be undone.'
   return (
     <ConfirmDialog
       title={`${visibleLine(ask.sentence)}?`}
@@ -130,8 +136,8 @@ const AppCommandQuestion = ({ page, ask, answer }: Held & { readonly answer: (ye
       onConfirm={() => answer(true)}
       onCancel={() => answer(false)}
     >
-      <p>{`Asked by ${name}, from its own screen. ${undo}`}</p>
-      {page.argument !== '' && <CodeBlock unfolded output={`/${page.name} ${visibleLine(page.argument)}`} />}
+      <p>Asked by <bdi>{name}</bdi>, from its own screen. {undo}</p>
+      {page.argument !== '' && <CodeBlock unfolded>{inOrder(`/${page.name} ${visibleLine(page.argument)}`)}</CodeBlock>}
     </ConfirmDialog>
   )
 }

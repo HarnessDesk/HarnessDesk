@@ -108,11 +108,13 @@ const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
 /**
- * Every character that shows nothing where text is drawn: controls, line breaks, and what Unicode says a display may
- * leave out — the marks above, soft hyphens, fillers, tag characters and variation selectors. The one that asks for an
- * emoji's own colours, straight after the emoji, is left alone: it changes a look, not what is read.
+ * One character that shows nothing where text is drawn: a control, a line break, what Unicode says a display may leave
+ * out — the marks above, soft hyphens, fillers, tag characters and variation selectors — and the few others a font
+ * leaves blank. The mark that asks for an emoji's own colours is left alone straight after a pictograph, and between a
+ * digit and its keycap: there it changes a look. After anything else, a plain digit among them, it is only hidden.
  */
-const CONTROLS = /(?:[\p{Cc}\u2028\u2029]|(?<!\p{Emoji})\ufe0f|(?!\ufe0f)\p{Default_Ignorable_Code_Point})+/gu
+const UNSEEN = String.raw`[\p{Cc}\u2028\u2029\ufff9-\ufffc\u{13430}-\u{1343f}\u{16fe4}\u{1d159}]|(?<!\p{Extended_Pictographic}|[0-9#*](?=\ufe0f\u20e3))\ufe0f|(?!\ufe0f)\p{Default_Ignorable_Code_Point}`
+const CONTROLS = new RegExp(`(?:${UNSEEN})+`, 'gu')
 const ACTION_KEYS = ['id', 'sentence', 'undoable', 'audience', 'default', 'fromNowOn'] as const
 
 /**
@@ -179,7 +181,7 @@ export const visibleText = (text: string): string =>
   text.replace(CONTROLS, run => [...run].map(char => char === '\n' || char === '\t' ? char : escaped(char)).join(''))
 
 /** `CONTROLS`, and every kind of space. */
-const BLANKS = /(?:[\s\p{Cc}\u2800]|(?<!\p{Emoji})\ufe0f|(?!\ufe0f)\p{Default_Ignorable_Code_Point})+/gu
+const BLANKS = new RegExp(String.raw`(?:[\s\u2800]|${UNSEEN})+`, 'gu')
 /** As many characters that draw nothing as are written out one by one; a longer run is counted instead. */
 const BLANKS_SHOWN = 8
 

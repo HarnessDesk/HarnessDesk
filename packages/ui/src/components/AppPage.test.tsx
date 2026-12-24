@@ -342,6 +342,13 @@ describe('a command its page asks to run', () => {
     expect(ran).not.toHaveBeenCalled()
   })
 
+  it('keeps the argument in the order it runs, whichever way its letters are written', async () => {
+    const { press } = await asking()
+    await press(1, 'שלום עולם 100 200 --to a')
+    const pieces = [...dialog()!.querySelectorAll('pre bdi')].map(piece => piece.textContent)
+    expect(pieces).toEqual(['/publish ', 'שלום עולם', ' 100 200 --to a'])
+  })
+
   it('takes no yes in its first moments, then runs it and tells the page', async () => {
     const { store, press } = await asking()
     await press()
