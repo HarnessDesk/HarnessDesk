@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { NotProven, installScript, parseArgs, runOnMac, verdict } from './mac-vm-tests.mjs'
+import { NotProven, halves, installScript, parseArgs, runOnMac, verdict } from './mac-vm-tests.mjs'
 
 const sha = 'a'.repeat(40)
 const other = 'b'.repeat(40)
@@ -43,7 +43,7 @@ const service = async (t, over = {}) => {
       const commit = state.builds[build[1] - 1]
       const cursor = new URL(request.url, 'http://localhost').searchParams.get('cursor')
       if (!cursor) return send(200, { text: `Command: install - ${state.config.install}\nHDCOMMIT ${commit}\n`, nextCursor: 'two', complete: false, status: 'IN_PROGRESS' })
-      return send(200, { text: state.end === undefined ? `HDRESULT pass sha=${commit} steps=none\n` : state.end, nextCursor: 'end', complete: true, status: 'FAILED' })
+      return send(200, { text: state.end === undefined ? `HDRESULT pass sha=${commit} steps=none end\n` : state.end, nextCursor: 'end', complete: true, status: 'FAILED' })
     }
     return send(200, { status: 'FAILED', failure: { type: 'TERMINAL_FAILURE' } })
   })
@@ -64,7 +64,7 @@ test('the VM script is valid shell, names the commit once and cannot be read as 
 
 test('the last verdict in a log is the one that counts', () => {
   assert.equal(verdict('no verdict here'), null)
-  assert.deepEqual(verdict(`HDRESULT pass sha=${sha} steps=none\n[time] HDRESULT fail sha=${sha} steps=build,smoke\n`), { passed: false, sha, steps: 'build,smoke' })
+  assert.deepEqual(verdict(`HDRESULT pass sha=${sha} steps=none end\n[time] HDRESULT fail sha=${sha} steps=build,smoke end\n`), { passed: false, sha, steps: 'build,smoke' })
 })
 
 test('a pass is read from the log even when the build itself ends as failed', async t => {
@@ -75,8 +75,16 @@ test('a pass is read from the log even when the build itself ends as failed', as
   assert.doesNotMatch(lines.join('\n'), /test-key/)
 })
 
+test('a verdict line cut short proves nothing, wherever the log ends', async t => {
+  const line = `HDRESULT fail sha=${sha} steps=swift-mac,build end`
+  for (let length = 0; length < line.length; length += 1) assert.equal(verdict(`${line.slice(0, length)}\n`), null, line.slice(0, length))
+  assert.equal(verdict(line).steps, 'swift-mac,build')
+  const { run } = await service(t, { end: line.slice(0, -' end'.length) })
+  await assert.rejects(run(), NotProven)
+})
+
 test('a failed test step is a failure, not an unproven run', async t => {
-  const { run } = await service(t, { end: `HDRESULT fail sha=${sha} steps=swift-mac\n` })
+  const { run } = await service(t, { end: `HDRESULT fail sha=${sha} steps=swift-mac end\n` })
   assert.deepEqual(await run(), { build: 'bld-1', passed: false, sha, steps: 'swift-mac' })
 })
 
@@ -86,20 +94,24 @@ test('a build that ends without a verdict proves nothing', async t => {
 })
 
 test('skipped Mac tests are not a pass', async t => {
-  const { run } = await service(t, { end: `Skipping iOS control tests\nHDRESULT skipped sha=${sha} steps=none\n` })
+  const { run } = await service(t, { end: `Skipping iOS control tests\nHDRESULT skipped sha=${sha} steps=none end\n` })
   await assert.rejects(run(), NotProven)
 })
 
 test('the VM script calls a skipped suite skipped', () => {
   for (const file of ['test-ios-control.mjs', 'test-mac-control.mjs']) {
-    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /log\('Skipping /, 'the word the VM script looks for')
+    assert.match(readFileSync(new URL(file, import.meta.url), 'utf8'), /log\(['`]Skipping /, 'the word the VM script looks for')
   }
   const script = installScript(sha)
-  const tail = script.slice(script.indexOf('if [ -n "$FAILED" ]'), script.indexOf('cd "$HOME"'))
+  const tail = script.slice(script.indexOf('[ -z "$SKIPPED" ] || FAILED'), script.indexOf('cd "$HOME"'))
   const say = (failed, skipped) => spawnSync('bash', [], { input: `COMMIT=${sha}\nFAILED="${failed}"\nSKIPPED="${skipped}"\n${tail}`, encoding: 'utf8' }).stdout
   assert.equal(verdict(say('', '')).passed, true)
   assert.equal(verdict(say('', 'Skipping iOS')), null)
-  assert.equal(verdict(say('build', 'Skipping iOS')).passed, false)
+  assert.deepEqual(halves(verdict(say('smoke', 'Skipping iOS'))), { swift: 'unproven', app: 'fail' }, 'neither hides the other')
+  assert.equal(halves(verdict(say('swift-mac', 'Skipping iOS'))).swift, 'fail')
+  assert.equal(verdict(say('install', 'Skipping iOS')), null)
+  for (const failed of ['swift-ios', 'build', 'smoke', 'swift-mac,install']) assert.equal(verdict(say(failed, '')).passed, false, failed)
+  for (const failed of ['fetch', 'checkout', 'install']) assert.equal(verdict(say(failed, '')), null, `${failed} tested nothing`)
 })
 
 test('a build that tested another commit is never taken for this one', async t => {
@@ -113,7 +125,7 @@ test('a build that tested another commit is never taken for this one', async t =
   assert.equal((await once.run()).sha, sha)
   assert.deepEqual(once.state.builds, [other, sha])
 
-  const always = await service(t, { end: `HDRESULT pass sha=${other} steps=none\n` })
+  const always = await service(t, { end: `HDRESULT pass sha=${other} steps=none end\n` })
   await assert.rejects(always.run(), /another commit/)
 })
 
@@ -151,10 +163,47 @@ test('run through a linked folder it still runs, instead of exiting 0 in silence
   assert.match(result.stderr, /NOT PROVEN/)
 })
 
-test('the workflow gives the key only to this repository and never blocks a merge', () => {
-  const workflow = readFileSync(new URL('../.github/workflows/mac-vm.yml', import.meta.url), 'utf8')
-  assert.match(workflow, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/)
-  assert.doesNotMatch(workflow, /pull_request_target/)
-  assert.equal(workflow.match(/secrets\./g).length, 1, 'the key reaches one step')
-  assert.match(workflow, /^permissions:\n  contents: read$/m)
+test('a result speaks for each half of the tests on its own', () => {
+  const failed = steps => halves({ passed: false, sha, steps })
+  assert.deepEqual(halves({ passed: true, sha, steps: 'none' }), { swift: 'pass', app: 'pass' })
+  assert.deepEqual(failed('swift-ios'), { swift: 'fail', app: 'pass' })
+  assert.deepEqual(failed('smoke'), { swift: 'pass', app: 'fail' })
+  assert.deepEqual(failed('swift-mac,build'), { swift: 'fail', app: 'fail' })
+  assert.deepEqual(failed('swift-mac,install'), { swift: 'fail', app: 'unproven' }, 'a failed install tested no app')
+  assert.deepEqual(halves(null), { swift: 'unproven', app: 'unproven' })
+})
+
+test('a run that proves nothing says so to the job that asked', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mac-vm-output-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const file = join(folder, 'output')
+  const args = [fileURLToPath(new URL('./mac-vm-tests.mjs', import.meta.url)), '--sha', sha, '--environment', environment]
+  const result = spawnSync(process.execPath, args, { encoding: 'utf8', env: { ...process.env, GROK_API_KEY: '', GITHUB_OUTPUT: file } })
+  assert.equal(result.status, 3)
+  assert.equal(readFileSync(file, 'utf8'), 'swift=unproven\napp=unproven\n')
+})
+
+const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
+
+test('the workflow gives the key to one step and never runs a fork with it', () => {
+  assert.doesNotMatch(ci, /pull_request_target/)
+  assert.equal(ci.match(/secrets\.GROK_API_KEY/g).length, 1, 'the key reaches one step')
+  assert.match(ci, /^  mac-vm:\n(?:    .*\n)*?    permissions:\n      contents: read\n/m)
+})
+
+test('the job is red for a failed test, and hands an unproven one on', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mac-vm-job-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const block = ci.match(/        id: vm\n[\s\S]*?        run: \|\n([\s\S]*?)(?=\n  \S|\n\n  )/)[1]
+  const end = (rc, swift, native) => {
+    const output = join(folder, 'output')
+    writeFileSync(output, `swift=${swift}\n`)
+    const script = `node() { return ${rc}; }\n${block}`
+    return spawnSync('bash', ['-e', '-c', script], { env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_SHA: sha, NATIVE: native, MAC_VM_ENVIRONMENT: environment } }).status
+  }
+  assert.equal(end(0, 'pass', 'true'), 0)
+  assert.equal(end(3, 'unproven', 'true'), 0)
+  assert.equal(end(1, 'fail', 'false'), 1)
+  assert.equal(end(1, 'pass', 'true'), 1)
+  assert.equal(end(1, 'pass', 'false'), 0, 'the app part failed where this change does not reach it')
 })
