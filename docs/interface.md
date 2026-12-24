@@ -1806,7 +1806,9 @@ draft's own carries a **Selected** chip on its name's line (its hover names
 any runtime that is out of quota); each runtime installed on this Mac is a row with **Add**, and a runtime
 an Add makes is asked at once, its chip reading **Checking…** until it answers
 Ready or the reason it cannot run. Below it, the
-folder (**Working in storefront · Change**, or **Choose folder…**) and three
+folder (**Working in storefront · Change**, or **Choose folder…**), with
+**Changes go to a separate copy, a new worktree, until you merge them.** under
+it while the draft defaults to a new worktree, and three
 examples (**Explain this project**, **Find and fix a failing test**, **Add a
 README**) that fill the text box without sending. While no runtime can run, the
 folder and examples give way to a line naming what would fix that, and Add

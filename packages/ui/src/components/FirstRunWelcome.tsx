@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { runtimeId, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
+import { isAutomaticWorktreeDraft } from '../lib/draft-isolation'
 import { addIncludedTitle, addInstalledTitle, useInstalledAgents, type InstalledOffer } from '../lib/first-run'
 import { isBlocking, readinessOfRuntime, type Readiness } from '../lib/readiness'
 import { useShell } from '../panels/views'
@@ -22,6 +23,13 @@ export const WELCOME_PITCH = 'Give a coding agent a task in a folder of yours, a
 
 /** Three first tasks that work in any folder, so the first send needs no idea of its own. */
 export const WELCOME_EXAMPLES = ['Explain this project', 'Find and fix a failing test', 'Add a README'] as const
+
+/**
+ * Where the first task's changes will be, while the draft goes into a worktree
+ * nobody chose. The composer's chip says "New worktree" and means nothing yet
+ * to a newcomer, who looks in the folder afterwards and finds it unchanged.
+ */
+export const WELCOME_SEPARATE_COPY = 'Changes go to a separate copy, a new worktree, until you merge them.'
 
 /**
  * How many not-yet-added programs a ready desk shows before the rest fold
@@ -159,10 +167,13 @@ export const FirstRunWelcome = ({
         {/* The folder comes first and is the page's one primary action: with a
             runtime ready it is the only choice left before a first send. */}
         {ready && (folder ? (
-          <InlineParts wrap={false} actionHeight>
-            <Text as="span" role="meta" truncate title={folder}>Working in <Text as="span" role="row">{folder}</Text></Text>
-            <Button type="button" variant="link" size="inline-link" onClick={chooseFolder}>Change</Button>
-          </InlineParts>
+          <ConversationEmptySection>
+            <InlineParts wrap={false} actionHeight>
+              <Text as="span" role="meta" truncate title={folder}>Working in <Text as="span" role="row">{folder}</Text></Text>
+              <Button type="button" variant="link" size="inline-link" onClick={chooseFolder}>Change</Button>
+            </InlineParts>
+            {isAutomaticWorktreeDraft(snapshot) && <Text as="p" role="meta" align="center">{WELCOME_SEPARATE_COPY}</Text>}
+          </ConversationEmptySection>
         ) : (
           <Button type="button" variant="default" onClick={chooseFolder}><FolderIcon />Choose folder…</Button>
         ))}

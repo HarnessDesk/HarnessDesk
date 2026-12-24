@@ -2257,6 +2257,20 @@ describe('the first-run welcome (#2346)', () => {
     expect(welcome()?.textContent).toContain('Working in repo')
   })
 
+  it.each([
+    ['a committed repository, whose first task gets a worktree', { git: { branch: 'main', sha: 'a'.repeat(40) }, repo: { root: '/repo', worktree: false } }, null, true],
+    ['a repository whose folder itself was chosen', { git: { branch: 'main', sha: 'a'.repeat(40) }, repo: { root: '/repo', worktree: false } }, { kind: 'existing', path: '/repo', branch: 'main' }, false],
+    ['a folder outside git', { git: null, repo: null }, null, false],
+  ])('says where the changes will be for %s', async (_name, facts, draftPlace, separate) => {
+    const workspace = { path: '/repo', name: 'repo', lastOpenedAt: 1, realPath: '/repo', checkoutRoot: '/repo', ...facts }
+    const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false, workspace, draftPlace } as never)
+    Object.assign(store, { worktreeStartingPoint: vi.fn(async () => null) })
+    render(store, null)
+    await act(async () => {})
+    expect(welcome()?.textContent).toContain('Working in repo')
+    expect(welcome()!.textContent!.includes('Changes go to a separate copy, a new worktree, until you merge them.')).toBe(separate)
+  })
+
   it('checks a runtime as soon as Add makes it, and says so until it answers', async () => {
     const { store } = rig(null, new Map(), { historyLoaded: true, deskWorked: false })
     vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('beta', 'Beta')])

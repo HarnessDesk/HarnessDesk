@@ -168,6 +168,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.setViewportSize({ width: 900, height: 900 })
     await page.getByRole('button', { name: 'Toggle rail', exact: true }).click()
     const place = page.locator('[data-composer-track="work-in"] button').filter({ hasText: 'New worktree' })
+    await expect(welcome(page)).toContainText('Changes go to a separate copy, a new worktree, until you merge them.')
     await expect(place).toHaveAttribute('title', /^Starts in a fresh worktree.*each session gets its own\. To work in the folder itself, choose Local\.$/)
     const word = place.getByText('New worktree', { exact: true })
     const clippedBy = await word.evaluate(node => {
