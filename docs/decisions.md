@@ -11016,3 +11016,70 @@ trying a computer that would never answer it again.
   second way to say the same thing is a second thing to keep in step with the
   app.
 
+## The desk comes back within seconds of its relay, and still backs off when turned away — 2026-12-23
+
+After each failed try the desk waited a random part of a ceiling that doubled
+to five minutes, whatever the failure was. Measured after a one-minute relay
+outage: 8 of 20 desks took more than 30 seconds to return, the longest 102. A
+person who walks back to a phone finds the computer missing for no reason they
+can see.
+
+- **Two waits, by what the failure says.** A relay that is away (no answer, a
+  timeout, a 5xx, a socket that had lasted and dropped, a room that never says
+  `ready`) is tried again within 15 seconds at most. A desk that was heard and
+  turned away (a 4xx at the door, a close for what the desk itself sent, the
+  one retry after a refused token) keeps the five-minute ceiling: coming back
+  sooner changes nothing, and it would only send the same thing again.
+- **A socket that did not last keeps climbing.** Let in and dropped again
+  within half a minute is a desk on a bad line. Each round has the relay tell
+  every waiting phone that the computer is here and then away, so at a short
+  ceiling the computer would flicker for everyone watching.
+- **The long wait counts only what was held off.** One count of failures for
+  both waits meant an outage raised the long ceiling too: after a minute away,
+  the first drop of a link that had just returned waited up to five minutes
+  (measured: 68 of 80 returns over 30 seconds). A try that failed because the
+  relay was away says nothing about a relay that turns the desk away. So the
+  long ceiling doubles with held-off tries alone, from one second; a desk on
+  a bad line still climbs it, and one drop after an outage does not start at
+  the top. The short wait and what the desk shows as unreachable still count
+  every failed try.
+- **A wait that is asked for is obeyed.** The relay itself never sends
+  `Retry-After`; the network in front of it can. It is obeyed up to five
+  minutes, over a random wait that would have been shorter. The account
+  service counts tries by the minute, so told it has had too many, the desk
+  waits that minute out.
+- **Fifteen seconds was agreed with the relay's side.** A try is two requests,
+  each desk has a room of its own, and the relay has no rate limit and no
+  database: N desks returning inside 15 seconds is ordinary traffic for it.
+- **The account's trouble is not the relay's.** When the account cannot give
+  the desk its credentials, the long wait stays. A short one would have every
+  desk asking the account every few seconds while it is down.
+- **A computer that is offline is not an account that is down.** The desk's
+  account token lasts an hour, so an outage of the computer's own network can
+  end with the token run out, and the first thing the desk then needs is the
+  account. Its request cannot leave the computer, and that counted as the
+  account's trouble: measured after a ten-minute outage, 36 of 40 desks took
+  over 30 seconds to return. A request that failed before it could reach any
+  server (no name, no route, nobody listening, no connection in time) asked
+  nobody, so it is tried again within the 15 seconds of a relay that is away
+  and does not raise the long wait. A request that may have been sent and got
+  no answer (a reset, the request's own ten-second limit) waits at most 20
+  seconds: the account may be busy or waking, so it is not asked every few
+  seconds, but nobody said no, and five minutes away after one slow answer
+  is five minutes nobody asked for. It was a minute at first; measured with
+  the internet out behind a working router for ten minutes, 13 of 40 desks
+  then took over 30 seconds to return, and that case is an ordinary one.
+  Twenty seconds asks a silent account more often for each desk (about 1.7
+  times, by a simulation of the waits), and most of those requests never
+  leave a computer whose internet is what is out. Those tries are counted by themselves
+  and start over when the account answers: counted with the tries that were
+  turned away, ten silent minutes left the first dropped socket after the
+  return waiting up to five minutes (measured: 35 of 40 over 30 seconds).
+  Anything the account answered keeps the long wait, or the time the answer
+  asked for when that is longer.
+- **Still random.** The wait is a random part of the ceiling, so the desks of
+  one relay spread over those 15 seconds when it returns.
+- **Rejected:** one shorter ceiling for everything. It fixes the return and
+  makes a refused desk a nuisance.
+- **Rejected:** starting the wait over as soon as the relay answers anything.
+  A relay that answers no is not back.

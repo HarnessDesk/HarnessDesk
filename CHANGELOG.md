@@ -16,6 +16,7 @@ move is real work and is not news to a person weighing an upgrade.
 - **The phone shows whether a Team's work can be trusted.** For each run it lists the checks with the command, its exit status and the commit it ran at, and each review with the commit it read. A check or a review of an older commit is marked as out of date and does not count. The merge is still decided at the computer.
 - **A run started from a phone says so.** The run's details and the runs list name the phone and show the same Run ID the phone shows.
 - **A phone you remove is told that it was removed, wherever it is.** Away from home it could only tell that it was no longer linked to this computer.
+- **Your phone finds the computer again sooner.** When the connection that links them away from home dropped for a minute or more, the computer could take up to a minute and a half to come back after it returned. It is now back within about fifteen seconds.
 
 ## 0.8.0-beta.2 — 2026-12-24
 
