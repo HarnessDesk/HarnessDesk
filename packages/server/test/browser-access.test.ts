@@ -961,14 +961,39 @@ test('a yes to one file a plugin’s call downloads is for no other file, and fo
   card.answer(BROWSER_ALLOW_TURN)
   assert.equal(await first, true)
   assert.deepEqual(cards.map(({ signal }) => signal.aborted), [false, false])
-  // One that is asked for twice while its card is open is one question.
-  const same = gate.download(two.caller, 'https://example.com/one.zip')
-  assert.equal(await goesThrough(asked, same!), true)
-  cards[0]!.answer(BROWSER_REFUSE)
+  // An address can answer with another file the second time, so each download has its own question.
+  const again = gate.download(two.caller, 'https://example.com/one.zip')
+  const last = await next()
   cards[1]!.answer(BROWSER_ALLOW_TURN)
-  assert.deepEqual([await others[0], await others[1], await same], [false, true, true])
+  assert.equal(await others[1], true)
+  assert.equal(last.signal.aborted, false)
+  last.answer(BROWSER_REFUSE)
+  cards[0]!.answer(BROWSER_REFUSE)
+  assert.deepEqual([await others[0], await again], [false, false])
   assert.equal(await gate.download(two.caller, 'https://example.com/one.zip'), false, 'refused for the site, for every call like it')
-  assert.equal(asked.length, 3)
+  assert.equal(asked.length, 4)
+})
+
+test('a download that goes away takes the question about it along', async () => {
+  const { gate, next } = rig({ turnRunning: () => true })
+  const call = pluginCall(), gone = new AbortController()
+  const file = gate.download(call.caller, 'https://example.com/one.zip', gone.signal)
+  const card = await next()
+  gone.abort()
+  assert.equal(await file, false)
+  assert.equal(card.signal.aborted, true)
+})
+
+test('a call that is over asks nothing, whoever it was made for', async () => {
+  const { gate, asked } = rig()
+  const over = AbortSignal.abort()
+  // What is left of a plugin's call says no more which one it was, and would be asked about as the agent's own.
+  for (const caller of [jane, pluginCall().caller]) {
+    await assert.rejects(gate.admit(caller, 'site', 'https://example.com/', over), refusal(/call ended/))
+    await assert.rejects(gate.handoff(caller, 'Finish the check.', over), refusal(/call ended/))
+  }
+  assert.equal(gate.handedOff(jane), false)
+  assert.equal(asked.length, 0)
 })
 
 test('a no to one plugin’s call holds for another that was allowed the same before it', async () => {

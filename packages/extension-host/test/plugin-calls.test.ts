@@ -430,7 +430,7 @@ const reaching: Rewrite = (manifest) => {
 }
 
 /** Everything the desk does for a tool, standing in for the real thing: each says which call between plugins it was reached in. */
-const reached = () => {
+const reached = (page: { address?: () => Promise<void> } = {}) => {
   const seen: { what: string; now: PluginCallNow | null }[] = []
   const note = (what: string): void => { seen.push({ what, now: pluginCallNow() }) }
   setBrowserAccess({
@@ -443,8 +443,12 @@ const reached = () => {
     browserEngine: {
       ensure: async () => ({
         drain: async () => [],
-        send: async (method: string) => method === 'Page.getNavigationHistory' ? { currentIndex: 0, entries: [{ url: 'https://example.com/', title: 'Page' }] }
-          : method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'main', url: 'https://example.com/' }, childFrames: [] } } : {},
+        send: async (method: string) => {
+          if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', url: 'https://example.com/' }, childFrames: [] } }
+          if (method !== 'Page.getNavigationHistory') return {}
+          await page.address?.()
+          return { currentIndex: 0, entries: [{ url: 'https://example.com/', title: 'Page' }] }
+        },
       }),
       close: async () => {},
     },
@@ -495,6 +499,29 @@ test('once the calling tool is done or stopped, the desk does nothing more for t
       assert.match(text(await d.invoke('last')), /^refused: /, `${what}, answered`)
       assert.deepEqual(seen, [], what)
     }
+  } finally { await d.cleanup() }
+})
+
+test('a browser request whose call ends while the page is read asks the person nothing', async () => {
+  const page: { address?: () => Promise<void> } = {}
+  const { seen, engines } = reached(page)
+  const d = await desk('page read', engines)
+  try {
+    await d.both({ called: reaching, code: REACHING })
+    let arrived!: () => void, go!: () => void
+    const reading = new Promise<void>((resolve) => { arrived = resolve }), told = new Promise<void>((resolve) => { go = resolve })
+    page.address = () => { arrived(); return told }
+    const stop = new AbortController()
+    const used = withToolCallSignal(stop.signal, () => d.invoke('use', { tool: 'count_words', args: { what: 'browser' } }))
+    await reading
+    stop.abort()
+    await used
+    // What it asked so far was asked while it ran.
+    seen.length = 0
+    page.address = undefined
+    go()
+    assert.match(text(await d.invoke('last')), /^refused: /)
+    assert.deepEqual(seen, [])
   } finally { await d.cleanup() }
 })
 

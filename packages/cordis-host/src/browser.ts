@@ -571,7 +571,9 @@ const requestKey = (request: BrowserAccessRequest): string =>
  * and the page can go to another site meanwhile — the person using the pane,
  * a redirect, a timer — so `read` is asked again after every round of
  * questions, and whatever it names that was not admitted yet is asked about
- * before the call goes on. A page that keeps moving is refused, not chased.
+ * before the call goes on. Once every one is admitted and there was more than
+ * one, each is put to the gate again: the first may have been refused while the
+ * next was asked about. A page that keeps moving is refused, not chased.
  * What is left is the moment between the last read and the act
  * (docs/browser-control.md, "What this does not cover").
  */
@@ -580,11 +582,14 @@ export const admitBrowserRequests = async (
   admit: (request: BrowserAccessRequest) => Promise<void>,
 ): Promise<void> => {
   const admitted = new Set<string>()
-  for (let round = 0; ; round++) {
-    const fresh = (await read()).filter((request) => !admitted.has(requestKey(request)))
-    if (!fresh.length) return
-    if (round === ADMIT_ROUNDS) throw new Error(PAGE_KEPT_MOVING)
-    for (const request of fresh) {
+  let confirmed = false
+  for (let rounds = 0; ;) {
+    const requests = await read()
+    const fresh = requests.filter((request) => !admitted.has(requestKey(request)))
+    if (!fresh.length && (confirmed || admitted.size < 2)) return
+    if (fresh.length && rounds++ === ADMIT_ROUNDS) throw new Error(PAGE_KEPT_MOVING)
+    confirmed = !fresh.length
+    for (const request of confirmed ? requests : fresh) {
       await admit(request)
       admitted.add(requestKey(request))
     }

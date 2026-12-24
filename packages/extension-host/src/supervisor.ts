@@ -2301,7 +2301,7 @@ export class PluginHostProcess {
   }
 
   async #askBrowser(
-    { identity, behind, signal }: BrowserLease,
+    { identity, behind, signal, assertLive }: BrowserLease,
     requests: readonly BrowserAccessRequest[] | (() => Promise<readonly BrowserAccessRequest[]>),
   ): Promise<void> {
     const gate = browserAccess()
@@ -2309,13 +2309,19 @@ export class PluginHostProcess {
       if (identity.caller) throw new Error('This desk cannot ask the person about the sites a plugin reaches, so the browser call was not run.')
       return
     }
+    // Each is asked for the call while it runs: one that ended while the page
+    // was read is refused here, and never asked about as anybody else's.
+    const admit = (request: BrowserAccessRequest): Promise<void> => {
+      assertLive()
+      return resumePluginCall(behind, () => gate.admit(request, identity, signal))
+    }
     // Requests read from the page are read again once answered: the page
     // can move to another site while the person is asked (`admitBrowserRequests`).
-    const admitted = resumePluginCall(behind, () => typeof requests === 'function'
-      ? admitBrowserRequests(requests, (request) => gate.admit(request, identity, signal))
+    const admitted = typeof requests === 'function'
+      ? admitBrowserRequests(requests, async (request) => admit(request))
       : (async () => {
-        for (const request of requests) await gate.admit(request, identity, signal)
-      })())
+        for (const request of requests) await admit(request)
+      })()
     // Most calls are answered already and settle at once; only one that is
     // still waiting a moment later is waiting on the person, and only that
     // one holds the call's deadline, so a busy plugin is still timed.

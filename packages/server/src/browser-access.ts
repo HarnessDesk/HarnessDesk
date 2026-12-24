@@ -232,18 +232,13 @@ export const PAGE_MADE_FILE: BrowserSite = { key: 'data:', label: 'a file the pa
 
 const grantKey = (question: AccessQuestion): string =>
   question.kind === 'browser' ? 'browser\n' : `${question.kind}\n${question.site.key}`
-const callIds = new WeakMap<PluginCallNow, number>()
-let lastCallId = 0
+let lastDownload = 0
 /**
- * What an open question about a download one of those calls started is found
- * again by. Its card names the call and the file's address, so it is never
- * shared with another call, nor with another file.
+ * What an open question about a download one of those calls started is kept
+ * under. Its yes is for that one file, so no two downloads share a question:
+ * one address can answer with another file the second time.
  */
-const downloadKey = (key: string, behind: PluginCallNow, address: string): string => {
-  const id = callIds.get(behind) ?? ++lastCallId
-  callIds.set(behind, id)
-  return `${key}\ncall ${id}\n${address}`
-}
+const downloadKey = (key: string): string => `${key}\nfile ${++lastDownload}`
 const conversationKey = (caller: BrowserCaller): string => `${caller.runtime}\n${caller.sessionId}`
 
 /** What a kind of access reads as, in a refusal. */
@@ -423,6 +418,8 @@ const STOPPED = Symbol('turn stopped')
 /** The call one plugin made to another is over. */
 const CALL_OVER = Symbol('call over')
 const CALL_GONE = 'This ran for another plugin, whose call is over.'
+/** Nobody is asked for a call that is over: what one plugin's call left running would be asked about as the agent's. */
+const CALL_ENDED = 'The call ended before the person was asked.'
 
 const unanswered = (reason: unknown, question: AccessQuestion): BrowserRefusal => new BrowserRefusal(reason === STOPPED
   ? `The turn was stopped before the person answered about ${accessWords(question)}.`
@@ -584,6 +581,7 @@ export class BrowserAccessGate {
    * name on the card what the person is letting in, and decide nothing.
    */
   async admit(caller: BrowserCaller, kind: BrowserCallKind, url: string, signal?: AbortSignal, details?: Pick<BrowserWholeQuestion, 'method' | 'expression' | 'viewport'>): Promise<void> {
+    if (signal?.aborted) throw new BrowserRefusal(CALL_ENDED)
     const conversation = this.#conversation(caller)
     // Known from its first use of the browser, so a download it starts is asked about as its own.
     const call = caller.behind ? this.#callOf(conversation, caller.behind) : null
@@ -635,6 +633,7 @@ export class BrowserAccessGate {
    * A second call while they have it waits on the same hand-off.
    */
   async handoff(caller: BrowserCaller, reason: string, signal?: AbortSignal): Promise<string> {
+    if (signal?.aborted) throw new BrowserRefusal(CALL_ENDED)
     const conversation = this.#conversation(caller)
     const { behind } = caller
     if (behind?.over.aborted) throw new BrowserRefusal(CALL_GONE)
@@ -726,7 +725,13 @@ export class BrowserAccessGate {
     try {
       const pending = await this.#ask(caller, conversation, { kind: 'download', site, address: url }, caller.behind ? conversation.downloads : null)
       if (!pending) return true
-      if (signal?.aborted) return false
+      // A question about one file goes with that file.
+      const gone = (): void => { if (caller.behind) pending.controller.abort(CALL_OVER) }
+      if (signal?.aborted) {
+        gone()
+        return false
+      }
+      signal?.addEventListener('abort', gone, { once: true })
       let onAbort: (() => void) | undefined
       const answer = await Promise.race([
         pending.promise,
@@ -860,7 +865,7 @@ export class BrowserAccessGate {
       throw new BrowserRefusal(`${BROWSER_DECLINED.now}${accessWords(siteRefused ? { kind: 'site', site: (question as BrowserSiteQuestion).site } : question)}. ${ASK_IN_CHAT}`)
     }
     const asks = (call ?? conversation).asking
-    const slot = call === conversation.downloads && caller.behind ? downloadKey(key, caller.behind, question.address ?? '') : key
+    const slot = call === conversation.downloads && caller.behind ? downloadKey(key) : key
     const asking = asks.get(slot)
     if (asking) return asking
     const controller = new AbortController()

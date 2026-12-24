@@ -609,7 +609,8 @@ still at work: its next request is refused. A team, forge or agent request also
 says which lease it was made under, so what such a call left running is refused
 even while an agent's own call to the same plugin is open. A browser request is
 held to the call it arrived in, taken as it arrives: one that has to wait for the
-browser, and whose call ends meanwhile, does nothing.
+browser or for the page's address, and whose call ends meanwhile, does nothing and
+asks nothing.
 
 Two limits of this. A page can start a download after the click that asked for it
 has answered, and nothing in the browser says which click that was. A download

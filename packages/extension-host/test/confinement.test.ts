@@ -427,7 +427,8 @@ test('a confined process that sends straight to the page, without asking first, 
   assert.deepEqual(asked, [{ kind: 'browser', url: 'https://acme.dev/start', method: 'Network.getAllCookies', caller: 's1' }])
   asked.length = 0
   await invoke('send', { method: 'DOM.setFileInputFiles', params: { files: ['/tmp/a'], objectId: 'input-1' } })
-  assert.deepEqual(asked.map((entry) => entry.kind), ['site', 'upload'])
+  // Both once more at the end: the first can be refused while the second is asked about.
+  assert.deepEqual(asked.map((entry) => entry.kind), ['site', 'upload', 'site', 'upload'])
 })
 
 test('a confined call whose page moves to another site while the person is asked is asked about again in the parent', async (t) => {

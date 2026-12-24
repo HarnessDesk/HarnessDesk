@@ -644,7 +644,8 @@ tool runs for [another plugin](extending.md#using-another-plugins-tools), the
 question starts with both names, as in "Asked by Release, through Word count",
 and its answers are *Allow once* and *Don't allow*. Nothing allowed before
 answers it, *Always allow* included, and *Allow once* lasts for that one call,
-or for a download, for that one file. Blocked sites stay blocked. A site refused
+or for a download, for that one file: the same address downloaded twice is two
+questions. Blocked sites stay blocked. A site refused
 in this turn, to the agent or to another such call, is refused without asking,
 even to a call that was allowed it before. Local sites open as for an agent. A
 browser handed over for such a call comes back when the call ends.
@@ -871,7 +872,9 @@ developer access with it. Only the answers in Settings outlive it.
   another site meanwhile (the person using the pane, a redirect, a timer) is
   asked about there before anything acts, and one that keeps moving is refused
   (`admitBrowserRequests`, in the service and in a confined plugin's parent
-  alike). What is left is the moment between that last read and the act: a
+  alike). A call that needs several yeses puts them all to the gate once more
+  after the last, so a site refused while the next was asked about stays
+  refused. What is left is the moment between that last read and the act: a
   navigation the page starts in it can still land the act on a site that was
   not asked about. Closing that would mean pausing the page around every call;
   it is accepted, and the next call is asked about wherever the page has gone.
