@@ -8,7 +8,7 @@ import { runtimeId, sessionId, type BackgroundTask, type FindingView, type FlowE
 import { parseFlowPolicy } from '../src/flow-policy.js'
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
-import { KEY_USED_ELSEWHERE, NOT_SETTLED, PhoneActs, PhoneActUnsettled } from '../src/phone-acts.js'
+import { KEY_USED_ELSEWHERE, NOT_SETTLED, PhoneActs, PhoneActUnsettled, steerRejection } from '../src/phone-acts.js'
 import { phoneLinkOff, PHONE_POLICY, phoneResult, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
 import { phoneFindings, phoneInbox, phoneTasks, phoneTaskToken, PhoneWork, type PhoneTeamRunSource } from '../src/phone-work.js'
 
@@ -561,4 +561,22 @@ test('the Lead’s timetable names each task’s project on a phone, never its f
   }
   // The desk's own record is not touched: the window reads it as it is.
   assert.equal((schedule as { tasks: { project: string }[] }).tasks[0]!.project, '/home/dev/acme-app')
+})
+
+test('a rejected steer frees its key only when the rejection says the words did not go', () => {
+  // Known: the agent had no turn when asked, or the turn was over before it could take the message (the agents' own words).
+  for (const said of ['The turn ended before it could take the message.', 'There is no running turn to steer.', 'Cannot steer: no turn is currently running in this session.', 'no turn is currently running'])
+    assert.equal(steerRejection(new Error(said)), 'ended', said)
+  // The agent's own refusal: it answered the request with an error, by number, however its adapter names the field.
+  assert.deepEqual(steerRejection(Object.assign(new Error('turn/steer: expected turn moved on'), { code: 'rpc', rpcCode: -32600 })), { refused: 'turn/steer: expected turn moved on' })
+  assert.deepEqual(steerRejection(Object.assign(new Error('Invalid params'), { code: -32602 })), { refused: 'Invalid params' })
+  // Not known. The agent answered without confirming; it exited, perhaps after taking the words; the request timed
+  // out; the link dropped; or something else threw. None of these says the words did not go.
+  for (const unclear of [
+    new Error('The agent did not confirm steering the running turn.'),
+    Object.assign(new Error('The agent exited.'), { code: -32000, exitCode: 1 }),
+    Object.assign(new Error('request timed out'), { code: 'timeout' }),
+    Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }),
+    new Error('something else'), 'a string', null,
+  ]) assert.equal(steerRejection(unclear), null, String(unclear instanceof Error ? unclear.message : unclear))
 })

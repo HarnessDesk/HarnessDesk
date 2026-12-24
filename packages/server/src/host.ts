@@ -270,7 +270,7 @@ import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { McpStarts } from './mcp-starts.js'
 import { PhoneStarts } from './phone-starts.js'
-import { PhoneActs } from './phone-acts.js'
+import { PhoneActs, steerRejection } from './phone-acts.js'
 import { PhoneFlowDoor } from './phone-flow-door.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
 
@@ -18363,14 +18363,9 @@ export class Host {
         this.#noteReach({ runtime, sessionId })
         // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
         try { await this.#dispatch({ runtime, sessionId }, live => live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true })) } catch (error) {
-          const why = error instanceof Error ? error.message : ''
-          // Said before any request left, or by the agent as it turned the words away: no turn was there to take them.
-          if (/ended before it could take|no (running|active) turn|no turn is currently running/i.test(why)) return 'ended'
-          // The agent answered the request with an error of its own: it took nothing. A process that exited carries its
-          // exit code and is not that; nor is a request that timed out, or a link that dropped.
-          const answered = error as { readonly code?: unknown; readonly rpcCode?: unknown; readonly exitCode?: unknown } | null
-          if (answered && typeof answered === 'object' && answered.exitCode === undefined && (typeof answered.rpcCode === 'number' || typeof answered.code === 'number')) return { refused: why }
-          // Anything else does not say whether the words went.
+          // Known not to have gone, or the agent's own refusal; anything else does not say whether the words went.
+          const known = steerRejection(error)
+          if (known) return known
           throw error
         }
         return 'added'

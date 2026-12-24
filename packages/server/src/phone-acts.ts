@@ -30,6 +30,23 @@ export class PhoneActUnsettled extends Error {
 }
 export const KEY_USED_ELSEWHERE = 'That key was already used for something else. Send this again as a new request.'
 
+/**
+ * What a rejected join-only steer says about the words: `ended`, the turn was over before it could take them;
+ * `refused`, the agent answered the request with an error of its own; or null, it does not say whether they went.
+ *
+ * Known not to have gone, in an agent's own words: it had no turn running when asked, or the turn ended before it
+ * could take the message. An error the agent returned for the request (a JSON-RPC error: a number for its code) is its
+ * refusal. A process that exited carries its exit code and is neither; nor is an agent that answered without
+ * confirming, a request that timed out, or a link that dropped. Those may have taken the words.
+ */
+export const steerRejection = (error: unknown): 'ended' | { readonly refused: string } | null => {
+  const why = error instanceof Error ? error.message : ''
+  if (/ended before it could take|no (running|active) turn|no turn is currently running/i.test(why)) return 'ended'
+  const answered = error as { readonly code?: unknown; readonly rpcCode?: unknown; readonly exitCode?: unknown } | null
+  if (answered && typeof answered === 'object' && answered.exitCode === undefined && (typeof answered.rpcCode === 'number' || typeof answered.code === 'number')) return { refused: why }
+  return null
+}
+
 interface Act {
   readonly device: string
   readonly key: string
