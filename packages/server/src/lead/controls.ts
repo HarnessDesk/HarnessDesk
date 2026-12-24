@@ -3,7 +3,7 @@ import { LEAD_STEP_THINKING, LEAD_STOP_RECORD, boundLeadApprovalHistory, leadFai
 import {
   parseLeadApprovalRevoke, parseLeadMessage, parseLeadAsk, parseLeadProactiveOutput, leadProactiveReport, leadWaitNeedsChange, LEAD_CONTROL_REFUSALS, LEAD_MANAGEMENT_REASONS, parseLeadCardDecisionFor, parseLeadWindowProjection, parseLeadSettingsProjection, parseLeadSettingsUpdate, parseLeadNameReceipt,
   parseLeadOrigin, type LeadOrigin, type LeadMessageTrigger, parseLeadThreadSend, parseLeadResume, parseLeadActionInput, parseLeadSteerInput, type LeadSteer, type LeadAction, type LeadActionInput,
-  parseLeadBudgetRaise, parseLeadSpendLimitSet, leadNoSpendLimit, type LeadBudgetRaise, type LeadSpendLimitSet, type LeadScheduledTask, type LeadAcceptanceContract, type LeadCard, type LeadCardDecision, type LeadWindowProjection, type LeadControlRefusal, type LeadProject,
+  parseLeadBudgetRaise, parseLeadSpendLimitSet, leadNoSpendLimit, leadStoppedAtCeiling, type LeadBudgetRaise, type LeadSpendLimitSet, type LeadScheduledTask, type LeadAcceptanceContract, type LeadCard, type LeadCardDecision, type LeadWindowProjection, type LeadControlRefusal, type LeadProject,
   type LeadSettingsProjection, type LeadSettingsUpdate, type LeadNameReceipt, type LeadThreadSend, type WireNotification, type LeadPresence,
 } from '@harnessdesk/protocol'
 import { isLeadPlanRenewal, hasUncertainLeadChatEffect, leadDecisionRevisionMatches, canOfferAutomaticLeadGoal, canBeginLeadGoal, canReplaceLeadPlan, leadPlanRuns, leadBudgetWorkHeld, leadLimitedCaps, leadApprovedPlan, leadPlanMoment, leadWithPlan, leadHistory, leadAppendUser, type LeadContextMark, type LeadJournal, type LeadState, type LeadStopFrom, type MessagesTurn } from '@harnessdesk/lead'
@@ -582,7 +582,7 @@ export class LeadControls {
     const failure = stopped || state.phase !== 'waiting-for-user' ? null : leadRequestFailure(state.managementReason, leadDisplayName(state.name), this.options.readRateLimit?.() ?? null)
     const budget = state.budget, stop = budget?.stop?.reason ?? 'cancelled'
     const limited = !!budget && !leadNoSpendLimit(budget.caps.usdMicros)
-    const line = stopped ? stop === 'budget' && budget && !limited ? 'Stopped by a spending safeguard.'
+    const line = stopped ? stop === 'budget' && budget && leadStoppedAtCeiling(budget) ? 'Stopped by a spending safeguard.'
       : stop === 'unknown-spend' && limited ? 'Stopped, because the desk could not confirm what the workers spent.' : LEAD_STOP_RECORD[stop] : failure ? leadFailureRecord(failure.detail) : null
     if (!line) return false
     // The line is written when the thread moves on, which may be long after (a message queued while the desk was away);
@@ -740,6 +740,11 @@ export class LeadControls {
     await this.options.journal.setSpendLimit(input.usdMicros, input.expectedRevision, this.options.now(), this.options.stopEffects)
     // Without a limit an unreadable cost held nothing. A limit set while workers run has to know it now, not at the next reading.
     if (input.usdMicros !== null) try { await this.options.meterSpend?.() } catch { /* The next round and the Lead's own requests still check the ledger. */ }
+    // Turned Off, an unreadable cost holds nothing more: a thread that waited on it alone goes on. The setting asks the
+    // model nothing itself, so a message left unanswered keeps its Resume.
+    const state = this.options.journal.state
+    if (input.usdMicros === null && state.managementReason === 'lead-budget-unknown' && !leadBudgetWorkHeld(state.budget, this.options.now()) && this.#wayOut(state) === 'resume')
+      await this.options.journal.resume()
     return this.#projection()
   }) }
   /** A schedule slot redeems only a previously person-approved contract, and gets

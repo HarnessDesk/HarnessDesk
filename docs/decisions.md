@@ -10829,3 +10829,13 @@ and Usage are where the desk reports cost.
 - **A limit set while workers run is checked at once.** The desk reads their
   cost when the person saves the limit, so a cost it cannot read stops the
   goal then, not at the next reading.
+- **Turning the limit Off releases what only the limit held.** A thread that
+  waited because a cost was unreadable goes on, and a message left unanswered
+  keeps its Resume, since saving a setting should not itself send a model
+  request. A goal already stopped at a limit stays stopped, and its line keeps
+  saying the limit stopped it.
+- **An older desk may not open what this one writes.** With the limit Off the
+  ledger can record a round while a cost is unreadable, which an older desk's
+  replay refuses. Journals are read forward only, as the 2026-11-11 entry on
+  reminder wakes decided. Rejected: marking such records so an older desk
+  could read them (its strict parser refuses keys it does not know either).

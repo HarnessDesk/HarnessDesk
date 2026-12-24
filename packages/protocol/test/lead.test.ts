@@ -538,6 +538,13 @@ test('the settings read carries the spending limit as an amount or null for Off,
   assert.equal(protocol.leadNoSpendLimit(protocol.LEAD_LIMITS.maxUsdMicros - 1), false)
 })
 
+test('a stop at the overflow ceiling is told from a stop at the person\'s limit by what the ledger holds', () => {
+  const max = protocol.LEAD_LIMITS.maxUsdMicros
+  assert.equal(protocol.leadStoppedAtCeiling({ leadUsdMicros: 0, workerUsdMicros: max }), true)
+  assert.equal(protocol.leadStoppedAtCeiling({ leadUsdMicros: 1, workerUsdMicros: max - 1 }), true)
+  assert.equal(protocol.leadStoppedAtCeiling({ leadUsdMicros: 1, workerUsdMicros: 5_000_000 }), false)
+})
+
 test('automatic origin and repair projection are bounded data and never decision authority', () => {
   const origin = { source: 'pull-request', event: 'event-1', subject: '7', url: 'https://github.com/acme/widgets/pull/7' }
   assert.deepEqual(protocol.parseLeadOrigin(origin), origin)

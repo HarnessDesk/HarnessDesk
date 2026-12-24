@@ -642,6 +642,12 @@ it('names why a goal stopped when the stop was not the person\'s', async () => {
   expect(liveLine(box)?.textContent).toBe("This goal was stopped because HarnessDesk couldn't confirm what the workers spent.")
   await update({ thread: unread(LEAD_LIMITS.maxUsdMicros) })
   expect(liveLine(box)?.textContent).toBe('This goal was stopped because HarnessDesk could not verify that it could continue.')
+  // A limit turned Off since the stop does not change what stopped it; only the overflow ceiling is a safeguard.
+  const spent = (workerUsdMicros: number) => ({ ...stopped, budget: { ...leadBudget, workerUsdMicros, caps: { ...leadBudget.caps, usdMicros: LEAD_LIMITS.maxUsdMicros }, stop: { reason: 'budget' as const, revision: leadBudget.revision } } })
+  await update({ thread: spent(5_000_000) })
+  expect(liveLine(box)?.textContent).toBe('This goal was stopped at its spending allowance.')
+  await update({ thread: spent(LEAD_LIMITS.maxUsdMicros) })
+  expect(liveLine(box)?.textContent).toBe('This goal was stopped by a spending safeguard.')
   await update({ thread: { ...stopped, budget: { ...leadBudget, stop: { reason: 'rounds', revision: leadBudget.revision } } } })
   expect(liveLine(box)?.textContent).toBe('This goal was stopped at its round allowance.')
 })

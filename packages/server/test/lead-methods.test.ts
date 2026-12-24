@@ -2073,6 +2073,40 @@ test('a Lead request re-reads worker spend first, and a refusal over unknown spe
   assert.equal(read.waitReason, 'lead-budget-unknown')
 })
 
+test('turning the limit Off releases a thread held only by an unreadable cost, and sends nothing itself', async () => {
+  const s = await rig({ configured: true, service: { async send(value: unknown) { s.sends.push(value); return { status: 'refused', reason: 'lead-management-paused' } } } })
+  try {
+    await s.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'goal-1', executionId: 'run-1' })
+    await s.call('lead/thread/send', { idempotencyKey: 'send-1', text: 'Re-plan it' })
+    await s.controls.idle()
+    const sent = s.sends.length
+    assert.equal((await s.call('lead/thread/read')).waitReason, 'lead-budget-unknown')
+    // Another limit still needs the cost, so the thread still waits.
+    await s.controls.setSpendLimit({ usdMicros: 90_000, expectedRevision: s.journal.state.seq })
+    assert.equal((await s.call('lead/thread/read')).waitReason, 'lead-budget-unknown')
+    const read = await s.controls.setSpendLimit({ usdMicros: null, expectedRevision: s.journal.state.seq })
+    await s.controls.idle()
+    assert.equal(s.journal.state.phase, 'running')
+    assert.equal(read.waitReason, null)
+    assert.equal(read.wayOut, 'resume', 'the unanswered message keeps its Resume')
+    assert.equal(s.sends.length, sent, 'saving the setting asks the model nothing')
+  } finally { s.controls.close() }
+})
+
+test('turning the limit Off keeps a thread that a request with no known outcome still holds', async () => {
+  const s = await rig({ configured: true, service: { async send() { return { status: 'refused', reason: 'lead-management-paused' } } } })
+  try {
+    await s.journal.updateBudget({ version: 1, type: 'reserve', now: 100, requestId: 'request-1', inputTokens: 1, maxOutputTokens: 1,
+      inputUsdMicrosPerMillion: 1000000, outputUsdMicrosPerMillion: 1000000, cacheReadUsdMicrosPerMillion: 1000000, cacheWriteUsdMicrosPerMillion: 1000000 })
+    await s.journal.updateBudget({ version: 1, type: 'uncertain', now: 100, requestId: 'request-1' })
+    await s.call('lead/thread/send', { idempotencyKey: 'send-1', text: 'Re-plan it' })
+    await s.controls.idle()
+    const read = await s.controls.setSpendLimit({ usdMicros: null, expectedRevision: s.journal.state.seq })
+    assert.equal(read.waitReason, 'lead-budget-unknown')
+    assert.equal(s.journal.state.phase, 'waiting-for-user')
+  } finally { s.controls.close() }
+})
+
 test('result decisions re-read every declared check before completing a person gate', async () => {
   const repo = await makeRepo('lead-result-required-')
   await mkdir(join(repo.dir, '.harnessdesk'))
@@ -2601,6 +2635,21 @@ test('a stop kept once the thread moves on says what stopped and carries the sto
   const shown = (await s.controls.readThread()).thread.messages
   assert.equal(shown.find((message: any) => message.id === kept!.id)?.at, 2_000)
   assert.equal(shown.find((message: any) => message.role === 'user')?.at, 900_000)
+})
+
+test('a goal stopped at its limit is still kept as that once the limit is Off', async () => {
+  const s = await rig({ configured: true, controls: { readRequestInFlight: () => false } })
+  try {
+    await s.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'goal-1', executionId: 'run-1' })
+    await s.journal.updateBudget({ version: 1, type: 'observe', now: 100, at: 100, revision: 1, source: 'worker-samples', sourceIds: ['sample-1'],
+      goalId: 'goal-1', executionIds: ['run-1'], quality: 'known', usdMicros: 100_000 })
+    assert.equal(s.journal.state.budget!.stop?.reason, 'budget')
+    await s.journal.runStopEffects(async () => {})
+    await s.controls.setSpendLimit({ usdMicros: null, expectedRevision: s.journal.state.seq })
+    assert.equal(s.journal.state.budget!.caps.usdMicros, LEAD_LIMITS.maxUsdMicros)
+    await s.controls.send({ idempotencyKey: 'next', text: 'Start the next one' })
+    assert.ok(s.journal.state.messages.some(message => message.role === 'system' && message.text === 'Stopped at the spending limit.'))
+  } finally { s.controls.close() }
 })
 
 test('a failure line kept by a Resume that did not go through is not written again by the next one', async () => {
