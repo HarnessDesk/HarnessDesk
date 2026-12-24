@@ -8,7 +8,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { scrub, scrubText } from './phone-redact.js'
-import { PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStarts } from './phone-starts.js'
+import { PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStartClaim, type PhoneStarts, type PhoneStartTicket } from './phone-starts.js'
 
 /**
  * The phone's door to a saved Flow: list the Flows a phone can start in a
@@ -26,13 +26,27 @@ import { PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStarts } from './phone
  * One request is one Run. The phone makes a key per draft; the desk holds the
  * preview's token under the device and that key, admits the key once
  * (`PhoneStarts.claim`), and answers every later call with the first answer.
+ *
+ * An assistant connected through the account starts a Flow by the same rules, through a door of its own (`via`): its
+ * own stamp, its own permission and the assistants' one count (`AssistantStarts`). It is sent less of what the door
+ * answers (`assistant-device.ts`), which is not decided here.
  */
 
-/** The paired phone a call came from, as the link proved it: the device's own id and the name it is called. */
+/** What a door starts by: whether this device may, how many starts are left, and what became of each request it sent. */
+export interface FlowDoorStarts extends Pick<PhoneStarts, 'record' | 'stopped'> {
+  enabled(device: string): Promise<boolean>
+  view(): Promise<{ readonly remaining: number }>
+  claim(device: string, key: string, flow: string): Promise<PhoneStartClaim>
+  settle(device: string, key: string, outcome: { readonly id: string; readonly run: string } | { readonly problem: string; readonly code: PhoneStartRefusal }, refund?: PhoneStartTicket): Promise<PhoneKeyRecord>
+}
+
+/** The paired device a call came from, as the link proved it: the device's own id and the name it is called. */
 export interface PhoneCallerDevice { readonly id: string; readonly name: string }
 
 export interface PhoneFlowDoorPorts {
-  readonly starts: PhoneStarts
+  /** Whose door this is: what each start made here is stamped with. A phone's when it is not said. */
+  readonly via?: 'phone' | 'assistant'
+  readonly starts: FlowDoorStarts
   readonly now: () => number
   readonly deskName: () => string
   /** The project's catalogue, nearest layer first, as `flow/catalog` answers. */
@@ -162,8 +176,8 @@ export class PhoneFlowDoor {
 
   constructor(ports: PhoneFlowDoorPorts) { this.#ports = ports }
 
-  /** Whether the person's switch is on. */
-  enabled(): Promise<boolean> { return this.#ports.starts.enabled() }
+  /** Whether the person lets this device start work: the one switch of all phones, or an assistant's own permission. */
+  enabled(device = ''): Promise<boolean> { return this.#ports.starts.enabled(device) }
 
   #slot(device: string, key: string): string { return `${device}\u0000${key}` }
 
@@ -174,8 +188,8 @@ export class PhoneFlowDoor {
   }
 
   /** The saved Flows a phone can start in this project. Weighs no seat and spends nothing. */
-  async flows(root: string): Promise<PhoneFlowsResult> {
-    if (!await this.enabled()) return { flows: [], ...OFF }
+  async flows(root: string, device = ''): Promise<PhoneFlowsResult> {
+    if (!await this.enabled(device)) return { flows: [], ...OFF }
     let entries: readonly FlowEntry[]
     try { entries = await this.#ports.catalog(root) } catch (error) { return { flows: [], ...refused('failed', error instanceof Error ? error.message : '') } }
     const flows: PhoneFlowChoice[] = []
@@ -215,7 +229,7 @@ export class PhoneFlowDoor {
    */
   async preview(device: PhoneCallerDevice, root: string, project: string, params: { readonly flow: string; readonly revision: string; readonly goal: string; readonly key: string }): Promise<PhoneFlowPreviewResult> {
     const { key } = params, goal = params.goal.trim()
-    if (!await this.enabled()) return { key, ...OFF }
+    if (!await this.enabled(device.id)) return { key, ...OFF }
     if (this.#starting.has(this.#slot(device.id, key)) || await this.#ports.starts.record(device.id, key)) {
       return { key, ...refused('keyUsed', 'This request was already sent. Check what became of it before starting again.') }
     }
@@ -291,7 +305,7 @@ export class PhoneFlowDoor {
     const begun = this.#starting.get(slot)
     if (begun) return begun
     if (used) return this.#answerOf(await this.#resolved(device.id, used))
-    if (!await this.enabled()) return { id: '', ...OFF }
+    if (!await this.enabled(device.id)) return { id: '', ...OFF }
     if (root === null) return { id: '', ...refused('projectGone', 'That project is not open on the computer now, or more than one has its name.') }
     const held = this.#heldPreview(device.id, params.key)
     if (!held || held.root !== root || held.project !== project || held.flow !== params.flow || held.goal !== params.goal.trim()) return { id: '', ...refused('previewGone', PREVIEW_GONE) }
@@ -315,7 +329,7 @@ export class PhoneFlowDoor {
     // The link proved the phone when the call arrived. It may have been removed, or lost Run, while the Flow was read
     // and the key admitted: nothing starts for it then, and its count goes back.
     if (!this.#ports.paired(device.id)) {
-      const gone = refused('failed', 'This phone is no longer allowed to start work on this computer.')
+      const gone = refused('failed', `This ${this.#ports.via ?? 'phone'} is no longer allowed to start work on this computer.`)
       await this.#ports.starts.settle(device.id, key, gone, claim.ticket).catch(() => {})
       return { id: '', ...gone }
     }
@@ -323,7 +337,7 @@ export class PhoneFlowDoor {
     try {
       const execution = await this.#ports.start(
         { root: held.root, source: held.source, token: held.token, sentence: held.goal, vars: held.vars },
-        { via: 'phone', client: device.id, ...(name ? { name } : {}), request: key })
+        { via: this.#ports.via ?? 'phone', client: device.id, ...(name ? { name } : {}), request: key })
       const answer = { id: execution.goal, run: execution.id }
       // A record that cannot be written leaves the key as starting: the stamp on the Run answers for it after a restart.
       await this.#ports.starts.settle(device.id, key, answer).catch(() => {})

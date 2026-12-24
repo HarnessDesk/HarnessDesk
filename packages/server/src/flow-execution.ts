@@ -603,8 +603,8 @@ export class ExecutionFiles {
 export const sourceDigest = (source: string): string => createHash('sha256').update(source).digest('hex')
 
 /** The origin stamp as a run keeps it: only the fields its door's stamp has, copied one by one, never a request's own object. */
-const startedByOf = (by: NonNullable<FlowExecution['startedBy']>): NonNullable<FlowExecution['startedBy']> => by.via === 'phone'
-  ? { via: 'phone', client: by.client, ...(by.name ? { name: by.name } : {}), ...(by.request ? { request: by.request } : {}) }
+const startedByOf = (by: NonNullable<FlowExecution['startedBy']>): NonNullable<FlowExecution['startedBy']> => by.via === 'phone' || by.via === 'assistant'
+  ? { via: by.via, client: by.client, ...(by.name ? { name: by.name } : {}), ...(by.request ? { request: by.request } : {}) }
   : { via: by.via, client: by.client }
 
 /** Same parsed value, same identity: object key order and YAML formatting are not revisions. Rule order is. */

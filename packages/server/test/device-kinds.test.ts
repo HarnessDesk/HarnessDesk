@@ -7,12 +7,13 @@ import { CloseCode, decodePairingOffer } from '@harnessdesk/contract'
 import { DeviceRegistry, type Device } from '@harnessdesk/phone-link'
 import { RelaySim } from '@harnessdesk/phone-link/relay-sim'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
-import type { HarnessDeskAccountStatus, PhoneLinkState, WireNotification } from '@harnessdesk/protocol'
+import type { HarnessDeskAccountStatus, PhoneLinkState, PhoneTier, WireNotification } from '@harnessdesk/protocol'
+import { ASSISTANT_SURFACE } from '../src/assistant-device.js'
 import { BROWSER_SURFACE, browserWorkSnapshot } from '../src/browser-device.js'
 import { Host, StateStore } from '../src/index.js'
 import { deviceKindsOf, savedDeviceKinds, withDeviceKinds } from '../src/linked-devices.js'
 import { Logger } from '../src/log.js'
-import { BROWSER_NEEDS_ACCOUNT, BROWSER_NOT_YET, PHONE_POLICY, phoneLinkOff, startPhoneLink, type PhoneLinkControl, type PhoneRelayAccount, type RunningPhoneLink } from '../src/phone-link.js'
+import { ASSISTANT_NEEDS_ACCOUNT, ASSISTANT_NOT_YET, BROWSER_NEEDS_ACCOUNT, BROWSER_NOT_YET, PHONE_POLICY, phoneLinkOff, startPhoneLink, type PhoneLinkControl, type PhoneRelayAccount, type RunningPhoneLink } from '../src/phone-link.js'
 import { silent } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
@@ -56,9 +57,9 @@ class FakeAccount implements PhoneRelayAccount {
   async status() { return this.snapshot }
   onChange(listener: (status: HarnessDeskAccountStatus) => void) { this.#listeners.add(listener); return () => { this.#listeners.delete(listener) } }
   async relayAccess() { return { url: this.relay.url, deskId: DESK, token: 'desk-token', prove: async () => 'proof' } }
-  async createPhoneInvite(kind?: 'browser') {
+  async createPhoneInvite(kind?: 'browser' | 'assistant') {
     this.invites.push(kind)
-    if (kind === 'browser' && this.refusesBrowsers) throw new Error('bad request')
+    if (kind !== undefined && this.refusesBrowsers) throw new Error('bad request')
     return { invite: 'i'.repeat(43), api: 'https://cloud.example.com', relay: this.relay.url, expiresAt: Date.now() + 600_000 }
   }
   async sendPush() { return 'sent' as const }
@@ -115,9 +116,13 @@ let relay: RelaySim
 let account: FakeAccount
 let running: RunningPhoneLink | null = null
 let control: PhoneLinkControl | null = null
+/** What the host throws for a Run asked for, while a test says so. */
+let fails: Error | null = null
 let snapshot = snapshotOf()
 let broadcast: (notification: WireNotification) => void = () => {}
 const calls: string[] = []
+/** The same calls, with what each was run with. */
+const sent: { readonly method: string; readonly params: unknown }[] = []
 /** How long the computer has been away in all, on the clock the link spaces its account reads by. */
 let away = 0
 /** What each `workspace/read` a device asked for was run with (the link's own reads, for the event, ask with nothing and are left out by the tests that look). */
@@ -129,6 +134,7 @@ beforeEach(async () => {
   account = new FakeAccount(relay)
   snapshot = snapshotOf()
   calls.length = 0
+  sent.length = 0
   reads.length = 0
   away = 0
 })
@@ -143,7 +149,9 @@ const start = async () => {
   const host = {
     call: async (method: string, params: unknown) => {
       calls.push(method)
+      sent.push({ method, params })
       if (method === 'workspace/read') { reads.push(params); return snapshot }
+      if (fails && method === 'workspace/team/run/read') throw fails
       if (method === 'workspace/team/run/read') return { run: 'flow-run-1', team: 'goal-1', state: 'needs-you' }
       if (method === 'phone/state') return control!.state()
       if (method === 'phone/unpair') return {}
@@ -169,14 +177,17 @@ const relayIs = (state: PhoneLinkState['relay']) => until(() => control!.state()
 const online = async () => { const desk = await start(); account.reachable(true); await relayIs('connected'); return desk }
 
 /** A browser pairs the only way it can: with its link, through the account's relay. */
-const pairBrowser = async (desk: PhoneLinkControl, name = 'Jane’s browser') => {
-  const link = await desk.pairing('browser')
+const pairBrowser = (desk: PhoneLinkControl, name = 'Jane’s browser') => pairLinked(desk, 'browser', name)
+/** An assistant's service pairs the same way, with the person's answer: Start work ticked or not. */
+const pairAssistant = (desk: PhoneLinkControl, tiers?: readonly PhoneTier[], name = 'Example Assistant') => pairLinked(desk, 'assistant', name, tiers)
+const pairLinked = async (desk: PhoneLinkControl, kind: 'browser' | 'assistant', name: string, tiers?: readonly PhoneTier[]) => {
+  const link = await desk.pairing(kind)
   const sim = await PhoneSim.fromCode(link.url)
   await sim.connect(`${relay.url}/v1/phone/${DESK}`, sim.offer!.deskPub, { authorization: `Bearer ${await relay.ticketFor(sim)}` })
-  await sim.enroll(sim.offer!.enroll, name, 'browser')
-  await until(() => desk.state().pending.length > 0, 'the browser to ask')
+  await sim.enroll(sim.offer!.enroll, name, kind)
+  await until(() => desk.state().pending.length > 0, `the ${kind} to ask`)
   const asked = desk.state().pending[0]!
-  desk.allow(asked.id)
+  desk.allow(asked.id, tiers)
   const ok = await sim.next(m => m.t === 'enroll.ok')
   return { sim, link, asked, ok }
 }
@@ -311,6 +322,81 @@ test('a browser is sent the desk’s name and each row’s named fields, by the 
     { deskName: 'Studio', items: [{ id: 'x', kind: 'team', title: 'T', phase: 'running', line: 'L', updatedAt: 1, team: { run: { id: 'r', state: 'ready', needs: 0 } } }] })
   assert.deepEqual(browserWorkSnapshot('not a snapshot'), { deskName: '', items: [] })
   assert.deepEqual(browserWorkSnapshot({ deskName: 'Studio', items: [{ id: 'x', kind: 'plugin', phase: 'running', updatedAt: 1 }, null, 'row'] }).items, [], 'a row it cannot read by name is no row')
+})
+
+test('an assistant’s link is made as a browser’s is, and tells the service that reads it no computer’s name', async () => {
+  const desk = await start()
+  await assert.rejects(desk.pairing('assistant'), new RegExp(ASSISTANT_NEEDS_ACCOUNT.slice(0, 40)))
+  account.reachable(true)
+  await relayIs('connected')
+  const link = await desk.pairing('assistant')
+  const offer = decodePairingOffer(link.url)
+  assert.deepEqual([link.kind, offer.kind, offer.lan, link.addresses, link.away, offer.name], ['assistant', 'assistant', undefined, [], true, 'Desk'])
+  assert.deepEqual(account.invites, ['assistant'])
+  account.refusesBrowsers = true
+  await assert.rejects(desk.pairing('assistant'), new RegExp(ASSISTANT_NOT_YET.slice(0, 30)))
+})
+
+test('an assistant is held to its seven calls, sent only what they name, and refused in our own words', async () => {
+  const desk = await online()
+  const { sim, asked, ok } = await pairAssistant(desk)
+  assert.equal(asked.kind, 'assistant')
+  assert.deepEqual([ok.kind, ok.tiers], ['assistant', ['read']], 'Start work is not on unless it was ticked')
+  assert.ok(!JSON.stringify(ok).includes('Studio'), 'and pairing says no computer’s name')
+  // Everything else a phone may ask for is refused as off its surface, and never dispatched.
+  const others = Object.keys(PHONE_POLICY.methods).filter(method => !Object.hasOwn(ASSISTANT_SURFACE.methods, method))
+  assert.ok(others.length > 60)
+  calls.length = 0
+  for (const method of others) assert.equal((await sim.request(method, {})).error.code, 'notOnPhoneSurface', method)
+  assert.deepEqual(calls.filter(method => method.startsWith('workspace/') && method !== 'workspace/read'), [])
+  // Reading: the desk is asked with nothing the assistant added, and what comes back is the short list.
+  reads.length = 0
+  const work = (await sim.request('workspace/read', { refreshUsage: true })).result
+  assert.equal(JSON.stringify(reads), '[{}]')
+  assert.deepEqual(work, {
+    projects: ['acme-app'], capabilities: { startFlow: false },
+    items: [{ id: 'goal-1', kind: 'team', title: 'Fix the reconnect banner', project: 'acme-app', phase: 'running', updatedAt: 40, team: { run: { id: 'flow-run-1', state: 'needs-you', needs: 1 } } }],
+  })
+  // Starting is refused by its tier until the person allows it, then the call carries the caller the link proved.
+  const start = { project: 'acme-app', flow: 'fix', goal: 'Fix the banner', key: 'key-00001', phone: 'someone-else', device: { id: 'phone:x', label: 'Someone' } }
+  assert.equal((await sim.request('workspace/team/start', start)).error.code, 'tierNotGranted')
+  await desk.setTiers(sim.id, ['read', 'run', 'answer', 'screen'])
+  assert.deepEqual(desk.state().devices[0]!.tiers, ['read', 'run'], 'and nothing past its ceiling')
+  assert.deepEqual((await sim.request('workspace/team/start', start)).result, { id: '', code: 'failed' }, 'an answer with no Team in it is no start')
+  assert.deepEqual(sent.findLast(one => one.method === 'workspace/team/start')!.params,
+    { project: 'acme-app', flow: 'fix', goal: 'Fix the banner', key: 'key-00001', phone: sim.id, device: { id: `phone:${sim.id}`, label: 'Example Assistant' } })
+  assert.deepEqual((await sim.request('workspace/team/flows', { project: 'acme-app' })).result, { flows: [] })
+  assert.equal((sent.findLast(one => one.method === 'workspace/team/flows')!.params as { phone?: string }).phone, sim.id, 'listing says who asks, since it answers by that')
+  // A phone's older start, with no key, is not a start here.
+  calls.length = 0
+  const { key: _key, ...plan } = start
+  assert.deepEqual((await sim.request('workspace/team/start', { ...plan, flow: 'plan' })).error, { code: 'badRequest', message: 'The request is not valid.' })
+  // Our words, never the desk's: a value the desk's own check refuses, and a call that fails.
+  assert.deepEqual((await sim.request('workspace/team/receipt', { key: 'no' })).error, { code: 'badRequest', message: 'The request is not valid.' })
+  assert.ok(!calls.includes('workspace/team/start'))
+  fails = Object.assign(new Error('Agent A could not open /home/dev/acme-app'), { wireCode: 'badInput' })
+  assert.deepEqual((await sim.request('workspace/team/run/read', { id: 'goal-1' })).error, { code: 'methodFailed', message: 'The computer could not do that.' })
+  fails = null
+  // It hears nothing, by name or by event.
+  broadcast({ method: 'goal/changed', params: {} } as never)
+  await settled()
+  assert.equal(sim.inbox.filter(m => m.t === 'evt').length, 0)
+  sim.close()
+})
+
+test('the desk lets an assistant go as it does a browser: its link ended, or the desk signed out', async () => {
+  const desk = await online()
+  const phone = await pairPhone(desk)
+  const first = await pairAssistant(desk, ['read', 'run'], 'First assistant')
+  await pairAssistant(desk, undefined, 'Second assistant')
+  assert.deepEqual(desk.state().devices.map(device => [device.name, device.kind, device.tiers]),
+    [['Jane’s phone', undefined, ['read', 'run', 'answer']], ['First assistant', 'assistant', ['read', 'run']], ['Second assistant', 'assistant', ['read']]])
+  relay.notifyRevoked(first.sim.id)
+  await until(() => !desk.state().devices.some(device => device.id === first.sim.id), 'the unlinked assistant to be dropped')
+  account.signedOut()
+  await until(() => desk.state().devices.length === 1, 'the other to be dropped at sign-out')
+  assert.deepEqual(desk.state().devices.map(device => device.name), ['Jane’s phone'])
+  phone.close()
 })
 
 test('the desk lets a browser go when the account ends its link or the desk signs out, and a phone stays', async () => {

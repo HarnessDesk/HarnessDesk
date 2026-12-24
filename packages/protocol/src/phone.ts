@@ -1428,7 +1428,7 @@ export interface PhoneTeamRun {
   readonly run: string
   readonly team: string
   readonly flow: { readonly name: string }
-  /** `other`: a command line, an MCP client, a trigger or the Lead. */
+  /** `other`: a command line, an MCP client, an assistant, a trigger or the Lead. */
   readonly startedBy: 'phone' | 'desk' | 'other'
   readonly startedByName?: string
   readonly startedAt?: number

@@ -275,7 +275,8 @@ import { McpStarts } from './mcp-starts.js'
 import { PhoneStarts } from './phone-starts.js'
 import { deviceKindsOf, savedDeviceKinds, withDeviceKinds, type DeviceKinds } from './linked-devices.js'
 import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
-import { PhoneFlowDoor } from './phone-flow-door.js'
+import { AssistantStarts } from './assistant-starts.js'
+import { PhoneFlowDoor, type FlowDoorStarts } from './phone-flow-door.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
 
 /** An agent's browser call that no conversation owns: nobody can answer for it. */
@@ -1240,6 +1241,8 @@ export class Host {
   readonly assistants: Assistants
   /** Whether a paired phone may start a saved Flow, today's count, and the keys phones sent. */
   readonly #phoneStarts: PhoneStarts
+  /** The starts of assistants connected through the account: their own permission, the assistants' one count. */
+  readonly #assistantStarts: AssistantStarts
   /** Which sites an agent's browser tools may act on, as the person answered (`browser-sites.json`). */
   readonly #browserSites: BrowserAccessGate
   /** Sidebar metadata; the transcript store continues to own conversation bodies. */
@@ -1696,6 +1699,7 @@ export class Host {
     })
     this.assistants.onChange(state => this.#push({ method: 'assistants/changed', params: state }))
     this.#phoneStarts = new PhoneStarts(join(this.#state.directory, 'phone-starts.json'))
+    this.#assistantStarts = new AssistantStarts(join(this.#state.directory, 'assistant-starts.json'), this.#mcpStarts, device => this.#deviceMayRun(device))
     this.#browserSites = new BrowserAccessGate({
       credentials: this.#credentials,
       path: join(this.#state.directory, 'browser-sites.json'),
@@ -18450,6 +18454,35 @@ export class Host {
     return value
   }
 
+  /** Whether a device is paired now and may run things: `run` on its own row. */
+  #deviceMayRun(device: string): boolean {
+    return this.#phoneLink?.state().devices.some(one => one.id === device && one.tiers.includes('run')) ?? false
+  }
+
+  /**
+   * A paired device's own door to a saved Flow: the catalogue's text, the window's own preview and start, and a stamp
+   * that says which kind of device it was. What differs is `starts`: who may, and whose count it is.
+   */
+  #flowDoorFor(via: 'phone' | 'assistant', starts: FlowDoorStarts): PhoneFlowDoor {
+    return new PhoneFlowDoor({
+      via, starts,
+      now: () => Date.now(),
+      deskName: () => this.#phoneLink?.state().deskName ?? '',
+      catalog: root => this.#flows.catalog(root),
+      source: (root, id) => this.#flows.catalogSource(root, id),
+      // Attended work with the Flow's own seats: a paired device sends no seat choice, and no ceiling a seat cannot hold is waived.
+      preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
+      start: (request, startedBy) => startGoal(this.#context, { ...request, attended: true }, startedBy),
+      runOfRequest: (device, key) => this.#flows.startedFromDevice(via, device, key),
+      // Asked again right before a start begins: a device removed, or no longer allowed to run things, starts nothing.
+      paired: device => this.#deviceMayRun(device),
+      brand: runtime => {
+        const known = this.#runtimes.get(runtime)
+        return known ? brandForRuntime(this.#infoOf(known)) : null
+      },
+    })
+  }
+
   /** The phone's snapshot, conversation and approval answers, built on first use over the same planes. */
   #phoneWorkView(): PhoneWork {
     // Phone snapshots have their own lifetime, but each Lead-backed projection
@@ -18465,7 +18498,9 @@ export class Host {
       return modelsUnavailable(id)
     }
     const modelsUnavailable = (id: RuntimeId): string | undefined => this.#runtimes.get(id)?.info.modelsUnavailable || undefined
-    return this.#phoneWork ??= new PhoneWork({
+    if (this.#phoneWork) return this.#phoneWork
+    const assistantDoor = this.#flowDoorFor('assistant', this.#assistantStarts)
+    return this.#phoneWork = new PhoneWork({
       agentProblem,
       modelsUnavailable,
       checkAccount: async runtime => {
@@ -18476,24 +18511,8 @@ export class Host {
       imageInput: id => this.#runtimes.get(id)?.info.capabilities.imageInput === true,
       markPhone: (runtime, id) => this.#sessionIndex.markPhone(runtime, id),
       startTeam: async (root, goal) => (await this.call('goal/start', { root, sentence: `Phone · ${goal}`, checkout: 'isolated' })).goal.id,
-      // The phone's own door to a saved Flow: the catalogue's text, the window's own preview and start, the phone's stamp.
-      flowDoor: new PhoneFlowDoor({
-        starts: this.#phoneStarts,
-        now: () => Date.now(),
-        deskName: () => this.#phoneLink?.state().deskName ?? '',
-        catalog: root => this.#flows.catalog(root),
-        source: (root, id) => this.#flows.catalogSource(root, id),
-        // Attended work with the Flow's own seats: a phone sends no seat choice, and no ceiling a seat cannot hold is waived.
-        preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
-        start: (request, startedBy) => startGoal(this.#context, { ...request, attended: true }, startedBy),
-        runOfRequest: (device, key) => this.#flows.startedFromPhone(device, key),
-        // Asked again right before a start begins: a phone removed, or no longer allowed to run things, starts nothing.
-        paired: device => this.#phoneLink?.state().devices.some(one => one.id === device && one.tiers.includes('run')) ?? false,
-        brand: runtime => {
-          const known = this.#runtimes.get(runtime)
-          return known ? brandForRuntime(this.#infoOf(known)) : null
-        },
-      }),
+      flowDoor: this.#flowDoorFor('phone', this.#phoneStarts),
+      flowDoorOf: device => this.#phoneLink?.state().devices.some(one => one.id === device && one.kind === 'assistant') ? assistantDoor : null,
       teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.
       stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },

@@ -139,14 +139,17 @@ export class PhoneStarts {
   readonly #path: string
   readonly #clock: McpStartsClock
   readonly #launchDefault: () => boolean
+  readonly #keysOnly: boolean
   #state: PhoneStartsState | null = null
   /** Every read and change goes through one chain, so two admissions never see the same count or the same free key. */
   #chain: Promise<unknown> = Promise.resolve()
 
-  constructor(path: string, clock: McpStartsClock = systemClock, launchDefault: () => boolean = () => process.env['HARNESSDESK_PHONE_STARTS'] === '1') {
+  /** `keysOnly`: only the requests are kept here. Another door asks whether a start may be made and counts it (`AssistantStarts`). */
+  constructor(path: string, clock: McpStartsClock = systemClock, launchDefault: () => boolean = () => process.env['HARNESSDESK_PHONE_STARTS'] === '1', keysOnly = false) {
     this.#path = path
     this.#clock = clock
     this.#launchDefault = launchDefault
+    this.#keysOnly = keysOnly
   }
 
   /** Whether the door is on: the person's saved choice, and the launch default only while there is none. */
@@ -193,12 +196,12 @@ export class PhoneStarts {
     return this.#transact<PhoneStartClaim>((state, now) => {
       const record = state.keys.find(one => sameKey(one, device, key))
       if (record) return { next: null, value: { state: 'used', record } }
-      if (!this.#on(state)) return { next: null, value: { state: 'refused', code: 'off', problem: PHONE_STARTS_OFF } }
-      if (state.started >= state.dailyStarts) {
+      if (!this.#keysOnly && !this.#on(state)) return { next: null, value: { state: 'refused', code: 'off', problem: PHONE_STARTS_OFF } }
+      if (!this.#keysOnly && state.started >= state.dailyStarts) {
         return { next: null, value: { state: 'refused', code: 'limitReached', problem: `Today's ${state.dailyStarts} starts from phones are used. They reset at midnight.` } }
       }
       const starting: PhoneKeyRecord = { kind: 'start', device, key, at: now, state: 'starting', flow }
-      return { next: { ...state, started: state.started + 1, keys: [...state.keys, starting] }, value: { state: 'claimed', ticket: { day: state.day } } }
+      return { next: { ...state, started: state.started + (this.#keysOnly ? 0 : 1), keys: [...state.keys, starting] }, value: { state: 'claimed', ticket: { day: state.day } } }
     })
   }
 

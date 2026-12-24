@@ -1,0 +1,248 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { promisify } from 'node:util'
+
+import type { FlowExecution, PhoneTier } from '@harnessdesk/protocol'
+import { ASSISTANT_SURFACE, assistantError, assistantParams, assistantResult } from '../src/assistant-device.js'
+import { AssistantStarts } from '../src/assistant-starts.js'
+import { Host, StateStore } from '../src/index.js'
+import { McpStarts } from '../src/mcp-starts.js'
+import { phoneLinkOff, type PhoneLinkControl } from '../src/phone-link.js'
+import { FakeRuntime } from './fixtures/fake-runtime.js'
+import { silent } from './fixtures/harness.js'
+import { tempDir } from './scratch.js'
+
+/*
+ * What an assistant connected through the account is told, and how it starts work. The first half holds the exact
+ * list of fields the person agreed may be read on the way: a field added to an answer, to the code or to the page
+ * that lists them fails here. The second half is a real Host with a real Flow.
+ */
+
+/** A word that must reach no assistant, in every field a phone's answer has or may one day have. */
+const SECRET = 'NOT-FOR-AN-ASSISTANT'
+const hidden = (name: string) => `${SECRET} ${name}`
+
+/** Every answer as the desk makes it for a phone, with each field that is no assistant's holding the word above. */
+const PHONE_ANSWERS: Readonly<Record<string, unknown>> = {
+  'workspace/read': {
+    deskName: hidden('desk'), projects: ['acme-app'], usage: { spent: hidden('usage') }, models: [{ name: hidden('model') }], agents: [{ name: hidden('agent') }],
+    flows: [{ id: 'plan', name: hidden('plan') }], commands: [hidden('command')], threads: [hidden('thread')], work: { items: [{ title: hidden('work') }] },
+    memory: { inbox: [{ text: hidden('memory') }] }, workWaiting: [{ id: 'w', title: hidden('waiting') }], pluginJobs: { rows: [{ title: hidden('job') }] },
+    capabilities: { startFlow: false, startSession: true, delete: true },
+    items: [
+      { id: 'goal-1', kind: 'team', title: 'Fix the reconnect banner', project: 'acme-app', stage: 'working', stageReason: hidden('stage'), phase: 'needsYou', line: hidden('line'), updatedAt: 40,
+        by: hidden('person'), agent: { name: hidden('agent') }, cost: { micros: 1200 }, unread: true, path: hidden('path'), branch: hidden('branch'), later: hidden('added later'),
+        team: { stage: 'build', startedAt: 1, waiting: hidden('waiting'), roomId: hidden('room'), workers: [{ id: 's', title: hidden('seat') }],
+          run: { id: 'flow-1', state: 'needs-you', needs: 2, fromPhone: true, reason: hidden('reason'), later: hidden('added later') } } },
+      { id: 'agent-a:s1', kind: 'session', title: hidden('conversation'), project: 'acme-app', phase: 'running', line: hidden('line'), updatedAt: 30 },
+      { id: 'goal-0', kind: 'team', title: hidden('put away'), archived: true, project: 'acme-app', phase: 'done', line: '', updatedAt: 1 },
+    ],
+  },
+  'workspace/team/flows': {
+    flows: [{ id: 'write-check-review', name: 'Write, check and review', origin: 'project', summary: hidden('summary'), revision: 'a1b2c3d4e5f6', checks: [hidden('check')],
+      person: [{ role: hidden('role'), outcomes: [] }], seats: [{ role: hidden('role'), kind: 'writer', grant: 'edit' }], later: hidden('added later') }],
+    later: hidden('added later'),
+  },
+  'workspace/team/preview': {
+    key: 'key-12345', goal: 'Fix the reconnect banner', project: 'acme-app', machine: hidden('machine'), expiresAt: 1_000, startsLeft: 7, checks: [{ name: hidden('check'), command: hidden('command') }],
+    flow: { id: 'write-check-review', name: 'Write, check and review', revision: 'a1b2c3d4e5f6', summary: hidden('summary') }, seats: [{ role: hidden('role'), agent: { name: hidden('agent') } }],
+    later: hidden('added later'),
+  },
+  'workspace/team/start': { id: 'goal-2', run: 'flow-2', later: hidden('added later') },
+  'workspace/team/receipt': { state: 'started', id: 'goal-2', run: 'flow-2', later: hidden('added later') },
+  'workspace/team/run/read': {
+    run: 'flow-1', team: 'goal-1', flow: { name: 'Write, check and review', later: hidden('added later') }, startedBy: 'other', startedByName: hidden('phone'), startedAt: 10, endedAt: 20,
+    state: 'checks-failed', reason: hidden('reason'), needs: [{ kind: 'approval', title: hidden('need'), detail: hidden('command'), session: hidden('session'), request: 'r1' }, { kind: 'desk', title: hidden('need') }],
+    steps: [{ role: hidden('role') }], subject: { commit: hidden('commit'), branch: hidden('branch'), candidates: 1 }, checks: [{ name: hidden('check'), tail: hidden('output') }],
+    reviews: [{ role: hidden('role'), verdict: hidden('review') }], landing: 'not-ready', later: hidden('added later'),
+  },
+  'phone/unpair': { later: hidden('added later') },
+}
+/** The same calls when the desk says no: a code, and a sentence that stays here. */
+const REFUSED: Readonly<Record<string, unknown>> = {
+  'workspace/team/flows': { flows: [], problem: hidden('sentence'), code: 'projectGone' },
+  'workspace/team/preview': { key: 'key-12345', problem: hidden('sentence'), code: 'agentUnavailable' },
+  'workspace/team/start': { id: '', problem: hidden('sentence'), code: 'limitReached' },
+  'workspace/team/receipt': { state: 'failed', problem: hidden('sentence'), code: 'failed' },
+}
+
+const pathsOf = (value: unknown, at = ''): string[] =>
+  Array.isArray(value) ? value.flatMap(one => pathsOf(one, `${at}[]`))
+    : value !== null && typeof value === 'object' ? Object.entries(value).flatMap(([key, one]) => pathsOf(one, at ? `${at}.${key}` : key))
+      : [at]
+const unique = (list: readonly string[]) => [...new Set(list)].sort()
+
+/** The page's table: what each call needs, what it is asked with, and what it answers. */
+const listed = async () => {
+  const page = await readFile(new URL('../../../../docs/device-kinds.md', import.meta.url), 'utf8')
+  const table = page.split('<!-- assistant-fields -->')[1]?.split('<!-- /assistant-fields -->')[0] ?? ''
+  const names = (cell: string) => [...cell.matchAll(/`([^`]+)`/g)].map(match => match[1]!)
+  return new Map(table.split('\n').filter(line => line.startsWith('| `')).map(line => {
+    const [, call, needs, asked, answered] = line.split('|')
+    return [names(call!)[0]!, { needs: names(needs!)[0]!, asked: unique(names(asked!)), answered: unique(names(answered!)) }] as const
+  }))
+}
+
+test('an assistant is told exactly the fields the page lists, and nothing else a phone is told', async () => {
+  const table = await listed()
+  assert.deepEqual([...table.keys()].sort(), Object.keys(ASSISTANT_SURFACE.methods).sort(), 'the page lists every call an assistant has, and no other')
+  assert.deepEqual(Object.keys(PHONE_ANSWERS).sort(), Object.keys(ASSISTANT_SURFACE.methods).sort(), 'and every one of them is answered here')
+  for (const [method, row] of table) {
+    assert.equal(ASSISTANT_SURFACE.methods[method], row.needs, method)
+    const answers = [PHONE_ANSWERS[method], REFUSED[method]].filter(one => one !== undefined).map(one => assistantResult(method, one, ['read', 'run']))
+    assert.deepEqual(unique(answers.flatMap(one => pathsOf(one))), row.answered, `${method} answers a field the page does not list, or leaves out one it does`)
+    assert.ok(!JSON.stringify(answers).includes(SECRET), `${method} passes on something of the desk's`)
+    // What is asked: only the named words go on, and a caller cannot say who it is.
+    const sent = Object.fromEntries([...row.asked, 'phone', 'device', 'refreshUsage', 'later'].map(name => [name, 'given']))
+    assert.deepEqual(unique(Object.keys(assistantParams(method, sent))), row.asked, method)
+    if (row.asked.length > 0) assert.throws(() => assistantParams(method, {}), { code: 'badRequest' }, method)
+  }
+  assert.deepEqual(ASSISTANT_SURFACE.topics, {}, 'and it hears nothing')
+})
+
+test('what an assistant is told reads as the desk has it', () => {
+  assert.deepEqual(assistantResult('workspace/read', PHONE_ANSWERS['workspace/read'], ['read']), {
+    projects: ['acme-app'],
+    items: [{ id: 'goal-1', kind: 'team', title: 'Fix the reconnect banner', project: 'acme-app', phase: 'needsYou', updatedAt: 40, team: { run: { id: 'flow-1', state: 'needs-you', needs: 2 } } }],
+    capabilities: { startFlow: false },
+  }, 'no conversation, and nothing the person put away')
+  assert.deepEqual((assistantResult('workspace/read', PHONE_ANSWERS['workspace/read'], ['read', 'run']) as { capabilities: unknown }).capabilities, { startFlow: true },
+    'its own permission, whatever the phones’ switch says')
+  assert.deepEqual(assistantResult('workspace/team/run/read', PHONE_ANSWERS['workspace/team/run/read'], ['read']),
+    { team: 'goal-1', run: 'flow-1', flow: { name: 'Write, check and review' }, state: 'checks-failed', needs: 2, startedAt: 10, endedAt: 20 })
+  assert.deepEqual(assistantResult('workspace/team/start', REFUSED['workspace/team/start'], ['read', 'run']), { id: '', code: 'limitReached' })
+  // An id is no place for a sentence or a path, a state is one of ours, and an answer that cannot be read says nothing.
+  assert.deepEqual(assistantResult('workspace/read', { projects: ['a', 4], items: [{ id: '/home/dev/app', kind: 'team', title: 'T', phase: 'running', updatedAt: 1 }, { id: 'g', kind: 'team', title: 'T', phase: SECRET, updatedAt: 1 }, null] }, ['read']),
+    { projects: ['a'], items: [], capabilities: { startFlow: false } })
+  assert.equal((assistantResult('workspace/team/run/read', { state: SECRET }, ['read']) as { state: string }).state, 'unknown')
+  assert.deepEqual(assistantResult('workspace/team/flows', { flows: [], problem: SECRET, code: SECRET }, ['read']), { flows: [], code: 'failed' })
+  assert.deepEqual(assistantResult('workspace/thread/read', { turns: [SECRET] }, ['read']), {}, 'a call with no entry answers nothing')
+  assert.deepEqual(assistantResult('workspace/read', SECRET, ['read']), { projects: [], items: [], capabilities: { startFlow: false } })
+})
+
+test('a failure reaches an assistant as a code and our own sentence', () => {
+  for (const [code, said] of [['badRequest', 'badRequest'], ['phone-link-unavailable', 'phone-link-unavailable'], ['methodFailed', 'methodFailed'], ['agentUnavailable', 'methodFailed'], ['toString', 'methodFailed']] as const) {
+    const error = assistantError(code)
+    assert.equal(error.code, said, code)
+    assert.match(error.message, /^The request is not valid\.$|^This computer is not taking calls now\.$|^The computer could not do that\.$/)
+  }
+})
+
+test('an assistant’s starts come out of the one number of every assistant, and a repeat costs nothing', async () => {
+  const dir = tempDir('hd-assistant-starts-')
+  const count = new McpStarts(join(dir, 'client-starts.json'))
+  await count.set((await count.view()).revision, 3)
+  let may = true
+  const open = () => new AssistantStarts(join(dir, 'assistant-starts.json'), count, () => may)
+  const starts = open()
+  const left = async () => (await count.view()).remaining
+  // One start here, one on this computer: the same number.
+  const claim = await starts.claim('device-1', 'key-00001', 'flow')
+  assert.equal(claim.state, 'claimed')
+  assert.ok((await count.admit()).ok)
+  assert.deepEqual([await left(), (await starts.view()).remaining], [1, 1])
+  // The same key again is answered from what is kept, before anything is counted; so is one asked twice at once.
+  assert.equal((await starts.claim('device-1', 'key-00001', 'flow')).state, 'used')
+  const both = await Promise.all([starts.claim('device-1', 'key-00002', 'flow'), starts.claim('device-1', 'key-00002', 'flow')])
+  assert.deepEqual(both.map(one => one.state).sort(), ['claimed', 'used'])
+  assert.equal(await left(), 0)
+  // Used up: refused with the code, and the key is not spent.
+  const over = await starts.claim('device-1', 'key-00003', 'flow')
+  assert.deepEqual([over.state, over.state === 'refused' && over.code], ['refused', 'limitReached'])
+  assert.equal(await starts.record('device-1', 'key-00003'), null)
+  // A start that failed gives its place back, once.
+  assert.ok(claim.state === 'claimed')
+  await starts.settle('device-1', 'key-00001', { problem: 'No.', code: 'failed' }, claim.ticket)
+  assert.equal(await left(), 1)
+  // Without its permission nothing is claimed or counted, and another device's key is its own.
+  may = false
+  const off = await starts.claim('device-1', 'key-00004', 'flow')
+  assert.deepEqual([off.state, off.state === 'refused' && off.code, await left()], ['refused', 'off', 1])
+  assert.equal(await starts.enabled('device-1'), false)
+  may = true
+  assert.equal((await starts.claim('device-2', 'key-00001', 'flow')).state, 'claimed')
+  // What became of a key is on disk, and this file holds no switch or number of its own that anything reads.
+  assert.equal((await open().record('device-1', 'key-00001'))?.kind, 'start')
+  assert.equal((JSON.parse(await readFile(join(dir, 'assistant-starts.json'), 'utf8')) as { started: number }).started, 0)
+})
+
+const exec = promisify(execFile)
+const git = async (cwd: string, ...args: string[]): Promise<string> =>
+  (await exec('git', ['-C', cwd, '-c', 'user.email=dev@example.com', '-c', 'user.name=Jane Doe', ...args])).stdout.trim()
+const FLOW = [
+  'version: 2', 'name: Fix and check', 'summary: One writes in its own checkout, then the checks run.',
+  'inputs:', '  task: { label: Task }',
+  'roles:',
+  '  fixer: { kind: agent, uses: [implementer], isolate: true, grant: edit, independentOf: [] }',
+  '  verify: { kind: check, run: "node -e 0", exits: { "0": pass }, otherwise: fail, timeout: 60 }',
+  'seed: { role: fixer, title: "{{task}}" }',
+  'rules:', '  - { id: to-verify, on: fixer, then: { role: verify, title: Check the fix } }',
+  'messaging: board-only', 'wait: 240', '',
+].join('\n')
+const ASSISTANT = { phone: 'assistant-device-1', device: { id: 'phone:assistant-device-1', label: 'Example Assistant' } }
+const PHONE = { phone: 'phone-device-1', device: { id: 'phone:phone-device-1', label: 'Jane’s phone' } }
+
+const desk = async (t: TestContext) => {
+  const stateDir = tempDir('hd-assistant-device-state-')
+  const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents: tempDir('hd-assistant-device-builtins-'), catalogRefreshMs: 0 })
+  host.register(new FakeRuntime())
+  await host.start()
+  t.after(() => host.dispose())
+  await mkdir(join(stateDir, 'agents', 'implementer'), { recursive: true })
+  await writeFile(join(stateDir, 'agents', 'implementer', 'AGENT.md'), '---\nname: Implementer\nceiling: edit\nanswers: [committed]\nprefer: [fake]\n---\nDo the work.\n', 'utf8')
+  const work = tempDir('hd-assistant-device-repo-')
+  await git(work, 'init', '-q', '-b', 'main')
+  await mkdir(join(work, '.harnessdesk', 'flows'), { recursive: true })
+  await writeFile(join(work, '.harnessdesk', 'flows', 'fix-and-check.yml'), FLOW)
+  await git(work, 'add', '.')
+  await git(work, 'commit', '-q', '-m', 'first')
+  await host.call('workspace/open', { path: work })
+  let tiers: readonly PhoneTier[] = ['read', 'run']
+  host.attachPhoneLink({
+    state: () => ({ ...phoneLinkOff, enabled: true, deskName: 'Studio', deskId: 'desk-1', devices: [
+      { id: ASSISTANT.phone, kind: 'assistant', name: 'Example Assistant', tiers, createdAt: 1, lastSeenAt: null, route: 'account' },
+      { id: PHONE.phone, name: 'Jane’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: null, route: 'nearby' },
+    ] }),
+    onChange: () => () => {}, refresh: () => {},
+  } as unknown as PhoneLinkControl)
+  return { host, project: basename(work), setTiers: (next: readonly PhoneTier[]) => { tiers = next } }
+}
+
+test('an assistant starts a saved Flow by its own permission and the assistants’ count, and the Run says so', async t => {
+  const { host, project, setTiers } = await desk(t)
+  const goal = 'Fix the reconnect banner'
+  // The phones' switch is off here and stays off: it says nothing about an assistant, and an assistant's says nothing about a phone.
+  assert.equal(((await host.call('workspace/team/flows', { project, ...PHONE })) as { code?: string }).code, 'off')
+  const flows = await host.call('workspace/team/flows', { project, ...ASSISTANT })
+  const flow = flows.flows.find(one => one.id === 'fix-and-check')
+  assert.ok(flow, JSON.stringify(flows))
+  const asked = { project, flow: flow.id, goal }
+  const before = await host.call('app/mcpStarts/get', {})
+  const preview = await host.call('workspace/team/preview', { ...asked, revision: flow.revision, key: 'key-00001', ...ASSISTANT })
+  assert.ok(!('code' in preview), JSON.stringify(preview))
+  assert.equal(preview.startsLeft, before.remaining)
+  const started = await host.call('workspace/team/start', { ...asked, key: 'key-00001', ...ASSISTANT })
+  assert.equal(started.code, undefined, JSON.stringify(started))
+  const run = await host.call('flow/execution', { run: started.run! }) as FlowExecution
+  assert.deepEqual(run.startedBy, { via: 'assistant', client: ASSISTANT.phone, name: 'Example Assistant', request: 'key-00001' })
+  assert.equal(run.attended, true)
+  // Again, and by receipt: the same Run, and one start counted. The phones' count did not move.
+  assert.deepEqual(await host.call('workspace/team/start', { ...asked, key: 'key-00001', ...ASSISTANT }), { id: started.id, run: started.run })
+  assert.deepEqual(await host.call('workspace/team/receipt', { key: 'key-00001', ...ASSISTANT }), { state: 'started', id: started.id, run: started.run })
+  assert.equal((await host.call('app/mcpStarts/get', {})).remaining, before.remaining - 1)
+  assert.equal((await host.call('phone/starts/get', {})).started, 0)
+  // A phone reads the Run as one it did not start.
+  const read = await host.call('workspace/team/run/read', { id: started.id })
+  assert.deepEqual([read.startedBy, read.startedByName], ['other', undefined])
+  // Start work taken back: listing, previewing and starting are off at once, whatever was previewed before.
+  assert.ok(!('code' in await host.call('workspace/team/preview', { ...asked, revision: flow.revision, key: 'key-00002', ...ASSISTANT })))
+  setTiers(['read'])
+  assert.equal(((await host.call('workspace/team/flows', { project, ...ASSISTANT })) as { code?: string }).code, 'off')
+  assert.equal(((await host.call('workspace/team/preview', { ...asked, revision: flow.revision, key: 'key-00003', ...ASSISTANT })) as { code?: string }).code, 'off')
+  assert.equal((await host.call('workspace/team/start', { ...asked, key: 'key-00002', ...ASSISTANT })).code, 'off')
+  assert.equal((await host.call('flow/executions', { active: false })).length, 1)
+  assert.equal((await host.call('app/mcpStarts/get', {})).remaining, before.remaining - 1)
+})

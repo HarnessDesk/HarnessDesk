@@ -333,10 +333,10 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     !/^[a-f0-9]{64}$/.test(String(lead['contractDigest'])) ||
     lead['base'] !== undefined && (!text(lead['base']) || !/^[a-f0-9]{40,64}$/.test(lead['base'])))) bad('has unreadable Lead authority')
   const startedBy = raw['startedBy']
-  if (startedBy !== undefined && startedBy !== null && (!object(startedBy) || (startedBy['via'] !== 'cli' && startedBy['via'] !== 'mcp' && startedBy['via'] !== 'phone') ||
+  if (startedBy !== undefined && startedBy !== null && (!object(startedBy) || (startedBy['via'] !== 'cli' && startedBy['via'] !== 'mcp' && startedBy['via'] !== 'phone' && startedBy['via'] !== 'assistant') ||
     !text(startedBy['client']) || !startedBy['client'] ||
-    // A phone's start also says what the phone was called and which request it was; neither is ever on another door's stamp.
-    (startedBy['via'] === 'phone'
+    // A paired device's start also says what the device was called and which request it was; neither is ever on another door's stamp.
+    (startedBy['via'] === 'phone' || startedBy['via'] === 'assistant'
       ? (startedBy['name'] !== undefined && !text(startedBy['name'])) || (startedBy['request'] !== undefined && (!text(startedBy['request']) || !startedBy['request']))
       : startedBy['name'] !== undefined || startedBy['request'] !== undefined))) bad('names who started it in a way it cannot describe')
   const reserving = raw['reserving']

@@ -244,8 +244,9 @@ export class PhoneLinkService {
     const expiresAt = issued.expiresAt
     if (issued.replaced > 0) this.#changed('codes')
     // The kind is written on every code, a phone's included: a code with none comes from a desk older than kinds.
+    // An assistant's code is read by the service that holds its key, which is told no computer's name.
     const offer: PairingOffer = {
-      v: 1, kind, deskPub: this.identity.pub, name: this.name.slice(0, 80) || 'Desk', enroll: b64u(issued.secret),
+      v: 1, kind, deskPub: this.identity.pub, name: (kind === 'assistant' ? '' : this.name.slice(0, 80)) || 'Desk', enroll: b64u(issued.secret),
       ...(account ? { invite: account.invite, api: account.api, relay: account.relay } : {}),
       ...(kind === 'phone' ? { lan: this.lanAddresses() } : {}), exp: Math.floor(expiresAt / 1000),
     }

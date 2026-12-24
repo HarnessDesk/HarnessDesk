@@ -1199,7 +1199,7 @@ export interface HostMethods {
     result: { readonly id: string; readonly run?: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneStartRefusal }
   }
   /** The saved Flows a phone can start in one project. Read tier; nothing is weighed or spent. */
-  'workspace/team/flows': { params: { readonly project: string }; result: import('./phone.js').PhoneFlowsResult }
+  'workspace/team/flows': { params: { readonly project: string } & PhoneCaller; result: import('./phone.js').PhoneFlowsResult }
   /** What starting this saved Flow would do. Run tier. The desk keeps the token, tied to the phone, the key and these inputs. */
   'workspace/team/preview': {
     params: { readonly project: string; readonly flow: string; readonly revision: string; readonly goal: string; readonly key: string } & PhoneCaller

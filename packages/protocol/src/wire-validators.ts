@@ -1564,7 +1564,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/sessions/list': phoneShape({ archived: optional(isBoolean), cursor: optional(phoneText(2048)), limit: optional(phonePageLimit) }),
   'workspace/team/start': phoneShape({ goal: phoneText(4000), project: phoneText(120), flow: phoneText(128), key: optional(phoneStartKey),
     device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
-  'workspace/team/flows': phoneShape({ project: phoneText(120) }),
+  'workspace/team/flows': phoneShape({ project: phoneText(120), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/team/preview': phoneShape({ project: phoneText(120), flow: phoneText(128), revision: phoneText(64), goal: phoneFlowGoal, key: phoneStartKey,
     device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/team/receipt': phoneShape({ key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),

@@ -1,11 +1,13 @@
-# Device kinds: a phone, and a browser that only reads
+# Device kinds: a phone, a browser that only reads, and an assistant
 
 Everything that paired with this computer used to be a phone: one table of
 calls, and the person's default grants (read, run, answer). A paired device
-now has a kind, and a browser is held to reading. This page is the rule, what
-each kind may do, and what the desk keeps. The code is `packages/phone-link`
-(the registry and the session), `packages/server/src/browser-device.ts` (a
-browser's table and what it is sent) and `packages/server/src/phone-link.ts`.
+now has a kind: a browser is held to reading, and an assistant connected
+through the person's account to a few words and to the starts the person
+ticked. This page is the rule, what each kind may do, and what the desk keeps.
+The code is `packages/phone-link` (the registry and the session),
+`packages/server/src/browser-device.ts` and `assistant-device.ts` (each kind's
+table and what it is sent) and `packages/server/src/phone-link.ts`.
 
 ## The one rule
 
@@ -13,9 +15,10 @@ browser's table and what it is sent) and `packages/server/src/phone-link.ts`.
 travels inside the code that button made. What a device says about itself can
 get it refused, and nothing else.**
 
-- Settings › Mobile has one button per kind: **Show code** for a phone and
-  **Show link** for a browser. The desk keeps the kind beside the code's
-  one-time secret (`DeviceRegistry.issueOffer`).
+- There is one button per kind: in Settings › Mobile **Show code** for a phone
+  and **Show link** for a browser, and in Settings › Permissions **Connect an
+  assistant**. The desk keeps the kind beside the code's one-time secret
+  (`DeviceRegistry.issueOffer`).
 - A device that pairs with a secret becomes the kind kept with it. A device
   that claims nothing gets the code's kind.
 - A device may say what it is as it pairs (`EnrollMessage.kind`). A claim that
@@ -32,8 +35,10 @@ get it refused, and nothing else.**
 
 - A desk that knows kinds writes `kind` on every code, a phone's included
   (`PairingOffer.kind`). A code with no kind comes from an older desk.
-- One code is live at a time, across kinds. Making one of either kind retires
-  the other, and the page that showed it says it was replaced.
+- One code is live at a time, across kinds. Making one of any kind retires
+  the one before it, and the page that showed it says it was replaced.
+- An assistant's code follows every rule of a browser's below. It also names no
+  computer, since the service that holds the assistant's key reads it.
 - A browser's link can be made only while this computer is signed in and
   Reachable from your phone is on. It carries the account's invite and no
   address on this network: a browser reaches the computer through the
@@ -46,15 +51,16 @@ get it refused, and nothing else.**
 
 ## What each kind may do
 
-| | Phone | Browser |
-|---|---|---|
-| Reading (`read`) | when allowed | when allowed |
-| Starting and stopping work (`run`) | when allowed | never |
-| Answering (`answer`) | when allowed | never |
-| Use apps (`screen`) | per phone, at the desk | never |
+| | Phone | Browser | Assistant |
+|---|---|---|---|
+| Reading (`read`) | when allowed | when allowed | when allowed |
+| Starting work (`run`) | when allowed | never | when ticked: a saved Flow, never a stop |
+| Answering (`answer`) | when allowed | never | never |
+| Use apps (`screen`) | per phone, at the desk | never | never |
 
 - **Granted at pairing.** A phone gets the person's default grants, as before.
-  A browser gets exactly `read`, whatever the defaults are.
+  A browser gets exactly `read`, whatever the defaults are. An assistant gets
+  `read`, and `run` when the person ticked Start work.
 - **A ceiling.** Each kind has the most it can ever hold (`KIND_CEILING`). It
   is applied when the person allows a device, whenever grants are changed, in
   the registry itself, and when the device file is read, so no caller and no
@@ -86,6 +92,57 @@ cost. The event ring holds one payload per event, the phone's, so a browser's
 event is cut from it for each connection as it is sent and again on resume,
 and a repeat that changes nothing for that browser is not sent.
 
+## An assistant
+
+An assistant connected through the account is not end-to-end encrypted to a
+person. HarnessDesk's service holds its key and passes on what it is sent, so
+that service and the assistant's company can read every answer. The person
+agreed to four kinds of words passing that way, and the page they allow it on
+says so: **the names of their projects, the names of their Flows, a Team's
+goal, and the state of a Run**. Beside those an answer carries ids, times,
+counts and yes or no. The service keeps none of it.
+
+So an assistant's calls and answers are not a phone's with parts taken out.
+Each call is made anew from what its table names, before the link says who is
+asking (`assistantParams`). Each answer is made field by field
+(`assistantResult`). A field added to a phone's answer reaches no assistant.
+This is the whole list, and `assistant-device.test.ts` fails when an answer
+and this table differ:
+
+<!-- assistant-fields -->
+| Call | Needs | What is asked | What is answered |
+|---|---|---|---|
+| `workspace/read` | `read` | nothing | `projects[]` `items[].id` `items[].kind` `items[].title` `items[].project` `items[].phase` `items[].updatedAt` `items[].team.run.id` `items[].team.run.state` `items[].team.run.needs` `capabilities.startFlow` |
+| `workspace/team/flows` | `read` | `project` | `flows[].id` `flows[].revision` `flows[].name` `code` |
+| `workspace/team/preview` | `run` | `project` `flow` `revision` `goal` `key` | `key` `goal` `project` `flow.name` `expiresAt` `startsLeft` `code` |
+| `workspace/team/start` | `run` | `project` `flow` `goal` `key` | `id` `run` `code` |
+| `workspace/team/receipt` | `read` | `key` | `state` `id` `run` `code` |
+| `workspace/team/run/read` | `read` | `id` | `team` `run` `flow.name` `state` `needs` `startedAt` `endedAt` |
+| `phone/unpair` | `read` | nothing | nothing |
+<!-- /assistant-fields -->
+
+- `title` is the Team's goal. Only Teams are listed, never a conversation, and
+  none the person put away. `needs` is a number: what a Run waits for is read
+  on the desk or the phone.
+- **Never:** a conversation, code, a command, a check's name or output, a path,
+  a branch, a commit, a review, a reason in words, an agent, a model, a seat,
+  or the name of a computer, a phone or a person.
+- **A refusal is a code.** The desk's sentence can name an agent or a seat, so
+  it stays here. A failure is `badRequest`, `phone-link-unavailable` or
+  `methodFailed` with a fixed sentence of our own.
+- **It hears nothing.** No topic is an assistant's, and no notification is sent
+  to one. It is connected while it asks.
+- **Starting is its own permission** (`run` on its row), not the phones' switch
+  in Settings › Mobile. Listing Flows answers `off` without it. A start needs
+  the key of a preview, so the phone's older start without one is not here.
+- **One count.** Its starts come out of the one daily number of every
+  assistant, the ones on this computer included (`McpStarts`, Settings ›
+  Permissions). A second way in is not a second allowance. The phones' number
+  is apart. What became of each request is kept in `assistant-starts.json`
+  (`AssistantStarts`), as a phone's is.
+- **The Run says who.** `startedBy` is stamped `assistant` with the device's id
+  and the name it paired with.
+
 ## What the desk says to a device
 
 `enroll.ok` and `auth.ok` say the `kind` and the `tiers` the desk holds the
@@ -98,20 +155,23 @@ nothing and removes itself.
   Every other device, and every entry of a kind this build does not know, is in
   a second list, `others`. A build from before kinds reads `devices` alone, so
   it can never load a browser as a phone. When such a build rewrites the file
-  it drops `others`: a downgrade forgets browsers. A forgotten browser is
-  refused as not paired.
+  it drops `others`: a downgrade forgets browsers and assistants. A forgotten
+  one is refused as not paired.
 - **A kind this build does not know** is written back as the JSON it was. It
   gets no access and no row, is not counted, and is not told it is unpaired,
   which would have it delete a key that is still good on the build that made
   it.
-- **Eight devices in all**, phones and browsers together.
+- **Eight devices in all**, every kind together.
 - A device stored with no kind is a phone, with the grants it has. Nothing of
   a device paired before kinds is rewritten.
 
-## When a browser goes
+## When a browser or an assistant goes
 
-- The person removes it in Settings › Mobile, or it removes itself: as a
-  phone.
+An assistant has no way in but its account link either, so everything here
+holds for one as for a browser.
+
+- The person removes it, a browser in Settings › Mobile and an assistant in
+  Settings › Permissions, or it removes itself: as a phone.
 - The account ends its link: the desk drops the browser from its list, since
   it has no other way in. The relay says so when it happens, to a desk that is
   connected then. A desk that was not (asleep, off the network, closed) learns
@@ -144,12 +204,7 @@ only reads, while Mobile is off.
 
 - While every entry is a phone the list is **Linked phones**, as it always
   was. Once one is not, it is **Linked devices**, and each row says in a word
-  what it is: Phone, Browser or Device.
+  what it is: Phone, Browser, Assistant or Device.
 - A device the account links that this computer has no record of gets no kind.
   The page calls it a device, never a phone.
 - Unlink is the same act for every kind.
-
-## What is not here yet
-
-A third kind is named on the wire (`assistant`) and has no table in this
-build: nothing pairs as one.

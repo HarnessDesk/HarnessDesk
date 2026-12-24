@@ -395,9 +395,9 @@ export class Flows implements TeamFlows {
 
   phoneDoneRuns(): FlowExecution[] { return this.#executions?.phoneDoneRuns() ?? [] }
 
-  /** The Run a paired phone's request started, found by the stamp the host wrote on it (`startedBy`); null when none was made. */
-  startedFromPhone(device: string, request: string): { readonly id: string; readonly goal: string; readonly running: boolean } | null {
-    const run = (this.#executions?.runs() ?? []).find(one => one.startedBy?.via === 'phone' && one.startedBy.client === device && one.startedBy.request === request)
+  /** The Run a paired device's request started, found by the stamp the host wrote on it (`startedBy`); null when none was made. */
+  startedFromDevice(via: 'phone' | 'assistant', device: string, request: string): { readonly id: string; readonly goal: string; readonly running: boolean } | null {
+    const run = (this.#executions?.runs() ?? []).find(one => one.startedBy?.via === via && one.startedBy.client === device && one.startedBy.request === request)
     return run ? { id: run.id, goal: run.goal, running: run.state === 'running' } : null
   }
 

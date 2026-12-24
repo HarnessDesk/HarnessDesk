@@ -131,6 +131,8 @@ export interface PhoneWorkPorts {
   readonly startTeam?: (root: string, goal: string) => Promise<string>
   /** The phone's door to a saved Flow (`PhoneFlowDoor`): absent on a host that cannot start one for a phone. */
   readonly flowDoor?: PhoneFlowDoor
+  /** The door of a paired device that is not a phone and starts Flows by rules of its own (an assistant); null for a phone. */
+  readonly flowDoorOf?: (device: string) => PhoneFlowDoor | null
   /**
    * A Team's latest Flow run with what the desk recorded for it; null for a Team with none of the current format.
    * Reads only: the Run, the board, the evidence as written, and the head of the writing seat's checkout.
@@ -997,33 +999,33 @@ export class PhoneWork {
     return { id: params.phone, name: params.device?.label ?? 'Phone' }
   }
 
-  #door(): PhoneFlowDoor {
-    return this.#ports.flowDoor ?? refuse('This computer cannot start a saved Flow for a phone.')
+  #door(device: string): PhoneFlowDoor {
+    return this.#ports.flowDoorOf?.(device) ?? this.#ports.flowDoor ?? refuse('This computer cannot start a saved Flow for a phone.')
   }
 
   static readonly #PROJECT_GONE = { problem: 'That project is not open on the computer now, or more than one has its name.', code: 'projectGone' as const }
 
   async teamFlows(params: HostParams<'workspace/team/flows'>): Promise<HostResult<'workspace/team/flows'>> {
-    const door = this.#door(), root = this.#projectRoot(params.project)
+    const device = params.phone ?? '', door = this.#door(device), root = this.#projectRoot(params.project)
     // The switch is said first: an off desk says so whatever project the phone named.
     return guarded(async () => {
-      if (!await door.enabled()) return door.flows('')
+      if (!await door.enabled(device)) return door.flows('', device)
       if (root === null) return { flows: [], ...PhoneWork.#PROJECT_GONE }
-      return door.flows(root)
+      return door.flows(root, device)
     })
   }
 
   async teamPreview(params: HostParams<'workspace/team/preview'>): Promise<HostResult<'workspace/team/preview'>> {
-    const door = this.#door(), device = this.#caller(params), root = this.#projectRoot(params.project)
+    const device = this.#caller(params), door = this.#door(device.id), root = this.#projectRoot(params.project)
     // A failure of the desk's own (a file it could not read or write) is said without its paths, as every other is.
     return guarded(async () => {
-      if (root === null && await door.enabled()) return { key: params.key, ...PhoneWork.#PROJECT_GONE }
+      if (root === null && await door.enabled(device.id)) return { key: params.key, ...PhoneWork.#PROJECT_GONE }
       return door.preview(device, root ?? '', params.project, params)
     })
   }
 
   async #flowStart(params: HostParams<'workspace/team/start'>): Promise<HostResult<'workspace/team/start'>> {
-    const door = this.#door(), device = this.#caller(params)
+    const device = this.#caller(params), door = this.#door(device.id)
     if (params.key === undefined) return refuse('A saved Flow starts from a preview: send the key it was previewed with.')
     const root = this.#projectRoot(params.project)
     // A key already answered is answered again whatever became of the project since.
@@ -1032,7 +1034,7 @@ export class PhoneWork {
   }
 
   async teamReceipt(params: HostParams<'workspace/team/receipt'>): Promise<HostResult<'workspace/team/receipt'>> {
-    const door = this.#door(), device = this.#caller(params)
+    const device = this.#caller(params), door = this.#door(device.id)
     return guarded(() => door.receipt(device, params.key))
   }
 
@@ -1094,7 +1096,7 @@ export class PhoneWork {
 
   /** Stops the Team's Run for the phone that asks, once per key, with a reason that names the phone. */
   async teamStop(params: HostParams<'workspace/team/stop'>): Promise<HostResult<'workspace/team/stop'>> {
-    const door = this.#door(), device = this.#caller(params), stop = this.#ports.stopTeamRun
+    const device = this.#caller(params), door = this.#door(device.id), stop = this.#ports.stopTeamRun
     if (!stop) return refuse('Stop this Run on the desk.')
     return guarded(() => door.stop(device, params.id, params.key, async () => {
       const { source } = await this.#teamRun(params.id)
