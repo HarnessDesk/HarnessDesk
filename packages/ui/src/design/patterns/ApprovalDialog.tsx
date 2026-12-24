@@ -165,7 +165,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
     const disclosedAction = review && actions.find(action => action.id === review.actionId)
     const render = (action: ApprovalDialogAction) => (
       <Action key={action.id} action={action} size="sm"
-        variant={action.id === act ? 'default' : even || action.placement === 'proceed' ? 'outline' : 'quiet'} />
+        variant={action.id === act ? 'default' : 'secondary'} />
     )
     return (
       <DecisionCard
@@ -235,7 +235,7 @@ export const ApprovalDialog = forwardRef<HTMLDivElement, {
                 mark={icon && <span className={styles.icon}>{icon}</span>}
                 aside={queue && <span className={styles.queue}>{queue}</span>}
                 beforeActions={beforeActions}
-                actions={renderActions(action => <Action key={action.id} action={action} variant={action.id === primaryProceed ? 'default' : 'outline'} />)}>
+                actions={renderActions(action => <Action key={action.id} action={action} variant={action.id === primaryProceed ? 'default' : 'secondary'} />)}>
                 {children}
               </DecisionCardContent>
             </DialogPopup>
@@ -249,7 +249,7 @@ ApprovalDialog.displayName = 'ApprovalDialog'
 
 const Action = ({ action, variant, size }: {
   action: ApprovalDialogAction
-  variant: 'default' | 'quiet' | 'outline'
+  variant: 'default' | 'secondary' | 'quiet'
   size?: 'sm'
 }) => (
   <Button

@@ -10802,3 +10802,30 @@ already share.
   Rejected: the service keeping a request until the desk comes back (the desk
   gives no preview while it is off, so the person would agree to nothing they
   could read, and a start hours later is unattended in all but name).
+
+## A dialog is one sheet, and its second button has one look — 2026-12-23
+
+This amends the dialog footer rule above ("A dialog footer has one filled
+button"). Measured across the 53 dialogs the preview opens, a dialog was three
+bands: a head with a rule under it, the body, and a grey footer. A question of
+one sentence stood 248px tall, and most of that was frame. Its content stood
+24px in while its close button's cross stood 31px in. The answer beside the act
+was words alone, a grey plate or a drawn frame, depending on who wrote the
+dialog.
+
+A dialog is now one sheet with 20px inside every edge, and only space separates
+its parts. The same question stands 174px tall. A line appears only where the
+body is cut by scrolling, which is the one place a line says something: there is
+more. It is tied to the scroll itself, so it needs no script, and it is there
+too when the person asks for less motion.
+
+Every answer that is not the act is the same grey plate, in a dialog and in an
+approval. The footer no longer restyles a button it holds, so a `secondary`
+looks the same wherever it stands, and the audit refuses the other two looks.
+
+- **Kept:** one filled act in every footer, a filled lone button, and the soft
+  red for a page's own remove action.
+- **Kept:** the rule under the head of a sheet of panes. Its panes run from that
+  line, and without it their divider would start in mid-air.
+- **Rejected:** a line over the buttons in every dialog. It divides a short
+  question for nothing, and then says nothing when there really is more below.

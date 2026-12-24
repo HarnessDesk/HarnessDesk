@@ -6,6 +6,7 @@ import type * as React from 'react'
 import { CrossIcon } from '@/components/Icons'
 import { DialogFormContext } from '@/lib/dialog-form'
 import { cn } from '@/lib/utils'
+import { buttonEdge, buttonVariants } from './button'
 import { modalMotion, scrimMotion } from './motion'
 import { useModalToastLift } from './modal-toast-lift'
 
@@ -13,6 +14,9 @@ import { useModalToastLift } from './modal-toast-lift'
  * tokens, and the surface wears the app's floating shadow. Prefer the
  * design system's ConfirmDialog for yes/no questions — it encodes the
  * button rules; this is the general surface. */
+
+/** The way out: a 28px target whose cross stands on the dialog inset. `DialogHead` draws the same one, in a line of its own. */
+const CLOSE_EDGE = buttonEdge('icon-sm', 'end', 14)
 
 const Dialog = ({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) => (
   <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -154,9 +158,10 @@ const DialogContent = forwardRef<
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
-            className="absolute top-(--hd-inset-dialog) right-(--hd-inset-dialog) grid size-6 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none"
+            className={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), CLOSE_EDGE.className, 'absolute top-(--hd-inset-dialog) right-(--hd-inset-dialog) -mt-(--hd-space-0-5)')}
+            style={CLOSE_EDGE.style}
           >
-            <CrossIcon size={13} />
+            <CrossIcon size={14} />
             <span className="sr-only">Close</span>
           </DialogPrimitive.Close>
         )}

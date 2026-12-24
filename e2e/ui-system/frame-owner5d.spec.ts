@@ -49,7 +49,7 @@ const inspectActionFooter = async (dialog: Locator): Promise<number> => {
   expect(onNamedScale, `dialog width ${width}px is on the named size scale or its viewport cap`).toBe(true)
   const footer = await footerMetrics(dialog)
   expect(footer.buttons.length).toBeGreaterThan(0)
-  expect(footer.rightInset).toBeCloseTo(24, 0)
+  expect(footer.rightInset).toBeCloseTo(20, 0)
   expect(new Set(footer.buttons.map(button => button.height)).size).toBe(1)
   const primary = footer.buttons.filter(button => button.filled).at(-1)
   if (primary) {

@@ -218,14 +218,14 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         concealWhileNested
         footer={(
           <>
-            {showDiff && <Button ref={diffButton} variant="quiet" disabled={reviewDialog.pending} onClick={() => setGitDialog('diff')}>
+            {showDiff && <Button ref={diffButton} variant="secondary" disabled={reviewDialog.pending} onClick={() => setGitDialog('diff')}>
               {selected?.reviewTarget ? 'Compare reviewed commits' : 'Show diff'}
             </Button>}
             {reviewDialog.mode === 'review' && selected?.unreviewed && (
-              <Button variant="quiet" disabled={reviewDialog.pending || record} title={record ? RECORD_REASON : 'The reviewer reads the branch as it is now; this step opens again after an approval.'} onClick={() => void reviewAgain()}>Review again</Button>
+              <Button variant="secondary" disabled={reviewDialog.pending || record} title={record ? RECORD_REASON : 'The reviewer reads the branch as it is now; this step opens again after an approval.'} onClick={() => void reviewAgain()}>Review again</Button>
             )}
-            {!reading && mergeAnswer && !nothingToMerge && <Button variant="quiet" disabled={disabled} onClick={() => void confirmReview().catch(() => {})}>I merged it</Button>}
-            {!showDiff && <Button variant="quiet" onClick={dismiss}>Cancel</Button>}
+            {!reading && mergeAnswer && !nothingToMerge && <Button variant="secondary" disabled={disabled} onClick={() => void confirmReview().catch(() => {})}>I merged it</Button>}
+            {!showDiff && <Button variant="secondary" onClick={dismiss}>Cancel</Button>}
             <Button ref={mergeButton} variant="default" disabled={reading || disabled} title={record ? RECORD_REASON : undefined} onClick={() => mergeAnswer ? mergeNow() : void confirmReview().catch(() => {})}>
               {reviewDialog.pending ? 'Saving…' : acceptAnswer ? 'Accept' : mergeAnswer ? mergeLabel : 'Record answer'}
             </Button>

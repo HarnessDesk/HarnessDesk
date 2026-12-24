@@ -263,7 +263,8 @@ lines.push('')
 lines.push('| slot | what it is | may be | rung | ink actions | why |')
 lines.push('| --- | --- | --- | --- | --- | --- |')
 for (const rule of SLOTS) {
-  const allow = rule.allow.map((one) => `\`${one}\``).join(', ')
+  const named = (list) => list.map((one) => `\`${one}\``).join(', ')
+  const allow = rule.aside ? `${named(rule.allow)}; in the aside also ${named(rule.aside)}` : named(rule.allow)
   const rung = rule.size === 'sm' ? '`--hd-btn-h-sm`' : '`--hd-btn-h`'
   const ink = rule.oneInk === true ? 'one' : 'any'
   lines.push(`| \`${rule.slot}\` | ${rule.what} | ${allow} | ${rung} | ${ink} | ${rule.why} |`)

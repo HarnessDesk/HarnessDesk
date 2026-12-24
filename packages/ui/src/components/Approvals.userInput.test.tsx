@@ -106,7 +106,7 @@ const buttonsOf = () => Array.from(container.querySelectorAll<HTMLButtonElement>
 const labelsOf = () => buttonsOf().map((button) => button.textContent?.trim().replace(/\d+$/, ''))
 const noteOf = () => Array.from(container.querySelectorAll('[data-slot="approval-reason"]')).at(-1)
 
-it("says what the agent wants to do with the board in plain words, with Allow once primary and every grant quiet", () => {
+it("says what the agent wants to do with the board in plain words, with Allow once primary and every other answer grey", () => {
   mount(boardApproval(BOARD_TITLE, SESSION_SET), geminiInfo)
 
   expect(container.textContent).toContain("Gemini CLI wants to use HarnessDesk's board to list the board's work items. HarnessDesk can't confirm which server is asking.")
@@ -114,7 +114,7 @@ it("says what the agent wants to do with the board in plain words, with Allow on
   expect(container.textContent).not.toContain('you can choose')
   // The agent's own order decides the shortcut numbers; the card draws refusal first and the plain yes last.
   expect(labelsOf()).toEqual(['Reject', 'Allow all server tools for this session', 'Allow for this session', 'Allow once'])
-  expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual(['outline', 'outline', 'outline', 'default'])
+  expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual(['secondary', 'secondary', 'secondary', 'default'])
   const tool = buttonsOf().find((button) => button.textContent?.includes('Allow for this session'))
   expect(tool?.title).toBe('Allows this tool for the rest of this session.')
   expect(buttonsOf().filter((button) => button === document.activeElement)).toHaveLength(0)
@@ -138,7 +138,7 @@ it('gives only the plain Allow action primary weight and numbers its shortcuts i
 
   expect(labelsOf()).toEqual(['Deny', 'Deny with a reason…', 'Allow for this session', 'Allow'])
   expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual([
-    'outline', 'outline', 'outline', 'default',
+    'secondary', 'secondary', 'secondary', 'default',
   ])
   // The reason action has no number key; the choices keep theirs.
   expect(buttonsOf().map((button) => button.querySelector('[data-slot="keycap"]')?.textContent)).toEqual([
@@ -174,11 +174,11 @@ it('says how to turn on a lasting grant when every grant on offer ends with the 
   expect(container.textContent).not.toContain('security.enablePermanentToolApproval')
 })
 
-it('does not say that when the agent offers a grant that outlives the session, and keeps that grant quiet and labelled as the agent has it', () => {
+it('does not say that when the agent offers a grant that outlives the session, and keeps that grant grey and labelled as the agent has it', () => {
   mount(boardApproval(BOARD_TITLE, PERMANENT_SET), geminiInfo)
   expect(container.textContent).not.toContain('To always allow')
   expect(labelsOf()).toEqual(['Reject', 'Allow all server tools for this session', 'Allow for this session', 'Allow tool for all future sessions', 'Allow once'])
-  expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual(['outline', 'outline', 'outline', 'outline', 'default'])
+  expect(buttonsOf().map((button) => button.getAttribute('data-variant'))).toEqual(['secondary', 'secondary', 'secondary', 'secondary', 'default'])
   expect(buttonsOf().find((button) => button.textContent?.includes('future sessions'))?.title).toBe('Saves approval for this tool in future sessions.')
 })
 
