@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
-import { decodePairingOffer } from '@harnessdesk/contract'
+import { CloseCode, decodePairingOffer } from '@harnessdesk/contract'
 import { RelaySim } from '@harnessdesk/phone-link/relay-sim'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import type { HarnessDeskAccountStatus, PhoneLinkState, WireNotification } from '@harnessdesk/protocol'
@@ -35,8 +35,17 @@ class FakeAccount implements PhoneRelayAccount {
     for (const listener of this.#listeners) listener(this.snapshot)
   }
   reachable(on: boolean): void { this.emit({ status: 'signedIn', account: { name: 'Jane Doe', email: 'dev@example.com', pictureUrl: null }, desk: { name: 'Studio', reachable: on } } as never) }
-  /** The account's own list of what it links to this desk, as a read brings it. */
-  links(...ids: string[]): void { this.emit({ phones: ids.map(deviceId => ({ deviceId, name: 'A linked device', lastSeenAt: null })) }) }
+  /** Links the account ended while nobody told the desk: a device unlinked on the website, or signed out everywhere. */
+  readonly ended = new Set<string>()
+  /** Reads the desk asked for; a read that fails; a read held open until the test lets it finish. */
+  reads = 0
+  failReads = false
+  holdRead: Promise<void> | null = null
+  /**
+   * What the account links to this desk, as its read answers: every device it gave a ticket (it links one when its
+   * invite is redeemed), less the links it ended. Browsers are on it beside phones, and nothing says which is which.
+   */
+  linked() { return [...new Set(this.relay.tickets.values())].filter(id => !this.ended.has(id)).map(deviceId => ({ deviceId, name: 'A linked device', lastSeenAt: null })) }
   /** Signed out, in one of the ways a desk hears of it. */
   signedOut(how: Pick<HarnessDeskAccountStatus, 'error' | 'held'> = {}): void { this.emit({ status: 'signedOut', phones: [], ...how }) }
   async status() { return this.snapshot }
@@ -49,7 +58,16 @@ class FakeAccount implements PhoneRelayAccount {
   }
   async sendPush() { return 'sent' as const }
   async unlinkPhone(deviceId: string) { this.unlinked.push(deviceId); return this.snapshot }
-  async refreshPhones() { return this.snapshot }
+  async refreshPhones() {
+    this.reads++
+    if (this.snapshot.status !== 'signedIn') return this.snapshot
+    // The read begins here: it answers with what the account holds at this moment, however long the answer takes.
+    const phones = this.linked()
+    if (this.holdRead) await this.holdRead
+    if (this.failReads) throw new Error('offline')
+    this.emit({ phones })
+    return this.snapshot
+  }
 }
 
 /** The phone's snapshot with every section filled, so anything that leaks to a browser shows. */
@@ -95,6 +113,8 @@ let control: PhoneLinkControl | null = null
 let snapshot = snapshotOf()
 let broadcast: (notification: WireNotification) => void = () => {}
 const calls: string[] = []
+/** How long the computer has been away in all, on the clock the link spaces its account reads by. */
+let away = 0
 /** What each `workspace/read` a device asked for was run with (the link's own reads, for the event, ask with nothing and are left out by the tests that look). */
 const reads: unknown[] = []
 
@@ -105,6 +125,7 @@ beforeEach(async () => {
   snapshot = snapshotOf()
   calls.length = 0
   reads.length = 0
+  away = 0
 })
 afterEach(async () => {
   await running?.close()
@@ -128,6 +149,7 @@ const start = async () => {
   }
   running = await startPhoneLink(host as never, new Logger('test', { console: false }), {
     home, host: '127.0.0.1', includeLoopback: true, name: 'Studio', account, workspaceDelayMs: 20, relay: { heartbeatMs: 40, random: () => 0, maxBackoffMs: 20 },
+    now: () => Date.now() + away,
   })
   return control!
 }
@@ -153,10 +175,22 @@ const pairBrowser = async (desk: PhoneLinkControl, name = 'Jane’s browser') =>
   const ok = await sim.next(m => m.t === 'enroll.ok')
   return { sim, link, asked, ok }
 }
-const pairPhone = async (desk: PhoneLinkControl, name = 'Jane’s phone') => {
+/**
+ * The computer was away for a while (asleep, off the network) and its connection to the relay comes back. The link
+ * reads the account then, since the relay tells a desk of an ended link only while it is connected.
+ */
+const backAfterAWhile = async (desk: PhoneLinkControl) => {
+  away += 11 * 60_000
+  const desks = relay.desks.length
+  relay.desk!.close(CloseCode.UNAVAILABLE, 'unavailable')
+  await until(() => relay.desks.length > desks && desk.state().relay === 'connected', 'the relay to come back')
+}
+const settled = () => new Promise(resolve => setTimeout(resolve, 120))
+const pairPhone = async (desk: PhoneLinkControl, name = 'Jane’s phone', way: 'nearby' | 'account' = 'nearby') => {
   const code = await desk.pairing()
   const sim = await PhoneSim.fromCode(code.url)
-  await sim.open(running!.service.port, sim.offer!.deskPub)
+  if (way === 'account') await sim.connect(`${relay.url}/v1/phone/${DESK}`, sim.offer!.deskPub, { authorization: `Bearer ${await relay.ticketFor(sim)}` })
+  else await sim.open(running!.service.port, sim.offer!.deskPub)
   await sim.enroll(sim.offer!.enroll, name)
   await until(() => desk.state().pending.length > 0, 'the phone to ask')
   desk.allow(desk.state().pending[0]!.id)
@@ -327,33 +361,79 @@ test('a desk that starts signed out lets go of a browser it still lists: signing
   assert.deepEqual(again.state().devices.map(device => device.name), ['Jane’s phone'])
 })
 
-test('a browser whose link the account ended while the desk was not listening goes when the account’s list stops naming it', async () => {
+test('a browser whose link ended while the computer was away is dropped once it is back and reads the account; a phone stays', async () => {
+  const desk = await online()
+  // A phone and a browser, both linked by the account and both named by its list (each pairing through the relay has
+  // the account read once, since the list did not name the device yet).
+  const phone = await pairPhone(desk, 'Jane’s phone', 'account')
+  const { sim } = await pairBrowser(desk)
+  await until(() => account.snapshot.phones.length === 2, 'the account’s list to name both')
+  // The computer goes quiet. Meanwhile the person signs out everywhere on the website: both links end, and no
+  // `revoked` reaches a desk that is not connected.
+  account.ended.add(sim.id).add(phone.id)
+  await backAfterAWhile(desk)
+  await until(() => !desk.state().devices.some(device => device.kind === 'browser'), 'the browser to be dropped after the read')
+  assert.deepEqual(desk.state().devices.map(device => device.name), ['Jane’s phone'], 'a phone keeps its pairing on this network, as before')
+  phone.close(); sim.close()
+})
+
+test('a browser the account’s list has never named is settled by a read asked after it paired, and by no earlier one', async () => {
+  const desk = await online()
+  // The account cannot be read while the browser pairs, so its list never names it here.
+  account.failReads = true
+  const { sim } = await pairBrowser(desk)
+  await settled()
+  assert.deepEqual(account.snapshot.phones, [], 'never named')
+  // A read that fails drops nothing, whatever the account would have said.
+  account.ended.add(sim.id)
+  await backAfterAWhile(desk)
+  await settled()
+  assert.ok(desk.state().devices.some(device => device.id === sim.id), 'a failed read is no news')
+  // A read that succeeds, asked well after the browser paired, does not name it: its link is gone, and so is its row.
+  account.failReads = false
+  await backAfterAWhile(desk)
+  await until(() => !desk.state().devices.some(device => device.id === sim.id), 'the browser to be dropped by the read')
+  sim.close()
+})
+
+test('a browser that pairs while a read is under way stays: that read began before its link', async () => {
   const desk = await online()
   const phone = await pairPhone(desk)
-  const named = await pairBrowser(desk, 'On the list')
-  const fresh = await pairBrowser(desk, 'Not on it yet')
-  // The account's list names one browser and the phone. The other browser's link is a moment old and not on it yet:
-  // absence alone drops nothing.
-  account.links(phone.id, named.sim.id)
-  await new Promise(resolve => setTimeout(resolve, 100))
-  assert.deepEqual(desk.state().devices.map(device => device.name), ['Jane’s phone', 'On the list', 'Not on it yet'])
-  // The computer slept through the unlink. The next read's list no longer names the browser it named before, nor the
-  // phone: the browser goes, and the phone keeps its pairing on this network.
-  account.links()
-  await until(() => !desk.state().devices.some(device => device.id === named.sim.id), 'the browser the list stopped naming to be dropped')
-  assert.deepEqual(desk.state().devices.map(device => device.name), ['Jane’s phone', 'Not on it yet'])
-  // Paired again with the same key, it is a new link the list has not named: an old list does not drop it.
+  // A read begins and is slow to answer.
+  let finish = () => {}
+  account.holdRead = new Promise<void>(resolve => { finish = resolve })
+  const asked = account.reads
+  await backAfterAWhile(desk)
+  await until(() => account.reads > asked, 'the read to begin')
+  // The browser pairs meanwhile. The slow read answers with the list as it was when it began: without the browser.
+  const { sim } = await pairBrowser(desk)
+  account.holdRead = null
+  finish()
+  await settled()
+  assert.deepEqual(desk.state().devices.map(device => device.name), ['Jane’s phone', 'Jane’s browser'], 'not dropped by a read older than its link')
+  // A later read names it, and it is there as before.
+  await backAfterAWhile(desk)
+  await settled()
+  assert.ok(desk.state().devices.some(device => device.id === sim.id))
+  assert.ok(account.snapshot.phones.some(linked => linked.deviceId === sim.id))
+  // Paired again with the same key after being dropped, it is a new link: what the list said of the old one is forgotten.
+  account.ended.add(sim.id)
+  await backAfterAWhile(desk)
+  await until(() => !desk.state().devices.some(device => device.id === sim.id), 'the browser to be dropped')
+  account.ended.delete(sim.id)
+  account.failReads = true
   const link = await desk.pairing('browser')
-  const back = await PhoneSim.create(named.sim.key, decodePairingOffer(link.url))
+  const back = await PhoneSim.create(sim.key, decodePairingOffer(link.url))
   await back.connect(`${relay.url}/v1/phone/${DESK}`, back.offer!.deskPub, { authorization: `Bearer ${await relay.ticketFor(back)}` })
-  await back.enroll(back.offer!.enroll, 'On the list again', 'browser')
+  await back.enroll(back.offer!.enroll, 'Jane’s browser again', 'browser')
   await until(() => desk.state().pending.length > 0, 'the browser to ask')
   desk.allow(desk.state().pending[0]!.id)
   await back.next(m => m.t === 'enroll.ok')
-  account.links(phone.id)
-  await new Promise(resolve => setTimeout(resolve, 100))
-  assert.ok(desk.state().devices.some(device => device.id === back.id && device.name === 'On the list again'))
-  phone.close(); fresh.sim.close(); back.close()
+  // An account status that is older than this link (the cached one, say) does not name it, and drops nothing.
+  account.emit({ phones: [] })
+  await settled()
+  assert.ok(desk.state().devices.some(device => device.id === back.id && device.name === 'Jane’s browser again'))
+  phone.close(); sim.close(); back.close()
 })
 
 test('Use apps counts phones only: a browser neither keeps the switch on after the last phone goes nor counts as one', async () => {

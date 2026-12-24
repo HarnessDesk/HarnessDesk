@@ -444,7 +444,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     dropEventRead()
     if (closed || !account?.refreshPhones) return
     readAt = now()
-    void account.refreshPhones().catch(error => log.info('account read failed', { why, error: error instanceof Error ? error.name : 'error' }))
+    void readLinks().catch(error => log.info('account read failed', { why, error: error instanceof Error ? error.name : 'error' }))
   }
   /**
    * `readAccount` for something the relay or the account service said: a phone's link revoked, this desk refused, a
@@ -657,7 +657,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     // The phone that asked waits for the read, briefly, so its answer is not the one the read is about to change.
     let timer: ReturnType<typeof setTimeout> | undefined
     await Promise.race([
-      account.refreshPhones().catch(error => log.info('account read for a phone link failed', { error: error instanceof Error ? error.name : 'error' })),
+      readLinks().catch(error => log.info('account read for a phone link failed', { error: error instanceof Error ? error.name : 'error' })),
       new Promise<void>(resolve => { timer = setTimeout(resolve, LINK_CHECK_WAIT_MS) }),
     ]).finally(() => clearTimeout(timer))
   }
@@ -667,15 +667,47 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       if (kindOf(device) !== 'browser' || !which(device)) continue
       reports.delete(device.id)
       linkChecks.delete(device.id)
-      linkedBrowsers.delete(device.id)
+      browserLinks.delete(device.id)
       void service.revoke(device.id).then(
         () => log.info('browser dropped', { device: device.id, why }),
         error => log.info('browser not dropped', { device: device.id, error: error instanceof Error ? error.name : 'error' }))
     }
   }
-  // Each browser the account's list has named, by the moment it was paired: pairing the same key again is a new link,
-  // which the list may not name yet.
-  const linkedBrowsers = new Map<string, number>()
+  // What the link knows of each paired browser's account link, by the pairing it belongs to (the same key paired again
+  // is a new link, which the list may not name yet): when the link first saw it paired, on the clock reads are asked
+  // by, and whether the account's list has named it since.
+  const browserLinks = new Map<string, { readonly paired: number; readonly seenAt: number; named: boolean }>()
+  const linkOf = (device: Device): { readonly paired: number; readonly seenAt: number; named: boolean } => {
+    const held = browserLinks.get(device.id)
+    if (held?.paired === device.createdAt) return held
+    const fresh = { paired: device.createdAt, seenAt: now(), named: false }
+    browserLinks.set(device.id, fresh)
+    return fresh
+  }
+  /** Marks each paired browser as seen from now, and forgets the ones that are gone. */
+  const noteBrowsers = (): void => {
+    const paired = new Set<string>()
+    for (const device of service.devices()) if (kindOf(device) === 'browser') { paired.add(device.id); linkOf(device) }
+    for (const id of [...browserLinks.keys()]) if (!paired.has(id)) browserLinks.delete(id)
+  }
+  noteBrowsers()
+  /**
+   * Asks the account for its list again (`refreshPhones`). The list names every device the account links to this desk,
+   * browsers included, so a read that succeeds also says which browsers lost their link while nothing was listening:
+   * the relay tells a desk of an ended link only while it is connected. A browser the read does not name is let go
+   * when the read was asked after the link saw that browser paired, so one that paired while the read was under way
+   * stays. A read that fails, or finds the desk not signed in, drops nothing here.
+   */
+  const readLinks = (): Promise<unknown> => {
+    const askedAt = now()
+    return account!.refreshPhones!().then(read => {
+      const status = read as Partial<HarnessDeskAccountStatus> | null | undefined
+      if (closed || !status || status.status !== 'signedIn' || !Array.isArray(status.phones)) return read
+      const named = new Set(status.phones.map(phone => phone.deviceId))
+      dropBrowsers(device => !named.has(device.id) && linkOf(device).seenAt < askedAt, 'its account link ended')
+      return read
+    })
+  }
   const follow = (status: HarnessDeskAccountStatus) => {
     if (closed) return
     // The desk is signed out: every browser's way in went with the sign-in, and none has another. That holds for a
@@ -683,11 +715,12 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     // sign-in the desk still holds and could not open or read (`held`) is not a sign-out, and drops nothing.
     if (status.status === 'signedOut' && !status.held) dropBrowsers(() => true, 'the desk signed out')
     // The account ended a browser's link while this desk was not listening: a list that named it and now does not.
-    // A list that has never named it drops nothing, since a link made a moment ago may not be on it yet.
+    // A list that has never named it drops nothing here, since this status may be older than the link (what was
+    // cached, say); a read asked after the browser paired settles that one (`readLinks`).
     if (status.status === 'signedIn') {
       const named = new Set(status.phones.map(phone => phone.deviceId))
-      dropBrowsers(device => !named.has(device.id) && linkedBrowsers.get(device.id) === device.createdAt, 'its account link ended')
-      for (const device of service.devices()) if (kindOf(device) === 'browser' && named.has(device.id)) linkedBrowsers.set(device.id, device.createdAt)
+      dropBrowsers(device => !named.has(device.id) && linkOf(device).named, 'its account link ended')
+      for (const device of service.devices()) if (kindOf(device) === 'browser' && named.has(device.id)) linkOf(device).named = true
     }
     accountStatus = status
     push?.accountChanged()
@@ -815,6 +848,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   // signed in through the relay is linked by the account, whatever the account said when it was last read.
   const detachPush = service.onChange(change => {
     if (change !== 'devices') return
+    noteBrowsers()
     push?.poke()
     for (const device of service.devices()) if (service.routeOf(device.id) === 'account') void checkLinked(device.id)
     announceAlerts()

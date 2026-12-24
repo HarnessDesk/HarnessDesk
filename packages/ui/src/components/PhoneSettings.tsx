@@ -85,7 +85,7 @@ const PairingCountdown = ({ pairing, clock }: { readonly pairing: PhonePairing; 
   useEffect(() => clock.every(1000, () => setTick(next => next + 1)), [clock])
   const left = `Expires in ${expiresIn(pairing.expiresAt - clock.now())}.`
   // A browser's link is pasted, not scanned, and a browser can only read: said here too, where the link is live.
-  if (pairing.kind === 'browser') return <>{`Paste it on the HarnessDesk website. A browser can only read. It works once. ${left}`}</>
+  if (pairing.kind === 'browser') return <>{`Works once, on the HarnessDesk website. ${left}`}</>
   return <>{pairing.away ? `Scan it with the phone, on this network or away from it. It works once. ${left}`
     : `Scan it with the phone on this network. It works once. ${left}`}</>
 }
@@ -372,7 +372,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
       <Rows>
         <Row title="Browser link" desc={state.relay === 'off' ? BROWSER_LINK_NEEDS : !browserReady ? BROWSER_LINK_STOPPED : forBrowser && gone ? LINK_GONE[gone] : forBrowser && live ? <PairingCountdown pairing={live} clock={clock} /> : BROWSER_LINK_DESC}
           control={<Button variant="outline" disabled={busy || !browserReady} onClick={() => onPair('browser')}>{shown && forBrowser ? 'New link' : 'Show link'}</Button>} />
-        {live && forBrowser && <Row title="Paste the link in the browser" desc={<CodeText size="inherit"><span className="select-all break-all" data-slot="browser-link">{live.url}</span></CodeText>}
+        {live && forBrowser && <Row title="Paste it on the HarnessDesk website" desc={<CodeText size="inherit"><span className="select-all break-all" data-slot="browser-link">{live.url}</span></CodeText>}
           control={<CopyButton text={live.url} label="Copy the browser link" caption="Copy link" onError={onCopyFailed} />} />}
       </Rows>
     </Section>

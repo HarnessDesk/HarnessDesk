@@ -870,8 +870,13 @@ it('a browser has its own button: off until the computer can be reached through 
   const now = Date.now()
   const shown = mount(online, browserLink(now + 300_000))
   expect(shown.box.querySelector('[data-slot="browser-link"]')?.textContent).toBe('harnessdesk://pair?c=browser')
-  // The live link's own line is a browser's: pasted, never scanned with a phone.
-  expect(shown.box.textContent).toContain('Paste it on the HarnessDesk website. A browser can only read. It works once. Expires in')
+  // The live link's own lines are a browser's: it goes on the website, and is never scanned, with a phone or at all.
+  // Nor is it pasted "in the browser", which reads as the address bar, where the link would open the app instead.
+  const browserRows = [...shown.box.querySelectorAll('[data-slot="row"]')].filter(one => /Browser link|browser-link|pair\?c=browser/.test(one.outerHTML)).map(one => one.textContent ?? '')
+  expect(browserRows).toHaveLength(2)
+  expect(browserRows[0]).toContain('Works once, on the HarnessDesk website. Expires in')
+  expect(browserRows[1]).toContain('Paste it on the HarnessDesk website')
+  for (const words of browserRows) expect(words).not.toMatch(/scan|phone|in the browser/i)
   expect(shown.box.textContent).not.toContain('Scan it with the phone')
   expect(shown.box.querySelector('[data-slot="pairing-link"]')).toBeNull()
   expect(shown.box.textContent).not.toContain('Scan with the phone')

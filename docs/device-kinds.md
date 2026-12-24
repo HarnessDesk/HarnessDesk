@@ -113,10 +113,14 @@ nothing and removes itself.
 - The person removes it in Settings › Mobile, or it removes itself: as a
   phone.
 - The account ends its link: the desk drops the browser from its list, since
-  it has no other way in. The relay says so when it happens. A desk that was
-  not listening then learns it from the account's list: a browser the list
-  named before and no longer names is dropped. A browser the list has never
-  named is left, since a link made a moment ago may not be on it yet.
+  it has no other way in. The relay says so when it happens, to a desk that is
+  connected then. A desk that was not (asleep, off the network, closed) learns
+  it from the account's list, which names every device the account links to
+  this computer, browsers beside phones. Nothing in the list says which is
+  which; the desk goes by its own record of the kind. A browser is dropped
+  when a read asked after it paired does not name it, and when the list named
+  it before and no longer does. A read that began before the browser paired,
+  a status older than its link and a read that fails drop nothing.
 - This computer signs out: every browser is dropped. That is a sign-out made
   here, one the account made from elsewhere, and one made while Mobile was
   off, which the link hears as it starts.
