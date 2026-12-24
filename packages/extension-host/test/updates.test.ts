@@ -219,11 +219,20 @@ test('a package is not put over an installed copy its review did not know of', a
     await d.host.installPlugin(folder, again.manifestDigest, { review: again.review })
     assert.equal(d.host.plugins().find((plugin) => plugin.identity.id === 'good')?.identity.source.kind, 'local')
     // One version after another from the same place needs nothing more than its own review.
-    for (const version of ['1.2.0', '1.3.0']) {
+    const read = async (version: string) => {
       await writeFile(join(folder, 'harnessdesk.plugin.json'), JSON.stringify({ ...GOOD, version }, null, 2))
-      const next = await d.host.inspectPlugin(folder)
+      return d.host.inspectPlugin(folder)
+    }
+    for (const version of ['1.2.0', '1.3.0']) {
+      const next = await read(version)
       await d.host.installPlugin(folder, next.manifestDigest, { review: next.review })
     }
+    // A review that said what would change from 1.3.0 is not one of a change from 1.5.0, though both come from the same place.
+    const early = await read('1.4.0'), later = await read('1.5.0')
+    await d.host.installPlugin(folder, later.manifestDigest, { review: later.review })
+    assert.equal((await read('1.4.0')).manifestDigest, early.manifestDigest)
+    await assert.rejects(d.host.installPlugin(folder, early.manifestDigest, { review: early.review }), /installed copy of Well-behaved plugin.*changed after this was shown to you, so nothing was installed/)
+    assert.equal(d.host.plugins().find((plugin) => plugin.identity.id === 'good')?.identity.version, '1.5.0')
   } finally { await cleanup(d) }
 })
 
