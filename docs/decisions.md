@@ -10991,10 +10991,15 @@ can see.
   server (no name, no route, nobody listening, no connection in time) asked
   nobody, so it is tried again within the 15 seconds of a relay that is away
   and does not raise the long wait. A request that may have been sent and got
-  no answer (a reset, the request's own ten-second limit) waits at most a
-  minute: the account may be busy or waking, so it is not asked every few
+  no answer (a reset, the request's own ten-second limit) waits at most 20
+  seconds: the account may be busy or waking, so it is not asked every few
   seconds, but nobody said no, and five minutes away after one slow answer
-  is five minutes nobody asked for. Those tries are counted by themselves
+  is five minutes nobody asked for. It was a minute at first; measured with
+  the internet out behind a working router for ten minutes, 13 of 40 desks
+  then took over 30 seconds to return, and that case is an ordinary one.
+  Twenty seconds asks a silent account more often for each desk (about 1.7
+  times, by a simulation of the waits), and most of those requests never
+  leave a computer whose internet is what is out. Those tries are counted by themselves
   and start over when the account answers: counted with the tries that were
   turned away, ten silent minutes left the first dropped socket after the
   return waiting up to five minutes (measured: 35 of 40 over 30 seconds).

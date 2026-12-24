@@ -1306,8 +1306,8 @@ lasted half a minute. One account failure is not the account's: a request
 that never reached it because this computer had no network (no name, no
 route, no connection) is tried again within the same 15 seconds, since nobody
 was asked. And one that was sent, or may have been, and got no answer in time
-climbs to a minute and no further: the account may be busy, but nobody said
-no. That long ceiling climbs only with the tries that were
+climbs to 20 seconds and no further: the account may be busy, but nobody said
+no, and an answer that refuses keeps the long ceiling. That long ceiling climbs only with the tries that were
 held off this way; the tries that failed while the relay was away do not count
 towards it, so the first drop after an outage, however long, waits about a
 second. A wait the answer itself asks for (`Retry-After`) is

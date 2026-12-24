@@ -330,9 +330,11 @@ describe('the relay link', () => {
     // Heard and held off: it goes on doubling to five minutes, as every wait did before.
     assert.deepEqual([1, 5, 8, 9, 10, 30].map(failures => relayRetryCeilingMs(failures, 'held')), [1000, 16_000, 128_000, 256_000, 300_000, 300_000])
     assert.equal(HELD_WAIT_MS, 300_000)
-    // The account was asked and nothing came back: longer than a relay that is away, and never the long wait.
-    assert.deepEqual([1, 5, 6, 7, 8, 30].map(failures => relayRetryCeilingMs(failures, 'unanswered')), [1000, 16_000, 32_000, 60_000, 60_000, 60_000])
-    assert.equal(UNANSWERED_WAIT_MS, 60_000)
+    // The account was asked and nothing came back: a little longer than a relay that is away, and never the long wait.
+    assert.deepEqual([1, 2, 5, 6, 7, 30].map(failures => relayRetryCeilingMs(failures, 'unanswered')), [1000, 2000, 16_000, 20_000, 20_000, 20_000])
+    assert.equal(UNANSWERED_WAIT_MS, 20_000)
+    // Silence only: a desk the account or the relay answered and turned away still climbs to five minutes.
+    assert.equal(relayRetryCeilingMs(30, 'held'), 300_000)
     assert.equal(relayRetryCeilingMs(30, 'unanswered', { held: 40 }), 40, 'never more than a desk is held off for')
   })
 
@@ -414,7 +416,7 @@ describe('the relay link', () => {
     await until(() => link!.state === 'connected', 'connected once the account answered')
     // It climbs on a count of its own, and nothing of it is counted as the desk being held off.
     assert.deepEqual(silent.seen.map(one => [one.wait, one.unanswered, one.held, one.ms >= 50]), Array.from({ length: 9 }, (_, n) => ['unanswered', n + 1, 0, true]))
-    assert.equal(relayRetryCeilingMs(silent.seen.at(-1)!.unanswered, 'unanswered'), 60_000, 'nine in a row is at the ceiling')
+    assert.equal(relayRetryCeilingMs(silent.seen.at(-1)!.unanswered, 'unanswered'), 20_000, 'nine in a row is at the ceiling')
     // So a socket that drops right after that return waits as the first drop it is, about a second, not as the tenth
     // time the desk was turned away: an account that was silent says nothing about a relay that holds the desk off.
     const before = silent.seen.length
@@ -422,6 +424,25 @@ describe('the relay link', () => {
     await until(() => silent.seen.length > before, 'the drop after the account answered')
     assert.deepEqual([silent.seen[before]!.wait, silent.seen[before]!.held, silent.seen[before]!.unanswered], ['held', 1, 0])
     assert.equal(relayRetryCeilingMs(silent.seen[before]!.held, 'held'), 1000)
+    link!.stop()
+    link = null
+    // Silence, then an answer that is a refusal, then silence again. The refusal keeps its own, longer wait and its own
+    // count; and it is an answer, so the count of silent tries starts over after it.
+    const mixed = waits()
+    const outcomes = ['silent', 'silent', 'silent', 'refused', 'silent', 'silent', 'busy']
+    startLink({ credentials: async fresh => {
+      const next = outcomes.shift()
+      if (next === 'silent') throw Object.assign(new Error('could not reach the account'), { neverReached: false })
+      if (next === 'refused') throw Object.assign(new Error('the account answered 503'), { status: 503 })
+      if (next === 'busy') throw Object.assign(new Error('the account answered 429'), { status: 429 })
+      return give(fresh)
+    }, log: mixed.log, random: () => 0, maxBackoffMs: 5, maxHeldBackoffMs: 60 })
+    await until(() => mixed.seen.length >= 7, 'seven tries')
+    assert.deepEqual(mixed.seen.map(one => [one.wait, one.unanswered, one.held]),
+      [['unanswered', 1, 0], ['unanswered', 2, 0], ['unanswered', 3, 0], ['held', 0, 1], ['unanswered', 1, 1], ['unanswered', 2, 1], ['held', 0, 2]])
+    // Told it has had too many tries, the desk still waits out the account's minute, whatever the random part says.
+    assert.equal(mixed.seen[6]!.ms, 60_000)
+    assert.ok(mixed.seen.slice(0, 6).every(one => one.ms === 0))
   })
 
   test('a socket that had lasted starts over as away, however it was let go', async () => {

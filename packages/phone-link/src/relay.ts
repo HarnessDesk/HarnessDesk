@@ -90,9 +90,12 @@ export const HELD_WAIT_MS = 300_000
 /**
  * The most it waits after the account was asked for credentials, or may have been, and nothing came back in time.
  * The account may be busy or waking, so it is not asked again every few seconds; but nobody said no, and a desk that
- * stayed away for minutes after one slow answer would be away for no reason anyone gave.
+ * stayed away for minutes after one slow answer would be away for no reason anyone gave. Twenty seconds, since the
+ * usual cause is this computer's own internet being out behind a router that still works: the wait is a random part
+ * of this, and a person back at their phone should find the computer within half a minute of the internet's return.
+ * Silence only: an answer that refuses, or asks for a wait, keeps the long one.
  */
-export const UNANSWERED_WAIT_MS = 60_000
+export const UNANSWERED_WAIT_MS = 20_000
 /** The account service counts tries by the minute: told it has had too many, a desk waits that minute out. */
 const ACCOUNT_WINDOW_MS = 60_000
 
@@ -166,7 +169,7 @@ export class RelayLink {
   #held = 0
   /**
    * Tries in a row where the account was asked for credentials, or may have been, and did not answer. A count of its
-   * own: it raises the one-minute wait and nothing else, and it starts over as soon as the account answers. An
+   * own: it raises the wait for silence and nothing else, and it starts over as soon as the account answers. An
    * account that was silent for ten minutes says nothing about a relay that holds the desk off, so the first drop
    * after it still waits about a second.
    */
@@ -237,11 +240,13 @@ export class RelayLink {
       if (neverReached === true) return this.#retry(generation, 'away')
       // It was sent, or may have been, and nothing came back in time (`neverReached` said as false). The account may
       // be busy: it is not asked every few seconds, and the wait climbs, on a count of its own. But nobody said no,
-      // so it climbs to a minute and not to five, and it does not raise the wait of a desk that is held off.
+      // so it climbs to twenty seconds and not to five minutes, and it does not raise the wait of a desk held off.
       if (neverReached === false) return this.#retry(generation, 'unanswered')
       // Otherwise the account answered and could not give them. That is the account's trouble, not a relay that is
       // away: asking it again every few seconds would wake it for nothing, so this keeps the long wait. Told it has
-      // had too many tries, the desk waits out the minute the account counts by.
+      // had too many tries, the desk waits out the minute the account counts by. It is an answer, so the count of
+      // silent tries starts over.
+      this.#unanswered = 0
       return this.#retry(generation, 'held', (error as { readonly status?: unknown } | null)?.status === 429 ? ACCOUNT_WINDOW_MS : 0)
     }
     try {
