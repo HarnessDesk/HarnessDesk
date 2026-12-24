@@ -232,7 +232,7 @@ export interface HostContext {
   /** The phone's projected work, ordinary session controls and approval answers. */
   readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionSteer' | 'sessionUnread' | 'sessionTasks' | 'sessionTaskStop' | 'teamFindings' | 'teamCheckPreview' | 'teamCheckRetry' | 'leadSteer' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'teamFlows' | 'teamPreview' | 'teamReceipt' | 'teamRunRead' | 'teamChanges' | 'teamStop' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
   /** Plugins' cards for the phone: the list, a card, a piece of its media, a press and an answer (`phone-cards.ts`). */
-  readonly commands: Pick<import('../consent/commands.js').CommandConsent, 'run' | 'answer'>
+  readonly commands: Pick<import('@harnessdesk/cordis-host').CommandConsent, 'run' | 'answer'>
   readonly phoneCards: Pick<import('../phone-cards.js').PhoneCards, 'list' | 'read' | 'media' | 'press' | 'answer'>
   readonly phoneNotes: Pick<import('../phone-notes.js').PhoneNotes, 'notes' | 'mute'>
   /** Person-owned controls, reachable from the window only. */

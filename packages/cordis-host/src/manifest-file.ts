@@ -61,7 +61,12 @@ export interface PluginManifestFile {
 /** The `permissions` block of `harnessdesk.plugin.json`. */
 export interface PluginManifestPermissions {
   readonly workspace?: { readonly read?: boolean; readonly write?: boolean }
-  readonly shell?: boolean
+  /**
+   * Run programs through `ctx.shell`: `true` for any, or `{ "programs": ["ffmpeg"] }`
+   * for the ones it names, with the variables it sets for them (`ctx.programs`)
+   * in `env`. The install sentence lists both.
+   */
+  readonly shell?: boolean | { readonly programs: readonly string[]; readonly env?: readonly string[] }
   readonly network?: { readonly hosts?: readonly string[] }
   readonly agents?: { readonly invoke?: boolean }
   /** `phone`: mark panels for the phone app (`surfaces: ['desk', 'phone']`), drawn there as cards. */
@@ -82,6 +87,13 @@ export interface PluginManifestPermissions {
   readonly secrets?: readonly (string | PluginManifestSecret)[]
   /** Show its own screen: the grant `app` needs, agreed to at install. */
   readonly app?: boolean
+  /**
+   * Commands the plugin's page may ask the person to run (`app.run` in the
+   * page's kit), by the names it registers them under. Needs `app`.
+   */
+  readonly appCommands?: readonly string[]
+  /** Keep data of its own outside the project: `ctx.store`, and a job's own folder with the `files` proposal. */
+  readonly storage?: boolean
 }
 
 /** One secret in `permissions.secrets`. The value is never in the manifest: the person enters it in the plugin's settings. */
@@ -94,6 +106,10 @@ export interface PluginManifestSecret {
   readonly kind: PluginSecretKind
   /** The hosts it may be sent to. Absent: any host the network grant allows. */
   readonly hosts?: readonly string[]
+  /** For a `bearer` secret a service takes as an API key: the header that carries it as it is, such as `X-Api-Key`. */
+  readonly header?: string
+  /** Or the query parameter that carries it. Prefer a header where the service takes one: an address is written in logs. */
+  readonly query?: string
   /** The raw-read grant: the plugin may read the value itself with `ctx.secrets.read`. */
   readonly read?: boolean
 }

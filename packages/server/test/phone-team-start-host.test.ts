@@ -168,7 +168,10 @@ test('a saved Flow edited on the desk after the phone looked at it does not star
 })
 
 /** A check that prints a line and fails, quoted so it sits inside the Flow file's own double quotes. */
-const FAILING = "node -e 'console.log(`1 failed`); process.exit(3)'"
+/** What the check prints, which no phone is sent: a word of its own, so it can be looked for anywhere. */
+const PRINTED = 'marker-only-the-check-printed'
+// The command is sent to the phone as the Flow file has it, so it puts the word together only when it runs.
+const FAILING = "node -e 'console.log([`1 failed`, `marker-only`, `the-check-printed`].join(`-`)); process.exit(3)'"
 
 /** A short, bounded poll: the agent here is scripted, and the check is one quick process. */
 const until = async <T>(read: () => Promise<T | null | undefined | false>, what: string, timeoutMs = 20_000): Promise<T> => {
@@ -218,9 +221,15 @@ test('the phone reads what the desk recorded: a failed check on the writer’s c
     return run.checks[0]?.exit === 3 && run.state !== 'running' ? run : null
   }, 'a recorded check result')
   assert.equal(failed.subject.commit, head, 'the subject is the commit the writer’s checkout is on, read from git')
-  assert.deepEqual({ ...failed.checks[0], at: undefined, tail: undefined },
-    { name: 'verify', command: FAILING, state: 'failed', exit: 3, outcome: 'fail', commit: head, at: undefined, tail: undefined })
-  assert.match(failed.checks[0]!.tail ?? '', /1 failed/)
+  assert.deepEqual({ ...failed.checks[0], at: undefined },
+    { name: 'verify', command: FAILING, state: 'failed', exit: 3, outcome: 'fail', commit: head, at: undefined }, 'whether it passed, never what it printed')
+  // The desk has what the check printed, in its own evidence. Nothing a phone is sent carries it: not the Run's
+  // page, not the list with the Run's light form, and not the Inbox a push is made from.
+  const kept = await host.call('evidence/board', { room: started.id })
+  assert.ok(JSON.stringify(kept).includes(PRINTED), 'the desk itself kept the output')
+  for (const [what, sent] of [['the Run’s page', failed], ['the list', await host.call('workspace/read', {})], ['the Inbox', await host.call('lead/inbox/read', {})]] as const) {
+    assert.ok(!JSON.stringify(sent).includes(PRINTED), `${what} carries what the check printed`)
+  }
   assert.equal(failed.state, 'checks-failed')
   assert.equal(failed.landing, 'not-ready')
   assert.deepEqual(failed.reviews, [], 'nobody reviewed it, and nothing says anybody did')
@@ -255,13 +264,13 @@ test('a phone stops a Run it can see, once per key, and the Run records the phon
   assert.equal((await host.call('workspace/team/run/read', { id: started.id })).state, 'running')
 
   const stopKey = '0b9d4c1e-3a7f-4e2b-8c55-91d2a6f7e003'
-  assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, key: stopKey, ...PHONE }), { state: 'stopped' })
+  assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: stopKey, ...PHONE }), { state: 'stopped' })
   const run = await host.call('flow/execution', { run: started.run! }) as FlowExecution
   assert.equal(run.state, 'stopped')
   assert.deepEqual(run.end, { kind: 'stopped', by: 'person' })
   assert.equal(run.reason, 'Stopped from Jane’s phone')
-  assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, key: stopKey, ...PHONE }), { state: 'stopped' }, 'the same key answers the same')
-  assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, key: `${stopKey}-2`, ...PHONE }), { state: 'not-running' })
+  assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: stopKey, ...PHONE }), { state: 'stopped' }, 'the same key answers the same')
+  assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: `${stopKey}-2`, ...PHONE }), { state: 'not-running' })
   const read = await host.call('workspace/team/run/read', { id: started.id })
   assert.deepEqual([read.state, read.reason], ['stopped', 'Stopped from Jane’s phone'])
   // The engine marks every round of a stopped Run closed, answered or not. The writer's card was never answered,
@@ -270,8 +279,11 @@ test('a phone stops a Run it can see, once per key, and the Run records the phon
   assert.deepEqual(read.steps.map(step => [step.role, step.state]), [['fixer', 'stopped']])
   assert.equal(read.landing, 'not-ready')
   // A start's key is not a stop's, and the window (no paired phone named) does not stop through the phone's door.
-  await assert.rejects(host.call('workspace/team/stop', { id: started.id, key: KEY, ...PHONE }), /already used/)
-  await assert.rejects(host.call('workspace/team/stop', { id: started.id, key: `${stopKey}-3` }), /paired phone/)
+  await assert.rejects(host.call('workspace/team/stop', { id: started.id, run: started.run!, key: KEY, ...PHONE }), /already used/)
+  await assert.rejects(host.call('workspace/team/stop', { id: started.id, run: started.run!, key: `${stopKey}-3` }), /paired phone/)
+  // A stop reaches the Run it names and no other: one the desk does not have is refused, and so is this Run named for another Team.
+  await assert.rejects(host.call('workspace/team/stop', { id: started.id, run: 'run-nowhere', key: `${stopKey}-4`, ...PHONE }), /not a Run of this Team/)
+  await assert.rejects(host.call('workspace/team/stop', { id: 'goal-unknown', run: started.run!, key: `${stopKey}-5`, ...PHONE }), /no Flow run|not a Run of this Team/)
   await assert.rejects(host.call('workspace/team/run/read', { id: 'goal-unknown' }), /no Flow run/)
 })
 

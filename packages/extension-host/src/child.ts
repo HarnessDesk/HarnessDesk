@@ -37,6 +37,7 @@ import {
   PermissionDenied,
   type BrowserEngine,
   type CapabilityRequest,
+  type ProgramOutput,
   type EditorEngine,
   type TeamEngine,
   type AgentsEngine,
@@ -308,6 +309,10 @@ const withCapabilityLease = <T>(lease: string | undefined, body: () => T): T => 
 /** Page calls under way, by the host's name for each: `app/cancel` aborts one. */
 const appCalls = new Map<string, AbortController>()
 
+/** Who takes what a program writes, by the name its call was given (`program/output`). */
+const programOutputs = new Map<string, ProgramOutput>()
+let nextProgramOutput = 0
+
 const DENIED = /^Permission denied: ([^\n]+?) — ([\s\S]*)$/
 
 /**
@@ -318,14 +323,18 @@ const DENIED = /^Permission denied: ([^\n]+?) — ([\s\S]*)$/
  * a tool's caller reads it exactly as before.
  */
 setCapabilityBroker({
-  async call(call) {
+  async call(call, take) {
     const lease = capabilityLease.getStore()
+    const output = take && call.kind === 'programs' ? `output-${++nextProgramOutput}` : undefined
+    if (output !== undefined) programOutputs.set(output, take!)
     try {
-      return await askHost('capability/call', { ...(lease === undefined ? {} : { lease }), call })
+      return await askHost('capability/call', { ...(lease === undefined ? {} : { lease }), call: call.kind === 'programs' && output !== undefined ? { ...call, output } : call })
     } catch (error) {
       const denied = error instanceof Error ? DENIED.exec(error.message) : null
       if (denied) throw new PermissionDenied(denied[1]!, denied[2]!)
       throw error
+    } finally {
+      if (output !== undefined) programOutputs.delete(output)
     }
   },
 })
@@ -737,6 +746,10 @@ const handlers: Handlers = {
     const controller = appCalls.get(params.call)
     appCalls.delete(params.call)
     controller?.abort(new Error('The page stopped waiting for this call.'))
+    return null
+  },
+  'program/output': async (params) => {
+    await programOutputs.get(params.output)?.(params.text, params.stream)
     return null
   },
   'workspace/set': (params) => {

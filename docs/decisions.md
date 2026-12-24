@@ -10767,6 +10767,37 @@ browser shard starts later in a run and takes longer than the old two jobs did.
 - **Rejected:** sixteen or more shards on hosted machines alone. Two runs would
   then wait for each other, and the split would cost more than it saves.
 
+## The relay says since when a desk has been away — 2026-12-23
+
+A phone or a page asked about a computer that was off could say only "offline".
+Nothing recorded when the desk had last been there, so no surface could say
+"last connected at 11:42", and an assistant asked to start work could not tell a
+computer asleep for a minute from one gone for a week.
+
+The relay room is the only thing that sees a desk connect and leave, so it keeps
+two times in its own storage: when its desk last connected, and when it last saw
+that connection end. `away` carries the second as `since` (`RelayToPhone`),
+optional, so a phone or a relay that predates it loses nothing. The account
+service can ask the room for both, with a request signed by the secret the two
+already share.
+
+- **Only what the relay saw.** A leave is reported only when it is not older than
+  the last connect. A room that lost a desk without seeing it go (the runtime
+  restarted) has no time to give and gives none: the surface then says "last
+  connected at", never an invented "offline since".
+- **The relay's clock, said as the relay's.** `since` is not the desk's word and
+  says nothing of what the desk was doing.
+- **Two times, not a history.** Each replaces the last. Rejected: a log of
+  connections (a record of when a person's computer was on is more than "is it
+  there now" needs), and the desk reporting its own last-seen to the account (a
+  desk that is off cannot report, which is the case that matters).
+- **Presence is not a queue.** Knowing a desk is away is the whole of it: nothing
+  is held for the desk's return. A start is sent to a desk that is there, with
+  its key, or it is not sent; the person's draft stays on their own device.
+  Rejected: the service keeping a request until the desk comes back (the desk
+  gives no preview while it is off, so the person would agree to nothing they
+  could read, and a start hours later is unattended in all but name).
+
 ## A phone acts on what it is shown, through the desk's own calls — 2026-12-23
 
 A paired phone could read the work and answer it, and for six ordinary things
@@ -10824,22 +10855,117 @@ by passing through that one.
   starts; a Run carries the request it was started by, so a desk that stopped
   between the two can still say which it was. A refusal before admission leaves
   the key free, so a Flow edited since the preview is looked at again under the
-  same draft.
+  same draft. The Run's own stamp is the last word: a key the desk holds no
+  record of, on a Run that carries it, answers with that Run. A key forgotten
+  after its two days may be used again, so the stamp is read newest first and
+  only among Runs started since the key was admitted.
+- **A record that cannot be read closes the door.** `phone-starts.json` holds
+  the person's choice, the day's count and the keys that were used. A file
+  that is there and cannot be read whole says none of the three, so it is not
+  treated as a new desk's missing file: the door reads as off whatever the
+  launch default says, nothing is admitted or written over it, and the person
+  setting the switch is what starts a new record, with the damaged bytes
+  copied beside it and the day's count taken from the Runs themselves. The
+  new record replaces the file in one step and the record counts as good only
+  once that succeeded: a moment with no file would read, after a restart, as
+  a desk that never kept one. One key that cannot be read is enough, and so
+  is a saved choice that is neither yes nor no, because a key the desk has
+  lost is a request it could start twice and a choice it cannot read is not a
+  choice never made.
+- **A stop names its Run.** The call carries the id of the Run the person was
+  looking at, and the door stops that Run and no other. A stop that said only
+  the Team had to be tied to a Run by what the desk remembered of its key, and
+  each way that memory could be lost (the key forgotten, the record damaged
+  and set again, a second key for the same Run) was a way for an old stop to
+  reach a later Run. Named, it cannot: with nothing remembered at all, the
+  same call still reaches only that Run, and finds it ended. The key is
+  still written down with its Run before anything is stopped, kept for its
+  two days and never dropped early to make room; past 200 a phone is refused
+  another, a key that cannot be written stops nothing, and a key the desk
+  still has that stops a Run never starts one. The Run is looked at again
+  once the key is written: one that ended by itself is not told to stop. And
+  a key is answered only after the stop has returned: a Run that reads
+  stopped is asked again, by a new key as by one sent again, so what an
+  earlier stop still owed is closed and not reported as done.
+- **Rejected:** a second place to keep stop keys, so that a record damaged
+  and set again would still know them. Since a stop names its Run, a lost key
+  can do nothing to another Run; what it loses is only that the key reads as
+  new. A second store would be a second record to damage.
+- **Rejected:** writing the stopping request on the Run, to answer for a key
+  the desk had lost. It was built and taken out: it kept one request for each
+  Run, so a second key for the same Run was lost again.
+- **A key lives its two days, no less and no more.** Past them it is not
+  found, whether or not the file was written since. Inside them it is never
+  dropped to make room: a start that failed keeps its key and gives its place
+  in the day back, so the day's count does not bound them, and a phone that
+  holds 400 is refused a new one, as stops are.
+- **The Flow that starts is the entry the person looked at.** The catalogue's
+  entry and its text are read together, at the listing, the preview and the
+  start. The start checks the entry's layer and its rules again, not only the
+  text: another entry with the same text under the same id is another Flow.
 - **Only a Flow that keeps out of the project's own checkout.** A Flow's Goal
   shares the project's checkout unless a role says `isolate`, and a check with
   no writer before it, or with a `cwd`, runs there. The person may have that
   checkout open with work of their own, and they are not there to see it
-  change. The door offers only a Flow whose writers work apart, that begins
-  with one, and whose checks name no folder; the preview refuses any seat the
-  engine would still open there.
+  change. The door offers only a Flow whose writers work apart, whose checks
+  each follow a writer on every route that reaches them, and whose checks name
+  no folder; the preview refuses any seat the engine would still open there,
+  and reads the writers again from the seating with the engine's own test, so
+  a step that may write and is seated to review counts as none. A Flow that
+  begins by reading is still offered while its checks come after a writer:
+  the rule is about where a check runs, not about what comes first. The engine holds the same line where a
+  check runs: in a Run a phone started, a check with no writer's checkout and
+  no `base` is refused, and the Run stalls and says why. The door's rule is
+  read from the Flow before it starts; the engine's is read from what the Run
+  actually did, so neither depends on the other being complete.
 - **A result is read from records, and the page says which commit.** A phone
   shows less than a desk, so what it shows must not need checking against a
   transcript. A check counts by its recorded exit status and a review by its
   recorded verdict, each only for the commit the change is on now. An approval
   is the plain word, never whatever word a Flow routes on; and a Run that
   stopped with a round unanswered is not ready, however much was recorded
-  before it stopped. Where the derivation cannot tell, it says not ready and
-  leaves the question to the desk.
+  before it stopped. A person's step that ended the Run without merging it is
+  a decision already made, so the Run is not ready either. And the three
+  facts are not enough while the Flow still has work of its own to do. Ready
+  was first written as what is left when nothing speaks against it, and each
+  case found was taken away: a person's answer the Flow did not list as an
+  ending, a round opened with no card yet, an answer that sent the change
+  back. It is now said in two cases and in no other: the Run is running and
+  the person's step is really open, with an answer that lands the change, or
+  the engine settled the Run after an answered round that was not theirs,
+  on a word that says the work was finished where no rule took the word up.
+  Only the step that ended the Run can decline it: an earlier answer the
+  Flow went on from declines nothing. A Run that was stopped or stalled is
+  never ready: it did not end by itself, and what it still owed cannot be
+  told from outside. A table in the tests gives the word for every state,
+  kind of last round, card and next step.
+- **Rejected:** reading the Flow's rules to say whether a Run that was cut
+  short had only the person's step left. It was built and taken out. The
+  reading had to follow the engine's routing in a second place, and each
+  round found an ending it did not know: a card abandoned behind a rule with
+  no condition, a consent answered no, a job that failed. Saying stopped for
+  a stopped Run is true, and costs the person one look at the desk.
+- **Rejected:** requiring a verdict from every role the Flow declares
+  independent. A Flow with a second reader on one branch only would never
+  read ready on the other.
+- **What a check printed stays on the desk.** A phone reads whether a check
+  passed, its exit status, its commit and its command; the output is in the
+  desk's own evidence and on the Run's page in the window. Output is the one
+  text here that neither the person nor the Flow's author wrote, and each way
+  of cleaning it for a phone left a way through: a value cut from its name,
+  a secret over two lines, a shape no pattern knew. A check's command is
+  still offered only when it reaches the phone exactly as it will run, by the
+  phone's own text cleaning and by the desk's credential screen together. A
+  Flow's id is a file's name, so a Flow whose name would not be sent whole is
+  not listed.
+- **A secret's value is read whole or to the end of its line.** The cleaning
+  named the shapes of a value and hid what matched; a quoted cookie, a scheme
+  word before a credential and a quote that never closed each got past a
+  shape. It is turned round: two shapes are read whole (a string in quotes
+  that closes, a plain run), each only where it ends its line or stops at a
+  separator, and everything else takes the rest of its line. A line loses its
+  end more often than before, on a phone and in a search hit, and that is the
+  price.
 - **Rejected:** forcing every seat of a phone start into its own checkout,
   whatever the Flow says. A reviewer must read the writer's commit, which the
   engine arranges from the Flow's own roles; a second rule beside it would be a

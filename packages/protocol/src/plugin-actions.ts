@@ -107,8 +107,14 @@ const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g
  */
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
-// eslint-disable-next-line no-control-regex
-const CONTROLS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g
+/**
+ * One character that shows nothing where text is drawn: a control, a line break, what Unicode says a display may leave
+ * out — the marks above, soft hyphens, fillers, tag characters and variation selectors — and the few others a font
+ * leaves blank. The mark that asks for an emoji's own colours is left alone straight after a pictograph, and between a
+ * digit and its keycap: there it changes a look. After anything else, a plain digit among them, it is only hidden.
+ */
+const UNSEEN = String.raw`[\p{Cc}\u2028\u2029\ufff9-\ufffc\u{13430}-\u{1343f}\u{16fe4}\u{1d159}]|(?<!\p{Extended_Pictographic}|[0-9#*](?=\ufe0f\u20e3))\ufe0f|(?!\ufe0f)\p{Default_Ignorable_Code_Point}`
+const CONTROLS = new RegExp(`(?:${UNSEEN})+`, 'gu')
 const ACTION_KEYS = ['id', 'sentence', 'undoable', 'audience', 'default', 'fromNowOn'] as const
 
 /**
@@ -161,13 +167,35 @@ export const readPluginActions = (value: unknown): { readonly actions: readonly 
   return { actions: Object.freeze(actions) }
 }
 
+/** A character that does not show, as its escape: `\u202e`, or `\u{e0041}` past the first plane. */
+const escaped = (char: string): string => {
+  const code = char.codePointAt(0)!.toString(16)
+  return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, '0')}`
+}
+
 /**
  * A value exactly as it runs, with nothing in it hidden: each invisible character — a control, a zero-width mark, a
  * bidirectional override — written out as its escape (`\u202e`), and line breaks and tabs kept as they are.
  */
 export const visibleText = (text: string): string =>
-  text.replace(CONTROLS, run => [...run].map(char => char === '\n' || char === '\t'
-    ? char : `\\u${char.codePointAt(0)!.toString(16).padStart(4, '0')}`).join(''))
+  text.replace(CONTROLS, run => [...run].map(char => char === '\n' || char === '\t' ? char : escaped(char)).join(''))
+
+/** `CONTROLS`, and every kind of space. */
+const BLANKS = new RegExp(String.raw`(?:[\s\u2800]|${UNSEEN})+`, 'gu')
+/** As many characters that draw nothing as are written out one by one; a longer run is counted instead. */
+const BLANKS_SHOWN = 8
+
+/**
+ * A value as `visibleText` shows it, but on one line and with no gap to hide behind: a line break is written `\n`, a tab
+ * `\t`, and a long run of characters that draw nothing says how many they are. For text a page wrote, which would
+ * otherwise push its own end out of the person's sight.
+ */
+export const visibleLine = (text: string): string =>
+  text.replace(BLANKS, (run) => {
+    const chars = [...run]
+    if (chars.length > BLANKS_SHOWN) return ` ⟨${chars.length} blank characters⟩ `
+    return chars.map(char => char === ' ' ? char : char === '\n' ? '\\n' : char === '\t' ? '\\t' : escaped(char)).join('')
+  })
 
 /** Text on one line, with nothing invisible in it; cut to `limit`, saying how much was cut. */
 const oneLine = (text: string, limit: number): string => {

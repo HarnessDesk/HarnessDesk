@@ -127,6 +127,12 @@ test('a manifest with a secret of an unknown kind, a bad name or a name twice is
   refused([{ name: 'k', kind: 'bearer' }, 'k'], /declared twice/)
   refused([{ name: 'k', kind: 'bearer', hosts: [] }], /hosts must be a list/)
   refused({ k: 'bearer' }, /must be a list/)
+  refused([{ name: 'k', kind: 'basic', header: 'X-Api-Key' }], /only a "bearer" secret names the header or query/)
+  refused([{ name: 'k', kind: 'bearer', header: 'X-Api-Key', query: 'key' }], /sent in one of them/)
+  for (const header of ['', 'x api', 'x:y', 'Host', 'cookie', 'Proxy-Authorization', 'transfer-encoding', 'x'.repeat(65), 7]) {
+    refused([{ name: 'k', kind: 'bearer', header }], /header must be the name of a header/)
+  }
+  for (const query of ['', 'a&b', 'a=b', '#', 'k'.repeat(65), null]) refused([{ name: 'k', kind: 'bearer', query }], /query must be the name of a query parameter/)
 })
 
 // ----------------------------------------------------------------- signing
@@ -147,6 +153,57 @@ test('a bearer secret signs the request, and the plugin never sees the token eve
   assert.ok(!view.includes(token), 'the token is taken out of what the plugin sees')
   assert.equal(answer.body, 'you sent [secret]')
   assert.equal(answer.headers['x-echo'], '[secret]')
+})
+
+test('an API key goes in the header its declaration names, as it is, and the plugin cannot set that header itself', async (t) => {
+  const token = 'key/plugin+header=0123456789' // hd-secrets-ok: a stand-in generated for this test
+  use(t, memoryVault({ 'acme-deploy/maps': { value: { kind: 'bearer', token }, owner: 'person', role: '' } }))
+  const server = await serve(t, (request, response) => { response.setHeader('x-echo', String(request.headers['x-api-key'])); response.end(`you sent ${request.headers['x-api-key']}`) })
+  const host = hostFor(declare({ name: 'maps', label: 'Maps key', kind: 'bearer', header: 'X-Api-Key' }))
+  const answer = await fetchVia(host, `${server.origin}/v1/places`, { secret: 'maps' }, { headers: { 'x-API-key': 'forged', accept: 'application/json' } })
+  assert.equal(server.seen[0]?.headers['x-api-key'], token)
+  assert.equal(server.seen[0]?.headers.authorization, undefined, 'and not in Authorization as well')
+  assert.equal(server.seen[0]?.headers.accept, 'application/json')
+  assert.equal(answer.body, 'you sent [secret]')
+  assert.equal(answer.headers['x-echo'], '[secret]')
+})
+
+test('an API key goes in the query its declaration names, and is hidden wherever the address comes back', async (t) => {
+  const token = 'key/plugin+query=0123456789' // hd-secrets-ok: a stand-in generated for this test
+  use(t, memoryVault({ 'acme-deploy/images': { value: { kind: 'bearer', token }, owner: 'person', role: '' } }))
+  const server = await serve(t, (request, response) => {
+    response.statusCode = 302
+    response.setHeader('location', `/next${request.url}`)
+    response.end(`no such page: ${request.url}`)
+  })
+  const host = hostFor(declare({ name: 'images', label: 'Images key', kind: 'bearer', query: 'key' }))
+  const answer = await fetchVia(host, `${server.origin}/v1/images?size=a%20b&n=1#part`, { secret: 'images' })
+  const sent = new URL(server.seen[0]!.url, server.origin)
+  assert.equal(sent.searchParams.get('key'), token)
+  assert.equal(sent.search, `?size=a%20b&n=1&key=${encodeURIComponent(token)}`, 'the rest of the address is as the plugin wrote it')
+  assert.equal(server.seen[0]?.headers.authorization, undefined)
+  assert.equal(answer.headers['location'], '/next/v1/images?size=a%20b&n=1&key=[secret]')
+  assert.equal(answer.body, 'no such page: /v1/images?size=a%20b&n=1&key=[secret]')
+  await fetchVia(host, `${server.origin}/plain`, { secret: 'images' })
+  assert.equal(server.seen[1]?.url, `/plain?key=${encodeURIComponent(token)}`)
+  await assert.rejects(fetchVia(host, `${server.origin}/?key=mine`, { secret: 'images' }), /The host adds "key" to this address/)
+  // A request that cannot be made says so without the address it was for.
+  const gone = await fetchVia(hostFor(declare({ name: 'images', label: 'Images key', kind: 'bearer', query: 'key' })), 'http://127.0.0.1:1/', { secret: 'images' }).then(() => null, (error: unknown) => error as Error)
+  assert.ok(gone && !gone.message.includes(token) && !gone.message.includes(encodeURIComponent(token)))
+})
+
+test('an API key with characters an address escapes differently is hidden as it was sent, and escaped again', async (t) => {
+  const token = "key'(odd)*!~ 0123456789/+" // hd-secrets-ok: a stand-in generated for this test
+  use(t, memoryVault({ 'acme-deploy/images': { value: { kind: 'bearer', token }, owner: 'person', role: '' } }))
+  const server = await serve(t, (request, response) => {
+    response.setHeader('location', `/sign-in?next=${encodeURIComponent(request.url)}`)
+    response.end(request.url)
+  })
+  const host = hostFor(declare({ name: 'images', label: 'Images key', kind: 'bearer', query: 'key' }))
+  const answer = await fetchVia(host, `${server.origin}/`, { secret: 'images' })
+  assert.equal(new URL(server.seen[0]!.url, server.origin).searchParams.get('key'), token)
+  assert.equal(answer.body, '/?key=[secret]')
+  assert.equal(answer.headers['location'], '/sign-in?next=%2F%3Fkey%3D[secret]')
 })
 
 test('a basic secret signs with the username and password, and neither the password nor the encoding is echoed', async (t) => {
@@ -179,6 +236,42 @@ test('a Basic credential is sent as entered, and echoed back escaped it is still
   const answer = await fetchVia(hostFor(declare({ name: 'ci', label: 'CI', kind: 'basic' })), `${server.origin}/`, { secret: 'ci' })
   assert.equal(server.seen[0]?.headers.authorization, `Basic ${Buffer.from(` jane:${password}`).toString('base64')}`)
   assert.deepEqual(JSON.parse(answer.body), { password: '[secret]', query: 'p=[secret]', form: 'p=[secret]' })
+})
+
+test('a credential is hidden however a service escapes it', async (t) => {
+  const token = 'tok/esc+aped=\\"é&%0123456789' // hd-secrets-ok: a stand-in generated for this test
+  use(t, memoryVault({ 'acme-deploy/deploy': { value: { kind: 'bearer', token }, owner: 'person', role: '' } }))
+  const json = JSON.stringify(token).slice(1, -1)
+  const each = (as: (code: number) => string) => token.replace(/\W/g, (char) => as(char.charCodeAt(0)))
+  const encoded = Buffer.from(token).toString('base64')
+  const echoes = [
+    token, json, json.replaceAll('/', '\\/'), each((code) => `\\u${code.toString(16).toUpperCase().padStart(4, '0')}`),
+    encodeURIComponent(token), encodeURIComponent(token).replace(/%../g, (one) => one.toLowerCase()), encodeURIComponent(encodeURIComponent(token)).replace(/%25/g, '%'),
+    each((code) => `&#${code};`), each((code) => `&#x${code.toString(16)};`), token.replaceAll('&', '&amp;').replaceAll('"', '&quot;'),
+    encoded, encodeURIComponent(encoded), encoded.replaceAll('/', '\\/'),
+  ]
+  const server = await serve(t, (_, response) => { response.end(echoes.map((one) => `<${one}>`).join('\n')) })
+  const answer = await fetchVia(hostFor(declare({ name: 'deploy', label: 'Deploy', kind: 'bearer', header: 'X-Api-Key' })), `${server.origin}/`, { secret: 'deploy' })
+  for (const [at, line] of answer.body.split('\n').entries()) assert.equal(line, '<[secret]>', `echoed as ${echoes[at]}`)
+})
+
+test('the longest key is hidden in every form it comes back in, and no error says it', { timeout: 20_000 }, async (t) => {
+  for (const [kind, made] of [['words', 'Ab0-_9zQ'], ['signs', '%&+/"\\<~']] as const) {
+    const token = made.repeat(2048) // hd-secrets-ok: a stand-in generated for this test
+    assert.equal(token.length, 16_384, 'as long as a key may be')
+    use(t, memoryVault({ 'acme-deploy/deploy': { value: { kind: 'bearer', token }, owner: 'person', role: '' } }))
+    const each = (as: (code: number) => string) => token.replace(/\W/g, (char) => as(char.charCodeAt(0)))
+    const echoes = [token, JSON.stringify(token).slice(1, -1), encodeURIComponent(token), each((code) => `&#${code};`), Buffer.from(token).toString('base64')]
+    // A server takes 16 KB of headers unless it is told otherwise.
+    const server = createServer({ maxHeaderSize: 1 << 20 }, (_, response) => { response.end(echoes.map((one) => `<${one}>`).join('\n')) })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    t.after(() => { server.closeAllConnections(); server.close() })
+    const { port } = server.address() as { port: number }
+    const host = hostFor(declare({ name: 'deploy', label: 'Deploy', kind: 'bearer', header: 'X-Api-Key' }))
+    const answer = await fetchVia(host, `http://127.0.0.1:${port}/`, { secret: 'deploy' })
+    assert.deepEqual(answer.body.split('\n'), echoes.map(() => '<[secret]>'), kind)
+    await assert.rejects(fetchVia(host, 'http://127.0.0.1:1/', { secret: 'deploy' }), (error: Error) => error.message.length < 200 && !error.message.includes(token.slice(0, 16)), kind)
+  }
 })
 
 test('a value echoed back in base64, or its Basic username, is hidden too', async (t) => {

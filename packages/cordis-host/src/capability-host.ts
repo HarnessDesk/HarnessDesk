@@ -1,21 +1,33 @@
 import { pluginInstanceId, type PluginPermissions } from '@harnessdesk/protocol'
 
 import { ANDROID_METHODS, AndroidDevices, type AndroidMethod } from './android.js'
+import { BINARY_BYTES_LIMIT, BINARY_PROPOSAL, binaryFetch } from './binary.js'
 import {
+  FILE_BYTES_LIMIT,
   fsExists,
   fsList,
+  fsMkdir,
   fsRead,
+  fsReadBytes,
   fsWrite,
   httpFetch,
+  programRun,
   shellRun,
+  type BinaryCall,
   type CapabilityRequest,
+  type FileRange,
   type HttpRequestInit,
+  type ProgramEnvironment,
   type ShellHost,
   type ShellOptions,
 } from './capabilities.js'
+import { FILES_PROPOSAL } from './files.js'
+import { STORE_PROPOSAL, storeCall } from './plugin-store.js'
+import type { ProgramOutput } from './program-output.js'
+import { PROGRAMS_PROPOSAL } from './programs.js'
 import { notNamedSentence, proposal } from './proposals.js'
 import { HostRuntime, type RegisteredPlugin, type WorkspaceState } from './runtime.js'
-import { inJobSignal, inShellWorkspace } from './shell-workspace.js'
+import { inJobFolder, inJobSignal, inShellWorkspace } from './shell-workspace.js'
 import { describeSecret, readHttpAuth, readSecret, SECRETS_PROPOSAL } from './secrets.js'
 import { ContributionStore } from './store.js'
 
@@ -27,6 +39,10 @@ import { ContributionStore } from './store.js'
 export interface CapabilityLease {
   readonly root?: string
   readonly enterCheckout: boolean
+  /** The own folder of the job the call belongs to, when it belongs to one (`files.ts`). */
+  readonly jobFolder?: string
+  /** Whether that job is still running; a call can outlast it. */
+  readonly jobRunning?: () => boolean
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -65,12 +81,44 @@ const httpInit = (value: unknown): HttpRequestInit => {
   }
 }
 
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
+
+/** The longest base64 may be for this many bytes: it is read by its length before it is decoded. */
+const base64Chars = (bytes: number): number => Math.ceil(bytes / 3) * 4
+
+const binaryInit = (value: unknown): BinaryCall => {
+  const init = httpInit(value)
+  const { encoding, maxBytes } = isRecord(value) ? value : {} as Record<string, unknown>
+  if (encoding !== undefined && (encoding !== 'base64' || init.body === undefined || !BASE64.test(init.body))) throw malformed()
+  if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || (maxBytes as number) < 0)) throw malformed()
+  return { ...init, ...(encoding === 'base64' ? { encoding } : {}), ...(maxBytes === undefined ? {} : { maxBytes: maxBytes as number }) }
+}
+
+const fileRange = (value: unknown): FileRange | undefined => {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) throw malformed()
+  const part = (one: unknown): number | undefined => {
+    if (one === undefined) return undefined
+    if (!Number.isSafeInteger(one) || (one as number) < 0) throw malformed()
+    return one as number
+  }
+  const offset = part(value['offset'])
+  const length = part(value['length'])
+  return { ...(offset === undefined ? {} : { offset }), ...(length === undefined ? {} : { length }) }
+}
+
 const shellOptions = (value: unknown): ShellOptions => {
   if (value === undefined) return {}
   if (!isRecord(value)) throw malformed()
   const cwd = optionalString(value['cwd'])
   const timeoutMs = optionalNumber(value['timeoutMs'])
   return { ...(cwd === undefined ? {} : { cwd }), ...(timeoutMs === undefined ? {} : { timeoutMs }) }
+}
+
+const programOptions = (value: unknown): ShellOptions & ProgramEnvironment => {
+  const env = isRecord(value) ? value['env'] : undefined
+  if (env !== undefined && (!isRecord(env) || Object.values(env).some((one) => typeof one !== 'string'))) throw malformed()
+  return { ...shellOptions(value), ...(env === undefined ? {} : { env: env as Record<string, string> }) }
 }
 
 /**
@@ -85,8 +133,20 @@ export const readCapabilityRequest = (value: unknown): CapabilityRequest => {
       const method = value['method']
       const path = optionalString(value['path'])
       if (method === 'write') {
-        if (path === undefined || typeof value['content'] !== 'string') throw malformed()
-        return { kind: 'fs', method, path, content: value['content'] }
+        const { content, encoding, folders } = value
+        if (path === undefined || typeof content !== 'string') throw malformed()
+        if (encoding !== undefined && (encoding !== 'base64' || !BASE64.test(content))) throw malformed()
+        if (folders !== undefined && typeof folders !== 'boolean') throw malformed()
+        return { kind: 'fs', method, path, content, ...(encoding === 'base64' ? { encoding } : {}), ...(folders === true ? { folders } : {}) }
+      }
+      if (method === 'mkdir') {
+        if (path === undefined) throw malformed()
+        return { kind: 'fs', method, path }
+      }
+      if (method === 'readBytes') {
+        if (path === undefined) throw malformed()
+        const range = fileRange(value['range'])
+        return { kind: 'fs', method, path, ...(range ? { range } : {}) }
       }
       if (method !== 'read' && method !== 'list' && method !== 'exists') throw malformed()
       if (path === undefined && method !== 'list') throw malformed()
@@ -96,11 +156,18 @@ export const readCapabilityRequest = (value: unknown): CapabilityRequest => {
       if (typeof value['url'] !== 'string') throw malformed()
       return { kind: 'http', url: value['url'], init: httpInit(value['init']) }
     }
-    case 'shell': {
-      if (typeof value['command'] !== 'string') throw malformed()
-      const args = value['args'] ?? []
+    case 'binary': {
+      if (typeof value['url'] !== 'string') throw malformed()
+      return { kind: 'binary', url: value['url'], init: binaryInit(value['init']) }
+    }
+    case 'shell':
+    case 'programs': {
+      const { kind, command, args = [], options, output } = value
+      if (typeof command !== 'string') throw malformed()
       if (!Array.isArray(args) || args.some((one) => typeof one !== 'string')) throw malformed()
-      return { kind: 'shell', command: value['command'], args: args as string[], options: shellOptions(value['options']) }
+      if (kind === 'shell') return { kind, command, args: args as string[], options: shellOptions(options) }
+      if (output !== undefined && (typeof output !== 'string' || output === '' || output.length > 64)) throw malformed()
+      return { kind, command, args: args as string[], options: programOptions(options), ...(output === undefined ? {} : { output }) }
     }
     case 'android': {
       const method = value['method']
@@ -115,8 +182,34 @@ export const readCapabilityRequest = (value: unknown): CapabilityRequest => {
       if ((method !== 'describe' && method !== 'read') || typeof value['name'] !== 'string' || value['name'].length > 64) throw malformed()
       return { kind: 'secrets', method, name: value['name'] }
     }
+    case 'store': {
+      const { method, key, json, prefix } = value
+      if (method === 'keys') {
+        if (prefix !== undefined && typeof prefix !== 'string') throw malformed()
+        return { kind: 'store', method, ...(prefix === undefined ? {} : { prefix }) }
+      }
+      if (typeof key !== 'string') throw malformed()
+      if (method === 'get' || method === 'delete') return { kind: 'store', method, key }
+      if (method !== 'set' || typeof json !== 'string') throw malformed()
+      return { kind: 'store', method, key, json }
+    }
     default:
       throw malformed()
+  }
+}
+
+/** The proposed APIs a request belongs to: none for the stable services as they always were. */
+const proposalsOf = (request: CapabilityRequest): readonly string[] => {
+  switch (request.kind) {
+    case 'secrets': return [SECRETS_PROPOSAL]
+    case 'http': return request.init?.auth !== undefined ? [SECRETS_PROPOSAL] : []
+    case 'binary': return request.init?.auth !== undefined ? [BINARY_PROPOSAL, SECRETS_PROPOSAL] : [BINARY_PROPOSAL]
+    case 'store': return [STORE_PROPOSAL]
+    case 'programs': return [PROGRAMS_PROPOSAL]
+    case 'fs':
+      return request.method === 'mkdir' || request.method === 'readBytes' || (request.method === 'write' && (request.encoding !== undefined || request.folders === true))
+        ? [FILES_PROPOSAL] : []
+    default: return []
   }
 }
 
@@ -129,8 +222,10 @@ export const readCapabilityRequest = (value: unknown): CapabilityRequest => {
  */
 export const capabilityWorkMs = (call: CapabilityRequest): number => {
   switch (call.kind) {
-    case 'http': return call.init?.timeoutMs ?? 30_000
-    case 'shell': return call.options?.timeoutMs ?? 30_000
+    case 'http':
+    case 'binary': return call.init?.timeoutMs ?? 30_000
+    case 'shell':
+    case 'programs': return call.options?.timeoutMs ?? 30_000
     case 'android': return 180_000
     default: return 30_000
   }
@@ -184,14 +279,14 @@ export class PluginCapabilityHost {
   }
 
   /** `job` is the signal of the job the call belongs to, when it belongs to one: its Stop ends the call's program. */
-  serve(raw: unknown, lease: CapabilityLease | undefined, job?: AbortSignal): Promise<unknown> {
+  serve(raw: unknown, lease: CapabilityLease | undefined, job?: AbortSignal, output?: ProgramOutput): Promise<unknown> {
     const request = readCapabilityRequest(raw)
-    // `ctx.secrets` and a signed request belong to the `secrets` proposal.
+    // Part of a proposed API, such as `ctx.secrets` or a signed request.
     // Whether this plugin was given it is the host's record, never the
     // child's word, and it is asked before anything is read or sent.
-    if (request.kind === 'secrets' || (request.kind === 'http' && request.init?.auth !== undefined)) {
+    for (const proposed of proposalsOf(request)) {
       try {
-        this.assertProposal(SECRETS_PROPOSAL)
+        this.assertProposal(proposed)
       } catch (error) {
         return Promise.reject(error)
       }
@@ -202,31 +297,50 @@ export class PluginCapabilityHost {
       return Promise.reject(new Error('Refused: a plugin reaches Android devices only while one of its calls runs, not in the background.'))
     }
     const root = lease?.root
-    return this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => inJobSignal(job, () => this.#run(request))), lease?.enterCheckout ?? false)
+    const folder = lease?.jobFolder === undefined ? undefined : { path: lease.jobFolder, owner: this.#owner, running: lease.jobRunning ?? (() => true) }
+    return this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => inJobSignal(job, () => inJobFolder(folder, () => this.#run(request, output)))), lease?.enterCheckout ?? false)
   }
 
-  async #run(request: CapabilityRequest): Promise<unknown> {
+  async #run(request: CapabilityRequest, output: ProgramOutput | undefined): Promise<unknown> {
     const runtime = this.#runtime
     const owner = this.#owner
     switch (request.kind) {
       case 'fs':
         switch (request.method) {
           case 'read': return fsRead(runtime, owner, request.path!)
-          case 'write': return fsWrite(runtime, owner, request.path, request.content)
+          case 'write': {
+            if (request.encoding === 'base64' && request.content.length > base64Chars(FILE_BYTES_LIMIT)) throw new Error('One write is at most 64 MB.')
+            const content = request.encoding === 'base64' ? Buffer.from(request.content, 'base64') : request.content
+            return fsWrite(runtime, owner, request.path, content, request.folders === true ? { folders: true } : {})
+          }
+          case 'readBytes': return Buffer.from(await fsReadBytes(runtime, owner, request.path, request.range)).toString('base64')
+          case 'mkdir': return fsMkdir(runtime, owner, request.path)
           case 'list': return fsList(runtime, owner, request.path)
           case 'exists': return fsExists(runtime, owner, request.path!)
         }
         break
       case 'http':
         return httpFetch(owner, request.url, request.init, this.shellHost().signal)
+      case 'binary': {
+        const { encoding, body, ...init } = request.init ?? {}
+        if (encoding === 'base64' && (body?.length ?? 0) > base64Chars(BINARY_BYTES_LIMIT)) throw new Error('One request sends at most 64 MB.')
+        const answer = await binaryFetch(owner, request.url, {
+          ...init, ...(body === undefined ? {} : { body: encoding === 'base64' ? new Uint8Array(Buffer.from(body, 'base64')) : body }),
+        }, this.shellHost().signal)
+        return { ...answer, bytes: Buffer.from(answer.bytes.buffer, answer.bytes.byteOffset, answer.bytes.byteLength).toString('base64') }
+      }
       case 'shell':
         return shellRun(runtime, owner, request.command, request.args, request.options, this.shellHost())
+      case 'programs':
+        return programRun(runtime, owner, request.command, request.args ?? [], request.options ?? {}, this.shellHost(), output)
       case 'android': {
         const verb = this.#devices[request.method as AndroidMethod] as (...args: unknown[]) => Promise<unknown>
         return verb.apply(this.#devices, [...request.args])
       }
       case 'secrets':
         return request.method === 'read' ? readSecret(owner, request.name) : describeSecret(owner, request.name)
+      case 'store':
+        return storeCall(runtime, owner, request)
     }
     throw malformed()
   }

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
 import {
+  APP_ARTIFACT_PATH,
   APP_CSP,
   APP_KIT_PATH,
   APP_PROXY,
@@ -17,10 +18,12 @@ import {
   appPluginOfUrl,
   appSchemePrivileges,
   appWebPreferences,
+  artifactType,
   guardAppGuest,
   hardenAppSession,
   hiddenFromPage,
   kitFontIn,
+  readRange,
   readTokens,
   serveAppRequest,
   tokensCss,
@@ -151,6 +154,95 @@ test('the scheme answers its own plugin, under the content policy, and refuses t
   assert.equal(refused.headers.get('content-security-policy'), APP_CSP)
 })
 
+/** A page's session over one artifact of its plugin's, noting what was read of it. */
+const artifactRig = ({ bytes = Buffer.from('0123456789'), mimeType = 'video/mp4', read } = {}) => {
+  const asked = []
+  const reads = []
+  const state = { found: null }
+  const serve = (path, headers = {}, method = 'GET') => serveAppRequest(new Request(`harnessdesk-app://studio${path}`, { headers, method }), {
+    pluginId: 'studio',
+    page: async () => ({ ok: false, reason: 'not asked for a page' }),
+    artifact: async (reference) => {
+      asked.push(reference)
+      return state.found ?? { ok: true, mimeType, size: bytes.length, read: read ?? (async (offset, length) => { reads.push([offset, length]); return bytes.subarray(offset, offset + length) }) }
+    },
+    kitDirectory,
+    tokens: () => ({}),
+  })
+  return { serve, asked, reads, state }
+}
+
+test("a page is served its plugin's artifact by reference, whole or the part it asks for", async () => {
+  const { serve, asked } = artifactRig()
+  const whole = await serve(`${APP_ARTIFACT_PATH}abc123`)
+  assert.equal(whole.status, 200)
+  assert.deepEqual(asked, ['artifact:abc123'])
+  assert.equal(await whole.text(), '0123456789')
+  assert.deepEqual(['content-type', 'content-length', 'accept-ranges', 'cache-control'].map(name => whole.headers.get(name)), ['video/mp4', '10', 'bytes', 'no-store'])
+
+  const part = await serve(`${APP_ARTIFACT_PATH}abc123`, { range: 'bytes=2-5' })
+  assert.equal(part.status, 206)
+  assert.deepEqual([part.headers.get('content-range'), part.headers.get('content-length'), await part.text()], ['bytes 2-5/10', '4', '2345'])
+  const rest = await serve(`${APP_ARTIFACT_PATH}abc123`, { range: 'bytes=8-' })
+  assert.deepEqual([rest.status, await rest.text()], [206, '89'])
+  const past = await serve(`${APP_ARTIFACT_PATH}abc123`, { range: 'bytes=10-' })
+  assert.deepEqual([past.status, past.headers.get('content-range')], [416, 'bytes */10'])
+  const head = await serve(`${APP_ARTIFACT_PATH}abc123`, {}, 'HEAD')
+  assert.deepEqual([head.status, head.headers.get('content-length'), await head.text()], [200, '10', ''])
+  const empty = await artifactRig({ bytes: Buffer.alloc(0) }).serve(`${APP_ARTIFACT_PATH}abc123`)
+  assert.deepEqual([empty.status, empty.headers.get('content-length'), await empty.text()], [200, '0', ''])
+})
+
+test('a range is read as a browser sends it; one that is not a single range is the whole file', () => {
+  assert.deepEqual(readRange('bytes=0-', 10), { start: 0, end: 9 })
+  assert.deepEqual(readRange('bytes=3-99', 10), { start: 3, end: 9 })
+  assert.deepEqual(readRange('bytes=-4', 10), { start: 6, end: 9 })
+  assert.deepEqual(readRange('bytes=-40', 10), { start: 0, end: 9 })
+  for (const whole of [null, '', 'bytes=-', 'bytes=5-2', 'bytes=0-1,4-5', 'items=0-1', 'bytes=1e3-']) assert.equal(readRange(whole, 10), null, String(whole))
+  for (const none of ['bytes=10-', 'bytes=-0']) assert.equal(readRange(none, 10), false, none)
+  assert.equal(readRange('bytes=0-', 0), false)
+})
+
+test('an artifact is data on the page: it is never a script or a document of its own', async () => {
+  for (const [given, served] of [
+    ['image/png', 'image/png'], ['IMAGE/SVG+XML; charset=utf-8', 'image/svg+xml'], ['audio/mpeg', 'audio/mpeg'], ['application/json', 'application/json'],
+    ['text/html', 'text/plain; charset=utf-8'], ['text/javascript', 'text/plain; charset=utf-8'], ['application/javascript', 'application/octet-stream'],
+    ['application/xhtml+xml', 'application/octet-stream'], ['image/png\r\nX-Other: 1', 'application/octet-stream'], ['', 'application/octet-stream'], [undefined, 'application/octet-stream'],
+  ]) assert.equal(artifactType(given), served, String(given))
+  const page = await artifactRig({ mimeType: 'text/html', bytes: Buffer.from('<script>1</script>') }).serve(`${APP_ARTIFACT_PATH}abc123`)
+  assert.equal(page.headers.get('content-type'), 'text/plain; charset=utf-8')
+  assert.equal(page.headers.get('x-content-type-options'), 'nosniff')
+  assert.match(page.headers.get('content-security-policy'), /^default-src 'none';.*; sandbox$/)
+})
+
+test("an artifact that is not its plugin's, or a path that names none, is not found", async () => {
+  const { serve, asked, state } = artifactRig()
+  for (const path of ['', 'x', '../secret', 'abc123/more', 'abc%31%32%33', 'abc123%00']) assert.notEqual((await serve(`${APP_ARTIFACT_PATH}${path}`)).status, 200, path)
+  assert.deepEqual(asked, [], 'nothing that is not an id is asked for')
+  state.found = { ok: false, reason: 'It has no such artifact.' }
+  const missing = await serve(`${APP_ARTIFACT_PATH}abc123`)
+  assert.deepEqual([missing.status, await missing.text()], [404, 'It has no such artifact.'])
+  // Before the plugin host is up, there is no one to ask.
+  const none = await serveAppRequest(new Request(`harnessdesk-app://studio${APP_ARTIFACT_PATH}abc123`), { pluginId: 'studio', page: async () => ({ ok: false }), kitDirectory, tokens: () => ({}) })
+  assert.equal(none.status, 404)
+})
+
+test('a large artifact is read a piece at a time, and one refused part way ends the answer', async () => {
+  const size = 5 * 1024 * 1024 + 3
+  const bytes = Buffer.alloc(size, 7)
+  const { serve, reads } = artifactRig({ bytes })
+  const served = await serve(`${APP_ARTIFACT_PATH}abc123`)
+  assert.deepEqual(reads, [], 'nothing is read before the page takes it')
+  assert.equal((await served.arrayBuffer()).byteLength, size)
+  assert.ok(reads.every(([, length]) => length <= 1024 * 1024))
+  assert.equal(reads.length, 6)
+
+  let pieces = 0
+  const stopped = await artifactRig({ bytes, read: async (_offset, length) => { if (pieces++ > 1) throw new Error('It is turned off.'); return new Uint8Array(length) } }).serve(`${APP_ARTIFACT_PATH}abc123`)
+  await assert.rejects(stopped.arrayBuffer())
+  assert.equal(pieces, 3)
+})
+
 test('the kit serves the faces its sheet names, from the interface\'s build', async t => {
   const { page } = await folder(t)
   const assets = await mkdtemp(join(tmpdir(), 'hd-kit-fonts-'))
@@ -180,6 +272,12 @@ test('the desk\'s whole font family reaches a page', async () => {
   const family = resolve(value('--hd-font-family'))
   assert.match(family, /^'Geist'/)
   assert.equal(readTokens({ '--hd-font-family': family })['--hd-font-family'], family)
+})
+
+test('the sheet of tokens says light or dark, so the first paint is already right', () => {
+  assert.match(tokensCss({ '--hd-background': '#111' }, 'dark'), /^:root \{\n  color-scheme: dark;\n  --hd-background: #111;\n\}/)
+  assert.doesNotMatch(tokensCss({ '--hd-background': '#111' }), /color-scheme/)
+  assert.doesNotMatch(tokensCss({}, 'dark; } body { display: none'), /color-scheme|display/)
 })
 
 test('tokens lent to a page are plain values under the desk prefix', () => {

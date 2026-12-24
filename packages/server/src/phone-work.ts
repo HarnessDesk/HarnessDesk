@@ -146,6 +146,8 @@ export interface PhoneWorkPorts {
   readonly teamRun?: (team: string, brief?: boolean) => Promise<PhoneTeamRunSource | null>
   /** The desk's own stop of a Run, as the person's. */
   readonly stopTeamRun?: (run: string, reason: string) => Promise<void>
+  /** One Run by its id: the Team it is of, and whether it is still going, was stopped, or ended some other way. Null when the desk has none. */
+  readonly runOf?: (run: string) => { readonly team: string; readonly state: 'running' | 'stopped' | 'ended' } | null
   readonly checkAccount?: (id: RuntimeId) => Promise<void>
   readonly imageInput?: (id: RuntimeId) => boolean
   readonly agentProblem?: (id: RuntimeId) => string | undefined
@@ -1179,15 +1181,11 @@ export class PhoneWork {
 
   /** Stops the Team's Run for the phone that asks, once per key, with a reason that names the phone. */
   async teamStop(params: HostParams<'workspace/team/stop'>): Promise<HostResult<'workspace/team/stop'>> {
-    const door = this.#door(), device = this.#caller(params), stop = this.#ports.stopTeamRun
-    if (!stop) return refuse('Stop this Run on the desk.')
-    return guarded(() => door.stop(device, params.id, params.key, async () => {
-      const { source } = await this.#teamRun(params.id)
-      const execution = source.facts.execution
-      if (execution.state !== 'running' && execution.state !== 'stalled') return 'not-running'
-      await stop(execution.id, `Stopped from ${scrub(device.name, 40) || 'a phone'}`)
-      return 'stopped'
-    }))
+    const door = this.#door(), device = this.#caller(params), stop = this.#ports.stopTeamRun, of = this.#ports.runOf
+    if (!stop || !of) return refuse('Stop this Run on the desk.')
+    // The Run the phone names, which is the one the person was looking at when they asked: never whichever Run the
+    // Team is on by the time the call arrives, or arrives again.
+    return guarded(() => door.stop(device, params.id, params.run, params.key, { of, stop: run => stop(run, `Stopped from ${scrub(device.name, 40) || 'a phone'}`) }))
   }
 
   // ------------------------------------------------------------------ later actions (docs/phone-actions.md)

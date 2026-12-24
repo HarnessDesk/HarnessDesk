@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { NO_PERMISSIONS, type PluginInstance, type PluginState } from '@harnessdesk/protocol'
+import { NO_PERMISSIONS, type CommandAsk, type PluginInstance, type PluginState } from '@harnessdesk/protocol'
 
 import { MAIN_PAGE_ENTRIES } from '../app/main-page-entries'
 import type { AppPageEvent } from '../lib/desktop'
@@ -9,6 +9,7 @@ import { DestinationPageScope } from '../panels/destination-page'
 import { TopBarOutlet, TopBarProvider } from '../panels/top-bar'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { APP_QUESTION_SETTLES_MS } from './AppCommandQuestion'
 import { AppPage } from './AppPage'
 import { SidebarApps } from './SidebarApps'
 
@@ -33,12 +34,14 @@ let root: Root
 let pageEvents: ((event: AppPageEvent) => void) | null
 let setDesk: ReturnType<typeof vi.fn>
 let prepare: ReturnType<typeof vi.fn>
+let ran: ReturnType<typeof vi.fn>
 
 const shell = (sealed = true) => {
   setDesk = vi.fn()
   prepare = vi.fn(async () => sealed)
+  ran = vi.fn()
   ;(window as { harnessdesk?: unknown }).harnessdesk = {
-    appPages: { prepare, setDesk, onEvent: (handler: (event: AppPageEvent) => void) => { pageEvents = handler; return () => { pageEvents = null } } },
+    appPages: { prepare, setDesk, ran, onEvent: (handler: (event: AppPageEvent) => void) => { pageEvents = handler; return () => { pageEvents = null } } },
   }
 }
 
@@ -245,6 +248,18 @@ describe('the app page', () => {
     online.mockRestore()
   })
 
+  it('tells its pages whether the desk is light or dark', async () => {
+    shell()
+    await mountPage(storeWith([studio()]))
+    const said = () => setDesk.mock.calls.map(([state]) => state.scheme).filter(Boolean).at(-1)
+    expect(said()).toBe('light')
+    document.body.setAttribute('data-hd-dark-theme', '')
+    try {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)) })
+      expect(said()).toBe('dark')
+    } finally { document.body.removeAttribute('data-hd-dark-theme') }
+  })
+
   it('lends its pages the desk’s tokens when it opens', async () => {
     shell()
     await mountPage(storeWith([studio()]))
@@ -278,6 +293,166 @@ describe('the app page', () => {
     shell()
     await mountPage(storeWith([]))
     expect(text()).toContain('This app is not installed')
+  })
+})
+
+describe('a command its page asks to run', () => {
+  const ASK: CommandAsk = { ask: 'held-1', plugin: 'video-studio', name: 'Video Studio', sentence: 'Publish this video', undoable: false, expiresAt: 0 }
+  /** The page is up, and the store holds one question for each ask. */
+  const asking = async (asks: () => Promise<CommandAsk> = async () => ASK, answers: (ask: string, yes: boolean) => Promise<void> = async () => {}) => {
+    shell()
+    let snapshot = { ...emptySnapshot(), status: 'open', plugins: [studio()] } as AppSnapshot
+    const listeners = new Set<() => void>()
+    const store = {
+      ...storeWith([]),
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+      getSnapshot: () => snapshot,
+      askScreenCommand: vi.fn(asks),
+      answerScreenCommand: vi.fn(answers),
+      withdrawScreenCommand: vi.fn(async (_ask: string) => {}),
+    }
+    await mountPage(store as unknown as AppStore)
+    ;(guest() as HTMLElement & { getWebContentsId?: () => number }).getWebContentsId = () => 41
+    act(() => { guest()!.dispatchEvent(new Event('did-attach')) })
+    act(() => pageEvents!({ pluginId: 'video-studio', state: 'ready', guestId: 41 }))
+    return {
+      store,
+      press: async (id = 1, argument = 'launch cut', guestId = 41) => { await act(async () => pageEvents!({ pluginId: 'video-studio', state: 'run', guestId, id, name: 'publish', argument })) },
+      change: (patch: Partial<AppSnapshot>) => act(() => { snapshot = { ...snapshot, ...patch }; for (const listener of [...listeners]) listener() }),
+    }
+  }
+  const dialog = () => document.querySelector('[role="alertdialog"]')
+  const answer = (label: string) => [...dialog()!.querySelectorAll('button')].find(one => one.textContent === label)!
+  const settle = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, APP_QUESTION_SETTLES_MS + 20)) }) }
+
+  it('asks in the desk’s own words, over the page, with the command and the whole argument', async () => {
+    const { store, press } = await asking()
+    const whole = `launch cut\n${'x'.repeat(700)}\u202e the end${'\n'.repeat(200)}--everyone`
+    await press(1, whole)
+    expect(store.askScreenCommand).toHaveBeenCalledWith('video-studio', 'publish', whole)
+    const said = dialog()!.textContent!
+    expect(said).toContain('Publish this video?')
+    expect(said).toContain('Asked by Video Studio, from its own screen. It cannot be undone.')
+    expect(said).toContain('/publish launch cut\\nxxx')
+    expect(said).toContain('the end ⟨200 blank characters⟩ --everyone')
+    expect(said).toContain('x'.repeat(700))
+    expect(said).toContain('the end')
+    expect(said).not.toContain('\u202e')
+    expect(guest()!.hasAttribute('inert')).toBe(true)
+    expect(ran).not.toHaveBeenCalled()
+  })
+
+  it('keeps the argument in the order it runs, whichever way its letters are written', async () => {
+    const { press } = await asking()
+    await press(1, 'שלום עולם 100 200 --to a')
+    const pieces = [...dialog()!.querySelectorAll('pre bdi')].map(piece => piece.textContent)
+    expect(pieces).toEqual(['/publish ', 'שלום עולם', ' 100 200 --to a'])
+  })
+
+  it('takes no yes in its first moments, then runs it and tells the page', async () => {
+    const { store, press } = await asking()
+    await press()
+    expect((answer('Run /publish') as HTMLButtonElement).disabled).toBe(true)
+    await settle()
+    await act(async () => answer('Run /publish').click())
+    expect(store.answerScreenCommand).toHaveBeenCalledExactlyOnceWith('held-1', true)
+    expect(ran).toHaveBeenCalledExactlyOnceWith(41, 1, true)
+    expect(dialog()).toBeNull()
+  })
+
+  it('waits again after each press made before it takes a yes', async () => {
+    vi.useFakeTimers()
+    try {
+      const { store, press } = await asking()
+      await press()
+      const run = () => answer('Run /publish') as HTMLButtonElement
+      for (let pressed = 0; pressed < 4; pressed += 1) {
+        await act(async () => { vi.advanceTimersByTime(APP_QUESTION_SETTLES_MS - 100) })
+        await act(async () => { run().dispatchEvent(new Event('pointerdown', { bubbles: true })); run().click() })
+        expect(run().disabled).toBe(true)
+      }
+      expect(store.answerScreenCommand).not.toHaveBeenCalled()
+      await act(async () => { vi.advanceTimersByTime(APP_QUESTION_SETTLES_MS) })
+      expect(run().disabled).toBe(false)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('runs nothing on Don’t, and tells the page so', async () => {
+    const { store, press } = await asking()
+    await press()
+    await act(async () => answer('Don\'t').click())
+    expect(store.answerScreenCommand).toHaveBeenCalledExactlyOnceWith('held-1', false)
+    expect(store.withdrawScreenCommand).not.toHaveBeenCalled()
+    expect(ran).toHaveBeenCalledExactlyOnceWith(41, 1, false)
+    expect(guest()!.hasAttribute('inert')).toBe(false)
+  })
+
+  it('says when its plugin does not say whether it can be undone', async () => {
+    const { press } = await asking(async () => ({ ...ASK, sentence: 'Run /publish', unnamed: true }))
+    await press(1, '')
+    expect(dialog()!.textContent).toContain('Video Studio does not say whether it can be undone.')
+    expect(dialog()!.querySelector('[data-slot="code-block-body"]')).toBeNull()
+  })
+
+  it('shows a plugin’s name on one line, short, with nothing in it hidden', async () => {
+    const { press } = await asking(async () => ({ ...ASK, name: `Video\u202e Studio${'\n'.repeat(40)}${'x'.repeat(300)}` }))
+    await press(1, '')
+    const said = dialog()!.textContent!
+    expect(said).toContain('Asked by Video\\u202e Studio ⟨40 blank characters⟩ xxx')
+    expect(said).toMatch(/x…, from its own screen\. It cannot be undone\./)
+    expect(said).not.toContain('x'.repeat(100))
+  })
+
+  it('tells the page why it could not be asked, or why it failed', async () => {
+    const refused = await asking(async () => { throw new Error('Its manifest does not name /publish.') })
+    await refused.press()
+    expect(dialog()).toBeNull()
+    expect(ran).toHaveBeenCalledExactlyOnceWith(41, 1, { error: 'Its manifest does not name /publish.' })
+  })
+
+  it('tells the page a command that ran and failed did', async () => {
+    const { press } = await asking(undefined, async (_ask, yes) => { if (yes) throw new Error('The upload was refused.') })
+    await press()
+    await settle()
+    await act(async () => answer('Run /publish').click())
+    expect(ran).toHaveBeenCalledExactlyOnceWith(41, 1, { error: 'The upload was refused.' })
+  })
+
+  it('closes with nothing run when the page goes, the plugin stops, or the host closes it', async () => {
+    const ways: readonly ((page: Awaited<ReturnType<typeof asking>>) => void | Promise<void>)[] = [
+      () => act(() => pageEvents!({ pluginId: 'video-studio', state: 'run-withdrawn', guestId: 41, id: 1 })),
+      () => act(() => pageEvents!({ pluginId: 'video-studio', state: 'page-gone', guestId: 41 })),
+      () => act(() => container.querySelector<HTMLButtonElement>('[aria-label="Reload Video Studio"]')!.click()),
+      ({ change }) => change({ plugins: [studio({ enabled: false })] }),
+      ({ change }) => change({ commandWithdrawals: new Set(['held-1']) }),
+    ]
+    for (const way of ways) {
+      const page = await asking()
+      await page.press()
+      expect(dialog()).toBeTruthy()
+      await act(async () => way(page))
+      expect(dialog()).toBeNull()
+      expect(page.store.answerScreenCommand, 'nobody answered it').not.toHaveBeenCalled()
+      expect(ran).toHaveBeenCalledExactlyOnceWith(41, 1, false)
+      act(() => root.render(null))
+    }
+  })
+
+  it('never draws a question that comes back after its page went, and closes it', async () => {
+    let bring: (ask: CommandAsk) => void = () => {}
+    const { store, press } = await asking(() => new Promise(resolve => { bring = resolve }))
+    await press()
+    act(() => pageEvents!({ pluginId: 'video-studio', state: 'run-withdrawn', guestId: 41, id: 1 }))
+    await act(async () => bring(ASK))
+    expect(dialog()).toBeNull()
+    expect(store.withdrawScreenCommand).toHaveBeenCalledExactlyOnceWith('held-1')
+    expect(store.answerScreenCommand).not.toHaveBeenCalled()
+  })
+
+  it('hears no question from a page it is not drawing', async () => {
+    const { store, press } = await asking()
+    await press(1, '', 40)
+    expect(store.askScreenCommand).not.toHaveBeenCalled()
   })
 })
 

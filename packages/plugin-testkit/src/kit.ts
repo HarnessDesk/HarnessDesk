@@ -6,8 +6,12 @@ import {
   ArtifactStore,
   ExtensionKernel,
   JobBoard,
+  PluginStore,
   PluginWorkHost,
   setConsentPort,
+  setHttpTransport,
+  setPluginSecretVault,
+  setPluginStore,
   type ConsentAnswer,
   type ConsentQuestion,
   type ConsentSpend,
@@ -17,7 +21,11 @@ import type { ArtifactFacts, PluginJob, PluginState, ToolResult, UiContribution 
 
 import { KitAgent, ScriptedAgents, resultText, type AskRecord, type AskScript } from './agents.js'
 import { Checkout, GIT_ENVIRONMENT, type CheckoutSpec } from './checkout.js'
+import { Commands, type Pressed, type PressOptions } from './commands.js'
+import { Pages, type KitPage } from './page.js'
 import { Programs, type ProgramCall, type ProgramScript } from './programs.js'
+import { Secrets, type SecretEntry } from './secrets.js'
+import { Services, type ServiceRequest, type ServiceScript } from './services.js'
 
 /** How a step that waits for a person is answered: always the same, or from the question. */
 export type ConsentScript =
@@ -31,6 +39,11 @@ export interface KitOptions {
   readonly checkout?: CheckoutSpec
   /** Programs the plugin's `ctx.shell` finds before the machine's own, scripted by the test. */
   readonly programs?: Readonly<Record<string, ProgramScript>>
+  /**
+   * The services the plugin's requests reach, by host, scripted by the test.
+   * A request to any other is refused, except to this machine.
+   */
+  readonly services?: Readonly<Record<string, ServiceScript>>
   /** What answers the plugin's `ctx.agents.ask`. Left out, every ask is refused. */
   readonly agents?: AskScript
   /** How steps that wait for a person are answered. Left out, each is refused. */
@@ -72,6 +85,14 @@ const answerOf = async (script: ConsentScript | undefined, question: ConsentQues
   return said
 }
 
+/** Takes back what a kit puts in place of the desk, for the whole process. */
+const release = (): void => {
+  setConsentPort(null)
+  setPluginStore(null)
+  setPluginSecretVault(null)
+  setHttpTransport(null)
+}
+
 // The kit that holds this process's consent port, or `starting` while one is
 // being made: the slot is taken before the first await, so two kits started at
 // once cannot both pass the check and share one port.
@@ -84,12 +105,13 @@ let running: Kit | 'starting' | null = null
  * loaded runs in a process of its own, confined where the runtime can confine
  * it, behind the permission gate its manifest declares. It installs the plugin
  * through the real installer, gives it a real Git checkout in a scratch folder
- * as its workspace, scripts the programs and agents it talks to, and answers
- * for the person when a step waits for one. A refusal reaches the test the way
- * it reaches an agent: as the tool's answer.
+ * as its workspace, scripts the programs, services and agents it talks to,
+ * answers for the person when a step waits for one, and drives its panel and
+ * its own page. A refusal reaches the test the way it reaches an agent: as
+ * the tool's answer.
  *
- * The consent port and the agents plane are the host's own, one per process,
- * so one kit runs at a time; `dispose` it when the test ends.
+ * The consent port, the secret store and what answers requests are the host's
+ * own, one per process, so one kit runs at a time; `dispose` it when the test ends.
  */
 export class Kit {
   readonly host: SupervisedExtensionHost
@@ -100,6 +122,10 @@ export class Kit {
   readonly #root: string
   readonly #programs: Programs
   readonly #agents: ScriptedAgents
+  readonly #services: Services
+  readonly #secrets: Secrets
+  readonly #commands: Commands
+  #pages: Pages | null = null
   readonly #board: JobBoard
   readonly #store: ArtifactStore
   readonly #keep: boolean
@@ -113,6 +139,9 @@ export class Kit {
     checkout: Checkout
     programs: Programs
     agents: ScriptedAgents
+    services: Services
+    secrets: Secrets
+    commands: Commands
     board: JobBoard
     store: ArtifactStore
     consent: KitConsent
@@ -123,6 +152,9 @@ export class Kit {
     this.checkout = parts.checkout
     this.#programs = parts.programs
     this.#agents = parts.agents
+    this.#services = parts.services
+    this.#secrets = parts.secrets
+    this.#commands = parts.commands
     this.#board = parts.board
     this.#store = parts.store
     this.consent = parts.consent
@@ -146,18 +178,24 @@ export class Kit {
       const asked: ConsentQuestion[] = []
       const spent: ConsentSpend[] = []
       let script = options.consent
+      const decide = async (question: ConsentQuestion): Promise<ConsentAnswer> => {
+        asked.push(question)
+        return answerOf(script, question)
+      }
       setConsentPort({
-        decide: async (question) => {
-          asked.push(question)
-          return answerOf(script, question)
-        },
+        decide,
         spent: async (spend) => {
           spent.push(spend)
         },
       })
+      const services = new Services(options.services)
+      setHttpTransport(services.send)
+      const secrets = new Secrets()
+      setPluginSecretVault(secrets)
       board = new JobBoard({ directory: join(root, 'state', 'jobs') })
       const store = new ArtifactStore({ directory: join(root, 'state', 'artifacts') })
       await Promise.all([board.load(), store.load()])
+      setPluginStore(new PluginStore({ directory: join(root, 'state', 'plugin-store') }))
       const made = new SupervisedExtensionHost(new ExtensionKernel(), {
         env: {
           HARNESSDESK_HOME: join(root, 'home'),
@@ -171,22 +209,24 @@ export class Kit {
       })
       host = made
       const jobs = board
-      made.setPluginWork(new PluginWorkHost({
+      const work = new PluginWorkHost({
         board: jobs,
         store,
         describeKind: (plugin, kind) => made.definesJob(plugin, kind) ? { title: made.list('job').find((entry) => entry.name === kind)?.title ?? kind } : null,
         commitOf: async () => checkout.head(),
-      }))
+      })
+      made.setPluginWork(work)
       jobs.setRunner((run) => made.runJob({
         plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy,
       }, run.signal))
       made.setWorkspace({ root: checkout.root, branch: checkout.branch })
       const consent: KitConsent = { asked, spent, answer: (next) => { script = next } }
-      const kit = new Kit({ root, host: made, checkout, programs, agents, board: jobs, store, consent, keep: options.keep === true })
+      const commands = new Commands({ host: made, work, project: checkout.root, decide })
+      const kit = new Kit({ root, host: made, checkout, programs, agents, services, secrets, commands, board: jobs, store, consent, keep: options.keep === true })
       running = kit
       return kit
     } catch (error) {
-      setConsentPort(null)
+      release()
       await board?.dispose().catch(() => undefined)
       await host?.dispose().catch(() => undefined)
       await programs?.stop()
@@ -221,16 +261,39 @@ export class Kit {
     return this.#programs.set(name, script)
   }
 
+  /** Every request that reached a scripted service, in order, as the service got it. */
+  get requests(): readonly ServiceRequest[] {
+    return this.#services.requests
+  }
+
+  /** Requests no script expected, or to a host the test gave none. */
+  get unexpectedRequests(): readonly ServiceRequest[] {
+    return this.#services.unexpected
+  }
+
+  /** Scripts a service, or scripts it again, mid-test. `host` is as the address has it, with a port if it names one. */
+  service(host: string, script: ServiceScript): void {
+    this.#services.set(host, script)
+  }
+
+  /** Enters one of a plugin's secrets as the person would in its settings, or takes it away with null. */
+  secret(plugin: string, name: string, entry: SecretEntry | null): void {
+    this.#secrets.set(plugin, name, entry)
+  }
+
   /**
    * Installs a plugin and starts it, as a person adding it from a path would:
    * the installer reads its manifest without running it, copies it into the
    * host's plugin folder, and the host starts it in a process of its own.
    * `source` is the plugin's folder, or `file:` and a packed `.tgz`.
+   * `secrets` are entered before it starts, each by the name its manifest gives it.
    * Throws, with the plugin's own log, when it does not come up.
    */
-  async load(source: string, options: { readonly config?: Readonly<Record<string, unknown>> } = {}): Promise<LoadedPlugin> {
+  async load(source: string, options: { readonly config?: Readonly<Record<string, unknown>>; readonly secrets?: Readonly<Record<string, SecretEntry>> } = {}): Promise<LoadedPlugin> {
     const specifier = source.startsWith('file:') || isAbsolute(source) ? source : resolve(source)
     const inspected = await this.host.inspectPlugin(specifier)
+    this.#secrets.declare(inspected.id, inspected.secrets ?? [])
+    for (const [name, entry] of Object.entries(options.secrets ?? {})) this.#secrets.set(inspected.id, name, entry)
     const id = await this.host.installPlugin(specifier, inspected.manifestDigest)
     this.#loaded.push(id)
     if (options.config) await this.host.reconfigure(id, options.config)
@@ -282,6 +345,21 @@ export class Kit {
   }
 
   /**
+   * Presses the button of that name on a loaded plugin's panel, as the person.
+   * A command that waits for them is answered by the kit's `consent`; a job
+   * starts as the person's.
+   */
+  press(label: string, options: PressOptions = {}): Promise<Pressed> {
+    return this.#commands.press(label, options.agent === undefined ? this.defaultAgent : options.agent, options.plugin)
+  }
+
+  /** Opens a loaded plugin's own page, on the desk's own code for one. Throws with the desk's reason when it may not be shown. */
+  page(plugin: string): Promise<KitPage> {
+    this.#pages ??= new Pages(this.host, this.#commands)
+    return this.#pages.open(plugin)
+  }
+
+  /**
    * Starts a job the way an agent does, through the `start_<kind>` tool the
    * host offers for each kind a plugin defines; answers the job's id.
    */
@@ -307,6 +385,11 @@ export class Kit {
     return this.#board.settled(id)
   }
 
+  /** Stops a job as the person would; `settled` says how it ended. False when it was already over. */
+  stopJob(id: string): boolean {
+    return this.#board.stop(id)
+  }
+
   /** What the job wrote to its log. */
   async jobLog(id: string): Promise<string> {
     return (await this.#board.readLog(id)).text
@@ -326,11 +409,12 @@ export class Kit {
     if (this.#disposed) return
     this.#disposed = true
     try {
+      this.#pages?.dispose()
       await this.#board.dispose()
       await this.host.dispose()
       await this.#programs.stop()
     } finally {
-      setConsentPort(null)
+      release()
       if (running === this) running = null
       if (!this.#keep) await rm(this.#root, { recursive: true, force: true })
     }

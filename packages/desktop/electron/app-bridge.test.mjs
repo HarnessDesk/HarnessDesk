@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
 
-import { createAppBridge, gatePage, PAGE_CALLS_IN_FLIGHT, PAGE_CLOSED, PAGE_MESSAGE_LIMIT, PAGE_MESSAGES_PER_SECOND, PAGE_TEXT_PER_SECOND, readPageMessage, writePageMessage } from './app-bridge.mjs'
+import { createAppBridge, gatePage, PAGE_ARGUMENT_LIMIT, PAGE_CALLS_IN_FLIGHT, PAGE_CLOSED, PAGE_MESSAGE_LIMIT, PAGE_MESSAGES_PER_SECOND, PAGE_TEXT_PER_SECOND, readPageMessage, writePageMessage } from './app-bridge.mjs'
 
 /**
  * The page's one line out, held without Electron. The plugin a call reaches
@@ -11,10 +11,11 @@ import { createAppBridge, gatePage, PAGE_CALLS_IN_FLIGHT, PAGE_CLOSED, PAGE_MESS
  * this process; the desk reads only what the gate passed on.
  */
 
-test('a page speaks JSON text in two shapes, and anything else is dropped', () => {
+test('a page speaks JSON text in three shapes, and anything else is dropped', () => {
   assert.deepEqual(readPageMessage('{"t":"ready"}'), { t: 'ready' })
   assert.deepEqual(readPageMessage('{"t":"call","id":3,"method":"render","params":{"cut":"launch"}}'), { t: 'call', id: 3, method: 'render', params: { cut: 'launch' } })
   assert.deepEqual(readPageMessage('{"t":"call","id":0,"method":"ping"}'), { t: 'call', id: 0, method: 'ping', params: null })
+  assert.deepEqual(readPageMessage('{"t":"run","id":4,"name":"publish","argument":"launch cut","owner":"other"}'), { t: 'run', id: 4, name: 'publish', argument: 'launch cut' }, 'and nothing it adds comes along')
   for (const data of [
     { t: 'ready' },
     42,
@@ -30,6 +31,12 @@ test('a page speaks JSON text in two shapes, and anything else is dropped', () =
     '{"t":"call","id":1}',
     '{"t":"reply","id":1,"result":1}',
     '{"t":"event","name":"x"}',
+    '{"t":"run","id":1,"name":"publish"}',
+    '{"t":"run","id":1,"name":"/publish","argument":""}',
+    '{"t":"run","id":1,"name":"publish now","argument":""}',
+    '{"t":"run","id":-1,"name":"publish","argument":""}',
+    '{"t":"run","id":1,"name":"publish","argument":{"to":"all"}}',
+    `{"t":"run","id":1,"name":"publish","argument":"${'x'.repeat(PAGE_ARGUMENT_LIMIT + 1)}"}`,
     `{"t":"call","id":1,"method":"ping","params":"${'x'.repeat(PAGE_MESSAGE_LIMIT)}"}`,
   ]) assert.equal(readPageMessage(data), null, String(data).slice(0, 60))
   assert.equal(readPageMessage('{"t":"ready"}', [{}]), null, 'a message carrying ports is dropped')
@@ -72,6 +79,9 @@ const rig = () => {
   const channels = []
   const gates = []
   const unsettled = []
+  const asked = []
+  const withdrawn = []
+  let presses = 0
   let slow = null
   let clock = 0
   const bridge = createAppBridge({
@@ -109,6 +119,9 @@ const rig = () => {
       return () => { held.released = true }
     },
     notify: (note) => notes.push(note),
+    ask: (question) => asked.push(question),
+    withdraw: (question) => withdrawn.push(question),
+    pressed: () => presses > 0 && presses-- > 0,
     makeChannel: () => { const channel = fakeChannel(); channels.push(channel); return channel },
   })
   const page = (guestId, pluginId, { deliverPort = null, ticket } = {}) => {
@@ -120,7 +133,7 @@ const rig = () => {
     return { port, port2, line, handed, opened, gate: gates.at(-1), say: (data, ports = []) => port.emit('message', { data, ports }) }
   }
   const tick = (ms) => { clock += ms }
-  return { bridge, calls, sinks, enders, closed, notes, refused, page, tick, unsettled, hold: () => { let release; slow = new Promise(resolve => { release = resolve }); return () => { slow = null; release() } } }
+  return { bridge, calls, sinks, enders, closed, notes, refused, page, tick, unsettled, asked, withdrawn, press: () => { presses += 1 }, hold: () => { let release; slow = new Promise(resolve => { release = resolve }); return () => { slow = null; release() } } }
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve))
@@ -319,6 +332,58 @@ test('the desk state reaches every open page', () => {
   assert.deepEqual(other.port.sent.at(-1), { t: 'desk', online: false })
   const late = page(3, 'late')
   assert.deepEqual(late.port.sent[0], { t: 'desk', online: false, tokens: {} })
+  bridge.setDesk({ scheme: 'dark' })
+  assert.deepEqual(studio.port.sent.at(-1), { t: 'desk', scheme: 'dark' })
+  assert.deepEqual(page(4, 'later').port.sent[0], { t: 'desk', online: false, tokens: {}, scheme: 'dark' })
+})
+
+test('a page asks to run a command only just after a press, once for each, and one at a time', () => {
+  const { bridge, page, asked, press, calls } = rig()
+  const studio = page(1, 'studio')
+  const run = (id, name = 'publish', argument = 'launch') => studio.say(JSON.stringify({ t: 'run', id, name, argument }))
+  run(1)
+  assert.match(studio.port.sent.at(-1).error, /only just after you press something/)
+  assert.deepEqual(asked, [])
+
+  press()
+  run(2)
+  assert.deepEqual(asked, [{ guestId: 1, pluginId: 'studio', id: 1, name: 'publish', argument: 'launch' }])
+  assert.equal(studio.port.sent.at(-1).id, 1, 'the page waits for the person')
+  press()
+  run(3)
+  assert.match(studio.port.sent.at(-1).error, /last command is not over/)
+  assert.equal(asked.length, 1)
+
+  bridge.ran(1, 1, false)
+  assert.deepEqual(studio.port.sent.at(-1), { t: 'reply', id: 2, result: false })
+  run(4)
+  assert.equal(asked.length, 2, 'the press made while it was asking is still one press')
+  bridge.ran(1, 1, true)
+  assert.equal(studio.port.sent.at(-1).id, 2, 'an answer to the question before is not one to this')
+  bridge.ran(1, 2, true)
+  assert.deepEqual(studio.port.sent.at(-1), { t: 'reply', id: 4, result: true })
+  run(5)
+  assert.match(studio.port.sent.at(-1).error, /only just after/, 'each press asks once')
+  press()
+  run(6)
+  bridge.ran(1, 3, { error: 'The upload was refused.' })
+  assert.deepEqual(studio.port.sent.at(-1), { t: 'reply', id: 6, error: 'The upload was refused.' })
+  assert.deepEqual(calls, [], 'none of it reaches its plugin as a call')
+})
+
+test('a page that goes takes its question with it, and an answer that comes after reaches no page', () => {
+  const { bridge, page, asked, withdrawn, press } = rig()
+  const studio = page(1, 'studio')
+  press()
+  studio.say(JSON.stringify({ t: 'run', id: 1, name: 'publish', argument: '' }))
+  bridge.close(1)
+  assert.deepEqual(withdrawn, [{ guestId: 1, pluginId: 'studio', id: asked[0].id }])
+  const again = page(1, 'studio')
+  const before = again.port.sent.length
+  bridge.ran(1, asked[0].id, true)
+  assert.equal(again.port.sent.length, before)
+  bridge.close(1)
+  assert.equal(withdrawn.length, 1, 'a page with no question takes none back')
 })
 
 test("a call answered at its deadline keeps its place until its handler ends", async () => {

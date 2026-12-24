@@ -174,7 +174,7 @@ Inside the plugin folder, create an `app` directory and save this page as `index
 
 Check and install the folder as in [1](#1-sidebar). Released builds require **Allow proposed APIs** under **Customize → Plugins**. Choose **Apps → Release Board** to open the page in the main area. Expand **Build 42** to see its status.
 
-The page runs in isolation. It has no direct network, Node or desktop access. Use the [app bridge](extending.md#a-screen-of-its-own) for live data.
+The page runs in isolation. It has no direct network, Node or desktop access. Use the [app bridge](extending.md#a-screen-of-its-own) for live data. The bridge also lets the page show a file the plugin made, ask the person to run one of the plugin's commands, and follow light or dark.
 
 ## 8 App results
 

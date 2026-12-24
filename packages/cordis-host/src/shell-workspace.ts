@@ -18,3 +18,18 @@ export const inJobSignal = <T>(signal: AbortSignal | undefined, body: () => T): 
   signal ? job.run(signal, body) : body()
 
 export const currentJobSignal = (): AbortSignal | undefined => job.getStore()
+
+/** A job's own folder: the host's record of the job, never an argument (`files.ts`). */
+export interface JobFolder {
+  readonly path: string
+  /** The registration of the plugin whose job it is. Code of another plugin that the job calls into does not reach it. */
+  readonly owner: object
+  /** False once the job has ended, for whatever of it is still running. */
+  readonly running: () => boolean
+}
+
+const jobFolder = new AsyncLocalStorage<JobFolder | undefined>()
+
+export const inJobFolder = <T>(folder: JobFolder | undefined, body: () => T): T => jobFolder.run(folder, body)
+
+export const currentJobFolder = (): JobFolder | undefined => jobFolder.getStore()

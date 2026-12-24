@@ -805,7 +805,7 @@ and fallback commands), `credentials.json`, `usage.sqlite` (the spend ledger),
 `sessions.sqlite` (the conversation index, turn metadata, items and search),
 `sessions-YYYY-MM-DD.sqlite` (the newest three daily snapshots),
 `transcripts/` (legacy files retained after the list-only seed),
-`plugins/`, `worktrees/`, `chats/` (the default location for fresh per-conversation
+`plugins/`, `plugin-store/` (the values each plugin keeps for each project), `worktrees/`, `chats/` (the default location for fresh per-conversation
 folders when no project is chosen), `logs/` (`host.ndjson`, set aside at 10 MB as `host.1.ndjson` and `host.2.ndjson`),
 `audit.ndjson`, `run/` (`tools.sock`), `accounts.json`, `archive.json`,
 `names.json`, `session-picks.json` (the model and effort each conversation's
@@ -1470,8 +1470,8 @@ decisions retain the separate Answer grant and the existing approval path.
 A paired phone can also start a Flow saved in an open project as a Team run
 (`workspace/team/flows`, `workspace/team/preview`, `workspace/team/start` with a
 key, `workspace/team/receipt`), read the Run from what the host recorded
-(`workspace/team/run/read`, `workspace/team/changes`) and stop it
-(`workspace/team/stop`). It is a door of its own, off until the person turns it
+(`workspace/team/run/read`, `workspace/team/changes`) and stop the Run it
+names (`workspace/team/stop`). It is a door of its own, off until the person turns it
 on in Settings › Mobile, with its own count and the phone's own stamp on the
 Run; `docs/phone-team.md` has its rules. `workspace/team/start` with
 `flow: 'plan'` and no key is the plan path it always was.
