@@ -83,7 +83,7 @@ test("a process that stops tells every line it held, and the next page starts an
 const port = () => Object.assign(new EventEmitter(), { postMessage() {}, close() {}, start() {} })
 
 /** The pages host over stand-ins: one window, and a page it can attach, connect and speak from. */
-const pages = () => {
+const pages = ({ now } = {}) => {
   const handles = new Map()
   const listens = new Map()
   const desks = []
@@ -96,6 +96,7 @@ const pages = () => {
     utilityProcess: { fork: () => Object.assign(new EventEmitter(), { postMessage() {}, kill() {} }) },
     extensions: () => ({ appPage: async () => ({ ok: true, ticket: 1 }), connectApp: () => ({ call: async () => null, close() {} }) }),
     closeWaitMs: 5,
+    ...(now ? { now } : {}),
   })
   const attach = async (id = 7) => {
     await handles.get('harnessdesk:app-prepare')({ sender: window }, 'studio')
@@ -113,8 +114,81 @@ const pages = () => {
     return { guest, connect, say: (line, message) => line.emit('message', { data: JSON.stringify(message) }) }
   }
   const ask = (id, sender = window) => handles.get('harnessdesk:app-state')({ sender }, id)
-  return { attach, ask, window }
+  const ran = (answered, sender = window) => listens.get('harnessdesk:app-ran')({ sender }, answered)
+  const desk = (state, sender = window) => listens.get('harnessdesk:app-desk')({ sender }, state)
+  return { attach, ask, ran, desk, host, window }
 }
+
+test('a page may ask to run a command just after a press in it, and the window that draws it answers', async () => {
+  let clock = 1000
+  const { attach, ran, window } = pages({ now: () => clock })
+  const page = await attach()
+  const line = await page.connect()
+  const replies = []
+  line.postMessage = text => replies.push(JSON.parse(text))
+  const run = id => page.say(line, { t: 'run', id, name: 'publish', argument: 'launch' })
+  const asked = () => window.sent.filter(message => message.state === 'run')
+  const press = (...types) => { for (const type of types) page.guest.emit('input-event', {}, { type }) }
+
+  run(1)
+  press('mouseMove', 'mouseWheel', 'mouseEnter', 'pointerMove')
+  run(2)
+  assert.deepEqual(asked(), [], 'moving over a page is not pressing it')
+  assert.equal(replies.length, 2)
+
+  press('mouseDown', 'mouseUp')
+  run(3)
+  assert.deepEqual(asked(), [{ guestId: 7, pluginId: 'studio', id: 1, name: 'publish', argument: 'launch', state: 'run' }])
+  ran({ guestId: 7, id: 1, outcome: true }, { id: 2, getType: () => 'window' })
+  ran({ guestId: 7, id: 1, outcome: true }, page.guest)
+  assert.equal(replies.length, 2, 'no other window, and no page, answers for the one that draws it')
+  ran({ guestId: 7, id: 1, outcome: false })
+  assert.deepEqual(replies.at(-1), { t: 'reply', id: 3, result: false })
+
+  // Asked while the mouse was down: letting go of it is the same press.
+  press('mouseDown')
+  run(4)
+  ran({ guestId: 7, id: 2, outcome: false })
+  press('mouseUp')
+  run(5)
+  assert.match(replies.at(-1).error, /only just after/)
+
+  // A key held down is one press, and a press is soon an old one.
+  page.guest.emit('input-event', {}, { type: 'rawKeyDown' })
+  run(6)
+  ran({ guestId: 7, id: 3, outcome: { error: 'The upload was refused.' } })
+  assert.deepEqual(replies.at(-1), { t: 'reply', id: 6, error: 'The upload was refused.' })
+  page.guest.emit('input-event', {}, { type: 'rawKeyDown', isAutoRepeat: true })
+  run(7)
+  assert.match(replies.at(-1).error, /only just after/)
+  press('mouseDown', 'mouseUp')
+  clock += 5001
+  run(8)
+  assert.match(replies.at(-1).error, /only just after/)
+  assert.equal(asked().length, 3)
+})
+
+test('a press in a page is gone when it loads again, and so is its question', async () => {
+  const { attach, window } = pages()
+  const page = await attach()
+  page.guest.emit('input-event', {}, { type: 'mouseDown' })
+  page.say(await page.connect(), { t: 'run', id: 1, name: 'publish', argument: '' })
+  page.guest.emit('input-event', {}, { type: 'mouseDown' })
+  page.guest.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+  assert.deepEqual(window.sent.at(-1), { guestId: 7, pluginId: 'studio', id: 1, state: 'run-withdrawn' })
+  page.say(await page.connect(), { t: 'run', id: 1, name: 'publish', argument: '' })
+  assert.equal(window.sent.filter(message => message.state === 'run').length, 1)
+})
+
+test('only the desk says whether it is light or dark, in one of the two words', async () => {
+  const { attach, desk, host } = pages()
+  const page = await attach()
+  desk({ scheme: 'dark' })
+  assert.equal(host.bridge.desk().scheme, 'dark')
+  desk({ scheme: 'sepia' })
+  desk({ scheme: 'light' }, page.guest)
+  assert.equal(host.bridge.desk().scheme, 'dark')
+})
 
 test('a window that missed a page saying it is ready is told when it asks', async () => {
   const { attach, ask } = pages()

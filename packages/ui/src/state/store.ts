@@ -104,6 +104,7 @@ import {
   type OptionValue,
   type ReviewRequest,
   type ScopeQuery,
+  type CommandAsk,
   type PhoneCardAsk,
   type RuntimeCatalog,
   type RuntimePlugin,
@@ -13201,6 +13202,33 @@ export class AppStore {
     } catch (error) {
       this.resultNotice('error', describe(error))
     }
+  }
+
+  /**
+   * Holds the question a plugin's own screen asks (`app.run`): the command is
+   * `owner`'s and belongs to no conversation. Rejects with why it could not
+   * be asked, which is the page's to hear.
+   */
+  async askScreenCommand(owner: string, name: string, argument: string): Promise<CommandAsk> {
+    const { ask, refusal } = await this.transport.request('command/run', { name, argument, owner, screen: true })
+    if (ask) return ask
+    throw new Error(refusal ?? `Its plugin has no command called /${name}.`)
+  }
+
+  /** The person's answer to it. A yes that failed is said here too: they pressed Run, so they hear it from the desk. */
+  async answerScreenCommand(ask: string, yes: boolean): Promise<void> {
+    try {
+      const { handled } = await this.transport.request('command/answer', { ask, yes })
+      if (yes && !handled) throw new Error('That command is no longer available.')
+    } catch (error) {
+      if (yes) this.resultNotice('error', describe(error))
+      throw error
+    }
+  }
+
+  /** Takes back a screen's question nobody answered: its page went away, or the person did. */
+  async withdrawScreenCommand(ask: string): Promise<void> {
+    await this.transport.request('command/answer', { ask, yes: false, withdrawn: true })
   }
 
   dismissCommandQuestion(ask: string): void {

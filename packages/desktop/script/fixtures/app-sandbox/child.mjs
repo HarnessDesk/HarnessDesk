@@ -26,14 +26,14 @@ protocol.registerSchemesAsPrivileged([appSchemePrivileges()])
 
 const fromServer = createRequire(join(electronDir, '..', '..', 'server', 'package.json'))
 const { SupervisedExtensionHost } = await import(pathToFileURL(fromServer.resolve('@harnessdesk/extension-host')).href)
-const { ExtensionKernel } = await import(pathToFileURL(createRequire(fromServer.resolve('@harnessdesk/extension-host')).resolve('@harnessdesk/cordis-host')).href)
+const { ArtifactStore, ExtensionKernel, JobBoard, PluginWorkHost } = await import(pathToFileURL(createRequire(fromServer.resolve('@harnessdesk/extension-host')).resolve('@harnessdesk/cordis-host')).href)
 
-const install = async (store, id, { screen }) => {
+const install = async (store, id, { screen, keeps }) => {
   const directory = join(store, id)
   await mkdir(join(directory, 'app'), { recursive: true })
   await writeFile(join(directory, 'harnessdesk.plugin.json'), JSON.stringify({
     id, name: id, main: './index.mjs',
-    ...(screen ? { permissions: { app: true }, app: { entry: 'app/index.html' }, proposedApi: ['app'] } : {}),
+    ...(screen ? { permissions: { app: true }, app: { entry: 'app/index.html' }, proposedApi: ['app', ...(keeps ? ['artifacts'] : [])] } : {}),
   }))
   await writeFile(join(directory, 'index.mjs'), (await readFile(join(here, 'plugin.mjs'), 'utf8')).replaceAll('__NAME__', id))
   await cp(join(here, 'page.html'), join(directory, 'app', 'index.html'))
@@ -73,13 +73,16 @@ app.whenReady().then(async () => {
   const udpPort = udp.address().port
 
   const store = join(profile, 'plugins')
-  await install(store, 'studio', { screen: true })
+  await install(store, 'studio', { screen: true, keeps: true })
   await install(store, 'other', { screen: true })
   await install(store, 'plain', { screen: false })
   await install(store, 'loud', { screen: true })
   await install(store, 'chatty', { screen: true })
   await install(store, 'huge', { screen: true })
   const host = new SupervisedExtensionHost(new ExtensionKernel(), { invokeTimeoutMs: 5000, env: { HARNESSDESK_PLUGINS: store }, proposedApiAllowed: () => true })
+  const board = new JobBoard({ directory: join(profile, 'state', 'jobs') })
+  await board.load()
+  host.setPluginWork(new PluginWorkHost({ board, store: new ArtifactStore({ directory: join(profile, 'state', 'artifacts') }), describeKind: () => null }))
   await host.loadInstalledPlugins()
 
   const notes = []
@@ -178,6 +181,22 @@ app.whenReady().then(async () => {
     const guest = guests.get('plain')
     return guest ? guest.executeJavaScript('document.body?.innerText ?? ""') : null
   }, "the plain plugin's refusal")
+  // The page asks to run a command. Its own click asked nothing; a person's
+  // press does, once, and the page hears what the window that draws it says.
+  const studioPage = guests.get('studio')
+  const asksNow = () => notes.filter(note => note.state === 'run')
+  const madeUp = { asks: asksNow().length, runs: await studioPage.executeJavaScript('window.results.runs') }
+  const at = await studioPage.executeJavaScript(`(() => { const box = document.querySelector('button').getBoundingClientRect(); return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) } })()`)
+  for (const type of ['mouseDown', 'mouseUp']) studioPage.sendInputEvent({ type, ...at, button: 'left', clickCount: 1 })
+  const [asked] = await until(() => asksNow().length > 0 && asksNow(), "the page's question")
+  ipcMain.emit('harnessdesk:app-ran', { sender: window.webContents }, { guestId: asked.guestId, id: asked.id, outcome: true })
+  const pressed = await until(() => studioPage.executeJavaScript('window.results.runs.length > 1 && window.results.runs'), 'the page to hear it ran')
+  const run = { madeUp, asked, pressed, asks: asksNow().length }
+
+  // The desk goes dark, and the page with it.
+  pages.bridge.setDesk({ scheme: 'dark' })
+  const look = await until(() => studioPage.executeJavaScript(`document.documentElement.dataset.hdScheme === 'dark' && { colorScheme: getComputedStyle(document.documentElement).colorScheme }`), 'dark')
+
   // The desk tells open pages it is offline.
   pages.bridge.setDesk({ online: false })
   const offline = await until(() => guests.get('studio').executeJavaScript('document.documentElement.hasAttribute("data-hd-offline")'), 'offline')
@@ -222,10 +241,11 @@ app.whenReady().then(async () => {
 
   const facts = {
     studio, studioOnline, other, otherFirst, plain, offline, refused, notes, hits, connections, datagrams, guests: [...guests.keys()].sort(), loud, chatty, studioAfter,
-    stalls, firstNavigation, crashed, siblingAfter,
+    stalls, firstNavigation, crashed, siblingAfter, run, look,
   }
   process.stdout.write(`HD_APP_PROOF ${JSON.stringify(facts)}\n`)
   window.destroy()
+  await board.dispose()
   await host.dispose()
   server.close()
   udp.close()

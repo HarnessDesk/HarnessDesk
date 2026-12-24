@@ -564,13 +564,21 @@ export interface PluginIdentity {
   readonly source: PluginSource
 }
 
+/** A `shell` grant for these programs and no other. Each is a command name, looked up on the PATH, never a path. */
+export interface PluginProgramGrant {
+  readonly programs: readonly string[]
+  /** The variables the plugin may set for them; none when absent. */
+  readonly env?: readonly string[]
+}
+
 /**
  * What a plugin is allowed to do. Anything not declared is denied — a plugin
  * cannot widen its own reach at runtime.
  */
 export interface PluginPermissions {
   readonly workspace: { readonly read: boolean; readonly write: boolean }
-  readonly shell: boolean
+  /** Run programs, via `ctx.shell`: any, or only the ones named. */
+  readonly shell: boolean | PluginProgramGrant
   readonly network: { readonly hosts: readonly string[] }
   readonly agents: { readonly invoke: boolean }
   /** `phone`: mark panels for the phone app, where the app draws them as cards (`phone-cards.ts`). Absent is false. */
@@ -619,6 +627,19 @@ export interface PluginPermissions {
    * process reaches nothing beyond the grants above. Absent is false.
    */
   readonly app?: boolean
+  /**
+   * Commands of its own its page may ask to run, by name. The desk asks the
+   * person about each, in the desk's own window, and runs it only on a yes.
+   * Absent is none.
+   */
+  readonly appCommands?: readonly string[]
+  /**
+   * Keep data of its own on this computer, outside the project: its keyed
+   * store for each project (`ctx.store`), and a running job's own folder
+   * (`ctx.fs`, with the `files` proposal). Never another plugin's, and never
+   * the checkout, which is `workspace`'s. Absent is false.
+   */
+  readonly storage?: boolean
 }
 
 export const NO_PERMISSIONS: PluginPermissions = {

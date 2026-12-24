@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { DeviceId } from './ids.js'
+import { DeviceId, UnixSeconds } from './ids.js'
 
 export const CloseCode = {
   BAD_FRAME: 4400,
@@ -83,7 +83,10 @@ const HereNumber = z.number().int().min(1).max(0xffffffff)
  *
  * The first message such a phone gets is one of these. `away`: no desk is connected; the relay keeps the socket and
  * drops any binary frame the phone sends, so the phone sends none and waits. It says `ping` every `holdPingSeconds`
- * meanwhile, and is closed with `DESK_OFFLINE` after `maxHoldSeconds`. `here`: a desk is connected and has been told
+ * meanwhile, and is closed with `DESK_OFFLINE` after `maxHoldSeconds`. `since` is when the relay saw the desk's
+ * connection end, so the phone can say "last connected at"; it is left out when the relay never saw this desk, or
+ * lost sight of it without seeing it leave, and by a relay that predates it. It is the relay's own clock and says
+ * nothing of what the desk was doing. `here`: a desk is connected and has been told
  * this phone is there (`open`). The relay drops the phone's binary frames until the phone answers with `go` carrying
  * the same `n`; frames after that reach the desk, so the phone sends `go` and then its handshake. A desk that leaves
  * is said as `away` again, and the phone's session with it is over; a desk that comes or comes back is said as `here`,
@@ -95,7 +98,7 @@ const HereNumber = z.number().int().min(1).max(0xffffffff)
  * that does not, and the phone starts its handshake at once, as before.
  */
 export const RelayToPhone = z.discriminatedUnion('t', [
-  z.object({ t: z.literal('away') }),
+  z.object({ t: z.literal('away'), since: UnixSeconds.optional() }),
   z.object({ t: z.literal('here'), n: HereNumber }),
 ])
 export type RelayToPhone = z.infer<typeof RelayToPhone>
