@@ -4,15 +4,41 @@ const text = (value) => ({ ok: true, content: [{ type: 'text', text: value }] })
 
 export const plugin = {
   name: 'sample',
-  inject: ['tools', 'fs', 'shell', 'http', 'ui', 'hooks', 'agents'],
+  inject: ['tools', 'fs', 'shell', 'http', 'ui', 'hooks', 'agents', 'commands'],
   apply(ctx) {
     const panel = (status) => ctx.ui.register({
       slot: 'sidebar.panel',
       label: 'Sample',
       component: 'hd.panel',
-      data: { title: 'Sample', blocks: [{ type: 'markdown', text: status }] },
+      data: {
+        title: 'Sample',
+        blocks: [
+          { type: 'markdown', text: status },
+          { type: 'actions', actions: [
+            { label: 'Clear', command: 'clear' },
+            { label: 'Publish', command: 'publish', argument: 'the cut' },
+            { label: 'Draw', job: 'draw', input: { prompt: 'a lighthouse' } },
+          ] },
+        ],
+      },
     })
     let unregister = panel('Not read yet')
+    const show = (status) => {
+      unregister()
+      unregister = panel(status)
+    }
+
+    // One a person runs without being asked again, one that is a step of its own, and one its page may not ask for.
+    ctx.commands.register({ name: 'clear', description: 'Clears the panel.', run: () => show('Nothing') })
+    ctx.commands.register({
+      name: 'publish',
+      description: 'Publishes a build.',
+      action: 'publish',
+      run: (argument) => {
+        show(`Published ${argument}`)
+        void ctx.app.post('published', { build: argument })
+      },
+    })
 
     ctx.tools.register({
       name: 'sample_status',
@@ -24,8 +50,7 @@ export const plugin = {
         const builder = await ctx.shell.run('builder', ['--version'])
         if (builder.exitCode !== 0) return { ok: false, error: `builder failed: ${builder.stderr.trim()}` }
         const status = `${notes} at ${head}, ${builder.stdout.trim()}`
-        unregister()
-        unregister = panel(status)
+        show(status)
         return text(status)
       },
     })
@@ -115,6 +140,23 @@ export const plugin = {
         const made = await job.artifacts.put({ name: 'answer.bin', bytes: answer.bytes })
         return { status: answer.status, type: answer.headers['content-type'], reference: made.reference }
       },
+    })
+
+    // A service that takes a key: the host adds it, and the plugin never has it.
+    const draw = async (prompt, artifacts) => {
+      const answer = await ctx.binary.fetch('https://images.acme.dev/v1/draw', { method: 'POST', body: JSON.stringify({ prompt }), auth: { secret: 'images' } })
+      if (answer.status !== 200) throw new Error(`the service answered ${answer.status}`)
+      return (await artifacts.put({ name: 'drawing.png', mimeType: 'image/png', bytes: answer.bytes })).reference
+    }
+    ctx.jobs.define('draw', {
+      title: 'Draw',
+      run: async (input, job) => ({ reference: await draw(String(input.prompt), job.artifacts) }),
+    })
+    // The same, for its own page.
+    ctx.app.onMessage('draw', async ({ prompt }) => {
+      const { set } = await ctx.secrets.describe('images')
+      if (!set) throw new Error('Enter the Images API key first.')
+      return { reference: await draw(prompt, ctx.artifacts) }
     })
 
     // Bytes the plugin makes itself: into the job's own folder, then kept.

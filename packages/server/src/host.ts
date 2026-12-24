@@ -5,7 +5,7 @@ import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
-import { PermissionGate, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import { assertScreenCommand, CommandConsent, commandTargetIn, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission } from './dispatch-admission.js'
@@ -41,7 +41,6 @@ import { leadChatHandlesPort } from './lead/chat-handles.js'
 import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork } from './lead/work.js'
 import { LeadAutonomyStore } from './lead/autonomy.js'
 import { TurnSignals } from './consent/call-signal.js'
-import { CommandConsent } from './consent/commands.js'
 import { PendingConsent } from './consent/pending.js'
 import { ConsentGate } from './consent/gate.js'
 import { PhoneCards } from './phone-cards.js'
@@ -3161,19 +3160,11 @@ export class Host {
       onClosed: ask => this.#push({ method: 'command/questionClosed', params: { ask } }),
       targetFor: (name, scope, owner) => {
         const extensions = this.#extensions
-        if (!extensions || this.#disposed) return undefined
-        const command = extensions.commandFor
-          ? extensions.commandFor(name, scope, owner)
-          : extensions.list('command', scope).find(entry => entry.name === name && (owner === undefined || String(entry.owner) === owner))
-        const plugin = command && extensions.plugins().find(plugin => plugin.instanceId === command.owner)
-        if (!command || !plugin?.enabled || plugin.state.type !== 'active') return undefined
-        const action = plugin.actions?.find(action => action.id === command.action)
-        return { command, plugin: plugin.identity.id, name: plugin.identity.name, ...(action ? { action } : {}) }
+        return extensions && !this.#disposed ? commandTargetIn(extensions, name, scope, owner) : undefined
       },
-      assertScreen: ({ command }) => {
-        const plugin = this.#extensions?.plugins().find(plugin => plugin.instanceId === command.owner)
-        if (!plugin?.app) throw new Error('This plugin has no screen of its own.')
-        new PermissionGate(plugin.permissions, () => null).assertAppCommand(command.name)
+      assertScreen: target => {
+        if (!this.#extensions) throw new Error('This plugin has no screen of its own.')
+        assertScreenCommand(this.#extensions, target)
       },
       run: (command, argument, scope) => this.#extensions?.runCommand(command.name, argument, scope, String(command.owner), command) ?? Promise.resolve(false),
       projectOf: async scope => {

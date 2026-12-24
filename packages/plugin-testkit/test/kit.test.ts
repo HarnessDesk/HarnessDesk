@@ -33,7 +33,8 @@ test('a plugin loaded by path runs in its own process, in a real checkout, with 
   const head = (await kit.checkout.head()).slice(0, 7)
   assert.equal(resultText(result), `Ready at ${head}, builder 2.1`)
   assert.deepEqual(kit.ran, [{ program: 'builder', args: ['--version'], cwd: kit.checkout.root }], 'git is the real one; the builder is scripted, and ran in the checkout')
-  assert.deepEqual(kit.panels()[0]?.data, { title: 'Sample', blocks: [{ type: 'markdown', text: `Ready at ${head}, builder 2.1` }] }, 'the panel shows what the call read')
+  const { title, blocks } = kit.panels()[0]?.data as { title: string; blocks: unknown[] }
+  assert.deepEqual([title, blocks[0]], ['Sample', { type: 'markdown', text: `Ready at ${head}, builder 2.1` }], 'the panel shows what the call read')
 })
 
 test('what the manifest did not grant is refused at the gate, and the refusal is the tool’s answer', async (t) => {

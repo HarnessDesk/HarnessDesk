@@ -3,6 +3,7 @@ import { createHash, createPrivateKey, sign, type KeyObject } from 'node:crypto'
 import { PLUGIN_SECRET_MIN_LENGTH, type PluginSecretDeclaration, type PluginSecretOwner, type PluginSecretValue } from '@harnessdesk/protocol'
 
 import { capabilityBroker, withDeadline, type OutgoingRequest } from './capabilities.js'
+import { sendHttp } from './http-transport.js'
 import { PermissionDenied, type PermissionGate } from './permissions.js'
 import { defineProposal, notNamedSentence } from './proposals.js'
 import type { RegisteredPlugin } from './runtime.js'
@@ -203,7 +204,7 @@ const googleAccessToken = async (
   googleTokenExchanges += 1
   let response: Response
   try {
-    response = await fetch(endpoint, {
+    response = await sendHttp(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
@@ -513,7 +514,7 @@ export const signedExchange = async <T>(
       // Which compression to accept is left to the runtime, which asks for what it undoes.
       for (const [key, one] of Object.entries(init.headers ?? {})) if (![own, 'accept-encoding', 'te'].includes(key.toLowerCase())) headers[key] = one
       if (signedWith.header) headers[signedWith.header[0]] = signedWith.header[1]
-      const response = await fetch(target, {
+      const response = await sendHttp(target, {
         method: init.method ?? 'GET',
         headers,
         ...(init.body === undefined ? {} : { body: init.body as NonNullable<RequestInit['body']> }),

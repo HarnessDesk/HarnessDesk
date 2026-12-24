@@ -41,6 +41,8 @@ export const PAGE_CALLS_IN_FLIGHT = 64
 export const PAGE_MESSAGES_PER_SECOND = 300
 /** Text a page may send in a second, its messages together; more closes it. */
 export const PAGE_TEXT_PER_SECOND = 4 * 1024 * 1024
+/** How long after a press in a page, in milliseconds, the page may ask to run a command. */
+export const PAGE_PRESS_MS = 5000
 
 /**
  * Why the desk closed a page, as the desk's window draws it: the page sent

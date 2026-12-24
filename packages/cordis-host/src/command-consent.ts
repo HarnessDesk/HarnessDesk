@@ -1,17 +1,43 @@
 import { randomUUID } from 'node:crypto'
-import { withToolCallSignal } from '@harnessdesk/cordis-host'
 import {
   actionLabel, consentModeAllowed, PHONE_CARD_ASK_MS,
   consentDetails, SCREEN_ARGUMENT_CHARS,
   type CommandAsk, type CommandContribution, type ExtensionEvent, type ConsentMode, type ConsentRecordEntry, type HostParams, type HostResult,
-  type PhoneCardAsk, type PluginAction, type ScopeQuery,
+  type PhoneCardAsk, type PluginAction, type PluginInstance, type ScopeQuery,
 } from '@harnessdesk/protocol'
+import { withToolCallSignal } from './consent.js'
+import { PermissionGate } from './permissions.js'
 
 export interface CommandTarget {
   readonly command: CommandContribution
   readonly plugin: string
   readonly name: string
   readonly action?: PluginAction
+}
+
+/** What finds a command and the plugin it belongs to: the plugin host. */
+export interface CommandHost {
+  list(kind: 'command', scope: ScopeQuery): readonly CommandContribution[]
+  plugins(): readonly PluginInstance[]
+  commandFor?(name: string, scope: ScopeQuery, owner?: string): CommandContribution | undefined
+}
+
+/** The command of that name a running plugin offers here, with the step it declares. */
+export const commandTargetIn = (host: CommandHost, name: string, scope: ScopeQuery, owner?: string): CommandTarget | undefined => {
+  const command = host.commandFor
+    ? host.commandFor(name, scope, owner)
+    : host.list('command', scope).find(entry => entry.name === name && (owner === undefined || String(entry.owner) === owner))
+  const plugin = command && host.plugins().find(plugin => plugin.instanceId === command.owner)
+  if (!command || !plugin?.enabled || plugin.state.type !== 'active') return undefined
+  const action = plugin.actions?.find(action => action.id === command.action)
+  return { command, plugin: plugin.identity.id, name: plugin.identity.name, ...(action ? { action } : {}) }
+}
+
+/** Refuses a command its plugin's screen was not granted (`permissions.appCommands`), with the reason. */
+export const assertScreenCommand = (host: CommandHost, { command }: CommandTarget): void => {
+  const plugin = host.plugins().find(plugin => plugin.instanceId === command.owner)
+  if (!plugin?.app) throw new Error('This plugin has no screen of its own.')
+  new PermissionGate(plugin.permissions, () => null).assertAppCommand(command.name)
 }
 
 export interface CommandPress {
@@ -30,7 +56,7 @@ export interface CommandPress {
   readonly current?: () => boolean
 }
 
-interface Ports {
+export interface CommandConsentPorts {
   readonly signalFor?: (scope: ScopeQuery) => AbortSignal | undefined
   readonly handleCurrent?: (scope: ScopeQuery) => () => boolean
   readonly onClosed?: (ask: string) => void
@@ -71,7 +97,7 @@ export class CommandConsent {
   readonly #asks = new Map<string, Held>()
   readonly #now: () => number
 
-  constructor(private readonly ports: Ports) { this.#now = ports.now ?? Date.now }
+  constructor(private readonly ports: CommandConsentPorts) { this.#now = ports.now ?? Date.now }
 
   async run(params: HostParams<'command/run'>): Promise<HostResult<'command/run'>> {
     if (params.screen === true) return this.#runForScreen(params)

@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 
-import { createAppBridge } from './app-bridge.mjs'
+import { createAppBridge, PAGE_PRESS_MS } from './app-bridge.mjs'
 import {
   APP_PLUGIN_ID,
   appPartition,
@@ -20,8 +20,6 @@ const CLOSE_WAIT_MS = 1500
 const GATE_IDLE_MS = 30_000
 /** How many pages that are gone the desk can still say the end of. */
 const ENDED_KEPT = 32
-/** How long after a press in a page the page may ask to run a command. */
-const PRESS_MS = 5000
 /** The most of a command's own failure a page is told. */
 const FAILURE_CHARS = 2000
 
@@ -187,7 +185,7 @@ export const createAppPages = ({
   /** Whether a page was just pressed; each press answers yes once. */
   const takePress = (entry) => {
     const press = entry?.press
-    if (!press || press.used || now() - press.at > PRESS_MS) return false
+    if (!press || press.used || now() - press.at > PAGE_PRESS_MS) return false
     press.used = true
     return true
   }

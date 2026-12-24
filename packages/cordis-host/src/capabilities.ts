@@ -6,6 +6,7 @@ import { delimiter, dirname, isAbsolute, resolve } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 
 import { assertFilesProposal, FILES_PROPOSAL } from './files.js'
+import { sendHttp } from './http-transport.js'
 import { PROGRAMS_PROPOSAL } from './programs.js'
 import { notNamedSentence } from './proposals.js'
 import type { HostRuntime, RegisteredPlugin } from './runtime.js'
@@ -321,7 +322,7 @@ export const exchange = async <T>(
     let body = init.body
     let headers: Record<string, string> | undefined = init.headers ? { ...init.headers } : undefined
     for (let hops = 0; ; hops += 1) {
-      const response = await fetch(target, {
+      const response = await sendHttp(target, {
         method,
         ...(headers ? { headers } : {}),
         ...(body === undefined ? {} : { body: body as NonNullable<RequestInit['body']> }),

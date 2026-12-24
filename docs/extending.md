@@ -2604,6 +2604,20 @@ runtime can confine it). From there the test plays everyone the plugin talks to:
   real (git does, in the scratch checkout). `kit.ran` lists the scripted calls
   and `kit.unexpected` the unscripted ones. A program run by an absolute path
   cannot be scripted, so run it by name.
+- **The services.** `services: { 'api.example.com': (request) => ({ json: { … } }) }`
+  answers what the plugin sends there, with a `status`, `headers` and a `body` of
+  text or bytes, or `json`. A request reaches the script after the host allowed
+  it and signed it, so `request.headers` and `request.url` hold the key the host
+  added, and `kit.requests` keeps each one. A function may take its time: Stop
+  and the time limit end the request it has not answered. A function that throws is a
+  service that could not be reached, and one that returns nothing marks the
+  request unexpected (`kit.unexpectedRequests`). A host with no script is
+  refused, so no test reaches a real service by accident; a server the test
+  runs on this machine is reached as usual.
+- **The person's secrets.** `kit.load(path, { secrets: { images: 'a stand-in key' } })`
+  enters a secret as the person would in the plugin's settings, by the name the
+  manifest declares; a kind with more than a token takes the fields its form
+  asks for. `kit.secret(id, name, null)` takes one away again.
 - **Other agents.** `agents` is a recording of what `ctx.agents.ask` answers, in
   order. An ask the recording does not have is refused.
 
@@ -2635,8 +2649,33 @@ test('archiving waits for a person, and the archive is never uploaded', async (t
 
 A job runs in the plugin's process too. `kit.startJob(kind, input)` starts it
 the way an agent does, `kit.settled(id)` waits for it to end, and
-`kit.artifacts({ job })` and `kit.readArtifact(id)` read what it made. Panels are
-read with `kit.panels()`, which holds the data the plugin last sent.
+`kit.stopJob(id)` stops it as the person would. `kit.artifacts({ job })` and
+`kit.readArtifact(id)` read what it made. Panels are read with `kit.panels()`,
+which holds the data the plugin last sent, and `kit.press('Publish')` presses the
+button of that name: it answers whether what the button does ran, why not, or
+the job it started. A command that waits for the person is put to `consent`, as
+a tool's step is.
+
+`kit.page(id)` opens the plugin's [own page](#a-screen-of-its-own) without a
+browser. The page's HTML and scripts do not run: the test does what they would.
+`page.app` is what a page gets from `HarnessDesk.connect()`, and what it sends
+passes the desk's own checks on its way to the plugin:
+
+```js
+const page = await kit.page('acme-render')
+const { reference } = await page.app.call('render', { file: 'launch.json' })
+const video = await page.get(page.app.artifact(reference))                    // a Response, as the page's own fetch gets
+
+await assert.rejects(page.app.run('publish'), /only just after you press/)   // no press, no question
+kit.consent.answer('yes')
+assert.equal(await page.press(() => page.app.run('publish', 'launch cut')), true)
+```
+
+`page.desk({ scheme: 'dark' })` and `page.desk({ online: false })` change what the
+page hears through `onDesk`, `page.get(address)` loads a file of the page's folder
+as the page would, and `page.closed` says why the desk closed it, if it did. What
+only a browser shows, such as the layout, needs the app.
+
 `agent.tape()` turns a sitting into a recording, and `agent.replay(tape)` plays
 it back and names each answer that moved. One kit runs at a time in a process,
 and `kit.dispose()` stops the plugin's process and removes the scratch folders.

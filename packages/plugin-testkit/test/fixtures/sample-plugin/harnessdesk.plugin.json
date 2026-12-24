@@ -3,17 +3,21 @@
   "name": "Sample",
   "description": "A plugin the test kit's own tests load: one of each thing a plugin does.",
   "version": "1.0.0",
-  "engines": { "harnessdesk": "^1.9" },
+  "engines": { "harnessdesk": "^1.10" },
   "main": "./index.js",
+  "app": { "entry": "./app/index.html" },
   "permissions": {
     "workspace": { "read": true },
     "shell": { "programs": ["git", "builder"], "env": ["QUALITY"] },
-    "network": { "hosts": ["127.0.0.1"] },
+    "network": { "hosts": ["127.0.0.1", "images.acme.dev"] },
+    "secrets": [{ "name": "images", "label": "Images API key", "kind": "bearer", "header": "X-Api-Key" }],
     "ui": { "contribute": true },
+    "app": true,
+    "appCommands": ["publish"],
     "agents": { "invoke": true },
     "storage": true
   },
-  "proposedApi": ["jobs", "artifacts", "consent", "store", "files", "binary", "programs"],
+  "proposedApi": ["jobs", "artifacts", "consent", "store", "files", "binary", "programs", "secrets", "app"],
   "actions": [
     { "id": "publish", "sentence": "Publish {build}", "undoable": false }
   ]
