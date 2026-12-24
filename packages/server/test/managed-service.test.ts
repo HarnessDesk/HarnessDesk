@@ -199,6 +199,8 @@ test('off and status do not guess when systemd cannot be asked', async () => {
     assert.equal(await serviceCommand(['on'], later), 1)
     assert.match(on.state.said, /could not be asked/)
     assert.deepEqual([on.state.enabled, await readFile(on.unit, 'utf8').catch(() => null)], [false, was])
+    assert.match(on.state.said, before === null ? /No unit was left/ : /Its unit is as it was/)
+    assert.doesNotMatch(on.state.said, /Nothing was changed/)
     on.state.fails = undefined
   }
   // Refused before lingering is asked for, which would stay on.

@@ -796,6 +796,9 @@ const SIGNED_OUT_PLAINLY = new RegExp(
  */
 const SIGNED_IN = /(?<!\b(?:last|previously|formerly|was|were)\s+)\b(?:logged|signed) in as[: ]+(\S+)/i
 
+/** Prose that names anybody, however it is spaced and whatever it says of them. */
+const NAMES_SOMEBODY = /@|\b(?:logged|signed)\s+in\s+as\b/i
+
 /** One account from whatever the status command printed, or null for signed out. */
 export const parseStatus = (
   stdout: string,
@@ -829,8 +832,8 @@ export const parseStatus = (
 const saysSignedOut = (stdout: string): boolean => {
   if (jsonAccount(stdout) === null) return true
   const { status, prose } = statusRecords(stdout.trim())
-  // Prose that names anybody as signed in, if only to deny it, does not prove that nobody is.
-  return status !== null ? fromRecord(status) === null : SIGNED_OUT_PLAINLY.test(prose) && !SIGNED_IN.test(prose)
+  // Prose that names anybody, if only to deny it, does not prove that nobody is signed in: it is the whole answer that has to be plain.
+  return status !== null ? fromRecord(status) === null : SIGNED_OUT_PLAINLY.test(prose) && !NAMES_SOMEBODY.test(prose)
 }
 
 /** An account from a status record, or null when it says signed out or says nothing. */

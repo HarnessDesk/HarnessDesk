@@ -111,15 +111,15 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
     const real = (name: string) => realpath(name).catch(() => name)
     return await real(path) === await real(file) ? { at: 'here' } : { at: 'elsewhere', path }
   }
-  const elsewhere = (path: string): number => tell(`systemd has ${UNIT} from another folder: ${path}\nXDG_CONFIG_HOME names ${io.configDir} here. Nothing was changed. ` +
+  const elsewhere = (path: string, kept = 'Nothing was changed.'): number => tell(`systemd has ${UNIT} from another folder: ${path}\nXDG_CONFIG_HOME names ${io.configDir} here. ${kept} ` +
     'Run this again with XDG_CONFIG_HOME set to the folder above "systemd/user" in that path.', 1)
   const unit = await readUnit(file)
   // This shell can name another folder than the one systemd reads, and an answer from here would be about neither.
   const before = await has()
   if (before.at === 'elsewhere') return elsewhere(before.path)
   // With no word from systemd, whether it is on would be a guess, and the unit it turned off by name could be another one.
-  const unsaid = (why: string): number => tell(`systemd could not be asked which ${UNIT} it uses: ${why}\n` +
-    'Nothing was changed. Ask again from a sign-in of your own rather than "su" or "sudo".', 1)
+  const unsaid = (why: string, kept = 'Nothing was changed.'): number => tell(`systemd could not be asked which ${UNIT} it uses: ${why}\n` +
+    `${kept} Ask again from a sign-in of your own rather than "su" or "sudo".`, 1)
   if (before.at === 'unknown' && command !== 'on') return unsaid(before.why)
   if (unit && !unit.ours) return tell(`HarnessDesk did not write ${file}, so it was left alone.`, 1)
 
@@ -181,8 +181,10 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
     if (unit) await put(unit.text)
     else await rm(file, { force: true })
     await systemctl('daemon-reload')
-    if (after.at === 'elsewhere') return elsewhere(after.path)
-    if (after.at === 'unknown') return unsaid(after.why)
+    // Not "nothing was changed": lingering may have been turned on above, and was said then.
+    const kept = unit ? 'Its unit is as it was.' : 'No unit was left.'
+    if (after.at === 'elsewhere') return elsewhere(after.path, kept)
+    if (after.at === 'unknown') return unsaid(after.why, kept)
     return tell(`systemd does not look for this account's units in ${dirname(file)}, so nothing was turned on.\n` +
       'Run this again with XDG_CONFIG_HOME as systemd has it. Its folders: systemctl --user show --property=UnitPath', 1)
   }
