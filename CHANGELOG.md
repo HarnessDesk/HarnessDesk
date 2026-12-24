@@ -11,9 +11,16 @@ move is real work and is not news to a person weighing an upgrade.
 - **Plugins can work with more online services.** A plugin can now send and receive images, audio and other files, not only text. A service's API key can go where that service expects it, and the plugin still never sees the key. The install review names the place. Stopping a plugin's background job now also ends the request it was waiting for.
 - **Plugins can ask for less, and show more as they work.** A plugin can now name the programs it runs, so the install review says "Run ffmpeg and xcrun" where it used to say "Run programs", and it is refused any other. A plugin's background job can show what a program reports while it is still running, such as how far an export has come.
 - **A plugin's own screen can do more, and still asks you first.** It can show the pictures and videos its plugin made. It can ask to run one of its plugin's commands, such as Publish: HarnessDesk asks you over the screen, shows exactly what will run, and runs it only when you say yes, that one time. The install review names the commands it may ask for. A plugin's screen also follows light and dark.
-- **Dialogs match the menus.** They have the same corner and a lighter shadow, and the thin line around a dialog no longer stops at its buttons. The Square and Round choices in Settings › Appearance change them too.
-- **Menus have softer, rounder corners.** The row under the pointer now follows the same curve as the menu around it, and the shadow is lighter. The Square and Round choices in Settings › Appearance change both.
-- **The message box and your messages have softer, rounder corners.** Both now share one corner, and the send button sits in it on the same curve. The Square and Round choices in Settings › Appearance change it too.
+
+## 0.8.0-beta.2 — 2026-12-24
+
+A small beta, mostly about looks. If you are on 0.8.0-beta.1 with Updates to get set to Beta, it arrives by itself; this is the first update sent from one beta to the next.
+
+- **Corners match across the app.** The message box, your messages, menus, dialogs, cards and code blocks are softer and rounder, and what sits inside each one follows the same curve. Menus and dialogs have a lighter shadow. The Square and Round choices in Settings › Appearance change them all.
+- **A growing reply stays in view.** Scrolling down with the trackpad while a reply was being written could stop the conversation from following it. Scrolling up still pauses it, and returning to the end resumes it.
+- **You can see which part of a switcher is chosen.** Its fill was missing in the installed app, which left only an outline. An empty checkbox is easier to see too.
+- **A code block keeps its edge all the way round.** The edge disappeared once the code was coloured.
+- **Go to file counts only files.** Folders took up part of the count. When a search finds only folders, it suggests a more specific one.
 - **The Dashboard shows an account's state in full.** In a narrower window, a state such as "May run out" was cut short. It now stays whole until the window is too small to hold it beside the account's name.
 
 ## 0.8.0-beta.1 — 2026-12-23

@@ -95,7 +95,8 @@ local gate does not replace those CI results.
 
 On pull requests, “Build, typecheck, test” always runs. It stands for the whole
 gate and is green only when every part that runs side by side is: the Node
-test jobs, the UI tests, and the checks. `node script/node-tests.mjs --plan`
+test jobs, the UI tests, the Mac tests, and the checks. The Mac tests run on a hosted Mac VM;
+GitHub's own Macs run them only when that VM proves nothing, as on a fork's pull request. `node script/node-tests.mjs --plan`
 deals the Node groups into jobs of about five minutes each by the seconds
 `script/node-test-durations.json` records — three on Node 22, four on Node 26
 for the Lead's groups — and `--job <name>` runs one of them locally exactly as

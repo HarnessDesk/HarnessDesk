@@ -693,6 +693,8 @@ test('a refusal’s reason goes next, past the hold that the refusal’s own end
   await live.interrupt()
   await client.until(() => prompts(harness, session.id).length === 2)
   assert.deepEqual(prompts(harness, session.id), ['the first thing', REASON])
+  // The agent has the reason before this window hears that it left the queue.
+  await client.until(() => queueOf(client)?.messages.length === 2 && queueOf(client)?.status === 'waiting')
   assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
   assert.equal(queueOf(client)?.status, 'waiting')
 })
@@ -710,6 +712,8 @@ test('a reason that arrives after the refusal already ended the turn goes first 
   await queueReason(client, session.id)
   await client.until(() => prompts(harness, session.id).length === 2)
   assert.deepEqual(prompts(harness, session.id), ['the first thing', REASON])
+  // The agent has the reason before this window hears that it left the queue.
+  await client.until(() => queueOf(client)?.messages.length === 2 && queueOf(client)?.status === 'waiting')
   assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
   assert.equal(queueOf(client)?.status, 'waiting')
 })
@@ -767,6 +771,8 @@ test('a refusal’s reason the turn would not take waits at the head and goes wh
   await live.interrupt()
   await client.until(() => prompts(harness, session.id).length === 2 && queueOf(client)?.messages.length === 2)
   assert.deepEqual(prompts(harness, session.id), ['the first thing', REASON])
+  // The agent has the reason before this window hears that it left the queue.
+  await client.until(() => queueOf(client)?.messages.length === 2 && queueOf(client)?.status === 'waiting')
   assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
 })
 
@@ -817,6 +823,8 @@ test('a turn that ends on its own while a refusal’s reason is on its way still
   await reason
   await client.until(() => prompts(harness, session.id).length === 2 && queueOf(client)?.messages.length === 2)
   assert.deepEqual(prompts(harness, session.id), ['the first thing', REASON])
+  // The agent has the reason before this window hears that it left the queue.
+  await client.until(() => queueOf(client)?.messages.length === 2 && queueOf(client)?.status === 'waiting')
   assert.deepEqual(queueOf(client)?.messages.map(text), ['second', 'third'])
 })
 
