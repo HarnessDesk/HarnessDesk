@@ -5160,7 +5160,7 @@ export class AcpRuntime implements AgentRuntime {
     for (const listener of this.#healthListeners) listener(health)
   }
 
-  #programFailure(message: string): RuntimeHealth {
+  #programFailure(message: string): Extract<RuntimeHealth, { state: 'unavailable' }> {
     return {
       state: 'unavailable',
       reason: 'notInstalled',
@@ -5171,12 +5171,17 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
-  /** The start path's not-installed failure, runner-aware only when the spawned command is not on PATH. */
+  /**
+   * The start path's failure. A command that is on PATH was there and would not start, which is never
+   * `notInstalled`; one that is not is missing, and the answer names its runner when it has one.
+   */
   #spawnedFailure(message: string): RuntimeHealth {
     const launch = this.#launch && !('blocked' in this.#launch) ? this.#launch : null
     const command = launch?.command ?? this.#config.command
     const env = { ...process.env, ...this.#programEnvironment(launch) }
-    return whichOnPath(command, { env }) ? this.#programFailure(message) : this.#missingProgramFailure(command, message)
+    return whichOnPath(command, { env })
+      ? { ...this.#programFailure(message), reason: 'spawnFailed' }
+      : this.#missingProgramFailure(command, message)
   }
 
   /**

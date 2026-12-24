@@ -297,6 +297,20 @@ test("a bridge whose required CLI the host rejected is not reported as simply mi
   assert.doesNotMatch(message, /could not be found/)
 })
 
+test('a program that is there and will not start is not called missing', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = await folder(t)
+  const cli = join(dir, 'hd-fake-agent')
+  await writeFile(cli, '#!/bin/sh\nexit 91\n', { mode: 0o755 })
+  const runtime = new AcpRuntime({ id: 'fake-acp', name: 'Fake Agent', command: cli, installCommand: 'install-fake-agent' })
+  t.after(() => runtime.dispose())
+
+  await assert.rejects(runtime.start())
+
+  const health = runtime.health()
+  assert.equal(health.state === 'unavailable' && health.reason, 'spawnFailed')
+  assert.match(health.state === 'unavailable' ? health.message : '', /did not answer the ACP handshake/)
+})
+
 test("a package-runner row whose runner is missing names the runner, not the agent's install command", async (t) => {
   const dir = await folder(t)
   const runtime = new AcpRuntime({
