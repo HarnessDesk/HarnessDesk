@@ -398,7 +398,7 @@ The values below are Desk's, and they are the app's own: a hard 2px ring in the 
 | `--hd-ring-muted` | `rgb(52, 88, 240)` |
 | `--hd-focus-ring` | `0 0 0 2px rgb(52, 88, 240)` |
 | `--hd-press` | `none` |
-| `--hd-hairline` | `inset 0 0 0 1px rgba(9, 12, 17, 0.12)` |
+| `--hd-hairline` | `inset 0 0 0 1px rgba(9, 12, 17, 0.1)` |
 | `--hd-hairline-soft` | `inset 0 0 0 1px rgba(9, 12, 17, 0.05)` |
 
 ### Layer
@@ -436,8 +436,8 @@ Stacking is a system, not a race. A component that needs to sit above another ta
 | `--hd-success-foreground` | `rgb(17, 17, 17)` |
 | `--hd-warning-foreground` | `rgb(17, 17, 17)` |
 | `--hd-border` | `rgba(9, 12, 17, 0.05)` |
-| `--hd-border-strong` | `rgba(9, 12, 17, 0.12)` |
-| `--hd-border-emphasis` | `rgba(9, 12, 17, 0.14)` |
+| `--hd-border-strong` | `rgba(9, 12, 17, 0.1)` |
+| `--hd-border-emphasis` | `rgba(9, 12, 17, 0.12)` |
 | `--hd-border-heavy` | `rgba(9, 12, 17, 0.2)` |
 | `--hd-input` | `rgb(255, 255, 255)` |
 | `--hd-ring` | `rgb(52, 88, 240)` |
@@ -479,7 +479,7 @@ A navigation column is its own small design system, and shadcn treats it as one:
 | `--hd-sidebar-border` | `rgba(9, 12, 17, 0.05)` |
 | `--hd-sidebar-edge` | `transparent` |
 | `--hd-left-search-fill` | `transparent` |
-| `--hd-left-search-edge` | `rgba(9, 12, 17, 0.12)` |
+| `--hd-left-search-edge` | `rgba(9, 12, 17, 0.1)` |
 | `--hd-sidebar-hover` | `rgba(9, 12, 17, 0.05)` |
 | `--hd-sidebar-width` | `256px` |
 | `--hd-sidebar-width-icon` | `48px` |
@@ -517,7 +517,7 @@ A block of related settings on a page. The reference's account-settings cards ar
 | token | value |
 | --- | --- |
 | `--hd-card-fill` | `rgb(255, 255, 255)` |
-| `--hd-card-border` | `rgba(9, 12, 17, 0.12)` |
+| `--hd-card-border` | `rgba(9, 12, 17, 0.1)` |
 | `--hd-card-divider` | `rgba(9, 12, 17, 0.05)` |
 | `--hd-plate-radius` | `12px` |
 | `--hd-card-radius` | `12px` |
@@ -593,7 +593,7 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-nav-inset` | `8px` |
 | `--hd-label-space` | `` |
 | `--hd-card-fill` | `rgb(255, 255, 255)` |
-| `--hd-card-border` | `rgba(9, 12, 17, 0.12)` |
+| `--hd-card-border` | `rgba(9, 12, 17, 0.1)` |
 | `--hd-card-divider` | `rgba(9, 12, 17, 0.05)` |
 | `--hd-card-radius` | `12px` |
 | `--hd-composer-ring` | `` |
@@ -651,7 +651,7 @@ The right panel is a stack of cards on the left column's ground: a piece of work
 | `--hd-panel-card-pad-x` | `12px` |
 | `--hd-panel-card-radius` | `12px` |
 | `--hd-panel-card-fill` | `rgb(255, 255, 255)` |
-| `--hd-panel-card-border` | `rgba(9, 12, 17, 0.12)` |
+| `--hd-panel-card-border` | `rgba(9, 12, 17, 0.1)` |
 | `--hd-panel-card-rule` | `transparent` |
 | `--hd-panel-head-h` | `20px` |
 | `--hd-panel-row-h` | `28px` |
