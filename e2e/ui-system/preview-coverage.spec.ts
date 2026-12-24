@@ -407,6 +407,11 @@ test.describe('preview coverage', () => {
       const firstRunCoverage = await collectCoverage(page)
       expect(firstRunCoverage.covered).toContain('components/FirstRunWelcome.tsx#FirstRunWelcome')
       for (const component of firstRunCoverage.covered) covered.add(component)
+      await page.goto('/preview.html?first-run&clean')
+      await expect(page.locator('[data-first-run="welcome"]').getByText('Not installed', { exact: true })).toBeVisible()
+      const notInstalledCoverage = await collectCoverage(page)
+      expect(notInstalledCoverage.covered).toEqual(expect.arrayContaining(['components/RuntimeSetup.tsx#HealthWords', 'components/RuntimeSetup.tsx#Remedy']))
+      for (const component of notInstalledCoverage.covered) covered.add(component)
       await page.unroute('**/preview.html?first-run*', firstRun)
     })
 
@@ -558,6 +563,22 @@ test.describe('preview coverage', () => {
       const quoted = await collectCoverage(page)
       expect(quoted.covered).toContain('editor/index.ts#QuoteReply')
       for (const component of quoted.covered) covered.add(component)
+    })
+
+    test('coverage page: an assistant that asks, one that names a folder, and connecting one', async () => {
+      const page = getPage()
+      await page.setViewportSize({ width: 1440, height: 900 })
+      for (const [query, component, shown] of [
+        ['frame-wall=conversation&frame-assistants=ask', 'components/Assistants.tsx#AssistantAsk', page.getByRole('alertdialog', { name: 'Allow this assistant?', exact: true })],
+        ['frame-wall=conversation&frame-assistants=project', 'components/Assistants.tsx#AssistantProject', page.getByRole('alertdialog', { name: 'Add this folder as a project?', exact: true })],
+        ['frame-wall=settings&frame-section=permissions&frame-assistants=connect', 'components/ConnectAssistant.tsx#ConnectAssistantRow', page.getByText('Connect an assistant', { exact: true })],
+      ] as const) {
+        await page.goto(`/preview.html?${query}`)
+        await expect(shown).toBeVisible()
+        const assistants = await collectCoverage(page)
+        expect(assistants.covered).toContain(component)
+        for (const each of assistants.covered) covered.add(each)
+      }
     })
 
     test(`coverage page: conflict view`, async () => {
