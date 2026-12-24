@@ -1020,6 +1020,21 @@ Conditional docks use a callback ref held in state: detaching releases the old
 observer and clears the root clearance variable; mounting a replacement measures
 and observes its border box.
 
+## The shared composer floats over the pages too
+
+In Split, a browser tile once ended above the message box, so a control fixed to
+a page's bottom edge was never covered. The price was a blank strip across the
+window under every pair of pages, the message box alone in the middle of it, and
+pages that changed size whenever a line appeared over the box.
+
+Pages now run to the bottom of their tiles and the box floats over them, as it
+does over a conversation. Beside its cards the page takes the pointer. What a
+card covers is one step away: **Expand tile** shows the whole page and no shared
+box.
+
+**The rule:** nothing in a tile ends early to make room for the composer. Text
+that must stay readable reserves the dock's height inside itself.
+
 ## Round is someone, square is a thing
 
 Faces are round and filled by default: an agent, a runtime, a Team's member, a
