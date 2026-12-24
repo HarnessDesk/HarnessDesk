@@ -169,15 +169,17 @@ export class ConsentRecord {
 
   /**
    * Adds a copy of `called` to those `id` may call: the person was shown both
-   * when they installed that copy. `caller` is the manifest `id` had then; if
-   * it is another one by now, nothing is added. Nor is a copy from another
-   * source than the one `id` was agreed to call: that takes a new yes to `id`.
+   * when they installed that copy. `caller` is the copy of `id` they were
+   * shown; if it is another one by now, by its manifest or by where it came
+   * from, nothing is added. Nor is a copy from another source than the one
+   * `id` was agreed to call: that takes a new yes to `id`.
    */
-  bindCall(id: string, called: string, copy: PluginCopy, caller: string): Promise<void> {
+  bindCall(id: string, called: string, copy: PluginCopy, caller: PluginCopy): Promise<void> {
     return this.#serialised(async () => {
       const entries = await this.#read()
       const entry = entries[id]
-      if (!entry || entry.manifest !== caller) return
+      // An entry with no source is from before one was kept; every install since keeps it.
+      if (!entry || entry.manifest !== caller.manifest || (entry.source ?? caller.source) !== caller.source) return
       const agreed = Object.hasOwn(entry.calls ?? {}, called) ? entry.calls![called] : undefined
       if (agreed && agreed.source !== copy.source) return
       const manifests = copy.manifest === undefined ? undefined

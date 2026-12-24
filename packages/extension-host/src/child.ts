@@ -251,6 +251,10 @@ const askHost = <M extends keyof ChildToHostMethods>(
 ): Promise<ChildToHostMethods[M]['result']> =>
   new Promise((resolve, reject) => {
     const id = ++nextHostRequest
+    // These speak for the conversation of a call the host made, so they say which call: what one left running when it
+    // ended is told from the next one's.
+    const lease = /^(?:agents|forge|team)\//.test(method) ? capabilityLease.getStore() : undefined
+    if (lease !== undefined) params = { ...params, lease }
     const ios = method === 'ios/call' ? params as ChildToHostMethods['ios/call']['params'] : undefined
     const computer = method === 'computer/call' ? params as ChildToHostMethods['computer/call']['params'] : undefined
     const capability = method === 'capability/call' ? (params as ChildToHostMethods['capability/call']['params']).call : undefined

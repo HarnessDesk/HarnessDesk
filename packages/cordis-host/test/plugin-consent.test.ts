@@ -74,21 +74,24 @@ test('a yes covers the copies it was given for, and no other one of the same pac
 test('a copy is added to a yes only for the caller that was shown, and never from another place', async (t) => {
   const { record } = await fresh(t)
   const first = { source: 'npm:word-count', manifest: D }
+  const caller = { source: 'npm:release', manifest: A }
   await record.record('release', A, { source: 'npm:release' })
-  await record.bindCall('release', 'word-count', first, B)
+  await record.bindCall('release', 'word-count', first, { source: 'npm:release', manifest: B })
   assert.equal((await record.entry('release'))?.calls, undefined, 'another version of the caller than the one the review named')
-  await record.bindCall('release', 'word-count', first, A)
-  await record.bindCall('release', 'word-count', first, A)
-  await record.bindCall('release', 'word-count', { source: 'local:/tmp/other', manifest: B }, A)
-  await record.bindCall('nobody', 'word-count', first, A)
+  await record.bindCall('release', 'word-count', first, { source: 'local:/tmp/release', manifest: A })
+  assert.equal((await record.entry('release'))?.calls, undefined, 'another package that says the same of itself')
+  await record.bindCall('release', 'word-count', first, caller)
+  await record.bindCall('release', 'word-count', first, caller)
+  await record.bindCall('release', 'word-count', { source: 'local:/tmp/other', manifest: B }, caller)
+  await record.bindCall('nobody', 'word-count', first, caller)
   assert.deepEqual((await record.entry('release'))?.calls, to('npm:word-count', D))
-  await record.bindCall('release', 'word-count', { source: 'npm:word-count', manifest: B }, A)
+  await record.bindCall('release', 'word-count', { source: 'npm:word-count', manifest: B }, caller)
   assert.deepEqual((await record.entry('release'))?.calls, to('npm:word-count', D, B))
   assert.equal(await record.entry('nobody'), undefined)
 
   // The newest few are kept: a copy agreed to long ago is asked about again.
   const many = Array.from({ length: 9 }, (_, at) => at.toString(16).repeat(64))
-  for (const manifest of many) await record.bindCall('release', 'word-count', { source: 'npm:word-count', manifest }, A)
+  for (const manifest of many) await record.bindCall('release', 'word-count', { source: 'npm:word-count', manifest }, caller)
   assert.deepEqual((await record.entry('release'))?.calls, to('npm:word-count', ...many.slice(-8)))
 })
 
@@ -107,7 +110,7 @@ test('a binding that does not read is none, and an inherited name is not one', a
   assert.deepEqual((await written({ 'word-count': { source: 'npm:word-count', manifests: [7, 'd', '', D.toUpperCase(), D] } }))?.calls, to('npm:word-count', D))
   assert.deepEqual((await written({ 'word-count': { source: 'npm:word-count', manifests: D } }))?.calls, { 'word-count': { source: 'npm:word-count' } })
   await written({})
-  await record.bindCall('release', 'constructor', { source: 'npm:constructor', manifest: B }, A)
+  await record.bindCall('release', 'constructor', { source: 'npm:constructor', manifest: B }, { source: 'npm:release', manifest: A })
   assert.deepEqual((await record.entry('release'))?.calls, { constructor: { source: 'npm:constructor', manifests: [B] } })
 })
 

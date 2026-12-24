@@ -949,6 +949,72 @@ test('a download while a plugin’s call uses the browser, or just after it, is 
   assert.equal(asked.length, 2)
 })
 
+test('a yes to one file a plugin’s call downloads is for no other file, and for no other call', async () => {
+  const { gate, asked, next } = rig({ turnRunning: () => true })
+  const one = pluginCall(), two = pluginCall()
+  const first = gate.download(one.caller, 'https://example.com/one.zip')
+  const card = await next()
+  const others = [gate.download(one.caller, 'https://example.com/other.zip'), gate.download(two.caller, 'https://example.com/one.zip')]
+  const cards = [await next(), await next()]
+  assert.deepEqual(cards.map(({ caller, question }) => [caller.behind, 'address' in question && question.address]),
+    [[one.caller.behind, 'https://example.com/other.zip'], [two.caller.behind, 'https://example.com/one.zip']])
+  card.answer(BROWSER_ALLOW_TURN)
+  assert.equal(await first, true)
+  assert.deepEqual(cards.map(({ signal }) => signal.aborted), [false, false])
+  // One that is asked for twice while its card is open is one question.
+  const same = gate.download(two.caller, 'https://example.com/one.zip')
+  assert.equal(await goesThrough(asked, same!), true)
+  cards[0]!.answer(BROWSER_REFUSE)
+  cards[1]!.answer(BROWSER_ALLOW_TURN)
+  assert.deepEqual([await others[0], await others[1], await same], [false, true, true])
+  assert.equal(await gate.download(two.caller, 'https://example.com/one.zip'), false, 'refused for the site, for every call like it')
+  assert.equal(asked.length, 3)
+})
+
+test('a no to one plugin’s call holds for another that was allowed the same before it', async () => {
+  const { gate, asked, next } = rig()
+  const allowed = pluginCall(), url = 'https://example.com/'
+  for (const kind of ['site', 'browser'] as const) {
+    const yes = gate.admit(allowed.caller, kind, url)
+    ;(await next()).answer(BROWSER_ALLOW_TURN)
+    await yes
+    assert.equal(gate.holdsBrowser(allowed.caller), kind === 'browser')
+    const no = gate.admit(pluginCall().caller, kind, url)
+    ;(await next()).answer(BROWSER_REFUSE)
+    await assert.rejects(no, refusal(/did not allow/))
+    await assert.rejects(gate.admit(allowed.caller, kind, url), refusal(/did not allow/))
+    assert.equal(gate.holdsBrowser(allowed.caller), false)
+  }
+  assert.equal(asked.length, 4)
+})
+
+test('the browser a plugin’s call handed over comes back when that call is over, and nobody else waits on its card', async () => {
+  const { gate, asked, next } = rig()
+  const call = pluginCall()
+  const given = gate.handoff(call.caller, 'Finish the check.')
+  const card = await next()
+  assert.equal(card.caller.behind, call.caller.behind)
+  for (const someone of [jane, pluginCall().caller]) await assert.rejects(gate.handoff(someone, 'Another reason.'), refusal(/has the browser/))
+  const again = gate.handoff(call.caller, 'Finish the check.')
+  assert.equal(asked.length, 1)
+  call.end()
+  for (const wait of [given, again]) await assert.rejects(wait, refusal(/The call ended before the person returned control/))
+  assert.deepEqual([card.signal.aborted, gate.handedOff(jane)], [true, false])
+  assert.equal(await goesThrough(asked, gate.admit(jane, 'site', 'http://localhost:3000/')), true)
+  await gate.admit(jane, 'site', 'http://localhost:3000/')
+  await assert.rejects(gate.handoff(call.caller, 'Once more.'), refusal(/whose call is over/))
+
+  // The agent's own is not joined by a plugin's call either, and stays when that call ends.
+  const own = gate.handoff(jane, 'Sign in.')
+  const mine = await next()
+  const other = pluginCall()
+  await assert.rejects(gate.handoff(other.caller, 'Finish the check.'), refusal(/has the browser/))
+  other.end()
+  assert.equal(mine.signal.aborted, false)
+  mine.answer(BROWSER_RETURNED)
+  assert.equal(await own, 'The person returned control.')
+})
+
 test('a sign-in for a plugin’s call is asked about each time, and allowed for nothing else', async () => {
   const credentials = new CredentialBroker(join(tempDir('hd-sign-in-'), 'credentials.json'), {
     protection: 'test', encrypt: text => Buffer.from(text).reverse(), decrypt: blob => blob.reverse().toString(),

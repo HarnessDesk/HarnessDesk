@@ -209,6 +209,9 @@ const DEFAULT_APP_CALL_GRACE_MS = 5_000
 const DEFAULT_APP_CALL_RESTARTS = { count: 3, withinMs: 10 * 60_000 } as const
 const IOS_NOT_GRANTED = 'This plugin has no simulator access: it was not granted when the plugin was installed, or its manifest has changed since.'
 
+/** What the lease of a call one plugin made to another starts with. */
+const PLUGIN_CALL_LEASE = 'plugin-call:'
+
 interface ForgeLease {
   readonly controller: AbortController
   readonly scope: ForgeScope
@@ -426,6 +429,18 @@ interface LimitWatch {
   reading: boolean
 }
 
+/** What one browser request from a plugin's process is held to: the call it came in, as the host opened it. */
+interface BrowserLease {
+  readonly identity: BrowserIdentity
+  /** An agent's call: the person is asked about what it does. A command or a context read is not. */
+  readonly asks: boolean
+  /** The call another plugin made, when it is one. */
+  readonly behind: PluginCallNow | null
+  readonly signal: AbortSignal
+  /** Throws once the call is over. */
+  readonly assertLive: () => void
+}
+
 /** The tool call a plugin's call to another one is made in: its conversation and project, its life, and who it runs for. */
 interface PluginCallOrigin extends ToolCallLife {
   /** One object for one tool call: what its calls to other plugins are counted by. */
@@ -539,8 +554,13 @@ export class PluginHostProcess {
     readonly started?: { readonly scope: ScopeQuery; readonly by: PluginJobStarter }
     readonly job?: AbortSignal
     /**
-     * Set for a call another plugin made: aborted once that plugin's own call is over. Whatever is asked on the lease
-     * after that is refused (`#leased`), and what it was doing is stopped, though the tool itself may not have ended yet.
+     * Set for what runs in a call one plugin made to another: the call itself, which what the host asks a person for it
+     * names both plugins by.
+     */
+    readonly behind?: PluginCallNow
+    /**
+     * Set with it: aborted once that call is over. Whatever is asked on the lease after that is refused (`#leased`), and
+     * what it was doing is stopped, though the tool itself may not have ended yet.
      */
     readonly over?: AbortSignal
     /**
@@ -552,8 +572,6 @@ export class PluginHostProcess {
       readonly scope: ScopeQuery; readonly signal: () => AbortSignal; readonly waiting?: (open: boolean) => void
       /** The plugin the call is made for, when another plugin made it: named on every step it puts to the person. */
       readonly calledBy?: PluginCaller
-      /** That call itself: what the host asks a person for it names both plugins. */
-      readonly behind?: PluginCallNow
     }
   }>()
 
@@ -566,6 +584,16 @@ export class PluginHostProcess {
     const leased = typeof raw === 'string' ? this.#capabilityLeases.get(raw) : undefined
     if (leased?.over?.aborted) throw new Error(CALLER_GONE_REFUSAL)
     return leased
+  }
+
+  /**
+   * Whether a request comes from a call another plugin made that is over. Its lease says so by its name, for as long as
+   * the process runs: what that call left running never speaks for the call that came after it.
+   */
+  #callerGone(raw: unknown): boolean {
+    if (typeof raw !== 'string' || !raw.startsWith(PLUGIN_CALL_LEASE)) return false
+    const leased = this.#capabilityLeases.get(raw)
+    return !leased || leased.over?.aborted === true
   }
 
   /** The open folder, as last told to the process: where a put outside any call is read from. */
@@ -1482,6 +1510,7 @@ export class PluginHostProcess {
     if (request.method.startsWith('editor/')) params['pluginId'] = bound.id
     if (request.method.startsWith('team/') || request.method.startsWith('forge/') || request.method.startsWith('agents/')) {
       const instance = this.#plugins[0]?.instanceId
+      delete params['lease']
       const { plugin: _claimed, ...scope } = (params['scope'] ?? {}) as Record<string, unknown>
       params['scope'] = instance === undefined ? scope : { ...scope, plugin: String(instance) }
     }
@@ -1498,6 +1527,7 @@ export class PluginHostProcess {
    */
   async #answer(request: ChildToHostRequest): Promise<void> {
     const sourceChild = this.#child
+    const { lease: ridden } = (request.params ?? {}) as { readonly lease?: unknown }
     request = this.#attributed(request)
     const reply = (message: HostToChildResponse): void => {
       if (this.#child !== sourceChild) return
@@ -1507,6 +1537,7 @@ export class PluginHostProcess {
       reply({ response: request.request, error: { message } })
     }
     try {
+      if (/^(?:agents|forge|team)\//.test(request.method) && this.#callerGone(ridden)) throw new Error(CALLER_GONE_REFUSAL)
       if (request.method === 'capability/call') {
         const result = await this.#serveCapability(request.params)
         reply({ response: request.request, result: result === undefined ? null : result })
@@ -2070,6 +2101,7 @@ export class PluginHostProcess {
       const invocation = (request.params as { invocation?: unknown })?.invocation
       const identity = this.#browserInvocations.resolve(invocation)
       const owner = this.#browserInvocations.owner(invocation)
+      const lease = this.#browserLease(identity)
       if (
         !this.#plugins.some(
           (plugin) =>
@@ -2085,9 +2117,8 @@ export class PluginHostProcess {
       // call's deadline held while the person decides.
       if (request.method === 'browser/access' || request.method === 'browser/takeover') {
         const gate = browserAccess()
-        const release = this.#browserHolds.get(String(invocation))?.()
+        const release = this.#browserHolds.get(identity.invocation)?.()
         try {
-          const signal = this.#browserInvocations.signal(invocation)
           if (request.method === 'browser/access') {
             const { kind, url, method } = request.params as { kind?: unknown; url?: unknown; method?: unknown }
             if (!['site', 'download', 'upload', 'devtools', 'browser'].includes(String(kind)) || typeof url !== 'string' || url.length > 16_384 ||
@@ -2095,7 +2126,7 @@ export class PluginHostProcess {
               refuse('An access request names its kind and the address it acts on.')
               return
             }
-            await this.#admitBrowser(String(invocation), identity, [{ kind: kind as 'site', url, ...(kind === 'browser' && method ? { method } : {}) }])
+            await this.#admitBrowser(lease, [{ kind: kind as 'site', url, ...(kind === 'browser' && method ? { method } : {}) }])
             reply({ response: request.request, result: null })
             return
           }
@@ -2108,7 +2139,7 @@ export class PluginHostProcess {
             refuse('This desk cannot hand the browser to the person.')
             return
           }
-          reply({ response: request.request, result: await resumePluginCall(this.#agentBrowserLeases.get(String(invocation)), () => gate.handoff(reason, identity, signal)) })
+          reply({ response: request.request, result: await resumePluginCall(lease.behind, () => gate.handoff(reason, identity, lease.signal)) })
           return
         } finally {
           release?.()
@@ -2133,7 +2164,7 @@ export class PluginHostProcess {
             return
           }
           // Opening a page in the person's own browser is using its site.
-          await this.#admitBrowser(String(invocation), identity, [{ kind: 'site', url }])
+          await this.#admitBrowser(lease, [{ kind: 'site', url }])
           await handPageToSystem(url)
           reply({ response: request.request, result: null })
           return
@@ -2180,7 +2211,7 @@ export class PluginHostProcess {
          * not the agent's while the person has it.
          */
         case 'browser/ensure':
-          await this.#admitBrowser(String(invocation), identity, [{ kind: 'site', url: 'about:blank' }])
+          await this.#admitBrowser(lease, [{ kind: 'site', url: 'about:blank' }])
           await engine.ensure(identity)
           reply({ response: request.request, result: null })
           return
@@ -2192,7 +2223,7 @@ export class PluginHostProcess {
           }
           const sender = await engine.ensure(identity)
           const reaches = browserCdpAccess(method, params as Record<string, unknown> | undefined)
-          await this.#admitBrowser(String(invocation), identity, async () => {
+          await this.#admitBrowser(lease, async () => {
             const whole = reaches.kinds.every((kind) => kind === 'browser')
             // The whole browser's address only names it on the person's card.
             const url = reaches.url ??
@@ -2209,13 +2240,14 @@ export class PluginHostProcess {
         case 'browser/events': {
           // What the page logged and fetched is read from its site.
           const sender = await engine.ensure(identity)
-          await this.#admitBrowser(String(invocation), identity, async () => [{ kind: 'site', url: await browserPageAddress(sender) }])
+          await this.#admitBrowser(lease, async () => [{ kind: 'site', url: await browserPageAddress(sender) }])
           // An agent's call collects what using the site shows: the page's
           // console and its requests without their headers, never the rest —
           // until the person gives its conversation full access to the
           // browser, which is what reading the raw stream asks for.
           const drained = (await sender.drain?.()) ?? []
-          const whole = !this.#agentBrowserLeases.has(String(invocation)) || resumePluginCall(this.#agentBrowserLeases.get(String(invocation)), () => browserAccess()?.holdsBrowser?.(identity) ?? false)
+          lease.assertLive()
+          const whole = !lease.asks || resumePluginCall(lease.behind, () => browserAccess()?.holdsBrowser?.(identity) ?? false)
           // The engine keeps what it collected across a navigation, so a
           // site-level read is cut to the document in front here, at the
           // boundary, rather than trusting the process to drop the rest.
@@ -2223,7 +2255,7 @@ export class PluginHostProcess {
           return
         }
         case 'browser/close':
-          await this.#admitBrowser(String(invocation), identity, [{ kind: 'site', url: 'about:blank' }])
+          await this.#admitBrowser(lease, [{ kind: 'site', url: 'about:blank' }])
           await engine.close(identity)
           reply({ response: request.request, result: null })
           return
@@ -2236,28 +2268,50 @@ export class PluginHostProcess {
   }
 
   /**
+   * What the browser request now being answered is held to, taken as it
+   * arrives. The call it belongs to may end while the browser is made ready,
+   * and nothing about that call can be looked up after.
+   */
+  #browserLease(identity: BrowserIdentity): BrowserLease {
+    return {
+      identity,
+      asks: this.#agentBrowserLeases.has(identity.invocation),
+      behind: this.#agentBrowserLeases.get(identity.invocation) ?? null,
+      signal: this.#browserInvocations.signal(identity.invocation),
+      assertLive: () => { this.#browserInvocations.resolve(identity.invocation) },
+    }
+  }
+
+  /**
    * The person's say over what an agent's call in this process is about to
    * do in the browser, asked of the host's gate for the conversation the
    * lease names, with the call's deadline held while they decide. A lease no
    * agent holds (a command, a context read) is not asked about. With no gate
    * to ask, a call that belongs to a conversation is refused rather than let
-   * through unasked.
+   * through unasked. A call that ended meanwhile is refused too, whoever made
+   * it: what follows would be done for nobody.
    */
   async #admitBrowser(
-    invocation: string,
-    identity: BrowserIdentity,
+    lease: BrowserLease,
     requests: readonly BrowserAccessRequest[] | (() => Promise<readonly BrowserAccessRequest[]>),
   ): Promise<void> {
-    if (!this.#agentBrowserLeases.has(invocation)) return
+    lease.assertLive()
+    if (lease.asks) await this.#askBrowser(lease, requests)
+    lease.assertLive()
+  }
+
+  async #askBrowser(
+    { identity, behind, signal }: BrowserLease,
+    requests: readonly BrowserAccessRequest[] | (() => Promise<readonly BrowserAccessRequest[]>),
+  ): Promise<void> {
     const gate = browserAccess()
     if (!gate) {
       if (identity.caller) throw new Error('This desk cannot ask the person about the sites a plugin reaches, so the browser call was not run.')
       return
     }
-    const signal = this.#browserInvocations.signal(invocation)
     // Requests read from the page are read again once answered: the page
     // can move to another site while the person is asked (`admitBrowserRequests`).
-    const admitted = resumePluginCall(this.#agentBrowserLeases.get(invocation), () => typeof requests === 'function'
+    const admitted = resumePluginCall(behind, () => typeof requests === 'function'
       ? admitBrowserRequests(requests, (request) => gate.admit(request, identity, signal))
       : (async () => {
         for (const request of requests) await gate.admit(request, identity, signal)
@@ -2267,7 +2321,7 @@ export class PluginHostProcess {
     // one holds the call's deadline, so a busy plugin is still timed.
     let release: (() => void) | undefined
     const waiting = setTimeout(() => {
-      release = this.#browserHolds.get(invocation)?.()
+      release = this.#browserHolds.get(identity.invocation)?.()
     }, BROWSER_HOLD_AFTER_MS)
     try {
       await admitted
@@ -2308,7 +2362,7 @@ export class PluginHostProcess {
     const bound = setTimeout(release, capabilityWorkMs(call) * (this.#options.requestTimeoutScale ?? 1))
     bound.unref?.()
     try {
-      return await resumePluginCall(leased?.call?.behind, () => capabilities.serve(call, leased?.lease, leased?.job ?? leased?.over, this.#programOutput(call)))
+      return await resumePluginCall(leased?.behind, () => capabilities.serve(call, leased?.lease, leased?.job ?? leased?.over, this.#programOutput(call)))
     } finally {
       clearTimeout(bound)
       release()
@@ -2386,7 +2440,7 @@ export class PluginHostProcess {
       return { answer: 'no', mode: 'ask', reason: 'Refused: `ctx.consent` asks only during one of this plugin’s own tool calls, for that call’s conversation.' }
     }
     const release = leased.hold()
-    const { behind } = leased.call
+    const { behind } = leased
     try {
       // This frame carries nothing of the call it belongs to: the plugin the call is made for is said again here.
       return await resumePluginCall(behind, () => answerConsentRequest(
@@ -2527,11 +2581,13 @@ export class PluginHostProcess {
     const iosInvocations: Record<string, IosInvocationAuthority> = {}
     const iosController = new AbortController()
     let capabilityLease: string | undefined
-    // A tool that runs for another plugin has that plugin's call behind it, and its own authority ends when that does.
+    // The plugin a tool runs for, which the tool may ask for.
     const calledBy = method === 'tool/invoke' ? callingPlugin() : undefined
-    // What its process asks for arrives with nothing of that call on it: this is what every question names both plugins by.
-    const behind = calledBy ? pluginCallNow() : null
-    const over = calledBy ? new AbortController() : undefined
+    // One plugin's call to another, and everything the desk runs in it: the tool, and any plugin's hook around it. What
+    // the process asks for arrives with nothing of that call on it, so it is kept here: every question names both plugins
+    // by it, and what the host does for this ends when that call does.
+    const behind = pluginCallNow()
+    const over = behind ? new AbortController() : undefined
     if (method === 'tool/invoke') {
       const input = params as PluginHostMethods['tool/invoke']['params']
       const namespaced = this.#namespaced(input.id)
@@ -2597,18 +2653,18 @@ export class PluginHostProcess {
         // The agent's call itself, from the host: a question the plugin asks is withdrawn when it is gone, and its
         // caller told while it waits on the person.
         const callSignal = toolCallSignal(), callWaiting = toolCallWaiting()
-        capabilityLease = randomUUID()
+        capabilityLease = `${behind ? PLUGIN_CALL_LEASE : ''}${randomUUID()}`
         const callScope = (params as { readonly scope?: ScopeQuery }).scope
         const by: PluginJobStarter | undefined = method === 'tool/invoke' ? 'agent' : method === 'command/run' ? 'person' : undefined
         this.#capabilityLeases.set(capabilityLease, {
-          lease: this.#leaseFor(method, params), hold: () => lifetime.hold(), ...(over ? { over: over.signal } : {}),
+          lease: this.#leaseFor(method, params), hold: () => lifetime.hold(), ...(behind && over ? { behind, over: over.signal } : {}),
           ...(by && callScope ? { started: { scope: callScope, by } } : {}),
           ...(method === 'tool/invoke'
             ? { call: {
                 scope: (params as PluginHostMethods['tool/invoke']['params']).scope,
                 signal: () => callSignal ? AbortSignal.any([lifetime.controller.signal, callSignal]) : lifetime.controller.signal,
                 ...(callWaiting ? { waiting: callWaiting } : {}),
-                ...(calledBy ? { calledBy } : {}), ...(behind ? { behind } : {}),
+                ...(calledBy ? { calledBy } : {}),
               } }
             : {}),
         })
@@ -2677,7 +2733,7 @@ export class PluginHostProcess {
       disarm()
     }
     // The process is not told: a tool cannot be stopped from here without its process. What it may still do is.
-    const callerLife = over ? toolCallSignal() : undefined
+    const callerLife = behind?.over
     callerLife?.addEventListener('abort', endAuthority, { once: true })
     if (callerLife?.aborted) endAuthority()
     const agent = method === 'tool/invoke'
@@ -4106,10 +4162,10 @@ export class SupervisedExtensionHost {
 
   /**
    * The other plugins a review is about, as they are now: the copies of those
-   * this one would call, and the manifests of those here that would call it.
-   * `seen` is all of it as one string, to compare.
+   * this one would call, and of those here that would call it. `seen` is all
+   * of it as one string, to compare.
    */
-  async #callsNow(inspected: InspectedPlugin): Promise<{ readonly called: ReadonlyMap<string, PluginCopy>; readonly callers: ReadonlyMap<string, string>; readonly seen: string }> {
+  async #callsNow(inspected: InspectedPlugin): Promise<{ readonly called: ReadonlyMap<string, PluginCopy>; readonly callers: ReadonlyMap<string, PluginCopy>; readonly seen: string }> {
     const called = new Map<string, PluginCopy>()
     for (const value of inspected.calls ?? []) {
       const id = parsePluginCallName(value)?.plugin
@@ -4117,12 +4173,12 @@ export class SupervisedExtensionHost {
       if (id !== undefined && copy) called.set(id, copy)
     }
     const source = pluginSourceKey(inspected.source)
-    const callers = new Map<string, string>()
+    const callers = new Map<string, PluginCopy>()
     for (const member of [...this.#members.values()]) {
       if (this.#toolsOf(inspected, member).length === 0) continue
-      const entry = await this.#consent.entry(member.id).catch(() => undefined)
+      const copy = await this.#copyOf(member.id)
       const agreed = await this.#agreedCall(member.id, inspected.id)
-      if (entry && member.manifest === entry.manifest && (!agreed || agreed.source === source)) callers.set(member.id, entry.manifest)
+      if (copy && (!agreed || agreed.source === source)) callers.set(member.id, copy)
     }
     const byId = ([one]: readonly [string, unknown], [other]: readonly [string, unknown]): number => one < other ? -1 : 1
     return { called, callers, seen: JSON.stringify([[...called].sort(byId), [...callers].sort(byId)]) }
@@ -4200,7 +4256,7 @@ export class SupervisedExtensionHost {
    * What the person agreed to about calls when they were shown this package,
    * for the record. Throws when the other plugins have changed since.
    */
-  async #agreedCalls(inspected: InspectedPlugin): Promise<{ readonly bound: ConsentBinding & { readonly source: string }; readonly callers: ReadonlyMap<string, string> }> {
+  async #agreedCalls(inspected: InspectedPlugin): Promise<{ readonly bound: ConsentBinding & { readonly source: string }; readonly callers: ReadonlyMap<string, PluginCopy> }> {
     const source = pluginSourceKey(inspected.source)
     const shown = this.#callsShown.get(this.#reviewKey(inspected))
     if (!shown) {
@@ -4702,8 +4758,8 @@ export class SupervisedExtensionHost {
     }
     this.#callsShown.delete(this.#reviewKey(inspected))
     // The plugins the review named as calling this one: their yes covers this copy as well now.
-    for (const [caller, manifest] of agreed.callers) {
-      await this.#consent.bindCall(caller, id, { source: agreed.bound.source, manifest: manifestDigest }, manifest).catch((error: unknown) =>
+    for (const [caller, copy] of agreed.callers) {
+      await this.#consent.bindCall(caller, id, { source: agreed.bound.source, manifest: manifestDigest }, copy).catch((error: unknown) =>
         this.#logger.error?.('a yes to call this plugin could not be recorded, so those calls stay refused', { plugin: id, caller, error: String(error) }),
       )
     }

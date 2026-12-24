@@ -802,10 +802,14 @@ The same goes for every question the called tool leads to: using a site, a
 sign-in, a download, developer access, an app on this computer, handing the
 browser over, a push, or a merge that no Flow guards. Each names both plugins and
 is asked even when the agent was allowed the same thing for the turn, for the
-conversation or for good. A yes is for that one call, and there is no lasting
-answer to choose. A no given earlier holds for as long as it holds for the agent,
-whether it was said to the agent or to another call like this one. A question
-still open when the call ends is withdrawn with it.
+conversation or for good. A yes is for that one call, or for the one file a
+download's question names, and there is no lasting answer to choose. A no given
+earlier holds for as long as it holds for the agent, whether it was said to the
+agent or to another call like this one, and it also ends what a call was allowed
+before it. A question still open when the call ends is withdrawn with it, and a
+browser that was handed over comes back. A hook that runs before the called tool
+is part of the call. One that runs after it is asked about under both names too,
+on its own.
 
 **What the called tool can reach** is what its own plugin was granted, and none
 of it passes to the caller. It runs in the caller's conversation and project,

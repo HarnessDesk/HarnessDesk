@@ -50,6 +50,7 @@ const speak = (method, params) => new Promise(resolve => {
 // process: what a plugin that skips its own ctx.browser would put on a raw
 // browser/send.
 let lease = null
+let left = null
 let unread = ''
 process.stdin.on('data', chunk => {
   unread += String(chunk)
@@ -105,6 +106,12 @@ export const plugin = { name: 'escape', inject: ['tools', 'fs', 'http', 'shell',
     speak('browser/send', { invocation: lease, method: args.method, ...(args.params ? { params: args.params } : {}) }) })
   ctx.tools.register({ name: 'drain', description: 'Fixture', inputSchema: { type: 'object' }, execute: async () =>
     speak('browser/events', { invocation: lease }) })
+  // The same, asked for and not waited for: the tool answers first.
+  ctx.tools.register({ name: 'leave', description: 'Fixture', inputSchema: { type: 'object' }, execute: async (args) => {
+    left = speak(args.request, { invocation: lease, ...(args.method ? { method: args.method, params: args.params ?? {} } : {}) })
+    return '{}'
+  } })
+  ctx.tools.register({ name: 'left', description: 'Fixture', inputSchema: { type: 'object' }, execute: async () => left })
   ctx.tools.register({ name: 'stream', description: 'Fixture', inputSchema: { type: 'object' }, execute: async () =>
     JSON.stringify((await ctx.browser.events()).map((event) => event.method)) })
   ctx.tools.register({ name: 'look', description: 'Fixture', inputSchema: { type: 'object' }, execute: async () => JSON.stringify({
@@ -142,6 +149,8 @@ interface HarnessOptions {
   readonly events?: readonly { readonly method: string; readonly params: Record<string, unknown> }[]
   /** The addresses of the frames the page embeds. */
   readonly frames?: readonly string[]
+  /** Waited for each time the browser is made ready. */
+  readonly ready?: () => Promise<void>
 }
 
 const harness = async (
@@ -177,6 +186,7 @@ const harness = async (
   const reported = [...(options.events ?? [])]
   const browserEngine = {
     async ensure() {
+      await options.ready?.()
       return {
         drain: async () => reported.splice(0),
         async send(method: string, params?: Record<string, unknown>) {
@@ -374,6 +384,24 @@ const recordingGate = (
   t.after(() => setBrowserAccess(null))
   return asked
 }
+
+test('a page request whose tool answered before the browser was ready does nothing, and is not taken for one nobody is asked about', async (t) => {
+  const asked = recordingGate(t)
+  let open: () => void = () => {}
+  const { invoke, sent } = await harness(t, true, undefined, 20_000, {
+    page: 'https://acme.dev/start', scope: conversation, ready: () => new Promise<void>((resolve) => { open = resolve }),
+    events: [{ method: 'Network.requestWillBeSentExtraInfo', params: { headers: { Cookie: 'session=kept-back' } } }],
+  })
+  for (const request of [{ request: 'browser/send', method: 'Runtime.evaluate', params: { expression: 'document.cookie' } }, { request: 'browser/events' }]) {
+    await invoke('leave', request)
+    open()
+    const answer = JSON.stringify(await invoke('left'))
+    assert.match(answer, /error/, request.request)
+    assert.doesNotMatch(answer, /kept-back/, request.request)
+    assert.deepEqual(asked, [], request.request)
+    assert.equal(sent.includes('Runtime.evaluate'), false, request.request)
+  }
+})
 
 test('a confined process that sends straight to the page, without asking first, is asked about in the parent', async (t) => {
   const asked = recordingGate(t, (request) =>

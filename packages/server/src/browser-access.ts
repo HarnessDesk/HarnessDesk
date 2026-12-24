@@ -189,13 +189,14 @@ interface Conversation {
   /**
    * Downloads those calls started. A file is on its way after the call that
    * asked for it is done, so its question lasts as an agent's does, until the
-   * turn ends, and its answer is for that download alone: nothing is kept.
+   * turn ends. Its answer is for the one file it names, and is kept for
+   * nothing (`downloadKey`).
    */
   readonly downloads: CallGrants
   /** What was refused to one of those calls: refused to all of them until the turn ends. */
   readonly refusedCalls: Set<string>
   /** The browser with the person, while it is. */
-  handoff: (Pending<string | null> & { readonly reason: string }) | null
+  handoff: (Pending<string | null> & { readonly reason: string; readonly behind: PluginCallNow | undefined }) | null
   /**
    * Bumped by every withdrawal (a turn that ends or is stopped), with why. A
    * question still being prepared when it moves belongs to a turn that is
@@ -231,6 +232,18 @@ export const PAGE_MADE_FILE: BrowserSite = { key: 'data:', label: 'a file the pa
 
 const grantKey = (question: AccessQuestion): string =>
   question.kind === 'browser' ? 'browser\n' : `${question.kind}\n${question.site.key}`
+const callIds = new WeakMap<PluginCallNow, number>()
+let lastCallId = 0
+/**
+ * What an open question about a download one of those calls started is found
+ * again by. Its card names the call and the file's address, so it is never
+ * shared with another call, nor with another file.
+ */
+const downloadKey = (key: string, behind: PluginCallNow, address: string): string => {
+  const id = callIds.get(behind) ?? ++lastCallId
+  callIds.set(behind, id)
+  return `${key}\ncall ${id}\n${address}`
+}
 const conversationKey = (caller: BrowserCaller): string => `${caller.runtime}\n${caller.sessionId}`
 
 /** What a kind of access reads as, in a refusal. */
@@ -409,6 +422,7 @@ const ENDED = Symbol('turn ended')
 const STOPPED = Symbol('turn stopped')
 /** The call one plugin made to another is over. */
 const CALL_OVER = Symbol('call over')
+const CALL_GONE = 'This ran for another plugin, whose call is over.'
 
 const unanswered = (reason: unknown, question: AccessQuestion): BrowserRefusal => new BrowserRefusal(reason === STOPPED
   ? `The turn was stopped before the person answered about ${accessWords(question)}.`
@@ -622,18 +636,30 @@ export class BrowserAccessGate {
    */
   async handoff(caller: BrowserCaller, reason: string, signal?: AbortSignal): Promise<string> {
     const conversation = this.#conversation(caller)
+    const { behind } = caller
+    if (behind?.over.aborted) throw new BrowserRefusal(CALL_GONE)
     let pending = conversation.handoff
+    // The card says who asked for it, so it is an answer to nobody else.
+    if (pending && pending.behind !== behind) throw new BrowserRefusal(HANDED_OVER)
     if (!pending) {
       const controller = new AbortController()
       this.#interruptActions(conversation, 'The person took over the browser.')
       const settled = {
         reason,
+        behind,
         controller,
         promise: this.#options.ask(caller, { kind: 'handoff', reason }, controller.signal, this.#options.handoffWaitMs ?? HANDOFF_WAIT_MS).catch(() => null),
       }
       pending = settled
       conversation.handoff = settled
+      // One plugin's call to another takes its question with it, and the agent has its browser back.
+      const withdraw = (): void => {
+        if (conversation.handoff === settled) conversation.handoff = null
+        controller.abort(CALL_OVER)
+      }
+      behind?.over.addEventListener('abort', withdraw, { once: true })
       void settled.promise.finally(() => {
+        behind?.over.removeEventListener('abort', withdraw)
         if (conversation.handoff === settled) conversation.handoff = null
       })
     }
@@ -647,7 +673,9 @@ export class BrowserAccessGate {
       pending.controller.signal.aborted
         ? pending.controller.signal.reason === STOPPED
           ? 'The turn was stopped before the person returned control.'
-          : 'The turn ended before the person returned control.'
+          : pending.controller.signal.reason === CALL_OVER
+            ? 'The call ended before the person returned control.'
+            : 'The turn ended before the person returned control.'
         : 'The person did not return control in time.',
     )
   }
@@ -679,7 +707,7 @@ export class BrowserAccessGate {
     if (!conversation || conversation.handoff) return false
     if (!caller.behind) return granted(conversation, { kind: 'browser' })
     const call = conversation.calls.get(caller.behind)
-    return !!call && grantedTo(call, { kind: 'browser' })
+    return !!call && grantedTo(call, { kind: 'browser' }) && !refused(conversation, call, grantKey({ kind: 'browser' }))
   }
 
   download(caller: BrowserCaller, url: string, signal?: AbortSignal): Promise<boolean> | null {
@@ -785,7 +813,7 @@ export class BrowserAccessGate {
 
   /** What was allowed for a call one plugin makes to another. When the call is over it is gone, and so are its questions. */
   #callOf(conversation: Conversation, behind: PluginCallNow): CallGrants {
-    if (behind.over.aborted) throw new BrowserRefusal('This ran for another plugin, whose call is over.')
+    if (behind.over.aborted) throw new BrowserRefusal(CALL_GONE)
     const known = conversation.calls.get(behind)
     if (known) return known
     const call: CallGrants = { allowed: new Set(), asking: new Map() }
@@ -821,16 +849,19 @@ export class BrowserAccessGate {
       if (site.local && stored.allowLocal && (kind === 'site' || kind === 'devtools')) return null
       if (standing === 'allow' && !call) return null
     }
-    if (call ? grantedTo(call, question) : granted(conversation, question)) return null
     const key = grantKey(question)
     // A site refused this turn is refused for every kind: an agent told it
     // may not use a site is not then asked about uploading to it.
     const siteRefused = question.kind !== 'browser' && refused(conversation, call, grantKey({ kind: 'site', site: question.site }))
-    if (siteRefused || refused(conversation, call, key)) {
+    const no = siteRefused || refused(conversation, call, key)
+    // A no said to one of a plugin's calls counts for all of them, one that was allowed before it too.
+    if (call ? !no && grantedTo(call, question) : granted(conversation, question)) return null
+    if (no) {
       throw new BrowserRefusal(`${BROWSER_DECLINED.now}${accessWords(siteRefused ? { kind: 'site', site: (question as BrowserSiteQuestion).site } : question)}. ${ASK_IN_CHAT}`)
     }
     const asks = (call ?? conversation).asking
-    const asking = asks.get(key)
+    const slot = call === conversation.downloads && caller.behind ? downloadKey(key, caller.behind, question.address ?? '') : key
+    const asking = asks.get(slot)
     if (asking) return asking
     const controller = new AbortController()
     if (signingIn(conversation)) throw new BrowserRefusal('A sign-in is in progress. Wait for it to finish.')
@@ -852,9 +883,9 @@ export class BrowserAccessGate {
         () => null,
       ),
     }
-    asks.set(key, settled)
+    asks.set(slot, settled)
     void settled.promise.finally(() => {
-      if (asks.get(key) === settled) asks.delete(key)
+      if (asks.get(slot) === settled) asks.delete(slot)
     })
     return settled
   }

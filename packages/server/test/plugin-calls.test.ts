@@ -3,7 +3,7 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { ExtensionKernel, setConsentPort } from '@harnessdesk/cordis-host'
+import { ExtensionKernel, pluginCallNow, setConsentPort } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { filesPlugin } from '@harnessdesk/plugins'
 import { runtimeId, sessionId, type ConsentMode, type ScopeQuery, type ToolResult } from '@harnessdesk/protocol'
@@ -104,7 +104,7 @@ const desk = async (t: TestContext, answer: () => HeldAnswer = () => 'allowed', 
   }
   const use = (plugin: string, tool: string, args: unknown = {}): Promise<string> => said('use', { plugin, tool, args })
   const audited = async () => (await host.call('audit/query', {})).filter((entry) => entry.kind === 'plugin/call')
-  return { dir, project, host, record, asked, policy, turn, said, use, audited }
+  return { dir, project, host, extensions, record, asked, policy, turn, said, use, audited }
 }
 
 test('a plugin reads a file with a built-in’s tool, a hook on that tool still says no, and both calls are on record', async (t) => {
@@ -121,6 +121,30 @@ test('a plugin reads a file with a built-in’s tool, a hook on that tool still 
   ])
   assert.ok(calls.every((entry) => entry.sessionId === 'chat' && entry.cwd === d.project))
   assert.doesNotMatch(JSON.stringify(calls), /notes\.txt|private\.txt|one two three/, 'what was asked and answered is not kept')
+})
+
+test('a hook that runs after a plugin’s call still names both plugins, though the call it follows is over', async (t) => {
+  const d = await desk(t)
+  const run = d.extensions.runHooks.bind(d.extensions)
+  const after: [string | undefined, string | undefined, string | undefined, boolean | undefined][] = []
+  const heard = async (count: number) => { while (after.length < count) await new Promise((resolve) => setTimeout(resolve, 20)) }
+  t.mock.method(d.extensions, 'runHooks', async (invocation: Parameters<typeof run>[0]) => {
+    if (invocation.event !== 'postToolUse') return run(invocation)
+    // By now the call has answered.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const now = pluginCallNow()
+    after.push([invocation.toolName, now?.caller.id, now?.called.id, now?.over.aborted])
+    return run(invocation)
+  })
+  assert.equal(await d.use('files', 'read_file', { path: 'notes.txt' }), 'one two three')
+  await heard(2)
+  assert.equal(await d.said('read_file', { path: 'notes.txt' }), 'one two three')
+  await heard(3)
+  assert.deepEqual(after, [
+    ['read_file', 'release', 'files', false],
+    ['use', undefined, undefined, undefined],
+    ['read_file', undefined, undefined, undefined],
+  ], 'and one after an agent’s own call names nobody')
 })
 
 test('“Act” was said of the plugin whose step it is: a call from another one is asked about every time, by name', async (t) => {

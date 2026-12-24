@@ -643,9 +643,11 @@ about lands there as soon as it finishes.
 tool runs for [another plugin](extending.md#using-another-plugins-tools), the
 question starts with both names, as in "Asked by Release, through Word count",
 and its answers are *Allow once* and *Don't allow*. Nothing allowed before
-answers it, *Always allow* included, and *Allow once* lasts for that one call.
-Blocked sites stay blocked. A site refused in this turn, to the agent or to
-another such call, is refused without asking. Local sites open as for an agent.
+answers it, *Always allow* included, and *Allow once* lasts for that one call,
+or for a download, for that one file. Blocked sites stay blocked. A site refused
+in this turn, to the agent or to another such call, is refused without asking,
+even to a call that was allowed it before. Local sites open as for an agent. A
+browser handed over for such a call comes back when the call ends.
 
 **Settings › Browser › Sites** lists what has been answered for good: every
 site always allowed and every site blocked, each with a *Remove* button, a box

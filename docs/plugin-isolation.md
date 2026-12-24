@@ -579,8 +579,8 @@ own copies of what was agreed, never what a process says:
 
 The record is written from what a review showed. The host remembers, for each
 review, the other plugins it was about: the copies this one would call, and the
-manifests of those that would call it. If any of them is another by the time of
-the install, the install is refused and the review has to be read again. Two open
+copies of those that would call it, each by its manifest and by where it came
+from. If any of them is another by the time of the install, the install is refused and the review has to be read again. Two open
 reviews of one package that showed different things are refused the same way,
 since an install does not say which of the two it came from.
 
@@ -596,19 +596,26 @@ a way to keep another plugin busy, the host counts by lease: 4 calls open at a
 time and 100 in all, every call the host is asked for among them.
 
 What the called tool then asks the host for comes down its own pipe, with nothing
-on it that says for whom. The host knows: each lease it minted for that tool call
-holds the call between the two plugins (`pluginCallNow`), and the host takes that
-up again before it serves a request under the lease. So the browser's gate, the
+on it that says for whom. The host knows: each lease it minted for that tool
+call, and for a hook that runs before it, holds the call between the two plugins
+(`pluginCallNow`), and the host takes that up again before it serves a request
+under the lease. The hooks that run after the tool are not waited for, so they
+get a call of their own between the same two plugins. So the browser's gate, the
 computer's, a push and every held question see one call object, name both plugins,
 and keep a yes by that object alone. What the conversation was allowed is not
 read for it, and what was blocked or refused is. A lease ends with the call, and
 with the caller's own tool call if that ends first, even while the called tool is
-still at work: its next request is refused.
+still at work: its next request is refused. A team, forge or agent request also
+says which lease it was made under, so what such a call left running is refused
+even while an agent's own call to the same plugin is open. A browser request is
+held to the call it arrived in, taken as it arrives: one that has to wait for the
+browser, and whose call ends meanwhile, does nothing.
 
 Two limits of this. A page can start a download after the click that asked for it
 has answered, and nothing in the browser says which click that was. A download
 that starts during such a call, or within ten seconds of its end, is asked about
-as that call's, and one that starts later as the agent's own. And where an
+as that call's, and one that starts later as the agent's own. While two such calls
+use one conversation's browser at once, it is asked about as the later one's. And where an
 agent's client gives a call up before the person has answered, the question goes
 with the call instead of waiting for the agent to ask again.
 

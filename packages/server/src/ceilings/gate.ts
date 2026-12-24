@@ -22,7 +22,7 @@ import {
   type WorkspaceAdmission,
 } from '@harnessdesk/protocol'
 
-import { admitToolWorkspace, askedByPlugin, callingPlugin, TOOL_CHECKOUT_CHANGED, toolCallSignal, toolCallWaiting, toolConsentQuestion, toolIsGated, toolWorkspaceFor, upstreamFrom, withToolCallSignal, withCallingPlugin, withToolWorkspace, withUpstreamConsent } from '@harnessdesk/cordis-host'
+import { admitToolWorkspace, askedByPlugin, callingPlugin, pluginCallNow, TOOL_CHECKOUT_CHANGED, toolCallSignal, toolCallWaiting, toolConsentQuestion, toolIsGated, toolWorkspaceFor, upstreamFrom, withToolCallSignal, withCallingPlugin, withToolWorkspace, withUpstreamConsent } from '@harnessdesk/cordis-host'
 
 import type { ConsentGate } from '../consent/gate.js'
 import type { GrantResolution } from '../grants/resolve.js'
@@ -556,7 +556,10 @@ export class GatedRegistry implements CapabilityRegistry {
         () => !gate?.closedFor(scope) && this.inner.list('tool', scope).some(entry => sameRegistration(tool, entry)),
         () => this.inner.invokeTool(tool.id, args, scope), tool, access, delegated)
       if (!reviewed.ok) return { ok: false, error: reviewed.reason }
-      void this.inner.runHooks({ event: 'postToolUse', toolName: tool.name, arguments: copyToolArguments(args), result: reviewed.result, scope }).catch(() => {})
+      // Nobody waits for these, so a call one plugin made is over before they ask for anything. They have one of their own.
+      const behind = pluginCallNow()
+      const after = () => this.inner.runHooks({ event: 'postToolUse', toolName: tool.name, arguments: copyToolArguments(args), result: reviewed.result, scope })
+      void (behind ? withCallingPlugin(behind.caller, after, { called: behind.called }) : after()).catch(() => {})
       return reviewed.result
     }
     if (!gate) return run()
