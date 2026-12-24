@@ -732,6 +732,34 @@ test('a usage reading that never comes back holds neither the saved limit nor th
   assert.equal(s.journal.state.budget!.caps.usdMicros, 5_000_000)
 })
 
+test('a cost read for a stopped goal is never charged to the goal that follows it', async t => {
+  const s = await leadRig(t)
+  await s.start()
+  const seat = [...s.rig.seats.values()][0]!, exact = (value: number) => ({ value, quality: 'exact' })
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none', usage: async () => { await held; return { complete: true, samples: [{
+    key: 'worker-cost', source: { id: 'synthetic', kind: 'corpus', label: 'Synthetic', observedAt: 100, checkedAt: 100, stale: false, problem: null },
+    runtime: seat.session.runtime, sessionId: seat.session.sessionId, turnId: null, requestId: null, project: seat.checkout.project,
+    model: 'fixture/model', from: seat.openedAt, to: 100, scope: 'session', includesChildren: false,
+    input: exact(1), output: exact(1), cacheRead: exact(0), cacheWrite: exact(0), usd: exact(0.1), moneyBasis: 'vendorMetered',
+  }] } } })
+  const reading = s.budgets.meter(s.journal)
+  await s.journal.stop()
+  await s.budgets.cleanup('logical-1')
+  await s.journal.beginGoal('logical-2', 100)
+  await s.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'next-team', executionId: 'next-run' })
+  release()
+  await reading
+  // One that was already on its way to the journal is refused there.
+  await s.journal.updateBudget({ version: 1, type: 'stop', now: 100, reason: 'unknown-spend' }, undefined, 'logical-1')
+  const budget = s.journal.state.budget!
+  assert.equal(budget.logicalGoalId, 'logical-2')
+  assert.equal(budget.workerUsdMicros, 0)
+  assert.equal(budget.observation, null)
+  assert.equal(budget.stop, null)
+})
+
 test('a run that ends while its cost is being read is not stopped over that cost', async t => {
   const s = await leadRig(t, undefined, { caps: { usdMicros: 5_000_000, rounds: 10 } })
   await s.start()

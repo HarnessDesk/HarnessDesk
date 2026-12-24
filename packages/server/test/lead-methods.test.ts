@@ -2111,6 +2111,24 @@ test('turning the limit Off does not end a wait for another reason that lands wh
   } finally { s.controls.close() }
 })
 
+test('turning the limit Off also releases a wait for the cost that lands while the setting is being saved', async () => {
+  const s = await rig({ configured: true })
+  try {
+    await s.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'goal-1', executionId: 'run-1' })
+    const save = s.journal.setSpendLimit.bind(s.journal), append = s.storage.append
+    // As slow as a disk, so the wait is still being written when the setting has been.
+    s.storage.append = async record => { await new Promise(resolve => setTimeout(resolve, 5)); await append(record) }
+    // A request refused under the old limit records its wait right behind the setting.
+    let waited: Promise<void> | undefined
+    s.journal.setSpendLimit = async (...args) => { const saving = save(...args); waited = s.journal.setManagementPhase('waiting-for-user', 'lead-budget-unknown'); await saving }
+    assert.equal(s.journal.state.managementReason, null)
+    await s.controls.setSpendLimit({ usdMicros: null, expectedRevision: s.journal.state.seq })
+    await waited
+    assert.equal(s.journal.state.managementReason, null)
+    assert.notEqual(s.journal.state.phase, 'waiting-for-user')
+  } finally { s.controls.close() }
+})
+
 test('turning the limit Off keeps a thread that a request with no known outcome still holds', async () => {
   const s = await rig({ configured: true, service: { async send() { return { status: 'refused', reason: 'lead-management-paused' } } } })
   try {

@@ -888,10 +888,11 @@ export class LeadJournal {
       await this.#append({ type: 'card-decision', decision, expiresAt }, committed)
     }, stopEffects)
   }
-  /** Caller must await durable admission before sending a paid request or opening a round. */
-  updateBudget(event: LeadBudgetEvent, stopEffects?: () => Promise<void>): Promise<LeadBudgetLedger> {
+  /** Caller must await durable admission before sending a paid request or opening a round. `goal` is for a write that
+   * waited on something slow: once another goal has begun, it is not that one's and nothing is written. */
+  updateBudget(event: LeadBudgetEvent, stopEffects?: () => Promise<void>, goal?: string): Promise<LeadBudgetLedger> {
     return this.#budgetWrite(async () => {
-      await this.#append({ type: 'budget', event })
+      if (goal === undefined || this.#state.budget?.logicalGoalId === goal) await this.#append({ type: 'budget', event })
       return structuredClone(this.#state.budget!)
     }, stopEffects)
   }

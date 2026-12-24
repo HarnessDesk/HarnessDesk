@@ -752,10 +752,10 @@ export class LeadControls {
     const input = parseLeadSpendLimitSet(value)
     await this.options.journal.setSpendLimit(input.usdMicros, input.expectedRevision, this.options.now(), this.options.stopEffects)
     // Turned Off, an unreadable cost holds nothing more: a thread that waited on it alone goes on. The setting asks the
-    // model nothing itself, so a message left unanswered keeps its Resume. Asked again once earlier writes are in: a
-    // wait for another reason that landed meanwhile is not this one's to end.
+    // model nothing itself, so a message left unanswered keeps its Resume. Asked only once earlier writes are in: the
+    // wait may be among them, and one for another reason that landed meanwhile is not this one's to end.
     const costOnly = (state: LeadState) => state.managementReason === 'lead-budget-unknown' && !leadBudgetWorkHeld(state.budget, this.options.now()) && this.#wayOut(state) === 'resume'
-    if (input.usdMicros === null && costOnly(this.options.journal.state)) await this.options.journal.resume(undefined, false, undefined, costOnly)
+    if (input.usdMicros === null) await this.options.journal.resume(undefined, false, undefined, costOnly)
     return this.#projection()
   }) }
   /** A schedule slot redeems only a previously person-approved contract, and gets

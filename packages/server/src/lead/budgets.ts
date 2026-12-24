@@ -254,6 +254,9 @@ export class LeadBudgets implements FlowLeadGuard {
   }
   /** One read and one observation. True when a Seat's turn started or ended after the read's moment: it is not covered, so nothing is written and the caller reads again. */
   async #meter(id: string, journal: LeadJournal, last: boolean): Promise<boolean> {
+    // The journal moves on to the thread's next goal, which this goal's cost must never be charged to.
+    const current = () => journal.state.budget?.logicalGoalId === id
+    if (!current()) return false
     const runs = this.port.runs().filter(one => one.lead?.logicalGoalId === id)
     const ids = new Set(runs.flatMap(one => one.rounds.flatMap(round => round.seats)))
     const seats = this.port.seats!().filter(seat => ids.has(String(seat.id)))
@@ -263,7 +266,7 @@ export class LeadBudgets implements FlowLeadGuard {
     try { read = await this.port.usage!(journal.state.contract!.project.path, seats.length ? Math.min(...seats.map(seat => seat.openedAt)) : now, now,
       seats.map(seat => ({ runtime: String(seat.session.runtime), sessionId: String(seat.session.sessionId) }))) }
     catch { read = { samples: [], complete: false } }
-    if (this.#meteringStopped) return false
+    if (this.#meteringStopped || !current()) return false
     const raced = seats.some(seat => { const turn = this.#turns.get(seat.id); return (turn?.started ?? 0) > now || (turn?.ended ?? 0) > now })
     if (raced && !last) return true
     const windows = seats.map(seatWindowOf)
@@ -283,12 +286,12 @@ export class LeadBudgets implements FlowLeadGuard {
     const source = createHash('sha256').update(JSON.stringify(read.samples.map(sample => sample.key).sort())).digest('hex')
     await journal.updateBudget({ version: 1, type: 'observe', now, at: now, revision: budget.revision + 1,
       source: 'worker-samples', sourceIds: [source], goalId: budget.goalId!, executionIds: budget.executionIds,
-      quality: complete ? 'known' : 'unknown', usdMicros: total === null ? null : Math.min(LEAD_LIMITS.maxUsdMicros, total) })
+      quality: complete ? 'known' : 'unknown', usdMicros: total === null ? null : Math.min(LEAD_LIMITS.maxUsdMicros, total) }, undefined, id)
     // Under a limit, unknown spend stops work that can still spend. Once every run has ended, the Lead's own refusal to spend is enough.
     // The runs are read again here: one may have ended while the usage read was out.
     const live = this.port.runs().some(one => one.lead?.logicalGoalId === id && (one.state === 'running' || one.state === 'stalled'))
     const ledger = journal.state.budget!
-    if (!complete && live && !ledger.stop && !leadNoSpendLimit(ledger.caps.usdMicros)) await journal.updateBudget({ version: 1, type: 'stop', now, reason: 'unknown-spend' })
+    if (!complete && live && !ledger.stop && !leadNoSpendLimit(ledger.caps.usdMicros)) await journal.updateBudget({ version: 1, type: 'stop', now, reason: 'unknown-spend' }, undefined, id)
     return false
   }
   /** Usage monitoring belongs to the host and survives the child's exit. */
@@ -297,10 +300,10 @@ export class LeadBudgets implements FlowLeadGuard {
     if (!run?.lead) return
     const at = this.port.now(), previous = this.#turns.get(seat.id) ?? {}
     this.#turns.set(seat.id, { ...previous, ...(change === 'started' ? { started: at } : { ended: at }) })
-    const journal = this.#journals.get(run.lead.logicalGoalId)
+    const goal = run.lead.logicalGoalId, journal = this.#journals.get(goal)
     if (journal) void this.#refresh(run, journal).catch(async () => {
       // #meter handles missing usage. Other failures, such as a ledger write failing, still stop the goal.
-      if (!journal.state.budget!.stop) await journal.updateBudget({ version: 1, type: 'stop', now: at, reason: 'unknown-spend' })
+      if (!journal.state.budget!.stop) await journal.updateBudget({ version: 1, type: 'stop', now: at, reason: 'unknown-spend' }, undefined, goal)
     }).catch(() => {})
   }
   async round(run: StoredFlowExecution, roundId: string): Promise<void> {
