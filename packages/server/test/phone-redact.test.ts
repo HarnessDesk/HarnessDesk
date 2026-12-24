@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { test } from 'node:test'
-import { folderName, commandForApproval, commandTitle, scrub, scrubAnswer, scrubProjectText, scrubText, withoutAddresses, type AnswerLstat } from '../src/phone-redact.js'
+import { assignmentKeys, folderName, commandForApproval, commandTitle, scrub, scrubAnswer, scrubProjectText, scrubText, textTokens, withoutAddresses, withoutUrlCredentials, type AnswerLstat } from '../src/phone-redact.js'
 
 const cwd = '/Users/jane/proj'
 
@@ -465,3 +465,73 @@ test('an address is found by reading each character a few times, however long th
     }
   }
 })
+
+// Three more rules were each one pattern that began again at every word of a long run and read to its end: a name
+// before `=` or `:`, a link's scheme, and a link's credentials. Each is now read in one pass. The patterns as they
+// were written are kept here as the measure of what the reading must find.
+const NAME_BEFORE = /\b([a-z][a-z0-9_-]*(?:[ \t]+key)?(?:\\*["'])?(?:[ \t]|\\+[tnr])*(?:=|:(?!\/\/))[ \t]*)/gi
+const LINK_BEFORE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`)\]]+/gi
+const REGEX_BEFORE = /(?<![\w/])\/(?:\\.|[^\\/\r\n])+\/[dgimsuvy]*(?=[\s,);.\]}]|$)/g
+const PATH_BEFORE = /(?<![\w:/*)\]}])(?<!(?:^|[\s"'`(\[{<>=,;|&/])\.{1,2})(?:[A-Za-z]:\\[^\s"'`)<>{}\[\]\\/]+(?:\\[^\s"'`)<>{}\[\]\\/]+)+|~\/[^\s"'`)<>{}\[\]\\/]+(?:\/[^\s"'`)<>{}\[\]\\/]+)*|\/(?:[^\s"'`)<>{}\[\]\\/]+\/)+[^\s"'`)<>{}\[\]\\/]+)/g
+const TOKEN_BEFORE = new RegExp(`${LINK_BEFORE.source}|${REGEX_BEFORE.source}|${PATH_BEFORE.source}`, 'gi')
+const CREDENTIALS_BEFORE = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi
+
+/** Many short texts made of the pieces these rules turn on, the same ones at every run. */
+const madeTexts = (count: number): string[] => {
+  const pieces = ['a', 'n', 't', 'r', 'k', 'key', 'KEY', 'e', 'y', 'Z', '0', '9', '_', '-', '.', '+', '\\', '\\\\', '"', "'", '`', '=', ':', '/', '//', '://', ' ', '  ', '\t', '\n', '\r\n', '@', '#', '?',
+    '(', ')', '[', ']', '{', '}', '<', '>', '*', ',', ';', '~', '~/', 'C:\\', 'http', 'https', 'ssh', 'password', 'Cookie', 'token', 'x', 'é', '\u00a0', '\u2028', 'g', 'i', '|', '&', '!',
+    '/a/b', '/srv', 'ab://', 'u@h', 'a://b@', '://x', 'k=', 'n:']
+  let seed = 0x9e3779b9
+  const next = (): number => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+  return Array.from({ length: count }, () => Array.from({ length: 1 + Math.floor(next() * 22) }, () => pieces[Math.floor(next() * pieces.length)]!).join(''))
+}
+const WRITTEN = [
+  'password=hunter2', 'api key: abc', 'api  key = abc', 'x-api-key=abc', '9-api-key=abc', '9a_b-token: x', '"password":"x"', '\\"password\\"\\t:\\"x\\"', 'printf \'GET /\\r\\nCookie: sid=abc\'', 'a\\n\\n\\n=b', 'a\\n key=b',
+  'see https://example.com/a/b?c=d and ssh://git@example.com/repo.git', 'https://dev:hunter2@example.com/x', 'a://b@c d://e@f', 'x-http://host/a', 'http:// nothing', 'a.b+c-d://e', '9http://x', '_http://x', 'http://://',
+  'at /srv/app/server.log and ~/notes/today.md', 'replace(/a\\/b/g, "x") then /v1/orders/42', 'C:\\Users\\jane\\proj\\a.ts', 'time: 10:30', 'url: http://example.com', 'key=', ':', '=', '', 'a:// b', 'a://b://c://d@e',
+]
+const namesOf = (matches: Iterable<{ index: number; 0?: string; prefix?: string }>): [number, string][] => [...matches].map(one => [one.index, one.prefix ?? one[0]!])
+const tokensOf = (matches: Iterable<{ index: number; 0?: string; token?: string }>): [number, string][] => [...matches].map(one => [one.index, one.token ?? one[0]!])
+
+test('a name, a link and a link’s credentials are found as the patterns found them', () => {
+  const texts = [...WRITTEN, ...madeTexts(30_000)]
+  for (const text of texts) {
+    assert.deepEqual(namesOf(assignmentKeys(text)), namesOf(text.matchAll(NAME_BEFORE)), `names in ${JSON.stringify(text)}`)
+    assert.deepEqual(tokensOf(textTokens(text)), tokensOf(text.matchAll(TOKEN_BEFORE)), `tokens in ${JSON.stringify(text)}`)
+    const edits: [number, number, number][] = [], expected: [number, number, number][] = []
+    const before = text.replace(CREDENTIALS_BEFORE, (match: string, scheme: string, at: number) => { expected.push([at, at + match.length, scheme.length + 2]); return `${scheme}…@` })
+    assert.equal(withoutUrlCredentials(text, (from, to, size) => edits.push([from, to, size])), before, `credentials in ${JSON.stringify(text)}`)
+    assert.deepEqual(edits, expected, `edits in ${JSON.stringify(text)}`)
+  }
+  // The made texts do reach the rules: a test that compared nothing with nothing would pass too.
+  const found = (count: (text: string) => number): number => texts.reduce((sum, text) => sum + count(text), 0)
+  const reach = [found(text => [...text.matchAll(NAME_BEFORE)].length), found(text => [...text.matchAll(TOKEN_BEFORE)].length), found(text => [...text.matchAll(CREDENTIALS_BEFORE)].length)]
+  assert.ok(reach[0]! > 5000 && reach[1]! > 5000 && reach[2]! > 500, `names, tokens, credentials found: ${reach.join(', ')}`)
+})
+
+test('a name, a link and a link’s credentials are read in work that grows with the text, not with its square', () => {
+  const runs = [
+    ['words joined by hyphens', (n: number) => 'a-'.repeat(n / 2)], ['words joined by dots', (n: number) => 'a.'.repeat(n / 2)], ['words joined by plus signs', (n: number) => 'a+'.repeat(n / 2)],
+    ['line breaks written out', (n: number) => `a${'\\n'.repeat(n / 2)}`], ['tabs written out with spaces', (n: number) => `a${'\\t '.repeat(n / 3)}`], ['backslashes', (n: number) => `a${'\\'.repeat(n)}`],
+    ['one long word', (n: number) => 'x'.repeat(n)], ['a long scheme and no link', (n: number) => `${'a.'.repeat(n / 2)}://`], ['links with nobody in them', (n: number) => 'a://b '.repeat(n / 6)],
+    ['a long scheme and then credentials', (n: number) => `${'a-'.repeat(n / 2)}://user@host`], ['schemes in a row', (n: number) => 'a://'.repeat(n / 4)], ['many names', (n: number) => 'port=1 '.repeat(n / 7)],
+    ['spaces', (n: number) => `a${' '.repeat(n)}`], ['many links', (n: number) => 'https://example.com/a '.repeat(n / 22)],
+  ] as const
+  const counted = { names: 0, tokens: 0, credentials: 0 }
+  for (const [what, make] of runs) {
+    for (const n of [20_000, 200_000]) {
+      const text = make(n)
+      const names = { steps: 0 }, tokens = { steps: 0 }, credentials = { steps: 0 }
+      for (const _ of assignmentKeys(text, names)) { /* read to the end */ }
+      for (const _ of textTokens(text, tokens)) { /* read to the end */ }
+      withoutUrlCredentials(text, undefined, credentials)
+      for (const [rule, work] of [['names', names], ['tokens', tokens], ['credentials', credentials]] as const) {
+        assert.ok(work.steps <= 6 * (text.length + 16), `${rule}, ${what}, ${text.length} characters: ${work.steps} steps`)
+        counted[rule] = Math.max(counted[rule], work.steps / text.length)
+      }
+    }
+  }
+  // And the steps are counted: somewhere each rule read most of a text.
+  for (const [rule, most] of Object.entries(counted)) assert.ok(most >= 0.5, `${rule}: at most ${most} steps a character were counted`)
+})
+
