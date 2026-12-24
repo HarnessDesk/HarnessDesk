@@ -35,6 +35,8 @@ export interface EndpointDeps {
   now(): number
   readonly handshakeMs?: number
   readonly authMs?: number
+  /** How long a removal waits for its words to go out, and then for the phone's socket to end (`removed`). */
+  readonly removedMs?: { readonly say?: number; readonly gone?: number }
   readonly maxInFlight?: number
   /**
    * Set for a phone on the relay: the device the account linked to this desk. A phone that proves a different key is
@@ -64,6 +66,12 @@ export interface EndpointTransport {
   pressure?(): number
   /** The largest sealed frame this transport carries without closing; 1 MiB when absent. */
   maxFrameBytes?(): number
+  /**
+   * Asked after `close`: resolves once the far end is known to have gone. Nearby that is the socket's own end;
+   * through the relay it is the relay's word that the phone's socket ended, which comes after the phone was sent
+   * what the desk had sent it. A transport without it is taken as gone the moment it is closed.
+   */
+  gone?(): Promise<void>
 }
 
 /** The media lane's own budget, apart from the JSON lane's: frames being sealed, and what the transport may hold. */
@@ -82,6 +90,11 @@ export class PhoneCallError extends Error {
 
 type Stage = 'hello' | 'auth' | 'open' | 'closed'
 
+/** How long a removed phone's last words may wait behind what is already on its way out, before its socket closes anyway. */
+const SAY_REMOVED_MS = 1_000
+/** How long a removal waits to hear that the phone's socket has ended, before what follows it goes ahead anyway. */
+const REMOVED_GONE_MS = 2_000
+
 /**
  * One phone's encrypted session with this desk, the same over the LAN socket and the relay.
  * The first frame is the handshake, the first message inside it proves who the phone is, and nothing else is
@@ -93,6 +106,8 @@ export class PhoneEndpoint {
   #device: Device | null = null
   #queue: Promise<void> = Promise.resolve()
   #outbound: Promise<void> = Promise.resolve()
+  /** Set the moment this phone is removed: nothing more is taken for it or sent to it but the words that say so. */
+  #removed = false
   #timer: ReturnType<typeof setTimeout> | null = null
   #liveFrom = 0
   readonly #requests = new Set<Promise<void>>()
@@ -127,7 +142,7 @@ export class PhoneEndpoint {
 
   /** A new event for this phone, if it is signed in and allowed to hear the topic. */
   deliver(event: RingEvent): void {
-    if (this.#stage !== 'open' || event.seq <= this.#liveFrom) return
+    if (this.#stage !== 'open' || this.#removed || event.seq <= this.#liveFrom) return
     this.#sendEvent(event)
   }
 
@@ -141,7 +156,7 @@ export class PhoneEndpoint {
   sendMedia(body: Uint8Array): boolean {
     const session = this.#session
     const pressure = this.transport.pressure
-    if (this.#stage !== 'open' || !session || !pressure) return false
+    if (this.#stage !== 'open' || this.#removed || !session || !pressure) return false
     const limit = Math.min(this.transport.maxFrameBytes?.() ?? DEFAULT_MAX_FRAME, DEFAULT_MAX_FRAME)
     if (body.byteLength + SEALED_OVERHEAD > limit) return false
     if (pressure.call(this.transport) + body.byteLength + SEALED_OVERHEAD > MEDIA_PRESSURE_LIMIT) return false
@@ -149,7 +164,7 @@ export class PhoneEndpoint {
     // Copied now: the caller may reuse its buffer before this frame's turn.
     const plain = new Uint8Array(body)
     this.#outbound = this.#outbound.then(async () => {
-      if (this.closed) return
+      if (this.closed || this.#removed) return
       // Checked again in the frame's turn, before it takes a counter: what went ahead of it may still be waiting.
       if (pressure.call(this.transport) + plain.byteLength + SEALED_OVERHEAD > MEDIA_PRESSURE_LIMIT) return
       const frame = await session.seal(plain, KIND_MEDIA)
@@ -160,8 +175,50 @@ export class PhoneEndpoint {
     return true
   }
 
-  /** End the session with a code the phone understands (4423: this phone was removed). */
+  /** End the session with a code the phone understands. */
   kick(code: number, reason: string): void { this.#close(code, reason) }
+
+  /**
+   * End the session of a phone the desk removed. It is told first, in the desk's own sealed words (the message a
+   * removed phone gets when it signs in again), and then the socket closes with the same code, 4423. A close code
+   * alone is only as good as the route it came by: a relay closes a phone's socket with codes of its own, so a phone
+   * that came through one cannot take 4423 for the desk's word, and could only say that it is no longer linked.
+   *
+   * The words go behind whatever is already on its way to the phone, for at most `SAY_REMOVED_MS`. The close does not
+   * wait longer, and it comes with or without them. They are not weighed against the send budget: a phone that is
+   * owed too much to take one more message is still closed as removed, not as sent too much.
+   *
+   * It then waits, for at most `REMOVED_GONE_MS`, until the phone's socket is known to have ended. What follows a
+   * removal is the account's unlink, which makes the relay end that socket itself, with its own close and no words:
+   * sent too soon it can overtake the desk's. Waiting for the end is what keeps the order, on any line.
+   */
+  async removed(): Promise<void> {
+    if (this.closed) return
+    // From here on it is served nothing: what was waiting its turn to go is dropped in that turn, before it takes a
+    // counter, so the words below are the next thing the phone reads and nothing of the desk's follows a removal.
+    this.#removed = true
+    const session = this.#session
+    const reason = 'this phone was removed'
+    const within = async (work: Promise<void>, ms: number): Promise<void> => {
+      let timer: NodeJS.Timeout | undefined
+      await Promise.race([work, new Promise<void>(resolve => { timer = setTimeout(resolve, ms); timer.unref() })])
+      clearTimeout(timer)
+    }
+    if (this.#stage === 'open' && session) {
+      const plain = utf8(JSON.stringify({ t: 'error', code: CloseCode.REVOKED, message: reason, reason: 'removed' }))
+      const said = this.#outbound.then(async () => {
+        if (this.closed) return
+        const frame = await session.seal(plain)
+        if (!this.closed) this.transport.send(frame)
+      }).catch(() => {})
+      this.#outbound = said
+      await within(said, this.deps.removedMs?.say ?? SAY_REMOVED_MS)
+    }
+    if (this.closed) return
+    this.#close(CloseCode.REVOKED, reason)
+    const gone = this.transport.gone?.()
+    if (gone) await within(gone.catch(() => {}), this.deps.removedMs?.gone ?? REMOVED_GONE_MS)
+  }
 
   async idle(): Promise<void> { await this.#queue; await Promise.allSettled([...this.#requests]); await this.#outbound }
 
@@ -313,12 +370,12 @@ export class PhoneEndpoint {
 
   async #send(message: unknown): Promise<void> {
     const session = this.#session
-    if (this.closed || !session) return
+    if (this.closed || this.#removed || !session) return
     try {
       const plain = utf8(JSON.stringify(message))
       if (!this.#sendBudget.take(plain.byteLength)) return this.#close(CloseCode.RATE_LIMITED, 'too much to send')
       const send = this.#outbound.then(async () => {
-        if (this.closed) return
+        if (this.closed || this.#removed) return
         const frame = await session.seal(plain)
         if (!this.closed && this.transport.send(frame) === false) this.#close(CloseCode.RATE_LIMITED, 'too much to send')
       }).catch(error => this.#fail(error)).finally(() => this.#sendBudget.release(plain.byteLength))

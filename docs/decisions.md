@@ -10975,3 +10975,44 @@ by passing through that one.
 - **Rejected:** a `readOnly` refusal code. The link refuses a phone without the
   tier before the host sees the call, so the host has nothing to answer.
 - **Not yet:** merging from a phone. The merge stays at the desk.
+
+## A removed phone is told in the desk's own words — 2026-12-23
+
+Removing a phone at the desk closed its open session with code 4423 and said
+nothing else. Nearby that is enough: the socket is the desk's own, so the code
+is the desk's word, and the phone says "This phone was removed". Through the
+relay it is not. A relay closes a phone's socket with codes of its own, and a
+phone that took 4423 from that route as the desk's word would be taking the
+relay's. So it could only say that it was no longer linked, and it went on
+trying a computer that would never answer it again.
+
+- **The desk says it before it closes.** A session that is signed in gets the
+  sealed `error` message with `reason: 'removed'`, the same message a removed
+  phone already gets when it signs in again, and then the close with 4423. The
+  message is end to end, so no route can say it for the desk.
+- **Nothing else is sent from that moment.** What was waiting its turn to go
+  to that phone is dropped, and nothing more is taken for it, so the words
+  are the next thing it reads: a removed phone is not served for the second
+  the close may take.
+- **The close never waits on the words for long.** They go behind the one
+  frame that may already be on its way for at most a second, and are not
+  weighed against the send budget. A phone that cannot take them is still
+  closed as removed.
+- **The account's unlink comes after, and waits for the socket to end.** The
+  unlink makes the relay end the phone's socket itself, with its own close and
+  no words. Sent as soon as the desk's words were written, it could overtake
+  them: a test with an account that unlinks at once showed the phone hearing
+  the relay's close first. So `revoke` returns only when the phone's socket is
+  known to have ended, by the socket's own end nearby and by the relay's
+  `gone` through the relay, which the relay already sends for a socket the
+  desk closed. It waits two seconds at most; a relay that never says it, or a
+  phone that never answers the close, does not hold the removal.
+- **Rejected:** a fixed pause before the unlink. It guesses how long a line
+  takes, and is too long on a good one and too short on a bad one.
+- **It is not a refusal.** The desk's own removal is not recorded in the list
+  of sign-ins it refused; that list is for phones that came and were turned
+  away.
+- **Rejected:** a new message for it. The phone already reads this one, and a
+  second way to say the same thing is a second thing to keep in step with the
+  app.
+

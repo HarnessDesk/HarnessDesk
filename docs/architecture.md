@@ -1300,7 +1300,15 @@ account that names no relay token leaves the link off (`RelayUnavailableError`).
 (nearby or through the account), and `phone/pairing` adds an account invite
 when it can make one and the link is still trying. A phone removed on the desk is
 refused at once; its account link is removed when the account can be reached
-(`relay-unlinks.json`, saved before the phone is removed).
+(`relay-unlinks.json`, saved before the phone is removed). A session the phone
+has open is told so first, in the desk's sealed `error` message with `reason:
+'removed'`, and then closed with 4423, on either route: through the relay a
+close code alone is not the desk's word (`removed` in
+`packages/phone-link/src/endpoint.ts`). The account's unlink is sent after
+that: the removal waits, for at most two seconds, until the phone's socket is
+known to have ended (the socket's own end nearby, the relay's `gone` through
+the relay), because the unlink makes the relay end that socket itself, with a
+close of its own and no words.
 
 A fourth tier, `screen`, lets a phone use one of this computer's app windows
 ([phone screen](phone-screen.md)). It is never a default: the person grants it
