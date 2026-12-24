@@ -74,6 +74,8 @@ test('two texts are sealed under two nonces, whatever the random source gives', 
   assert.ok(fixed.mock.callCount() >= texts.length, 'the random source was the fixed one')
   assert.equal(new Set(sealed.map(nonceOf)).size, texts.length)
   assert.deepEqual(sealed.map(blob => cipher.decrypt(blob)), texts)
+  // Worked out apart from this code: HKDF-SHA256 of the key for this use, then HMAC-SHA256 of 32 random bytes and the text.
+  assert.equal(nonceOf(sealed[3]!), '49f72e8ee9a9bd32b9e2b305')
   // Another key gives another nonce, so it is made from a secret and says nothing about the text.
   assert.notEqual(nonceOf(hostKeyCipher(Buffer.alloc(32, 8)).encrypt('a')), nonceOf(sealed[1]!))
   t.mock.restoreAll()

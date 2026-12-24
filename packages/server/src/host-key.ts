@@ -104,8 +104,9 @@ const NONCE_KEY_USE = 'harnessdesk host seal nonce 1'
 /**
  * AES-256-GCM under the unlocked key. A changed or foreign blob does not decrypt.
  *
- * The nonce is made from fresh random bytes and the text, under a key derived for that alone, so two texts have two
- * nonces whatever the random bytes are. It is kept in the blob, so opening one does not depend on how it was made.
+ * The nonce is made from fresh random bytes and the text, under a key derived for that alone. So two texts do not share
+ * one because the random bytes repeat: only by chance, as likely as for any two random nonces. It is kept in the blob,
+ * so opening one does not depend on how it was made.
  */
 export const hostKeyCipher = (key: Buffer): CredentialCipher => {
   const nonceKey = Buffer.from(hkdfSync('sha256', key, Buffer.alloc(0), NONCE_KEY_USE, KEY_BYTES))
