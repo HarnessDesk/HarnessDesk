@@ -291,18 +291,23 @@ export class PhoneEndpoint {
       if (!device) return this.#refuse(CloseCode.UNAUTHORIZED, 'unknown phone', 'not-paired')
       const proven = await verifyEd25519(fromB64u(device.pub), fromB64u(parsed.data.sig), handshakeDeviceMessage(th))
       if (!proven) return this.#refuse(CloseCode.UNAUTHORIZED, 'bad signature', 'unknown-key')
+      const wrongWay = (one: Device) => this.deps.nearby === true && kindOf(one) !== 'phone'
       // Not told it is unpaired: its key is still good the way it is meant to come in.
-      if (this.deps.nearby && kindOf(device) !== 'phone') return this.#refuse(CloseCode.UNAUTHORIZED, 'this device comes in through the account only')
+      const turnAway = () => this.#refuse(CloseCode.UNAUTHORIZED, 'this device comes in through the account only')
+      if (wrongWay(device)) return turnAway()
       await registry.touch(id, this.deps.now())
       if (this.closed) return
       const now = registry.get(id)
       // Removed while it was signing in, when there was no open session yet for the removal to tell: the answer it
       // would have had a moment later.
       if (!now) return this.#refuse(CloseCode.REVOKED, 'this device was removed', 'removed')
+      // Let in again meanwhile, it is what the desk holds now, whose key is the one proven above: its kind, its tiers
+      // and its push key are that pairing's, as they would be had it signed in a moment later.
+      if (wrongWay(now)) return turnAway()
       this.#device = now
       this.#signedIn()
       // The push key rides every sign-in too, so a phone paired before it kept one, or one that lost it, has it again.
-      await this.#send({ t: 'auth.ok', ...(this.#hears(now) ? { pushKey: device.pushKey, kid: device.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq } : {}), ...this.#held(now) })
+      await this.#send({ t: 'auth.ok', ...(this.#hears(now) ? { pushKey: now.pushKey, kid: now.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq } : {}), ...this.#held(now) })
       return
     }
     const devicePub = fromB64u(parsed.data.devicePub)

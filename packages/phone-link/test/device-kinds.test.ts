@@ -685,6 +685,39 @@ describe('a browser or an assistant on the link', () => {
     }
   })
 
+  test('one that is let in again while it is signing in comes in as what the desk holds now', async t => {
+    await start()
+    const { touch } = DeviceRegistry.prototype
+    /** A phone signing in on this network, let in again as `change` says before its sign-in is through. */
+    const letInAgain = async (change: (held: Device) => Device, remove: boolean) => {
+      const { sim } = await enroll('phone')
+      await allowNext()
+      await sim.next(m => m.t === 'enroll.ok')
+      sim.close()
+      let release = () => {}, asked = () => {}
+      const gate = new Promise<void>(resolve => { release = resolve }), signing = new Promise<void>(resolve => { asked = resolve })
+      const held = t.mock.method(DeviceRegistry.prototype, 'touch', async function (this: DeviceRegistry, ...args: Parameters<typeof touch>) { asked(); await gate; return touch.apply(this, args) })
+      const back = await PhoneSim.create(sim.key)
+      await connect(back, sim.offer!.deskPub, 'nearby')
+      await back.auth()
+      await signing
+      const before = service.registry.get(sim.id)!
+      if (remove) await service.registry.revoke(sim.id, Date.now())
+      await service.registry.add(change(before))
+      release()
+      held.mock.restore()
+      return back
+    }
+    // The key its notifications are sealed with from now on, not the one it was let in with before.
+    const phone = await letInAgain(held => ({ ...held, createdAt: held.createdAt + 1, pushKey: b64u(new Uint8Array(32).fill(7)), kid: 2 }), false)
+    const ok = await phone.next(m => m.t === 'auth.ok')
+    assert.deepEqual([ok.pushKey, ok.kid], [b64u(new Uint8Array(32).fill(7)), 2])
+    phone.close()
+    // Another kind now, which has no way in from this network.
+    const other = await letInAgain(held => ({ ...held, kind: 'assistant', tiers: ['read'], createdAt: held.createdAt + 1 }), true)
+    assert.deepEqual(await other.closedWith(), { code: CloseCode.UNAUTHORIZED, reason: 'this device comes in through the account only' })
+  })
+
   test('a device of a kind this build does not know is not let in, and is not told it is unpaired', async () => {
     await start()
     const { sim } = await enroll('phone')
