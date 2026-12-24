@@ -123,7 +123,7 @@ test('recorded work accounts for the different static and dev worker counts', ()
 test('the browser matrix is the planner\'s shards, numbered from one, and the job names the count it was dealt', () => {
   const job = workflow.match(/ui-system-browser:[\s\S]*?(?=\n  [\w-]+:\n)/)?.[0] ?? ''
   assert.match(job, /shard:\s*\$\{\{\s*fromJSON\(needs\.changes\.outputs\.shards\)\s*\}\}/, 'the matrix is the list the planner printed')
-  assert.match(job, /ci-browser-shards\.mjs \$\{\{ matrix\.shard \}\}\/\$\{\{ needs\.changes\.outputs\.shard_count \}\}/, 'each shard deals against the same count')
+  assert.match(job, /ci-browser-shards\.mjs \$\{\{ matrix\.shard\.index \}\}\/\$\{\{ needs\.changes\.outputs\.shard_count \}\}/, 'each shard deals against the same count')
 })
 
 for (const matrix of ['full', 'pr']) {
@@ -138,14 +138,36 @@ for (const matrix of ['full', 'pr']) {
   })
 }
 
-test('the deal is longest first onto the lightest shard, and the same every time', () => {
-  const seconds = { a: 9, b: 8, c: 7, d: 6, e: 5, f: 4, g: 3 }
-  const specs = Object.keys(seconds)
-  const dealt = plan(specs, seconds, 3)
-  // a, b, c take one shard each; d joins the lightest (c's), e the next (b's), f the next (a's); g finds all three level and takes the first.
-  assert.deepEqual(dealt.map(shard => shard.specs), [['a', 'f', 'g'], ['b', 'e'], ['c', 'd']])
-  assert.deepEqual(dealt.map(shard => shard.load), [16, 13, 13])
-  assert.deepEqual(plan([...specs].reverse(), seconds, 3), dealt)
+test('specs of one topic stay together, and the deal is the same every time', () => {
+  const seconds = { 'team-a.spec.ts': 10, 'flow-a.spec.ts': 10, 'team-b.spec.ts': 10, 'flow-b.spec.ts': 10 }
+  const dealt = plan(Object.keys(seconds), seconds, 2)
+  assert.deepEqual(dealt, [
+    { name: 'Teams', load: 20, specs: ['team-a.spec.ts', 'team-b.spec.ts'] },
+    { name: 'Flows and runs', load: 20, specs: ['flow-a.spec.ts', 'flow-b.spec.ts'] },
+  ])
+  assert.deepEqual(plan(Object.keys(seconds).reverse(), seconds, 2), dealt)
+})
+
+test('every shard has a name of its own that says what it runs, and never its position', () => {
+  const specs = specFiles(root)
+  for (const matrix of ['full', 'pr']) for (let count = 1; count <= MAX_SHARDS; count += 1) {
+    const names = plan(specs, recordedSeconds(root, matrix), count).map(shard => shard.name)
+    assert.equal(new Set(names).size, count, `${matrix}/${count}: ${names.join(' | ')}`)
+    for (const name of names) assert.match(name, /^[A-Z][a-z]+[A-Za-z ,]*(?:: [a-z0-9 ]+)?$/, `${matrix}/${count}`)
+  }
+  const split = plan(['team-a.spec.ts', 'team-b.spec.ts'], { 'team-a.spec.ts': 5, 'team-b.spec.ts': 5 }, 2)
+  assert.deepEqual(split.map(shard => shard.name), ['Teams: team a', 'Teams: team b'])
+  const alike = plan(['frame-contract-sidebar.spec.ts', 'sidebar.spec.ts'], {}, 2)
+  assert.notEqual(alike[0].name, alike[1].name)
+  assert.deepEqual(plan([], {}, 0), [])
+})
+
+test('our own idle machines add shards; the hosted share stays at its cap', () => {
+  const specs = specFiles(root)
+  const seconds = recordedSeconds(root, 'pr')
+  assert.equal(shardCount(specs, seconds, { matrix: 'pr', extra: 3 }), 15)
+  assert.equal(shardCount(specs, seconds, { matrix: 'pr', extra: 99 }), MAX_SHARDS)
+  assert.equal(shardCount(['a'], { a: 5000 }, { matrix: 'pr', extra: 3 }), 1)
 })
 
 test('a spec nobody has timed yet still runs, counted as a typical one', () => {
@@ -187,7 +209,7 @@ test('the refresh reads the list reporter: a spec is the sum of its tests, the m
 
 test('the refresh counts only shard jobs in a prefixed run log', () => {
   const log = [
-    'UI system browser integration shard 2/16\tRun browser specs\t2026-10-07T17:43:56Z \u001b[32m  ✓\u001b[39m    1 e2e/ui-system/alpha.spec.ts:12:3 › one (11.2s)',
+    'Browser tests: Teams, Lead\tRun browser specs\t2026-10-07T17:43:56Z \u001b[32m  ✓\u001b[39m    1 e2e/ui-system/alpha.spec.ts:12:3 › one (11.2s)',
     'UI system pages\tTry the build\t2026-10-07T17:44:07Z   ✓    1 e2e/ui-system/alpha.spec.ts:12:3 › one (20.0s)',
     'UI system pages\tTry the build\t2026-10-07T17:44:12Z   -    2 e2e/ui-system/build-only.spec.ts:5:1 › skipped',
   ].join('\n')
