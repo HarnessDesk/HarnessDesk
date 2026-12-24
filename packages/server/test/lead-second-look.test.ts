@@ -245,6 +245,17 @@ test('a second look opens no round once the goal’s deadline has passed', async
   assert.deepEqual([stored.state, stored.rounds.length], ['settled', 1])
 })
 
+test('nor does one that only writes to the worker', async t => {
+  const { leadRig } = await import('./fixtures/lead.js')
+  const s = await leadRig(t, 'recipe-2', { realAcceptance: true }), run = await s.start()
+  Object.assign(s.budgets.port, { deadlinePassed: (id: string) => id === s.journal.state.budget!.logicalGoalId })
+  await assert.rejects(s.budgets.claimSecondLook(s.journal, run.id, leadSecondLookKey(input().stop)), /lead-second-look-not-approved/)
+  assert.deepEqual([s.journal.state.secondLooks.length, s.journal.state.budget!.stop], [0, null])
+  Object.assign(s.budgets.port, { deadlinePassed: () => false })
+  await s.budgets.claimSecondLook(s.journal, run.id, leadSecondLookKey(input().stop))
+  assert.equal(s.journal.state.secondLooks.length, 1)
+})
+
 test('an uncapped second look can retry a cleared blocker despite stale worker usage', () => {
   const base = input()
   const candidate = { ...base, budget: { ...base.budget, caps: { ...base.budget.caps, usdMicros: LEAD_LIMITS.maxUsdMicros },

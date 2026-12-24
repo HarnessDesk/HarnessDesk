@@ -429,11 +429,12 @@ export class PhoneEndpoint {
     if (!device.tiers.includes(tier)) return void refuse('tierNotGranted', `${called} was not allowed to do that.`)
     // The person may remove the device, or take back what it may read, while the call runs or while its answer waits
     // behind others to be sent: the answer goes to neither. What a call did rather than read is done by then, and is
-    // said to a device that may still do anything here. A sign-in's answer carries a page and a code: it is read too.
+    // said to a device that may still do anything here. A sign-in's answer carries a page and a code, and one about
+    // the screen names what is open there: those are read too.
     const withheld = () => {
       const now = this.deps.registry.get(device.id)
       if (!now) return refusal('revoked', `${called} was removed.`)
-      return (tier === 'read' || tier === 'signIn' ? now.tiers.includes(tier) : now.tiers.length > 0) ? null : refusal('tierNotGranted', `${called} was not allowed to do that.`)
+      return (tier === 'run' || tier === 'answer' ? now.tiers.length > 0 : now.tiers.includes(tier)) ? null : refusal('tierNotGranted', `${called} was not allowed to do that.`)
     }
     try {
       const result = await this.deps.call(method, params, device)

@@ -5678,7 +5678,7 @@ export class Host {
           if (!authorized()) return
           if (decision.action === 'restart') await this.#flows.restartLeadStopped(runId, decision.key)
           else {
-            await journal.secondLookAttempt(runId, decision.key, Date.now())
+            await this.#leadBudgets.claimSecondLook(journal, runId, decision.key)
             if (!authorized() || leadBudgetWorkHeld(journal.state.budget, Date.now())) return
             await this.call('turn/steer', { runtime: runtimeId(seat!.session.runtime), sessionId: makeSessionId(seat!.session.sessionId),
               input: [{ type: 'text', text: `From the desk: ${decision.message}` }], relayed: true })

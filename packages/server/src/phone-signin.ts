@@ -41,6 +41,8 @@ const CHECK_DEADLINE_MS = 20_000
 const CHECK_READS = 3
 /** How often an agent is asked again during one sign-in because its account moved. One that never rests cannot say. */
 const ASKED_AGAIN_LIMIT = 10
+/** How long an agent's answer serves the code that was sent back while it was given. */
+const ANSWER_HOLDS_MS = 30_000
 const CODE_SHOWN_LIMIT = 64
 const FLOWS_KEPT = 64
 const URL_LIMIT = 8_192
@@ -119,8 +121,10 @@ interface Attempt {
   asking: Promise<void> | null
   /** How often it was asked again. */
   askedAgain: number
-  /** The last code was sent back because the agent had not answered yet. The next one goes by that answer. */
+  /** The last code was sent back because the agent had not answered yet. The next one goes by that answer, while it is new. */
   sentBack: boolean
+  /** When the agent last answered such a question. */
+  answeredAt: number
   timer: ReturnType<typeof setTimeout> | null
   /** Why it was refused before it began; `start` answers with this instead of an attempt. */
   refused?: Refused
@@ -139,6 +143,9 @@ const notAllowed = (): Error => Object.assign(new Error('This phone was not allo
 /** A way a phone can finish: the code is typed on any device, or the adapter says its page may be opened on another. */
 export const finishesOnPhone = (method: AuthMethod): boolean =>
   method.flow === 'deviceCode' || (method.flow === 'browser' && method.anyDevice === true)
+
+/** An agent that has not said whether it is signed in, and was not refused for want of it either. */
+const saysNeither = (status: AccountStatus): boolean => status.unchecked === true || (status.unasked === true && !status.refusal)
 
 /** The vendor's page as a phone may open it: https, with nothing in it that signs in by itself. */
 const pageOf = (url: string | undefined): string | null => {
@@ -294,8 +301,10 @@ export class PhoneSignIns {
     const phone = this.#caller(params.phone)
     const attempt = this.#own(params.id, phone)
     // Not every agent says that its account moved: one signed in at a terminal meanwhile may not. So it is asked before
-    // every code.
-    if (attempt?.takesCode && attempt.endedAt === null && attempt.step === 'open' && !attempt.sentBack) void this.#askAgain(attempt, false)
+    // every code. A code sent back while a slow one was answering goes by that answer, or it would be sent back for ever,
+    // but not by one from minutes ago.
+    const answered = attempt?.sentBack === true && this.#now() - attempt.answeredAt < ANSWER_HOLDS_MS
+    if (attempt?.takesCode && attempt.endedAt === null && attempt.step === 'open' && !answered) void this.#askAgain(attempt, false)
     if (attempt?.asking) {
       await within(attempt.asking, this.ports.startAnswerMs ?? START_ANSWER_MS).catch(() => {})
       this.#caller(params.phone)
@@ -405,6 +414,7 @@ export class PhoneSignIns {
     const ask = async (): Promise<void> => {
       const status = await (!moved || attempt.askedAgain++ < ASKED_AGAIN_LIMIT ? within(this.#check(attempt), CHECK_DEADLINE_MS).catch(() => null) : null)
       attempt.asking = null
+      attempt.answeredAt = this.#now()
       if (!this.#stillOpen(attempt)) return
       if (!status || status.unchecked) return this.#end(attempt, 'failed', this.#unsaid(attempt.runtime), true)
       if (status.accounts.length > 0) return this.#end(attempt, 'done', undefined, true)
@@ -455,7 +465,7 @@ export class PhoneSignIns {
     const settled = new Promise<void>(resolve => { settle = resolve })
     const attempt: Attempt = {
       id: randomBytes(16).toString('hex'), runtime, phone, way, expiresAt: this.#now() + waitMs, step: 'starting', loginId: null, stop: null,
-      takesCode: false, codeRefused: false, endedAt: null, early: new Map(), moved: false, asking: null, askedAgain: 0, sentBack: false, timer: null, settled, settle,
+      takesCode: false, codeRefused: false, endedAt: null, early: new Map(), moved: false, asking: null, askedAgain: 0, sentBack: false, answeredAt: 0, timer: null, settled, settle,
     }
     attempt.timer = setTimeout(() => void this.#end(attempt, 'failed', 'This sign-in ran out of time.', true), waitMs)
     attempt.timer.unref?.()
@@ -567,7 +577,7 @@ export class PhoneSignIns {
         if (!ask || !known.resting) throw error
         return null
       })
-      if (first && !first.unchecked) return first
+      if (first && !saysNeither(first)) return first
       if (!ask || !known.resting) return first
       await this.ports.ensureStarted(known.runtime)
       return this.ports.account(known.runtime)
@@ -583,7 +593,7 @@ export class PhoneSignIns {
     if (known.unavailable) return 'unavailable'
     if (!known.tracked) return 'untracked'
     if (this.ports.needsSignIn(known.runtime)) return 'needed'
-    if (!status || status.unchecked) return 'unknown'
+    if (!status || saysNeither(status)) return 'unknown'
     if (status.accounts.length > 0) return 'signedIn'
     return status.signInMethods.length > 0 || status.refusal ? 'needed' : 'unknown'
   }

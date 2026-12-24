@@ -90,6 +90,9 @@ test('a status command that fails, or says neither, is no proof that nobody is s
     ['', 1, true], ['could not read the keychain', 1, true], ['{"error":"offline"}', 1, true], ['', 0, true], ['{"error":"offline"}', 0, true],
     // A failure that names somebody is not believed either way.
     ['{"loggedIn":true,"email":"dev@example.com"}', 1, true],
+    // Words about the asking are not words about the sign-in.
+    ['Could not determine whether you are logged in', 1, true], ["Couldn't confirm that you are signed in", 1, true], ['Could not check if you are logged out', 1, true],
+    ['You are not currently logged in.', 1, undefined], ["You aren't signed in", 0, undefined], ['You were logged out', 1, undefined],
     ['{"loggedIn":false}', 1, undefined], ['Not logged in', 0, undefined], ['Not logged in', 1, undefined], ['{"isAuthenticated":false}', 1, undefined],
   ] as const) {
     const status = await says(out, code).status()

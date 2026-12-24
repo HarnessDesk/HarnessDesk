@@ -20,7 +20,7 @@ import { PhoneSim } from '../src/sim.js'
  */
 
 const policy: PhonePolicy = {
-  methods: { 'work/read': 'read', 'work/start': 'run', 'work/answer': 'answer', 'agent/signin': 'signIn', 'self/remove': 'read' },
+  methods: { 'work/read': 'read', 'work/start': 'run', 'work/answer': 'answer', 'agent/signin': 'signIn', 'apps/open': 'screen', 'self/remove': 'read' },
   topics: { work: 'read', lead: 'read' },
   // Wider than any browser may hold, on purpose: a browser is not granted the person's defaults.
   defaultTiers: ['read', 'run', 'answer'],
@@ -615,12 +615,15 @@ describe('a browser or an assistant on the link', () => {
     await phoneToo.sim.next(m => m.t === 'enroll.ok')
     during = () => service.setTiers(phoneToo.sim.id, ['run'])
     assert.equal((await phoneToo.sim.request('work/read', {})).error.code, 'tierNotGranted')
-    // And to signing agents in: the page and the code a sign-in answers with are for one that still may.
-    await service.setTiers(phoneToo.sim.id, ['read', 'signIn'])
-    during = async () => {}
-    assert.equal((await phoneToo.sim.request('agent/signin', {})).ok, true)
-    during = () => service.setTiers(phoneToo.sim.id, ['read'])
-    assert.equal((await phoneToo.sim.request('agent/signin', {})).error.code, 'tierNotGranted')
+    // And to signing agents in and to the screen: the page and the code of a sign-in, and the names of the windows that
+    // are open, are for one that still may.
+    for (const [tier, method] of [['signIn', 'agent/signin'], ['screen', 'apps/open']] as const) {
+      await service.setTiers(phoneToo.sim.id, ['read', tier])
+      during = async () => {}
+      assert.equal((await phoneToo.sim.request(method, {})).ok, true, method)
+      during = () => service.setTiers(phoneToo.sim.id, ['read'])
+      assert.equal((await phoneToo.sim.request(method, {})).error.code, 'tierNotGranted', method)
+    }
     phoneToo.sim.close()
   })
 

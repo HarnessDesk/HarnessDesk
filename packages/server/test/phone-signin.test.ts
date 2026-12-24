@@ -18,7 +18,7 @@ const agent = (over: Partial<PhoneSignInRuntime> = {}): PhoneSignInRuntime =>
   ({ runtime: ALPHA, name: 'Agent Alpha', tracked: true, drivable: true, unavailable: false, resting: false, ...over })
 
 /** The service over a scripted agent: every answer is the test's, and `tiers` is what each phone holds now. */
-const rig = (over: { agents?: PhoneSignInRuntime[]; status?: AccountStatus; startAnswerMs?: number; waitMs?: number } = {}) => {
+const rig = (over: { agents?: PhoneSignInRuntime[]; status?: AccountStatus; startAnswerMs?: number; waitMs?: number; now?: () => number } = {}) => {
   const tiers = new Map<string, PhoneTier[]>([['jane', ['read', 'run', 'answer', 'signIn']], ['other', ['read', 'signIn']], ['plain', ['read', 'run', 'answer']]])
   const listeners = new Set<() => void>()
   const s = {
@@ -44,6 +44,7 @@ const rig = (over: { agents?: PhoneSignInRuntime[]; status?: AccountStatus; star
     submitCode: async (_runtime, id, code, check) => { await s.deliver(); check(); s.codes.push(`${id}:${code}`); return s.submit(code) },
     log: (message, fields) => { s.logged.push(`${message} ${JSON.stringify(fields)}`) },
     ...(over.startAnswerMs !== undefined ? { startAnswerMs: over.startAnswerMs } : {}), ...(over.waitMs !== undefined ? { waitMs: over.waitMs } : {}),
+    ...(over.now ? { now: over.now } : {}),
   })
   const attach = () => service.attach({
     device: id => tiers.has(id) ? { id, tiers: tiers.get(id)! } : null,
@@ -109,6 +110,10 @@ test('the list says who needs a sign-in and never whose account an agent holds',
   s.needs = false
   s.status = { accounts: [], signInMethods: [], unchecked: true }
   assert.equal((await row()).state, 'unknown')
+  s.status = { ...signedOut(DEVICE), unasked: true }
+  assert.equal((await row()).state, 'unknown', 'its command failed, which is not the word that nobody is signed in')
+  s.status = { ...signedOut(DEVICE), unasked: true, refusal: 'Authentication required.' }
+  assert.equal((await row()).state, 'needed', 'it refused a conversation for want of a sign-in')
   s.account = async () => { throw new Error('/Users/jane/secret') }
   const unread = await row()
   assert.deepEqual([unread.state, unread.note], ['unknown', undefined])
@@ -237,11 +242,12 @@ test('an account that moves while a phone’s sign-in is open is asked about bef
   const held: AccountStatus = { accounts: [{ kind: 'chatgpt', label: 'dev@example.com' }], signInMethods: [PASTE] }
   const changed = (r: ReturnType<typeof rig>) => r.service.observe(ALPHA, { type: 'account/changed', runtime: ALPHA })
   const open = async () => {
-    const r = rig({ status: signedOut(PASTE), startAnswerMs: 100 })
+    let passed = 0
+    const r = rig({ status: signedOut(PASTE), startAnswerMs: 100, now: () => Date.now() + passed })
     r.s.login = async () => ({ type: 'browser', loginId: 'login-1', url: PAGE, pasteCode: true })
     const attempt = attemptOf(await r.start('jane', 'page'))
     assert.deepEqual([attempt.step, attempt.takesCode], ['open', true])
-    return { ...r, code: () => r.service.code({ id: attempt.id, code: 'right', phone: 'jane' }) }
+    return { ...r, later: (ms: number) => { passed += ms }, code: () => r.service.code({ id: attempt.id, code: 'right', phone: 'jane' }) }
   }
 
   // Signed in some way that names no sign-in: this one is over, and its code does not go in even if it was on its way.
@@ -286,6 +292,17 @@ test('an account that moves while a phone’s sign-in is open is asked about bef
   answer(signedOut(PASTE))
   await eventually(async () => refusal(await slower.code()) === 'attempt checking')
   assert.deepEqual([slower.s.codes, asked], [['login-1:right'], 1])
+
+  // But not by one from minutes ago: the person may have signed in at the terminal since, and nobody said so.
+  const stale = await open()
+  stale.s.account = () => new Promise(resolve => { answer = resolve })
+  assert.equal(refusal(await stale.code()), 'codeNotTaken')
+  answer(signedOut(PASTE))
+  await new Promise(resolve => setImmediate(resolve))
+  stale.later(5 * 60_000)
+  stale.s.account = async () => held
+  assert.equal(attemptOf(await stale.code()).step, 'done')
+  assert.deepEqual(stale.s.codes, [])
 
   // On its way when the account moves: the last look before the agent keeps it out.
   const late = await open()
@@ -445,6 +462,11 @@ test('an agent that has not run is started only when it is asked about alone', a
   const asked = (await service.list({ phone: 'jane', agent: 'alpha' })).agents
   assert.equal(asked.length, 1)
   assert.deepEqual([asked[0]!.state, asked[0]!.ways.length, s.started], ['needed', 2, 1])
+  // One that rests on an answer that says neither is started and asked too.
+  const quiet = rig({ agents: [agent({ resting: true })] })
+  quiet.s.account = async () => quiet.s.started ? quiet.s.status : { ...quiet.s.status, unasked: true }
+  assert.equal((await quiet.row()).state, 'unknown')
+  assert.deepEqual([(await quiet.service.list({ phone: 'jane', agent: 'alpha' })).agents[0]!.state, quiet.s.started], ['needed', 1])
 })
 
 test('a sign-in gives its page and code to the phone that started it, and to no other', async () => {

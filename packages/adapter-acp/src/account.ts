@@ -776,6 +776,17 @@ const SIGNED_OUT = new RegExp(
 )
 
 /**
+ * The same, where it has to be proof: the negation is right before the verb.
+ * "Could not determine whether you are logged in" denies the asking, not the
+ * sign-in, and a phone's sign-in would replace what may be there.
+ */
+const SIGNED_OUT_PLAINLY = new RegExp(
+  `${ADVICE}${DENIED}(?:logged|signed) in\\b` +
+    `|${ADVICE}(?<!\\b(?:last|previously|formerly)[ \\t]+)(?<!${DENIED})\\b(?:logged|signed) out\\b`,
+  'i',
+)
+
+/**
  * A sentence saying who is signed in now: not "last", "previously" or "was"
  * signed in. Here the marker may sit across a line break, where the
  * sign-out's may not: a wrapped "You were\nlogged in as …" is one sentence,
@@ -817,7 +828,7 @@ export const parseStatus = (
 const saysSignedOut = (stdout: string): boolean => {
   if (jsonAccount(stdout) === null) return true
   const { status, prose } = statusRecords(stdout.trim())
-  return status !== null ? fromRecord(status) === null : SIGNED_OUT.test(prose)
+  return status !== null ? fromRecord(status) === null : SIGNED_OUT_PLAINLY.test(prose)
 }
 
 /** An account from a status record, or null when it says signed out or says nothing. */

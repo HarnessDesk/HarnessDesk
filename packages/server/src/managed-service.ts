@@ -26,8 +26,6 @@ export interface ServiceIo {
   /** The host's data directory. */
   readonly home: string
   readonly configDir: string
-  /** The person's home folder, whose `.config` systemd reads unless it was told of another. */
-  readonly userHome: string
   /** What the unit runs; null when this host is not the one `install.sh` put in place. */
   readonly launcher: string | null
   readonly run: (command: string, args: readonly string[]) => Promise<Ran>
@@ -76,7 +74,7 @@ export const installedLauncher = async (here: string, userHome: string): Promise
 
 export const serviceIo = async (here: string, home: string): Promise<ServiceIo> => ({
   platform: process.platform, user: userInfo().username, home, launcher: await installedLauncher(here, homedir()),
-  configDir: process.env['XDG_CONFIG_HOME'] || join(homedir(), '.config'), userHome: homedir(),
+  configDir: process.env['XDG_CONFIG_HOME'] || join(homedir(), '.config'),
   write: text => { process.stdout.write(text) },
   run: (command, args) => new Promise(done => {
     execFile(command, [...args], { timeout: 20_000, env: { ...process.env, LC_ALL: 'C' } }, (error, out, err) => {
@@ -101,7 +99,21 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
   const loginctl = (...rest: string[]) => io.run('loginctl', ['--no-ask-password', ...rest])
   const lingering = () => loginctl('show-user', io.user, '--property=Linger', '--value')
   const linger = `sudo loginctl enable-linger ${io.user}`
+  /** The file systemd itself has for this unit, wherever it looks: '' when it has none, null when it cannot be asked. */
+  const found = async (): Promise<string | null> => {
+    const shown = await systemctl('show', UNIT, '--property=FragmentPath', '--value')
+    if (shown.code !== 0) return null
+    const path = shown.out.trim()
+    // It can still name a file that is gone, until it reads its folders again.
+    return path && await lstat(path).then(() => true, () => false) ? path : ''
+  }
   const unit = await readUnit(file)
+  // This shell can name another folder than the one systemd reads, and an answer from here would be about neither.
+  const other = unit ? '' : await found()
+  if (other) {
+    return tell(`systemd has ${UNIT} from another folder: ${other}\nXDG_CONFIG_HOME names ${io.configDir} here. Nothing was changed. ` +
+      'Run this again with XDG_CONFIG_HOME set to the folder above "systemd/user" in that path.', 1)
+  }
   if (unit && !unit.ours) return tell(`HarnessDesk did not write ${file}, so it was left alone.`, 1)
 
   if (command === 'status') {
@@ -135,12 +147,6 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
     return tell(`This account cannot reach systemd's user services here: ${said(reached)}\n` +
       `They need a machine that runs systemd, and a sign-in of your own rather than "su" or "sudo". Nothing was changed. ${START_YOURSELF}`, 1)
   }
-  // systemd started with settings of its own, and a unit put where it does not look can be turned neither on nor off.
-  const reads = /^XDG_CONFIG_HOME=(\/.*)$/m.exec(reached.out)?.[1] ?? join(io.userHome, '.config')
-  if (resolve(reads) !== resolve(io.configDir)) {
-    return tell(`systemd looks for this account's units in ${reads}, and XDG_CONFIG_HOME names ${io.configDir} here. Nothing was changed.\n` +
-      `Run it again with XDG_CONFIG_HOME="${reads}", and give "service off" and "service status" the same.`, 1)
-  }
   // Before the unit: without lingering the host would start and stop with the person's own sign-ins.
   const lingers = await lingering()
   if (lingers.code !== 0 || lingers.out.trim() !== 'yes') {
@@ -161,6 +167,12 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
   }
   await put(unitText(io.home, io.launcher))
   const loaded = await systemctl('daemon-reload')
+  // A unit put where systemd does not look can be turned neither on nor off, so systemd is asked whether it has it.
+  if (!unit && loaded.code === 0 && await found() === '') {
+    await rm(file, { force: true })
+    return tell(`systemd does not look for this account's units in ${dirname(file)}, so nothing was turned on.\n` +
+      'Run this again with XDG_CONFIG_HOME as systemd has it. Its folders: systemctl --user show --property=UnitPath', 1)
+  }
   const enabled = loaded.code === 0 ? await systemctl('enable', UNIT) : loaded
   if (enabled.code !== 0) {
     if (unit) await put(unit.text)
