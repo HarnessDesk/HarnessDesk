@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 
 import { resultText, startKit, type KitOptions } from '../src/index.js'
 
@@ -84,6 +86,12 @@ test('a job’s Stop reaches a service that has not answered', async (t) => {
   const id = await kit.startJob('draw', { prompt: 'a lighthouse' })
   while (kit.requests.length === 0) await new Promise((resolve) => setTimeout(resolve, 10))
   assert.equal(kit.requests[0]?.stopped, false)
+  // A service may take long, and memory is cleared meanwhile.
+  setFlagsFromString('--expose-gc')
+  for (let i = 0; i < 3; i++) {
+    runInNewContext('gc')()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
   assert.equal(kit.stopJob(id), true)
   assert.equal((await kit.settled(id)).state, 'cancelled')
   assert.equal(kit.requests[0]?.stopped, true)
