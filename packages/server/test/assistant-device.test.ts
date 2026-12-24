@@ -322,7 +322,8 @@ test('taking Start work or Read away, or closing the project, stops an assistant
   const { host, work, project, setTiers, pairAgain, setKind } = await desk(t)
   const flows = await host.call('workspace/team/flows', { project, ...ASSISTANT })
   const { id: flow, revision } = flowNamed(flows)
-  const before = (await host.call('app/mcpStarts/get', {})).remaining
+  const before = (await host.call('app/mcpStarts/get', {})).remaining, web = join(work, 'web')
+  await mkdir(web)
   // The last moment: the Run is journaled, and its Team is about to be kept.
   const { create } = GoalPlane.prototype
   let atLast: () => unknown = () => {}
@@ -345,6 +346,8 @@ test('taking Start work or Read away, or closing the project, stops an assistant
     ['the pairing', pairAgain],
     // Held as another kind by then, with the same permissions on its row: only an assistant starts through this door.
     ['the kind', () => setKind('phone')],
+    // Another folder of its repository is still open: that is not the project the assistant was let work in.
+    ['the folder', async () => { await host.call('workspace/open', { path: web }); await host.call('workspace/forget', { path: work }) }],
     ['the project', () => host.call('workspace/forget', { path: work })],
   ] as const) {
     const { started, receipt } = await start(then)
@@ -354,6 +357,11 @@ test('taking Start work or Read away, or closing the project, stops an assistant
     assert.deepEqual(await host.call('goal/list', {}), [], why)
     assert.equal((await host.call('app/mcpStarts/get', {})).remaining, before, `${why}: the start is given back`)
     for (const run of await host.call('flow/executions', {})) assert.equal(run.state, 'stopped', why)
+    if (why === 'the folder') {
+      assert.deepEqual((await host.call('workspace/recent', {})).map(one => basename(one.path)), ['web'], 'and it is not opened again')
+      await host.call('workspace/open', { path: work })
+      await host.call('workspace/forget', { path: web })
+    }
     if (why === 'the project') assert.deepEqual(await host.call('workspace/recent', {}), [], 'and it is not opened again')
   }
   await host.call('workspace/open', { path: work })
