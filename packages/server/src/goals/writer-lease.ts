@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, readlink, rm, statfs, type FileHandle } from 'node:fs/promises'
+import { mkdir, open, readFile, readlink, rm, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { syncDirectory } from './store.js'
@@ -69,15 +69,29 @@ export const processStart = async (
   }
 }
 
-/** ext2 to ext4, XFS, Btrfs, ZFS and F2FS, as `statfs` names them. Not overlay, which hides what lies below it. */
-const LOCAL_DISKS: ReadonlySet<number> = new Set([0xef53, 0x58465342, 0x9123683e, 0x2fc12fc1, 0xf2f52010])
+/** Not overlay, which hides what lies below it. */
+const LOCAL_DISKS: ReadonlySet<string | undefined> = new Set(['ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'zfs', 'f2fs'])
 
-/** Whether a folder is on a disk that one machine mounts at a time. False whenever that cannot be told. */
+/**
+ * Whether an open file is on a disk that one machine mounts at a time. False whenever that cannot be told. The name is
+ * the one this kernel mounted it by: `statfs` can repeat what a file server says of its own disk. The file stays open
+ * meanwhile, so its mount keeps its number, whatever is mounted over its folder.
+ */
 export const onLocalDisk = async (
-  folder: string,
+  handle: { readonly fd: number },
   platform: NodeJS.Platform = process.platform,
-  typeOf: (path: string) => Promise<number> = async path => (await statfs(path)).type,
-): Promise<boolean> => platform === 'linux' && LOCAL_DISKS.has(await typeOf(folder).catch(() => 0))
+  read: (path: string) => Promise<string> = path => readFile(path, 'utf8'),
+): Promise<boolean> => {
+  if (platform !== 'linux') return false
+  try {
+    const id = /^mnt_id:\t(\d+)$/m.exec(await read(`/proc/self/fdinfo/${handle.fd}`))?.[1]
+    // Six fields, any number of optional ones, a dash, and the name. A space inside a path is written as \040.
+    const mount = (await read('/proc/self/mountinfo')).split('\n').map(line => line.split(' ')).find(fields => fields[0] === id) ?? []
+    return LOCAL_DISKS.has(mount[mount.indexOf('-', 6) + 1])
+  } catch {
+    return false
+  }
+}
 
 /**
  * Whether the process that took a lock has certainly ended. A number alone comes back: after a power cut a machine
@@ -96,7 +110,7 @@ const ended = async (
   const here = await startOf(process.pid)
   if (!here || space !== here.space || typeof boot !== 'string' || !boot || typeof tick !== 'string' || !tick) return false
   // Two machines made from one image can have the same id, and their boots differ while both run. So another boot is an
-  // earlier one only where both have the folder on a disk of their own: one that is local here can be shared from here.
+  // earlier one only where both had this lock on a disk of their own: one that is local here can be shared from here.
   if (boot !== here.boot) return ownersDisk === true && await localDisk()
   const now = await startOf(owner.pid)
   return now !== null && now.tick !== tick
@@ -109,18 +123,18 @@ export async function acquireDeskWriter(
     await handle.sync()
   },
   startOf: (pid: number) => Promise<Start | null> = processStart,
-  localDisk: () => Promise<boolean> = () => onLocalDisk(home),
+  localDisk: (lock: FileHandle) => Promise<boolean> = onLocalDisk,
 ): Promise<{ release(): Promise<void> }> {
   await mkdir(home, { recursive: true })
   const file = join(home, 'desk-writer.lock')
   const recovery = join(home, 'desk-writer-recovery')
   const start = await startOf(process.pid)
-  const mine: Writer = { version: 1, pid: process.pid, token: randomUUID(), startedAt: Date.now(),
-    ...(start ? { start: { ...start, ...(await localDisk() ? { localDisk: true } : {}) } } : {}) }
+  const mine = { version: 1, pid: process.pid, token: randomUUID(), startedAt: Date.now() } satisfies Writer
   const create = async (): Promise<void> => {
     const handle = await open(file, 'wx', 0o600)
     try {
-      await write(handle, JSON.stringify(mine))
+      const said: Writer = start ? { ...mine, start: { ...start, ...(await localDisk(handle) ? { localDisk: true } : {}) } } : mine
+      await write(handle, JSON.stringify(said))
     } catch (error) {
       await handle.close()
       await rm(file, { force: true })
@@ -133,9 +147,15 @@ export async function acquireDeskWriter(
     await create()
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    const observed = ownerOf(await readFile(file, 'utf8'))
-    if (!await ended(observed, startOf, localDisk)) {
-      throw new Error('Another desk holds this state directory. Close it before opening this desk.')
+    const lock = await open(file, 'r')
+    let observed: Writer
+    try {
+      observed = ownerOf(await lock.readFile('utf8'))
+      if (!await ended(observed, startOf, () => localDisk(lock))) {
+        throw new Error('Another desk holds this state directory. Close it before opening this desk.')
+      }
+    } finally {
+      await lock.close()
     }
     try {
       await mkdir(recovery)

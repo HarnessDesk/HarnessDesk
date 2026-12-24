@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { readFileSync } from 'node:fs'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
@@ -15,11 +14,6 @@ const running = async (t: TestContext): Promise<number> => {
   t.after(() => { child.kill() })
   await once(child, 'spawn')
   return child.pid!
-}
-
-const machineId = (): string => {
-  if (process.platform !== 'linux') return ''
-  try { return readFileSync('/etc/machine-id', 'utf8').trim() } catch { return '' }
 }
 
 test('a second writer refuses and an ordinary release admits the next one', async () => {
@@ -146,35 +140,82 @@ test('a process start is read past the program\'s name, and is nothing where it 
   assert.equal(await startOf(71, 'linux', { ...files, '/proc/self': String(process.pid + 1) }), null)
 })
 
-test('only a disk that one machine mounts at a time is a local one', async () => {
-  const on = (type: number, platform: NodeJS.Platform = 'linux') => onLocalDisk('/srv', platform, async () => type)
-  for (const [name, type] of Object.entries({ ext4: 0xef53, xfs: 0x58465342, btrfs: 0x9123683e, zfs: 0x2fc12fc1, f2fs: 0xf2f52010 })) {
-    assert.equal(await on(type), true, name)
-    assert.equal(await on(type, 'darwin'), false, name)
-  }
-  for (const [name, type] of Object.entries({ nfs: 0x6969, cifs: 0xff534d42, smb2: 0xfe534d42, '9p': 0x01021997, 'fuse and virtiofs': 0x65735546,
-    ceph: 0x00c36400, gfs2: 0x01161970, ocfs2: 0x7461636f, overlay: 0x794c7630, tmpfs: 0x01021994, unknown: 0 })) {
-    assert.equal(await on(type), false, name)
-  }
-  assert.equal(await onLocalDisk('/srv', 'linux', async () => { throw new Error('no answer') }), false)
+test('the disk is asked of the lock that is read, and of the one that is written before it says so', async t => {
+  const home = tempDir('hd-goal-writer-disk-')
+  const file = join(home, 'desk-writer.lock')
+  const left = JSON.stringify({ version: 1, pid: await running(t), token: 'left', startedAt: 1, start: { space: 'machine', boot: 'boot-1', tick: '71', localDisk: true } })
+  await writeFile(file, left)
+  const old = (await stat(file)).ino
+  const asked: { ino: number, size: number }[] = []
+  const lease = await acquireDeskWriter(home, undefined, async () => ({ space: 'machine', boot: 'boot-2', tick: '90' }), async lock => {
+    const { ino, size } = await lock.stat()
+    return asked.push({ ino, size }) > 0
+  })
+  assert.deepEqual(asked, [{ ino: old, size: left.length }, { ino: (await stat(file)).ino, size: 0 }])
+  await lease.release()
 })
 
-test('on Linux a lock says which process really took it, and one with its number from another start is left over', { skip: !machineId() }, async () => {
+test('only a file system that this kernel has on a disk of its own is a local one', async () => {
+  const table = (name: string, path = '/srv', optional = '') => `21 1 254:1 / / rw,relatime shared:1 - ext4 /dev/vda1 rw
+46 21 0:40 / ${path} rw,relatime ${optional}- ${name} share rw
+146 21 0:41 / /mnt rw,relatime - tmpfs shm rw
+`
+  const files = { '/proc/self/fdinfo/7': 'pos:\t0\nflags:\t02400001\nmnt_id:\t46\nino:\t12\n', '/proc/self/mountinfo': table('ext4') }
+  const on = (changed: Partial<typeof files> = {}, platform: NodeJS.Platform = 'linux') => onLocalDisk({ fd: 7 }, platform, async path => {
+    const text = { ...files, ...changed }[path as keyof typeof files]
+    if (text === undefined) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+    return text
+  })
+  for (const name of ['ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'zfs', 'f2fs']) {
+    assert.equal(await on({ '/proc/self/mountinfo': table(name) }), true, name)
+    assert.equal(await on({ '/proc/self/mountinfo': table(name) }, 'darwin'), false, name)
+  }
+  // A 9p server says `ext4` of its own disk where it is asked for the type. This kernel still calls the mount 9p.
+  for (const name of ['9p', 'nfs', 'nfs4', 'cifs', 'smb3', 'virtiofs', 'fuse', 'fuse.sshfs', 'fuse.ext4', 'fuseblk', 'ceph', 'gfs2', 'ocfs2', 'overlay', 'tmpfs', 'EXT4', '']) {
+    assert.equal(await on({ '/proc/self/mountinfo': table(name) }), false, name)
+  }
+  // The kernel writes a space in a path as \\040, so what looks like the end of the fields there is not one.
+  for (const optional of ['', 'shared:5 ', 'shared:5 master:2 ']) {
+    assert.equal(await on({ '/proc/self/mountinfo': table('xfs', '/a\\040-\\0409p\\040b', optional) }), true, optional)
+    assert.equal(await on({ '/proc/self/mountinfo': table('9p', '/a\\040-\\040ext4\\040b', optional) }), false, optional)
+  }
+  for (const [why, changed] of Object.entries({
+    'no line for the mount': { '/proc/self/fdinfo/7': 'mnt_id:\t4\n' },
+    'a file that does not say its mount': { '/proc/self/fdinfo/7': 'pos:\t0\n' },
+    'a mount that is no number': { '/proc/self/fdinfo/7': 'mnt_id:\t\n' },
+    'a dash before the optional fields': { '/proc/self/mountinfo': '46 21 0:40 - ext4 rw,relatime - 9p share rw\n' },
+    'a line without a name': { '/proc/self/mountinfo': '46 21 0:40 / /srv rw,relatime ext4 share rw\n' },
+    'a line that is cut short': { '/proc/self/mountinfo': '46 21 0:40 / /srv rw,relatime -' },
+    'no mounts': { '/proc/self/mountinfo': '' },
+    'a file that cannot be looked up': { '/proc/self/fdinfo/7': undefined },
+    'mounts that cannot be read': { '/proc/self/mountinfo': undefined },
+  })) assert.equal(await on(changed), false, why)
+})
+
+test('on Linux a lock says which process really took it, and one with its number from another start is left over', async t => {
+  const start = await processStart(process.pid)
+  if (!start) return t.skip('This machine does not say which start of a process has a number.')
   const home = tempDir('hd-goal-writer-start-')
   const file = join(home, 'desk-writer.lock')
-  const disk = await onLocalDisk(home)
   const first = await acquireDeskWriter(home)
   const owner = JSON.parse(await readFile(file, 'utf8'))
-  assert.deepEqual(owner.start, { ...await processStart(process.pid), ...(disk ? { localDisk: true } : {}) })
+  const { localDisk, ...said } = owner.start
+  assert.deepEqual(said, start)
   assert.match(owner.start.boot, /^[0-9a-f-]{36}$/)
   assert.match(owner.start.tick, /^\d+$/)
+  // By the folder: the last of the mounts that lie closest above it.
+  const folder = `${await realpath(home)}/`
+  const name = (await readFile('/proc/self/mounts', 'utf8')).split('\n').map(line => line.split(' '))
+    .filter(([, at]) => at && folder.startsWith(at === '/' ? at : `${at}/`)).sort((a, b) => a[1]!.length - b[1]!.length).at(-1)![2]!
+  t.diagnostic(`the lock is on ${name}`)
+  assert.equal(localDisk, /^(ext[234]|xfs|btrfs|zfs|f2fs)$/.test(name) ? true : undefined, name)
   await assert.rejects(acquireDeskWriter(home), /Another desk holds this state directory/)
   await writeFile(file, JSON.stringify({ ...owner, token: 'left', start: { ...owner.start, tick: `${owner.start.tick}0` } }))
   const second = await acquireDeskWriter(home)
   await first.release()
-  // An earlier boot counts on a disk of this machine's own, and on nothing else.
-  await writeFile(file, JSON.stringify({ ...owner, token: 'left', start: { ...owner.start, boot: 'an earlier one' } }))
-  if (disk) await (await acquireDeskWriter(home)).release()
+  // An earlier boot counts on a disk of this machine's own, and on nothing else, whatever the lock says.
+  await writeFile(file, JSON.stringify({ ...owner, token: 'left', start: { ...owner.start, boot: 'an earlier one', localDisk: true } }))
+  if (localDisk) await (await acquireDeskWriter(home)).release()
   else await assert.rejects(acquireDeskWriter(home), /Another desk holds this state directory/)
   await second.release()
 })
