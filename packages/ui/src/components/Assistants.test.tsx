@@ -10,7 +10,7 @@ import { StoreProvider } from '../state/context'
 import { AppStore } from '../state/store'
 import { SettingsTestPage as Settings } from '../test-support/settings-page'
 import { AssistantAsk, AssistantProject, useAssistantPage } from './Assistants'
-import { CONNECT_DESC, CONNECT_NEEDS_MOBILE, CONNECT_NEEDS_REACHABLE, CONNECT_STOPPED } from './ConnectAssistant'
+import { CONNECT_DESC, CONNECT_NEEDS_BOTH, CONNECT_NEEDS_MOBILE, CONNECT_NEEDS_REACHABLE, CONNECT_STOPPED } from './ConnectAssistant'
 import { PhoneAsk } from './PhoneSettings'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -347,8 +347,9 @@ const link = (store: AppStore, over: Partial<PhoneLinkState>) =>
   store.phone.changed({ method: 'phone/changed', params: { ...store.phone.state, enabled: true, relay: 'connected', ...over } })
 
 /** What the account service answered: that it makes codes for assistants, or nothing about it. */
-const offered = (store: AppStore, says = true) => {
-  const { assistants, ...silent } = accountWithAssistants
+const offered = (store: AppStore, says = true, reachable = true) => {
+  const { assistants, ...rest } = accountWithAssistants
+  const silent = { ...rest, desk: { ...rest.desk, reachable } }
   ;(store as unknown as ReturnType<typeof previewStore>).patch({ harnessDeskAccount: says ? { ...silent, assistants: assistants! } : silent })
 }
 
@@ -385,6 +386,26 @@ it('takes the code away when the account service no longer offers it', async () 
   expect(code()).toBe('harnessdesk://pair?c=code-1')
   await act(async () => { offered(store, false) })
   expect(dialog()).toBeNull()
+  // Offered again, it waits for a press: a code nobody asked for a second time does not come back by itself.
+  await act(async () => { offered(store) })
+  expect(row(box, 'Connect an assistant')).toBeDefined()
+  expect(dialog()).toBeNull()
+})
+
+it('says beside the row why no code was made, and takes that away with the row', async () => {
+  const { store } = desk({ ...assistantsFixture(Date.now()), assistants: [] })
+  const why = 'Connecting an assistant through your account is not available yet.'
+  vi.spyOn(store.phone, 'pairing').mockRejectedValue(new Error(why))
+  link(store, {}); offered(store)
+  const box = await settings(store)
+  await press(box, 'Connect')
+  expect(dialog()).toBeNull()
+  expect(row(box, 'Connect an assistant').querySelector('[role="alert"]')!.textContent).toBe(why)
+  await act(async () => { offered(store, false) })
+  expect(box.textContent).not.toMatch(/through your (HarnessDesk )?account|not available/)
+  await act(async () => { offered(store) })
+  expect(box.querySelector('[role="alert"]')).toBeNull()
+  expect(row(box, 'Connect an assistant').textContent).toContain(CONNECT_DESC)
 })
 
 it('asks about one that connects through the account in the words agreed for it, and offers it less', async () => {
@@ -429,8 +450,12 @@ it('says what is missing before an assistant can connect through the account, an
   offered(store)
   const box = await settings(store)
   const connect = () => row(box, 'Connect an assistant')
-  for (const [over, why] of [[{ enabled: false, relay: 'off' }, CONNECT_NEEDS_MOBILE], [{ relay: 'off' }, CONNECT_NEEDS_REACHABLE], [{ relay: 'replaced' }, CONNECT_STOPPED]] as const) {
-    await act(async () => { link(store, over) })
+  // It asks only for a switch that is off. Reachable on and no connection is the account's or the relay's doing.
+  for (const [over, reachable, why] of [
+    [{ enabled: false, relay: 'off' }, false, CONNECT_NEEDS_BOTH], [{ enabled: false, relay: 'off' }, true, CONNECT_NEEDS_MOBILE],
+    [{ relay: 'off' }, false, CONNECT_NEEDS_REACHABLE], [{ relay: 'off' }, true, CONNECT_STOPPED], [{ relay: 'replaced' }, true, CONNECT_STOPPED],
+  ] as const) {
+    await act(async () => { offered(store, true, reachable); link(store, over) })
     expect(connect().textContent).toContain(why)
     expect(button(connect(), 'Connect')).toBeUndefined()
   }

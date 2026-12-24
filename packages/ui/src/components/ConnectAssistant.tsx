@@ -5,18 +5,22 @@ import type { PhoneLinkState, PhonePairing } from '@harnessdesk/protocol'
 import { Banner, Button, CopyButton, Dialog, Field, FormStack, InlineParts, Input, Row, Text } from '../design'
 import { useStore } from '../state/context'
 import { expiresIn, SYSTEM_CLOCK, type PairingClock } from './PhoneSettings'
+import { useAction } from './use-action'
 
 const CONNECT = 'Connect an assistant'
 export const CONNECT_DESC = 'For one you use on the web or in an app of its own. It connects through your HarnessDesk account.'
 /** An assistant elsewhere has no way in but the account's relay, which Settings › Mobile turns on. Each says what is missing. */
-export const CONNECT_NEEDS_MOBILE = 'To connect one through your account, turn on Mobile and Reachable from your phone.'
+export const CONNECT_NEEDS_BOTH = 'To connect one through your account, turn on Mobile and Reachable from your phone.'
+export const CONNECT_NEEDS_MOBILE = 'To connect one through your account, turn on Mobile.'
 export const CONNECT_NEEDS_REACHABLE = 'To connect one through your account, turn on Reachable from your phone.'
 export const CONNECT_STOPPED = 'An assistant reaches this computer through your HarnessDesk account, and that connection is stopped on this computer.'
 
 /** Why no code can be made now, or null when one can: the three states the desk itself makes one in. */
-const notReady = ({ enabled, relay }: PhoneLinkState): string | null =>
+const notReady = ({ enabled, relay }: PhoneLinkState, reachable: boolean): string | null =>
   relay === 'connecting' || relay === 'connected' || relay === 'unreachable' ? null
-    : !enabled ? CONNECT_NEEDS_MOBILE : relay === 'off' ? CONNECT_NEEDS_REACHABLE : CONNECT_STOPPED
+    : !enabled ? (reachable ? CONNECT_NEEDS_MOBILE : CONNECT_NEEDS_BOTH)
+      // Off with the switch on is the relay's own doing, so it does not ask for a switch that is on already.
+      : relay === 'off' && !reachable ? CONNECT_NEEDS_REACHABLE : CONNECT_STOPPED
 
 /** Whether the account service makes a code for an assistant, which it says itself. Until it does, nothing here names one. */
 export const useAssistantsElsewhere = (): boolean => {
@@ -27,24 +31,22 @@ export const useAssistantsElsewhere = (): boolean => {
 /**
  * Settings › Permissions › Assistants › Connect an assistant. The code says what may use it: a phone or a browser that
  * reads this one is turned away, and an assistant is turned away by theirs. Using it lets nothing in; it brings up the
- * same question every assistant is asked with, which takes this dialog's place.
+ * same question every assistant is asked with, which takes this dialog's place. The code and what was said about it
+ * are the row's own, so they go with it when the account stops offering one, and a later offer begins with neither.
  */
-export const ConnectAssistantRow = ({ busy, error, run, clock = SYSTEM_CLOCK }: {
-  readonly busy: boolean
-  /** The section's own: a code that could not be made is said there, and in the dialog while it is open. */
-  readonly error: string | null
-  readonly run: (action: () => Promise<unknown>) => Promise<boolean>
-  readonly clock?: PairingClock
-}) => {
-  const store = useStore(), offered = useAssistantsElsewhere()
+export const ConnectAssistantRow = (props: { readonly clock?: PairingClock }) => useAssistantsElsewhere() ? <OfferedRow {...props} /> : null
+
+const OfferedRow = ({ clock = SYSTEM_CLOCK }: { readonly clock?: PairingClock }) => {
+  const store = useStore()
+  const { busy, error, run } = useAction()
   const link = useSyncExternalStore(store.phone.subscribe, () => store.phone.state)
+  const reachable = useSyncExternalStore(store.subscribe, () => store.getSnapshot().harnessDeskAccount?.desk.reachable === true)
   const [pairing, setPairing] = useState<PhonePairing | null>(null)
-  const missing = notReady(link)
-  if (!offered) return null
+  const missing = notReady(link, reachable)
   const make = () => void run(async () => setPairing(await store.phone.pairing('assistant')))
   const open = pairing !== null && missing === null && !link.usedCodes.includes(pairing.id)
   return <>
-    <Row title={CONNECT} desc={missing ?? CONNECT_DESC} control={missing
+    <Row title={CONNECT} desc={missing ?? (error && !open ? <span role="alert"><Text role="meta" tone="warning">{error}</Text></span> : CONNECT_DESC)} control={missing
       ? <Button variant="outline" onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'phone', focus: null } })}>Mobile settings</Button>
       : <Button variant="outline" disabled={busy} onClick={make}>Connect</Button>} />
     {open && <ConnectDialog pairing={pairing} replaced={link.replacedCodes.includes(pairing.id) && !busy} busy={busy} error={error} clock={clock}

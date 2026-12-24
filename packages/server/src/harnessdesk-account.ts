@@ -844,7 +844,12 @@ export class HarnessDeskAccount {
     // A phone's invite is asked for as it always was. A browser's and an assistant's say so, so the account links the
     // device as what it is and gives that kind's ticket for it alone; an account service that does not take the word
     // yet refuses the invite.
-    const invite = this.#parse(CreateInviteResponse, await this.#request('/invites', kind ? { kind } : {}, session.token))
+    const answer = await this.#request('/invites', kind ? { kind } : {}, session.token).catch(async error => {
+      // Refused for who is asking, not for what: this desk was signed out elsewhere, and hears it here first.
+      if (this.#current(generation) && error instanceof CloudError && error.status === 401) await this.#refusedHere(generation)
+      throw error
+    })
+    const invite = this.#parse(CreateInviteResponse, answer)
     if (!this.#current(generation)) throw new Error('This desk signed out.')
     return { invite: invite.token, api: this.#base.origin, relay: session.relayUrl, expiresAt: invite.expiresAt * 1000 }
   }, false) }

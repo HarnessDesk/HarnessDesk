@@ -994,6 +994,24 @@ test('a desk signed out elsewhere is signed out here when the relay renews its s
   await assert.rejects(r.service.relayAccess(), /Sign in/)
   r.service.close()
 })
+test('a desk signed out elsewhere is signed out here when it asks for an invite, and only then', async () => {
+  const r = await rig({ assistants: true }); await r.service.setReachable(true)
+  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  // Refused for what it asked: the sign-in stands, and with it what the account said it makes.
+  for (const status of [400, 404, 429, 500, 'offline'] as const) {
+    r.fault('/invites', status)
+    await assert.rejects(r.service.createPhoneInvite('assistant'))
+    assert.deepEqual([(await r.service.status()).status, (await r.service.status()).assistants], ['signedIn', true], String(status))
+  }
+  r.fault('/invites', 401)
+  await assert.rejects(r.service.createPhoneInvite('assistant'))
+  const status = await r.service.status()
+  assert.equal(status.status, 'signedOut')
+  assert.match(status.error ?? '', /signed out/)
+  assert.equal('assistants' in status, false, 'nothing offers to connect an assistant any more')
+  assert.equal(r.changes.at(-1), status)
+  r.service.close()
+})
 test('a push that has to renew the session follows a refusal the same way, and sends nothing', async () => {
   const r = await rig(); await r.service.setReachable(true)
   await r.service.signIn(); r.approve(); await r.timers.shift()!()

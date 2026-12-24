@@ -8,23 +8,13 @@ import { fullWhen, shortWhen } from '../lib/when'
 import { useDestinationActive } from '../panels/destination-page'
 import { useStore } from '../state/context'
 import { ConnectAssistantRow, useAssistantsElsewhere } from './ConnectAssistant'
+import { useAction } from './use-action'
 
 const DAILY_LABEL = 'Starts a day'
 /** The daily numbers offered. The desk accepts any from 1 to 50; a number set elsewhere is shown too. */
 const DAILY_CHOICES = [1, 3, 5, 10, 20, 50] as const
 
 const mayWords = (may: AssistantMay): string => ASSISTANT_PERMISSIONS.filter(one => may[one]).map(one => PERMISSIONS[one].label).join(', ') || 'Not allowed'
-
-const useAction = () => {
-  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null)
-  const run = async (action: () => Promise<unknown>): Promise<boolean> => {
-    setBusy(true); setError(null)
-    try { await action(); return true }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'HarnessDesk did not answer.'); return false }
-    finally { setBusy(false) }
-  }
-  return { busy, error, run }
-}
 
 /** How much work assistants may start in a day, said where it is allowed. Nothing until the desk has said it. */
 const useDailyStarts = (): number | null => {
@@ -187,7 +177,7 @@ export const AssistantsSection = () => {
           <Button variant="outline" disabled={busy} aria-label={`Change what ${sanitizeText(one.name)} may do`} onClick={() => setChanging(one.id)}>Change</Button>
           <Button variant="destructive" disabled={busy} aria-label={`Remove ${sanitizeText(one.name)}`} onClick={() => setRemoving(one)}>Remove</Button>
         </InlineParts>} />)}
-      <ConnectAssistantRow busy={busy} error={error} run={run} />
+      <ConnectAssistantRow />
       <DailyStartsRow active={active} />
     </Rows>
     {open && <AssistantChange assistant={open} onClose={() => setChanging(null)} />}
