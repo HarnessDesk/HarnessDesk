@@ -1184,6 +1184,52 @@ Signing in does not enable hosted execution or work synchronization, and opens
 no relay connection until Reachable from your phone is turned on. Local phone
 pairing and agent/provider connections have their own boundaries above.
 
+## Planned, not built yet: a sealed list of recent Runs
+
+**The app does not do this today.** It has no switch for it and sends nothing,
+and our service has no place to keep it. Only the format exists, in
+`packages/crypto/src/page.ts`, and nothing uses it. This section says what the
+list will be allowed to hold, before anyone builds the rest.
+
+**What it is for:** reading on your phone how the last Runs went while the
+computer is off. It will be off until you turn it on, with a switch of its own,
+and will need a signed-in HarnessDesk account with Reachable from your phone on.
+
+**What it will hold:** the format's version, the time it was made and, for at
+most 50 Runs that ended or changed in the 30 days before that: the Run's id,
+title (at most 80 characters) and project name (at most 60, never its path); its
+state, start and end; why it ended, from a fixed list of reasons; how many checks
+passed, failed or did not run; how many reviews approved or asked for changes;
+and whether it waits on you. A title is free text and holds whatever was typed
+into it. Nothing else will be in it: no conversation, code, diff, output, file
+name, path, branch, account, cost or model name.
+
+| Request | What it will carry | When |
+| --- | --- | --- |
+| Write the list | The desk's token and the sealed list | When a Run ends or its state changes, at most every five minutes; at once after a phone is paired or removed |
+| Read the list, from a phone | An authorization for that phone, that computer and that account, checked against the live link | When the phone shows a computer that is not connected |
+| Delete the list | The desk's token | When the switch is turned off, repeated until the service confirms |
+
+**Who will be able to open it:** only phones paired with that computer, allowed to
+read there and linked to the same account. The computer will seal each list under
+a new key, seal that key separately for each of those phones, and sign the whole.
+Our service will hold no key that opens it, and cannot recover it for you: the
+original is on your computer. A browser or an assistant will never be given a key.
+
+**What our service will see:** which computer has a list and which account it
+belongs to; which phones it is for, with a key number for each; the format's
+version and a counter, so how many lists were made; which of four padded sizes it
+is; and when it is written, read and deleted, and from which address. The service
+could hold back a new list, so the phone will always show when the list was made.
+
+**Retention:** one list per computer, replaced each time. It will be deleted when
+you turn the switch off, remove the computer or delete the account. 30 days after
+it was written it will no longer be served, and then it will be deleted, so a Run
+on it can be up to 60 days old. Signing out everywhere will not delete it, but
+your phones cannot fetch it until they sign in again. The computer will say it is
+deleted only when the service answers that there is none. A phone you removed can
+still open the lists made for it before that.
+
 ## Local provenance
 
 Capture reads available refs and Git objects for registered projects on this machine. Its journal, immutable patch fingerprints, original Seat links and known history gaps stay beneath the project's folder in the host's evidence directory. It retains neither raw patches nor another transcript or brief body. It contacts no remote and never fetches a missing object.
