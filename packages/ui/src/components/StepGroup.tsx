@@ -69,7 +69,7 @@ export const StepGroup = ({
   // install folded away and the view jumped).
   const box = useRef<HTMLDivElement>(null)
   const failed = items.some((item) => effectiveItemStatus(item) === 'failed')
-  const held = useSettledHold(box, autoOpen, { auto: !pinned, keep: failed })
+  const { held, bodyRef } = useSettledHold(box, autoOpen, { auto: !pinned, keep: failed })
   // On a fresh read too: a turn reopened later shows the failure it summarises
   // where it happened, not folded into a count (blind test, 2026-12-15).
   const expanded = revealed || (pinned ? open : autoOpen || held || (failed && (!running || openWhileRunning)))
@@ -97,7 +97,7 @@ export const StepGroup = ({
         {expanded && (
           <>
             {register !== 'light' && <Separator />}
-            <div className={own.body} data-register={register}>
+            <div ref={bodyRef} className={own.body} data-register={register}>
               {items.map((item) => (
                 <ItemView key={item.id} item={item} root={root} register={register} />
               ))}

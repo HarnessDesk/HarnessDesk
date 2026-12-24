@@ -174,7 +174,7 @@ export const TurnWork = ({
   // So does a failure the person watched happen: a failed search above a
   // long-running server folded into "· 1 failed" the moment the turn ended
   // (blind test, 2026-12-15), the same fold the step group already holds.
-  const held = useSettledHold(box, running, { auto: choice === null, keep: line.failed > 0 })
+  const { held, bodyRef } = useSettledHold(box, running, { auto: choice === null, keep: line.failed > 0 })
   const open = revealed || (choice ?? (running || held || line.failed > 0 || line.stands || inlinePlan !== null))
 
   // Text arriving this second wears its own caret; anything else, with no
@@ -237,7 +237,7 @@ export const TurnWork = ({
         <Separator render={<span />} className={styles.rule} />
       </TurnWorkHeader>
       {open && (
-        <TurnWorkBody reveal={choice === true} className={styles.body} data-register="light">
+        <TurnWorkBody ref={bodyRef} reveal={choice === true} className={styles.body} data-register="light">
           {inlinePlan && <PlanSteps todos={inlinePlan} surface="turn" />}
           <StoppedStepsScope turn={turn}>
           <StripNamedScope named={running ? shownElsewhere : undefined}>

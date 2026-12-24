@@ -684,7 +684,7 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
 
       {plugin.configSchema && (
         <Section level="heading" title="Configuration">
-          <Card radius="lg">
+          <Card>
             <CardContent>
               <SchemaForm
                 schema={plugin.configSchema}

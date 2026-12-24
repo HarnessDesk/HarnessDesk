@@ -9,6 +9,9 @@ move is real work and is not news to a person weighing an upgrade.
 
 A small beta. If you are on 0.8.0-beta.1 with Updates to get set to Beta, it arrives by itself; this is the first update sent from one beta to the next.
 
+- **Dialogs match the menus.** They have the same corner and a lighter shadow, and the thin line around a dialog no longer stops at its buttons. The Square and Round choices in Settings › Appearance change them too.
+- **Menus have softer, rounder corners.** The row under the pointer now follows the same curve as the menu around it, and the shadow is lighter. The Square and Round choices in Settings › Appearance change both.
+- **The message box and your messages have softer, rounder corners.** Both now share one corner, and the send button sits in it on the same curve. The Square and Round choices in Settings › Appearance change it too.
 - **The Dashboard shows an account's state in full.** In a narrower window, a state such as "May run out" was cut short. It now stays whole until the window is too small to hold it beside the account's name.
 
 ## 0.8.0-beta.1 — 2026-12-23

@@ -98,6 +98,31 @@ it('folds a group whose work went well once it finishes, for a transcript riding
   expect(isOpen()).toBe(false)
 })
 
+it('keeps a focused command mounted when it succeeds without scrolling', () => {
+  draw([command('a', 'inProgress', null)], true)
+  const step = container.querySelector<HTMLButtonElement>(`.${own.body} button`)!
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    step.focus()
+  })
+  expect(document.activeElement).toBe(step)
+  draw([command('a', 'completed', 0)], false)
+  expect(isOpen()).toBe(true)
+  expect(document.activeElement).toBe(step)
+})
+
+it('still folds a successful group when focus is on its persistent header', () => {
+  draw([command('a', 'inProgress', null)], true)
+  const header = container.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    header.focus()
+  })
+  draw([command('a', 'completed', 0)], false)
+  expect(isOpen()).toBe(false)
+  expect(document.activeElement).toBe(header)
+})
+
 it('keeps a group open over the output of a command that failed', () => {
   draw([command('a', 'inProgress', null)], true)
   draw([command('a', 'failed', 1)], false)
@@ -116,14 +141,20 @@ it('opens a group with a failed step on a fresh read, as when it was watched', (
   expect(isOpen()).toBe(false)
 })
 
-it.each([20, 2200])('keeps a visible group open when reading %d px from the end as it finishes', distance => {
-  draw([command('a', 'inProgress', null)], true, true)
+it.each([
+  { distance: 20, read: true },
+  { distance: 2200, read: true },
+  { distance: 200, read: false },
+])('settles a visible group at $distance px from the end with tracked reading $read', ({ distance, read }) => {
+  draw([command('a', 'inProgress', null)], true, read)
   const scroller = container.querySelector<HTMLElement>('[data-live-transcript]')!
-  // Scrolled back from the end, with the group in view.
-  Object.defineProperties(scroller, { scrollHeight: { value: 800 + distance + 20 }, scrollTop: { value: 20 }, clientHeight: { value: 800 } })
+  // While following, the final reply can grow before the parent scrolls to its new end.
+  let height = read ? 820 + distance : 820
+  Object.defineProperties(scroller, { scrollHeight: { get: () => height }, scrollTop: { value: 20 }, clientHeight: { value: 800 } })
   scroller.getBoundingClientRect = () => ({ top: 0, bottom: 800, left: 0, right: 600, width: 600, height: 800, x: 0, y: 0, toJSON: () => ({}) })
   const group = scroller.querySelector<HTMLElement>('[data-slot="turn-item"] > div')!
   group.getBoundingClientRect = () => ({ top: 300, bottom: 500, left: 0, right: 600, width: 600, height: 200, x: 0, y: 300, toJSON: () => ({}) })
-  draw([command('a', 'completed', 0)], false, true)
-  expect(isOpen()).toBe(true)
+  height = 820 + distance
+  draw([command('a', 'completed', 0)], false, read)
+  expect(isOpen()).toBe(read)
 })

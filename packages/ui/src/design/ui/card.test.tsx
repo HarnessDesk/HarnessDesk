@@ -53,17 +53,17 @@ it('lets a card body defer its inline inset to rows that own one', () => {
   expect(body?.className).not.toContain('px-(--hd-inset-card)')
 })
 
-it('preserves the larger card radius and compact section inset as named variants', () => {
+it('gives a card the shared plate corner and keeps the compact section inset', () => {
   act(() => root.render(
     <>
-      <Card radius="lg">Configuration</Card>
+      <Card>Configuration</Card>
       <Section variant="quiet"><SectionBody spacing="compact">Grant</SectionBody></Section>
     </>,
   ))
   const card = container.querySelector<HTMLElement>('[data-slot="card"]')
   const body = container.querySelector<HTMLElement>('[data-slot="section-body"]')
-  expect(card?.dataset['radius']).toBe('lg')
-  expect(card?.className).toContain('rounded-(--hd-radius-lg)')
+  expect(card?.dataset['radius']).toBe('default')
+  expect(card?.className).toContain('rounded-(--hd-plate-radius)')
   expect(body?.dataset['spacing']).toBe('compact')
   expect(body?.className).toContain('py-3')
   expect(body?.className).toContain('px-3')
@@ -184,7 +184,7 @@ it('draws the plate card from the app card family, with its hairline inside the 
   const card = container.firstElementChild as HTMLElement | null
   expect(card?.dataset['variant']).toBe('plate')
   expect(card?.className).toContain('bg-(--hd-card-fill,var(--hd-card))')
-  expect(card?.className).toContain('rounded-(--hd-card-radius,var(--hd-radius))')
+  expect(card?.className).toContain('rounded-(--hd-card-radius,var(--hd-plate-radius))')
   expect(card?.className).toContain('shadow-[inset_0_0_0_1px_var(--hd-card-border,var(--hd-border-strong))]')
   expect(card?.className).toContain('border-0')
   /* The registry card's own ground and edge are replaced, not stacked. */

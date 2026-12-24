@@ -161,15 +161,18 @@ const GoToFile = ({ root, runtime, onClose, onChoose }: {
   const [highlight, setHighlight] = useState(0)
   const [searchFocused, setSearchFocused] = useState(true)
   const activeRow = useRef<HTMLButtonElement>(null)
-  const [result, setResult] = useState<{ query: string; files: readonly FileMatch[]; error: boolean } | null>(null)
+  const [result, setResult] = useState<{ query: string; files: readonly FileMatch[]; capped: boolean; error: boolean } | null>(null)
   const needle = query.trim()
   useEffect(() => {
     if (needle.length < 2) return
     let current = true
     const timer = window.setTimeout(() => {
       void store.transport.request('workspace/files', { root, runtime, query: needle, limit: FILE_LIMIT }).then(files => {
-        if (current) setResult({ query: needle, files: files.filter(file => file.kind !== 'directory' && explorerPath(root, file.path) !== null), error: false })
-      }).catch(() => { if (current) setResult({ query: needle, files: [], error: true }) })
+        if (current) setResult({
+          query: needle, capped: files.length >= FILE_LIMIT, error: false,
+          files: files.filter(file => file.kind !== 'directory' && explorerPath(root, file.path) !== null),
+        })
+      }).catch(() => { if (current) setResult({ query: needle, files: [], capped: false, error: true }) })
     }, 80)
     return () => { current = false; window.clearTimeout(timer) }
   }, [needle, root, runtime, store])
@@ -177,9 +180,14 @@ const GoToFile = ({ root, runtime, onClose, onChoose }: {
   const matches = visible?.files ?? []
   const active = Math.min(highlight, matches.length - 1)
   const selected = matches[active]
-  const message = needle.length < 2 ? 'Type at least two characters.' : !visible ? 'Searching…' : visible.error ? 'Files could not be searched.' : visible.files.length === 0 ? 'No files match.' : ''
+  const message = needle.length < 2 ? 'Type at least two characters.'
+    : !visible ? 'Searching…'
+    : visible.error ? 'Files could not be searched.'
+    : matches.length ? ''
+    : visible.capped ? `No files in the first ${FILE_LIMIT} results. Try a more specific search.`
+    : 'No files match.'
   const announcement = selected
-    ? `${active + 1} of ${matches.length}${visible?.files.length === FILE_LIMIT ? ' shown' : ''}, ${selected.relativePath ?? selected.path.slice(root.length + 1)}`
+    ? `${active + 1} of ${matches.length}${visible?.capped ? ' shown' : ''}, ${selected.relativePath ?? selected.path.slice(root.length + 1)}`
     : message
   useEffect(() => { activeRow.current?.scrollIntoView?.({ block: 'nearest' }) }, [visible, active])
   const choose = (file: FileMatch | undefined) => {
