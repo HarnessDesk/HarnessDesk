@@ -15,7 +15,9 @@ import { useStore } from '../state/context'
  * they are counted in. The data the plugin saved with the desk goes too, in
  * every project and with no choice about it, so it is said on its own. While
  * both are read the action waits, so nothing is deleted unannounced; a host
- * that cannot say still gets the sentence, about "any" of it.
+ * that cannot say still gets the sentence, about "any" of it. Where it says
+ * nothing of data, the host is told so, and refuses if the plugin saved some
+ * while the question was open.
  */
 export const UninstallPlugin = ({ pluginId, name, onCancel, onConfirmed }: {
   readonly pluginId: string
@@ -62,7 +64,9 @@ export const UninstallPlugin = ({ pluginId, name, onCancel, onConfirmed }: {
       cancelLabel="Keep installed"
       pending={secrets === null || data === null}
       onCancel={onCancel}
-      onConfirm={() => onConfirmed?.(store.uninstallPlugin(pluginId, keep && stored ? { keepSecrets: true } : {}))}>
+      onConfirm={() => onConfirmed?.(store.uninstallPlugin(pluginId, {
+        ...(keep && stored ? { keepSecrets: true } : {}), ...(data === false ? { expectNoData: true } : {}),
+      }))}>
       <Text as="p">Its process stops and its copy is removed from HarnessDesk. Files it wrote elsewhere are left as they are.</Text>
       {(data === true || data === 'unknown') && <Text as="p">
         {data === true ? 'The data it saved' : 'Any data it saved'} in HarnessDesk is deleted too, for every project.

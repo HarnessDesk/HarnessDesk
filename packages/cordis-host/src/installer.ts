@@ -413,6 +413,22 @@ const INSTALL_FILENAME = '.harnessdesk-install.json'
 /** Where the copy an update replaced is kept, for one rollback. */
 export const previousCopy = (id: string, root: string = pluginsRoot()): string => join(root, '.previous', id)
 
+/**
+ * The copy of `id` in the plugins directory, listed or not: the installed one,
+ * or the one an update set aside before it was cut short. Null when neither is
+ * there; a directory that cannot be read is no answer, and throws.
+ */
+export const copyOnDisk = async (id: string, root: string = pluginsRoot()): Promise<string | null> => {
+  for (const path of [join(root, id), previousCopy(id, root)]) {
+    const there = await lstat(path).then(() => true, (error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+      throw error
+    })
+    if (there) return path
+  }
+  return null
+}
+
 export interface SwapFs {
   readonly rename: (from: string, to: string) => Promise<void>
 }
@@ -581,7 +597,13 @@ export const readInstalledForReview = async (id: string, root: string = pluginsR
   return { manifest: agreed ? manifest : null, bytes: agreed ? bytes : null, source, ...(version ? { version } : {}) }
 }
 
-export const uninstall = async (id: string): Promise<void> => {
+/**
+ * Removes the installed copy and the one kept for a rollback, that one first,
+ * and the installed one by a rename: cut short anywhere, the plugin is still
+ * there whole or not there at all, never only as the copy kept. What an
+ * interrupted update leaves is told from it by that (`copyOnDisk`).
+ */
+export const uninstall = async (id: string, fs: SwapFs = LIVE_FS): Promise<void> => {
   const root = pluginsRoot()
   const target = resolve(join(root, id))
   /* Two ways an id takes more than the plugin it names, and the old guard —
@@ -605,8 +627,12 @@ export const uninstall = async (id: string): Promise<void> => {
   if (!isPluginId(id)) {
     throw new InstallError(`Refusing to remove ${target}: "${id}" is not a plugin id`)
   }
-  await rm(target, { recursive: true, force: true })
   await rm(previousCopy(id, root), { recursive: true, force: true })
+  if (!(await exists(target))) return
+  const removed = join(root, '.staging', `${id}.removed-${randomUUID()}`)
+  await mkdir(dirname(removed), { recursive: true })
+  await fs.rename(target, removed)
+  await rm(removed, { recursive: true, force: true })
 }
 
 /**
@@ -691,7 +717,7 @@ const cleanSource = (source: PluginSource): PluginSource => {
  * installed before origins were recorded, or whose record is not one, knows
  * only itself.
  */
-const recordedSource = async (directory: string): Promise<PluginSource> => {
+export const recordedSource = async (directory: string): Promise<PluginSource> => {
   try {
     const recorded: unknown = JSON.parse(await readFile(join(directory, SOURCE_FILENAME), 'utf8'))
     if (isPluginSource(recorded)) return cleanSource(recorded)

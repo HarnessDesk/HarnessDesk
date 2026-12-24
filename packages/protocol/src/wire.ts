@@ -3657,8 +3657,11 @@ export interface HostMethods {
    * project as it then stands.
    */
   'plugin/project/pin': { params: { readonly pluginId: string }; result: ProjectPlugins }
-  /** Removes an installed plugin, the data it saved, and its stored secrets unless `keepSecrets`. */
-  'plugin/uninstall': { params: { readonly pluginId: string; readonly keepSecrets?: boolean }; result: PluginUninstalled }
+  /**
+   * Removes an installed plugin, the data it saved, and its stored secrets unless `keepSecrets`. `expectNoData`: the
+   * person was asked without a word about saved data, so it is refused, with the plugin left as it was, when there is some.
+   */
+  'plugin/uninstall': { params: { readonly pluginId: string; readonly keepSecrets?: boolean; readonly expectNoData?: boolean }; result: PluginUninstalled }
   /** Whether uninstalling a plugin deletes data it saved with the desk, in any project; null when it cannot be told. */
   'plugin/data/read': { params: { readonly pluginId: string }; result: { readonly kept: boolean | null } }
   /** What an installed plugin's process wrote to stderr lately, and how it ended: its app page's Show its log. */

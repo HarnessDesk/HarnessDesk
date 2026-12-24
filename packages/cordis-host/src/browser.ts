@@ -573,7 +573,9 @@ const requestKey = (request: BrowserAccessRequest): string =>
  * questions, and whatever it names that was not admitted yet is asked about
  * before the call goes on. Once every one is admitted and there was more than
  * one, each is put to the gate again: the first may have been refused while the
- * next was asked about. A page that keeps moving is refused, not chased.
+ * next was asked about. That covers only what the page had then: a frame that
+ * was gone for that round and is back is put to it once more. A page that keeps
+ * moving is refused, not chased.
  * What is left is the moment between the last read and the act
  * (docs/browser-control.md, "What this does not cover").
  */
@@ -582,17 +584,18 @@ export const admitBrowserRequests = async (
   admit: (request: BrowserAccessRequest) => Promise<void>,
 ): Promise<void> => {
   const admitted = new Set<string>()
-  let confirmed = false
-  for (let rounds = 0; ;) {
+  /** What the round before this one put to the gate again. */
+  let confirmed: ReadonlySet<string> = new Set()
+  for (let rounds = 0, confirmations = 0; ;) {
     const requests = await read()
     const fresh = requests.filter((request) => !admitted.has(requestKey(request)))
-    if (!fresh.length && (confirmed || admitted.size < 2)) return
-    if (fresh.length && rounds++ === ADMIT_ROUNDS) throw new Error(PAGE_KEPT_MOVING)
-    confirmed = !fresh.length
-    for (const request of confirmed ? requests : fresh) {
+    if (!fresh.length && (admitted.size < 2 || requests.every((request) => confirmed.has(requestKey(request))))) return
+    if ((fresh.length ? rounds++ : confirmations++) === ADMIT_ROUNDS) throw new Error(PAGE_KEPT_MOVING)
+    for (const request of fresh.length ? fresh : requests) {
       await admit(request)
       admitted.add(requestKey(request))
     }
+    confirmed = new Set(fresh.length ? [] : requests.map(requestKey))
   }
 }
 

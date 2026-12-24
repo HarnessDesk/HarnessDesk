@@ -27,7 +27,9 @@ export {
   artifactForAgent,
   jobForAgent,
   JOB_PROJECT_MOVED,
+  JOB_PROJECT_OPENED,
   pluginIdOf,
+  assertCommandFolder,
   commandJobScope,
   keepsFolder,
   sameJobProject,
@@ -97,8 +99,10 @@ export {
   type InstalledPlugin,
 } from './installer.js'
 export {
+  copyOnDisk,
   previousCopy,
   readInstallRecord,
+  recordedSource,
   readInstalledForReview,
   recordedIndex,
   rollback,

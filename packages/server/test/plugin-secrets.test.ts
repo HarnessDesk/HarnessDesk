@@ -170,7 +170,11 @@ test('uninstalling forgets a plugin’s secrets unless the person keeps them, an
   let declared: readonly { name: string; label: string; kind: string }[] = [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }, { name: 'ci', label: 'CI login', kind: 'basic' }]
   // The plugin was loaded, not installed, so the removal of its files is recorded rather than done.
   Object.assign(kernel, {
-    uninstallPlugin: async (pluginId: string) => { uninstalled.push(pluginId); return uninstalled.length === 1 ? { dataLeft: 'the disk said no' } : {} },
+    uninstallPlugin: async (pluginId: string, options: { readonly expectNoData?: boolean } = {}) => {
+      if (options.expectNoData) throw new Error('Acme deploy saved data after you were asked.')
+      uninstalled.push(pluginId)
+      return uninstalled.length === 1 ? { dataLeft: 'the disk said no' } : {}
+    },
     pluginDataKept: async (pluginId: string) => pluginId === 'acme-deploy' ? true : null,
     inspectPlugin: async () => ({
       id: 'acme-deploy', name: 'Acme deploy', source: { kind: 'local', path: '/work/acme-deploy' },
@@ -185,6 +189,9 @@ test('uninstalling forgets a plugin’s secrets unless the person keeps them, an
   await set()
   assert.deepEqual(await client.call('plugin/data/read', { pluginId: 'acme-deploy' }), { kept: true })
   assert.deepEqual(await client.call('plugin/data/read', { pluginId: 'another' }), { kept: null })
+  // Refused, it takes nothing with it.
+  await assert.rejects(client.call('plugin/uninstall', { pluginId: 'acme-deploy', expectNoData: true }), /saved data after you were asked/)
+  assert.deepEqual(await harness.host.credentials.resolvePluginSecret('acme-deploy', 'deploy'), { kind: 'bearer', token: TOKEN })
   assert.deepEqual(await client.call('plugin/uninstall', { pluginId: 'acme-deploy', keepSecrets: true }), { dataLeft: 'the disk said no' })
   assert.deepEqual(uninstalled, ['acme-deploy'])
   assert.deepEqual(await harness.host.credentials.resolvePluginSecret('acme-deploy', 'deploy'), { kind: 'bearer', token: TOKEN })
@@ -205,4 +212,5 @@ test('uninstalling forgets a plugin’s secrets unless the person keeps them, an
   assert.equal(again.keptSecrets, undefined)
 
   assert.throws(() => parseClientMessage({ id: 1, method: 'plugin/uninstall', params: { pluginId: 'acme-deploy', keepSecrets: 'yes' } }))
+  assert.throws(() => parseClientMessage({ id: 1, method: 'plugin/uninstall', params: { pluginId: 'acme-deploy', expectNoData: 'yes' } }))
 })

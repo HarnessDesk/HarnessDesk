@@ -118,7 +118,7 @@ export const pluginMethods = {
   },
 
   'plugin/uninstall': async (ctx, params) => {
-    const done = await ctx.extensions().uninstallPlugin(params.pluginId)
+    const done = await ctx.extensions().uninstallPlugin(params.pluginId, params.expectNoData === true ? { expectNoData: true } : {})
     // A plugin's secrets go with it, unless the person chose to keep them for
     // a later install of the same id, whose review then names them.
     if (params.keepSecrets !== true) await ctx.credentials.removePluginSecret(params.pluginId)

@@ -373,7 +373,7 @@ export interface PluginHostMethods {
     result: null
   }
   'command/run': {
-    params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly name: string; readonly argument: string; readonly registrationId: ContributionId; readonly scope: ScopeQuery; /** The folder the command runs in for as long as it runs; null when none is open. */ readonly folder: string | null; readonly browser?: { readonly invocation: string; readonly profile: string } }
+    params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly name: string; readonly argument: string; readonly registrationId: ContributionId; readonly scope: ScopeQuery; /** The folder the command runs in for as long as it runs, by its real path; null when none is open. */ readonly folder: string | null; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: { readonly handled: boolean }
   }
   'tool/invoke': {
@@ -423,8 +423,8 @@ export interface PluginHostMethods {
   /** What a program started by a `programs` call wrote, while it runs. `output` is the name the call gave. */
   'program/output': { params: { readonly output: string; readonly stream: 'stdout' | 'stderr'; readonly text: string }; result: null }
   'workspace/set': {
-    /** `admitted`: the open folder's checkouts as real paths (`WorkspaceState.admitted` in the kernel). */
-    params: { readonly root: string | null; readonly branch: string | null; readonly admitted?: readonly string[] }
+    /** `real`: the open folder's real path. `admitted`: its checkouts as real paths. Both as in the kernel's `WorkspaceState`. */
+    params: { readonly root: string | null; readonly branch: string | null; readonly real?: string; readonly admitted?: readonly string[] }
     result: null
   }
   /**
@@ -596,12 +596,13 @@ export interface ChildToHostMethods {
   'browser/missing': { params: { readonly invocation: string; readonly paths: readonly string[] }; result: readonly string[] }
   /**
    * Before an agent's call acts on a site: the parent asks the person, for
-   * the conversation its own lease names, and answers null or refuses.
+   * the conversation its own lease names, and answers null or refuses. A
+   * download is not among the kinds: the parent asks when one starts.
    */
   'browser/access': {
     params: {
       readonly invocation: string
-      readonly kind: 'site' | 'download' | 'upload' | 'devtools' | 'browser'
+      readonly kind: 'site' | 'upload' | 'devtools' | 'browser'
       readonly url: string
       /** For `browser`: the protocol method the call sends, named on the person's card. */
       readonly method?: string

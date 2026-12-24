@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -184,6 +184,52 @@ test('a plugin whose folder is gone starts with nothing kept when it is installe
   assert.equal(await stored.get('keeper', projects[0], 'state'), '1')
   await later.installPlugin(source, manifestDigest)
   assert.equal(await stored.get('keeper', projects[0], 'state'), undefined)
+})
+
+test('an update cut short between its two moves loses nothing the plugin kept, unless the next install is from another place', async (t) => {
+  const { base, projects, host, stored, call } = await setup(t)
+  const plugins = join(base, 'plugins'), source = join(base, 'again'), elsewhere = join(base, 'elsewhere')
+  for (const folder of [source, elsewhere]) await cp(join(plugins, 'keeper'), folder, { recursive: true })
+  const { manifestDigest } = await host.inspectPlugin(source)
+  await host.installPlugin(source, manifestDigest)
+  await call('keeper', 'set', { key: 'state', value: 1 })
+  await host.dispose()
+  // The installed copy was set aside, and the new one never took its place.
+  const cutShort = async () => {
+    await rm(join(plugins, '.previous', 'keeper'), { recursive: true, force: true })
+    await rename(join(plugins, 'keeper'), join(plugins, '.previous', 'keeper'))
+    const next = hosts.make('plugin store, cut short', { env: { HARNESSDESK_PLUGINS: plugins }, confine: true, proposedApiAllowed: () => true })
+    t.after(() => next.dispose())
+    next.setWorkspace({ root: projects[0], branch: null })
+    await next.loadInstalledPlugins()
+    assert.equal(next.plugins().some((plugin) => plugin.identity.id === 'keeper'), false)
+    return next
+  }
+  const second = await cutShort()
+  await second.installPlugin(source, (await second.inspectPlugin(source)).manifestDigest)
+  assert.equal(await stored.get('keeper', projects[0], 'state'), '1', 'the same package goes on with what it kept')
+  await second.dispose()
+  const third = await cutShort()
+  await third.installPlugin(elsewhere, (await third.inspectPlugin(elsewhere)).manifestDigest)
+  assert.equal(await stored.get('keeper', projects[0], 'state'), undefined, 'another package starts with nothing')
+})
+
+test('an uninstall whose question named no saved data is not done once there is some', async (t) => {
+  const { projects, host, stored, call } = await setup(t)
+  assert.equal(await host.pluginDataKept('keeper'), false)
+  await call('keeper', 'set', { key: 'state', value: 1 })
+  await assert.rejects(host.uninstallPlugin('keeper', { expectNoData: true }), /keeper saved data in HarnessDesk after you were asked, so it was not uninstalled\. Uninstall it again/)
+  assert.equal(await stored.get('keeper', projects[0], 'state'), '1')
+  // It goes on as before, and the next question is answered with the data named.
+  assert.deepEqual(await call('keeper', 'get', { key: 'state' }), { value: 1, keys: ['state'] })
+  assert.deepEqual(await host.uninstallPlugin('keeper'), {})
+  assert.equal(await stored.get('keeper', projects[0], 'state'), undefined)
+})
+
+test('an uninstall whose question named no saved data goes on while there is none', async (t) => {
+  const { host } = await setup(t)
+  assert.deepEqual(await host.uninstallPlugin('keeper', { expectNoData: true }), {})
+  assert.equal(host.plugins().some((plugin) => plugin.identity.id === 'keeper'), false)
 })
 
 test('a plugin that kept something is told from one that did not, before it is uninstalled', async (t) => {

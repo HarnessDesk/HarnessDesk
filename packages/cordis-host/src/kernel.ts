@@ -735,7 +735,7 @@ export class ExtensionKernel implements CapabilityRegistry {
    */
   async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
     // A command's job keeps the folder the host recorded for it, which whoever asked for the run has just compared.
-    const folder = keepsFolder(request) ? request.scope.workspaceRoot : undefined
+    const folder = keepsFolder(request) ? request.scope.workspaceRoot ?? null : undefined
     const admission = folder === undefined ? await this.#shellScope(request.scope) : { scope: request.scope, enterCheckout: true }
     sameJobProject(request.scope, admission.scope)
     const actor = request.startedBy === 'agent' ? 'agent' : request.startedBy === 'person' ? 'human' : 'plugin'
@@ -993,7 +993,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     owner?: string,
     expected?: { readonly id: string },
     /** The folder the command runs in, for as long as it runs: the one that is open now. */
-    folder: string | null = this.#runtime.openRoot,
+    folder: string | null = this.#runtime.openFolder,
   ): Promise<boolean> {
     const found = this.#store.list('command', scope).find((entry) => entry.name === name && (owner === undefined || String(entry.owner) === owner))
     if (!found || (expected && found.id !== expected.id) || toolCallSignal()?.aborted) return false

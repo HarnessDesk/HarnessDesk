@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { after as afterAll, test } from 'node:test'
@@ -170,6 +170,75 @@ test('a package from another place than the installed one says where that one ca
     // An installed copy with no record of its source cannot be told to be the same package.
     await rm(join(d.store, 'good', '.harnessdesk-source.json'))
     assert.deepEqual((await d.host.inspectPlugin(folder)).replaces, {})
+  } finally { await cleanup(d) }
+})
+
+test('a link that leads to another folder than it did at the install is another place', { skip: process.platform === 'win32' }, async () => {
+  const d = await desk('through a link')
+  try {
+    const link = join(d.dir, 'current')
+    const lead = async (folder: string): Promise<void> => { await symlink(folder, `${link}.next`); await rename(`${link}.next`, link) }
+    const [one, two] = ['one', 'two'].map((name) => join(d.dir, name)) as [string, string]
+    for (const folder of [one, two]) {
+      await cp(join(FIXTURES, 'plugin-good'), folder, { recursive: true })
+      await writeFile(join(folder, 'harnessdesk.plugin.json'), JSON.stringify(GOOD, null, 2))
+    }
+    await lead(one)
+    await d.host.installPlugin(link, (await d.host.inspectPlugin(link)).manifestDigest)
+    assert.equal((await d.host.inspectPlugin(link)).replaces, undefined)
+    await lead(two)
+    assert.deepEqual((await d.host.inspectPlugin(link)).replaces, { source: { kind: 'local', path: await realpath(one) } })
+    await lead(one)
+    assert.equal((await d.host.inspectPlugin(link)).replaces, undefined)
+  } finally { await cleanup(d) }
+})
+
+test('a package is not put over an installed copy its review did not know of', async () => {
+  const d = await desk('replaced meanwhile')
+  try {
+    const folder = join(d.dir, 'elsewhere')
+    await cp(join(FIXTURES, 'plugin-good'), folder, { recursive: true })
+    await writeFile(join(folder, 'harnessdesk.plugin.json'), JSON.stringify(GOOD, null, 2))
+    const first = await d.host.inspectPlugin(folder)
+    assert.equal(first.replaces, undefined, 'nothing is installed yet')
+
+    // Another window installs the same id from somewhere else before the person answers.
+    const v1 = `git+${d.repo}#v1.0.0`
+    const other = await d.host.inspectPlugin(v1)
+    await d.host.installPlugin(v1, other.manifestDigest, { gitCommit: reviewedCommit(other) })
+    await assert.rejects(d.host.installPlugin(folder, first.manifestDigest), /installed copy of Well-behaved plugin.*changed after this was shown to you, so nothing was installed\. Read it again/)
+    assert.equal(d.host.plugins().find((plugin) => plugin.identity.id === 'good')?.identity.source.kind, 'git')
+
+    // Read again it says so, and is installed as shown.
+    const again = await d.host.inspectPlugin(folder)
+    assert.deepEqual(again.replaces, { source: other.source })
+    await d.host.installPlugin(folder, again.manifestDigest)
+    assert.equal(d.host.plugins().find((plugin) => plugin.identity.id === 'good')?.identity.source.kind, 'local')
+    // One version after another from the same place needs nothing more than its own review.
+    for (const version of ['1.2.0', '1.3.0']) {
+      await writeFile(join(folder, 'harnessdesk.plugin.json'), JSON.stringify({ ...GOOD, version }, null, 2))
+      await d.host.installPlugin(folder, (await d.host.inspectPlugin(folder)).manifestDigest)
+    }
+  } finally { await cleanup(d) }
+})
+
+test('a desk started since the review still does not put a package over a copy from another place', async () => {
+  const d = await desk('restarted meanwhile')
+  try {
+    const v1 = `git+${d.repo}#v1.0.0`
+    const shown = await d.host.inspectPlugin(v1)
+    await d.host.installPlugin(v1, shown.manifestDigest, { gitCommit: reviewedCommit(shown) })
+    const folder = join(d.dir, 'elsewhere')
+    await cp(join(FIXTURES, 'plugin-good'), folder, { recursive: true })
+    await writeFile(join(folder, 'harnessdesk.plugin.json'), JSON.stringify(GOOD, null, 2))
+    const { manifestDigest } = await d.host.inspectPlugin(folder)
+    await d.host.dispose()
+    const later = hosts.make('restarted later', { invokeTimeoutMs: 30_000, env: { HARNESSDESK_PLUGINS: d.store } })
+    try {
+      await later.loadInstalledPlugins()
+      await assert.rejects(later.installPlugin(folder, manifestDigest), /Read it again before installing/)
+      await later.installPlugin(folder, (await later.inspectPlugin(folder)).manifestDigest)
+    } finally { await later.dispose() }
   } finally { await cleanup(d) }
 })
 

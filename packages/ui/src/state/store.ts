@@ -13147,10 +13147,12 @@ export class AppStore {
     return (await this.transport.request('plugin/log', { pluginId })).lines
   }
 
-  /** Removes an installed plugin, and its stored secrets unless `keepSecrets`. */
-  async uninstallPlugin(pluginId: string, options: { readonly keepSecrets?: boolean } = {}): Promise<void> {
+  /** Removes an installed plugin, and its stored secrets unless `keepSecrets`. `expectNoData`: the question named no saved data. */
+  async uninstallPlugin(pluginId: string, options: { readonly keepSecrets?: boolean; readonly expectNoData?: boolean } = {}): Promise<void> {
     try {
-      const done = await this.transport.request('plugin/uninstall', { pluginId, ...(options.keepSecrets ? { keepSecrets: true } : {}) })
+      const done = await this.transport.request('plugin/uninstall', {
+        pluginId, ...(options.keepSecrets ? { keepSecrets: true } : {}), ...(options.expectNoData ? { expectNoData: true } : {}),
+      })
       await this.loadPlugins()
       // Hiding an app is a choice about this copy: one installed again starts shown.
       if (this.#snapshot.hiddenApps.includes(pluginId)) await this.setAppHidden(pluginId, false)

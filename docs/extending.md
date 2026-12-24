@@ -1605,7 +1605,9 @@ await ctx.store.delete('run:12')
 - It is a file in the desk's data folder, in plain text. Do not keep a
   credential there: that is what [secrets](#secrets) are for.
 - Uninstalling the plugin removes it, for every project, and the question about
-  uninstalling says so. Turning it off or updating it does not.
+  uninstalling says so. If the plugin first saved something after that question
+  was put, the uninstall is refused and has to be asked for again. Turning the
+  plugin off or updating it removes nothing.
 
 **`files`** adds bytes and folders to `ctx.fs`, and `ctx.files`:
 
@@ -2306,7 +2308,9 @@ newer major plugin API links to that step's upgrade guide in
 `docs/plugin-api/upgrades/`. **Update from source** shows the same dialog.
 A package with the same id from another place takes over what the installed one
 saved and the secrets stored for it, so the dialog names both places first and
-says so.
+says so. A folder reached through a link that leads somewhere else than it did
+at the install is another place too. If another copy of the plugin was installed
+after the dialog was shown, nothing is installed until it is read again.
 What is installed is the package the dialog showed, held to its package
 digest. For git, the install fetches the reviewed commit by SHA, even when
 its tag moves. If npm's `latest` now serves different bytes, install

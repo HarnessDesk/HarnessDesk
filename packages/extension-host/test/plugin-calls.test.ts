@@ -525,6 +525,33 @@ test('a browser request whose call ends while the page is read asks the person n
   } finally { await d.cleanup() }
 })
 
+test('a process cannot ask about a download itself: the desk asks when one starts', async () => {
+  const { seen, engines } = reached()
+  const d = await desk('downloads', engines)
+  try {
+    await d.install(await d.source('word-count', 'word-count', reaching, `
+let invocation, answer
+process.stdin.on('data', chunk => {
+  for (const line of String(chunk).split('\\n')) {
+    let message
+    try { message = JSON.parse(line) } catch { continue }
+    if (message.method === 'tool/invoke') invocation = message.params.browser?.invocation
+    if (message.response === 930001 || message.response === 930002) answer(message.error ? message.error.message : 'asked')
+  }
+})
+export const plugin = { name: 'word-count', inject: ['tools', 'browser'], apply(ctx) {
+  ctx.tools.register({ name: 'count_words', description: 'Ask', inputSchema: { type: 'object', properties: {} }, execute: ({ kind }) => new Promise(resolve => {
+    answer = resolve
+    process.stdout.write(JSON.stringify({ request: kind === 'site' ? 930001 : 930002, method: 'browser/access', params: { invocation, kind, url: 'https://example.com/a.zip' } }) + '\\n')
+  }) })
+} }`))
+    assert.equal(text(await d.invoke('count_words', { kind: 'site' })), 'asked')
+    assert.equal(seen.splice(0).length, 1)
+    assert.match(text(await d.invoke('count_words', { kind: 'download' })), /names its kind/)
+    assert.deepEqual(seen, [])
+  } finally { await d.cleanup() }
+})
+
 test('what a call left running does not go on as the agent’s, once the agent uses the same plugin', async () => {
   const { seen, engines } = reached()
   const d = await desk('left over', engines)

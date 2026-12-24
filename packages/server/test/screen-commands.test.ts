@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -351,4 +351,25 @@ test('on the desk itself, with two worktrees of one repository: a screen’s com
   await host.call('workspace/open', { path: two })
   await writeFile(join(one, 'render.go'), '')
   await until(async () => (await log()).includes('then one'))
+
+  // Opened through a link, it is the folder the link led to then: leading it elsewhere takes neither the command nor a job along.
+  if (process.platform === 'win32') return
+  const link = join(root, 'current')
+  const lead = async (folder: string) => { await symlink(folder, `${link}.next`); await rename(`${link}.next`, link) }
+  for (const name of ['publish.started', 'publish.go', 'published.txt']) await rm(join(one, name))
+  await lead(one)
+  await host.call('workspace/open', { path: link })
+  const through = await ask()
+  const linked = host.call('command/answer', { ask: through, yes: true })
+  await until(() => existsSync(join(one, 'publish.started')))
+  await lead(two)
+  await writeFile(join(one, 'publish.go'), '')
+  await linked
+  assert.deepEqual(await said(), ['one one one', 'one one one', 'started'])
+  assert.deepEqual([existsSync(join(one, 'published.txt')), existsSync(join(two, 'published.txt'))], [true, false])
+  const last = async () => (await host.call('jobs/list', {})).reduce((latest, one) => one.createdAt > latest.createdAt ? one : latest)
+  await until(async () => (await last()).endedAt !== undefined)
+  const ended = await last()
+  assert.deepEqual([ended.state, ended.project], ['succeeded', one])
+  assert.equal((await host.call('jobs/read', { jobId: ended.id })).log, 'one one\nthen one\n')
 })

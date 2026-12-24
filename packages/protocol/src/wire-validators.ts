@@ -2263,7 +2263,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
   'plugin/project/read': isObject,
   'plugin/project/pin': shape({ pluginId: atMost(64, isFilled) }),
-  'plugin/uninstall': shape({ pluginId: isString, keepSecrets: optional(isBoolean) }),
+  'plugin/uninstall': shape({ pluginId: isString, keepSecrets: optional(isBoolean), expectNoData: optional(isBoolean) }),
   'plugin/data/read': goalShape({ pluginId: atMost(64, isFilled) }),
   // Answered on the client surface too, so nothing beyond the id is taken.
   'plugin/api': goalShape({}),

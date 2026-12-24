@@ -450,8 +450,11 @@ export interface ExtensionHost extends CapabilityRegistry {
     scope: ScopeQuery,
   ): Promise<{ label: string; text: string; image?: ContextImage } | null>
   suggest(id: ContributionId, query: string, scope: ScopeQuery, admission?: WorkspaceAdmission): Promise<readonly ContextSuggestion[] | null>
-  /** `admitted`: the checkouts a conversation in this folder is admitted to, as real paths, so a call there runs in it. */
-  setWorkspace(state: { root: string | null; branch: string | null; admitted?: readonly string[] }): void
+  /**
+   * `real`: the folder's real path, which a command and its jobs are held to. `admitted`: the checkouts a conversation
+   * in this folder is admitted to, as real paths, so a call there runs in it.
+   */
+  setWorkspace(state: { root: string | null; branch: string | null; real?: string; admitted?: readonly string[] }): void
   /** Where an agent's `browser_open` puts the page. See `BrowserSettings`. */
   setBrowserSettings(settings: BrowserSettings): void
   setBrowserResolver?(resolve: (scope: ScopeQuery) => string | undefined): void
@@ -506,7 +509,8 @@ export interface ExtensionHost extends CapabilityRegistry {
   projectPlugins?(): Promise<import('@harnessdesk/protocol').ProjectPlugins | null>
   /** Pins an installed plugin in the open project's file. */
   pinToProject?(pluginId: string): Promise<import('@harnessdesk/protocol').ProjectPlugins>
-  uninstallPlugin(pluginId: string): Promise<import('@harnessdesk/protocol').PluginUninstalled>
+  /** `expectNoData`: refused when the plugin saved data, which the person was not told would go. */
+  uninstallPlugin(pluginId: string, options?: { readonly expectNoData?: boolean }): Promise<import('@harnessdesk/protocol').PluginUninstalled>
   /** Whether uninstalling a plugin deletes data it saved, in any project; null when it cannot be told. */
   pluginDataKept?(pluginId: string): Promise<boolean | null>
   /** An installed plugin's recent stderr and exits; absent where plugins run in no process of their own. */
@@ -6897,7 +6901,7 @@ export class Host {
   #openForPlugins(folder: { readonly path: string; readonly real: string }, branch: string | null, identity: ShellProjectIdentity): void {
     const last = this.#pluginFolder
     this.#pluginFolder = folder
-    this.#extensions?.setWorkspace({ root: folder.path, branch, admitted: [identity.checkoutRoot, identity.project] })
+    this.#extensions?.setWorkspace({ root: folder.path, branch, real: folder.real, admitted: [identity.checkoutRoot, identity.project] })
     // A link opened again can lead somewhere else by now.
     if (last?.path !== folder.path || last.real !== folder.real) this.#commands.folderChanged()
   }

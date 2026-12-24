@@ -195,12 +195,13 @@ it('Uninstall counts the secrets an earlier version stored that this one no long
   await act(async () => keep.click())
   expect(dialog.textContent).toContain('A secret an earlier version of it stored is kept for an install of the same plugin.')
   await act(async () => button('Uninstall', dialog)!.click())
-  expect(store.uninstallPlugin).toHaveBeenLastCalledWith('word-count', { keepSecrets: true })
+  // The question said nothing of saved data, and the host is told so.
+  expect(store.uninstallPlugin).toHaveBeenLastCalledWith('word-count', { keepSecrets: true, expectNoData: true })
 
   const both = await askUninstall([{ name: 'token', label: 'Test token', kind: 'bearer', set: true }], 2)
   expect(both.textContent).toContain('Its 3 stored secrets, Test token, 2 from earlier versions, are deleted too.')
   await act(async () => button('Uninstall', both)!.click())
-  expect(store.uninstallPlugin).toHaveBeenLastCalledWith('word-count', {})
+  expect(store.uninstallPlugin).toHaveBeenLastCalledWith('word-count', { expectNoData: true })
 })
 
 it('Uninstall says that the data the plugin saved goes too, apart from the choice about secrets, only when there is any or it cannot be told', async () => {
@@ -238,6 +239,12 @@ it('Uninstall says that the data the plugin saved goes too, apart from the choic
     expect(said(dialog)).toEqual(['Any data it saved in HarnessDesk is deleted too, for every project.'])
     await close(dialog)
   }
+
+  // Told that it goes, nothing is left to refuse.
+  store.pluginDataKept.mockImplementationOnce(async () => true)
+  dialog = await askUninstall()
+  await act(async () => button('Uninstall', dialog)!.click())
+  expect(store.uninstallPlugin).toHaveBeenLastCalledWith('word-count', {})
 })
 
 it('Uninstall on a plugin’s page asks first, names the stored secrets it deletes, and can keep them (#2768)', async () => {
@@ -260,5 +267,5 @@ it('Uninstall on a plugin’s page asks first, names the stored secrets it delet
   await act(async () => keep.click())
   expect(dialog.textContent).toContain('Its stored secret, Test token, is kept for an install of the same plugin.')
   await act(async () => button('Uninstall', dialog)!.click())
-  expect(store.uninstallPlugin).toHaveBeenCalledWith('word-count', { keepSecrets: true })
+  expect(store.uninstallPlugin).toHaveBeenCalledWith('word-count', { keepSecrets: true, expectNoData: true })
 })

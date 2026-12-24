@@ -29,6 +29,17 @@ it('an uninstall that could not delete the saved data says that it is still ther
   }
 })
 
+it('an uninstall says whether its question named the saved data, and a refusal is shown', async () => {
+  const notice = vi.spyOn(store, 'resultNotice')
+  done = {}
+  await store.uninstallPlugin('word-count', { expectNoData: true })
+  expect(store.transport.request).toHaveBeenCalledWith('plugin/uninstall', { pluginId: 'word-count', expectNoData: true })
+  const refused = 'Word count saved data in HarnessDesk after you were asked, so it was not uninstalled. Uninstall it again to delete that data too.'
+  vi.mocked(store.transport.request).mockRejectedValueOnce(new Error(refused))
+  await store.uninstallPlugin('word-count', { expectNoData: true })
+  expect(notice).toHaveBeenLastCalledWith('error', refused)
+})
+
 it('whether a plugin saved data is the host’s answer, which may be that it cannot tell', async () => {
   expect(await store.pluginDataKept('word-count')).toBe(null)
   expect(store.transport.request).toHaveBeenCalledWith('plugin/data/read', { pluginId: 'word-count' })

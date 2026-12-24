@@ -259,6 +259,26 @@ test('a site allowed first and refused while the next one is asked about is refu
   assert.deepEqual(asked, [main.url, frame.url, main.url, frame.url])
 })
 
+test('a site that left the page and came back while the rest was confirmed is asked about once more', async () => {
+  const [one, two, three] = ['https://acme.dev/', 'https://example.com/', 'https://example.org/'].map((url): BrowserAccessRequest => ({ kind: 'site', url })) as [BrowserAccessRequest, BrowserAccessRequest, BrowserAccessRequest]
+  // The second site's frame goes for a moment, and the person says no to it for another call meanwhile.
+  const pages = [[one, two, three], [one, three], [one, two, three]]
+  let reads = 0
+  await assert.rejects(admitBrowserRequests(async () => pages[Math.min(reads++, 2)]!, async ({ url }) => {
+    if (reads >= 2 && url === two.url) throw new Error('The person did not allow it.')
+  }), /did not allow it/)
+
+  // Still allowed, it goes on once everything there now has been confirmed.
+  reads = 0
+  const asked: string[] = []
+  await admitBrowserRequests(async () => pages[Math.min(reads++, 2)]!, async ({ url }) => { asked.push(url) })
+  assert.deepEqual(asked, [one, two, three, one, three, one, two, three].map((request) => request.url))
+
+  // Sites that keep taking turns are refused, not chased.
+  let turn = 0
+  await assert.rejects(admitBrowserRequests(async () => turn++ % 2 ? [one, two] : [one, three], async () => {}), { message: PAGE_KEPT_MOVING })
+})
+
 /** A tool's answer, read back from the JSON the test tools return. */
 const valueOf = (result: Awaited<ReturnType<Awaited<ReturnType<typeof desk>>['call']>>): unknown => {
   assert.equal(result.ok, true, result.ok ? '' : result.error)

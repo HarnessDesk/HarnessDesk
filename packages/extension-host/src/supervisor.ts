@@ -3,7 +3,7 @@ import { asAppJson, assertAppEventFits, isAppName, namesAppProposal, screenWitho
 import { readAppInfo, servedAppRoot, type MemberApp } from './app-page.js'
 import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocation, withComputerInputSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import { FLOWS_PROPOSAL, PLUGIN_FLOW_LIMIT, isPluginFlowId, isPluginFlowSource } from '@harnessdesk/cordis-host'
-import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, commandJobScope, keepsFolder, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
+import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, assertCommandFolder, commandJobScope, keepsFolder, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
 import { manifestDigest, pinProjectPlugin, projectConfig, projectInstallRefusal, projectRefusal, requirementsRefusal, standProjectPlugins, type InstalledPluginFacts } from '@harnessdesk/cordis-host'
 import {
   agreedCopy, assertNamesPlugin, boundPluginAnswer, CALLER_GONE_REFUSAL, callingPlugin, CALLS_AT_ONCE_REFUSAL, CALLS_IN_ALL_REFUSAL, cleanPluginCall, coversCopy, namesPluginCall, NO_PLUGIN_CALLS_REFUSAL, notNamedRefusal, OUTSIDE_TOOL_CALL_REFUSAL,
@@ -11,7 +11,7 @@ import {
   type AgreedCall, type ConsentBinding, type PluginCaller, type PluginCallNow, type PluginCallRequest, type PluginCallStatus, type PluginCopy, type RawPluginCall, type ToolCallLife,
 } from '@harnessdesk/cordis-host'
 import { describePluginCalls, parsePluginCallName, PLUGIN_CALL_LIMITS, shownPluginName, type CalledPluginFacts, type PluginGrantChange, type PluginReplaces, type PluginSource, type PluginUninstalled, type PluginUpdateReview } from '@harnessdesk/protocol'
-import { clearPluginStore, pluginStoreHolds, readInstalledForReview, cleanNote, PermissionDenied, readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, type PluginNotes } from '@harnessdesk/cordis-host'
+import { clearPluginStore, copyOnDisk, pluginStoreHolds, readInstalledForReview, recordedSource, cleanNote, PermissionDenied, readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, type PluginNotes } from '@harnessdesk/cordis-host'
 import { parseRunRecordQuery, type ProjectPlugins } from '@harnessdesk/protocol'
 import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
 import type { ComputerCapability } from '@harnessdesk/protocol'
@@ -201,8 +201,6 @@ const HOOK_REPLY_GRACE_MS = 1_000
 const PLUGIN_UPDATES_TIMEOUT_MS = 150_000
 /** How long a stopped job's code may run on before its process is ended with it. */
 const DEFAULT_JOB_STOP_GRACE_MS = 10_000
-/** How many ended jobs a process is remembered for, so what is left of their code starts no program. */
-const ENDED_JOBS = 1_000
 /** Restart delays; after the last one the host stays down until asked again. */
 const BACKOFF_MS = [250, 1000, 4000]
 /** How long a page call stopped at its deadline may run on before its process is restarted. */
@@ -213,17 +211,22 @@ const IOS_NOT_GRANTED = 'This plugin has no simulator access: it was not granted
 
 /** What the lease of a call one plugin made to another starts with. */
 const PLUGIN_CALL_LEASE = 'plugin-call:'
+/** What a job's starts with: one that is no longer held is a job's that ended, and what is left of its code starts no program. */
+const JOB_LEASE = 'job:'
 
 interface ForgeLease {
   readonly controller: AbortController
   readonly scope: ForgeScope
   readonly resume: ReturnType<typeof AsyncLocalStorage.snapshot>
   hold: () => () => void
+  /** Ends what the host does for the invocation, as its answer is read: a request that arrived with the answer is too late. */
+  ended?: () => void
 }
 interface Pending {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout> | null
+  readonly ended?: () => void
 }
 
 /**
@@ -577,9 +580,6 @@ export class PluginHostProcess {
     }
   }>()
 
-  /** The leases of jobs that have ended, the latest of them: code of theirs that still runs starts no program. */
-  readonly #endedJobs = new Set<string>()
-
   /**
    * The invocation a request from the process names, if it is one in flight.
    * One made for another plugin whose own call is over is refused here, never
@@ -603,6 +603,8 @@ export class PluginHostProcess {
 
   /** The open folder, as last told to the process: where a put outside any call is read from. */
   #openRoot: string | null = null
+  /** The same folder by its real path: what a command, and the jobs it starts, are held to. */
+  #openFolder: string | null = null
 
   /** True while the running process is held to the permission model. */
   get #confined(): boolean {
@@ -726,10 +728,10 @@ export class PluginHostProcess {
     let settled = false
     let capabilityLease: string | undefined
     if (this.#capabilities) {
-      capabilityLease = randomUUID()
+      capabilityLease = `${JOB_LEASE}${randomUUID()}`
       const root = request.scope.workspaceRoot
       this.#capabilityLeases.set(capabilityLease, {
-        lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true, ...(keepsFolder(request) && root !== undefined ? { folder: root } : {}), jobFolder: request.workDir, jobRunning: () => !settled },
+        lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true, ...(keepsFolder(request) ? { folder: root ?? null } : {}), jobFolder: request.workDir, jobRunning: () => !settled },
         hold: () => lifetime.hold(),
         // A job this job starts is started by whoever started this one, as it
         // is in the host's own process: an agent's job stays an agent's.
@@ -738,6 +740,12 @@ export class PluginHostProcess {
         job: AbortSignal.any([signal, lifetime.controller.signal]),
       })
     }
+    const endAuthority = (): void => {
+      settled = true
+      lifetime.controller.abort()
+      if (capabilityLease) this.#capabilityLeases.delete(capabilityLease)
+    }
+    lifetime.ended = endAuthority
     const { plugin: _plugin, registrationId, ...rest } = request
     // An agent's job is that agent's work for as long as it runs, long after
     // the call that started it has returned.
@@ -763,17 +771,11 @@ export class PluginHostProcess {
     try {
       return (await pending).value
     } finally {
-      settled = true
       if (agent) this.#agentCalls -= 1
       if (overdue) clearTimeout(overdue)
       signal.removeEventListener('abort', cancel)
       release()
-      lifetime.controller.abort()
-      if (capabilityLease) {
-        this.#capabilityLeases.delete(capabilityLease)
-        this.#endedJobs.add(capabilityLease)
-        if (this.#endedJobs.size > ENDED_JOBS) this.#endedJobs.delete(this.#endedJobs.values().next().value!)
-      }
+      endAuthority()
     }
   }
 
@@ -824,7 +826,7 @@ export class PluginHostProcess {
         const kind = text('kind')
         const folder = leased?.lease?.folder
         const scope = !leased?.started ? await this.#options.openProject?.()
-          : folder === undefined ? leased.started.scope : commandJobScope(leased.started.scope, folder, this.#openRoot)
+          : folder === undefined ? leased.started.scope : commandJobScope(leased.started.scope, folder, this.#openFolder)
         return waiting(() => work.startJob(plugin, {
           kind,
           ...(params['input'] !== undefined ? { input: params['input'] } : {}),
@@ -1318,6 +1320,7 @@ export class PluginHostProcess {
     }
     this.#pending.delete(parsed.id)
     if (pending.timer) clearTimeout(pending.timer)
+    pending.ended?.()
     if ('error' in parsed) pending.reject(new Error(parsed.error.message))
     else pending.resolve(parsed.result)
   }
@@ -2132,7 +2135,8 @@ export class PluginHostProcess {
         try {
           if (request.method === 'browser/access') {
             const { kind, url, method } = request.params as { kind?: unknown; url?: unknown; method?: unknown }
-            if (!['site', 'download', 'upload', 'devtools', 'browser'].includes(String(kind)) || typeof url !== 'string' || url.length > 16_384 ||
+            // A download is asked about by the desk, when one starts: a process that asks has none.
+            if (!['site', 'upload', 'devtools', 'browser'].includes(String(kind)) || typeof url !== 'string' || url.length > 16_384 ||
               (method !== undefined && (typeof method !== 'string' || method.length > 200))) {
               refuse('An access request names its kind and the address it acts on.')
               return
@@ -2365,7 +2369,7 @@ export class PluginHostProcess {
     if (!capabilities) throw new Error('The installer process runs no plugin.')
     const params = typeof raw === 'object' && raw !== null ? raw as { readonly lease?: unknown; readonly call?: unknown } : {}
     const leased = this.#leased(params.lease)
-    const jobOver = typeof params.lease === 'string' && this.#endedJobs.has(params.lease) ? AbortSignal.abort() : undefined
+    const jobOver = !leased && typeof params.lease === 'string' && params.lease.startsWith(JOB_LEASE) ? AbortSignal.abort() : undefined
     const call = readCapabilityRequest(params.call)
     // While the host does the work, the invocation's deadline waits for it,
     // up to the call's own bound: a plugin is not timed out for waiting on
@@ -2711,7 +2715,8 @@ export class PluginHostProcess {
     if (method === 'workspace/set') {
       const state = params as PluginHostMethods['workspace/set']['params']
       this.#openRoot = state.root
-      this.#capabilities?.setWorkspace({ root: state.root, branch: state.branch, ...(state.admitted ? { admitted: state.admitted } : {}) })
+      this.#openFolder = state.real ?? state.root
+      this.#capabilities?.setWorkspace({ root: state.root, branch: state.branch, ...(state.real === undefined ? {} : { real: state.real }), ...(state.admitted ? { admitted: state.admitted } : {}) })
     }
     const armKeys = this.#armedScopesFor(method, params, suggesting)
     const controller = new AbortController()
@@ -2752,6 +2757,19 @@ export class PluginHostProcess {
       controller.abort()
       disarm()
     }
+    /** The same, and the names the process asks by, which stand for this call while it runs. */
+    const endCall = (): void => {
+      endAuthority()
+      if (capabilityLease) this.#capabilityLeases.delete(capabilityLease)
+      for (const token of Object.values(computerInvocations)) this.#computerInvocations.delete(token)
+      for (const value of Object.values(iosInvocations)) if (typeof value === 'string') this.#iosInvocations.delete(value)
+      if (browserInvocation) {
+        this.#browserHolds.delete(browserInvocation)
+        this.#agentBrowserLeases.delete(browserInvocation)
+      }
+      if (forgeLease) this.#suggestionForgeLeases.delete(forgeLease)
+    }
+    lifetime.ended = endCall
     // The process is not told: a tool cannot be stopped from here without its process. What it may still do is.
     const callerLife = behind?.over
     callerLife?.addEventListener('abort', endAuthority, { once: true })
@@ -2767,17 +2785,9 @@ export class PluginHostProcess {
       return await this.#dispatch(method, params, lifetime, appCall ? { track: track ?? { lingering: false, settled: () => {} }, cancel: () => this.#cancelAppCall(appCall) } : undefined, options.timeoutMs)
     } finally {
       if (agent) this.#agentCalls -= 1
-      if (capabilityLease) this.#capabilityLeases.delete(capabilityLease)
       computerInvocation?.signal?.removeEventListener('abort',computerCancel)
       callerLife?.removeEventListener('abort', endAuthority)
-      endAuthority()
-      for(const token of Object.values(computerInvocations))this.#computerInvocations.delete(token)
-      for (const value of Object.values(iosInvocations)) if (typeof value === 'string') this.#iosInvocations.delete(value)
-      if (browserInvocation) {
-        this.#browserHolds.delete(browserInvocation)
-        this.#agentBrowserLeases.delete(browserInvocation)
-      }
-      if (forgeLease) this.#suggestionForgeLeases.delete(forgeLease)
+      endCall()
     }
   }
 
@@ -2964,7 +2974,7 @@ export class PluginHostProcess {
       hookTimeoutMs = Math.min(declared, MAX_HOOK_TIMEOUT_MS) + HOOK_REPLY_GRACE_MS
     }
     return new Promise((resolve, reject) => {
-      const pending: Pending = { resolve: resolve as (value: unknown) => void, reject, timer: null }
+      const pending: Pending = { resolve: resolve as (value: unknown) => void, reject, timer: null, ended: () => lease?.ended?.() }
       const arm = () => {
         pending.timer = setTimeout(() => {
           this.#pending.delete(id)
@@ -3292,7 +3302,7 @@ export class SupervisedExtensionHost {
   readonly #consent: ConsentRecord
   #engines: { browser: BrowserEngine | null; editor: EditorEngine | null; team: TeamEngine | null; forge: ForgeEngine | null; agents: AgentsEngine | null }
   #browserSettings: BrowserSettingsWire | null = null
-  #workspace: { root: string | null; branch: string | null; admitted?: readonly string[] } = { root: null, branch: null }
+  #workspace: { root: string | null; branch: string | null; real?: string; admitted?: readonly string[] } = { root: null, branch: null }
   #browserResolver: (scope: ScopeQuery) => string | undefined = () => 'default'
   #disposed = false
   /** The runtime plugins are confined on, chosen once, at the first start that asks. */
@@ -3593,7 +3603,7 @@ export class SupervisedExtensionHost {
         },
         onSnapshot: () => {
           // The proc (re)announced itself; replay what it cannot know.
-          if (this.#workspace.root !== null && proc?.alive) {
+          if (proc?.alive) {
             void proc.call('workspace/set', this.#workspace).catch(() => {})
           }
         },
@@ -4170,9 +4180,10 @@ export class SupervisedExtensionHost {
   // ------------------------------------------- what a call is agreed to with
 
   /**
-   * What the last reviews showed about calls, by the plugin, manifest and
-   * source reviewed. An install agrees to exactly that: if the other plugins
-   * are not as they were shown, it is refused and has to be read again.
+   * What the last reviews showed about calls and the installed copy, by the
+   * plugin, manifest and source reviewed. An install agrees to exactly that:
+   * if the plugins here are not as they were shown, it is refused and has to
+   * be read again.
    */
   readonly #callsShown = new Map<string, { readonly seen: string; mixed: boolean; refused: boolean }>()
 
@@ -4181,9 +4192,9 @@ export class SupervisedExtensionHost {
   }
 
   /**
-   * The other plugins a review is about, as they are now: the copies of those
-   * this one would call, and of those here that would call it. `seen` is all
-   * of it as one string, to compare.
+   * The plugins a review is about, as they are now: the copies of those this
+   * one would call, of those here that would call it, and the installed one it
+   * would replace. `seen` is all of it as one string, to compare.
    */
   async #callsNow(inspected: InspectedPlugin): Promise<{ readonly called: ReadonlyMap<string, PluginCopy>; readonly callers: ReadonlyMap<string, PluginCopy>; readonly seen: string }> {
     const called = new Map<string, PluginCopy>()
@@ -4201,7 +4212,14 @@ export class SupervisedExtensionHost {
       if (copy && (!agreed || agreed.source === source)) callers.set(member.id, copy)
     }
     const byId = ([one]: readonly [string, unknown], [other]: readonly [string, unknown]): number => one < other ? -1 : 1
-    return { called, callers, seen: JSON.stringify([[...called].sort(byId), [...callers].sort(byId)]) }
+    // The installed copy by what is on disk, which is what an install replaces, whatever the record of yeses says of it.
+    const directory = this.#members.get(inspected.id)?.directory
+    const replaced = directory === undefined ? null : {
+      source: pluginSourceKey(await recordedSource(directory)),
+      from: await installedFrom(directory),
+      manifest: await readInstalledManifest(directory).then(({ bytes }) => manifestDigest(bytes), () => null),
+    }
+    return { called, callers, seen: JSON.stringify([[...called].sort(byId), [...callers].sort(byId), replaced]) }
   }
 
   /** The tools `inspected` offers that another plugin here names. */
@@ -4274,12 +4292,16 @@ export class SupervisedExtensionHost {
 
   /**
    * What the person agreed to about calls when they were shown this package,
-   * for the record. Throws when the other plugins have changed since.
+   * for the record. Throws when the plugins here have changed since: the ones
+   * it calls or that call it, or the installed copy it takes the place of.
    */
   async #agreedCalls(inspected: InspectedPlugin): Promise<{ readonly bound: ConsentBinding & { readonly source: string }; readonly callers: ReadonlyMap<string, PluginCopy> }> {
     const source = pluginSourceKey(inspected.source)
     const shown = this.#callsShown.get(this.#reviewKey(inspected))
+    const changed = (): Error => new Error(`The installed copy of ${shownPluginName(inspected.id, inspected.name)}, or another plugin that it calls or that calls it, changed after this was shown to you, so nothing was installed. Read it again before installing.`)
     if (!shown) {
+      // A copy from another place is never replaced by one whose review is not known to have said so.
+      if (await this.#replacesAnother(inspected)) throw changed()
       // Nothing was shown since this desk started. The same manifest from the same place keeps what it was agreed to with.
       const before = await this.#consent.entry(inspected.id).catch(() => undefined)
       const same = before?.manifest === inspected.manifestDigest && before.source === source
@@ -4288,7 +4310,7 @@ export class SupervisedExtensionHost {
     const now = await this.#callsNow(inspected)
     if (shown.refused || shown.mixed || shown.seen !== now.seen) {
       shown.refused = true
-      throw new Error(`Another plugin that ${shownPluginName(inspected.id, inspected.name)} calls, or that calls it, changed after this was shown to you, so nothing was installed. Read it again before installing.`)
+      throw changed()
     }
     return { bound: { source, calls: Object.fromEntries([...now.called].map(([id, copy]) => [id, agreedCopy(copy)])) }, callers: now.callers }
   }
@@ -4305,7 +4327,7 @@ export class SupervisedExtensionHost {
   async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
     const member = this.#members.get(request.plugin)
     if (!member) {
-      if (keepsFolder(request)) this.#sameFolder(request)
+      if (keepsFolder(request)) await this.#commandFolderStands(request)
       return this.#kernel.runJob(request, signal)
     }
     const proc = member.proc
@@ -4314,7 +4336,7 @@ export class SupervisedExtensionHost {
     if (registrationId && !proc.owns(registrationId)) throw new Error(`The plugin no longer defines the job "${request.kind}".`)
     // A command's job is held to the folder the command ran in, which must still be the open one when its turn comes.
     if (keepsFolder(request)) {
-      this.#sameFolder(request)
+      await this.#commandFolderStands(request)
       return proc.runJob({ ...request, ...(registrationId ? { registrationId } : {}) }, signal)
     }
     // Admitted here, as a tool call's scope is: the job's checkout is the one the host resolves, never a hint,
@@ -4324,9 +4346,19 @@ export class SupervisedExtensionHost {
     return proc.runJob({ ...request, scope, ...(registrationId ? { registrationId } : {}) }, signal)
   }
 
-  /** A command's job runs in the folder its command ran in, or not at all. */
-  #sameFolder({ scope }: JobRunRequest): void {
-    sameJobProject(scope, this.#workspace.root === null ? {} : { workspaceRoot: this.#workspace.root })
+  /**
+   * A command's job runs in the folder its command ran in, or not at all: the
+   * host still admits the open project, as for any call, and that is still the
+   * folder, by its real path.
+   */
+  async #commandFolderStands({ scope }: JobRunRequest): Promise<void> {
+    await this.#shellScope(scope)
+    assertCommandFolder(scope.workspaceRoot ?? null, this.#openFolder)
+  }
+
+  /** The folder open now, by its real path: a link opened as the project can lead elsewhere later. */
+  get #openFolder(): string | null {
+    return this.#workspace.real ?? this.#workspace.root
   }
 
   /** Resolve in the parent: installed plugins never get a shell-root setter. */
@@ -4587,7 +4619,7 @@ export class SupervisedExtensionHost {
     expected?: CommandContribution,
   ): Promise<boolean> {
     // Read before anything is awaited: the folder that is open as the command starts is the one a yes was given for.
-    const folder = this.#workspace.root
+    const folder = this.#openFolder
     if (await this.#kernel.runCommand(name, argument, scope, owner, expected, folder)) return true
     const proc = this.#commandMember(name, owner)?.proc
     if (!proc) return false
@@ -4658,7 +4690,7 @@ export class SupervisedExtensionHost {
     for (const proc of this.#processes()) proc.setAgentsEngine(engine)
   }
 
-  setWorkspace(state: { root: string | null; branch: string | null; admitted?: readonly string[] }): void {
+  setWorkspace(state: { root: string | null; branch: string | null; real?: string; admitted?: readonly string[] }): void {
     this.#workspace = state
     this.#kernel.setWorkspace(state)
     for (const proc of this.#processes()) {
@@ -4698,9 +4730,25 @@ export class SupervisedExtensionHost {
   async #replacesAnother(inspected: InspectedPlugin): Promise<PluginReplaces | null> {
     const member = this.#members.get(inspected.id)
     const source = member && (await readInstalledForReview(inspected.id, this.#root))?.source
-    if (!member || !source || pluginSourceKey(source) === pluginSourceKey(inspected.source)) return null
+    if (!member || !source) return null
+    if (pluginSourceKey(source) === pluginSourceKey(inspected.source)) {
+      // One path, and maybe not one folder: a link can lead elsewhere than it did at the install.
+      const real = await ledElsewhere(member.directory, inspected.source)
+      return real === null ? null : { source: { kind: 'local', path: real } }
+    }
     // A copy with no record of its source knows only the folder it is in.
     return source.kind === 'local' && source.path === member.directory ? {} : { source }
+  }
+
+  /**
+   * Whether a copy of this package, from this place, is on disk with nothing
+   * listed as installed: an update that was cut short left it. What the
+   * plugin kept is then still its own, where an uninstall would have taken
+   * both the copy and the data (`uninstall` in the installer).
+   */
+  async #cutShort({ id, source }: InspectedPlugin): Promise<boolean> {
+    const copy = await copyOnDisk(id, this.#root)
+    return copy !== null && pluginSourceKey(await recordedSource(copy)) === pluginSourceKey(source) && await ledElsewhere(copy, source) === null
   }
 
   /**
@@ -4790,7 +4838,7 @@ export class SupervisedExtensionHost {
       previous = await this.#consent.entry(id)
       // A plugin that is not installed starts with nothing kept: what an uninstall left behind is another package's,
       // and so is what is there with the plugin's folder gone, whatever the record of the yes still says.
-      if (!existing) await this.#clearStore(id)
+      if (!existing && !await this.#cutShort(inspected)) await this.#clearStore(id)
       await this.#consent.record(id, manifestDigest, agreed.bound)
     } catch (error) {
       if (existing?.enabled) await this.#start(existing)
@@ -5010,7 +5058,7 @@ export class SupervisedExtensionHost {
    * built-in now answers to that id left the only thing that resolves the
    * situation permanently disabled.
    */
-  async uninstallPlugin(pluginId: string): Promise<PluginUninstalled> {
+  async uninstallPlugin(pluginId: string, options: { readonly expectNoData?: boolean } = {}): Promise<PluginUninstalled> {
     const member = this.#members.get(pluginId)
     if (!member) {
       throw new Error('Built-in plugins are part of HarnessDesk and cannot be uninstalled.')
@@ -5020,14 +5068,26 @@ export class SupervisedExtensionHost {
     // refused rather than queued behind the removal; one already under way
     // finishes first, and nothing it starts outlives what follows.
     member.uninstalling = true
-    return this.#serially(pluginId, () => this.#uninstall(member))
+    return this.#serially(pluginId, () => this.#uninstall(member, options.expectNoData === true))
   }
 
-  async #uninstall(member: Member): Promise<PluginUninstalled> {
-    const pluginId = member.id
+  /** `expectNoData`: the person was asked without a word about saved data, so there must be none. */
+  async #uninstall(member: Member, expectNoData: boolean): Promise<PluginUninstalled> {
+    const pluginId = member.id, enabled = member.enabled
     // Off first, so nothing restarts it while its files go.
     member.enabled = false
     await this.#stop(member)
+    // Asked once it has stopped: from here on it saves nothing more.
+    const kept = expectNoData ? await this.pluginDataKept(pluginId) : false
+    if (kept !== false) {
+      member.uninstalling = false
+      member.enabled = enabled
+      if (enabled) await this.#start(member)
+      const name = shownPluginName(pluginId, member.identity?.name ?? pluginId)
+      throw new Error(kept
+        ? `${name} saved data in HarnessDesk after you were asked, so it was not uninstalled. Uninstall it again to delete that data too.`
+        : `HarnessDesk can no longer tell whether ${name} saved data, so it was not uninstalled. Uninstall it again to delete any data too.`)
+    }
     try {
       await this.#installer.call('plugin/uninstall', { pluginId })
     } catch (error) {
@@ -5393,6 +5453,16 @@ const sourceMatch = async (from: { readonly path: string; readonly real: string 
   const now = await realpath(from.path).catch(() => null)
   if (now !== real) return 'other'
   return now === from.path ? 'same' : 'unproven'
+}
+
+/**
+ * The folder a copy was installed from, when the same path leads to another
+ * one now; null when it does not, or when the copy kept no real path.
+ */
+const ledElsewhere = async (directory: string, source: PluginSource): Promise<string | null> => {
+  if (source.kind !== 'local') return null
+  const real = (await installedFrom(directory))?.real ?? null
+  return real !== null && real !== await realpath(source.path).catch(() => null) ? real : null
 }
 
 /** Text that ends as a sentence does, so another can follow it. */

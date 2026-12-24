@@ -650,6 +650,8 @@ const handlers: Handlers = {
     // conversation its own lease names; this process never learns which.
     setBrowserAccess({
       admit: async ({ kind, url, method }, identity) => {
+        // The desk asks about a download itself, when one starts.
+        if (kind === 'download') throw new Error('A plugin does not ask about a download: HarnessDesk does, when one starts.')
         await askHost('browser/access', { invocation: identity.invocation, kind, url, ...(method ? { method } : {}) })
       },
       handoff: (reason, identity) => askHost('browser/takeover', { invocation: identity.invocation, reason }),
@@ -772,7 +774,7 @@ const handlers: Handlers = {
     return null
   },
   'workspace/set': (params) => {
-    kernel.setWorkspace({ root: params.root, branch: params.branch, ...(params.admitted ? { admitted: params.admitted } : {}) })
+    kernel.setWorkspace({ root: params.root, branch: params.branch, ...(params.real === undefined ? {} : { real: params.real }), ...(params.admitted ? { admitted: params.admitted } : {}) })
     return null
   },
   'job/run': async (params) => {

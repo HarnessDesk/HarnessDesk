@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { cp, mkdtemp, readFile, readdir, readlink, realpath, rm, stat, symlink, writeFile, mkdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,6 +12,7 @@ import {
   ExtensionKernel,
   MANIFEST_FILENAME,
   ManifestError,
+  copyOnDisk,
   describePermissions,
   folderFingerprint,
   install,
@@ -21,6 +23,7 @@ import {
   manifestDigest,
   npmPackResult,
   parseManifest,
+  previousCopy,
   readPermissions,
   redactCredentials,
   sanitise,
@@ -444,6 +447,25 @@ test('uninstalling removes it and refuses to escape the plugins directory', asyn
   assert.equal((await listInstalled()).length, 0)
 
   await assert.rejects(() => uninstall('../../etc'), /outside the plugins directory/)
+})
+
+test('an uninstall that is cut short leaves the whole plugin, and never only the copy kept for a rollback', async (t) => {
+  const root = await withPluginsRoot(t)
+  await install(FIXTURE)
+  await install(FIXTURE)
+  assert.equal(await copyOnDisk('sample'), join(root, 'sample'))
+  const whole = (await readdir(join(root, 'sample'))).sort()
+  await assert.rejects(uninstall('sample', { rename: () => Promise.reject(new Error('the disk went away')) }), /the disk went away/)
+  assert.deepEqual((await readdir(join(root, 'sample'))).sort(), whole)
+  assert.equal(existsSync(previousCopy('sample')), false, 'the kept copy goes first')
+
+  await uninstall('sample')
+  assert.equal(await copyOnDisk('sample'), null)
+  assert.deepEqual(await readdir(join(root, '.staging')), [])
+
+  // An update cut short between its two moves leaves only the kept one.
+  await mkdir(previousCopy('sample'), { recursive: true })
+  assert.equal(await copyOnDisk('sample'), previousCopy('sample'))
 })
 
 test('the installed copy remembers where it came from, and updates reload fresh code', async (t) => {

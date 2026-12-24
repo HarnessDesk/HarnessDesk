@@ -188,6 +188,8 @@ export interface JobRunRequest {
  * first.
  */
 export const JOB_PROJECT_MOVED = 'The project this job was started in is no longer the one it would run in. Open it again and start the job there.'
+/** The same for a command's job, started while no project was open. */
+export const JOB_PROJECT_OPENED = 'This job was started with no project open, and one is open now. Start it again to run it there.'
 
 /**
  * Refuses a run whose admitted checkout is not the one the job was started
@@ -201,17 +203,24 @@ export const sameJobProject = (started: ScopeQuery, admitted: ScopeQuery): void 
 /**
  * The scope of a job a command starts. A command keeps the folder it started in, and what it starts keeps it too: the
  * scope names that folder and is held to it, where the project alone would not tell two worktrees of one repository
- * apart. With another folder open by then, there is no job. In a conversation the job is the conversation's, as ever.
+ * apart. With another folder open by then, there is no job. A command that ran with no folder open is held to that: its
+ * scope names none, and still says it is held. In a conversation the job is the conversation's, as ever.
  */
 export const commandJobScope = (scope: ScopeQuery, folder: string | null, open: string | null): ScopeQuery => {
   if (scope.sessionId !== undefined) return scope
-  if (folder !== open) throw new Error(JOB_PROJECT_MOVED)
-  return folder === null ? scope : { ...scope, workspaceRoot: folder, enterCheckout: true }
+  assertCommandFolder(folder, open)
+  const { workspaceRoot: _none, ...rest } = scope
+  return { ...rest, ...(folder === null ? {} : { workspaceRoot: folder }), enterCheckout: true }
 }
 
-/** Whether a job is held to the folder its command ran in (`commandJobScope`). */
+/** Whether a job is held to the folder its command ran in, or to there having been none (`commandJobScope`). */
 export const keepsFolder = (request: Pick<JobRunRequest, 'scope' | 'startedBy'>): boolean =>
-  request.startedBy === 'person' && request.scope.enterCheckout === true && request.scope.sessionId === undefined && request.scope.workspaceRoot !== undefined
+  request.startedBy === 'person' && request.scope.enterCheckout === true && request.scope.sessionId === undefined
+
+/** Refuses a command's job when the folder open now is not the one its command ran in. */
+export const assertCommandFolder = (folder: string | null, open: string | null): void => {
+  if (folder !== open) throw new Error(folder === null ? JOB_PROJECT_OPENED : JOB_PROJECT_MOVED)
+}
 
 /** The manifest id an instance id belongs to: `acme.render#3` is `acme.render`. */
 export const pluginIdOf = (instanceId: string): string => pluginIdOfOwner(instanceId)
@@ -849,7 +858,7 @@ export class JobsService implements JobsApi {
     const own = liveInvocationScope(owner), folder = liveCommandFolder(owner)
     let scope = own ?? (running?.plugin === ref.id ? running.scope : undefined)
     if (own && folder !== undefined) {
-      try { scope = commandJobScope(own, folder, this.runtime.openRoot) } catch (error) { return Promise.reject(error) }
+      try { scope = commandJobScope(own, folder, this.runtime.openFolder) } catch (error) { return Promise.reject(error) }
     }
     return scope ? started(scope) : this.wiring.openProject().then(started)
   }
