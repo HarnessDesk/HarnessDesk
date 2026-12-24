@@ -53,7 +53,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect(conversation!.y).toBe(once!.y)
         expect(once!.x).toBeGreaterThan(conversation!.x)
         expect(once!.width).toBeLessThan((await actions.boundingBox())!.width / 2)
-        for (const button of [deny, reason, conversation, once]) expect(button!.variant).toBe('outline')
+        for (const button of [deny, reason, conversation, once]) expect(button!.variant).toBe('secondary')
       })
     }
   })

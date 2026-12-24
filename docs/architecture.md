@@ -721,7 +721,9 @@ background entry point takes a SQLite write lock for its data directory and
 publishes its loopback port, version, wire version and launch token in an
 owner-only state file after startup. An authenticated loopback control request
 proves the state is live and lets the local launcher ask the process to stop.
-The OS releases the lock if the host exits unexpectedly.
+The OS releases the lock if the host exits unexpectedly. The start closes the
+data directory to other accounts (`0700`) and leaves the umask alone, because
+agents inherit it and write files that are not the host's.
 
 The desktop main process reads status through the system SSH client and
 checks both versions before opening a forward. The forward uses a Unix

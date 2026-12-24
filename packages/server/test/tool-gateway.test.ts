@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { statSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -69,6 +70,22 @@ const invokeOver = async (
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('the socket is its owner\'s alone from the moment it exists, and the umask is left as it was', { skip: process.platform === 'win32' }, async () => {
+  const dir = await mkdtemp(join(socketHome(), 'hd-gateway-'))
+  const socketPath = join(dir, 'tools.sock')
+  const gateway = new ToolGateway(socketPath, { listTools: () => [], invokeByName: async (): Promise<ToolResult> => ({ ok: true, content: [] }) })
+  const before = process.umask(0o002)
+  try {
+    gateway.start()
+    assert.equal(statSync(socketPath).mode & 0o777, 0o600)
+    assert.equal(process.umask(), 0o002)
+  } finally {
+    process.umask(before)
+    await gateway.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test('a caller token on tools/invoke reaches the backend', async () => {
   const { caller } = await invokeOver({

@@ -1,5 +1,5 @@
 import { createServer, type Server, type Socket } from 'node:net'
-import { chmodSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 import {
@@ -227,13 +227,11 @@ export class ToolGateway {
     mkdirSync(dirname(this.socketPath), { recursive: true, mode: 0o700 })
     rmSync(this.socketPath, { force: true })
     this.#server = createServer((socket) => this.#serve(socket))
-    this.#server.listen(this.socketPath, () => {
-      try {
-        chmodSync(this.socketPath, 0o600)
-      } catch {
-        // Permissions on the parent directory still hold.
-      }
-    })
+    // Bound owner-only: `listen` makes the socket before it returns, so the
+    // umask covers exactly that and nothing an agent inherits.
+    const umask = process.umask(0o177)
+    try { this.#server.listen(this.socketPath) }
+    finally { process.umask(umask) }
   }
 
   /** Every bridge connected right now — ended by `stop`, which must not wait on an agent that has not hung up. */

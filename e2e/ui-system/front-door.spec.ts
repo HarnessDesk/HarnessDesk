@@ -64,7 +64,8 @@ test('Flow selection keeps the dialog, footer and configuration on their reading
       return range.getBoundingClientRect().bottom
     }))
   expect(Math.max(...baseline) - Math.min(...baseline)).toBeLessThanOrEqual(2)
-  expect(await footer.evaluate(node => getComputedStyle(node, '::before').backgroundImage)).toContain('linear-gradient')
+  // The footer stands on the dialog's own sheet: no band, and no line at rest.
+  expect(await footer.evaluate(node => [getComputedStyle(node).backgroundColor, getComputedStyle(node).borderTopWidth])).toEqual(['rgba(0, 0, 0, 0)', '0px'])
   await dialog.getByRole('button', { name: 'Write and review', exact: true }).click()
   await expect(dialog.getByRole('button', { name: 'Configure Writes' })).toBeVisible()
   const chosen = (await dialog.boundingBox())!

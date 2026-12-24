@@ -21,7 +21,7 @@ export const BranchCreateDialog = ({ root, onDone, onClose }: { root: string; on
   }
   return <Dialog title="Create and checkout new branch" onClose={onClose} footer={<>
     <Button disabled={busy || !name.trim()} onClick={() => void submit()}>Create</Button>
-    <Button variant="quiet" disabled={busy} onClick={onClose}>Keep current branch</Button>
+    <Button variant="secondary" disabled={busy} onClick={onClose}>Keep current branch</Button>
   </>}>
     <FormStack><Field label="Branch name">{control => <Input {...control} value={name} placeholder="feature/storefront-search" onChange={event => setName(event.target.value)} autoFocus spellCheck={false} onKeyDown={event => {
       if (event.key === 'Enter') { event.preventDefault(); void submit() }

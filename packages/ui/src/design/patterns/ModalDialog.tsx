@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ComponentProps, type ComponentType, t
 
 import { CrossIcon } from '../../components/Icons'
 import { cn } from '../../lib/utils'
-import { buttonVariants } from '../ui/button'
+import { buttonEdge, buttonVariants } from '../ui/button'
 import {
   Dialog as DialogRoot,
   DialogClose,
@@ -12,6 +12,9 @@ import {
 } from '../ui/dialog'
 import { dialogStackClass, DialogFormScope } from './DialogForm'
 import styles from './ModalDialog.module.css'
+
+/** The cross stands on the dialog inset, as `DialogContent` draws its own. */
+const CLOSE_EDGE = buttonEdge('icon-sm', 'end')
 
 export const DIALOG_WIDTH = {
   sm: 'w-[min(460px,100%)] max-w-none sm:max-w-none',
@@ -36,13 +39,12 @@ const FIELD = [
  * The head every dialog wears: its name, context, short description, and way out.
  *
  * `Dialog` draws it, and so does a sheet that lays out its own body — the
- * MCP detail — so a dialog's name is one step, one inset and one rule under
- * it whichever of them is open. The name is the title step (16/24, semibold).
+ * MCP detail — so a dialog's name is one step and one inset whichever of them
+ * is open. The name is the title step (16/24, semibold).
  *
  * `aside` sits after the name on its line (a context chip); `children` are one
- * under it — an identifier, the sentence saying what the thing is — and the
- * head then aligns to its top, so the title and the way out stay beside the
- * name rather than drifting to the middle of a paragraph.
+ * under it — an identifier, the sentence saying what the thing is. The way out
+ * keeps to the name's line rather than drifting to the middle of a paragraph.
  */
 export const DialogHead = ({
   title,
@@ -94,7 +96,6 @@ export const DialogHead = ({
       className={styles.header}
       data-slot="dialog-head"
       data-tone={tone === 'destructive' ? 'destructive' : undefined}
-      {...(children != null ? { 'data-lines': '' } : {})}
     >
       {lines ? (
         <div className={styles.heading}>
@@ -117,20 +118,23 @@ export const DialogHead = ({
         name(styles.title)
       )}
       <Close
-        className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+        className={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), CLOSE_EDGE.className, '-my-(--hd-space-0-5)')}
+        style={CLOSE_EDGE.style}
         aria-label="Close"
         disabled={closeDisabled}
       >
-        <CrossIcon size={14} className="size-3.5" />
+        <CrossIcon />
       </Close>
     </div>
   )
 }
 
 /**
- * A dialog's body, which scrolls and keeps 24px on every side in every layout.
+ * A dialog's body, which scrolls between the name and the buttons.
  *
- * Every body keeps the dialog inset on all four sides. `form` (what `Dialog`
+ * Every body keeps the dialog inset at its sides; the head and the footer hold
+ * the gaps above and below it, where a line is drawn while the body is cut.
+ * `form` (what `Dialog`
  * draws unless it is `flush`) is the form stack: its children are 16px apart,
  * a `SectionHead` in it is a legend, and a `Rows` radio group is a compact
  * `ChoiceList`. `flush` changes the child grammar for a list; it does not
@@ -154,7 +158,7 @@ export const DialogBody = ({
   </div>
 )
 
-/** One footer band, with an optional quiet link at the left and actions that wrap within the dialog at the right. */
+/** The footer, on the sheet's own ground, with an optional quiet link at the left and actions that wrap within the dialog at the right. */
 export const DialogFooter = ({
   actions,
   aside,
@@ -201,7 +205,7 @@ type DialogHeight = boolean | 'available' | 'window' | 'window-reserved'
  * The body is a form stack (`DialogForm`) unless it is `flush`: its children
  * are 16px apart, a `SectionHead` in it is a legend on the group it names,
  * and a `Rows` radio group of `RowChoice` rows is a compact `ChoiceList`.
- * The body keeps its 24px inset in every layout. A `flush` body is a list and
+ * The body keeps the dialog inset in every layout. A `flush` body is a list and
  * is not a form, so it keeps the page's parts inside that inset.
  */
 /**
@@ -303,8 +307,6 @@ export const Dialog = ({
           </DialogBody>
         )}
         {(footer || footerAside || footerNavigation) && (
-          /* `dialog-footer` is what the button reads to draw a secondary action
-             quiet beside the primary, leaving exactly one filled action. */
           <DialogFooter actions={footer} aside={footerAside} navigation={footerNavigation} readingOrder={footerReadingOrder} />
         )}
       </DialogContent>

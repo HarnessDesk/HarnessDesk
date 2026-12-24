@@ -147,7 +147,7 @@ export const StorageSection = () => {
       description={includeDirty ? 'Unsaved and ignored content goes with the folders. Conversations and branches stay. There is no undo.' : 'Conversations and branches stay. Reopening a conversation recreates its worktree.'}
       footer={<>
         {result || !preview ? <Button variant="default" disabled={busy} onClick={() => void review()}>Review again</Button> : <Button variant={includeDirty ? 'danger' : 'default'} disabled={busy || !selected.length} onClick={() => void cleanup()}>{busy ? 'Removing…' : `Remove ${countOf(selected.length)}`}</Button>}
-        <Button variant="outline" disabled={busy} onClick={() => { setReviewing(false); setProblem(null) }}>Close</Button>
+        <Button variant="secondary" disabled={busy} onClick={() => { setReviewing(false); setProblem(null) }}>Close</Button>
       </>}>
       {problem && <Note tone="bad">{problem}</Note>}
       {busy && !preview && !result && <RowValue>Reviewing worktrees…</RowValue>}
