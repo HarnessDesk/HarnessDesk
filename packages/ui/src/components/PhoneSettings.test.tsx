@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { PHONE_ALERTS_REASONS, phoneAlertsOf, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
 import { ALERTS_WHILE_CLOSED, alertsWhileClosed, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
+import { PHONE_APP_URL } from './PhoneApp'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -704,6 +705,37 @@ it('with Mobile off, Enable Mobile is the one way on, and with no phone paired i
   expect(turnOn).toHaveBeenCalledWith('mobile', true)
   expect(pairing).toHaveBeenCalledTimes(1)
   expect([...box.querySelectorAll('button')].some(b => b.textContent === 'New code')).toBe(true)
+})
+
+// First-run walk, 2026-12-23: the page told a new person the phone app is in testing, and gave them nowhere to go for
+// it. The row stands whether Mobile is on or off, because the app is needed before a ten-minute code is.
+it.each([[false], [true]])('says where the phone app comes from, with Mobile %s, and copies that one address', async (mobile) => {
+  const writeText = vi.fn(async (_text: string) => {}); clipboard(writeText)
+  const store = previewStore({ features: { lead: false, mobile } })
+  vi.spyOn(store.phone, 'refresh').mockImplementation(async () => { const next = { ...linked, devices: [], pending: [] }; store.phone.changed({ method: 'phone/changed', params: next }); return next })
+  const box = await openPage(store)
+  expect(box.textContent).toContain('Get the phone app')
+  expect(box.textContent).toContain('not in the App Store yet')
+  // Short enough to type on the phone by hand, so it is on the row and not only behind the button.
+  expect(box.textContent).toContain(PHONE_APP_URL.replace('https://', ''))
+  const copy = box.querySelector<HTMLButtonElement>('button[aria-label="Copy the link to the phone app"]')!
+  expect(copy.textContent).toBe('Copy link')
+  await act(async () => { copy.click() })
+  expect(writeText).toHaveBeenCalledTimes(1)
+  expect(writeText).toHaveBeenCalledWith(PHONE_APP_URL)
+})
+it('a clipboard that refuses the phone app\u2019s link is said, not swallowed', async () => {
+  clipboard(vi.fn(async () => { throw new Error('denied') }))
+  const store = previewStore({ features: { lead: false, mobile: false } })
+  const notice = vi.fn()
+  Object.assign(store, { notice })
+  const box = await openPage(store)
+  await act(async () => { box.querySelector<HTMLButtonElement>('button[aria-label="Copy the link to the phone app"]')!.click() })
+  await act(async () => { await Promise.resolve() })
+  expect(notice).toHaveBeenCalledWith('warning', 'Could not copy to the clipboard.')
+})
+it('the phone app\u2019s address is ours, so the page behind it can change without a new HarnessDesk', () => {
+  expect(new URL(PHONE_APP_URL).origin).toBe('https://harnessdesk.app')
 })
 
 it('turning Mobile on with a phone already paired brings it back and makes no code', async () => {

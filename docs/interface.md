@@ -991,6 +991,12 @@ signed in. Account relay access still needs **Reachable from your phone**.
 **Enable Mobile** is the one way on. Turned on from this page with no phone
 paired yet, it shows the pairing code at once, which is the step a phone's
 instructions name; with a phone already paired, it only brings that phone back.
+**Get the phone app** stands under it whether Mobile is on or off, because the
+app has to be on the phone before a ten-minute code is any use. The row says the
+app is in testing and not in the App Store yet, shows the short address to open
+on the phone, and copies it. That address is a page on harnessdesk.app rather
+than a store link, so what it answers can change without a new HarnessDesk; it
+is written once, as `PHONE_APP_URL` in `PhoneApp.tsx`.
 With Mobile on, Show code displays a QR code that works once for
 ten minutes; New code creates another. Scan it from a phone on the same network,
 or, while Reachable from your phone is on, from anywhere: the row says which,

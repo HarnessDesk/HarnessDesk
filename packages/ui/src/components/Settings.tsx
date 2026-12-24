@@ -1593,7 +1593,7 @@ export const Settings = ({ route, onRoute, onSignIn }: {
     {section === 'computer' && <ComputerSettingsSection />}
     {section === 'simulator' && <SimulatorSettingsSection />}
     {section === 'lead' && <LeadSettingsSection focus={focus} nonce={nonce} />}
-    {section === 'phone' && <><PageExplanation>Pair a phone with this desk. The phone app is still in testing and is not in the App Store yet.</PageExplanation><PhoneSettingsSection /></>}
+    {section === 'phone' && <><PageExplanation>Pair a phone with this desk, and work from it.</PageExplanation><PhoneSettingsSection /></>}
     {section === 'machines' && <MachinesSettings />}
   </Page>
 }
