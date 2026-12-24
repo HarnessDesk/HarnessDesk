@@ -124,7 +124,7 @@ A plugin can draw its own panel, give every agent a new tool, and stop for your 
 </tr>
 </table>
 
-<sub>**Beta** is in [0.8.0-beta.1](https://github.com/HarnessDesk/HarnessDesk/releases/tag/v0.8.0-beta.1) and comes to everyone with 0.8.0. Everything else is in the latest release.</sub>
+<sub>**Beta** is in the newest [0.8.0 beta](https://github.com/HarnessDesk/HarnessDesk/releases) and comes to everyone with 0.8.0. Everything else is in the latest release.</sub>
 
 ## Also in the box
 
@@ -132,10 +132,12 @@ A plugin can draw its own panel, give every agent a new tool, and stop for your 
 - **[A worktree for each job](docs/interface.md)**, so two agents can change the same files without colliding.
 - **[One place for every skill](docs/interface.md#settings)**: which agents load it, where it came from and what it costs each turn.
 - **[A command line](docs/cli.md)** to start a Team or answer a question from your terminal.
-- **[Other machines](docs/machines.md)** over SSH, in the same window. <sup>Beta</sup>
+- **[Other machines](docs/machines.md)** over SSH, in the same window, or a Linux server that keeps working when your Mac is closed. <sup>Beta</sup>
+- **[Your phone](docs/getting-started.md#from-your-phone)**: start a saved Flow, follow a Team, answer what waits for you, and use an app on your Mac. <sup>Beta</sup>
+- **[The assistant you already use](docs/getting-started.md#use-harnessdesk-from-another-assistant)**: Codex or Claude Code can open HarnessDesk, hand out a task and read what it changed, once you allow it. <sup>Beta</sup>
 - **Plugins.** Fifteen built in. HarnessDesk projects its 124 built-in plugin tools into each agent’s tool interface. [Write your own →](docs/extending.md)
 
-[Lead](docs/interface.md#lead), one conversation that plans work and follows it, is optional and off until you turn it on. The phone app is still in testing and not in the App Store yet.
+[Lead](docs/interface.md#lead), one conversation that plans work and follows it, is optional and off until you turn it on. The phone app is still in testing and not in the App Store yet, and nothing answers a phone until you turn it on.
 
 ## Free, open, and on your machine
 
