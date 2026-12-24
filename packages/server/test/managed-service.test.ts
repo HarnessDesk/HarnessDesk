@@ -112,9 +112,6 @@ test('a unit is not written where systemd does not look for it', async () => {
   const told = await machine({ configDir: elsewhere, reads: elsewhere })
   assert.equal(await told.ask('on'), 0, told.state.said)
   assert.equal(await exists(join(elsewhere, 'systemd/user', UNIT)), true)
-  // One that cannot say where it has it is left to say so as it turns it on.
-  const old = await machine({ fails: 'show harnessdesk-host' })
-  assert.equal(await old.ask('on'), 0, old.state.said)
 })
 
 test('a shell that names another folder is not told that it is off while systemd has it on', async () => {
@@ -178,6 +175,36 @@ test('off and status do not guess when systemd cannot be asked', async () => {
     assert.match(state.said, /Failed to connect to bus/)
     assert.doesNotMatch(state.said, /was not on|does not start by itself/)
   }
+  // Nor does anything change by the unit's name alone, whichever moment systemd stops saying which one it uses.
+  const on = await machine()
+  assert.equal(await on.ask('on'), 0)
+  const text = await readFile(on.unit, 'utf8')
+  on.state.fails = 'show harnessdesk-host'
+  for (const command of ['off', 'status', 'on']) {
+    assert.equal(await on.ask(command), 1, command)
+    assert.match(on.state.said, /could not be asked/)
+    assert.deepEqual([on.state.enabled, await readFile(on.unit, 'utf8')], [true, text], command)
+  }
+  on.state.fails = undefined
+  for (const before of [text, null]) {
+    if (before === null) await rm(on.unit)
+    else await writeFile(on.unit, before.replace('TimeoutStopSec=30', 'TimeoutStopSec=20'))
+    const was = before === null ? null : await readFile(on.unit, 'utf8')
+    const later = { ...on.given, run: async (command: string, args: readonly string[]) => {
+      if (args.includes('daemon-reload')) on.state.fails = 'show harnessdesk-host'
+      return on.given.run(command, args)
+    } }
+    on.state.said = ''
+    on.state.enabled = false
+    assert.equal(await serviceCommand(['on'], later), 1)
+    assert.match(on.state.said, /could not be asked/)
+    assert.deepEqual([on.state.enabled, await readFile(on.unit, 'utf8').catch(() => null)], [false, was])
+    on.state.fails = undefined
+  }
+  // Refused before lingering is asked for, which would stay on.
+  const fresh = await machine({ fails: 'show harnessdesk-host' })
+  assert.equal(await fresh.ask('on'), 1)
+  assert.deepEqual([fresh.state.lingers, await exists(fresh.unit)], [false, false])
   // A machine without systemd has nothing to ask, and nothing on.
   const none = await machine({ run: async command => ({ code: null, out: '', err: `${command} is not installed` }) })
   assert.equal(await none.ask('off'), 0)

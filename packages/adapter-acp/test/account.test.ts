@@ -92,7 +92,8 @@ test('a status command that fails, or says neither, is no proof that nobody is s
     ['{"loggedIn":true,"email":"dev@example.com"}', 1, true],
     // Words about the asking are not words about the sign-in.
     ['Could not determine whether you are logged in', 1, true], ["Couldn't confirm that you are signed in", 1, true],
-    ['Could not get logged in user details', 1, true], ['Could not get signed in account', 1, true], ['You have not been logged in', 1, undefined], ['Could not check if you are logged out', 1, true],
+    ['Could not get logged in user details', 1, true], ['Could not get signed in account', 1, true], ['You have not been logged in', 1, undefined],
+    ['Not logged in as dev@example.com. Logged in as jane@example.com.', 1, true], ['Not signed in. Last logged in as dev@example.com.', 1, undefined], ['Could not check if you are logged out', 1, true],
     ['You are not currently logged in.', 1, undefined], ["You aren't signed in", 0, undefined], ['You were logged out', 1, undefined],
     ['{"loggedIn":false}', 1, undefined], ['Not logged in', 0, undefined], ['Not logged in', 1, undefined], ['{"isAuthenticated":false}', 1, undefined],
   ] as const) {
@@ -3913,6 +3914,14 @@ test('a session refusal outranks the last CLI status until a fresh status or ses
     assert.equal(refused.refusal, 'Authentication required.')
     assert.equal(refused.unasked, true, 'the agent itself was not asked, and may still list an account')
     assert.ok(refused.signInMethods.some(method => method.id === 'cli-browser'))
+    // A command that cannot say takes nothing back, however often it is asked.
+    const unsure = t.mock.method(CliAccount.prototype, 'status', async () => ({ accounts: [], signInMethods: [], unasked: true }))
+    for (let reads = 0; reads < 2; reads++) {
+      const still = await runtime.getAccount()
+      assert.deepEqual([still.accounts, still.refusal, still.unasked], [[], 'Authentication required.', true])
+    }
+    assert.equal(unsure.mock.callCount(), 2)
+    unsure.mock.restore()
     const probe = t.mock.method(CliAccount.prototype, 'status')
     const asked = await runtime.getAccount()
     assert.equal(asked.accounts.length, 1, 'a subsequent status answer can restore sign-in')

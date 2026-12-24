@@ -2680,7 +2680,8 @@ export class AcpRuntime implements AgentRuntime {
         : await this.#account.status()
       if (!this.#currentAuthWorld(authGeneration)) return null
       if (!pendingSignOut) this.#statusObservation = refusalGeneration
-      if (!freshRefusal && this.#accountConfig?.status && (!this.isUnifiedGrok || status.accounts.length > 0) && this.#refusalGeneration === refusalGeneration && this.#signIn === beforeStatus && beforeStatus.state === 'required') {
+      // A command that could not say leaves the refusal standing.
+      if (!freshRefusal && !status.unasked && this.#accountConfig?.status && (!this.isUnifiedGrok || status.accounts.length > 0) && this.#refusalGeneration === refusalGeneration && this.#signIn === beforeStatus && beforeStatus.state === 'required') {
         confirmSignIn()
       }
       // An interactive-only CLI has no safe status probe. In that case the

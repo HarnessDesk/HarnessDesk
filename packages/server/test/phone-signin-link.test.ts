@@ -213,6 +213,14 @@ test('an agent whose command cannot say is not one that needs a sign-in, also af
   const asked = () => before.host.call('runtime/account', { runtime: runtimeId('rig-agent') })
   await eventually(async () => (await asked()).unasked === true)
   assert.equal((await before.rowOf(phone)).state, 'unknown')
+  // Refused for want of a sign-in, it needs one for as long as its command cannot say otherwise.
+  before.runtime.refusedForSignIn(new Error('Authentication required. Sign in again.'))
+  for (let reads = 0; reads < 3; reads++) { await asked(); assert.equal((await before.rowOf(phone)).state, 'needed', `read ${reads}`) }
+  await writeFile(join(before.home, 'signed-in'), 'in')
+  await eventually(async () => (await asked()).accounts.length === 1)
+  assert.equal((await before.rowOf(phone)).state, 'signedIn')
+  await writeFile(join(before.home, 'signed-in'), 'unsure')
+  await eventually(async () => (await asked()).unasked === true)
   phone.close()
   await halt(before.harness)
   const kept = JSON.parse(await readFile(join(before.harness.stateDir, 'runtime-cache.json'), 'utf8')) as { runtimes: Record<string, { account?: { unchecked?: boolean } }> }

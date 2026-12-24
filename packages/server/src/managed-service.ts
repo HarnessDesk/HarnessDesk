@@ -117,11 +117,10 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
   // This shell can name another folder than the one systemd reads, and an answer from here would be about neither.
   const before = await has()
   if (before.at === 'elsewhere') return elsewhere(before.path)
-  // With no unit here and no word from systemd, "it is off" would be a guess.
-  if (!unit && before.at === 'unknown' && command !== 'on') {
-    return tell(`There is no ${UNIT} in ${dirname(file)}, but systemd could not be asked whether it has one from another folder: ${before.why}\n` +
-      'Nothing was changed. Ask again from a sign-in of your own rather than "su" or "sudo".', 1)
-  }
+  // With no word from systemd, whether it is on would be a guess, and the unit it turned off by name could be another one.
+  const unsaid = (why: string): number => tell(`systemd could not be asked which ${UNIT} it uses: ${why}\n` +
+    'Nothing was changed. Ask again from a sign-in of your own rather than "su" or "sudo".', 1)
+  if (before.at === 'unknown' && command !== 'on') return unsaid(before.why)
   if (unit && !unit.ours) return tell(`HarnessDesk did not write ${file}, so it was left alone.`, 1)
 
   if (command === 'status') {
@@ -155,6 +154,7 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
     return tell(`This account cannot reach systemd's user services here: ${said(reached)}\n` +
       `They need a machine that runs systemd, and a sign-in of your own rather than "su" or "sudo". Nothing was changed. ${START_YOURSELF}`, 1)
   }
+  if (before.at === 'unknown') return unsaid(before.why)
   // Before the unit: without lingering the host would start and stop with the person's own sign-ins.
   const lingers = await lingering()
   if (lingers.code !== 0 || lingers.out.trim() !== 'yes') {
@@ -176,11 +176,13 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
   await put(unitText(io.home, io.launcher))
   const loaded = await systemctl('daemon-reload')
   // A unit put where systemd does not look can be turned neither on nor off, so systemd is asked whether it has this one.
-  const after = loaded.code === 0 ? await has() : before
-  if (loaded.code === 0 && (after.at === 'nowhere' || after.at === 'elsewhere')) {
+  const after = loaded.code === 0 ? await has() : null
+  if (after && after.at !== 'here') {
     if (unit) await put(unit.text)
     else await rm(file, { force: true })
+    await systemctl('daemon-reload')
     if (after.at === 'elsewhere') return elsewhere(after.path)
+    if (after.at === 'unknown') return unsaid(after.why)
     return tell(`systemd does not look for this account's units in ${dirname(file)}, so nothing was turned on.\n` +
       'Run this again with XDG_CONFIG_HOME as systemd has it. Its folders: systemctl --user show --property=UnitPath', 1)
   }

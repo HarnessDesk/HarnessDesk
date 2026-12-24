@@ -829,7 +829,8 @@ export const parseStatus = (
 const saysSignedOut = (stdout: string): boolean => {
   if (jsonAccount(stdout) === null) return true
   const { status, prose } = statusRecords(stdout.trim())
-  return status !== null ? fromRecord(status) === null : SIGNED_OUT_PLAINLY.test(prose)
+  // Prose that names anybody as signed in, if only to deny it, does not prove that nobody is.
+  return status !== null ? fromRecord(status) === null : SIGNED_OUT_PLAINLY.test(prose) && !SIGNED_IN.test(prose)
 }
 
 /** An account from a status record, or null when it says signed out or says nothing. */
