@@ -8371,7 +8371,7 @@ export class Host {
       features: this.#features,
       phone: {
         state: () => this.#phoneLink?.state() ?? phoneLinkOff,
-        pairing: () => this.#requirePhoneLink().pairing(),
+        pairing: kind => this.#requirePhoneLink().pairing(kind),
         allow: (id, tiers) => this.#requirePhoneLink().allow(id, tiers),
         deny: id => this.#requirePhoneLink().deny(id),
         revoke: device => this.#requirePhoneLink().revoke(device),

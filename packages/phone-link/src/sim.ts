@@ -75,9 +75,10 @@ export class PhoneSim {
 
   sendRaw(bytes: Uint8Array): void { this.#socket!.send(bytes) }
 
-  async enroll(secret: string, name = 'Test phone'): Promise<void> {
+  /** `kind`: what the device says it is. Left out, as an app from before kinds leaves it out, the code's kind applies. */
+  async enroll(secret: string, name = 'Test phone', kind?: string): Promise<void> {
     const sig = b64u(await this.key.sign(handshakeEnrollMessage(this.session!.th)))
-    await this.send({ t: 'enroll', secret, devicePub: this.pub, name, sig })
+    await this.send({ t: 'enroll', secret, devicePub: this.pub, name, sig, ...(kind === undefined ? {} : { kind }) })
   }
 
   async auth(): Promise<void> {

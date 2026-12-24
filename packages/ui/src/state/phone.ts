@@ -1,4 +1,4 @@
-import type { HostMethodName, HostParams, HostResult, PhoneLinkState, PhonePairing, PhoneStartsView, PhoneTier, ScreenState, WireNotification } from '@harnessdesk/protocol'
+import type { HostMethodName, HostParams, HostResult, PhoneDeviceKind, PhoneLinkState, PhonePairing, PhoneStartsView, PhoneTier, ScreenState, WireNotification } from '@harnessdesk/protocol'
 
 interface PhoneTransport {
   request<M extends HostMethodName>(method: M, params: HostParams<M>): Promise<HostResult<M>>
@@ -41,7 +41,8 @@ export const createPhoneState = (transport: PhoneTransport) => {
       else if (notification.method === 'screen/changed') setScreen(notification.params)
     },
     refresh,
-    pairing(): Promise<PhonePairing> { return current(transport.request('phone/pairing', {})) },
+    /** A new code, for a phone unless `kind` says a browser. It retires any other live code, of either kind. */
+    pairing(kind?: PhoneDeviceKind): Promise<PhonePairing> { return current(transport.request('phone/pairing', kind && kind !== 'phone' ? { kind } : {})) },
     async allow(id: string, tiers?: readonly PhoneTier[]) { set(await current(transport.request('phone/allow', tiers ? { id, tiers } : { id }))) },
     async deny(id: string) { set(await current(transport.request('phone/deny', { id }))) },
     async revoke(device: string) { set(await current(transport.request('phone/revoke', { device }))) },

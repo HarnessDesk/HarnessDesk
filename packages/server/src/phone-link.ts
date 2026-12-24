@@ -6,7 +6,8 @@ import {
   leadDisplayName, parseClientMessage, wireCodeOf, type HarnessDeskAccountStatus, type HostMethodName, type HostParams, type HostResult, type LeadAutonomyView, type PhoneLinkState,
   type PhoneAlertsReport, type PhonePairing, type PhoneRelayState, type PhoneTier, type WireNotification,
 } from '@harnessdesk/protocol'
-import { PhoneCallError, PhoneLinkService, RelayLink, type AccountOffer, type Device, type PhonePolicy } from '@harnessdesk/phone-link'
+import { kindOf, PhoneCallError, PhoneLinkService, RelayLink, type AccountOffer, type Device, type PhonePolicy } from '@harnessdesk/phone-link'
+import { BROWSER_SURFACE, browserResult } from './browser-device.js'
 import type { PhoneInvite, PhonePushStatus, RelayAccess, SealedPhonePush } from './harnessdesk-account.js'
 import type { Host } from './host.js'
 import type { Logger } from './log.js'
@@ -21,7 +22,11 @@ import type { Approval } from '@harnessdesk/protocol'
 /** What the wire methods under `phone/` reach: the window decides, the service obeys. */
 export interface PhoneLinkControl {
   state(): PhoneLinkState
-  pairing(): Promise<PhonePairing>
+  /**
+   * A new pairing code, for a phone unless `kind` says a browser. A browser's code is made only while this computer is
+   * signed in and Reachable from your phone is on, since a browser has no way in but the account's relay.
+   */
+  pairing(kind?: import('@harnessdesk/protocol').PhoneDeviceKind): Promise<PhonePairing>
   allow(id: string, tiers?: readonly PhoneTier[]): PhoneLinkState
   deny(id: string): PhoneLinkState
   revoke(device: string): Promise<PhoneLinkState>
@@ -222,7 +227,8 @@ export interface PhoneRelayAccount {
   status(): Promise<HarnessDeskAccountStatus>
   onChange(listener: (status: HarnessDeskAccountStatus) => void): () => void
   relayAccess(fresh: boolean): Promise<RelayAccess>
-  createPhoneInvite(): Promise<PhoneInvite>
+  /** `kind`: said for a browser's invite, so the account links it as a browser. A phone's invite is asked as it always was. */
+  createPhoneInvite(kind?: 'browser'): Promise<PhoneInvite>
   unlinkPhone(deviceId: string): Promise<HarnessDeskAccountStatus>
   /** One sealed push for a phone the account linked; the account service carries it and can read none of it. */
   sendPush(push: SealedPhonePush): Promise<PhonePushStatus>
@@ -372,7 +378,9 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
           answer: choice => host.call('consent/pending/answer', { ...choice, device: phoneDeviceRef(device) }),
         }, device.tiers, method, parsed.params)
       }
-      return phoneResult(method, await host.call(parsed.method as HostMethodName, parsed.params as never))
+      const result = phoneResult(method, await host.call(parsed.method as HostMethodName, parsed.params as never))
+      // A browser's answer is cut by name from what a phone would be sent: it never holds the phone's snapshot.
+      return kindOf(device) === 'browser' ? browserResult(method, result) : result
     } catch (error) {
       if (error instanceof PhoneCallError) throw error
       // The log names the code the phone is sent: an error with no wire code of its own goes out as `methodFailed`, and
@@ -383,7 +391,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     }
   }
   const service = await PhoneLinkService.start({
-    dir: join(options.home, 'phone-link'), policy: PHONE_POLICY, call, port: options.port, host: options.host,
+    dir: join(options.home, 'phone-link'), policy: PHONE_POLICY, surfaces: { browser: BROWSER_SURFACE }, call, port: options.port, host: options.host,
     name: options.name ?? hostname(), includeLoopback: options.includeLoopback,
     log: (message, fields) => log.info(message, fields),
   })
@@ -450,7 +458,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   }
   // Account-linked phones can hear what newly needs the person and when a Team finishes.
   const push = account ? new PhonePushSender({
-    account, devices: () => service.devices(),
+    // A push is sealed for a phone only: a browser takes no notifications, and is sent none.
+    account, devices: () => service.devices().filter(device => kindOf(device) === 'phone'),
     inbox: async () => phoneInbox(await host.call('lead/inbox/read', {})),
     leadName: async () => leadDisplayName((await host.call('lead/thread/read', {})).settings?.name ?? 'dex'),
     log: (message, fields) => log.info(message, fields),
@@ -600,6 +609,9 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     // The account unlinked a phone, connected or not. A phone the list no longer names is already known here: this
     // desk unlinked it itself, or a read since has dropped it.
     onPhoneRevoked: dev => {
+      // A browser has no way in but its account link, so when the account ends that link its row here goes too.
+      // A phone keeps its pairing on this network, as before.
+      dropBrowsers(device => device.id === dev, 'its account link ended')
       if (accountStatus?.status === 'signedIn' && !accountStatus.phones.some(phone => phone.deviceId === dev)) return
       readForEvent('phone unlinked')
     },
@@ -646,8 +658,22 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       new Promise<void>(resolve => { timer = setTimeout(resolve, LINK_CHECK_WAIT_MS) }),
     ]).finally(() => clearTimeout(timer))
   }
+  /** Removes the browsers `which` names from this desk's list, ending their sessions. Phones are never dropped here. */
+  const dropBrowsers = (which: (device: Device) => boolean, why: string): void => {
+    for (const device of service.devices()) {
+      if (kindOf(device) !== 'browser' || !which(device)) continue
+      reports.delete(device.id)
+      linkChecks.delete(device.id)
+      void service.revoke(device.id).then(
+        () => log.info('browser dropped', { device: device.id, why }),
+        error => log.info('browser not dropped', { device: device.id, error: error instanceof Error ? error.name : 'error' }))
+    }
+  }
   const follow = (status: HarnessDeskAccountStatus) => {
     if (closed) return
+    // The desk signed out: every browser's link went with the account, and none has another way in. An account this
+    // desk cannot read right now (an error, a sign-in still under way) is not a sign-out, and drops nothing.
+    if (accountStatus?.status === 'signedIn' && status.status === 'signedOut' && !status.error) dropBrowsers(() => true, 'the desk signed out')
     accountStatus = status
     push?.accountChanged()
     // Whether each phone can be alerted while closed rests on the account, so the window reads the phones again.
@@ -671,9 +697,10 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
 
   const state = (): PhoneLinkState => ({
     enabled: true, deskName: service.name, deskId: service.deskId, port: service.port, relay: relayState,
-    devices: service.devices().map(({ id, name, tiers, createdAt, lastSeenAt }) => ({ id, name, tiers, createdAt, lastSeenAt, route: service.routeOf(id),
+    // One list, each row with its kind: Settings lists and removes a browser as it does a phone.
+    devices: service.devices().map(({ id, kind, name, tiers, createdAt, lastSeenAt }) => ({ id, ...(kind && kind !== 'phone' ? { kind } : {}), name, tiers, createdAt, lastSeenAt, route: service.routeOf(id),
       alerts: alertsOf(id) })),
-    pending: service.pending().map(({ id, name, deviceId, requestedAt }) => ({ id, name, deviceId, requestedAt })),
+    pending: service.pending().map(({ id, kind, name, deviceId, requestedAt }) => ({ id, ...(kind !== 'phone' ? { kind } : {}), name, deviceId, requestedAt })),
     usedCodes: [...service.usedCodes()],
     replacedCodes: [...service.replacedCodes()],
     refusals: service.refusals().map(({ reason, at, name }) => ({ reason, at, name })),
@@ -681,8 +708,21 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   })
   const control: PhoneLinkControl = {
     state,
-    pairing: () => controlWork(async () => {
+    pairing: (kind = 'phone') => controlWork(async () => {
       let invite: AccountOffer | undefined
+      if (kind === 'browser') {
+        // A browser reaches this computer through the account's relay and no other way, so its code is made only
+        // while that way is open, and only with an invite that says it is a browser's: the account then links it as
+        // one. Nothing is made otherwise, and the live code of the other kind stays as it is.
+        if (!account || !reachable || !RELAY_RUNNING.has(relayState)) throw Object.assign(new Error(BROWSER_NEEDS_ACCOUNT), { wireCode: 'badInput' })
+        invite = await account.createPhoneInvite('browser').catch(error => {
+          log.info('browser invite failed', { error: error instanceof Error ? error.name : 'error' })
+          return undefined
+        })
+        if (!invite) throw Object.assign(new Error(BROWSER_NOT_YET), { wireCode: 'badInput' })
+        const code = service.createPairingCode(600, invite, 'browser')
+        return { id: code.id, kind: 'browser' as const, url: code.url, expiresAt: code.expiresAt, addresses: [], away: true }
+      }
       // An invite that cannot be made leaves a code for this network, which still pairs. Neither does a relay that has
       // stopped on purpose: a phone away could not reach this desk with it, or would reach the copy that replaced it.
       if (account && reachable && RELAY_RUNNING.has(relayState)) invite = await account.createPhoneInvite().catch(error => {
@@ -861,6 +901,11 @@ class UnlinkOutbox {
     }
   }
 }
+
+/** What Settings says when a browser's link is asked for while this computer cannot be reached through the account. */
+export const BROWSER_NEEDS_ACCOUNT = 'A browser connects through your HarnessDesk account. Sign in on this computer and turn on Reachable from your phone, then try again.'
+/** The account's service did not make a browser's invite: it does not take the word yet, or could not be reached. */
+export const BROWSER_NOT_YET = 'Connecting a browser is not available yet. A phone can still be paired.'
 
 /** The least time between two account reads made for one phone missing from the account's list. */
 const LINK_CHECK_MS = 5_000

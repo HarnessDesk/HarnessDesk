@@ -6,8 +6,23 @@ import { dirname } from 'node:path'
 export type PhoneTier = 'read' | 'run' | 'answer' | 'screen'
 export const PHONE_TIERS: readonly PhoneTier[] = ['read', 'run', 'answer', 'screen']
 
+/**
+ * What a paired device is. The person fixes it with the button they press at the desk; it travels in the code that
+ * button made, is written on the device when it pairs, and never changes after. A stored device that names none is a
+ * phone: every device paired before kinds existed.
+ */
+export type DeviceKind = 'phone' | 'browser'
+export const DEVICE_KINDS: readonly DeviceKind[] = ['phone', 'browser']
+/** The most a kind can ever hold. No caller and no restored file widens a device past it. */
+export const KIND_CEILING: Readonly<Record<DeviceKind, readonly PhoneTier[]>> = { phone: PHONE_TIERS, browser: ['read'] }
+export const kindOf = (device: { readonly kind?: DeviceKind }): DeviceKind => device.kind ?? 'phone'
+/** The tiers a device of this kind may hold out of the ones asked for, each once, in the desk's own order. */
+export const cappedTiers = (kind: DeviceKind, tiers: readonly PhoneTier[]): PhoneTier[] => KIND_CEILING[kind].filter(tier => tiers.includes(tier))
+
 export interface Device {
   readonly id: string
+  /** Absent for a phone. */
+  readonly kind?: DeviceKind
   /** The device's Ed25519 public key, base64url. */
   readonly pub: string
   readonly name: string
@@ -19,10 +34,30 @@ export interface Device {
   readonly lastSeenAt: number | null
 }
 
-interface Stored { readonly v: 1; readonly devices: readonly Device[]; readonly revoked: Readonly<Record<string, number>> }
+/**
+ * The device file. `devices` holds phones only: a build from before kinds reads that list alone and takes every entry
+ * for a phone, so nothing that is not one may ever be in it. Every other device, and every entry of a kind this build
+ * does not know, is in `others`. An older build that rewrites the file drops `others`: a downgrade forgets browsers,
+ * and never turns one into a phone.
+ */
+interface Stored { readonly v: 1; readonly devices: readonly Device[]; readonly revoked: Readonly<Record<string, number>>; readonly others?: readonly unknown[] }
 
-/** The relay admits eight phones to a desk; the desk holds itself to the same number. */
+/** The relay admits eight devices to a desk; the desk holds itself to the same number, phones and browsers together. */
 export const MAX_DEVICES = 8
+
+const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0
+/** An entry of the second list as a device this build knows, or null: then it is kept as it is and given nothing. */
+const knownOther = (entry: unknown): Device | null => {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null
+  const raw = entry as Record<string, unknown>
+  // Never a phone from this list, whatever the entry says: phones are read from `devices` alone.
+  if (raw['kind'] !== 'browser') return null
+  if (!text(raw['id']) || !text(raw['pub']) || typeof raw['name'] !== 'string' || !Array.isArray(raw['tiers']) || !text(raw['pushKey']) ||
+      typeof raw['kid'] !== 'number' || typeof raw['createdAt'] !== 'number' || (raw['lastSeenAt'] !== null && typeof raw['lastSeenAt'] !== 'number')) return null
+  const device = raw as unknown as Device
+  // A file from a backup, or one edited by hand, is cut to the kind's ceiling as it is read: a restore never widens.
+  return { ...device, kind: 'browser', tiers: cappedTiers('browser', device.tiers) }
+}
 /**
  * How many used pairing codes, and how many replaced ones, the desk remembers (each list apart), so a window still
  * showing one can say why it no longer works. A code that falls off its list while its page is open reads as live
@@ -37,8 +72,13 @@ const digest = (secret: string): string => createHash('sha256').update(secret).d
 export class DeviceRegistry {
   #devices = new Map<string, Device>()
   #revoked = new Map<string, number>()
-  /** Each live secret, with the id the window knows its code by and when it expires. */
-  #offers = new Map<string, { readonly id: string; readonly expiresAt: number }>()
+  /**
+   * Entries this build cannot read as a device: a kind a newer build wrote. Kept as the JSON they were and written
+   * back untouched; they get no access and no row, and are not counted. The one place data is kept without being understood.
+   */
+  #unknown: unknown[] = []
+  /** Each live secret, with the id the window knows its code by, when it expires, and the kind of device it pairs. */
+  #offers = new Map<string, { readonly id: string; readonly expiresAt: number; readonly kind: DeviceKind }>()
   /** Ids of the codes a phone has used, oldest first. */
   #used: string[] = []
   /** Ids of the codes a newer code retired before they were used or expired, oldest first. */
@@ -61,7 +101,20 @@ export class DeviceRegistry {
       try { stored = JSON.parse(text) as Stored; if (stored.v !== 1 || !Array.isArray(stored.devices)) throw new Error('unexpected shape') } catch (error) {
         throw new Error(`The device list at ${path} is not valid, and was left as it is.`, { cause: error })
       }
-      for (const device of stored.devices) registry.#devices.set(device.id, device)
+      const later: Device[] = []
+      for (const device of stored.devices) {
+        const kind: unknown = (device as { kind?: unknown }).kind
+        // A phone, with the tiers it has: nothing of a device paired before kinds is rewritten.
+        if (kind === undefined || kind === 'phone') registry.#devices.set(device.id, device)
+        // Not where it belongs (a file put together by hand): held to what it says it is, never read as a phone.
+        else { const known = knownOther(device); if (known) later.push(known); else registry.#unknown.push(device) }
+      }
+      for (const entry of Array.isArray(stored.others) ? stored.others : []) {
+        const known = knownOther(entry)
+        if (known && !registry.#devices.has(known.id)) later.push(known)
+        else registry.#unknown.push(entry)
+      }
+      for (const device of later) if (!registry.#devices.has(device.id)) registry.#devices.set(device.id, device)
       for (const [id, at] of Object.entries(stored.revoked ?? {})) registry.#revoked.set(id, at)
     }
     return registry
@@ -73,12 +126,17 @@ export class DeviceRegistry {
   list(): readonly Device[] { return [...this.#devices.values()] }
   get(id: string): Device | null { return this.#devices.get(id) ?? null }
   isRevoked(id: string): boolean { return this.#revoked.has(id) }
+  /** Eight devices in all, phones and browsers together. An entry of an unknown kind is not one of them. */
   get full(): boolean { return this.#devices.size >= MAX_DEVICES }
+  /** Whether an id belongs to an entry this build keeps without understanding: it is not removed, and not let in. */
+  isUnknownKind(id: string): boolean {
+    return this.#unknown.some(entry => !!entry && typeof entry === 'object' && (entry as { id?: unknown }).id === id)
+  }
 
   add(device: Device): Promise<void> {
     return this.#mutate((devices, revoked) => {
-      if (devices.size >= MAX_DEVICES) throw new Error('This desk already has the most phones it allows.')
-      devices.set(device.id, device)
+      if (devices.size >= MAX_DEVICES) throw new Error('This desk already has the most devices it allows.')
+      devices.set(device.id, { ...device, tiers: cappedTiers(kindOf(device), device.tiers) })
       revoked.delete(device.id)
     })
   }
@@ -105,7 +163,8 @@ export class DeviceRegistry {
     return this.#mutate(devices => {
       const device = devices.get(id)
       if (!device) return null
-      const next = { ...device, tiers: [...new Set(tiers)] }
+      // Held to the kind's ceiling here too, so no caller can widen a device past what its kind may ever hold.
+      const next = { ...device, tiers: cappedTiers(kindOf(device), tiers) }
       devices.set(id, next)
       return next
     })
@@ -116,7 +175,7 @@ export class DeviceRegistry {
    * code to the window; it is not the secret and opens nothing. A new code retires every other live one, so a code
    * no window shows any more pairs nothing; `replaced` says how many that was.
    */
-  issueOffer(ttlMs: number, now: number): { id: string; secret: Uint8Array<ArrayBuffer>; expiresAt: number; replaced: number } {
+  issueOffer(ttlMs: number, now: number, kind: DeviceKind = 'phone'): { id: string; secret: Uint8Array<ArrayBuffer>; expiresAt: number; replaced: number } {
     this.#sweepOffers(now)
     const retired = [...this.#offers.values()].map(offer => offer.id)
     for (const secret of this.#offers.keys()) this.#spend(secret, 'replaced')
@@ -125,7 +184,8 @@ export class DeviceRegistry {
     const secret = randomBytes(16)
     const id = randomUUID()
     const expiresAt = now + ttlMs
-    this.#offers.set(secret.toString('base64url'), { id, expiresAt })
+    // The kind is kept beside the secret: a device that shows the secret becomes this kind, whatever it says of itself.
+    this.#offers.set(secret.toString('base64url'), { id, expiresAt, kind })
     return { id, secret: new Uint8Array(secret), expiresAt, replaced: retired.length }
   }
 
@@ -133,19 +193,30 @@ export class DeviceRegistry {
    * True once per secret, and only before it expires. Taking it is what uses the code: from then on it is spent,
    * whatever the person answers or the desk refuses next.
    */
-  takeOffer(secret: string, now: number): boolean {
+  takeOffer(secret: string, now: number, claim?: string): boolean {
+    const taken = this.redeemOffer(secret, now, claim)
+    return taken !== null && taken !== 'wrong-kind'
+  }
+
+  /**
+   * `takeOffer`, saying what the code was for. `claim` is what the device says it is, when it says: it is compared
+   * after the secret matches and before the code is spent, so a device of the wrong kind is turned away (`wrong-kind`)
+   * and the code stays good for the right one. A device that claims nothing takes the code's kind.
+   */
+  redeemOffer(secret: string, now: number, claim?: string): { readonly kind: DeviceKind } | 'wrong-kind' | null {
     this.#sweepOffers(now)
     let found: string | null = null
     for (const known of this.#offers.keys()) {
       const a = Buffer.from(known), b = Buffer.from(secret)
       if (a.length === b.length && timingSafeEqual(a, b)) found = known
     }
-    if (found === null) return false
-    const { id } = this.#offers.get(found)!
+    if (found === null) return null
+    const { id, kind } = this.#offers.get(found)!
+    if (claim !== undefined && claim !== kind) return 'wrong-kind'
     this.#offers.delete(found)
     this.#spend(found, 'used')
     this.#used = [...this.#used, id].slice(-USED_OFFERS_KEPT)
-    return true
+    return { kind }
   }
 
   /**
@@ -175,7 +246,10 @@ export class DeviceRegistry {
     const next = this.#write.then(async () => {
       const devices = new Map(this.#devices), revoked = new Map(this.#revoked)
       const result = change(devices, revoked)
-      const body: Stored = { v: 1, devices: [...devices.values()], revoked: Object.fromEntries(revoked) }
+      // Phones alone in `devices`, which is all an older build reads. The rest, and what this build does not know, beside them.
+      const all = [...devices.values()]
+      const others = [...all.filter(device => kindOf(device) !== 'phone'), ...this.#unknown]
+      const body: Stored = { v: 1, devices: all.filter(device => kindOf(device) === 'phone'), revoked: Object.fromEntries(revoked), ...(others.length ? { others } : {}) }
       await mkdir(dirname(this.path), { recursive: true, mode: 0o700 })
       const temporary = `${this.path}.${process.pid}.tmp`
       await writeFile(temporary, JSON.stringify(body), { mode: 0o600 })

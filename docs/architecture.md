@@ -1467,6 +1467,11 @@ and delete accept archived ids; rename and pin require active conversations.
 Team-owned session ids are refused. Delete is offered per row only when that
 agent moves conversations to the Trash. Approval
 decisions retain the separate Answer grant and the existing approval path.
+A paired device has a kind, fixed by the button the person pressed to make
+its code: a phone, or a browser that only reads. A browser gets `read` and no
+other grant, its own table of four calls and one topic, and a projection of the
+work that names each field it is sent; `docs/device-kinds.md` has the rule and
+what the desk keeps.
 A paired phone can also start a Flow saved in an open project as a Team run
 (`workspace/team/flows`, `workspace/team/preview`, `workspace/team/start` with a
 key, `workspace/team/receipt`), read the Run from what the host recorded

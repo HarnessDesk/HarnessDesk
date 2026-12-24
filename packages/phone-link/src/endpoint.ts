@@ -5,7 +5,7 @@ import {
   idFromPub, utf8, verifyEd25519, type Session,
 } from '@harnessdesk/crypto'
 import type { DeskIdentity } from './identity.js'
-import { PHONE_TIERS, type Device, type DeviceRegistry, type PhoneTier } from './registry.js'
+import { cappedTiers, KIND_CEILING, kindOf, PHONE_TIERS, type Device, type DeviceKind, type DeviceRegistry, type PhoneTier } from './registry.js'
 import type { EventRing, RingEvent } from './ring.js'
 import { PHONE_SEND_BYTES, PHONE_SEND_FRAMES, SendBudget } from './send-budget.js'
 
@@ -17,10 +17,26 @@ export interface PhonePolicy {
   readonly defaultTiers: readonly PhoneTier[]
 }
 
+/**
+ * What a device that is not a phone may ask for and hear. A tier is not enough to hold a kind to less: each kind has a
+ * table of its own, and a call outside it is not on its surface, whatever tiers the device holds.
+ */
+export interface DeviceSurface {
+  readonly methods: Readonly<Record<string, PhoneTier>>
+  readonly topics: Readonly<Record<string, PhoneTier>>
+  /**
+   * An event's payload as this kind is sent it. The ring holds one payload per event, the phone's, so a narrower
+   * kind's is cut from it for each connection as it is sent and again on resume. Absent: the payload as it is.
+   */
+  readonly event?: (topic: string, data: unknown) => unknown
+}
+
 export interface Enrollment {
   readonly name: string
   readonly devicePub: string
   readonly deviceId: string
+  /** What the code it showed pairs, from the desk's own record of that code: never what the device said of itself. */
+  readonly kind: DeviceKind
 }
 
 export interface EndpointDeps {
@@ -28,6 +44,8 @@ export interface EndpointDeps {
   readonly registry: DeviceRegistry
   readonly ring: EventRing
   readonly policy: PhonePolicy
+  /** The table of each kind that is not a phone. A kind with none here can ask for nothing and hears nothing. */
+  readonly surfaces?: Partial<Readonly<Record<DeviceKind, DeviceSurface>>>
   /** Runs one allowed request. Throws `PhoneCallError` to give the phone a code. */
   call(method: string, params: unknown, device: Device): Promise<unknown>
   /** Asks the person at the desk. Resolves the tiers granted, or null when the answer is no. */
@@ -100,6 +118,8 @@ export class PhoneEndpoint {
   #queuedFrames = 0
   #queuedBytes = 0
   #confirming = false
+  /** What this connection was last sent on each topic that is cut for its kind, so a repeat that changes nothing for it is not sent. */
+  readonly #said = new Map<string, string>()
   readonly #sendBudget = new SendBudget(PHONE_SEND_BYTES, PHONE_SEND_FRAMES)
   readonly #mediaBudget = new SendBudget(MEDIA_IN_FLIGHT_BYTES, MEDIA_IN_FLIGHT_FRAMES)
 
@@ -200,6 +220,9 @@ export class PhoneEndpoint {
       if (!this.#expected(id)) return this.#refuse(CloseCode.UNAUTHORIZED, 'not the phone this account linked')
       if (registry.isRevoked(id)) return this.#refuse(CloseCode.REVOKED, 'this phone was removed', 'removed')
       const device = registry.get(id)
+      // Kept in the file by a newer build, of a kind this one does not know: not let in, and not told it is unpaired,
+      // which would have it delete a key that is still good on the build that made it.
+      if (!device && registry.isUnknownKind(id)) return this.#refuse(CloseCode.UNAUTHORIZED, 'this device needs a newer HarnessDesk on the computer')
       if (!device) return this.#refuse(CloseCode.UNAUTHORIZED, 'unknown phone', 'not-paired')
       const proven = await verifyEd25519(fromB64u(device.pub), fromB64u(parsed.data.sig), handshakeDeviceMessage(th))
       if (!proven) return this.#refuse(CloseCode.UNAUTHORIZED, 'bad signature', 'unknown-key')
@@ -208,7 +231,7 @@ export class PhoneEndpoint {
       this.#device = registry.get(id)
       this.#signedIn()
       // The push key rides every sign-in too, so a phone paired before it kept one, or one that lost it, has it again.
-      await this.#send({ t: 'auth.ok', pushKey: device.pushKey, kid: device.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq })
+      await this.#send({ t: 'auth.ok', pushKey: device.pushKey, kid: device.kid, ...this.#platform(), ...this.#held(this.#device ?? device), epoch: ring.epoch, seq: ring.seq })
       return
     }
     const devicePub = fromB64u(parsed.data.devicePub)
@@ -219,25 +242,32 @@ export class PhoneEndpoint {
     if (this.closed) return
     // Checked before the code is spent, so a wrong key on the relay leaves the code for the right phone.
     if (!this.#expected(deviceId)) return this.#refuse(CloseCode.UNAUTHORIZED, 'not the phone this account linked')
-    if (!registry.takeOffer(parsed.data.secret, this.deps.now())) {
+    // What the device says it is can only get it refused: compared after the secret matches and before the code is
+    // spent, so the code stays good for the right device. The person is not asked and nothing is recorded for them:
+    // the code names its kind, and the app or page that read it says which it is for.
+    const taken = registry.redeemOffer(parsed.data.secret, this.deps.now(), parsed.data.kind)
+    if (taken === 'wrong-kind') return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', undefined, null, 'code-rejected')
+    if (taken === null) {
       // Used, expired, replaced and never-issued codes read alike to the phone; the desk's own notice tells them apart.
       // A code the desk never issued records no name: the caller chose it and has shown nothing the desk can vouch for.
       const why = registry.whyNotOffered(parsed.data.secret)
       return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', why === 'used' ? 'code-used' : why === 'unknown' ? 'code-unknown' : 'code-expired', why === 'unknown' ? null : parsed.data.name)
     }
     this.deps.onCodeUsed?.()
-    if (registry.full) return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most phones it allows', 'desk-full', parsed.data.name)
+    if (registry.full) return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most devices it allows', 'desk-full', parsed.data.name)
+    const kind = taken.kind
     // Waiting here is the point: the phone has shown a valid code, and a person decides whether it is theirs.
     this.#disarm()
     this.#confirming = true
-    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId })
+    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId, kind })
     this.#confirming = false
     if (this.closed) return
     if (tiers === null) return this.#refuse(CloseCode.UNAUTHORIZED, 'the person at the desk said no')
     const pushKey = generatePushKey()
+    // A phone gets what the person granted. A kind held to less gets exactly what that kind is for, whatever was granted.
     const device: Device = {
-      id: deviceId, pub: parsed.data.devicePub, name: parsed.data.name,
-      tiers: PHONE_TIERS.filter(tier => tiers.includes(tier)), pushKey: b64u(pushKey), kid: 1,
+      id: deviceId, ...(kind === 'phone' ? {} : { kind }), pub: parsed.data.devicePub, name: parsed.data.name,
+      tiers: kind === 'phone' ? PHONE_TIERS.filter(tier => tiers.includes(tier)) : [...KIND_CEILING[kind]], pushKey: b64u(pushKey), kid: 1,
       createdAt: this.deps.now(), lastSeenAt: this.deps.now(),
     }
     await registry.add(device)
@@ -245,7 +275,17 @@ export class PhoneEndpoint {
     this.deps.onPaired?.(device)
     this.#device = device
     this.#signedIn()
-    await this.#send({ t: 'enroll.ok', deviceId, pushKey: device.pushKey, kid: device.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq })
+    await this.#send({ t: 'enroll.ok', deviceId, pushKey: device.pushKey, kid: device.kid, ...this.#platform(), ...this.#held(device), epoch: ring.epoch, seq: ring.seq })
+  }
+
+  /** What the desk holds this device as, said to it as it signs in or pairs: its kind, and the tiers it has. */
+  #held(device: Device): { kind: DeviceKind; tiers: PhoneTier[] } {
+    return { kind: kindOf(device), tiers: cappedTiers(kindOf(device), device.tiers) }
+  }
+
+  /** The table this device is held to: the phone's for a phone, its kind's own otherwise, and none for a kind with no table. */
+  #surface(device: Device): { readonly methods: Readonly<Record<string, PhoneTier>>; readonly topics: Readonly<Record<string, PhoneTier>>; readonly event?: DeviceSurface['event'] } | undefined {
+    return kindOf(device) === 'phone' ? this.deps.policy : this.deps.surfaces?.[kindOf(device)]
   }
 
   #platform(): { platform?: DeskPlatform } { return this.deps.platform ? { platform: this.deps.platform } : {} }
@@ -282,8 +322,10 @@ export class PhoneEndpoint {
     const device = this.deps.registry.get(this.#device!.id)
     // A removal that landed while the request waited wins.
     if (!device) return void refuse('revoked', 'This phone was removed.')
-    const tier = Object.hasOwn(this.deps.policy.methods, method) ? this.deps.policy.methods[method] : undefined
-    if (tier === undefined) return void refuse('notOnPhoneSurface', 'That is not something a phone can ask for.')
+    // Chosen per call from the device as the registry holds it now, and before anything of the request is read.
+    const surface = this.#surface(device)
+    const tier = surface && Object.hasOwn(surface.methods, method) ? surface.methods[method] : undefined
+    if (tier === undefined) return void refuse('notOnPhoneSurface', kindOf(device) === 'phone' ? 'That is not something a phone can ask for.' : 'That is not something this device can ask for.')
     if (!device.tiers.includes(tier)) return void refuse('tierNotGranted', 'This phone was not allowed to do that.')
     try {
       const result = await this.deps.call(method, params, device)
@@ -306,9 +348,20 @@ export class PhoneEndpoint {
   #sendEvent(event: RingEvent): void {
     const device = this.#device && this.deps.registry.get(this.#device.id)
     if (!device) return
-    const tier = Object.hasOwn(this.deps.policy.topics, event.topic) ? this.deps.policy.topics[event.topic] : undefined
+    const surface = this.#surface(device)
+    const tier = surface && Object.hasOwn(surface.topics, event.topic) ? surface.topics[event.topic] : undefined
     if (tier === undefined || !device.tiers.includes(tier)) return
-    void this.#send({ t: 'evt', epoch: this.deps.ring.epoch, seq: event.seq, topic: event.topic, data: event.data })
+    let data = event.data
+    if (surface?.event) {
+      // Cut for this kind from the one payload the ring holds, here and on resume alike. What it cuts to is all this
+      // connection is ever sent, and a repeat that changes nothing for it is dropped.
+      data = surface.event(event.topic, event.data)
+      if (data === undefined) return
+      const said = JSON.stringify(data)
+      if (this.#said.get(event.topic) === said) return
+      this.#said.set(event.topic, said)
+    }
+    void this.#send({ t: 'evt', epoch: this.deps.ring.epoch, seq: event.seq, topic: event.topic, data })
   }
 
   async #send(message: unknown): Promise<void> {
@@ -327,10 +380,11 @@ export class PhoneEndpoint {
     } catch (error) { this.#fail(error) }
   }
 
-  async #refuse(code: number, reason: string, why?: PhoneRefusalReason, name: string | null = null): Promise<void> {
+  /** `tell`: the reason said to the device where nothing is recorded for the person at the desk (`why` is what records). */
+  async #refuse(code: number, reason: string, why?: PhoneRefusalReason, name: string | null = null, tell?: RefusalReason): Promise<void> {
     this.deps.onFailure?.(reason)
     if (why) this.deps.onRefused?.({ reason: why, name })
-    const toPhone: RefusalReason | undefined = why === 'not-paired' || why === 'removed' ? why : why === 'code-used' || why === 'code-expired' || why === 'code-unknown' ? 'code-rejected' : undefined
+    const toPhone: RefusalReason | undefined = tell ?? (why === 'not-paired' || why === 'removed' ? why : why === 'code-used' || why === 'code-expired' || why === 'code-unknown' ? 'code-rejected' : undefined)
     await this.#send({ t: 'error', code, message: reason, ...(toPhone ? { reason: toPhone } : {}) })
     this.#close(code, reason)
   }

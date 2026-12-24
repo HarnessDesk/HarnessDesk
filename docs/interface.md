@@ -1023,6 +1023,17 @@ removing the last phone also turns **Use this computer's apps from a phone**
 off, and the confirmation says so while that switch is on. This
 local pairing requires no account link.
 
+**Add a browser** holds one row, **Browser link**, with **Show link**
+([device kinds](device-kinds.md)). It needs this computer signed in with
+Reachable from your phone on, and says so while it is not. The link works
+once, for ten minutes, and is pasted on the HarnessDesk website; it has no code
+to scan. One code is live at a time: a browser's link replaces a phone's code
+and the other way round. A browser that shows the link is asked about in the
+same dialog, titled **Allow this browser?**, which says it can read and cannot
+start, answer or stop anything. A paired browser is listed under **Browsers**,
+marked **Read only**, with **Remove**; the section is absent while there is
+none. A browser never appears among the phones' Use apps switches.
+
 **Start work from a phone** holds one switch, **Let paired phones start a
 saved Flow**, off until turned on and kept across launches ([starting a saved
 Flow from a phone](phone-team.md)). Its description says what a start does (a

@@ -824,11 +824,13 @@ export class HarnessDeskAccount {
   }
 
   /** A one-time invite for the next pairing code. The phone redeems it with its own account, and the code still has to be allowed. */
-  createPhoneInvite(): Promise<PhoneInvite> { return this.#serialize(async () => {
+  createPhoneInvite(kind?: 'browser'): Promise<PhoneInvite> { return this.#serialize(async () => {
     if (!this.#desk().reachable) throw new Error('Reachable from your phone is off.')
     const generation = this.#generation
     const session = await this.#relaySession(generation, false)
-    const invite = this.#parse(CreateInviteResponse, await this.#request('/invites', {}, session.token))
+    // A phone's invite is asked for as it always was. A browser's says so, so the account links it as a browser and
+    // gives a browser's ticket for it alone; an account service that does not take the word yet refuses the invite.
+    const invite = this.#parse(CreateInviteResponse, await this.#request('/invites', kind ? { kind } : {}, session.token))
     if (!this.#current(generation)) throw new Error('This desk signed out.')
     return { invite: invite.token, api: this.#base.origin, relay: session.relayUrl, expiresAt: invite.expiresAt * 1000 }
   }, false) }

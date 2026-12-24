@@ -1110,7 +1110,8 @@ export interface HostMethods {
     result: import('./phone.js').PhoneStartsView
   }
   /** A new single-use pairing code for a phone on the same network. */
-  'phone/pairing': { params: Record<string, never>; result: PhonePairing }
+  /** A new pairing code, for a phone unless `kind` says a browser. Making one retires every other live code, of either kind. */
+  'phone/pairing': { params: { readonly kind?: import('./phone.js').PhoneDeviceKind }; result: PhonePairing }
   'phone/allow': { params: { readonly id: string; readonly tiers?: readonly PhoneTier[] }; result: PhoneLinkState }
   'phone/deny': { params: { readonly id: string }; result: PhoneLinkState }
   'phone/revoke': { params: { readonly device: string }; result: PhoneLinkState }

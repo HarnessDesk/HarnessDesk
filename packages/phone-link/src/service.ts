@@ -5,11 +5,11 @@ import { join } from 'node:path'
 import { CloseCode, encodePairingOffer, type PairingOffer } from '@harnessdesk/contract'
 import { b64u } from '@harnessdesk/crypto'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { deskPlatform, PhoneEndpoint, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
+import { deskPlatform, PhoneEndpoint, type DeviceSurface, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
 import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneRefusalReason } from '@harnessdesk/protocol'
 import { PHONE_SEND_BYTES } from './send-budget.js'
 import { loadOrCreateDeskIdentity, type DeskIdentity } from './identity.js'
-import { DeviceRegistry, PHONE_TIERS, type Device, type PhoneTier } from './registry.js'
+import { DeviceRegistry, KIND_CEILING, kindOf, PHONE_TIERS, type Device, type DeviceKind, type PhoneTier } from './registry.js'
 import type { RelayAttachment } from './relay.js'
 import { EventRing } from './ring.js'
 
@@ -18,6 +18,8 @@ export interface PhoneLinkOptions {
   readonly dir: string
   readonly policy: PhonePolicy
   readonly call: (method: string, params: unknown, device: Device) => Promise<unknown>
+  /** The table of each kind of device that is not a phone (`DeviceSurface`). A kind with none can ask for nothing. */
+  readonly surfaces?: Partial<Readonly<Record<DeviceKind, DeviceSurface>>>
   /** The interface to listen on. The default reaches the local network; `127.0.0.1` keeps it on this machine. */
   readonly host?: string
   /** 0 picks a free port. */
@@ -232,17 +234,20 @@ export class PhoneLinkService {
    * offer it also carries a one-time invite, so a phone away from this network can pair through the relay; the phone
    * still has to show the code's secret, and the person still answers "Allow this phone?".
    */
-  createPairingCode(ttlSeconds = 600, account?: AccountOffer): PairingCode {
+  createPairingCode(ttlSeconds = 600, account?: AccountOffer, kind: DeviceKind = 'phone'): PairingCode {
+    // A browser has no way in but the relay: its code is made only with the account's invite, and names no address here.
+    if (kind !== 'phone' && !account) throw new Error('A code for a device that is not a phone needs the account’s invite.')
     // The desk holds the secret no longer than the code says, so a code past the invite's end is refused here too.
     const now = this.#now()
     const deadline = account ? Math.min(now + ttlSeconds * 1000, account.expiresAt) : now + ttlSeconds * 1000
-    const issued = this.registry.issueOffer(Math.max(0, Math.floor(deadline / 1000) * 1000 - now), now)
+    const issued = this.registry.issueOffer(Math.max(0, Math.floor(deadline / 1000) * 1000 - now), now, kind)
     const expiresAt = issued.expiresAt
     if (issued.replaced > 0) this.#changed('codes')
+    // The kind is written on every code, a phone's included: a code with none comes from a desk older than kinds.
     const offer: PairingOffer = {
-      v: 1, deskPub: this.identity.pub, name: this.name.slice(0, 80) || 'Desk', enroll: b64u(issued.secret),
+      v: 1, kind, deskPub: this.identity.pub, name: this.name.slice(0, 80) || 'Desk', enroll: b64u(issued.secret),
       ...(account ? { invite: account.invite, api: account.api, relay: account.relay } : {}),
-      lan: this.lanAddresses(), exp: Math.floor(expiresAt / 1000),
+      ...(kind === 'phone' ? { lan: this.lanAddresses() } : {}), exp: Math.floor(expiresAt / 1000),
     }
     return { id: issued.id, url: encodePairingOffer(offer), offer, expiresAt }
   }
@@ -314,9 +319,13 @@ export class PhoneLinkService {
     }
   }
 
-  /** Answer "Allow this phone?". An id that is no longer waiting is ignored. */
+  /**
+   * Answer "Allow this phone?". An id that is no longer waiting is ignored. A device that is not a phone is granted
+   * what its kind is for and nothing of what was asked: a browser reads, whatever the person's defaults are.
+   */
   allow(id: string, tiers: readonly PhoneTier[] = this.options.policy.defaultTiers): boolean {
-    return this.#settle(id, PHONE_TIERS.filter(tier => tiers.includes(tier)))
+    const kind = this.#pending.get(id)?.kind ?? 'phone'
+    return this.#settle(id, kind === 'phone' ? PHONE_TIERS.filter(tier => tiers.includes(tier)) : [...KIND_CEILING[kind]])
   }
   deny(id: string): boolean { return this.#settle(id, null) }
 
@@ -346,9 +355,14 @@ export class PhoneLinkService {
    * somebody is there to read it.
    */
   listening(topic: string): boolean {
-    const tier = Object.hasOwn(this.options.policy.topics, topic) ? this.options.policy.topics[topic] : undefined
-    if (tier === undefined) return false
-    return [...this.#endpoints].some(endpoint => endpoint.device !== null && endpoint.open && (this.registry.get(endpoint.device.id)?.tiers.includes(tier) ?? false))
+    return [...this.#endpoints].some(endpoint => {
+      const device = endpoint.device !== null && endpoint.open ? this.registry.get(endpoint.device.id) : null
+      if (!device) return false
+      // Each kind hears its own table's topics.
+      const topics = kindOf(device) === 'phone' ? this.options.policy.topics : this.options.surfaces?.[kindOf(device)]?.topics
+      const tier = topics && Object.hasOwn(topics, topic) ? topics[topic] : undefined
+      return tier !== undefined && device.tiers.includes(tier)
+    })
   }
 
   /**
@@ -405,6 +419,7 @@ export class PhoneLinkService {
   #endpoint(remote: string, transport: EndpointTransport, route: PhoneRoute, expectDevice?: string): PhoneEndpoint {
     const endpoint: PhoneEndpoint = new PhoneEndpoint({
       identity: this.identity, registry: this.registry, ring: this.ring, policy: this.options.policy,
+      ...(this.options.surfaces ? { surfaces: this.options.surfaces } : {}),
       call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }),
       ...this.#platform(),
       confirm: enrollment => this.#ask(enrollment),

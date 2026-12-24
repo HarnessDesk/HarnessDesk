@@ -120,7 +120,7 @@ describe('device registry', () => {
   test('holds at eight phones', async () => {
     const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
     for (let i = 0; i < 8; i++) await registry.add({ id: String(i).repeat(22), pub: 'p', name: 'n', tiers: [], pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null })
-    await assert.rejects(registry.add({ id: 'z'.repeat(22), pub: 'p', name: 'n', tiers: [], pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null }), /most phones/)
+    await assert.rejects(registry.add({ id: 'z'.repeat(22), pub: 'p', name: 'n', tiers: [], pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null }), /most devices/)
   })
 })
 

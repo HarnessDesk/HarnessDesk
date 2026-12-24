@@ -7,6 +7,8 @@ move is real work and is not news to a person weighing an upgrade.
 
 ## Unreleased
 
+- **A browser can follow your Teams, read only.** Settings › Mobile has a second button, Show link, beside the phone's Show code. A browser that pairs with that link can read your sessions and Teams as a list, and a Team's run and its changes. It cannot start, answer or stop anything, and it is sent less than the phone app. It needs this computer signed in with Reachable from your phone on. Paired browsers are listed apart from phones and can be removed there.
+- **The computer holds up to eight paired devices**, phones and browsers together.
 - **Start a saved Flow from your phone.** With the phone app paired, you can start a Flow saved in an open project as a new Team, see what it will do before it starts, follow it, and stop it. It is off until you turn it on in Settings › Mobile › Let paired phones start a saved Flow, and it allows ten starts a day. Only a Flow whose writers work in a checkout of their own can be started this way, so your project's own files are not touched. Sending the same request twice starts one run.
 - **The phone shows whether a Team's work can be trusted.** For each run it lists the checks with the command, its exit status and the commit it ran at, and each review with the commit it read. A check or a review of an older commit is marked as out of date and does not count. The merge is still decided at the computer.
 - **A run started from a phone says so.** The run's details and the runs list name the phone and show the same Run ID the phone shows.
