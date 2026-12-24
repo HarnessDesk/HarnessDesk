@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { makeRepo } from './fixtures/evidence-desk.js'
 import { readChecks } from '../src/evidence/checks-file.js'
 import test from 'node:test'
-import { createLeadJournal, evaluateLeadAcceptance, LEAD_SEATS_PER_ROLE, parseLeadSeatChoices, type LeadJournalRecord, type LeadPermissionCall } from '@harnessdesk/lead'
+import { createLeadJournal, evaluateLeadAcceptance, reduceLeadBudget, LEAD_SEATS_PER_ROLE, parseLeadSeatChoices, type LeadJournalRecord, type LeadPermissionCall } from '@harnessdesk/lead'
 import { LEAD_LIMITS, parseLeadAcceptanceContract } from '@harnessdesk/protocol'
 import { freezeLeadPlan, LEAD_DEFAULT_CAPS, LEAD_LEGACY_DEFAULT_USD_MICROS, LeadAssembly, leadSpendLimitMigration, leadPreviewUnfit, leadProjectOf, leadSeatable, leadSeatChoices, readLeadEvidence, type LeadAssemblyOptions } from '../src/lead/assembly.js'
 import { tempDir } from './scratch.js'
@@ -62,6 +62,17 @@ test('evidence preserves missing and stale facts separately from complete negati
     const negative = await read([{ card: 1, facts: [reviewed, check('unit'), check('lint', patch)] }])
     assert.equal(negative.complete, true, 'a negative verdict does not make the read incomplete')
     assert.ok(negative.checks.every(check => check.complete))
+  }
+  const unreadable = reduceLeadBudget(withRun.state.budget, {
+    version: 1, type: 'bind', now: 100, goalId: 'team-1', executionId: 'run-1',
+  })
+  const cards = [{ card: 1, facts: [reviewed, check('unit'), check('lint')] }]
+  for (const usdMicros of [LEAD_LIMITS.maxUsdMicros, contract.caps.usdMicros]) {
+    const ledger = { ...unreadable, caps: { ...unreadable.caps, usdMicros } }
+    const result = await readLeadEvidence({ state: { ...withRun.state, budget: ledger } }, 'run-1', reads(cards), () => 1000)
+    assert.equal(result.spendComplete, usdMicros === LEAD_LIMITS.maxUsdMicros)
+    assert.equal(evaluateLeadAcceptance(withRun.state.contract!, result, { now: 1000, freshnessMs: 50, revision: 1 }).status,
+      usdMicros === LEAD_LIMITS.maxUsdMicros ? 'reviewed' : 'unknown')
   }
   assert.equal(complete.reviews[0]!.text, 'Verified from tests and diff.')
   assert.equal(complete.complete, true)

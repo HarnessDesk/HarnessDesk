@@ -40,6 +40,8 @@ export interface LeadPermissionContext {
     readonly teamIds: readonly string[]
   } | null
   readonly budget: LeadBudgetState | null
+  /** Supplied by the trusted ledger reader. An absent verdict grants no authority. */
+  readonly budgetWorkHeld?: boolean
   readonly now: number
   /** Set before interpreting any user policy message; clear only after its result is durable. */
   readonly policyInterpretation: 'idle' | 'interpreting'
@@ -161,7 +163,7 @@ const decideParsedPermission = (request: LeadPermissionRequest, context: LeadPer
       if (request.method !== 'lead/chat/stop') {
         if (context.budget === null) return deny('Chat management requires known budget headroom', 'budget')
         const budget = parseLeadBudgetState(context.budget)
-        if (budget.stop !== null || budget.spend !== 'known' ||
+        if (budget.stop !== null || context.budgetWorkHeld !== false ||
           budget.leadUsdMicros + budget.workerUsdMicros + budget.reservedUsdMicros >= budget.caps.usdMicros)
           return deny('Budget is stopped, exhausted or unknown', 'budget')
       }
@@ -182,7 +184,7 @@ const decideParsedPermission = (request: LeadPermissionRequest, context: LeadPer
       return deny('Plan consent is stale or differs from the approved contract', 'consent')
     if (context.budget === null) return deny('Management requires known budget headroom', 'budget')
     const budget = parseLeadBudgetState(context.budget)
-    if (budget.stop !== null || budget.spend !== 'known' ||
+    if (budget.stop !== null || context.budgetWorkHeld !== false ||
       request.method === 'flow/start-goal' && budget.roundsAdmitted >= budget.caps.rounds ||
       budget.leadUsdMicros + budget.workerUsdMicros + budget.reservedUsdMicros >= budget.caps.usdMicros)
       return deny('Budget is stopped, exhausted or unknown', 'budget')

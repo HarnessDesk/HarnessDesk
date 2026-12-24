@@ -103,8 +103,8 @@ export class LeadAdmission {
     // The goal's time is up: no new step starts, as with a spent allowance.
     if (await budgets.port.deadlinePassed?.(budget.logicalGoalId)) return false
     if (this.options.slots && !(await this.options.slots.admit(params.cause ?? 'automatic')).ok) return false
-    const projection = budgets.startBudget(journal, attempt.correlationId)
-    if (projection.stop || projection.spend !== 'known' || projection.reservedUsdMicros > 0) return false
+    const { budget: projection, budgetWorkHeld } = budgets.startBudget(journal, attempt.correlationId)
+    if (projection.stop || budgetWorkHeld || projection.reservedUsdMicros > 0) return false
     // Array order is execution order. Only the host's frozen review seating can
     // supply the next step's base; a model-chosen ref or the project's current
     // HEAD cannot stand in for the work the previous independent reviewer saw.

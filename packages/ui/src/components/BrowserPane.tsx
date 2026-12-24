@@ -1835,7 +1835,7 @@ const BrowserPaneContent = () => {
                     )}
                     <Button
                       type="button"
-                      variant="reveal" size="icon-xs" edge="end" edgeGlyph={11}
+                      variant="reveal" size="icon-xs" edge="end"
                       onClick={(event) => {
                         event.stopPropagation()
                         store.closeBrowserTab(paneId, entry.id)
@@ -1843,7 +1843,7 @@ const BrowserPaneContent = () => {
                       title={tabs.length === 1 ? 'Close the browser' : 'Close this tab'}
                       aria-label={`Close ${name}`}
                     >
-                      <CrossIcon size={11} />
+                      <CrossIcon />
                     </Button>
                   </ToolPaneDocumentTab>
                 )
@@ -1857,11 +1857,12 @@ const BrowserPaneContent = () => {
               title="New tab"
               aria-label="New tab"
             >
-              <PlusIcon size={12} />
+              <PlusIcon />
             </Button>
           </div>
         <Popover
-          label={<MoreIcon size={14} />}
+          label={<MoreIcon />}
+          triggerVariant={{ variant: 'ghost', size: 'icon-sm' }}
           title="Browser settings"
           align="right"
          icons="none">
@@ -2292,13 +2293,13 @@ const BrowserPaneContent = () => {
               >
                 Add to message
               </Button>
-              <Button variant="ghost"
+              <Button variant="ghost" size="icon-sm"
                 type="button"
                 onClick={() => setAnnotate(null)}
                 title="Stop annotating"
                 aria-label="Stop annotating"
               >
-                <CrossIcon size={14} />
+                <CrossIcon />
               </Button>
             </ToolPaneToolGroup>
           </ToolPaneBar>

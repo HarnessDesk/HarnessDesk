@@ -377,7 +377,7 @@ const RetainedStopGroup = ({ root, item, projectFull, onReviewed }: { readonly r
   const revision = useSnapshot().triggerRevisions[root]
   const triage = useMentionTriage(root, item.id, true, revision, { mode: 'observe', decisions: [], threads: [], unconfirmedStops: item.unconfirmedStops, stopHistoryFull: !projectFull && item.stopHistoryFull }, onReviewed)
   return <>
-    <ListRow density="compact" title={`${item.id} · Retained stop history`} trail={<Button variant="ghost" size="icon-sm" onClick={() => setExpanded(value => !value)} aria-label="History" title="History" aria-expanded={expanded}><ClockIcon size={14} /></Button>} />
+    <ListRow density="compact" title={`${item.id} · Retained stop history`} trail={<Button variant="ghost" size="icon-sm" onClick={() => setExpanded(value => !value)} aria-label="History" title="History" aria-expanded={expanded}><ClockIcon /></Button>} />
     <MentionStopAttention triage={triage} expanded={expanded} />
     {expanded && <MentionDecisionRows triage={triage} stopsOnly />}
   </>
@@ -449,7 +449,7 @@ const TriggerRowGroup = ({
               </Button>
             )}
             <Button variant="ghost" size="icon-sm" onClick={onToggleHistory} aria-label="History" title="History" aria-expanded={expanded}>
-              <ClockIcon size={14} />
+              <ClockIcon />
             </Button>
             <Switch
               id={switchId(trigger.id)}

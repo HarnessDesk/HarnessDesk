@@ -3,10 +3,10 @@ import { LEAD_STEP_THINKING, LEAD_STOP_RECORD, boundLeadApprovalHistory, leadFai
 import {
   parseLeadApprovalRevoke, parseLeadMessage, parseLeadAsk, parseLeadProactiveOutput, leadProactiveReport, leadWaitNeedsChange, LEAD_CONTROL_REFUSALS, LEAD_MANAGEMENT_REASONS, parseLeadCardDecisionFor, parseLeadWindowProjection, parseLeadSettingsProjection, parseLeadSettingsUpdate, parseLeadNameReceipt,
   parseLeadOrigin, type LeadOrigin, type LeadMessageTrigger, parseLeadThreadSend, parseLeadResume, parseLeadActionInput, parseLeadSteerInput, type LeadSteer, type LeadAction, type LeadActionInput,
-  parseLeadBudgetRaise, parseLeadSpendLimitSet, leadNoSpendLimit, type LeadBudgetRaise, type LeadSpendLimitSet, type LeadScheduledTask, type LeadAcceptanceContract, type LeadCard, type LeadCardDecision, type LeadWindowProjection, type LeadControlRefusal, type LeadProject,
+  parseLeadBudgetRaise, parseLeadSpendLimitSet, leadNoSpendLimit, leadStoppedAtCeiling, type LeadBudgetRaise, type LeadSpendLimitSet, type LeadScheduledTask, type LeadAcceptanceContract, type LeadCard, type LeadCardDecision, type LeadWindowProjection, type LeadControlRefusal, type LeadProject,
   type LeadSettingsProjection, type LeadSettingsUpdate, type LeadNameReceipt, type LeadThreadSend, type WireNotification, type LeadPresence,
 } from '@harnessdesk/protocol'
-import { isLeadPlanRenewal, hasUncertainLeadChatEffect, leadDecisionRevisionMatches, canOfferAutomaticLeadGoal, canBeginLeadGoal, canReplaceLeadPlan, leadPlanRuns, leadBudgetProjection, leadLimitedCaps, leadApprovedPlan, leadPlanMoment, leadWithPlan, leadHistory, leadAppendUser, type LeadContextMark, type LeadJournal, type LeadState, type LeadStopFrom, type MessagesTurn } from '@harnessdesk/lead'
+import { isLeadPlanRenewal, hasUncertainLeadChatEffect, leadDecisionRevisionMatches, canOfferAutomaticLeadGoal, canBeginLeadGoal, canReplaceLeadPlan, leadPlanRuns, leadBudgetWorkHeld, leadLimitedCaps, leadApprovedPlan, leadPlanMoment, leadWithPlan, leadHistory, leadAppendUser, type LeadContextMark, type LeadJournal, type LeadState, type LeadStopFrom, type MessagesTurn } from '@harnessdesk/lead'
 import type { LeadService } from './service.js'
 import { admitLeadCard, leadApprovalCards, leadProgress, leadRunTeam, leadWindowThread } from './projection.js'
 import { leadContainsSecret } from './secrets.js'
@@ -217,7 +217,10 @@ export class LeadControls {
     throw leadRefusal('lead-operation-refused')
   }
   #queue<T>(operation: () => Promise<T>): Promise<T> {
-    const next = this.#tail.then(operation).catch(error => {
+    const next = this.#tail.then(async () => {
+      const uncapped = this.#uncapped()
+      try { return await operation() } finally { if (uncapped && !this.#uncapped()) this.#readNewLimit() }
+    }).catch(error => {
       // Not a refusal, and its words are fixed: it leaves as it is, so nobody reads it as "nothing was done".
       if (error instanceof LeadSteerUnsure) throw error
       // Provider, cipher and validation errors may contain user input. Only closed codes leave this owner.
@@ -227,6 +230,17 @@ export class LeadControls {
     })
     this.#tail = next.catch(() => {})
     return next
+  }
+  #uncapped(): boolean {
+    const budget = this.options.journal.state.budget
+    return !!budget && leadNoSpendLimit(budget.caps.usdMicros)
+  }
+  /** Without a limit an unreadable cost held nothing. A goal that has just been given one, from Settings, its own Limits
+   * or a card, has to know it now, not at the next reading. Nobody waits for the reading: a slow one never holds the
+   * person's Stop, which takes its turn in the same queue. */
+  #readNewLimit(): void {
+    if (this.#closed) return
+    void Promise.resolve().then(() => this.options.meterSpend?.()).catch(() => { /* The next round and the Lead's own requests still check the ledger. */ })
   }
   #expectRevision(revision: number): void {
     if (!leadDecisionRevisionMatches(this.options.journal.state, revision)) throw leadRefusal('lead-revision-stale')
@@ -575,8 +589,8 @@ export class LeadControls {
         }
       }
       else if (result.status === 'refused' && !['accepted', 'declined', 'stopped', 'waiting-for-user'].includes(journal.state.phase) && journal.state.budget &&
-        leadBudgetProjection(journal.state.budget, this.options.now()).spend !== 'known') {
-        // The Lead declines to spend while the workers' spend is unknown. Say so, rather than leave a message unanswered.
+        leadBudgetWorkHeld(journal.state.budget, this.options.now())) {
+        // Explain a ledger or spending-limit hold so a refusal does not leave the message unanswered.
         await journal.setManagementPhase('waiting-for-user', 'lead-budget-unknown')
       }
       else await journal.settingsChanged()
@@ -614,7 +628,9 @@ export class LeadControls {
     const stopped = state.phase === 'stopped' && !state.cards.some(card => card.type === 'stopped' && !state.decidedCards.includes(`${card.id}:${card.revision}`))
     // A failure is one by the projection's own rule: a wait on the person whose reason is a request that did not complete.
     const failure = stopped || state.phase !== 'waiting-for-user' ? null : leadRequestFailure(state.managementReason, leadDisplayName(state.name), this.options.readRateLimit?.() ?? null)
-    const line = stopped ? LEAD_STOP_RECORD[state.budget?.stop?.reason ?? 'cancelled'] : failure ? leadFailureRecord(failure.detail) : null
+    const budget = state.budget, stop = budget?.stop?.reason ?? 'cancelled'
+    const line = stopped ? stop === 'budget' && budget && leadStoppedAtCeiling(budget) ? 'Stopped by a spending safeguard.'
+      : LEAD_STOP_RECORD[stop] : failure ? leadFailureRecord(failure.detail) : null
     if (!line) return false
     // The line is written when the thread moves on, which may be long after (a message queued while the desk was away);
     // it carries the time of what it records, so a surface dates it there and not at the moment it was written.
@@ -745,9 +761,9 @@ export class LeadControls {
       // Give it a fresh spend reading even when the previous one is still young;
       // half of a short freshness window may not cover those evidence reads.
       const budget = journal.state.budget, observed = budget?.observation?.at
-      if (card.type !== 'plan' && budget && (card.type === 'result' || card.type === 'waiting' && card.kind === 'person' ||
+      if (card.type !== 'plan' && budget && !leadNoSpendLimit(budget.caps.usdMicros) && (card.type === 'result' || card.type === 'waiting' && card.kind === 'person' ||
         observed === undefined || this.options.now() - observed > budget.freshnessMs / 2))
-        try { await this.options.meterSpend?.() } catch { /* The decision refuses while spend stays unknown. */ }
+        try { await this.options.meterSpend?.() } catch { /* The decision still checks the ledger and spending limit. */ }
       if (card.type === 'branch-ownership' && decision.choice === 'reclaim-branch') {
         if (!this.options.reclaimBranch) throw leadRefusal('lead-operation-refused')
         try { await this.options.reclaimBranch(card, decision) } catch { throw leadRefusal('lead-card-stale') }
@@ -769,6 +785,11 @@ export class LeadControls {
   setSpendLimit(value: LeadSpendLimitSet): Promise<LeadWindowProjection> { return this.#queue(async () => {
     const input = parseLeadSpendLimitSet(value)
     await this.options.journal.setSpendLimit(input.usdMicros, input.expectedRevision, this.options.now(), this.options.stopEffects)
+    // Turned Off, an unreadable cost holds nothing more: a thread that waited on it alone goes on. The setting asks the
+    // model nothing itself, so a message left unanswered keeps its Resume. Asked only once earlier writes are in: the
+    // wait may be among them, and one for another reason that landed meanwhile is not this one's to end.
+    const costOnly = (state: LeadState) => state.managementReason === 'lead-budget-unknown' && !leadBudgetWorkHeld(state.budget, this.options.now()) && this.#wayOut(state) === 'resume'
+    if (input.usdMicros === null) await this.options.journal.resume(undefined, false, undefined, costOnly)
     return this.#projection()
   }) }
   /** A schedule slot redeems only a previously person-approved contract, and gets

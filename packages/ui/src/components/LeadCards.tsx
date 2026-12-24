@@ -22,13 +22,15 @@ export const budgetQuestion = (from: { readonly usdMicros: number; readonly roun
   return parts.length === 0 ? 'Keep the allowance as it is?' : `Raise the allowance ${parts.join(' and ')}?`
 }
 
-/** Money the way a person reads it, said by the one rule the host's notes use too (protocol's `formatLeadDollars`). */
+/** Format a spending limit consistently with Settings. */
 export const leadDollars = formatLeadDollars
 /** A dollar cap at the portable ceiling is the person's spending limit turned Off: said as no limit, never as a figure. */
 export const leadLimitDollars = (micros: number) => leadNoSpendLimit(micros) ? 'no limit' : leadDollars(micros)
-export const leadSpendCap = (micros: number) => leadNoSpendLimit(micros) ? 'No spending limit' : `Up to ${leadDollars(micros)}`
-export const leadAllowance = (caps: { readonly usdMicros: number; readonly rounds: number }, project?: string): string =>
-  `${leadSpendCap(caps.usdMicros)} · ${caps.rounds} rounds${project ? ` · ${folderName(project)}` : ''}`
+export const leadAllowance = (caps: LeadCaps, project?: string, repeating = false): string => {
+  const rounds = `${caps.rounds} ${caps.rounds === 1 ? 'round' : 'rounds'}`
+  const limits = leadNoSpendLimit(caps.usdMicros) ? `Up to ${rounds}` : `Up to ${leadDollars(caps.usdMicros)}${repeating ? ' a run' : ''} · ${rounds}`
+  return project ? `${limits} · ${folderName(project)}` : limits
+}
 const policyMode = { plan: 'Plan', default: 'Default', manage: 'Manage' }
 const ruleWords = (rule: { effect: string; method: keyof typeof PERMISSION_LABELS; action: string | null; project: string | null } | undefined) => rule ? `${rule.effect} · ${PERMISSION_LABELS[rule.method]} · ${rule.action ?? 'All actions'} · ${rule.project ?? 'Approved project'}` : 'No rule'
 
@@ -107,7 +109,7 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
     if (card.type === 'allowance-warning') {
       const current = card.logicalGoalId === budget?.logicalGoalId
       const historical = decisions.some(message => message.card.id === card.id)
-      return placement === 'dock' ? null : <LeadAllowanceWarning key={card.id} card={card} currentCaps={current ? budget?.caps : undefined} onRaise={current && !goalClosed && !historical ? onRaiseLimit : undefined} />
+      return placement === 'dock' || leadNoSpendLimit((current ? budget?.caps ?? card.caps : card.caps).usdMicros) ? null : <LeadAllowanceWarning key={card.id} card={card} currentCaps={current ? budget?.caps : undefined} onRaise={current && !goalClosed && !historical ? onRaiseLimit : undefined} />
     }
     const worker = card.type === 'waiting' && card.kind === 'worker-approval'
     const person = card.type === 'waiting' && !worker || card.type === 'result' && card.outcome === 'reviewed'
@@ -117,16 +119,14 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
     const scope = card.type === 'plan' ? card.contract : card.contractDigest === contract?.digest ? contract : plans.get(card.contractDigest ?? '')
     const summary = worker ? card.summary : card.type === 'plan' ? `${renewal ? 'My earlier approval expired. Approve again to continue.\n\n' : ''}Here's my plan:`      : card.type === 'permission-change' ? `Change permission mode: ${policyMode[card.previous.mode]} → ${policyMode[card.proposed.mode]}\n\n${[...new Set([...card.previous.rules.map(rule => rule.id), ...card.proposed.rules.map(rule => rule.id)])].flatMap(id => { const old = card.previous.rules.find(rule => rule.id === id), next = card.proposed.rules.find(rule => rule.id === id); return JSON.stringify(old) === JSON.stringify(next) ? [] : [`- ${ruleWords(old)} → ${ruleWords(next)}`] }).join('\n')}`
       : card.type === 'budget-change' ? budgetQuestion(card.previous.caps, card.proposed)
-      : card.type === 'stopped' ? card.reason === 'unknown-spend' ? 'Worker spend is unknown. Inspect the run before continuing.' : 'The Lead stopped. Inspect its allowance and run.' : card.summary
+      : card.type === 'stopped' ? card.reason === 'unknown-spend' ? 'The desk could not verify that this goal could continue. Inspect the run before continuing.' : 'The Lead stopped. Inspect its allowance and run.' : card.summary
     const state = choice ? { approve: 'Approved', decline: 'Declined', accept: 'Accepted', 'accept-open-pr': 'Accepted and opened PR', 'reclaim-branch': 'Branch reclaimed' }[choice] : card.type === 'result' && card.outcome !== 'reviewed' ? { accepted: 'Accepted', declined: 'Declined' }[card.outcome] : undefined
-    const spend = 'budget' in card ? card.budget : budget
     const assertions = 'assertions' in card ? card.assertions : []
     const evidence = leadResultEvidence(scope, assertions)
     const inThreadReview = card.type === 'result' && card.id === inlineResultId && placement === 'thread' && !state
     const caps = renewal && budget ? budget.caps : card.type === 'plan' ? card.contract.caps : undefined
-    const allowance = caps && (card.type === 'plan' && card.contract.repeat
-      ? `${leadNoSpendLimit(caps.usdMicros) ? 'No spending limit' : `Up to ${leadDollars(caps.usdMicros)} a run`} · ${caps.rounds} rounds`
-      : leadAllowance(caps, scope?.project.path))
+    const repeating = card.type === 'plan' && !!card.contract.repeat
+    const allowance = caps && leadAllowance(caps, repeating ? undefined : scope?.project.path, repeating)
     const planTerms = allowance && <><Text as="p" role="meta">{allowance}</Text><Text as="p" role="meta">Publishing, merging and deleting still need your separate approval.</Text></>
     const showsDecision = !state && (placement === 'thread' ? dockedDecisionId === card.id || inThreadReview
       : active === card && !personActions.some(action => action.id === card.id))
@@ -153,7 +153,6 @@ export const LeadCards = ({ releasedBranch, cards, personActions = [], onPerform
             return <Text key={kind} as="p" role="prose">{kind === 'check' ? `A check failed: ${failed.map(assertion => sanitizeText(assertion.description)).join(', ')}`
               : hedged ? 'The reviewer approved without confirming it; it will be reviewed again.' : 'The reviewer asked for changes.'}</Text>
           })}
-          {spend && !inThreadReview && <Text as="p" role="meta">I spent {leadDollars(spend.leadUsdMicros)}{spend.spend === 'known' && <> · workers reported {leadDollars(spend.workerUsdMicros)}</>}.</Text>}
         </>}
       </LeadContract>}
       {card.type !== 'branch-ownership' && (placement === 'both' || (card.id === inlineResultId ? placement === 'thread' : placement === 'dock')) && !state && active === card && !personActions.some(action => action.id === card.id) && <LeadDecision key={`${card.id}:${card.revision}`} id={card.id} type={card.type}
@@ -207,8 +206,7 @@ const LeadAllowanceWarning = ({ card, currentCaps, onRaise }: {
   const usdMicros = Math.round(Number(dollars) * 1000000), count = Number(rounds)
   const valid = dollars.trim() !== '' && rounds.trim() !== '' && Number.isSafeInteger(usdMicros) && usdMicros >= caps.usdMicros && usdMicros <= LEAD_LIMITS.maxUsdMicros && Number.isSafeInteger(count) && count >= caps.rounds && count <= LEAD_LIMITS.rounds && (usdMicros > caps.usdMicros || count > caps.rounds)
   return <LeadContract cardId={card.id} cardType={card.type}>
-    <Text as="p" role="subject">At 80%</Text>
-    <Text as="p" role="value" tone="warning">{leadDollars(card.usdMicros)} of {leadDollars(caps.usdMicros)}</Text>
+    <Text as="p" role="subject">At 80% of the spending limit</Text>
     <Text as="p" role="muted">At {leadDollars(caps.usdMicros)} the goal stops</Text>
     {onRaise && <Button variant="outline" onClick={() => { setDollars(String(caps.usdMicros / 1000000)); setRounds(String(caps.rounds)); setError(false); setOpen(true) }}>Raise limit…</Button>}
     {open && <Dialog title="Raise limit" description="Applies to this goal. A goal that has stopped stays stopped." onClose={() => { if (!busy.current) setOpen(false) }}
@@ -216,7 +214,7 @@ const LeadAllowanceWarning = ({ card, currentCaps, onRaise }: {
         if (!valid || !onRaise || busy.current) return
         busy.current = true; setPending(true); setError(false)
         try { await onRaise(card.logicalGoalId, { usdMicros, rounds: count }); setOpen(false) } catch { setError(true) } finally { busy.current = false; setPending(false) }
-      }}>Apply</Button><Button variant="quiet" disabled={pending} onClick={() => setOpen(false)}>Cancel</Button></>}>
+      }}>Apply</Button><Button variant="secondary" disabled={pending} onClick={() => setOpen(false)}>Cancel</Button></>}>
         <FormStack><Rows>
           <Row title="Dollar cap" control={<Input aria-label="New dollar cap" type="number" min={caps.usdMicros / 1000000} max={LEAD_LIMITS.maxUsdMicros / 1000000} step="0.01" value={dollars} disabled={pending} onChange={event => setDollars(event.target.value)} />} />
           <Row title="Rounds" control={<Input aria-label="New rounds" type="number" min={caps.rounds} max={LEAD_LIMITS.rounds} step={1} value={rounds} disabled={pending} onChange={event => setRounds(event.target.value)} />} />

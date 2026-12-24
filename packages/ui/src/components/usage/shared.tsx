@@ -442,7 +442,7 @@ export const Card = ({
       <DashboardAccountFoot source={speaks ? report.source.label : ''} stale={view.stale || kept}
         age={(hero || kept) && (speaks || onDetails) ? <Text role="meta" tone={view.stale || kept ? 'warning' : 'neutral'}>{readLabel}</Text> : undefined}
         actions={<>{onDetails && <Button variant="link" size="content-min" aria-label={`View plan details for ${account ?? agent}`} onClick={onDetails}>Details</Button>}<Popover
-          label={<MoreIcon size={14} />}
+          label={<MoreIcon />}
           title={`What to do about ${agent}`}
           triggerClassName={buttonVariants({ variant: 'muted', size: 'icon-xs' })}
           align="right"

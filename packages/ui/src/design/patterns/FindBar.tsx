@@ -75,14 +75,14 @@ export const FindBar = ({
     <Text role="muted" ink="muted" align="end" numeric className="min-w-16 flex-none" aria-live="polite" data-find-count>
       {query === '' ? '' : total === 0 ? 'No results' : `${position === null ? '' : `${position}/`}${total}${capped ? '+' : ''}`}
     </Text>
-    <Button variant="ghost" type="button" onClick={() => onStep(false)} disabled={total === 0} title="Previous match" aria-label="Previous match">
-      <ArrowLeftIcon size={14} />
+    <Button variant="ghost" size="icon-sm" type="button" onClick={() => onStep(false)} disabled={total === 0} title="Previous match" aria-label="Previous match">
+      <ArrowLeftIcon />
     </Button>
-    <Button variant="ghost" type="button" onClick={() => onStep(true)} disabled={total === 0} title="Next match" aria-label="Next match">
-      <ArrowRightIcon size={14} />
+    <Button variant="ghost" size="icon-sm" type="button" onClick={() => onStep(true)} disabled={total === 0} title="Next match" aria-label="Next match">
+      <ArrowRightIcon />
     </Button>
-    <Button variant="ghost" type="button" onClick={onClose} title="Close find" aria-label="Close find">
-      <CrossIcon size={14} />
+    <Button variant="ghost" size="icon-sm" type="button" onClick={onClose} title="Close find" aria-label="Close find">
+      <CrossIcon />
     </Button>
   </ToolPaneBar>
 )

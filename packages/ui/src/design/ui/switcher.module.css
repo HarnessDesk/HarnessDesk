@@ -18,7 +18,7 @@
    tabs, where a boxed track was one more object in a row of controls
    (docs/design.md). */
 .track.track[data-look='quiet'] { padding: 0; gap: var(--hd-space-0-5); background: transparent; }
-.track[data-look='quiet'] .item.item { height: var(--hd-control-h); padding: 0 var(--hd-space-2); font-weight: var(--hd-weight-normal); }
+.track[data-look='quiet'] .item.item { height: var(--hd-btn-h-sm); /* desk: 26px → 28px, the height of every button on the same tool row */ padding: 0 var(--hd-space-2); font-weight: var(--hd-weight-normal); }
 .track[data-look='quiet'] .item.item:hover { color: var(--hd-foreground); }
 .track[data-look='quiet'] .item.item:is([data-active], [data-pressed]) { background: var(--hd-muted); color: var(--hd-foreground); box-shadow: none; }
 

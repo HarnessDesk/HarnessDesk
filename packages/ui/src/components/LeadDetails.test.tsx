@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it } from 'vitest'
-import type { LeadWindowProjection } from '@harnessdesk/protocol'
+import { LEAD_LIMITS, type LeadWindowProjection } from '@harnessdesk/protocol'
 import { AppStore } from '../state/store'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
@@ -23,10 +23,10 @@ const section = (box: HTMLElement, label: string) => box.querySelector<HTMLEleme
 
 it('says what the rail will hold and shows the allowance before there is a goal', async () => {
   const box = await mount(leadProjection())
-  expect([...box.querySelectorAll('section[data-slot="tool-section"]')].map(one => one.getAttribute('aria-label'))).toEqual(['Goal', 'Spend'])
+  expect([...box.querySelectorAll('section[data-slot="tool-section"]')].map(one => one.getAttribute('aria-label'))).toEqual(['Goal', 'Limits'])
   expect(section(box, 'Goal')!.textContent).toBe('GoalSend a goal.')
-  expect(section(box, 'Spend')!.textContent).toContain('Up to $5.00')
-  expect(section(box, 'Spend')!.textContent).toContain('4 rounds')
+  expect(section(box, 'Limits')!.textContent).toContain('$5.00')
+  expect(section(box, 'Limits')!.textContent).toContain('4 rounds')
   expect(box.querySelector('[aria-label="Change limits"]')).not.toBeNull()
 })
 
@@ -40,14 +40,16 @@ it('reads a plan that waits for the person back from the conversation', async ()
   expect(section(box, 'Workers')!.textContent).not.toContain('builder')
 })
 
-it('marks the running step and counts what the goal has spent against its cap', async () => {
+it('marks the running step and shows rounds and the spending limit', async () => {
   const box = await mount(leadProjection({
     thread: { ...leadProjection().thread!, state: 'running', contract: leadContract, budget: leadBudget },
     progress: { step: 1, steps: 1, runs: 1 },
   }))
   expect(section(box, 'Plan')!.textContent).toContain('Step 1 of 1')
-  expect(section(box, 'Spend')!.textContent).toContain('$0.26 of $5.00')
-  expect(section(box, 'Spend')!.textContent).toContain('1 of 4')
+  expect(section(box, 'Limits')!.textContent).toContain('Spending limit$5.00')
+  expect(section(box, 'Limits')!.textContent).not.toMatch(/\$0\.26|\$0\.25|\$0\.01/)
+  expect(section(box, 'Limits')!.querySelector('[role="progressbar"]')).toBeNull()
+  expect(section(box, 'Limits')!.textContent).toContain('1 of 4')
 })
 
 const twoSteps = { ...leadContract, steps: [leadContract.steps[0]!, { ...leadContract.steps[0]!, id: 'check', title: 'Check the result', assignments: [leadContract.steps[0]!.assignments[1]!] }] }
@@ -78,8 +80,9 @@ it('reads the pending plan over the approved one while a revision awaits approva
   expect([...section(box, 'Plan')!.querySelectorAll('[data-state]')]).toHaveLength(2)
 })
 
-it('does not claim a total while worker spend is unconfirmed', async () => {
-  const box = await mount(leadProjection({ thread: { ...leadProjection().thread!, state: 'running', contract: leadContract, budget: { ...leadBudget, spend: 'stale' } } }))
-  expect(section(box, 'Spend')!.textContent).toContain('Not confirmed')
-  expect(section(box, 'Spend')!.querySelector('[aria-label="Spent"]')).toBeNull()
+it('shows rounds alone when the goal has no spending limit', async () => {
+  const box = await mount(leadProjection({ thread: { ...leadProjection().thread!, state: 'running', contract: leadContract, budget: { ...leadBudget, caps: { ...leadBudget.caps, usdMicros: LEAD_LIMITS.maxUsdMicros }, spend: 'stale' } } }))
+  expect(section(box, 'Limits')!.textContent).toContain('Rounds1 of 4')
+  expect(section(box, 'Limits')!.textContent).not.toMatch(/Spending limit|Not confirmed|\$/)
+  expect(section(box, 'Limits')!.querySelector('[role="progressbar"]')).toBeNull()
 })

@@ -1,7 +1,7 @@
 import { leadActivityLabel } from './lead-permission-labels'
 import { PullRequestRecord } from './GitRecord'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { LEAD_REQUEST_FAILURE_TEXT, leadWaitNeedsChange, leadWaitNeedsKey, leadWaitUnsent, type LeadMemoryCandidate, type LeadSettingsProposal, type LeadMessageRef, type LeadStopReason, type LeadWindowProjection } from '@harnessdesk/protocol'
+import { LEAD_REQUEST_FAILURE_TEXT, leadNoSpendLimit, leadStoppedAtCeiling, leadWaitNeedsChange, leadWaitNeedsKey, leadWaitUnsent, type LeadMemoryCandidate, type LeadSettingsProposal, type LeadMessageRef, type LeadStopReason, type LeadWindowProjection } from '@harnessdesk/protocol'
 import { Banner, Button, Chip, ConfirmDialog, LeadSlot, LeadTurn, LeadWorking, ConversationComposerFrame, ComposerNoticeStack, ComposerText, ComposerTools, ComposerGap, ComposerSend, ComposerTrack, ConversationShell, ConversationThread, ConversationDock, ConversationEmptyState, scrollThreadToEnd, threadFollowsEnd, LeadAvatar, LeadGreeting, Menu, MenuItem, Page, Popover, Spinner, Text, TurnWorkLive, useComposerHeightVar } from '../design'
 import { openExternal } from '../lib/desktop'
 import { leadWakeLine } from '../lib/lead-presence'
@@ -68,7 +68,7 @@ const WAITS: Record<NonNullable<LeadWindowProjection['waitReason']>, string> = {
   'lead-tools-refused': 'The requested desk operation was refused.',
   'lead-card-too-large': 'The request is too large to display safely.',
   'lead-worker-audit-failed': 'A worker approval may have run. Inspect its changes and revoke the uncertain saved rule before resuming. Restart first if saving failed.',
-  'lead-budget-unknown': "HarnessDesk can't confirm what the workers have spent, so {label} won't make another request. Sending a message tries again.",
+  'lead-budget-unknown': "HarnessDesk needs to verify this goal before {label} can continue. Sending a message tries again.",
   'lead-run-not-started': 'The plan is approved, but no work has started. Sending a message also continues.',
   'lead-send-deadline': 'The request timed out. Sending a message also continues.',
   'lead-child-exited': '{label} stopped unexpectedly. Sending a message also continues.',
@@ -80,7 +80,7 @@ const STOPPED: Record<LeadStopReason, string> = {
   cancelled: 'This goal was stopped.',
   budget: 'This goal was stopped at its spending allowance.',
   rounds: 'This goal was stopped at its round allowance.',
-  'unknown-spend': "This goal was stopped because HarnessDesk couldn't confirm what the workers spent.",
+  'unknown-spend': "This goal was stopped because HarnessDesk could not verify that it could continue.",
   'connection-lost': 'This goal was stopped when the connection to the workers was lost.',
   recovery: "This goal was stopped because its work couldn't be recovered.",
   error: 'This goal was stopped by an error.',
@@ -133,10 +133,13 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
   const { owner } = useDestinationPage(), controls = useLeadControls(), { name, face, label, presence } = controls
   const shellActions = useShell()
   const shell = useRef<HTMLDivElement>(null), dock = useComposerHeightVar(shell)
+  const budget = state.thread?.budget, limited = !!budget && !leadNoSpendLimit(budget.caps.usdMicros)
   const terminalWait = state.waitReason === 'lead-predecessor-unavailable' || state.waitReason === 'lead-predecessor-unverifiable'
   const auditWait = state.waitReason === 'lead-worker-audit-failed' && !state.savedApprovals?.some(rule => rule.uncertain)
     // A failed request is said in the host's own sentence, which may carry a fact this table cannot (how long the model service asked to wait).
-    ? 'A worker approval may have run. Resume after reviewing the changes. Restart first if saving failed.' : state.failure && state.failure.reason === state.waitReason ? state.failure.detail : WAITS[state.waitReason!]?.replace(/\{label\}/g, label)
+    ? 'A worker approval may have run. Resume after reviewing the changes. Restart first if saving failed.' : state.failure && state.failure.reason === state.waitReason ? state.failure.detail
+    // Under a spending limit this wait is about the workers' cost, and says so.
+    : (state.waitReason === 'lead-budget-unknown' && limited ? "HarnessDesk can't confirm what the workers have spent, so {label} won't make another request. Sending a message tries again." : WAITS[state.waitReason!])?.replace(/\{label\}/g, label)
   const setupWait = leadWaitNeedsChange(state.waitReason) || state.waitReason === 'lead-worker-audit-failed' && state.wayOut !== 'resume'
   const canStop = !!state.thread && !['stopped', 'accepted', 'declined'].includes(state.thread.state) &&
     (!!state.thread.contract || !!state.thread.pr || state.requestInFlight || terminalWait)
@@ -230,9 +233,11 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
   const phase = state.thread?.state, progress = state.progress, pr = state.thread?.pr, origin = state.thread?.origin, handback = state.thread?.handback
   const repair = pr && !state.error ? repairOnHead(pr, handback) : null
   const repairActive = phase === 'running' && repair?.stage === 'running'
+  const stopReason = budget?.stop?.reason ?? 'cancelled'
+  const stopText = stopReason === 'budget' && budget && leadStoppedAtCeiling(budget) ? 'This goal was stopped by a spending safeguard.' : STOPPED[stopReason]
   const live = state.error || repairActive ? null
     : phase === 'running' && progress ? <TurnWorkLive data-slot="lead-live-line" data-kind="running">{`Step ${progress.step} of ${progress.steps}${contract?.steps[progress.step - 1] ? ` · ${contract.steps[progress.step - 1]!.title}` : ''} · ${runsWords(progress.runs)}`}</TurnWorkLive>
-    : phase === 'stopped' && !cards.some(card => card.type === 'stopped') ? <TurnWorkLive settled data-slot="lead-live-line" data-kind="stopped">{STOPPED[state.thread?.budget?.stop?.reason ?? 'cancelled']}</TurnWorkLive>
+    : phase === 'stopped' && !cards.some(card => card.type === 'stopped') ? <TurnWorkLive settled data-slot="lead-live-line" data-kind="stopped">{stopText}</TurnWorkLive>
     : null
   const lastUser = [...messages].reverse().find(message => message.role === 'user')
   const firstReply = lastUser ? messages.find(message => message.role === 'assistant' && message.revision > lastUser.revision) : undefined
@@ -303,7 +308,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
     placeAvatar: <LeadAvatar name={face} size="header" />, place: label, placeTitle: `${label} · ${presence.word}`,
     placeMenu: close => <LeadStatusPanel close={close} controls={controls} result={review} onChanges={openChanges} />,
     state: review && !state.error && !unavailable ? <Chip tone="warning" data-slot="lead-presence">Needs you</Chip> : !presence.quiet && <Text role="muted" data-slot="lead-presence">{presence.word}</Text>,
-    tools: <>{review && goalActive && stopAction}{(state.thread?.messages.length ?? 0) > 0 && <LeadRecap />}{railHosted && <PageRailToggle page="lead" />}<Button variant="ghost" size="icon" title="Lead settings" aria-label="Lead settings" onClick={controls.openSettings}><SettingsIcon /></Button></>,
+    tools: <>{review && goalActive && stopAction}{(state.thread?.messages.length ?? 0) > 0 && <LeadRecap />}{railHosted && <PageRailToggle page="lead" />}<Button variant="ghost" size="icon-sm" title="Lead settings" aria-label="Lead settings" onClick={controls.openSettings}><SettingsIcon /></Button></>,
     compact: { lead: <WindowControls history={false} />, more: close => <>
       <WindowControls menu close={close} />
       {review && goalActive && <MenuItem icon={<StopIcon />} label="Stop goal" disabled={stopping || decisionPending !== null} onSelect={() => { close(); setConfirmStop(true) }} />}

@@ -1,4 +1,4 @@
-import { LEAD_LIMITS, nextLeadRevision, parseLeadBudgetEvent, parseLeadBudgetState, parseLeadCardDecisionFor,
+import { LEAD_LIMITS, leadNoSpendLimit, nextLeadRevision, parseLeadBudgetEvent, parseLeadBudgetState, parseLeadCardDecisionFor,
   type LeadBudgetEvent, type LeadBudgetState, type LeadCard, type LeadCardDecision } from '@harnessdesk/protocol'
 
 /** The host and child use the same identity at start settlement and recovery. */
@@ -58,6 +58,20 @@ const observedCost = (state: LeadBudgetLedger): number => {
   const named = goalNamed(state)
   return Math.max(state.observation?.usdMicros ?? 0, sum(named)) + sum(state.terminalObservations.filter(observation => !named.includes(observation)))
 }
+const unreliableLedger = (state: LeadBudgetLedger): boolean =>
+  state.accountingIncomplete || state.spendOverflow || state.requests.some(request => request.uncertain) ||
+  state.rounds.some(round => round.startId !== null && round.executionId === null)
+
+/** A missing worker cost matters only under a spending limit. Unresolved
+ * effects and an unreliable ledger hold work regardless of the limit. */
+export const leadBudgetWorkHeld = (state: LeadBudgetLedger | null, now: number): boolean =>
+  !state || unreliableLedger(state) || !leadNoSpendLimit(state.caps.usdMicros) && leadBudgetProjection(state, now).spend !== 'known'
+
+/** What holds the next round of a run already going. A Lead request that never answered leaves only its cost unread:
+ * it holds the Lead until it is settled, and the workers only under a spending limit. */
+export const leadBudgetRoundHeld = (state: LeadBudgetLedger, now: number): boolean =>
+  leadBudgetWorkHeld(leadNoSpendLimit(state.caps.usdMicros) ? { ...state, requests: state.requests.filter(request => !request.uncertain) } : state, now)
+
 /** Read-only projection takes time explicitly. Unknown, partial or stale attribution
  * never replaces a cumulative charge with zero. The Lead stops when reported spend reaches the cap. */
 export const leadBudgetProjection = (state: LeadBudgetLedger, now: number): LeadBudgetState => {
@@ -75,14 +89,14 @@ export const leadBudgetProjection = (state: LeadBudgetLedger, now: number): Lead
     else if (sum(goalNamed(state)) > (observed.usdMicros ?? 0)) spend = 'partial'
   }
   if (spend === 'known' && observedCost(state) < state.workerUsdMicros) spend = 'ambiguous'
-  if (state.accountingIncomplete || state.spendOverflow || state.requests.some(request => request.uncertain) || state.rounds.some(round => round.startId !== null && round.executionId === null)) spend = 'unknown'
+  if (unreliableLedger(state)) spend = 'unknown'
   return parseLeadBudgetState({ version: 1, revision: state.revision, caps: state.caps, leadUsdMicros: state.leadUsdMicros,
     workerUsdMicros: state.workerUsdMicros, reservedUsdMicros: state.reservedUsdMicros, roundsAdmitted: state.rounds.length, spend, stop: state.stop })
 }
-/** Host-only, journaled reopening of one stopped execution. Validate the old
- * complete projection first, retain every charged dollar, and reserve exactly
+/** Host-only, journaled reopening of one stopped execution. Validate the ledger
+ * and any spending limit first, retain every charged dollar, and reserve exactly
  * one additional round before discarding its final-cost status. Fresh cumulative
- * metering must cover the active run again before dispatch; old observations
+ * metering must cover the active run again before dispatch under a limit; old observations
  * stay as source revision fences but can no longer vouch for its spend.
  */
 export const reopenLeadBudgetRound = (state: LeadBudgetLedger, executionId: string, roundId: string, now: number): LeadBudgetLedger => {
@@ -90,7 +104,7 @@ export const reopenLeadBudgetRound = (state: LeadBudgetLedger, executionId: stri
     typeof roundId === 'string' && roundId.length > 0 && roundId.length <= 200)
   if (state.rounds.some(round => round.executionId === executionId && round.roundId === roundId)) return state
   const view = leadBudgetProjection(state, now)
-  ensure(view.stop === null && view.spend === 'known' && state.requests.length === 0 && view.reservedUsdMicros === 0 &&
+  ensure(view.stop === null && !leadBudgetWorkHeld(state, now) && state.requests.length === 0 && view.reservedUsdMicros === 0 &&
     view.roundsAdmitted < view.caps.rounds && state.rounds.length < LEAD_LIMITS.rounds &&
     view.leadUsdMicros + view.workerUsdMicros < view.caps.usdMicros)
   return finish({ ...state, now, revision: nextLeadRevision(state.revision),
@@ -109,9 +123,9 @@ const finish = (state: LeadBudgetLedger): LeadBudgetLedger => {
   const next = { ...state, spendOverflow, leadUsdMicros, reservedUsdMicros, roundsAdmitted: state.rounds.length, stop }
   return { ...next, ...leadBudgetProjection(next, state.now) }
 }
-const admit = (state: LeadBudgetLedger, now: number, round = false): void => {
+const admit = (state: LeadBudgetLedger, now: number, round = false, held = leadBudgetWorkHeld(state, now)): void => {
   const view = leadBudgetProjection(state, now)
-  ensure(view.stop === null && view.spend === 'known' && (!round || view.roundsAdmitted < view.caps.rounds) &&
+  ensure(view.stop === null && !held && (!round || view.roundsAdmitted < view.caps.rounds) &&
     view.leadUsdMicros + view.workerUsdMicros + view.reservedUsdMicros < view.caps.usdMicros)
 }
 /** Pure state transition; only journal admission may turn its result into an effect. */
@@ -161,7 +175,7 @@ export const reduceLeadBudget = (previous: LeadBudgetLedger | null, value: unkno
     case 'reserve': {
       ensure(state.requests.length < 4096 && !state.requests.some(request => request.reservation.requestId === event.requestId) && !state.settled.some(item => item.id === event.requestId))
       const view = leadBudgetProjection(state, now)
-      if (view.stop !== null || view.spend !== 'known' || view.roundsAdmitted >= view.caps.rounds ||
+      if (view.stop !== null || leadBudgetWorkHeld(state, now) || view.roundsAdmitted >= view.caps.rounds ||
           view.leadUsdMicros + view.workerUsdMicros + view.reservedUsdMicros >= view.caps.usdMicros ||
           state.leadUsdMicros + state.workerUsdMicros + state.reservedUsdMicros + charge(event, null) > state.caps.usdMicros)
         throw new LeadBudgetAdmissionRefused()
@@ -213,7 +227,7 @@ export const reduceLeadBudget = (previous: LeadBudgetLedger | null, value: unkno
       if (state.rounds.some(round => round.executionId === event.executionId && round.roundId === event.roundId)) return duplicate()
       // A finished run's cost is final; new work on it would spend unseen.
       ensure(!terminalIds(state).includes(event.executionId))
-      admit(state, now, true)
+      admit(state, now, true, leadBudgetRoundHeld(state, now))
       ensure(state.rounds.length < LEAD_LIMITS.rounds)
       next = { ...next, rounds: [...state.rounds, { executionId: event.executionId, roundId: event.roundId, startId: null }] }; break
     }

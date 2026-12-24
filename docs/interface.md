@@ -3109,16 +3109,15 @@ chooses one. `@A` and `@B`, or member names, update that same audience. The quie
 **Waits for their turns** hint appears while either Seat is working. Chat keeps
 the message once, and the room's words and audience wait across Chat and the
 grid. A lone, expanded or narrow single tile uses its own composer.
-Conversation tiles extend to the bottom behind the floating box; transcript
-padding and approval viewports clear the dock's measured height, including
-padding and borders as it resizes. A browser tile ends above the dock instead,
-since a live page cannot be scrolled out from under it: its whole viewport is
-seen and pressed, and with two rows the bottom one is made taller by the same
-amount, so both rows' pages come out alike. Lines and cards over the box take
-that space at once and give it back a few seconds after they have gone, so a
-page is not resized for every one. The opaque composer and comparison decision
-card float over the conversations; the spaces around and between them stay
-transparent and pass clicks through.
+Every tile, a browser included, extends to the bottom, with the opaque composer
+and comparison decision card floating over it; the spaces around and between
+them stay transparent and pass clicks through. Transcript padding and approval
+viewports clear the dock's measured height, including padding and borders as it
+resizes. A live page has no such padding: **Expand tile** shows all of it, with
+no box over it. With two rows the bottom one is made taller by the dock's
+height, so as much is seen of both rows' pages. Lines and cards over the box
+take that space at once and give it back a few seconds after they have gone, so
+a page there is not resized for every one.
 Settings keep
 the ordinary four slots in a conversation's places: Permissions and Mode at the
 start, More and the model beside Send. Differing choices read **Mixed** and their
@@ -3521,8 +3520,8 @@ prompt the Lead was given. A goal any other trigger opened reads the same way
 **Teams**, in the left menu beside Agents, groups the desk's work into three
 columns: **Needs you**, **Working**, and **Ready to wrap**. Each heading carries
 its tone dot and count. Narrow panes stack the columns in that order.
-The bar holds Teams and More; **New Team**, **All projects** and **Search Teams**
-live in the first body row. Search and project scope apply to every column.
+The bar holds Teams and More; **All projects** and then **New Team** stand at the
+right of the page's title, and **Search Teams** under it. Search and project scope apply to every column.
 With no project folder open, New Team waits on one, and the empty page says
 so in its own words and offers **Choose folder…** in New Team's place; the
 Flows page, where **Start from a Flow** leads, offers the same button beside
@@ -3870,7 +3869,7 @@ Lead is one ongoing conversation. Questions, explanations and clarifications rec
 
 While an ordinary reply is in flight the composer offers Stop reply. A completed reply leaves no planning banner or invented goal. Formal reviewed work retains its plan and approval cards. A setup failure keeps the composer available and explains the needed change without Resume; a new message carries that failure back to Lead so it can adjust. Transient interruptions retain Resume. A delegated chat waiting for a provider reset remains working while the host tries at most two continues. Exhausted retries or a credit failure bring the existing structured ask: retry, move to an available agent, or stop. A chosen move retains the old chat and carries the original request and a bounded progress digest into the new one. Person-held chats stay untouched. Tracked ordinary chat state changes coalesce into a background check; results and decisions can return to the same Lead conversation, while unchanged work stays quiet.
 
-After half an hour in which no window or phone was looked at, the next look shows a **While you were away** card when something finished, stopped or came to need the person in that span, a reminder fired, a note was kept in memory, a setting was applied, or money was spent; when nothing did, there is no card, and the Lead, asked, says the same and names the span. A window counts as looked at only while the person touches it (for two minutes after) or brings it forward. **What happened?** is a top-bar tool on the Lead's page, shown once the thread has a message, and brings the last day's card into the thread in one click; it sits in the bar rather than in the rail, which a narrow window draws over the thread. While the desk reads, its icon turns to a spinner and its name to **Reading…**. The card and the recap list, each under its own heading, Needs you (the Lead's work and any Team or chat on the desk that came to need the person), Reminders, Stopped or stuck, Done (work and chats that finished), Kept in memory and Settings applied; each row opens what it names, a reminder the Lead's Work list at that reminder and a note or a setting its row in Settings › Lead.
+After half an hour in which no window or phone was looked at, the next look shows a **While you were away** card when something finished, stopped or came to need the person in that span, a reminder fired, a note was kept in memory, or a setting was applied. When nothing did, there is no card, and the Lead, asked, says the same and names the span. A window counts as looked at only while the person touches it (for two minutes after) or brings it forward. **What happened?** is a top-bar tool on the Lead's page, shown once the thread has a message, and brings the last day's card into the thread in one click; it sits in the bar rather than in the rail, which a narrow window draws over the thread. While the desk reads, its icon turns to a spinner and its name to **Reading…**. The card and the recap list, each under its own heading, Needs you (the Lead's work and any Team or chat on the desk that came to need the person), Reminders, Stopped or stuck, Done (work and chats that finished), Kept in memory and Settings applied; each row opens what it names, a reminder the Lead's Work list at that reminder and a note or a setting its row in Settings › Lead. A scheduled morning brief also needs activity to report. A recap opens whenever the person asks for one.
 
 If a chat start or send loses its response after the effect may have begun, Lead waits with `lead-chat-effect-uncertain`. The notice says to inspect that chat on the desk and offers **Start new request**, using the existing person Stop action. Resume is unavailable. Sending before that acknowledgement returns specific feedback and leaves the draft intact. After successful Stop, the next separately typed person message starts a fresh logical goal; the original operation remains uncertain in the journal and is never replayed. Flow recovery, cleanup and allowance fences still apply.
 
@@ -3907,11 +3906,7 @@ the plan or a question waits on the person), **Workers** (the roles the running
 step seats, in the plan card's words — Write, Review — never a runtime; before
 the run starts, every role the plan seats; while the goal waits or after it
 stops, no card, since the projection does not say which step it is on) and
-**Spend**. **Work** brings items that need attention forward. Before a goal, one Goal line says what the rail will hold and what
-comes first: "Send a goal." or, with no folder open, "Open a folder, then send a
-goal." Spend says Up to the dollar cap before a
-goal, then the known total against it with Lead, Workers and Rounds facts;
-unconfirmed worker spend reads Not confirmed and draws no meter. Its pencil opens
+**Limits**. **Work** brings items that need attention forward. Before a goal, the Goal line says "Send a goal." or, with no folder open, "Open a folder, then send a goal." Limits shows the round allowance and the spending limit when one is set. Its pencil opens
 the limits popover: tightening applies at once, raising asks on a card in the
 conversation. The plan's decision stays in the conversation; the rail only reads
 it back, and before approval it reads the latest plan card, the one the
@@ -3928,10 +3923,10 @@ kept or applied.
 
 Decision details are assistant Markdown in journal order, without card borders,
 inset rows, revision labels or internal identifiers. Plans show LeadPlanFlow, an ordered flow diagram of steps and responsible roles
-ending in Approve to start, acceptance checks, the allowance and folder,
-and the separate-approval boundary for publishing, merging and deleting. Results
-show qualified check, review, findings and changes status, reasons and separately
-attributed Lead and reported worker spend. Unknown values remain unknown.
+ending in Approve to start, acceptance checks, the round allowance, any spending
+limit, the folder, and the separate-approval boundary for publishing, merging and
+deleting. Results show the checks, review, findings, and changes. Dashboard and
+Usage show the spending figures.
 
 A Lead reply links the Teams and chats it acted on, from the references the host
 attached to it. A reply that carries none links, at most three, the Teams and
@@ -3947,11 +3942,11 @@ that wakes nothing leave no row. The thread follows its
 end while the reader is there, including when the browser moves the content down
 itself; only scrolling up stops it.
 
-A plan for recurring work carries a Repeats chip and a How it repeats block: its local timetable, that a slot is skipped while the previous run waits, and that an asleep desk makes one run when it wakes. The allowance is per run. Approve covers the stored contract for future runs; publishing, merging and deleting still ask on each run. A changed project, policy, seat, review independence or Flow source returns a plan card with the reason. Each run has its own result and acceptance. Plan and result Runs links open Settings › Lead, where each task's Runs view shows its next slot and last 12 runs, state, reason and known spend and rounds. Pause silently skips slots until Resume. Stop retains the history. Run once now requires an idle Lead, including any recorded desk call that is still finishing after a reply. Settings tasks without an approved contract still ask for a plan approval each time.
+A plan for recurring work carries a Repeats chip and a How it repeats block: its local timetable, that a slot is skipped while the previous run waits, and that an asleep desk makes one run when it wakes. The allowance is per run. Approve covers the stored contract for future runs; publishing, merging and deleting still ask on each run. A changed project, policy, seat, review independence or Flow source returns a plan card with the reason. Each run has its own result and acceptance. Plan and result Runs links open Settings › Lead, where each task's Runs view shows its next slot and last 12 runs with their times, states, reasons and rounds. Pause silently skips slots until Resume. Stop retains the history. Run once now requires an idle Lead, including any recorded desk call that is still finishing after a reply. Settings tasks without an approved contract still ask for a plan approval each time.
 
 A host intervention on a worker stop shows one Second look entry with Said, Found and Did facts. A proven cleared issue or pull request can resume the existing run within its allowance; missing fresh check evidence can produce one steer asking the worker to show output. Such output remains advisory: required checks still need the person's own Run check action. Unchanged or unprovable claims reach the person as before.
 
-Known attributed spend at 80% shows one At 80% entry, its dollar total and cap in warning ink, and the unchanged stop threshold. Raise limit… opens the shared Dialog with dollar and round fields and applies the person's increase directly. A raised dollar cap can produce a new warning on reaching its own 80%; uncertain spend never produces a figure. Increasing a stopped goal's limits leaves it stopped. The Lead receives a desk message to finish only what the approved plan needs and list extra review asks in the result.
+With a spending limit set, known attributed spend at 80% shows one At 80% of the spending limit entry and the stop threshold. Raise limit… opens the shared Dialog with dollar and round fields and applies the person's increase directly. A raised dollar cap can produce a new warning on reaching its own 80%. Increasing a stopped goal's limits leaves it stopped. The Lead receives a desk message to finish only what the approved plan needs and list extra review asks in the result.
 
 Second look and At 80% entries stay in the bounded read-only thread history when the next goal begins. Raise limit… is available only for the current goal before acceptance or decline, including while stopped. Scheduled origins show a short local run time rather than internal identifiers.
 
@@ -4023,16 +4018,12 @@ this computer can't read, a keychain that did not release the key (unlock the
 computer and try again; Resume stays), a key the model service refused, a request it refused,
 a conversation too long, a model service error, a rate limit the Lead gave up on
 (with the wait the service asked for, when it named one), no connection, or no
-answer in time. Each sentence says what the try cost: nothing was sent or spent,
-or, for a model service error, a timeout or an interrupted request, the cost is
-unknown and its full estimate counts toward the spending limit. The
+answer in time. If a model service error, timeout or interruption leaves a request's cost unknown, the desk records its full estimate. The
 three key causes offer **Open Lead settings** and no Resume, because Resume would
 fail the same way; a message or a Resume sent while the desk has no key it can
 read is refused at once, saying so. Every other cause keeps Resume. While a rate-limited
 request waits to be sent again, the live line reads **Waiting 20 seconds for the
-model service, then trying again**. The wake ledger shows Cost unknown only for a
-request whose cost is unknown; one that was never sent, or that the model service
-refused before running it, had no model turn and shows no cost. Nothing retries a
+model service, then trying again**. The wake ledger shows what woke the Lead and how it responded. Nothing retries a
 failed request on its own: each further try is the person's Resume or message.
 
 The plan notice for a reviewer the desk can't confirm as independent says so in

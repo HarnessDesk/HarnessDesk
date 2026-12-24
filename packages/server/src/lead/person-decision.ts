@@ -1,5 +1,5 @@
-import { LEAD_REVIEWED_RESULT, leadReviewedResultSourceFor, evaluateLeadAcceptance, leadRepairResultReady, leadPlanRuns, leadBudgetProjection, type LeadAcceptanceEvidence, type LeadJournal } from '@harnessdesk/lead'
-import type { LeadAcceptanceContract, LeadAssertionResult, LeadCard, LeadCardDecision, LeadProject } from '@harnessdesk/protocol'
+import { LEAD_REVIEWED_RESULT, leadReviewedResultSourceFor, evaluateLeadAcceptance, leadRepairResultReady, leadPlanRuns, leadBudgetProjection, leadBudgetWorkHeld, type LeadAcceptanceEvidence, type LeadJournal } from '@harnessdesk/lead'
+import { leadNoSpendLimit, type LeadAcceptanceContract, type LeadAssertionResult, type LeadCard, type LeadCardDecision, type LeadProject } from '@harnessdesk/protocol'
 import { flowRevision } from '../flow-execution.js'
 import type { Flows } from '../flows.js'
 import type { Team } from '../team.js'
@@ -30,7 +30,7 @@ const prepareLeadPersonGate = async (options: PersonDecisionOptions, card: Extra
     const step = contract.steps.find(step => step.id === boundStep?.id)
     const intent = board.intents.find(intent => intent.id === id)
     const person = intent && options.flows.personCard(owned.teamId, intent)
-    const budget = state.budget && leadBudgetProjection(state.budget, options.now())
+    const budget = state.budget
     if (state.contract?.digest !== contract.digest || card.contractDigest !== contract.digest || state.recoveryBlocked || state.budget?.stop ||
       !state.runs.some(run => run.runId === owned.runId && run.teamId === owned.teamId) ||
       contract.project.id !== options.project.id || contract.project.path !== options.project.path || board.root !== options.project.path ||
@@ -40,7 +40,7 @@ const prepareLeadPersonGate = async (options: PersonDecisionOptions, card: Extra
       execution.revision !== flowRevision(execution.document) || execution.revision !== flowRevision(stored.compiled.document) ||
       !execution.rounds.some(round => round.cards.includes(id)) || !intent ||
       (answered ? intent.state !== 'done' || intent.outcome !== outcome : !['open', 'claimed'].includes(intent.state) || !person?.live) ||
-      !person || !person.outcomes.includes(outcome) || budget?.spend !== 'known' || budget.reservedUsdMicros !== 0)
+      !person || !person.outcomes.includes(outcome) || !budget || leadBudgetWorkHeld(budget, options.now()) || budget.reservedUsdMicros !== 0)
       throw leadRefusal('lead-gate-changed')
   }
   check()
@@ -67,8 +67,8 @@ export const answerLeadPersonGate = async (options: PersonDecisionOptions, card:
 const prepareLeadResult = async (options: PersonDecisionOptions, card: Extract<LeadCard, { type: 'result' }>,
   decision: LeadCardDecision, contract: LeadAcceptanceContract) => {
   const state = options.journal.state, budget = state.budget && leadBudgetProjection(state.budget, options.now())
-  const accounting = (value: typeof budget) => value && JSON.stringify({ caps: value.caps, lead: value.leadUsdMicros,
-    workers: value.workerUsdMicros, reserved: value.reservedUsdMicros, spend: value.spend, stop: value.stop })
+  const accounting = (value: typeof budget) => value && JSON.stringify({ caps: value.caps, reserved: value.reservedUsdMicros, stop: value.stop,
+    ...(!leadNoSpendLimit(value.caps.usdMicros) && { lead: value.leadUsdMicros, workers: value.workerUsdMicros, spend: value.spend }) })
   const runs = leadPlanRuns(state)
   if (!leadRepairResultReady(state) || !runs.length || !state.steps.every(step => step.state === 'started') || !budget || accounting(budget) !== accounting(card.budget))
     throw leadRefusal('lead-gate-changed')

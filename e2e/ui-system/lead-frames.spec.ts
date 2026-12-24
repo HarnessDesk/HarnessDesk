@@ -123,14 +123,30 @@ for (const theme of ['light', 'dark']) test(`the Lead's rail carries its goal, p
   const frame = page.locator('[data-frame-id="lead-app-shell"]')
   const rail = frame.locator('[data-frame-region="rail"]')
   await expect(frame.locator('[data-slot="fixed-shell"]')).toHaveAttribute('data-rail-open', 'true')
-  for (const label of ['Goal', 'Plan', 'Workers', 'Spend']) await expect(rail.getByRole('region', { name: label })).toBeVisible()
+  for (const label of ['Goal', 'Plan', 'Workers', 'Limits']) await expect(rail.getByRole('region', { name: label })).toBeVisible()
   await expect(rail.getByRole('region', { name: 'Plan' })).toContainText('Waiting for you')
+  const limits = rail.getByRole('region', { name: 'Limits' })
+  await expect(limits).toContainText('16 rounds')
+  await expect(limits).not.toContainText('Spending limit')
+  await expect(frame.getByText('Up to 16 rounds · demo', { exact: true })).toBeVisible()
   await expect(rail.getByRole('button', { name: 'Change limits' })).toBeVisible()
   await expect(frame.getByRole('form', { name: 'Lead composer' })).not.toContainText('Up to')
   await frame.getByRole('button', { name: 'Toggle rail' }).click()
   await expect(frame.locator('[data-slot="fixed-shell"]')).toHaveAttribute('data-rail-open', 'false')
   await frame.getByRole('button', { name: 'Toggle rail' }).click()
   await frame.screenshot({ path: info.outputPath(`app-shell-rail-${theme}.png`), animations: 'disabled' })
+})
+
+for (const theme of ['light', 'dark']) test(`a capped Lead shows the limit without a spend meter in ${theme}`, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`/preview.html?lead-synthetic=app-shell-limited&theme=${theme}`)
+  const frame = page.locator('[data-frame-id="lead-app-shell-limited"]')
+  const limits = frame.getByRole('region', { name: 'Limits' })
+  await expect(limits).toContainText('4 rounds')
+  await expect(limits).toContainText('Spending limit')
+  await expect(limits).toContainText('$5.00')
+  await expect(limits.getByRole('progressbar')).toHaveCount(0)
+  await expect(frame.getByText('Up to $5.00 · 4 rounds · demo', { exact: true })).toBeVisible()
 })
 
 for (const theme of ['light', 'dark']) test(`#2168: What happened? is one click in the Lead's top bar, never under the rail, in ${theme}`, async ({ page }, info) => {
@@ -150,6 +166,15 @@ for (const theme of ['light', 'dark']) test(`#2168: What happened? is one click 
   await frame.screenshot({ path: join(directory, `recap-top-bar-${theme}.png`), animations: 'disabled' })
 })
 
+test('the away card shows overflow items without spend', async ({ page }) => {
+  await page.goto('/preview.html?lead-synthetic=away-digest&lead-view=window')
+  const digest = page.locator('[data-slot="lead-away"]')
+  await expect(digest.getByText('1 more not shown; dismissing clears them too', { exact: true })).toBeVisible()
+  await expect(digest).not.toContainText('$1.20')
+  await digest.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(digest).toHaveCount(0)
+})
+
 for (const width of [375, 1280]) test(`Lead review keeps the identity, status and actions reachable at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 820 })
   await page.goto('/preview.html?lead-synthetic=result-person-gate&lead-view=window')
@@ -167,6 +192,7 @@ for (const width of [375, 1280]) test(`Lead review keeps the identity, status an
   const menu = page.getByRole('menu')
   await expect(menu.getByText('Make the empty state keyboard accessible')).toBeVisible()
   await expect(menu.getByText('Checks passed', { exact: true })).toBeVisible()
+  await expect(menu).not.toContainText(/Lead spent|workers reported|\$/)
   await expect(menu.getByRole('menuitem', { name: 'Open changes' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(identity).toBeFocused()

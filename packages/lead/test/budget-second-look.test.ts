@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { leadBudgetProjection, parseLeadBudgetLedger, reduceLeadBudget, reopenLeadBudgetRound } from '../src/budget.js'
+import { LEAD_LIMITS } from '@harnessdesk/protocol'
+import { applyLeadBudgetCaps, leadBudgetProjection, parseLeadBudgetLedger, reduceLeadBudget, reopenLeadBudgetRound } from '../src/budget.js'
 
 const terminal = () => {
   let state = reduceLeadBudget(null, { version: 1, type: 'initialize', now: 100, logicalGoalId: 'goal-1',
@@ -62,4 +63,17 @@ test('reopening one execution preserves other terminal costs and requires aggreg
     source: 'worker-samples', sourceIds: ['sample-4'], goalId: 'team-1', executionIds: ['run-1', 'run-2'], quality: 'known', usdMicros: 900_000 })
   assert.equal(metered.workerUsdMicros, 900_000)
   assert.equal(leadBudgetProjection(metered, 300).spend, 'known')
+})
+
+
+test('an uncapped second look can reopen a round without a fresh aggregate cost', () => {
+  const bounded = terminal()
+  const ledger = applyLeadBudgetCaps(reduceLeadBudget(bounded, {
+    version: 1, type: 'bind', now: 200, goalId: 'team-1', executionId: 'run-2',
+  }), { ...bounded.caps, usdMicros: LEAD_LIMITS.maxUsdMicros })
+  assert.equal(leadBudgetProjection(ledger, 300).spend, 'partial')
+  const reopened = reopenLeadBudgetRound(ledger, 'run-1', 'run-1:round:2', 300)
+  assert.equal(reopened.roundsAdmitted, 2)
+  assert.equal(reopened.stop, null)
+  assert.throws(() => reopenLeadBudgetRound(applyLeadBudgetCaps(ledger, bounded.caps), 'run-1', 'run-1:round:2', 300))
 })

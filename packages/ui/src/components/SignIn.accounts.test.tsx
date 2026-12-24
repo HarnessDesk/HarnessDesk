@@ -651,8 +651,8 @@ it('wears the head every dialog wears, and its way out closes the sheet', async 
   expect(head?.textContent).toBe('Sign in')
   const close = head?.querySelector('button[aria-label="Close"]')
   expect(close).toBeTruthy()
-  // The way out is the dialog's own step: a 13px cross, as on every dialog.
-  expect(close?.querySelector('svg')?.getAttribute('width')).toBe('13')
+  // The way out is the dialog's own: its button sizes the cross, 16px in a 28px box, as on every dialog.
+  expect(close?.className).toContain("[&_svg:not([class*='size-']):not([data-chevron])]:size-4")
   await act(async () => {
     close?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })

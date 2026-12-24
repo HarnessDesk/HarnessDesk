@@ -541,6 +541,12 @@
   left: var(--hd-space-1-5);
 }
 
+/* Folded to its icon the field is a square button, so the icon is centred. */
+.search[data-collapsed] > svg {
+  left: 50%;
+  translate: -50%;
+}
+
 .search[data-size='compact'] .searchCompactInput {
   padding-left: calc(var(--hd-space-1-5) * 2 + var(--hd-space-3));
 }
@@ -548,14 +554,13 @@
 .search[data-clear] .input {
   /* The clear button's own square plus the inset it sits at, so the last
      character stops a step short of it rather than under its edge. */
-  padding-right: calc(var(--hd-btn-h-sm) + var(--hd-space-2));
+  padding-right: calc(var(--hd-icon-target) + var(--hd-space-2)); /* desk: 36px → 32px, the square is 24px */
 }
 
 .searchClear {
-  /* Private, not `--hd-*`: the size of the `CrossIcon` this button's own
-     JSX passes (Settings.tsx), named once so the calc below reads it rather
-     than repeating the number the prop already says. */
-  --glyph-size: 12px;
+  /* Private, not `--hd-*`: the glyph an `icon-xs` button draws
+     (design/ui/button.tsx), named once so the calc below reads it. */
+  --glyph-size: 14px; /* desk: 12px → 14px, the glyph every 24px square draws */
   position: absolute;
   /* `edge` on `Button` pulls a box past an inset with a negative *margin*,
      which an absolutely positioned element resolves the wrong way — a
@@ -566,7 +571,7 @@
      sides: `right` puts the box that far in, less half of what the box is
      bigger than its own glyph, so the glyph itself lands there instead of
      the button's invisible hit target. */
-  right: calc(var(--hd-space-2-5) - (var(--hd-btn-h-sm) - var(--glyph-size)) / 2); /* desk: 4px → 2px, so the glyph (not the box) lands on the leading icon's own 10px inset */
+  right: calc(var(--hd-space-2-5) - (var(--hd-icon-target) - var(--glyph-size)) / 2); /* desk: 2px → 5px with the 24px square, so the glyph (not the box) lands on the leading icon's own 10px inset */
   top: 50%;
   transform: translateY(-50%);
 }

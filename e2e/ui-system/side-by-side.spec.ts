@@ -749,42 +749,62 @@ test('a long model name in the shared composer shortens before Send leaves the b
   }
 })
 
-// #2806: a browser tile ends above the shared composer, so what a page fixes to
-// its bottom corners is seen and pressed there.
+// The shared composer floats over the pages: they reach the bottom of their
+// tiles, are pressed beside and under its cards' edges, and are whole again,
+// both bottom corners included, once a tile is expanded.
 for (const theme of ['light', 'dark'] as const) {
   for (const [scene, count] of [['side-by-side-browsers', 2], ['side-by-side-browsers-empty', 4]] as const) {
-    test(`both bottom corners of every browser tile are reachable, ${count} tiles, ${theme}`, async ({ page }) => {
+    test(`pages run to the bottom behind the floating composer, ${count} tiles, ${theme}`, async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 1000 })
       await page.emulateMedia({ colorScheme: theme })
       await page.goto('/preview.html?tile-browsers')
       const target = page.locator(`[data-frame-id="${scene}"]`)
       await target.scrollIntoViewIfNeeded()
-      await expect(target.locator('[data-slot="side-by-side-tile"]:not([data-hidden])')).toHaveCount(count)
-      await expect(target.locator('[data-shared-composer]')).toBeVisible()
+      const shown = target.locator('[data-slot="side-by-side-tile"]:not([data-hidden])')
+      await expect(shown).toHaveCount(count)
+      const dock = target.locator('[data-shared-composer]')
+      await expect(dock).toBeVisible()
       await expect(target.locator('iframe')).toHaveCount(2)
-      const corners = () => target.locator('[data-slot="side-by-side-grid"]').evaluate(grid => {
-        const dockTop = grid.querySelector('[data-shared-composer]')!.getBoundingClientRect().top
-        const bodies = [...grid.querySelectorAll('[data-mode="browser"]')]
-        return bodies.map(body => {
-          // The page itself where one is open, else the tile's whole browser.
-          const surface = body.querySelector('iframe') ?? body
-          const box = surface.getBoundingClientRect()
-          const hit = (x: number) => surface.contains(document.elementFromPoint(x, box.bottom - 2))
-          return {
-            left: hit(box.left + 2),
-            right: hit(box.right - 2),
-            aboveDock: body.getBoundingClientRect().bottom <= dockTop + 1,
-          }
-        })
+      const reach = () => target.locator('[data-slot="side-by-side-grid"]').evaluate(grid => {
+        const box = grid.querySelector('[data-shared-composer] [data-slot="composer"]')!.getBoundingClientRect()
+        const tiles = [...grid.querySelectorAll('[data-slot="side-by-side-tile"]:not([data-hidden])')]
+        const bottom = Math.max(...tiles.map(tile => tile.getBoundingClientRect().bottom))
+        const last = tiles.filter(tile => tile.getBoundingClientRect().bottom > bottom - 1)
+        const outer = [last[0]!, last[last.length - 1]!].map(tile => (tile.querySelector('iframe') ?? tile.querySelector('[data-mode="browser"]')!))
+        const left = outer[0]!.getBoundingClientRect().left + 2
+        const right = outer[1]!.getBoundingClientRect().right - 2
+        const beside = box.top + box.height / 2
+        return {
+          toTheBottom: tiles.every(tile => Math.abs(tile.querySelector('[data-mode="browser"]')!.getBoundingClientRect().bottom - tile.getBoundingClientRect().bottom) <= 1),
+          left: outer[0]!.contains(document.elementFromPoint(left, beside)),
+          right: outer[1]!.contains(document.elementFromPoint(right, beside)),
+          box: grid.querySelector('[data-shared-composer]')!.contains(document.elementFromPoint(box.left + box.width / 2, beside)),
+        }
       })
-      await expect.poll(corners).toEqual(Array.from({ length: count }, () => ({ left: true, right: true, aboveDock: true })))
-      // Two rows share what the dock leaves: their browsers come out alike.
+      await expect.poll(reach).toEqual({ toTheBottom: true, left: true, right: true, box: true })
+      // Two rows share what the dock leaves uncovered: what is seen of their browsers comes out alike.
       if (count === 4) {
-        const heights = await target.locator('[data-mode="browser"]').evaluateAll(bodies => bodies.map(body => body.getBoundingClientRect().height))
-        expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(2)
-        // The floor the grid keeps under an address bar, or it falls back to tabs.
-        for (const open of await target.locator('iframe').all()) expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(80)
+        await expect.poll(() => target.locator('[data-slot="side-by-side-grid"]').evaluate(grid => {
+          const dockTop = grid.querySelector('[data-shared-composer]')!.getBoundingClientRect().top
+          const heights = [...grid.querySelectorAll('[data-mode="browser"]')].map(body => {
+            const box = body.getBoundingClientRect()
+            return Math.min(box.bottom, dockTop) - box.top
+          })
+          return Math.max(...heights) - Math.min(...heights)
+        })).toBeLessThanOrEqual(2)
       }
+      // #2806: what a page fixes to its bottom corners is a press away.
+      const first = shown.filter({ has: page.locator('iframe') }).first()
+      const name = await first.getAttribute('aria-label')
+      await first.getByRole('button', { name: `${name} actions`, exact: true }).click()
+      await page.getByRole('menuitem', { name: `Expand ${name}`, exact: true }).click()
+      await expect(dock).toBeHidden()
+      await expect(shown).toHaveCount(1)
+      await expect.poll(() => shown.locator('iframe').evaluate(surface => {
+        const box = surface.getBoundingClientRect()
+        const curve = 24 // Clear of the window's own rounded corners.
+        return [box.left + curve, (box.left + box.right) / 2, box.right - curve].map(x => surface.contains(document.elementFromPoint(x, box.bottom - 2)))
+      })).toEqual([true, true, true])
     })
   }
 }

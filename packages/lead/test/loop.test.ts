@@ -2652,3 +2652,20 @@ for (const stale of [null, 'reserve', 'send', 'full-turn'] as const) test(`two s
     assert.equal(reservations.length, stale === 'send' ? 2 : 1)
   } finally { await loop.close() }
 })
+
+test('an uncapped finished run offers a reviewed result with unreadable worker spend', async t => {
+  const s = await fixture([message([tool('start', 'flow_start_goal', startCall().params)], { stop_reason: 'tool_use' })],
+    { ...contract.caps, usdMicros: protocol.LEAD_LIMITS.maxUsdMicros })
+  await s.approve()
+  s.setEvidence({ ...evidence(), spendComplete: false })
+  const loop = exported('createLeadLoop')(s.options)
+  t.after(() => loop.close())
+  await loop.request(input)
+  assert.equal(s.journal.state.budget!.caps.usdMicros, protocol.LEAD_LIMITS.maxUsdMicros)
+  assert.equal(s.journal.state.budget!.spend, 'unknown')
+  assert.equal(loop.state.acceptance[0].result.status, 'reviewed')
+  const card = s.journal.state.cards.find(card => card.type === 'result')!
+  assert.ok(card)
+  await s.journal.decideCard({ version: 1, cardId: card.id, cardType: 'result', expectedRevision: card.revision, contractDigest: contract.digest, choice: 'accept' })
+  assert.equal(loop.state.phase, 'accepted')
+})

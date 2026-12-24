@@ -287,7 +287,7 @@ const renderCodeBlocks = (html: string, dark: boolean, marker?: string) => {
         data-copy-code=""
         className={styles.codeCopy}
       >
-        <CopyIcon size={13} />
+        <CopyIcon />
       </Button>,
     )
     const copy = copyMarkup.content.firstElementChild
@@ -318,7 +318,7 @@ const finishMarkup = (html: string, linkSources: ReadonlyMap<string, string>) =>
         aria-label="Copy this table"
         data-copy-table=""
       >
-        <CopyIcon size={13} />
+        <CopyIcon />
       </Button>,
     )
     const copy = copyMarkup.content.firstElementChild

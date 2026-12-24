@@ -133,14 +133,14 @@ export const { BUTTONS, ELEMENTS, SLOTS } = read()
 
 /** `slot` → what it accepts. */
 const SLOT_RULES = new Map(
-  SLOTS.map((rule) => [rule.slot, { allow: new Set(rule.allow), size: rule.size, oneInk: rule.oneInk === true }]),
+  SLOTS.map((rule) => [rule.slot, { allow: new Set(rule.allow), aside: new Set([...rule.allow, ...(rule.aside ?? [])]), size: rule.size, oneInk: rule.oneInk === true }]),
 )
 
 /**
  * The variants that fill their button, under either spelling: the ink, its
  * tinted `primary`, and the filled red `danger`. A slot that holds one holds
- * one of these; `secondary` is not counted, because the one slot where it sits
- * beside a confirm — a dialog's footer — draws it quiet.
+ * one of these; `secondary` is not counted, because its grey plate is the look
+ * of the other answer, the one beside the act.
  */
 const INK = new Set(['default', 'primary', 'danger'])
 
@@ -622,8 +622,7 @@ export const dialogFooters = (source, name = 'file.tsx') => {
  *   - every rendering has exactly one filled act (`default`, `primary` or
  *     `danger`) — never none (three text buttons with no default) and never
  *     two (two primaries, which is none). A lone button is that act: a
- *     secondary alone on the footer's ground is a frame the same grey as the
- *     ground, and reads as a caption.
+ *     lone secondary is a dialog whose only answer looks like the lesser one.
  */
 export const footerOffenders = (source, name) => {
   const rule = SLOT_RULES.get('dialogFooter')
@@ -641,7 +640,7 @@ export const footerOffenders = (source, name) => {
         if (seen.has(key)) continue
         seen.add(key)
         if (variant === null) out.push(`${where}: <${tag}> in a dialog's footer has a variant this cannot read`)
-        else if (!rule.allow.has(variant)) out.push(`${where}: <${tag} variant="${variant}"> in a dialog's footer`)
+        else if (!(aside ? rule.aside : rule.allow).has(variant)) out.push(`${where}: <${tag} variant="${variant}"> in a dialog's footer`)
         if (!aside && variant !== null && size !== null && size !== rule.size) out.push(`${where}: <${tag}> is ${size} in a dialog's footer, which is ${rule.size}`)
       }
     }

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { formatElapsed, type LeadWakeRecord } from '@harnessdesk/protocol'
 import { Button, Row, Rows, Text } from '../design'
-import { leadDollars } from './LeadCards'
 
 const decision = { silent: 'stayed silent', spoke: 'spoke', asked: 'asked', failed: 'request failed' }
 const source = { schedule: 'schedule', 'desk-change': 'desk change', person: 'person', trigger: 'trigger' }
@@ -18,10 +17,9 @@ export const LeadWakeLedger = ({ wakes }: { readonly wakes: readonly LeadWakeRec
   const latest = [...wakes].reverse(), rows = expanded ? latest : [latest.find(wake => wake.modelTurn) ?? latest[0]!]
   return <section aria-label="Wake ledger">
     <Button variant="quiet" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Collapse wake ledger' : 'Wake ledger'}</Button>
-    <Rows>{rows.map(wake => <Row key={wake.id} data-wake-row title={<Text as="div" role="meta" truncate title={`${new Date(wake.at).toLocaleString()} · ${source[wake.source]} · ${decision[wake.decision]}${wake.modelTurn ? ` · ${wake.usdMicros === null ? 'Cost unknown' : leadDollars(wake.usdMicros)}` : ''}`}>
+    <Rows>{rows.map(wake => <Row key={wake.id} data-wake-row title={<Text as="div" role="meta" truncate title={`${new Date(wake.at).toLocaleString()} · ${source[wake.source]} · ${decision[wake.decision]}`}>
       <time title={new Date(wake.at).toLocaleString()} dateTime={new Date(wake.at).toISOString()}>{relative(wake.at, now)}</time>
       {' · '}{leadWakeSummary(wake)}
-      {wake.modelTurn && ` · ${wake.usdMicros === null ? 'Cost unknown' : leadDollars(wake.usdMicros)}`}
     </Text>} />)}</Rows>
   </section>
 }

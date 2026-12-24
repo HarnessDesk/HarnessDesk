@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { LEAD_PRESENCE_LIMITS, capLeadPushText, formatLeadDollars, isLeadDigestRefId, leadDigestPushParts, leadDigestPushText, parseLeadPresenceView, parseStoredLeadDigest, type LeadAsk, type LeadAutonomyChange, type LeadDeskItem, type LeadDeskSummary, type LeadDeviceRef,
+import { LEAD_PRESENCE_LIMITS, capLeadPushText, isLeadDigestRefId, leadDigestPushParts, leadDigestPushText, parseLeadPresenceView, parseStoredLeadDigest, type LeadAsk, type LeadAutonomyChange, type LeadDeskItem, type LeadDeskSummary, type LeadDeviceRef,
   type LeadMemoryEntry, type LeadReminder, type LeadWorkCard } from '@harnessdesk/protocol'
 import { leadInbox } from '../src/lead/inbox.js'
 import { LEAD_DIGEST_OBSERVER_DAILY_MICROS, LeadPresenceStore, leadRepeatsRequest, leadTurnContext, type LeadPresencePorts } from '../src/lead/presence.js'
@@ -719,7 +719,7 @@ test('a clock that went backwards moves the seen mark back instead of freezing i
   r.setNow(r.now() - 60 * MIN)
   await r.store.read(desktop, { active: true })
   r.tick(40 * MIN)
-  r.spend(10_000)
+  r.setItems([work('work-1', 'done', r.now(), { closedAt: r.now(), outcome: 'done' })])
   assert.ok((await r.store.read(desktop, { active: true })).digest, 'forty minutes after the corrected mark is an absence')
 })
 
@@ -734,7 +734,7 @@ test('a phone that was open and looking for an hour is not handed a digest of wh
   r.tick(5 * MIN)
   assert.equal((await r.store.read(phone, { active: true })).digest, null)
   r.tick(40 * MIN)
-  r.spend(10_000)
+  r.setItems([work('work-2', 'done', r.now(), { closedAt: r.now(), outcome: 'done' })])
   assert.ok((await r.store.read(phone, { active: true })).digest, 'a real absence afterwards still brings one')
 })
 
@@ -1119,7 +1119,7 @@ test('the Lead is told the real away window, and that nothing moved in it when n
   assert.equal(await r.store.awayNote(), undefined)
 })
 
-test('the away window lists what moved in it and what was spent, the same as the digest (#2147)', async t => {
+test('the away note lists what moved in the window (#2147)', async t => {
   const r = await rig(t)
   await r.store.read(desktop, { active: true })
   r.tick(10 * MIN)
@@ -1130,7 +1130,7 @@ test('the away window lists what moved in it and what was spent, the same as the
   assert.deepEqual(digest.items.map(item => item.id), ['work-8'])
   const note = (await r.store.awayNote())!
   assert.ok(note.includes('Done') && note.includes('export'), note)
-  assert.ok(note.includes('$0.75'), note)
+  assert.doesNotMatch(note, /\$|spent/)
   assert.ok(!/no away digest/i.test(note))
 })
 
@@ -1413,9 +1413,9 @@ test('a decision that begins waiting after the return is not told as one that ca
 })
 
 // #2147 (round 7): asked what happened while away, the Lead gave neither the window nor the spend the card showed, and
-// linked only one thing. The note now carries the card's own window and spend, each item with the id a link takes, and
+// linked only one thing. The note now carries the card's own window, each item with the id a link takes, and
 // the reminders that fired in the window.
-test('#2147: the away note gives the window and spend the card shows, the fired reminders, and the id each named thing opens by', async t => {
+test('#2147: the away note gives the window the card shows, the fired reminders, and the id each named thing opens by', async t => {
   let items: LeadWorkCard[] = [], reminders: LeadReminder[] = []
   const r = await rig(t, { board: async () => ({ version: 1, items, more: 0, ...(reminders.length ? { reminders } : {}) }) })
   await r.store.read(desktop, { active: true })
@@ -1436,8 +1436,8 @@ test('#2147: the away note gives the window and spend the card shows, the fired 
   const deskTime = (at: number) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at)
   assert.ok(note.includes(`away from ${deskTime(digest.from)} to ${deskTime(digest.to)}, desk time`), `the card's window, as facts in desk time: ${note}`)
   assert.equal(digest.spentUsdMicros, 420_000)
-  assert.ok(note.includes(`${formatLeadDollars(digest.spentUsdMicros)} was spent in that span.`), `the card's spend, by the card's rule: ${note}`)
-  assert.match(note, /what the person's away card shows/, 'the note says these are the card\'s figures')
+  assert.doesNotMatch(note, /\$|spent/)
+  assert.match(note, /away card shows this window and these items/, 'the note uses the card’s window and items')
   assert.ok(!note.includes('While you were away') && !note.includes('spent while away'), 'never the card\'s own labels')
   assert.ok(note.includes('(team goal-game)'), `a Team names the id its link takes: ${note}`)
   assert.ok(note.includes('(chat fixture:s-7)'), note)
@@ -1622,4 +1622,37 @@ test('a question\'s state carries when it was asked and when this desk first saw
   const [untimed] = (await r.store.read(desktop, { active: true })).asks
   assert.equal(untimed!.id, 'message-5')
   assert.equal(Object.hasOwn(untimed!, 'askedAt'), false)
+})
+
+
+test('spend alone shows neither an away digest nor a morning brief, but an explicit recap opens', async t => {
+  const r = await rig(t)
+  await r.store.updateBrief({ enabled: true, at: '07:30' })
+  await r.store.read(desktop, { active: true })
+  r.spend(250_000)
+  r.setNow(new Date(2026, 10, 10, 8, 0).getTime())
+  assert.equal((await r.store.read(desktop, { active: true })).digest, null)
+  await r.store.tick()
+  assert.equal((await r.store.read(desktop)).digest, null)
+  assert.equal(r.pushes.length, 0)
+  const recap = (await r.store.read(desktop, { recap: true })).digest!
+  assert.equal(recap.kind, 'recap')
+  assert.equal(recap.spentUsdMicros, 250_000)
+})
+
+test('a recap the person asks for opens over a morning brief they have not dismissed, and the brief comes back after it', async t => {
+  const r = await rig(t)
+  await r.store.updateBrief({ enabled: true, at: '07:30' })
+  await r.store.read(desktop, { active: true })
+  r.setNow(new Date(2026, 10, 10, 8, 0).getTime())
+  const at = r.now() - 60 * MIN
+  r.setItems([work('work-1', 'done', at, { closedAt: at, outcome: 'done' })])
+  await r.store.tick()
+  const brief = (await r.store.read(desktop)).digest!
+  assert.equal(brief.kind, 'brief')
+  r.tick(MIN)
+  const recap = (await r.store.read(desktop, { recap: true })).digest!
+  assert.equal(recap.kind, 'recap')
+  await r.store.dismiss(desktop, recap.id)
+  assert.equal((await r.store.read(desktop)).digest?.id, brief.id)
 })

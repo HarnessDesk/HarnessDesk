@@ -287,14 +287,6 @@
     "pad": "0 0 0 0",
     "radius": 8
   },
-  "button/button/size/control": {
-    "h": 26,
-    "text": 12,
-    "weight": "400",
-    "line": 20,
-    "pad": "0 10 0 10",
-    "radius": 8
-  },
   "button/button/size/default": {
     "h": 32,
     "text": 13,
@@ -1080,7 +1072,7 @@
     "radius": 12
   },
   "subject-actions/div/variant/default": {
-    "h": 26,
+    "h": 24,
     "text": 14,
     "weight": "400",
     "line": 20,

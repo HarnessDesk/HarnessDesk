@@ -1569,7 +1569,7 @@ export const Settings = ({ route, onRoute, onSignIn }: {
   }
   return <Page width="settings">
     {runtimeView.kind !== 'agent' && <PageOptions title={settingsTitle} action={section === 'runtimes' && runtimeView.kind === 'list'
-      ? { label: 'Add a runtime', icon: <PlusIcon size={13} />, run: () => onRoute({ kind: 'add-runtime' }) }
+      ? { label: 'Add a runtime', icon: <PlusIcon />, run: () => onRoute({ kind: 'add-runtime' }) }
       : undefined} />}
     {route.kind === 'section' && section !== 'runtimes' && section !== 'skills' && <DestinationBar place={SETTINGS_LABELS[section]}
       more={() => null} />}

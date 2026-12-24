@@ -11,7 +11,7 @@ import type { LeadDispatch } from './journal.js'
 import type { LeadPermissionCall } from './permissions.js'
 import type { LeadAcceptanceEvidence } from './acceptance.js'
 import { createLeadLoop, type LeadContextPort, type LeadLoop } from './loop.js'
-import { leadBudgetProjection } from './budget.js'
+import { leadBudgetWorkHeld } from './budget.js'
 import { parseLeadSeatChoices } from './instructions.js'
 import { createLeadTools, type LeadResolvedTool } from './tools.js'
 import { LEAD_PROVIDER_REPLIES, type LeadMessagesRequest, type MessagesTransport } from './messages-types.js'
@@ -127,7 +127,7 @@ export const leadChildRpcPorts = (rpc: LeadChildRpc, readState: () => LeadState)
     } satisfies Required<LeadContextPort>,
   }
 }
-const spendKnown = (state: LeadState | null) => !!state?.budget && leadBudgetProjection(state.budget, Date.now()).spend === 'known'
+const budgetAllowsWork = (state: LeadState | null) => !leadBudgetWorkHeld(state?.budget ?? null, Date.now())
 
 export const runLeadChild = (options: ChildOptions = {}) => {
   const input = options.input ?? process.stdin, output = options.output ?? process.stdout
@@ -211,10 +211,10 @@ export const runLeadChild = (options: ChildOptions = {}) => {
       }
       case 'state': {
         if (!initialized) throw denied()
-        const fenced = !spendKnown(state)
+        const fenced = !budgetAllowsWork(state)
         sync(message.state)
         // A reading the host freshened while the loop was fenced on spend comes with no desk event to wake it.
-        if (fenced && spendKnown(state)) void loop?.refresh().catch(() => {})
+        if (fenced && budgetAllowsWork(state)) void loop?.refresh().catch(() => {})
         return
       }
       case 'reply': {

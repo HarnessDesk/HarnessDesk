@@ -37,6 +37,10 @@ export interface LeadCaps {
 }
 /** A goal at the portable ceiling has no money limit of the person's: only the overflow stop guards it. */
 export const leadNoSpendLimit = (usdMicros: LeadUsdMicros): boolean => usdMicros >= LEAD_LIMITS.maxUsdMicros
+/** Whether a `budget` stop was the overflow stop, read from what the ledger holds: a limit turned Off since the stop
+ * does not change what stopped the goal. */
+export const leadStoppedAtCeiling = (budget: Pick<LeadBudgetState, 'leadUsdMicros' | 'workerUsdMicros'>): boolean =>
+  leadNoSpendLimit(budget.leadUsdMicros + budget.workerUsdMicros)
 /** Canonical identity supplied by the host, never inferred by the portable loop. */
 export interface LeadProject { readonly id: string; readonly path: string }
 export interface LeadAssignment {

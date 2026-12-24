@@ -187,7 +187,7 @@ const CUSTOMIZETABS_CATALOG_VARIANTS = ['chips'] as const
 const CUSTOMIZETABS_CATALOG_SIZES = ['sm'] as const
 const CUSTOMIZETABS_CATALOG_STATES = ['selected', 'unselected'] as const
 const BUTTON_CATALOG_VARIANTS = ['default', 'outline', 'secondary', 'ghost', 'floating', 'danger', 'destructive', 'link', 'row', 'navigation', 'choice', 'quiet', 'muted', 'warning', 'reveal', 'subtle', 'primary', 'action'] as const
-const BUTTON_CATALOG_SIZES = ['default', 'wrap', 'xs', 'sm', 'control', 'sidebar-nav', 'icon-label', 'icon', 'icon-xs', 'icon-sm', 'content', 'content-min', 'inline-link', 'fold', 'log-row', 'pattern', 'chip', 'inline', 'panel', 'row', 'navigation', 'navigation-edge', 'fill', 'icon-circle'] as const
+const BUTTON_CATALOG_SIZES = ['default', 'wrap', 'xs', 'sm', 'sidebar-nav', 'icon-label', 'icon', 'icon-xs', 'icon-sm', 'content', 'content-min', 'inline-link', 'fold', 'log-row', 'pattern', 'chip', 'inline', 'panel', 'row', 'navigation', 'navigation-edge', 'fill', 'icon-circle'] as const
 const BUTTON_CATALOG_STATES = ['default', 'hover', 'focus-visible', 'disabled'] as const
 const INPUT_CATALOG_VARIANTS = ['default', 'quiet', 'bare', 'filled', 'chrome', 'code'] as const
 const INPUT_CATALOG_MEASURE = ['auto', 'name', 'path'] as const
@@ -361,10 +361,10 @@ const ButtonBoard = () => (
       ))}
       <Case label="icon only">
         <Button variant="ghost" size="icon-sm" aria-label="Terminal">
-          <TerminalIcon size={14} />
+          <TerminalIcon />
         </Button>
         <Button variant="ghost" size="icon-sm" aria-label="Folder">
-          <FolderIcon size={14} />
+          <FolderIcon />
         </Button>
       </Case>
       <Case label="all supported sizes">

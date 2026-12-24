@@ -148,7 +148,7 @@ const InspectorFrame = ({
       {showControls && <ToolBodyControls>
           <PanelFilter value={query} placeholder={find} onChange={onQuery} />
           {tools}
-          {exportable && <Button variant="ghost" size="icon-sm" edge="end" edgeGlyph={14}
+          {exportable && <Button variant="ghost" size="icon-sm" edge="end"
             disabled={!session}
             aria-label="Export this session as Markdown"
             title="Export this session as Markdown"
@@ -158,7 +158,7 @@ const InspectorFrame = ({
               store.notice('info', 'Session exported as Markdown.')
             }}
           >
-            <FileIcon size={14} />
+            <FileIcon />
           </Button>}
         </ToolBodyControls>}
 
@@ -253,7 +253,7 @@ export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
             title="Open review"
             onClick={() => window.dispatchEvent(new CustomEvent('harnessdesk:review'))}
           >
-            <ReviewIcon size={14} />
+            <ReviewIcon />
           </Button>
         </>
       }

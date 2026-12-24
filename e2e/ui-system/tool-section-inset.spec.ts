@@ -34,8 +34,8 @@ type Preview = {
 }
 
 const previews: readonly Preview[] = [
-  { url: '/preview.html?lead-synthetic=work-ledger', cards: ['Work', 'Spend'] },
-  { url: '/preview.html?lead-synthetic=app-shell', cards: ['Goal', 'Plan', 'Workers', 'Spend'] },
+  { url: '/preview.html?lead-synthetic=work-ledger', cards: ['Work', 'Limits'] },
+  { url: '/preview.html?lead-synthetic=app-shell', cards: ['Goal', 'Plan', 'Workers', 'Limits'] },
   { url: '/preview.html?team-frame=controls', cards: ['Run', 'Seats'] },
   { url: '/preview.html?flows-page=editor', cards: ['Step · writer', 'Flow settings'] },
   { url: '/preview.html?inapplicable-actions=check', cards: ['#2 · Verify the change'] },

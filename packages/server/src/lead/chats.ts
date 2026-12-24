@@ -4,7 +4,7 @@ import { LEAD_LIMITS, deskContextContent, leadDisplayName, leadMessageAsk, leadM
 import { LeadChatHeldError, type LeadChatControlStore } from './chat-control.js'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
-import { decideLeadPermission, leadBudgetProjection, leadRequestFenced, summarizeLeadArguments, type LeadPermissionCall, type LeadPermissionContext, type LeadState } from '@harnessdesk/lead'
+import { decideLeadPermission, leadBudgetProjection, leadBudgetWorkHeld, leadRequestFenced, summarizeLeadArguments, type LeadPermissionCall, type LeadPermissionContext, type LeadState } from '@harnessdesk/lead'
 import { runtimeId, sessionId, sessionIndexCursorOf, type HostParams, type HostResult, type LeadProject, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 import type { SessionIndex } from '../session-index.js'
 import type { PhoneWork } from '../phone-work.js'
@@ -334,7 +334,7 @@ export class LeadChats {
       runIds: state.runs.map(run => run.runId), teamIds: state.teams } : null
     const decision = decideLeadPermission({ method: call.method, params: call.params, project: this.ports.project, runId: null, start: null }, {
       ...context, desk: state.policy!, project: this.ports.project, approved,
-      budget: state.budget ? leadBudgetProjection(state.budget, now) : null, now,
+      budget: state.budget ? leadBudgetProjection(state.budget, now) : null, budgetWorkHeld: leadBudgetWorkHeld(state.budget, now), now,
     })
     if (decision.effect !== 'allow') refuse(`Lead chat permission refused: ${decision.reason}`)
   }

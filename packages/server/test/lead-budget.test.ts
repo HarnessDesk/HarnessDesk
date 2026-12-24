@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { LEAD_LIMITS } from '@harnessdesk/protocol'
 import { canReplaceLeadPlan, createLeadJournal, leadBudgetProjection, type LeadJournalRecord } from '@harnessdesk/lead'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
 import { sourceDigest } from '../src/flow-execution.js'
@@ -7,7 +8,7 @@ import { LeadBudgets } from '../src/lead/budgets.js'
 import { personStopOwnedRuns } from '../src/lead/stop.js'
 
 test('a new person Stop cleans up the protected Lead run before acknowledging effects', async t => {
-  const s = await leadRig(t, undefined, { origin: { source: 'issue', event: 'mentioned', subject: 'demo/project#1', url: 'https://example.invalid/issue/1' }, originKey: 'trigger-firing-1' })
+  const s = await leadRig(t, undefined, { caps: { usdMicros: LEAD_LIMITS.maxUsdMicros, rounds: 10 }, origin: { source: 'issue', event: 'mentioned', subject: 'demo/project#1', url: 'https://example.invalid/issue/1' }, originKey: 'trigger-firing-1' })
   await s.start()
   const run = s.rig.flows.leadRuns()[0]!, binding = run.lead!
   const target = s.rig.flows.freezeLeadRun(run.id, binding.logicalGoalId, run.goal, binding.startId)!
@@ -418,8 +419,7 @@ test('unregister cancels a pending cleanup retry', async t => {
 })
 
 test('a goal whose deadline has passed starts no new round and says so, like a spent allowance', async t => {
-  const s = await leadRig(t), run = await s.start()
-  await s.observe(0)
+  const s = await leadRig(t, undefined, { caps: { usdMicros: LEAD_LIMITS.maxUsdMicros, rounds: 10 } }), run = await s.start()
   const budgets = new LeadBudgets({ ...s.budgets.port, deadlinePassed: id => id === s.journal.state.budget!.logicalGoalId })
   const unregister = budgets.register(s.journal); t.after(unregister)
   await assert.rejects(budgets.round(s.rig.flows.leadRuns()[0]!, leadRoundId(run.id, 2)), /lead-round-refused/)
@@ -631,4 +631,168 @@ test('a request’s Team dispatches nothing while a revised plan waits for the p
   assert.deepEqual(await s.budgets.gate(stored), { ok: false, reason: 'lead-plan-not-approved' }, 'its consent has not run out, but a plan waits')
   await s.journal.decideCard({ version: 1, cardId: 'revision', cardType: 'plan', expectedRevision: 1, contractDigest: contract.digest, choice: 'approve' }, 1000)
   assert.deepEqual(await s.budgets.gate(stored), { ok: true })
+})
+
+for (const quality of ['unreadable', 'partial', 'stale'] as const) test(`uncapped host admits dispatch and another round with ${quality} worker usage`, async t => {
+  const s = await leadRig(t, undefined, { caps: { usdMicros: LEAD_LIMITS.maxUsdMicros, rounds: 2 } })
+  const run = await s.start()
+  await s.observe(0)
+  s.setNow(2000)
+  if (quality !== 'stale') Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none', usage: async () => {
+    if (quality === 'unreadable') throw new Error('synthetic usage read failure')
+    return { complete: false, samples: [] }
+  } })
+  const stored = s.rig.flows.leadRuns()[0]!
+  assert.deepEqual(await s.budgets.gate(stored), { ok: true })
+  assert.notEqual(leadBudgetProjection(s.journal.state.budget!, 2000).spend, 'known')
+  assert.equal(s.journal.state.budget!.stop, null)
+  await s.budgets.round(stored, leadRoundId(run.id, 2))
+  assert.equal(s.journal.state.budget!.rounds.length, 2)
+  assert.equal(s.journal.state.budget!.stop, null)
+  await assert.rejects(s.budgets.round(stored, leadRoundId(run.id, 3)), /lead-round-refused/)
+  assert.equal(leadBudgetProjection(s.journal.state.budget!, 2000).stop?.reason, 'rounds')
+})
+
+test('uncapped: a Lead request whose cost never came back neither stops the workers nor refuses their next round', async t => {
+  const s = await leadRig(t, undefined, { caps: { usdMicros: LEAD_LIMITS.maxUsdMicros, rounds: 3 } })
+  const run = await s.start()
+  await s.observe(0)
+  // The workers' own usage cannot be read either, so each metering would have cause to stop the goal.
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none', usage: async () => ({ complete: false, samples: [] }) })
+  await s.journal.updateBudget({ version: 1, type: 'reserve', now: 100, requestId: 'lost', inputTokens: 50_000, maxOutputTokens: 50_000,
+    inputUsdMicrosPerMillion: 1_000_000, outputUsdMicrosPerMillion: 1_000_000, cacheReadUsdMicrosPerMillion: 1_000_000, cacheWriteUsdMicrosPerMillion: 1_000_000 })
+  const stored = s.rig.flows.leadRuns()[0]!
+  const lost = s.journal.updateBudget({ version: 1, type: 'uncertain', now: 100, requestId: 'lost' })
+  // Both arrive before the host's own write-off has run.
+  const [verdict] = await Promise.all([s.budgets.gate(stored), s.budgets.round(stored, leadRoundId(run.id, 2)), lost])
+  assert.deepEqual(verdict, { ok: true })
+  await s.budgets.idle()
+  assert.equal(s.journal.state.budget!.stop, null)
+  assert.equal(s.journal.state.budget!.rounds.length, 2)
+  assert.equal(s.journal.state.budget!.requests.length, 0, 'the request is settled')
+  assert.ok(s.journal.state.budget!.leadUsdMicros > 0, 'at its full estimate')
+  assert.notEqual(s.rig.flows.executionOf(run.id)!.state, 'stopped')
+})
+
+const limitControls = async (t: { after(done: () => Promise<void>): void }, s: Awaited<ReturnType<typeof leadRig>>, meterSpend: () => Promise<void>) => {
+  const { LeadControls } = await import('../src/lead/controls.js')
+  let ids = 0
+  const controls = new LeadControls({ journal: s.journal, project: s.project, model: 'fixture', now: () => 100, nextId: () => `limit-${++ids}`, push() {},
+    meterSpend, decidePerson: async () => {}, decideResult: async () => {},
+    service: { async status() { return { configured: true, protection: 'encrypted' as const } }, async setKey() {}, async deleteKey() {}, async assertPublic() {},
+      async send() { return { status: 'completed' } } } })
+  t.after(async () => { controls.close() })
+  return controls
+}
+const SET_A_LIMIT = {
+  'in Settings': (controls, s) => controls.setSpendLimit({ usdMicros: 5_000_000, expectedRevision: s.journal.state.seq }),
+  'in its own Limits': (controls, s) => controls.updateSettings({ caps: { usdMicros: 5_000_000, rounds: 10 }, expectedRevision: s.journal.state.seq }),
+  'with a card': async (controls, s) => {
+    await controls.updateSettings({ caps: { usdMicros: 5_000_000, rounds: 12 }, expectedRevision: s.journal.state.seq })
+    const card = s.journal.state.cards.at(-1)!
+    assert.ok(card.type === 'budget-change')
+    assert.equal(s.journal.state.budget!.caps.usdMicros, LEAD_LIMITS.maxUsdMicros, 'the card is not decided yet')
+    await controls.decide({ version: 1, cardId: card.id, cardType: card.type, expectedRevision: card.revision, contractDigest: card.contractDigest, choice: 'approve' })
+  },
+} satisfies Record<string, (controls: Awaited<ReturnType<typeof limitControls>>, s: Awaited<ReturnType<typeof leadRig>>) => Promise<unknown>>
+
+for (const [where, set] of Object.entries(SET_A_LIMIT)) for (const readable of [true, false]) test(`a limit set ${where} while a worker runs is checked at once: its cost ${readable ? 'reads, and it goes on' : 'cannot be read, and the goal stops'}`, async t => {
+  const s = await leadRig(t, undefined, { caps: { usdMicros: LEAD_LIMITS.maxUsdMicros, rounds: 10 } })
+  const run = await s.start()
+  await s.observe(0)
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none', usage: async () => ({ complete: readable, samples: [] }) })
+  await s.budgets.meter(s.journal)
+  assert.equal(s.journal.state.budget!.stop, null, 'without a limit neither reading stops the goal')
+  const readings: Promise<void>[] = []
+  const controls = await limitControls(t, s, () => { const reading = s.budgets.meter(s.journal); readings.push(reading); return reading })
+  // No turn starts or ends in between: only the saved limit asks for the reading.
+  await set(controls, s)
+  assert.equal(readings.length, 1)
+  await Promise.all(readings)
+  await s.budgets.idle()
+  assert.equal(s.journal.state.budget!.caps.usdMicros, 5_000_000)
+  assert.equal(leadBudgetProjection(s.journal.state.budget!, 100).stop?.reason, readable ? undefined : 'unknown-spend')
+  assert.equal(s.rig.flows.executionOf(run.id)!.state === 'stopped', !readable)
+  // A goal that already has a limit is read on its own schedule.
+  if (readable) {
+    await controls.setSpendLimit({ usdMicros: 6_000_000, expectedRevision: s.journal.state.seq })
+    assert.equal(readings.length, 1)
+  }
+})
+
+test('a usage reading that never comes back holds neither the saved limit nor the person\'s Stop', { timeout: 10_000 }, async t => {
+  const s = await leadRig(t, undefined, { caps: { usdMicros: LEAD_LIMITS.maxUsdMicros, rounds: 10 } })
+  await s.start()
+  let asked = 0
+  const controls = await limitControls(t, s, () => { asked++; return new Promise<void>(() => {}) })
+  const saved = await controls.setSpendLimit({ usdMicros: 5_000_000, expectedRevision: s.journal.state.seq })
+  await controls.stop({ expectedRevision: saved.revision })
+  assert.equal(asked, 1)
+  assert.equal(s.journal.state.phase, 'stopped')
+  assert.equal(s.journal.state.budget!.caps.usdMicros, 5_000_000)
+})
+
+test('a cost read for a stopped goal is never charged to the goal that follows it', async t => {
+  const s = await leadRig(t)
+  await s.start()
+  const seat = [...s.rig.seats.values()][0]!, exact = (value: number) => ({ value, quality: 'exact' })
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none', usage: async () => { await held; return { complete: true, samples: [{
+    key: 'worker-cost', source: { id: 'synthetic', kind: 'corpus', label: 'Synthetic', observedAt: 100, checkedAt: 100, stale: false, problem: null },
+    runtime: seat.session.runtime, sessionId: seat.session.sessionId, turnId: null, requestId: null, project: seat.checkout.project,
+    model: 'fixture/model', from: seat.openedAt, to: 100, scope: 'session', includesChildren: false,
+    input: exact(1), output: exact(1), cacheRead: exact(0), cacheWrite: exact(0), usd: exact(0.1), moneyBasis: 'vendorMetered',
+  }] } } })
+  const reading = s.budgets.meter(s.journal)
+  await s.journal.stop()
+  await s.budgets.cleanup('logical-1')
+  await s.journal.beginGoal('logical-2', 100)
+  await s.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'next-team', executionId: 'next-run' })
+  release()
+  await reading
+  // One that was already on its way to the journal is refused there.
+  await s.journal.updateBudget({ version: 1, type: 'stop', now: 100, reason: 'unknown-spend' }, undefined, 'logical-1')
+  const budget = s.journal.state.budget!
+  assert.equal(budget.logicalGoalId, 'logical-2')
+  assert.equal(budget.workerUsdMicros, 0)
+  assert.equal(budget.observation, null)
+  assert.equal(budget.stop, null)
+})
+
+test('a run that ends while its cost is being read is not stopped over that cost', async t => {
+  const s = await leadRig(t, undefined, { caps: { usdMicros: 5_000_000, rounds: 10 } })
+  await s.start()
+  await s.observe(0)
+  const live = s.budgets.port.runs()
+  let ended = false
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none',
+    runs: () => ended ? live.map(run => ({ ...run, state: 'settled' as const })) : live,
+    usage: async () => { ended = true; return { complete: false, samples: [] } } })
+  await s.budgets.meter(s.journal)
+  assert.equal(s.journal.state.budget!.stop, null)
+  assert.equal(leadBudgetProjection(s.journal.state.budget!, 100).spend, 'unknown', 'the Lead itself still waits for the cost')
+})
+
+test('a run that starts while the cost is being read is read again, and is not stopped over that cost', async t => {
+  const s = await leadRig(t, undefined, { caps: { usdMicros: 5_000_000, rounds: 10 } })
+  await s.start()
+  await s.observe(0)
+  const live = s.budgets.port.runs(), earlier = live.map(run => ({ ...run, id: 'earlier', state: 'settled' as const }))
+  let reads = 0
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none',
+    runs: () => reads === 0 ? earlier : [...earlier, ...live],
+    usage: async () => { reads++; return { complete: true, samples: [] } } })
+  await s.budgets.meter(s.journal)
+  assert.equal(reads, 2)
+  assert.equal(s.journal.state.budget!.stop, null)
+  assert.notEqual(leadBudgetProjection(s.journal.state.budget!, 100).spend, 'unknown')
+})
+
+test('a withdrawn project still stops an uncapped goal on recovery', async t => {
+  const s = await leadRig(t, undefined, { caps: { usdMicros: LEAD_LIMITS.maxUsdMicros, rounds: 10 } })
+  await s.start()
+  s.setMember(false)
+  await s.budgets.recover()
+  assert.equal(s.journal.state.budget!.stop?.reason, 'unknown-spend')
 })

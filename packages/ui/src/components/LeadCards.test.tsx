@@ -204,14 +204,9 @@ it('rounds every amount to whole cents, and never shows a positive amount as $0.
   expect(box.textContent).toContain('Raise the allowance from $5.00 to $6.25 and from 4 to 5 rounds?')
 })
 
-it('says workers reported $0.00 only when that is known, and leaves the clause out when it is not', () => {
-  const spendLine = (budget: object) => {
-    const { box } = mount([{ ...leadResult, budget: { ...leadBudget, ...budget } } as LeadCard])
-    return [...box.querySelectorAll('p')].map(node => node.textContent).find(text => text?.startsWith('I spent'))
-  }
-  expect(spendLine({ leadUsdMicros: 78264, workerUsdMicros: 0 })).toBe('I spent $0.08 · workers reported $0.00.')
-  expect(spendLine({ leadUsdMicros: 78264, workerUsdMicros: 4000 })).toBe('I spent $0.08 · workers reported less than $0.01.')
-  expect(spendLine({ leadUsdMicros: 78264, workerUsdMicros: 0, spend: 'unknown' })).toBe('I spent $0.08.')
+it.each([5000000, LEAD_LIMITS.maxUsdMicros])('omits work cost from a result with cap %s', usdMicros => {
+  const { box } = mount([{ ...leadResult, budget: { ...leadBudget, caps: { ...leadBudget.caps, usdMicros } } }])
+  expect(box.textContent).not.toMatch(/I spent|workers reported|\$/)
 })
 it('keeps a settled result judged against its own plan once a later goal has its own contract', () => {
   const box = document.createElement('div'); document.body.append(box); const root = createRoot(box)
@@ -290,12 +285,13 @@ it('omits the project separator when an allowance has no matching scope', () => 
   expect(format).toBeTypeOf('function')
   expect(format(leadBudget.caps)).toBe('Up to $5.00 · 4 rounds')
 })
-it('says no spending limit rather than printing the ceiling that stands for Off', () => {
+it('shows only rounds and project on an uncapped plan', () => {
   const cards = modules['./LeadCards.tsx'] as any, max = LEAD_LIMITS.maxUsdMicros
-  expect(cards.leadAllowance({ usdMicros: max, rounds: 4 })).toBe('No spending limit · 4 rounds')
+  expect(cards.leadAllowance({ usdMicros: max, rounds: 4 })).toBe('Up to 4 rounds')
+  expect(cards.leadAllowance({ usdMicros: max, rounds: 4 }, undefined, true)).toBe('Up to 4 rounds')
   expect(cards.budgetQuestion({ usdMicros: 5_000_000, rounds: 4 }, { usdMicros: max, rounds: 4 })).toBe('Raise the allowance from $5.00 to no limit?')
   const { box } = mount([{ ...leadPlan, contract: { ...leadPlan.contract, caps: { usdMicros: max, rounds: 4 } } }])
-  expect(box.textContent).toContain('No spending limit · 4 rounds')
+  expect(box.textContent).toContain('Up to 4 rounds')
   expect(box.textContent).not.toContain('$1,000,000')
 })
 
