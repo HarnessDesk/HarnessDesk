@@ -148,6 +148,42 @@ test('no change makes an agent ask less, whatever its other settings already sta
   assert.equal((await kept()).approvals, 'all')
 })
 
+test('a permission the person saved outlasts a model that cannot take it, whether the control is gone or only off', async t => {
+  const { host, agent, assistant } = await rig(t)
+  const saved = async (values: object) => { await host.call('app/state/set', { patch: { draftValues: { tuned: values } } }) }
+  const kept = async () => ((await host.call('app/state/get', {}) as any)['draftValues']).tuned
+  const setter = await assistant({ settings: true })
+  const set = (values: object) => setter.call('client/agent/set', { runtime: 'tuned', set: values })
+  for (const model of ['locked', 'narrow']) {
+    await saved({ approvals: 'all' })
+    ok(await set({ model }))
+    assert.deepEqual(await kept(), { model, approvals: 'all' }, model)
+    ok(await set({ effort: 'high' }))
+    assert.deepEqual(await kept(), { model, effort: 'high', approvals: 'all' }, model)
+    assert.equal(ok(await set({ model: 'small' })).options.find((one: any) => one.id === 'approvals').value, 'all')
+  }
+  // Back from a model without the control, to one that will not take the saved choice: judged by that choice.
+  await saved({ model: 'bare', approvals: 'all' })
+  agent.reading = async () => {}
+  assert.match((await set({ model: 'stubborn' })).error?.message ?? '', /also let the agent do more/)
+  assert.deepEqual(await kept(), { model: 'bare', approvals: 'all' })
+})
+
+test('Change settings taken away while the agent is being asked: nothing is saved', async t => {
+  const { host, agent, assistant } = await rig(t)
+  const setter = await assistant({ settings: true })
+  const held = async () => ((await host.call('app/state/get', {}) as any)['draftValues'])?.tuned
+  const before = await held()
+  agent.reading = async values => {
+    if (values['model'] !== 'large') return
+    agent.reading = null
+    await host.call('assistants/update', { id: (await host.call('assistants/state', {})).assistants[0]!.id, permission: 'settings', allowed: false })
+  }
+  const late = await setter.call('client/agent/set', { runtime: 'tuned', set: { model: 'large' } })
+  assert.equal(late.error?.code, 'assistantNotAllowed', JSON.stringify(late))
+  assert.deepEqual(await held(), before)
+})
+
 test('a change never writes over a newer one, and is not made for an assistant that left', async t => {
   const { host, agent, assistant } = await rig(t)
   const kept = async () => ((await host.call('app/state/get', {}) as any)['draftValues'])?.tuned

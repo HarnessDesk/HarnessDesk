@@ -162,17 +162,25 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
     assert.equal((await starts(h.host)).started, 1)
   })
 
-  await t.test('an edited copy of a Flow is refused, and the refused start gives its slot back', async () => {
+  await t.test('a Flow is named, never read from a file the assistant points at, and nothing is counted', async () => {
     const before = await starts(h.host)
     await h.host.call('app/mcpStarts/set', { revision: before.revision, dailyStarts: 2 })
     const edited = join(r.directory, 'edited.yml')
     await writeFile(edited, SAVED.replace('name: MCP proof', 'name: Edited proof'))
-    const refused = await server.tool('flow_start', { flow: edited, project: r.repo.dir })
-    assert.equal(refused.isError, true)
-    assert.match(text(refused), /^exit 4: mcpUnsavedFlow: /)
+    for (const flow of [edited, `@${edited}`, './edited.yml', '-']) {
+      for (const name of ['flow_start', 'flow_preview']) {
+        // Refused by the tool's own schema, or by the command.
+        const refused = await server.request('tools/call', { name, arguments: { flow, project: r.repo.dir } })
+        assert.ok(refused.error ?? refused.result?.isError, `${name} ${flow}: ${JSON.stringify(refused)}`)
+        assert.doesNotMatch(JSON.stringify(refused), /Edited proof/, `${name} ${flow}`)
+      }
+    }
+    // A sentence that begins like a file's name on the command line is only a sentence.
+    const task = await server.tool('run_start', { seat: 'nobody', cwd: r.repo.dir, task: `@${edited}` })
+    assert.equal(task.isError, true)
+    assert.doesNotMatch(text(task), /Edited proof/)
     const after = await starts(h.host)
-    assert.equal(after.started, 1, 'the refused start was refunded')
-    assert.equal(after.remaining, 1)
+    assert.deepEqual([after.started, after.remaining], [1, 1])
   })
 
   await t.test('a card is the person\'s to answer, whatever command-line clients may do', async () => {

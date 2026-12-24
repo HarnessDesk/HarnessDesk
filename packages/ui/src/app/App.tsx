@@ -139,12 +139,9 @@ export const App = () => {
   // `true` opens the sign-in page where it thinks best; a runtime id pins it.
   const [signInOpen, setSignInOpen] = useState<boolean | RuntimeId>(false)
   const [installAsked, setInstallAsked] = useState<{ readonly id: string; readonly source: string } | null>(null)
-  const [projectAsked, setProjectAsked] = useState<string | null>(null)
   useAssistantPage(useCallback(page => {
     if (page.page === 'signIn') setSignInOpen(page.runtime)
-    else if (page.page === 'installPlugin') setInstallAsked(page)
-    // The folder a person is reading about never changes under the button. The assistant can ask for the other one again.
-    else setProjectAsked(current => current ?? page.path)
+    else setInstallAsked(page)
   }, []))
   const [paletteOpen, setPaletteOpen] = useState(false)
   const openPage = useCallback((target: PageDestination) => store.openDestination(target), [store])
@@ -671,6 +668,7 @@ export const App = () => {
       )}
       <PhoneAsk />
       <AssistantAsk />
+      <AssistantProject />
       <Toaster theme={theme} />
       {foldersOpen && <FolderPicker onChoose={path => store.openWorkspace(path, folderChoice.current?.options)} onClose={(chosen = false) => {
         setFoldersOpen(false)
@@ -748,7 +746,6 @@ export const App = () => {
         />
       )}
       {installAsked && <InstallPlugin key={installAsked.id} suggested={installAsked.source} reason={ASSISTANT_INSTALL} onClose={() => setInstallAsked(null)} />}
-      {projectAsked && <AssistantProject path={projectAsked} onClose={() => setProjectAsked(null)} />}
       <ShellOutlets activeOwner={frameOwner} hostOwner={pageActive?'work':undefined} />
     </div></ShellHostsProvider></TopBarProvider>
     </ShellProvider>

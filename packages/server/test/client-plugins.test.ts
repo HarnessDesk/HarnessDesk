@@ -7,6 +7,7 @@ import { ExtensionKernel, type HarnessPlugin } from '@harnessdesk/cordis-host'
 import { builtinPlugins } from '@harnessdesk/plugins'
 import type { PluginManifest } from '@harnessdesk/cordis-host'
 
+import { holdsSecret } from '../src/assistant-screen.js'
 import { openClientDoor } from '../src/client-door.js'
 import { allowAssistant, Peer } from './fixtures/door-peer.js'
 import { silent, start, stop } from './fixtures/harness.js'
@@ -106,7 +107,7 @@ test('a tool runs in the project named, or the one the window has open, and nowh
 
 test('a built-in tool names a file that holds credentials and never passes on what is in it', async t => {
   const { assistant, use, first } = await rig(t)
-  const secret = 'password = "example-placeholder-value"'
+  const secret = 'password = "example-placeholder-value"' // hd-secrets-ok: made up
   await writeFile(join(first.path, '.env'), 'WORD=kept-at-home\n')
   await writeFile(join(first.path, 'settings.txt'), `colour = blue\n${secret}\n`)
   await symlink('.env', join(first.path, 'plain.txt'))
@@ -119,9 +120,64 @@ test('a built-in tool names a file that holds credentials and never passes on wh
   assert.match(ok(await use(worker, 'files', 'list_directory', { path: '.' })).text, /\.env/)
   const found = ok(await use(worker, 'search', 'search_text', { pattern: 'colour|password|kept' })).text
   assert.match(found, /colour = green/); assert.doesNotMatch(found, /example-placeholder|kept-at-home/)
+  // One the search itself does reach, unlike a hidden file.
+  await writeFile(join(first.path, 'credentials.json'), '{ "word": "kept-in-plain-sight" }\n')
+  assert.match(ok(await use(worker, 'search', 'search_text', { pattern: 'colour = green' })).text, /settings\.txt/)
+  assert.doesNotMatch(ok(await use(worker, 'search', 'search_text', { pattern: 'kept-in-plain-sight' })).text, /kept-in/)
   const diff = ok(await use(worker, 'git', 'git_diff')).text
   assert.match(diff, /first, again/); assert.match(diff, /Changes in 2 files left out/)
   assert.doesNotMatch(diff, /example-placeholder|kept-at-home/)
+})
+
+test('what reads like a credential is one, in each way a file writes it, and what only names one is not', () => {
+  const key = '-----BEGIN PRIVATE KEY-----\nMIIEexample\n-----END PRIVATE KEY-----' // hd-secrets-ok: made up
+  for (const [text, settings] of [
+    [key], ['-----BEGIN OPENSSH PRIVATE KEY-----'], ['DB_PASSWORD=swordfish'], ['dbPassword = hunter2-again'], ['"password": "swordfish"'], ["apiKey: 'swordfish'"], // hd-secrets-ok: made up
+    ['"client_secret" : "swordfish"'], ['access_token=swordfish'], ['postgres://jane:swordfish@db.example.com/app'], ['passphrase: correct-horse-7'], ['auth_token: 1234567890'],
+    ['password: swordfish', true], ['  db_password: swordfish  ', true], ['secret = "two words"', true], ['password = swordfish', true], ['# password: swordfish', true], ['password: correct horse battery', true],
+  ] as const) assert.equal(holdsSecret(text, settings), true, text)
+  for (const [text, settings] of [
+    ['password'], ['Forgot your password?'], ['Password: required'], ['token: string'], ['if (password.length > 8)'], ['nextPageToken: "abc123"'],
+    ['password: ""'], ['password: "***"'], ['DB_PASSWORD=${DB_PASSWORD}'], ['DB_PASSWORD=$DB_PASSWORD'], ['token: ${{ secrets.TOKEN }}', true], ['password: <your password>', true], ['password:', true], ['password: null', true],
+    ['# Put into the secret: its own text, or a file', true], ['trackToken = (size: string)'],
+    ['postgres://jane:${PASSWORD}@db.example.com/app'], ['https://example.com:8080/a@b'], ['label: "Enter a password: it is kept here"'], ['-----BEGIN PUBLIC KEY-----'], ['-----BEGIN CERTIFICATE-----'],
+  ] as const) assert.equal(holdsSecret(text, settings), false, text)
+})
+
+test('each way of writing a credential is left out of a file, a search and a change', async t => {
+  const { assistant, use, first } = await rig(t)
+  const key = '-----BEGIN PRIVATE KEY-----\nMIIEfirstline\nMIIEsecondline\n-----END PRIVATE KEY-----' // hd-secrets-ok: made up
+  const files = { 'deploy.yaml': 'colour: blue\npassword: swordfish', 'app.ts': 'colour(1)\nconst dbPassword = "swordfish"', 'link.md': 'colour\npostgres://jane:swordfish@db.example.com/app', 'signing.txt': `colour\n${key}` }
+  for (const name of Object.keys(files)) await writeFile(join(first.path, name), 'nothing yet\n')
+  first.git('add', '.'); first.git('commit', '-qm', 'Files')
+  for (const [name, text] of Object.entries(files)) await writeFile(join(first.path, name), `${text}\n`)
+  const worker = await assistant({ start: true })
+  for (const name of Object.keys(files)) no(await use(worker, 'files', 'read_file', { path: name }), /does not pass it on/)
+  const found = ok(await use(worker, 'search', 'search_text', { pattern: 'colour|swordfish|MIIE' })).text
+  assert.match(found, /deploy\.yaml:1:colour: blue/); assert.match(found, /app\.ts:1:/)
+  // Every line of a key's file stays: one line of a key says nothing about itself.
+  assert.doesNotMatch(found, /swordfish|MIIE|signing\.txt/); assert.match(found, /left out/)
+  const diff = ok(await use(worker, 'git', 'git_diff')).text
+  assert.match(diff, /deploy\.yaml/); assert.doesNotMatch(diff, /swordfish|MIIE/)
+  // Git's own lines, and what people wrote elsewhere, line by line.
+  first.git('commit', '-qam', 'Set password=swordfish'); first.git('commit', '-q', '--allow-empty', '-m', 'And the end')
+  const log = ok(await use(worker, 'git', 'git_log')).text
+  assert.match(log, /And the end/); assert.match(log, /1 line left out/); assert.doesNotMatch(log, /swordfish/)
+})
+
+test('a tool with no project named works in the folder the window has in front, not above it', async t => {
+  const { host, assistant, use, first } = await rig(t)
+  const inside = join(first.path, 'inside')
+  await mkdir(inside); await writeFile(join(inside, 'notes.txt'), 'inside')
+  await host.call('workspace/open', { path: inside })
+  const worker = await assistant({ start: true })
+  const at = ok(await use(worker, 'files', 'read_file', { path: 'notes.txt' }))
+  assert.equal(at.project, inside); assert.match(at.text, /inside/)
+  assert.equal(ok(await use(worker, 'greeter', 'where')).text, inside)
+  const named = ok(await use(worker, 'files', 'read_file', { path: 'notes.txt' }, first.path))
+  assert.equal(named.project, first.path); assert.match(named.text, /first/)
+  // The repository is open too, so Git may answer, for all of it.
+  assert.match(ok(await use(worker, 'git', 'git_log')).text, /The first one/)
 })
 
 test('a folder opened inside a repository is the project, and the rest of the repository is not', async t => {
@@ -180,13 +236,20 @@ test('what a tool answers comes back, a failure is a failure, and a long answer 
 })
 
 test('an assistant turns a plugin on and off, but not one that checks what agents do', async t => {
-  const { assistant, use, kernel } = await rig(t)
+  const { host, assistant, use, kernel, ran } = await rig(t)
   const worker = await assistant({ start: true }), manager = await assistant({ settings: true })
   no(await worker.call('client/plugin/set', { plugin: 'greeter', enabled: false }), /./, 'assistantNotAllowed')
   const off = ok(await manager.call('client/plugin/set', { plugin: 'greeter', enabled: false }))
   assert.deepEqual([off.enabled, off.tools], [false, []])
   no(await use(worker, 'greeter', 'greet', { who: 'Jane' }), /is turned off/)
   assert.equal(ok(await manager.call('client/plugin/set', { plugin: 'greeter', enabled: true })).tools.length, 6)
+  // Taken away while the request is on its way: nothing is turned off, and nothing runs.
+  for (const { method, params } of [
+    { method: 'client/plugin/set', params: { plugin: 'greeter', enabled: false } }, { method: 'client/plugin/use', params: { plugin: 'greeter', tool: 'greet', arguments: { who: 'Jane' } } },
+  ] as const) {
+    await assert.rejects(host.call(method, params as never, undefined, () => { throw Object.assign(new Error('Taken away.'), { wireCode: 'assistantNotAllowed' }) }), /Taken away/)
+  }
+  assert.deepEqual([kernel.plugins().find(one => one.identity.id === 'greeter')?.enabled, ran], [true, []])
   for (const plugin of ['checker', 'guardrails']) {
     no(await manager.call('client/plugin/set', { plugin, enabled: false }), /the person turns it off/)
     assert.equal(kernel.plugins().find(one => one.identity.id === plugin)?.enabled, true)

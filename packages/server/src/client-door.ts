@@ -344,7 +344,8 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
       })
       // Taking Read away, or removing the assistant, ends what it has open.
       const detachAssistants = options.host.assistants.onChange(() => {
-        if (assistant !== null && !options.host.assistants.may(assistant).look) ws.close(1008, 'assistant-not-allowed')
+        if (assistant === null || options.host.assistants.may(assistant).look) return
+        lifetime.abort(); ws.close(1008, 'assistant-not-allowed')
       })
       const lifetime = new AbortController()
       ws.on('message', raw => enqueue(async () => {
@@ -457,13 +458,21 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
           return
         }
         let request = parsed.params
-        if (assistant !== null) {
-          try { request = await holdAssistant(options.host.assistantGround, parsed.method as ClientMethodName, parsed.params as never) }
-          catch (error) { refuse(id, method, wireCodeOf(error) ?? 'methodFailed', error instanceof Error ? error.message : String(error)); return }
-          // Looking at the folder takes a moment; a permission taken away in it still wins, and so does a client that left.
-          if (lifetime.signal.aborted) return
+        /** What let the request in, asked again: the person can take a permission back while it is on its way. */
+        const stillAllowed = assistant === null ? undefined : () => {
+          if (lifetime.signal.aborted) throw Object.assign(new Error('The assistant left before this was done.'), { wireCode: 'refused' })
           if (clientRefusal(method, hello, effectiveTiers(assistant), params) !== null) {
-            refuse(id, method, 'assistantNotAllowed', `The person has just changed what this assistant may do. ${NOT_THE_COMMAND_LINE}`); return
+            throw Object.assign(new Error(`The person has just changed what this assistant may do. ${NOT_THE_COMMAND_LINE}`), { wireCode: 'assistantNotAllowed' })
+          }
+        }
+        if (assistant !== null) {
+          try {
+            request = await holdAssistant(options.host.assistantGround, parsed.method as ClientMethodName, parsed.params as never)
+            // Looking at the folder takes a moment; a permission taken away in it still wins, and so does a client that left.
+            stillAllowed!()
+          } catch (error) {
+            if (!lifetime.signal.aborted) refuse(id, method, wireCodeOf(error) ?? 'methodFailed', error instanceof Error ? error.message : String(error))
+            return
           }
         }
         try {
@@ -549,10 +558,12 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
               ? await filterAllowed(await options.host.call('goal/list', request as HostParams<'goal/list'>), goalRequest)
               : parsed.method === 'flow/executions'
               ? await filterAllowed(await options.host.call('flow/executions', request as HostParams<'flow/executions'>), runRequest)
-              : parsed.method === 'flow/start-goal' && assistant !== null
-              ? await options.host.clientStart(request as HostParams<'flow/start-goal'>, who.client)
-              : parsed.method === 'brief/start' && assistant !== null
-              ? await options.host.clientBriefStart(request as HostParams<'brief/start'>)
+              : parsed.method === 'flow/start-goal' && stillAllowed
+              ? await options.host.clientStart(request as HostParams<'flow/start-goal'>, who.client, stillAllowed)
+              : parsed.method === 'brief/start' && stillAllowed
+              ? await options.host.clientBriefStart(request as HostParams<'brief/start'>, stillAllowed)
+              : parsed.method === 'workspace/open' && stillAllowed
+              ? await options.host.clientProject((request as HostParams<'workspace/open'>).path)
               // Any other start through this door says it came from the command line; the Lead's door stamps nothing.
               : parsed.method === 'flow/start-goal' && !policy
               ? await options.host.clientFlowStart(request as HostParams<'flow/start-goal'>, who.client, 'cli')
@@ -560,7 +571,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
               ? await options.host.clientIntent(request as HostParams<'team/intent'>, who.client, who.surface)
               : parsed.method === 'flow/preview' && policy?.preview
               ? await policy.preview(request as HostParams<'flow/preview'>)
-              : await options.host.call(parsed.method, request as never, lifetime.signal)
+              : await options.host.call(parsed.method, request as never, lifetime.signal, stillAllowed)
             send({ id, ok: true, result })
           }
           audit({ kind: 'client/call', method, tier: tier!, outcome: 'ok' })

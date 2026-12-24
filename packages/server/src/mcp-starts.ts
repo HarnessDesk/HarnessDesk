@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { open, readFile, rename, rm } from 'node:fs/promises'
+import { copyFile, open, readFile, rename, rm } from 'node:fs/promises'
 
 import { MCP_DAILY_STARTS_DEFAULT, MCP_DAILY_STARTS_MAX, type McpStartsView } from '@harnessdesk/protocol'
 
@@ -46,11 +46,14 @@ export const localDay = (ms: number): string => {
 
 const systemClock: McpStartsClock = { now: () => Date.now(), localDay }
 const coded = (message: string, code: string): Error => Object.assign(new Error(message), { code })
+const NEWER_FILE = 'A newer HarnessDesk counts today’s starts, and this one cannot read its count, so assistants start nothing. The person can update HarnessDesk.'
 
 export class McpStarts {
   readonly #path: string
   readonly #clock: McpStartsClock
   #state: McpStartsState | null = null
+  /** The file is a newer desk's. It is left as it is, and nothing starts. */
+  #newer = false
   /** Every read and change goes through one chain, so two admissions never see the same count. */
   #chain: Promise<unknown> = Promise.resolve()
 
@@ -65,6 +68,7 @@ export class McpStarts {
 
   set(revision: number, dailyStarts: number): Promise<McpStartsView> {
     return this.#transact(state => {
+      if (this.#newer) throw Object.assign(new Error(NEWER_FILE), { wireCode: 'refused' })
       if (revision !== state.revision) throw coded('This number changed. Read it again before saving.', 'HD_MCP_STARTS_STALE')
       if (!Number.isSafeInteger(dailyStarts) || dailyStarts < 1 || dailyStarts > MCP_DAILY_STARTS_MAX) {
         throw Object.assign(new Error(`Starts a day must be a whole number from 1 to ${MCP_DAILY_STARTS_MAX}.`), { wireCode: 'badRequest' })
@@ -77,6 +81,7 @@ export class McpStarts {
 
   admit(now = this.#clock.now()): Promise<McpAdmission> {
     return this.#transact<McpAdmission>(state => {
+      if (this.#newer) return { next: null, value: { ok: false, code: 'mcpDailyCap', detail: NEWER_FILE } }
       if (state.started >= state.dailyStarts) {
         return { next: null, value: { ok: false, code: 'mcpDailyCap', detail: `Today's ${state.dailyStarts} starts from assistants are used. They reset at midnight.` } }
       }
@@ -103,7 +108,7 @@ export class McpStarts {
       // A new local day starts the count again. A clock set back keeps the
       // stored day and its count, so changing the clock cannot reset the cap.
       const today = this.#clock.localDay(at)
-      const current = today > loaded.day ? { ...loaded, day: today, started: 0 } : loaded
+      const current = today > loaded.day && !this.#newer ? { ...loaded, day: today, started: 0 } : loaded
       this.#state = current
       const { next, value } = change(current)
       if (next) {
@@ -119,7 +124,7 @@ export class McpStarts {
   async #load(now: number): Promise<McpStartsState> {
     const fresh: McpStartsState = { version: 1, revision: 0, dailyStarts: MCP_DAILY_STARTS_DEFAULT, day: this.#clock.localDay(now), started: 0 }
     // How much of today a file that cannot be read had used is not known, so today counts as used. The number, set again, lets work start.
-    const unknown: McpStartsState = { ...fresh, started: fresh.dailyStarts }
+    const used: McpStartsState = { ...fresh, started: fresh.dailyStarts }
     let text: string
     try { text = await readFile(this.#path, 'utf8') }
     catch (error) {
@@ -128,7 +133,8 @@ export class McpStarts {
     }
     // An earlier desk's file also held a switch; the number and the day's count still stand.
     try {
-      const raw = JSON.parse(text) as Partial<McpStartsState>
+      const raw = JSON.parse(text) as Partial<Record<keyof McpStartsState, unknown>>
+      if (Number.isSafeInteger(raw.version) && (raw.version as number) > 1) { this.#newer = true; return used }
       const integer = (value: unknown, minimum: number, maximum = Number.MAX_SAFE_INTEGER): value is number =>
         Number.isSafeInteger(value) && (value as number) >= minimum && (value as number) <= maximum
       if (raw.version === 1 && integer(raw.revision, 0) && integer(raw.dailyStarts, 1, MCP_DAILY_STARTS_MAX) &&
@@ -137,7 +143,10 @@ export class McpStarts {
         return { version: 1, revision: raw.revision, dailyStarts: raw.revision === 0 ? MCP_DAILY_STARTS_DEFAULT : raw.dailyStarts, day: raw.day, started: raw.started }
       }
     } catch { /* said below: today counts as used */ }
-    return unknown
+    // Kept beside it, and today said as used in its place, once: read as damaged again at every launch, no day would ever be a new one.
+    await copyFile(this.#path, `${this.#path}.corrupt-${now}`)
+    await this.#write(used)
+    return used
   }
 
   async #write(state: McpStartsState): Promise<void> {

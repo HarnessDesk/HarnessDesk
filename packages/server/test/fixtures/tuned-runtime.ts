@@ -1,4 +1,4 @@
-import { runtimeId, sessionId, type AccountStatus, type ConfigOption, type OptionValue, type RuntimeInfo, type SessionOptions } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, type AccountStatus, type ConfigOption, type OptionValue, type RuntimeInfo, type SessionOptions, type UserContent } from '@harnessdesk/protocol'
 
 import { FakeRuntime, FakeSession } from './fake-runtime.js'
 
@@ -7,16 +7,18 @@ export type Values = Readonly<Record<string, OptionValue>>
 /** Every kind of control an assistant meets: ones it may set, one it may only make more careful, and one nobody has placed. */
 export const controls = (values: Values = {}): readonly ConfigOption[] => {
   const model = String(values['model'] ?? 'small')
+  // What the person saved, on every model but the one that keeps to its own.
+  const approvals = model === 'stubborn' ? 'some' : String(values['approvals'] ?? (model === 'wide' ? 'never' : 'some'))
   return ([
     { id: 'model', type: 'select', category: 'model', label: 'Model', currentValue: model,
-      choices: [{ value: 'small', label: 'Small' }, { value: 'large', label: 'Large' }, { value: 'wide', label: 'Wide' }, { value: 'bare', label: 'Bare' }, { value: 'gone', label: 'Gone', disabled: 'Not on this plan.' }] },
+      choices: [{ value: 'small', label: 'Small' }, { value: 'large', label: 'Large' }, { value: 'wide', label: 'Wide' }, { value: 'bare', label: 'Bare' }, { value: 'locked', label: 'Locked' }, { value: 'narrow', label: 'Narrow' }, { value: 'stubborn', label: 'Stubborn' }, { value: 'gone', label: 'Gone', disabled: 'Not on this plan.' }] },
     { id: 'effort', type: 'select', category: 'thought_level', label: 'Reasoning', currentValue: String(values['effort'] ?? 'medium'),
       choices: [{ value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'endless', label: 'Endless', risk: 'elevated' }] },
     { id: 'fast', type: 'boolean', category: '_speed', label: 'Fast', currentValue: values['fast'] === true },
     // The wide model stands on the choice that never asks, as one an agent ties to an account's own policy would.
-    { id: 'approvals', type: 'select', category: '_permissions', label: 'Approvals', currentValue: String(values['approvals'] ?? (model === 'wide' ? 'never' : 'some')),
+    { id: 'approvals', type: 'select', category: '_permissions', label: 'Approvals', currentValue: approvals, ...(model === 'locked' ? { disabled: 'This model sets its own.' } : {}),
       carefulOrder: ['all', 'some', 'never'],
-      choices: [{ value: 'all', label: 'Ask for everything' }, { value: 'some', label: 'Agent decides' }, { value: 'never', label: 'Never ask', risk: 'high' }] },
+      choices: [{ value: 'all', label: 'Ask for everything', ...(model === 'narrow' ? { disabled: 'Not with this model.' } : {}) }, { value: 'some', label: 'Agent decides' }, { value: 'never', label: 'Never ask', risk: 'high' }] },
     { id: 'voice', type: 'select', category: 'other', label: 'Voice', currentValue: String(values['voice'] ?? 'plain'),
       choices: [{ value: 'plain', label: 'Plain' }, { value: 'loud', label: 'Loud' }] },
     // The bare model has no approvals to set.
@@ -27,7 +29,10 @@ class TunedSession extends FakeSession {
   constructor(host: TunedFake, id: FakeSession['id'], cwd: string, private readonly tuned: Record<string, OptionValue>) {
     super(host, id, { cwd, model: String(tuned['model'] ?? 'small') }, { model: 'fake-1', tone: 'plain', uppercase: false })
   }
+  /** Every message that reached the agent. */
+  readonly sent: (readonly UserContent[])[] = []
   override options(): readonly ConfigOption[] { return controls(this.tuned) }
+  override async send(input: readonly UserContent[], options?: Parameters<FakeSession['send']>[1]) { this.sent.push(input); return await super.send(input, options) }
   override async setOption(id: string, value: OptionValue): Promise<void> { this.tuned[id] = value }
 }
 

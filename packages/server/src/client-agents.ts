@@ -10,6 +10,7 @@ import { readRuntimeAccount } from './account-reads.js'
 import type { HostContext } from './methods/context.js'
 import { runtimeMethods } from './methods/runtimes.js'
 import { deskPhoneProjectRoots } from './phone-work.js'
+import { savedWorkspaceFolder } from './state.js'
 
 /**
  * The desk's agents and projects as another program sees them through the
@@ -113,21 +114,29 @@ export const standsWide = (options: readonly ConfigOption[]): boolean => options
   ? option.category === '_permissions' && option.currentValue
   : option.choices.some(choice => choice.value === option.currentValue && choice.risk !== undefined))
 
+/** Whether the agent has this choice to give: a model can lack a control, or turn it or one of its choices off. */
+const takes = (options: readonly ConfigOption[], id: string, value: OptionValue): boolean => {
+  const option = findOption(options, id)
+  return option !== undefined && !option.disabled && (option.type === 'boolean' || option.choices.some(choice => choice.value === value && !choice.disabled))
+}
+
 /**
  * Whether what the agent may do grew on any one control, whatever the others
  * stand on. `asked` is the control being set, whose own value was judged by
- * `refuseAssistantOption`. A permission that moved to a value nobody ranks is
- * not known to be as careful, so it counts.
+ * `refuseAssistantOption`. A control that could not hold the person's saved
+ * choice before is compared with that choice. A permission that moved to a
+ * value nobody ranks is not known to be as careful, so it counts.
  */
-const widened = (before: readonly ConfigOption[], after: readonly ConfigOption[], asked: string): boolean => after.some(option => {
+const widened = (before: readonly ConfigOption[], after: readonly ConfigOption[], asked: string, stored: Readonly<Record<string, OptionValue>>): boolean => after.some(option => {
   if (option.id === asked) return false
-  const was = findOption(before, option.id)
-  if (option.currentValue === was?.currentValue) return false
+  const saved = stored[option.id]
+  const was = saved !== undefined && !takes(before, option.id, saved) ? saved : findOption(before, option.id)?.currentValue
+  if (option.currentValue === was) return false
   if (option.type === 'boolean') return option.category === '_permissions' && option.currentValue
   if (option.choices.some(choice => choice.value === option.currentValue && choice.risk !== undefined)) return true
-  if (option.category !== '_permissions' || !was) return false
+  if (option.category !== '_permissions' || was === undefined) return false
   const order = option.carefulOrder ?? []
-  const [from, to] = [order.indexOf(String(was.currentValue)), order.indexOf(option.currentValue)]
+  const [from, to] = [order.indexOf(String(was)), order.indexOf(option.currentValue)]
   return from < 0 || to < 0 || to > from
 })
 
@@ -139,10 +148,8 @@ const modelFirst = (values: Readonly<Record<string, OptionValue>>, options: read
 
 /** The values the agent's own answer agrees with. One that declares nothing has refused nothing. */
 const agreed = (values: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[]): Record<string, OptionValue> =>
-  options.length === 0 ? { ...values } : Object.fromEntries(Object.entries(values).filter(([id, value]) => {
-    const option = findOption(options, id)
-    return option?.currentValue === value && !option.disabled && (option.type === 'boolean' || option.choices.some(choice => choice.value === value && !choice.disabled))
-  }))
+  options.length === 0 ? { ...values } : Object.fromEntries(Object.entries(values).filter(([id, value]) =>
+    findOption(options, id)?.currentValue === value && takes(options, id, value)))
 
 const defaultsReader = (ctx: HostContext, runtime: RuntimeId) => {
   const cwd = deskPhoneProjectRoots(ctx.state)[0]
@@ -158,17 +165,17 @@ async function starting(ctx: HostContext, runtime: AgentRuntime) {
   const declared = await read({})
   const stored = savedDefaults(ctx, runtime.info.id)
   const saved = modelFirst(stored, declared)
-  // What the person let this agent do. A model without the control says nothing about it, and the choice is kept for the ones that have it.
+  // What the person let this agent do. A model without the control, or with it turned off, says nothing about it, and the choice is kept for the ones that have it.
   const permission = (options: readonly ConfigOption[], id: string) =>
     [options, declared].map(one => findOption(one, id)).find(Boolean)?.category === '_permissions' || !findOption(declared, id)
   const kept = (values: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[], before: readonly ConfigOption[] = declared) => ({
-    ...Object.fromEntries(Object.entries(stored).filter(([id]) => !findOption(options, id) && permission(before, id))), ...agreed(values, options),
+    ...Object.fromEntries(Object.entries(stored).filter(([id, value]) => !takes(options, id, value) && permission(before, id))), ...agreed(values, options),
   })
   if (Object.keys(saved).length === 0) return { read, stored, kept, values: saved, options: declared, whole: true }
   // A saved choice the agent no longer takes must not hide the rest, and least of all what it may do.
   const careful = Object.fromEntries(Object.entries(saved).filter(([id]) => findOption(declared, id)?.category === '_permissions'))
   const options = await read(saved).catch(() => null) ?? await read(careful).catch(() => null)
-  const held = options !== null && Object.entries(careful).every(([id, value]) => { const option = findOption(options, id); return !option || option.currentValue === value })
+  const held = options !== null && Object.entries(careful).every(([id, value]) => !takes(options, id, value) || findOption(options, id)!.currentValue === value)
   return { read, stored, kept, values: kept(saved, options ?? declared), options: options ?? declared, whole: held }
 }
 
@@ -220,13 +227,13 @@ async function changeAgent(ctx: HostContext, runtime: AgentRuntime, params: { re
       !Object.hasOwn(wanted, one) && !(profiled && findOption(next, one)?.category === 'model')))
     if (Object.keys(recommended).length > 0) next = await read(modelFirst({ ...recommended, ...wanted }, next))
     if (next.length > 0 && findOption(next, optionId)?.currentValue !== value) return refused(`${name} did not take that value for ${option.label}.`)
-    if (widened(options, next, option.id)) return refused(`${option.label}: changing it would also let the agent do more, so the person changes it in HarnessDesk.`)
+    if (widened(options, next, option.id, stored)) return refused(`${option.label}: changing it would also let the agent do more, so the person changes it in HarnessDesk.`)
     values = kept(wanted, next, options)
     options = next
   }
   // The person's own choice, made while the agent was asked, is the newer one.
   if (JSON.stringify(savedDefaults(ctx, id)) !== JSON.stringify(stored)) return refused(`The person has just changed ${name}’s settings in HarnessDesk. Read them again first.`)
-  if (ctx.clientSignal?.aborted) return refused('The assistant left before the change was made.')
+  ctx.assistant?.stillAllowed()
   const all = ctx.state.state.preferences['draftValues']
   await ctx.state.setPreferences({ draftValues: { ...(all && typeof all === 'object' && !Array.isArray(all) ? all : {}), [id]: values } })
   ctx.push({ method: 'runtime/defaultsChanged', params: { runtime: id, values } })
@@ -235,7 +242,9 @@ async function changeAgent(ctx: HostContext, runtime: AgentRuntime, params: { re
 
 export function clientProjects(ctx: HostContext): readonly ClientProject[] {
   const offered = new Set(deskPhoneProjectRoots(ctx.state))
-  return ctx.state.state.workspaces.filter(workspace => offered.has(workspace.path))
+  // An assistant is told of the ones it can work in: a home folder opened as a project is not one of them.
+  const reached = ctx.assistant && new Set(ctx.assistant.projects())
+  return ctx.state.state.workspaces.filter(workspace => reached ? reached.has(savedWorkspaceFolder(workspace) ?? workspace.path) : offered.has(workspace.path))
     .map(({ path, name, lastOpenedAt }) => ({ path, name: name || basename(path), lastOpenedAt }))
     .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
 }

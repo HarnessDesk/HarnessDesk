@@ -11841,14 +11841,15 @@ export class AppStore {
   /**
    * Opens a project on the host again without changing the page, as a terminal's explicit choice does: a form open
    * over another destination (a Flow's start in Flows) keeps what the person typed. The host's own scope goes back to
-   * the page's workspace afterwards. The page's own project is opened as `openWorkspace` opens it.
+   * the page's workspace afterwards. The page's own project is opened as `openWorkspace` opens it. With
+   * `expectedFolder`, only the folder a person was shown is opened, and not another put in its place since.
    */
-  async reopenWorkspaceInPlace(path: string): Promise<boolean> {
-    if (path === this.#snapshot.workspace?.path) return this.openWorkspace(path)
+  async reopenWorkspaceInPlace(path: string, expectedFolder?: WorkspaceFolderBinding): Promise<boolean> {
+    if (path === this.#snapshot.workspace?.path) return await this.#selectWorkspace(path, false, expectedFolder) !== null
     this.#workspaceOpensPending += 1
     this.#workspaceReconcileNeeded = true
     try {
-      await this.transport.request('workspace/open', { path })
+      await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}) })
       return true
     } catch (error) {
       this.resultNotice('error', describe(error))

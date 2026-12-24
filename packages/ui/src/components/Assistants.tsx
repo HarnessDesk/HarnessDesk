@@ -101,13 +101,15 @@ export const AssistantAsk = () => {
 /** Said on the install page when an assistant asked for it: the source came from there, and the choice does not. */
 export const ASSISTANT_INSTALL = 'An assistant asked to install this plugin.'
 
-/** Opens a page of the app's own that an assistant asked for, once. What the person does there never reaches the assistant. */
-export const useAssistantPage = (open: (page: AskedPage) => void) => {
+type FolderPage = Extract<AskedPage, { readonly page: 'addProject' }>
+
+/** Opens a page of the app's own that an assistant asked for, once. What the person does there never reaches the assistant. A folder is a question, which `AssistantProject` asks. */
+export const useAssistantPage = (open: (page: Exclude<AskedPage, FolderPage>) => void) => {
   const store = useStore()
   const page = useSyncExternalStore(store.assistants.subscribe, () => store.assistants.state.page)
   const opened = useRef<string | null>(null)
   useEffect(() => {
-    if (!page || opened.current === page.id) return
+    if (!page || page.page === 'addProject' || opened.current === page.id) return
     opened.current = page.id
     open(page)
     // Unsaid, the desk forgets the page by itself; this window has already opened it.
@@ -116,17 +118,25 @@ export const useAssistantPage = (open: (page: AskedPage) => void) => {
 }
 
 /** An assistant asked for a folder. Adding it is the person's, because an assistant may work in every project that is open. */
-export const AssistantProject = ({ path, onClose }: { readonly path: string; readonly onClose: () => void }) => {
+export const AssistantProject = () => {
   const store = useStore()
-  const { busy, run } = useAction()
-  const assistants = useSyncExternalStore(store.assistants.subscribe, () => store.assistants.state)
+  const { page, asking } = useSyncExternalStore(store.assistants.subscribe, () => store.assistants.state)
   const phones = useSyncExternalStore(store.phone.subscribe, () => store.phone.state)
-  if (assistants.asking.length > 0 || phones.pending.length > 0) return null
+  if (page?.page !== 'addProject' || asking.length > 0 || phones.pending.length > 0) return null
+  return <ProjectPage key={page.id} page={page} />
+}
+
+const ProjectPage = ({ page: { id, folder } }: { readonly page: FolderPage }) => {
+  const store = useStore()
+  const { busy, error, run } = useAction()
+  // The desk keeps the question until it is answered, in this window or another.
+  const answered = () => store.assistants.pageOpened(id)
   return <ConfirmDialog title="Add this folder as a project?" confirmLabel="Add project" cancelLabel="Don’t add" busy={busy}
-    onConfirm={() => void run(async () => { if (await store.reopenWorkspaceInPlace(path)) onClose() })} onCancel={onClose}>
+    onConfirm={() => void run(async () => { if (await store.reopenWorkspaceInPlace(folder.path, folder)) await answered() })} onCancel={() => void run(answered)}>
     <FormStack>
-      <Text as="p" role="prose"><CodeText as="code" size="inherit">{sanitizeText(path)}</CodeText></Text>
+      <Text as="p" role="prose"><CodeText as="code" size="inherit">{sanitizeText(folder.path)}</CodeText></Text>
       <Text as="p" role="prose">An assistant asked for this folder. Once you add it, the assistants you allow can read it, and work in it if they may start work.</Text>
+      {error && <Banner role="alert" tone="warning">{error}</Banner>}
     </FormStack>
   </ConfirmDialog>
 }
@@ -136,11 +146,13 @@ const AssistantChange = ({ assistant, onClose }: { readonly assistant: Assistant
   const { busy, error, run } = useAction()
   /** Only what was pressed here. The rest stays as the desk has it, which another window can change meanwhile. */
   const [changes, setChanges] = useState<Partial<AssistantMay>>({})
-  const may: AssistantMay = { look: assistant.look, start: assistant.start, settings: assistant.settings, ...changes }
+  // Everything needs Read. Where it was taken away meanwhile, what was pressed on top of it goes with it.
+  const pressed = assistant.look || changes.look ? changes : {}
+  const may: AssistantMay = { look: assistant.look, start: assistant.start, settings: assistant.settings, ...pressed }
   const change = (one: AssistantPermission, allowed: boolean) => setChanges(one === 'look' && !allowed
-    ? { look: false, start: false, settings: false } : { ...changes, [one]: allowed, ...(allowed && !may.look ? { look: true } : {}) })
+    ? { look: false, start: false, settings: false } : { ...pressed, [one]: allowed, ...(allowed && !may.look ? { look: true } : {}) })
   return <Dialog title={sanitizeText(assistant.name)} onClose={onClose} footer={<>
-    <Button disabled={busy} onClick={() => void run(() => store.assistants.set(assistant.id, changes)).then(saved => { if (saved) onClose() })}>Save</Button>
+    <Button disabled={busy} onClick={() => void run(() => store.assistants.set(assistant.id, pressed)).then(saved => { if (saved) onClose() })}>Save</Button>
     <Button variant="quiet" disabled={busy} onClick={onClose}>Cancel</Button>
   </>}>
     <AssistantTicks may={may} busy={busy} onChange={change} />

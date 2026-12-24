@@ -10791,6 +10791,14 @@ before.
 - **A question that grows is a new question.** A page that comes to ask for more
   gets a new id, so a press meant for the narrower one is refused rather than
   applied to words the person had not read.
+- **Allowed is asked again where it matters.** Opening an agent takes seconds, and
+  the person may take a permission away or close the project meanwhile. So a start
+  checks both again right before the agent is opened, the Team is made or the
+  message is sent, gives its count back when the answer is no, and never opens the
+  project again. What has already been sent is stopped by the person, not by this.
+- **A tick is one permission.** Read is needed for the rest, so taking it away
+  takes all of it. Allowing Start work later does not bring Read back: a page that
+  was open before Read was taken away would have done that unseen.
 - **The desk's own agents are refused.** An agent HarnessDesk runs can load the
   same package as the person's assistant, and would start work from inside work.
   The connection states its process, and the desk walks up from it to the agents
@@ -10865,4 +10873,8 @@ the gate every tool passes had no limit to hold it to.
   beside the code. A file that is one is refused, and a line or a change that
   looks like one is left out and counted. A plugin the person installed is not
   screened: it answers under what the person agreed to.
+- **The library is names.** Skills and tool servers belong to the agents and live
+  all over the person's home folder, and a server's settings are where its keys
+  are. An assistant reads what is there and which agents have it; the words of a
+  skill only in an open project, and a server's settings never.
 - **The terminal lists plugins and uses none.** It has no page to be allowed on.

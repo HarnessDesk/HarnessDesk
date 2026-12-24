@@ -2528,7 +2528,9 @@ ten minutes. A task it starts is an ordinary conversation in the sidebar.
 **Add this folder as a project?** opens the same way when an assistant asks for a
 folder outside the open projects (`AssistantProject`). It shows the folder's full
 path and what adding it allows. **Add project** is the only way in: an assistant
-works in the projects open here and adds none by itself.
+works in the projects open here and adds none by itself. The question stays until
+the person answers it, and it is for the folder that was there when it was
+asked: another one put in its place since is not added.
 Asked to install a plugin, the app opens **Install a plugin** the same way, with
 the source filled in and a line saying an assistant asked. Nothing is read until
 Continue, and the person installs it or not. A plugin an assistant turns on or

@@ -17,7 +17,10 @@
  * - `--unattended`: never offered. A start from an MCP client is attended, so
  *   a ceiling a seat cannot hold asks the person rather than being raised;
  * - `--watch` and `--until`: streams with no end, which a tool call cannot be;
- * - `--seats`: adds details to text output; the tool reads JSON.
+ * - `--seats`: adds details to text output; the tool reads JSON;
+ * - `--brief-file` and `--context-file`: this server runs as the person, so a
+ *   path it opened itself would be read before the desk could hold it to the
+ *   open projects. What a tool sends is the text in its call.
  */
 import { FLAG_KEYS } from './cli.js'
 import type { ArgumentDoc, OptionDoc } from './reference.js'
@@ -89,9 +92,8 @@ export const MCP_RUN_WAIT_DEFAULT = 600
 export const MCP_RUN_WAIT_MAX = 3600
 
 /** Flags no tool offers. */
-const DROPPED = new Set(['home', 'json', 'traceWire', 'yes', 'unattended', 'watch', 'until', 'seats'])
+const DROPPED = new Set(['home', 'json', 'traceWire', 'yes', 'unattended', 'watch', 'until', 'seats', 'briefFile', 'contextFile'])
 const LISTS = new Set(['input', 'seat', 'set'])
-const FILES = new Set(['briefFile', 'contextFile'])
 /**
  * What one tool leaves out of its command or insists on. A task's words come in
  * the call, never from a file on the person's machine, and its end is waited for
@@ -209,11 +211,12 @@ function propertyOf(command: CommandLike, slot: Slot): Record<string, unknown> {
     ? command.options.find(option => option.flag === slot.spelling)?.description
     : command.arguments.find(argument => argument.name === slot.key)?.description
   const words = slot.key === 'card' ? 'The whole-number card id, written as a string of digits (for example, "42"). Keep its Team id for follow-up calls.'
-    : command.name === 'flow start' && slot.key === 'flow' ? 'The id of a saved flow in the project, user or built-in catalogue.'
+    : command.name.startsWith('flow ') && slot.key === 'flow' ? 'The id of a saved flow in the project, user or built-in catalogue, as flows lists it.'
+    : slot.key === 'input' ? 'The flow\'s own inputs, each as name=value with the value in full. A flow that takes a brief gets it here, as brief=what to do.'
     : command.name === 'run stop' && slot.key === 'run' ? 'The run id from run_start, flow_start or runs.'
     : command.name === 'connect' && slot.key === 'start' ? 'True when the task will start work: a Flow, a task or a plugin\'s tool.'
     : command.name === 'plugin install' && slot.key === 'source' ? 'An npm package, a Git address, or a folder on this computer as a full path.'
-    : command.name === 'connect' && slot.key === 'settings' ? 'True when the task will change an agent\'s model or options, or turn a plugin on or off.'
+    : command.name === 'connect' && slot.key === 'settings' ? 'True when the task will change an agent\'s model or options, turn a plugin on or off, or bring up the page where the person signs an agent in or installs a plugin.'
     : described
   const description = words === undefined ? {} : { description: words }
   if (!slot.spelling) {
@@ -223,10 +226,9 @@ function propertyOf(command: CommandLike, slot: Slot): Record<string, unknown> {
       : { type: 'string', minLength: 1, maxLength: 4096, pattern: '^[^-]', ...description }
   }
   if (slot.switch) return { type: 'boolean', ...description }
-  if (LISTS.has(slot.key)) return { type: 'array', items: { type: 'string', pattern: '^[^=]+=.+$' }, maxItems: 32, ...description }
+  if (LISTS.has(slot.key)) return { type: 'array', items: { type: 'string', pattern: '^[^=]+=[\\s\\S]+$' }, maxItems: 32, ...description }
   if (slot.key === 'timeout') return { type: 'integer', minimum: 1, maximum: MCP_RUN_WAIT_MAX, description: `${described ?? ''} From an MCP client: ${MCP_RUN_WAIT_DEFAULT} seconds when left out, and at most ${MCP_RUN_WAIT_MAX}.`.trim() }
   if (slot.key === 'kind') return { type: 'string', enum: ['skill', 'mcp'], ...description }
-  if (FILES.has(slot.key)) return { type: 'string', minLength: 1, not: { const: '-' }, ...description }
   return { type: 'string', minLength: 1, maxLength: 4096, ...description }
 }
 

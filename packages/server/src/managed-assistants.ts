@@ -75,14 +75,15 @@ export async function assistantsCommand({ host, io, args }: {
   if (waiting > 0 && !io.interactive) {
     io.write(listed(state.assistants))
     for (const one of state.asking) io.write(`Waiting for your answer: "${plain(one.name)}"\n`)
-    if (folder) io.write(`Waiting for your answer: add the folder ${plain(folder.path)} as a project\n`)
+    if (folder) io.write(`Waiting for your answer: add the folder ${plain(folder.folder.path)} as a project\n`)
     io.write('Run this in a terminal to answer.\n')
     return 0
   }
   for (const ask of state.asking) await answer(host, io, ask)
   if (folder) {
-    const add = yes(await io.ask(`\nAn assistant asked for the folder ${plain(folder.path)}.\nOnce you add it as a project, the assistants you allow can read it, and work in it if they may start work.\n  Add it? [y/N] `))
-    if (add) await host.call('workspace/open', { path: folder.path })
+    const add = yes(await io.ask(`\nAn assistant asked for the folder ${plain(folder.folder.path)}.\nOnce you add it as a project, the assistants you allow can read it, and work in it if they may start work.\n  Add it? [y/N] `))
+    // The folder that stood there when the assistant asked, or none.
+    if (add) await host.call('workspace/open', { path: folder.folder.path, expectedFolder: folder.folder })
     await host.call('assistants/pageOpened', { id: folder.id })
     io.write(add ? 'Added. The assistant can go on when it calls again.\n' : 'Not added.\n')
   }

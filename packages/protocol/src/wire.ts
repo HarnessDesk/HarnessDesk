@@ -3885,11 +3885,11 @@ export interface HostMethods {
   'assistants/state': { params: Record<string, never>; result: AssistantsState }
   /** Window only. The person's answer to one that is waiting. */
   'assistants/answer': { params: { readonly id: string; readonly allow: false } | { readonly id: string; readonly allow: true; readonly start: boolean; readonly settings: boolean }; result: AssistantsState }
-  /** Window only. Changes what one may do. Without Read it may do nothing. */
+  /** Window only. Changes what one may do. Without Read it may do nothing, so more is refused until Read is allowed. */
   'assistants/update': { params: { readonly id: string; readonly permission: AssistantPermission; readonly allowed: boolean }; result: AssistantsState }
   /** Window only. Forgets one: its connections end, and its next call asks as new. */
   'assistants/remove': { params: { readonly id: string }; result: AssistantsState }
-  /** The window has opened the page an assistant asked for, so it is not opened again. */
+  /** Window only. The page an assistant asked for has been opened, or a folder it asked about answered, so it is not shown again. */
   'assistants/pageOpened': { params: { readonly id: string }; result: AssistantsState }
   /** Window only. How many starts assistants may make a day, and today's count; never on the client surface. */
   'app/mcpStarts/get': { params: Record<string, never>; result: McpStartsView }

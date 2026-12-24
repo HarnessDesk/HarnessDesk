@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 
 import { parseClientMessage, ValidationError } from '@harnessdesk/protocol'
@@ -112,22 +112,49 @@ test('two admissions at the same moment, with one start left, admit exactly one'
   assert.equal((await starts.view()).started, 1)
 })
 
-test('a file the desk cannot read gives no starts back today, and an earlier desk\'s switch in it means nothing', async () => {
+test('a file the desk cannot read gives no starts back today, is kept beside the new one, and the next day counts again', async () => {
   const { path, time } = fresh()
-  for (const text of ['{"version":1,"revision":4,"dailyStarts":500,"day":"2026-11-11","started":0}', '{"version":2,"revision":4}', 'nonsense', '']) {
+  for (const text of ['{"version":1,"revision":4,"dailyStarts":500,"day":"2026-11-11","started":0}', 'nonsense', '']) {
     time.set(day('2026-11-11'))
     await writeFile(path, text)
     const starts = new McpStarts(path, time.clock)
     assert.equal((await starts.view()).remaining, 0, text)
     assert.equal((await starts.admit()).ok, false, text)
+    assert.equal(await readFile(`${path}.corrupt-${day('2026-11-11')}`, 'utf8'), text)
+    // Said once: a desk opened again today, or tomorrow, reads what stands in its place.
+    const again = new McpStarts(path, time.clock)
+    assert.equal((await again.view()).remaining, 0, text)
     time.set(day('2026-11-12'))
-    assert.equal((await starts.view()).remaining, 20, 'the next day starts the count again')
+    assert.equal((await again.view()).remaining, 20, 'the next day starts the count again')
+    assert.equal((await new McpStarts(path, time.clock).view()).remaining, 20, 'and for a desk opened then')
+    assert.deepEqual((await readdir(dirname(path))).filter(name => name.includes('.corrupt-')).length, 1)
   }
   // The person can let work start again today, by choosing a number.
   time.set(day('2026-11-11'))
+  await writeFile(path, 'nonsense')
   const starts = new McpStarts(path, time.clock)
   await starts.set(0, 30)
   assert.equal((await starts.admit()).ok, true)
+})
+
+test("an earlier desk's switch in the file means nothing", async () => {
+  const { path, time } = fresh()
   await writeFile(path, '{"version":1,"revision":4,"mayStart":true,"dailyStarts":7,"day":"2026-11-11","started":2}')
   assert.deepEqual(await new McpStarts(path, time.clock).view(), { version: 1, revision: 4, dailyStarts: 7, day: '2026-11-11', started: 2, remaining: 5 })
+})
+
+test("a newer desk's file is left as it is, and nothing starts, today or the day after", async () => {
+  const { path, time } = fresh()
+  const text = '{"version":2,"revision":4}'
+  await writeFile(path, text)
+  const starts = new McpStarts(path, time.clock)
+  for (const today of ['2026-11-11', '2026-11-12']) {
+    time.set(day(today))
+    assert.equal((await starts.view()).remaining, 0, today)
+    const refused = await starts.admit()
+    assert.match(refused.ok ? '' : refused.detail, /A newer HarnessDesk counts/)
+    await assert.rejects(starts.set(0, 30), /A newer HarnessDesk counts/)
+  }
+  assert.equal(await readFile(path, 'utf8'), text)
+  assert.deepEqual(await readdir(dirname(path)), [basename(path)])
 })

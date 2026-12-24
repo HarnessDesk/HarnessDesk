@@ -1172,7 +1172,7 @@ export async function runCommand(argv: readonly string[], io: CommandIo): Promis
     const args = parseArgs(argv)
     command = args.command
     // An MCP server's standard input is its client's channel, not a file.
-    if (io.surface === 'mcp' && (args.briefFile === '-' || args.contextFile === '-')) usage('stdin is the MCP channel; give a file path')
+    if (io.surface === 'mcp' && (args.brief !== undefined || args.briefFile !== undefined || args.contextFile !== undefined)) usage('An assistant gives the text itself, not a file.')
     return await COMMANDS.find(command => command.name === args.command)!.execute(args, io)
   } catch (error) {
     if (error instanceof UsageError) error.command = command
@@ -1506,19 +1506,23 @@ async function stdinText(): Promise<string> {
   return text
 }
 
-async function flowRequest(args: Arguments, client: Client) {
+async function flowRequest(args: Arguments, client: Client, io: CommandIo) {
   const root = await projectOf(args), target = args.target!
   // Paths belong to the caller. The desk only receives text, or a catalogue
   // id it resolves under its own catalogue rules; it never opens this path.
-  const source = target.includes('/') || /\.ya?ml$/i.test(target)
-    ? await readTextFile(target) : await client.call('flow/source', { root, id: target })
+  // An assistant's call runs with the person's own reach and is held to their
+  // open projects by the desk, so it names no file here at all.
+  const mine = io.surface !== 'mcp'
+  const path = target.includes('/') || /\.ya?ml$/i.test(target)
+  if (path && !mine) usage('Give the id of a saved flow, as flows lists it. An assistant cannot start one from a file.')
+  const source = path ? await readTextFile(target) : await client.call('flow/source', { root, id: target })
   const vars: Record<string, string> = Object.create(null)
   for (const entry of args.input ?? []) {
     const split = entry.indexOf('=')
     if (split <= 0) usage('--input needs name=value or name=@path')
     const name = entry.slice(0, split), value = entry.slice(split + 1)
     if (Object.hasOwn(vars, name)) usage(`Repeated input ${name}`)
-    vars[name] = value.startsWith('@') ? await readTextFile(value.slice(1)) : value
+    vars[name] = mine && value.startsWith('@') ? await readTextFile(value.slice(1)) : value
   }
   if (args.briefFile !== undefined) {
     if (Object.hasOwn(vars, 'brief')) usage('Choose --brief-file or --input brief, once')
@@ -1595,7 +1599,7 @@ export function printPreview(preview: FlowPreview, stream: { write(text: string)
 async function previewFlow(args: Arguments, io: CommandIo): Promise<number> {
   const client = await open(args, io)
   try {
-    const { preview } = await flowRequest(args, client)
+    const { preview } = await flowRequest(args, client, io)
     output(io, args, preview, () => printPreview(preview, { write: io.out }))
     return preview.problems.some(problem => problem.level === 'error') || !preview.token ? 4 : 0
   } finally { client.close() }
@@ -1615,7 +1619,7 @@ async function startFlow(args: Arguments, io: CommandIo): Promise<number> {
       if (signal?.aborted) transport.close()
     })
     if (signal?.aborted) return 130
-    const { preview, ...request } = await flowRequest(args, client)
+    const { preview, ...request } = await flowRequest(args, client, io)
     // --yes acknowledges this preview; a pipe never implies approval to
     // spend. JSON keeps stdout to the start result, even during confirmation.
     printPreview(preview, { write: args.json ? io.err : io.out })

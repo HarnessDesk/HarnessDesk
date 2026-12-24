@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ASSISTANT_NEVER, type AssistantPage, type AssistantsState, type HostMethodName, type McpStartsView } from '@harnessdesk/protocol'
 
-import { answerAssistants, assistantAskFixture, assistantsFixture } from '../preview/assistants-fixture'
+import { answerAssistants, assistantAskFixture, assistantProjectFixture, assistantsFixture } from '../preview/assistants-fixture'
 import { previewStore } from '../preview/harness'
 import { createAssistantsState } from '../state/assistants'
 import { StoreProvider } from '../state/context'
@@ -225,7 +225,7 @@ it('an answer the desk has already moved past is not put back over its newer sta
 it('opens a page an assistant asked for once, and tells the desk it did', async () => {
   const { store, assistants, calls } = desk(assistantsFixture(NOW))
   const opened: string[] = []
-  const open = (page: AssistantPage) => { opened.push(page.page === 'signIn' ? page.runtime : page.page === 'installPlugin' ? page.source : page.path) }
+  const open = (page: Exclude<AssistantPage, { page: 'addProject' }>) => { opened.push(page.page === 'signIn' ? page.runtime : page.source) }
   const Page = () => { useAssistantPage(open); return null }
   await mount(<Page />, store as never)
   expect(opened).toEqual([])
@@ -243,8 +243,11 @@ it('opens a page an assistant asked for once, and tells the desk it did', async 
   expect(opened).toEqual(['one', 'two'])
   await act(async () => { assistants.changed({ method: 'assistants/changed', params: { ...assistants.state, page: { id: 'p3', page: 'installPlugin', source: '/plugins/example' } } }) })
   expect(opened).toEqual(['one', 'two', '/plugins/example'])
-  await act(async () => { assistants.changed({ method: 'assistants/changed', params: { ...assistants.state, page: { id: 'p4', page: 'addProject', path: '/projects/example' } } }) })
-  expect(opened).toEqual(['one', 'two', '/plugins/example', '/projects/example'])
+  // A folder is a question. It is not a page to open, and the desk is not told it was.
+  calls.length = 0
+  await act(async () => { assistants.changed({ method: 'assistants/changed', params: assistantProjectFixture(NOW) }) })
+  expect(opened).toEqual(['one', 'two', '/plugins/example'])
+  expect(calls).toEqual([])
 })
 
 it('says what Read reaches, where it goes, and how much work Start work can start', async () => {
@@ -271,29 +274,65 @@ it('Change sends only what was pressed, so it never puts back what was taken awa
   expect(calls).toEqual([['assistants/update', { id: 'a1', permission: 'settings', allowed: true }]])
 })
 
+it('keeps what was pressed on top of Read from giving Read back once another window took it away', async () => {
+  const { store, assistants, calls } = desk(assistantsFixture(Date.now()))
+  const box = await settings(store)
+  await press(box, 'Change what notes-helper may do')
+  await act(async () => { tick(dialog()!, 'Start work').click() })
+  expect(ticks(dialog()!)).toEqual([true, true, false])
+  await act(async () => { assistants.changed({ method: 'assistants/changed', params: { ...assistants.state, assistants: assistants.state.assistants.map(one => one.id === 'a2' ? { ...one, look: false } : one) } }) })
+  expect(ticks(dialog()!)).toEqual([false, false, false])
+  await press(dialog()!, 'Save')
+  expect(calls).toEqual([])
+  // Pressed with Read plainly off, it ticks Read too, where the person sees it, and Read is asked for first.
+  await press(box, 'Change what notes-helper may do')
+  await act(async () => { tick(dialog()!, 'Start work').click() })
+  expect(ticks(dialog()!)).toEqual([true, true, false])
+  await press(dialog()!, 'Save')
+  expect(calls).toEqual([
+    ['assistants/update', { id: 'a2', permission: 'look', allowed: true }],
+    ['assistants/update', { id: 'a2', permission: 'start', allowed: true }],
+  ])
+})
+
+const FOLDER = { path: '/Users/dev/projects/example-app' }
+
 it('adds the folder an assistant asked for only when the person says so, and stays when the desk refuses', async () => {
-  const { store } = desk(assistantsFixture(NOW))
+  const { store, assistants, calls } = desk(assistantProjectFixture(NOW))
   let opens = false
-  const reopen = vi.fn(async (_path: string) => opens), close = vi.fn()
+  const reopen = vi.fn(async (_path: string, _folder: unknown) => opens)
   Object.assign(store, { reopenWorkspaceInPlace: reopen })
-  await mount(<AssistantProject path="/projects/example" onClose={close} />, store as never)
-  expect(page()!.textContent).toContain('/projects/example')
+  await mount(<AssistantProject />, store as never)
+  expect(page()!.textContent).toContain(FOLDER.path)
   expect(reopen).not.toHaveBeenCalled()
   await press(page()!, 'Add project')
-  expect(reopen).toHaveBeenCalledWith('/projects/example')
-  expect(close).not.toHaveBeenCalled()
+  // The folder that was shown, and none put in its place since.
+  expect(reopen).toHaveBeenCalledWith(FOLDER.path, FOLDER)
+  expect(calls).toEqual([])
+  expect(page()).not.toBeNull()
   opens = true
   await press(page()!, 'Add project')
-  expect(close).toHaveBeenCalledTimes(1)
+  expect(calls).toEqual([['assistants/pageOpened', { id: 'page-1' }]])
+  expect(page()).toBeNull()
   reopen.mockClear()
+  await act(async () => { assistants.changed({ method: 'assistants/changed', params: assistantProjectFixture(NOW) }) })
   await press(page()!, 'Don’t add')
   expect(reopen).not.toHaveBeenCalled()
-  expect(close).toHaveBeenCalledTimes(2)
+  expect(calls).toHaveLength(2)
+  expect(page()).toBeNull()
+})
+
+it('a folder question another window answered goes away here too', async () => {
+  const { store, assistants } = desk(assistantProjectFixture(NOW))
+  await mount(<AssistantProject />, store as never)
+  expect(page()).not.toBeNull()
+  await act(async () => { assistants.changed({ method: 'assistants/changed', params: { ...assistants.state, page: null } }) })
+  expect(page()).toBeNull()
 })
 
 it('asks about the assistant before the folder it wants', async () => {
-  const { store } = desk(assistantAskFixture(NOW))
-  await mount(<><AssistantAsk /><AssistantProject path="/projects/example" onClose={() => {}} /></>, store as never)
+  const { store } = desk({ ...assistantAskFixture(NOW), page: assistantProjectFixture(NOW).page })
+  await mount(<><AssistantAsk /><AssistantProject /></>, store as never)
   expect(document.querySelectorAll('[role="alertdialog"]')).toHaveLength(1)
   await press(page()!, 'Allow')
   expect(page()!.textContent).toContain('Add this folder as a project?')

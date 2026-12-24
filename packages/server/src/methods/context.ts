@@ -183,6 +183,8 @@ export interface HostContext {
   }
   readonly briefs: Pick<import('../session-index.js').SessionIndex, 'beginBrief' | 'acceptBrief' | 'brief' | 'listBriefs' | 'readOnly' | 'isOwn'>
   readonly clientSignal?: AbortSignal
+  /** Set while an assistant's request is answered: what it may still do, and the projects it may read. */
+  readonly assistant?: import('../assistant-door.js').AssistantRequest
   observe(listener: (event: WireNotification) => void): () => void
   readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'removeSimulator'> & {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
@@ -462,7 +464,7 @@ export interface HostContext {
    * Runs a plugin's tool for an assistant, in the open project named or the one the window has open. The call belongs
    * to no conversation, so nothing in it can ask the person: a plugin that would ask refuses it instead.
    */
-  runAssistantTool(tool: ContributionId, args: unknown, options: { readonly project?: string; readonly signal?: AbortSignal; readonly repository?: boolean }): Promise<{
+  runAssistantTool(tool: ContributionId, args: unknown, options: { readonly project?: string; readonly signal?: AbortSignal; readonly repository?: boolean; readonly stillAllowed?: () => void }): Promise<{
     readonly result: import('@harnessdesk/protocol').ToolResult; readonly project: string | null
   }>
   /** Allow proposed APIs (Customize › Plugins): whether plugins that name proposed APIs may run. */
@@ -803,8 +805,11 @@ export interface HostContext {
      * resolved. A relative one is refused.
      */
     confineRoom(folder: string): Promise<void>
-    /** Captures shell authority only for the project explicitly selected by the person's Team start. */
-    admitTeamProject(folder: string, expected?: WorkspaceFolderBinding): Promise<void>
+    /**
+     * Captures shell authority only for the project explicitly selected by the person's Team start. `already` is a
+     * project that has to be open as it is: looked at the same way, with nothing in the person's list changed.
+     */
+    admitTeamProject(folder: string, expected?: WorkspaceFolderBinding, already?: true): Promise<void>
     /** Opens a folder, which becomes one of the open roots. A relative path is refused. */
     open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']): Promise<HostResult<'workspace/open'>>
     /**

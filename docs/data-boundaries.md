@@ -126,15 +126,21 @@ input and output, and to the desk's local socket. It makes no network request.
 What you allow is what it can hand that assistant, and what an assistant reads
 goes to that assistant's provider: agents and their models, the projects open on
 the desk, plugins, tasks and Teams with their results and code changes. Your own
-chats are not in it, and neither is any folder outside those projects. What
-HarnessDesk's own plugins read for an assistant leaves out files, lines and
-changes that look like they hold a password, a key or a token; a plugin you
-installed answers for itself. With Start work, that includes what a plugin's tool answers, and
+chats are not in it, and neither is any folder outside those projects: a task's
+changes are shown for the project that is open, not for the rest of its
+repository. It also reads the names of the skills and tool servers your agents
+have, wherever they are kept; what a skill says is shown only for one in an open
+project, and how a tool server is started is not shown at all. What
+HarnessDesk's own plugins read for an assistant, what a task changed and what a
+skill says leave out files, lines and changes that look like they hold a
+password, a key or a token; a plugin you installed answers for itself. With Start work, that includes what a plugin's tool answers, and
 the tool may use the network as far as you let that plugin. Which assistants you
 have answered, and what each may do, is kept in `assistants.json` in the desk's
 state folder: the name each gave, your answer, and when it was last used. How
 many times they started work today is in `client-starts.json` beside it. Neither
 file holds a key, and a backup carries neither, so a restored desk asks again.
+A count file that cannot be read is kept beside the new one under a `.corrupt-`
+name, and no more work starts that day.
 
 **Retention:** yours. Deleting the folder deletes it.
 

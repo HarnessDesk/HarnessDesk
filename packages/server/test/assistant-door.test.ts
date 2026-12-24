@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -7,6 +8,7 @@ import type { AssistantPageRequest } from '@harnessdesk/protocol'
 
 import { openClientDoor } from '../src/client-door.js'
 import { startedByAgent } from '../src/own-agents.js'
+import { readWorkspaceFolder } from '../src/workspace.js'
 import { allowAssistant, askedPage, assistantHello, Peer } from './fixtures/door-peer.js'
 import { silent, start, stop } from './fixtures/harness.js'
 import { TunedFake } from './fixtures/tuned-runtime.js'
@@ -35,6 +37,7 @@ const rig = async (t: TestContext) => {
 }
 const ok = (answer: any) => { assert.equal(answer.error, undefined, JSON.stringify(answer)); return answer.result }
 const code = (answer: any): string | undefined => answer.error?.code
+const gitIn = (cwd: string) => (...args: string[]) => execFileSync('git', ['-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', ...args], { cwd, stdio: 'pipe', encoding: 'utf8' })
 
 test('a greeting that was refused leaves nothing to build on', async t => {
   const { peer, project, host } = await rig(t)
@@ -120,6 +123,7 @@ test('an assistant works in the projects that are open: not in another folder, t
   await host.call('workspace/forget', { path: project })
   assert.equal(code(await at(project)), 'folderNotOpen')
   assert.equal(code(await one.call('brief/start', { brief: 'More', continue: run })), 'folderNotOpen')
+  assert.equal(code(await one.call('brief/changes', { run })), 'folderNotOpen', 'what it changed is that project’s too')
 })
 
 test('an assistant asks for a folder and the person adds it', async t => {
@@ -132,11 +136,159 @@ test('an assistant asks for a folder and the person adds it', async t => {
   const asked = await one.call('workspace/open', { path: outside })
   assert.equal(code(asked), 'folderNotOpen')
   assert.match(asked.error.message, /asking the person whether to add this folder/)
-  assert.deepEqual({ ...await page(), id: '' }, { id: '', page: 'addProject', path: outside })
+  assert.deepEqual({ ...await page(), id: '' }, { id: '', page: 'addProject', folder: await readWorkspaceFolder(outside) })
   assert.deepEqual(ok(await one.call('client/projects', {})).map((each: any) => each.path), [project], 'nothing was added yet')
   await host.call('workspace/open', { path: outside })
   assert.equal(ok(await one.call('workspace/open', { path: outside })).path, outside)
   ok(await one.call('brief/start', { brief: 'Look', cwd: outside, mode: 'read' }))
+  // Naming a project it may work in is no reason to move what the person has in front.
+  ok(await one.call('workspace/open', { path: project }))
+  assert.deepEqual((await host.call('workspace/recent', {})).map(each => each.path), [outside, project])
+})
+
+test('the folder a person adds is the one the assistant asked about, not another put in its place', async t => {
+  const { host, assistant, page, project, outside } = await rig(t)
+  await host.call('workspace/open', { path: project })
+  const one = await assistant({ start: true })
+  assert.equal(code(await one.call('workspace/open', { path: outside })), 'folderNotOpen')
+  const asked = await page()
+  assert.ok(asked?.page === 'addProject')
+  await rename(outside, `${outside}-before`)
+  await mkdir(outside)
+  await assert.rejects(host.call('workspace/open', { path: asked.folder.path, expectedFolder: asked.folder }))
+  assert.equal(code(await one.call('brief/start', { brief: 'Look', cwd: outside, mode: 'read' })), 'folderNotOpen')
+  assert.deepEqual((await host.call('workspace/recent', {})).map(each => each.path), [project])
+})
+
+test('taking Start work away stops a task at every point before it is sent, and gives the start back', async t => {
+  const { host, agent, project } = await rig(t)
+  await host.call('workspace/open', { path: project })
+  const started = async () => (await host.call('app/mcpStarts/get', {})).started
+  let asked = 0
+  /** The person takes it away after this many checks have passed. */
+  const after = (checks: number) => () => { if (++asked > checks) throw Object.assign(new Error('The person has just changed what this assistant may do.'), { wireCode: 'assistantNotAllowed' }) }
+  let refused = 0
+  for (; ; refused++) {
+    assert.ok(refused < 20, 'a start that is allowed throughout goes through')
+    asked = 0
+    const before = agent.opened.length
+    const answer = await host.clientBriefStart({ brief: 'Look', cwd: project, mode: 'read' }, after(refused)).then(run => ({ run }), (error: Error & { wireCode?: string }) => ({ error }))
+    if ('run' in answer) break
+    assert.equal(answer.error.wireCode, 'assistantNotAllowed', `${refused}: ${answer.error.message}`)
+    for (const { session } of agent.opened.slice(before)) assert.deepEqual(session.sent, [], 'nothing reached the agent')
+    assert.equal(await started(), 0, `given back after ${refused}`)
+    assert.deepEqual((await host.call('brief/list', {})).filter(one => one.state === 'running'), [])
+  }
+  // Before the agent is opened, once it has, and as the brief is sent.
+  assert.ok(refused >= 3, `asked only ${refused} times`)
+  assert.equal(await started(), 1)
+})
+
+test('closing the project while its task is opening stops the task', async t => {
+  const { host, agent, assistant, project } = await rig(t)
+  await host.call('workspace/open', { path: project })
+  const one = await assistant({ start: true })
+  const create = agent.createSession.bind(agent)
+  agent.createSession = async options => { const session = await create(options); await host.call('workspace/forget', { path: project }); return session }
+  assert.equal(code(await one.call('brief/start', { brief: 'Look', cwd: project, mode: 'read' })), 'folderNotOpen')
+  assert.equal(agent.opened.length, 1)
+  assert.deepEqual(agent.opened[0]!.session.sent, [])
+  assert.deepEqual(await host.call('workspace/recent', {}), [], 'and it does not come back')
+  assert.equal((await host.call('app/mcpStarts/get', {})).started, 0)
+})
+
+const FLOW = 'version: 2\nname: Demo\nroles:\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: ship, title: Ship it }\n'
+
+test('taking Start work away, or closing the project, stops a Flow before its Team is made', async t => {
+  const { host, project } = await rig(t)
+  await mkdir(join(project, '.harnessdesk', 'flows'), { recursive: true })
+  await writeFile(join(project, '.harnessdesk', 'flows', 'demo.yml'), FLOW)
+  gitIn(project)('init', '-q', '-b', 'main'); gitIn(project)('add', '.'); gitIn(project)('commit', '-qm', 'Demo')
+  await host.call('workspace/open', { path: project })
+  const start = async (stillAllowed: () => void, source = FLOW) => {
+    const { token } = await host.call('flow/preview', { root: project, source })
+    return await host.clientStart({ root: project, source, sentence: 'Demo', token: token! }, 'example-client', stillAllowed)
+      .then(run => ({ run }), (error: Error & { wireCode?: string }) => ({ error }))
+  }
+  const nothing = async (why: string) => {
+    assert.deepEqual(await host.call('goal/list', {}), [], why)
+    assert.equal((await host.call('app/mcpStarts/get', {})).started, 0, why)
+  }
+  const edited = await start(() => {}, FLOW.replace('Ship it', 'Something else'))
+  assert.equal('error' in edited && edited.error.wireCode, 'mcpUnsavedFlow')
+  await nothing('an edited copy')
+  let refused = 0
+  for (; ; refused++) {
+    assert.ok(refused < 20)
+    let asked = 0
+    const answer = await start(() => { if (++asked > refused) throw Object.assign(new Error('Taken away.'), { wireCode: 'assistantNotAllowed' }) })
+    if ('run' in answer) break
+    assert.equal(answer.error.wireCode, 'assistantNotAllowed', answer.error.message)
+    await nothing(`taken away after ${refused}`)
+  }
+  assert.ok(refused >= 2, `asked only ${refused} times`)
+  assert.equal((await host.call('goal/list', {})).length, 1)
+  // Closed at the last moment, it is not started, and starting it does not open it again.
+  let asked = 0
+  let closing: Promise<unknown> | undefined
+  const closed = await start(() => { if (++asked === 1) closing = host.call('workspace/forget', { path: project }) })
+  await closing
+  assert.equal('error' in closed && closed.error.wireCode, 'folderNotOpen', JSON.stringify(closed))
+  assert.deepEqual(await host.call('workspace/recent', {}), [])
+})
+
+test('a task’s changes are shown for the folder that is open, not for the rest of its repository', async t => {
+  const { host, agent, assistant, peer, project } = await rig(t)
+  const inside = join(project, 'inside'), git = gitIn(project)
+  await writeFile(join(inside, 'own.txt'), 'one\n'); await writeFile(join(project, 'private.txt'), 'the rest\n'); await writeFile(join(project, 'moving.txt'), 'moved words\nand more of them\n')
+  git('init', '-q', '-b', 'main'); git('add', '.'); git('commit', '-qm', 'First')
+  await host.call('workspace/open', { path: inside })
+  const one = await assistant({ start: true }), line = await peer()
+  ok(await line.hello())
+  const run = ok(await one.call('brief/start', { brief: 'Change', cwd: inside, mode: 'read' })).run
+  await writeFile(join(inside, 'own.txt'), 'two\n'); await writeFile(join(project, 'private.txt'), 'the rest, changed\n')
+  await writeFile(join(inside, 'config.yaml'), 'colour: blue\n\n\n\n\n\n\n\npassword: swordfish\n')
+  git('mv', 'moving.txt', 'inside/moved.txt')
+  agent.opened.at(-1)!.session.answer('Done.')
+  const shown = ok(await one.call('brief/changes', { run }))
+  const said = JSON.stringify(shown)
+  assert.match(said, /own\.txt/); assert.doesNotMatch(said, /private\.txt|the rest|moving|moved words|swordfish/)
+  assert.equal(shown.truncated, true)
+  // The command line is the person's own.
+  assert.match(JSON.stringify(ok(await line.call('brief/changes', { run }))), /private\.txt/)
+  // The whole repository opened, all of it is a project's.
+  await host.call('workspace/open', { path: project })
+  assert.match(JSON.stringify(ok(await one.call('brief/changes', { run }))), /private\.txt/)
+})
+
+test('the library is names, except for what is in an open project, and no key in either', async t => {
+  const { host, assistant, peer, project, outside } = await rig(t)
+  const skill = async (root: string, name: string, words: string) => {
+    await mkdir(join(root, '.agents', 'skills', name), { recursive: true })
+    await writeFile(join(root, '.agents', 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${name} it\n---\n${words}\n`)
+    return join(root, '.agents', 'skills', name)
+  }
+  const own = await skill(project, 'tidy', 'Fold everything.\nDB_PASSWORD=swordfish\nThen stop.')
+  const other = await skill(outside, 'elsewhere', 'The person’s own words.')
+  await symlink(other, join(project, '.agents', 'skills', 'led-out'))
+  await writeFile(join(project, '.mcp.json'), JSON.stringify({ mcpServers: { notes: { command: 'notes', env: { NOTES_KEY: 'swordfish' } } } }))
+  await host.call('workspace/open', { path: project })
+  const one = await assistant(), line = await peer()
+  ok(await line.hello())
+  const library = ok(await one.call('library/read', { cwd: project })), whole = ok(await line.call('library/read', { cwd: project }))
+  assert.deepEqual(library.entries.map((each: any) => each.name), whole.entries.map((each: any) => each.name))
+  for (const each of library.entries) {
+    for (const copy of each.copies) assert.ok(copy.path.startsWith(project), copy.path)
+    if (each.kind === 'mcp') assert.equal(each.description, undefined)
+  }
+  assert.doesNotMatch(JSON.stringify(library), /swordfish/)
+  const definition = (path: string, kind = 'skill', name = 'tidy') => one.call('library/definition', { kind, name, path, cwd: project })
+  const read = ok(await definition(own))
+  assert.match(read.text, /Fold everything[\s\S]*Then stop/); assert.doesNotMatch(read.text, /swordfish/); assert.equal(read.truncated, true)
+  assert.match(ok(await line.call('library/definition', { kind: 'skill', name: 'tidy', path: own, cwd: project })).text, /swordfish/, 'the person’s own command line reads it whole')
+  assert.equal(ok(await definition(join(project, '.agents', 'skills', 'led-out'), 'skill', 'led-out')), null)
+  assert.equal(ok(await definition(join(project, '.mcp.json'), 'mcp', 'notes')), null)
+  assert.equal(ok(await definition(other, 'skill', 'elsewhere')), null)
 })
 
 test('the person’s own chats are not an assistant’s to read, nor what is said in them', async t => {

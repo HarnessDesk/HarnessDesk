@@ -72,7 +72,7 @@ export class Assistants {
   /** By name: one page for a name, however many calls it makes. */
   readonly #waiting = new Map<string, Waiting>()
   #assistants: readonly Assistant[] = []
-  /** The page an assistant asked the window to open. The newest one only, and only until a window has opened it. */
+  /** The page an assistant asked the window to open: the newest one, until a window has opened it, or the folder question, until it is answered. */
   #page: { readonly asked: AssistantPage; readonly expiry: ReturnType<typeof setTimeout> } | null = null
   #loaded: Promise<void> | null = null
   /** What the file held that this desk could not read: kept beside it before the first write, or, from a newer desk, never written over. */
@@ -157,12 +157,16 @@ export class Assistants {
     })
   }
 
-  /** A choice changed in Settings. Without Read an assistant may do nothing, and anything else needs Read. */
+  /**
+   * A choice changed in Settings. Without Read an assistant may do nothing, so
+   * anything else needs Read allowed first, by name: a page left open since
+   * before Read was taken away never brings it back.
+   */
   update(id: string, permission: AssistantPermission, allowed: boolean): Promise<AssistantsState> {
     return this.#transact(async () => {
       const held = this.#byId(id)
-      const may: AssistantMay = permission === 'look' && !allowed ? NOTHING
-        : { ...mayOf(held), [permission]: allowed, ...(allowed ? { look: true } : {}) }
+      if (allowed && permission !== 'look' && !held.look) throw refusal('refused', `“${held.name}” may no longer read. Allow Read first.`)
+      const may: AssistantMay = permission === 'look' && !allowed ? NOTHING : { ...mayOf(held), [permission]: allowed }
       await this.#save({ ...held, ...may, asked: inOrder([...held.asked, permission]), decidedAt: this.#now() })
       this.#options.record?.('changed', held.name, may)
       // A page still up shows what stood before this. Answering it would put that back.
@@ -183,12 +187,19 @@ export class Assistants {
    * Asks the window for one of its own pages. With no window open the app
    * opens one, which finds it here. A host that never has one can still ask
    * about a folder, in the terminal, but has nowhere to sign in or install.
+   * Asking about a folder is a question, and nothing takes its place before
+   * the person has answered it or it has lapsed.
    */
   show(page: AssistantPageRequest): void {
     if (this.#options.noWindow && page.page !== 'addProject') {
       throw refusal('assistantNoWindow', page.page === 'signIn'
         ? 'This HarnessDesk has no window to sign in with. The person signs that agent in on that computer.'
         : 'This HarnessDesk has no window to install a plugin in. The person does that on that computer.')
+    }
+    const open = this.#page?.asked
+    if (open?.page === 'addProject') {
+      if (page.page === 'addProject' && page.folder.path === open.folder.path && page.folder.identity === open.folder.identity) return
+      throw refusal('assistantsBusy', `HarnessDesk is already asking the person about a folder. Ask them to answer ${this.answersIn}, then call again.`)
     }
     if (this.#page) clearTimeout(this.#page.expiry)
     const asked: AssistantPage = { ...page, id: randomUUID() }
@@ -198,7 +209,7 @@ export class Assistants {
     this.#changed()
   }
 
-  /** A window has opened the page, so the next one to connect does not open it again. */
+  /** A window has opened the page, or the person has answered about the folder, so the next one to connect does not open it again. */
   async shown(id: string): Promise<AssistantsState> {
     if (this.#page?.asked.id === id) {
       clearTimeout(this.#page.expiry)

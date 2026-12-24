@@ -21,8 +21,8 @@ const TOOL_TABLE: readonly (readonly [name: string, tier: string, properties: re
   ['runs', 'read', ['team', 'project', 'all'], []],
   ['open', 'run', ['path'], ['path']],
   ['flows', 'read', ['project'], []],
-  ['flow_preview', 'read', ['flow', 'project', 'title', 'briefFile', 'input', 'seat'], ['flow']],
-  ['flow_start', 'run', ['flow', 'project', 'title', 'briefFile', 'input', 'seat'], ['flow']],
+  ['flow_preview', 'read', ['flow', 'project', 'title', 'input', 'seat'], ['flow']],
+  ['flow_start', 'run', ['flow', 'project', 'title', 'input', 'seat'], ['flow']],
   ['session_show', 'read', ['session', 'runtime', 'epochs', 'all'], ['session']],
   ['run_start', 'run', ['task', 'continue', 'seat', 'cwd', 'mode', 'commit', 'title'], ['task']],
   ['run_show', 'read', ['run'], ['run']],
@@ -49,7 +49,7 @@ test('no tool offers a flag the server decides, or one that would raise a ceilin
   for (const tool of tools) {
     assert.equal(tool.inputSchema.additionalProperties, false, tool.name)
     assert.equal(tool.inputSchema.type, 'object')
-    for (const key of ['json', 'home', 'traceWire', 'yes', 'unattended', 'watch', 'until', 'seats']) {
+    for (const key of ['json', 'home', 'traceWire', 'yes', 'unattended', 'watch', 'until', 'seats', 'brief', 'briefFile', 'contextFile', 'out']) {
       assert.equal(Object.hasOwn(tool.inputSchema.properties, key), false, `${tool.name} offers ${key}`)
     }
     assert.match(tool.description, /\n\nReturns: [\s\S]+\n\nNeeds: (Read|Start work|Change settings), which the person allows in HarnessDesk\.$/)
@@ -58,7 +58,6 @@ test('no tool offers a flag the server decides, or one that would raise a ceilin
   assert.deepEqual([needs('connect'), needs('status'), needs('flow_start'), needs('run_stop')], ['Read', 'Read', 'Start work', 'Start work'])
   assert.ok(tools.every(tool => tool.tier !== 'answer'), 'no tool answers for the person')
   assert.equal(tools.find(tool => tool.name === 'run_wait')!.inputSchema.properties['timeout']!['maximum'], MCP_RUN_WAIT_MAX)
-  assert.deepEqual(tools.find(tool => tool.name === 'flow_start')!.inputSchema.properties['briefFile']!['not'], { const: '-' })
 })
 
 test('every tool call becomes a command line the parser accepts, naming the same command', () => {
@@ -71,8 +70,8 @@ test('every tool call becomes a command line the parser accepts, naming the same
   }
   // Every optional property too, at once, where the parser allows them together.
   const start = tools.find(tool => tool.name === 'flow_start')!
-  const argv = start.toArgv({ flow: 'review', project: '/work/repo', title: 'Fix it', briefFile: '/work/brief.md', input: ['a=1', 'b=2'], seat: ['coder=fake'] })
-  assert.deepEqual(argv, ['flow', 'start', 'review', '--project', '/work/repo', '--title', 'Fix it', '--brief-file', '/work/brief.md', '--input', 'a=1', '--input', 'b=2', '--seat', 'coder=fake', '--yes'])
+  const argv = start.toArgv({ flow: 'review', project: '/work/repo', title: 'Fix it', input: ['a=1', 'brief=First line\nand a second'], seat: ['coder=fake'] })
+  assert.deepEqual(argv, ['flow', 'start', 'review', '--project', '/work/repo', '--title', 'Fix it', '--input', 'a=1', '--input', 'brief=First line\nand a second', '--seat', 'coder=fake', '--yes'])
   const parsed = parseArgs([...argv, '--json'])
   assert.equal(parsed.unattended, undefined, 'unattended is never passed')
   assert.deepEqual(tools.find(tool => tool.name === 'run_wait')!.toArgv({ run: 'r1', timeout: 3600 }), ['run', 'wait', 'r1', '--timeout', '3600'])
@@ -120,12 +119,17 @@ test('every command has a tool or a written reason not to, so a new command need
   assert.equal(tools.length, COMMANDS.length - Object.keys(MCP_EXCLUDED).length)
 })
 
-test('standard input is the MCP channel, so `-` for a file is a usage error from an MCP call', async () => {
+test('an assistant gives the text itself: no call of its own makes this server read a file', async () => {
   const err: string[] = []
   const io: CommandIo = { out: () => {}, err: text => err.push(text), interactive: false, surface: 'mcp' }
-  assert.equal(await runCommand(['flow', 'start', 'review', '--brief-file', '-', '--yes', '--json'], io), 2)
-  assert.equal(await runCommand(['card', 'answer', 't', '1', 'approved', '--context-file', '-', '--json'], io), 2)
-  assert.equal(err.filter(text => text.includes('stdin is the MCP channel; give a file path')).length, 2)
+  for (const argv of [
+    ['flow', 'start', 'review', '--brief-file', '-', '--yes', '--json'], ['flow', 'preview', 'review', '--brief-file', '/work/brief.md', '--json'],
+    ['run', 'start', '--brief', '/work/brief.md', '--json'], ['card', 'answer', 't', '1', 'approved', '--context-file', '-', '--json'],
+  ]) assert.equal(await runCommand(argv, io), 2, argv.join(' '))
+  assert.equal(err.filter(text => text.includes('An assistant gives the text itself, not a file.')).length, 4)
+  const inputs = tools.find(tool => tool.name === 'flow_start')!.inputSchema.properties['input'] as { items: { pattern: string }; description: string }
+  assert.ok(new RegExp(inputs.items.pattern).test('brief=First line\nand a second'))
+  assert.doesNotMatch(inputs.description, /@/)
 })
 
 test('tool discovery explains the callable MCP arguments and result', () => {

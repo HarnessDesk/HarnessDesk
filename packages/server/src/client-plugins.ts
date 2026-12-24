@@ -89,6 +89,7 @@ export async function useClientPlugin(ctx: HostContext, params: {
     ...(params.project !== undefined ? { project: params.project } : {}), ...(ctx.clientSignal ? { signal: ctx.clientSignal } : {}),
     // Git answers for the repository, whichever folder of it the person opened.
     repository: builtIn && plugin.identity.id === 'git',
+    ...(ctx.assistant ? { stillAllowed: ctx.assistant.stillAllowed } : {}),
   })
   if (!result.ok) return refused(result.error, 'pluginToolFailed')
   const said = result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
@@ -110,6 +111,7 @@ export async function setClientPlugin(ctx: HostContext, params: { readonly plugi
   if (!params.enabled && plugin.enabled && plugin.contributions.some(one => one.kind === 'hook' && one.event === 'preToolUse')) {
     return refused(`${plugin.identity.name} checks what agents do before they do it, so the person turns it off in HarnessDesk.`)
   }
+  ctx.assistant?.stillAllowed()
   if (plugin.enabled !== params.enabled) await ctx.extensions().setEnabled(plugin.identity.id, params.enabled)
   return detailOf(pluginOf(ctx, params.plugin))
 }

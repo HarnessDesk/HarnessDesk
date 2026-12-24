@@ -30,11 +30,12 @@ const reviewed = async (ctx: HostContext, address: WalkthroughAddress) => {
   return { record, ...await comparison(ctx, address, (root, start) => captureWalkthrough(root, address.staged, start), record.session) }
 }
 
-/** Everything a conversation changed in its checkout, as files: null where it may not read the whole of it, or has none. */
-export async function sessionChanges(ctx: HostContext, address: Omit<WalkthroughAddress, 'staged'>, session: Session) {
-  const { snapshot, blocked } = await comparison(ctx, address, captureSessionChange, session)
-  return snapshot.repository && !blocked() ? snapshot.files : null
+/** Everything a conversation changed in its checkout, as files named from its top: null where it may not read the whole of it, or has none. */
+export async function sessionCheckout(ctx: HostContext, address: Omit<WalkthroughAddress, 'staged'>, session: Session) {
+  const { snapshot: { files, repository }, blocked } = await comparison(ctx, address, captureSessionChange, session)
+  return repository && !blocked() ? { files, repository } : null
 }
+export const sessionChanges = async (...asked: Parameters<typeof sessionCheckout>) => (await sessionCheckout(...asked))?.files ?? null
 
 export const walkthroughMethods = {
   'walkthrough/read': async (ctx, address) => {

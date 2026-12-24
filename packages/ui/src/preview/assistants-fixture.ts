@@ -23,7 +23,7 @@ export const assistantAskFixture = (now: number, more = false): AssistantsState 
 
 /** An allowed assistant that asked for a folder nobody has added yet. */
 export const assistantProjectFixture = (now: number): AssistantsState => ({
-  ...assistantsFixture(now), page: { id: 'page-1', page: 'addProject', path: '/Users/dev/projects/example-app' },
+  ...assistantsFixture(now), page: { id: 'page-1', page: 'addProject', folder: { path: '/Users/dev/projects/example-app' } },
 })
 
 /** What the host would hold after each call, without its rules: enough to press every control in a frame. */

@@ -269,7 +269,7 @@ import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort, ty
 import { grantedSession, grantedSettings, NO_WORK_FOLDER } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
-import { projectHolding, type AssistantGround } from './assistant-door.js'
+import { holdFlow, holdTask, projectHolding, type AssistantGround } from './assistant-door.js'
 import { Assistants } from './assistants.js'
 import { McpStarts } from './mcp-starts.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
@@ -314,7 +314,7 @@ import type { Logger } from './log.js'
 import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, type SessionRecord } from './registry.js'
 import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
-import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity } from './state.js'
+import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity, type WorkspaceRecord } from './state.js'
 import { ProposedApiSwitch } from './proposed-api.js'
 import { PluginReloadSwitch } from './plugin-reload.js'
 import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
@@ -4014,6 +4014,7 @@ export class Host {
     // Restore the captured grant before a plugin can start a job in the open project.
     const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
     this.#shellProject = isShellProjectIdentity(shellIdentity) ? shellIdentity.project : shellFolder ?? null
+    this.#shellOpened = shellFolder ?? null
     /* Plugins get the same project back: the window shows it as open without opening it again. Not awaited: a volume
        that does not answer must not hold the agents, and an explicit open meanwhile wins. */
     void this.#restorePluginWorkspace().catch((error: unknown) => this.#logger.warn('could not point plugins at the last project', { error: String(error) }))
@@ -6326,8 +6327,8 @@ export class Host {
    * from. The origin is the host's: the door passes what the connection
    * stated, and no wire param can carry or change it.
    */
-  clientFlowStart(params: HostParams<'flow/start-goal'>, client: string, via: 'cli' | 'mcp'): Promise<FlowExecution> {
-    return startGoal(this.#context, params, { via, client })
+  clientFlowStart(params: HostParams<'flow/start-goal'>, client: string, via: 'cli' | 'mcp', stillAllowed?: () => void): Promise<FlowExecution> {
+    return startGoal(this.#context, params, { via, client }, stillAllowed)
   }
 
   /**
@@ -6337,7 +6338,7 @@ export class Host {
    * saved where the catalogue finds it, so every grant such a run holds is one
    * the person saved. Seat overrides carry no ceiling, so they cannot raise one.
    */
-  clientStart(params: HostParams<'flow/start-goal'>, client: string): Promise<FlowExecution> {
+  clientStart(params: HostParams<'flow/start-goal'>, client: string, stillAllowed: () => void): Promise<FlowExecution> {
     return this.#countedStart(async () => {
       if (params.attended === false) {
         throw Object.assign(new Error('An assistant starts attended work only, so a ceiling a seat cannot hold asks you. Start unattended work in the app.'), { wireCode: 'mcpUnattended' })
@@ -6350,13 +6351,20 @@ export class Host {
       if (!await this.#savedFlowSource(params.root, params.source)) {
         throw Object.assign(new Error('Start a Flow saved in this project; an assistant cannot start an edited copy.'), { wireCode: 'mcpUnsavedFlow' })
       }
-      return this.clientFlowStart(params, client, 'mcp')
+      return this.clientFlowStart(params, client, 'mcp', holdFlow(this.assistantGround, params.root, stillAllowed))
     })
   }
 
   /** A task from an assistant, or a further turn of one: each is agent work, so each counts against today's number. */
-  clientBriefStart(params: HostParams<'brief/start'>): Promise<HostResult<'brief/start'>> {
-    return this.#countedStart(() => startAssistantBrief(this.#context, params))
+  clientBriefStart(params: HostParams<'brief/start'>, stillAllowed: () => void): Promise<HostResult<'brief/start'>> {
+    return this.#countedStart(async () => startAssistantBrief(this.#context, params, await holdTask(this.assistantGround, params, stillAllowed)))
+  }
+
+  /** An open project, as an assistant that asks to open it has it: what the person has in front, and their list, stay as they are. */
+  async clientProject(path: string): Promise<HostResult<'workspace/open'>> {
+    const project = this.#state.state.workspaces.find(one => (savedWorkspaceFolder(one) ?? one.path) === path)
+    if (!project) throw Object.assign(new Error('That project was just closed in HarnessDesk.'), { wireCode: 'folderNotOpen' })
+    return this.#projectView(project, path, await gitService.status(path))
   }
 
   /** Holds one of today's starts while the work opens, and gives it back when it does not. */
@@ -6504,8 +6512,11 @@ export class Host {
 
   // ------------------------------------------------------------------ methods
 
-  async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal): Promise<HostResult<M>> {
-    if ((method === 'brief/read' || method === 'client/plugin/use' || method === 'client/agent/set') && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
+  async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal, stillAllowed?: () => void): Promise<HostResult<M>> {
+    if (stillAllowed) return this.#call(method, params, {
+      ...this.#context, ...(clientSignal ? { clientSignal } : {}), assistant: { stillAllowed, projects: this.assistantGround.projects },
+    })
+    if (method === 'brief/read' && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
     if (method === 'turn/interrupt' || method === 'session/close' || method === 'session/delete') {
       const target = params as { runtime: RuntimeId; sessionId: SessionId }
       const conversation = JSON.stringify([String(target.runtime), String(target.sessionId)])
@@ -6942,6 +6953,8 @@ export class Host {
   /** The last project opened by the host, never a runtime-reported session directory. */
   #shellProject: string | null = null
   #shellCheckoutRoot: string | null = null
+  /** The folder itself, as a real path: it can be one inside a checkout. */
+  #shellOpened: string | null = null
 
   /** A preview may inspect the selected folder; only Start persists its admission. */
   async #teamProjectIdentity(folder: string): Promise<ShellProjectIdentity> {
@@ -6966,9 +6979,10 @@ export class Host {
     return captureShellProject(real)
   }
 
-  async #admitTeamProject(folder: string, expected?: WorkspaceFolderBinding): Promise<void> {
+  async #admitTeamProject(folder: string, expected?: WorkspaceFolderBinding, already?: true): Promise<void> {
     if (expected) await readWorkspaceFolder(folder, expected)
     const shellIdentity = await this.#teamProjectIdentity(folder)
+    if (already) return
     const described = await captureWorkspace(folder, expected)
     await this.#state.touchWorkspace({ ...described, lastOpenedAt: Date.now(), shellIdentity })
     this.#boardRoots.clear()
@@ -7122,23 +7136,26 @@ export class Host {
   }
 
   /** One plugin tool, used by an assistant: in a project the person opened, and ended when the assistant goes or after `ASSISTANT_TOOL_MS`. */
-  async #runAssistantTool(tool: ContributionId, args: unknown, { project, signal: caller, repository }: { readonly project?: string; readonly signal?: AbortSignal; readonly repository?: boolean }): Promise<{ result: ToolResult; project: string | null }> {
-    const opened = project ?? this.#shellCheckoutRoot ?? this.#shellProject
+  async #runAssistantTool(tool: ContributionId, args: unknown, { project, signal: caller, repository, stillAllowed }: Parameters<HostContext['runAssistantTool']>[2]): Promise<{ result: ToolResult; project: string | null }> {
+    const opened = project ?? this.#shellOpened
     const refused = (message: string): never => { throw Object.assign(new Error(message), { wireCode: 'folderNotOpen' }) }
     const admit = async (): Promise<{ root: string; enterCheckout: boolean } | undefined> => {
       const identity = await this.#admitShellProject(opened, opened ?? undefined)
       if (!identity) return undefined
       const root = await this.#worktrees.shellRoot(identity.project, opened ?? undefined, identity.gitCommonDir, identity.checkoutRoot)
       // A folder opened inside a repository is the project, and the rest of the repository is not.
-      const within = projectHolding(root, this.assistantGround.projects()) ? root : await realpath(opened!)
-      if (!projectHolding(within, this.assistantGround.projects())) return undefined
-      if (repository && within !== root) return refused('The person opened one folder of a repository, and Git answers for all of it. Start a task there and ask its agent.')
-      return { root: within, enterCheckout: !samePath(within, this.#shellCheckoutRoot ?? '') }
+      const folder = await realpath(opened!)
+      const open = (path: string) => projectHolding(path, this.assistantGround.projects()) !== null
+      if (!open(folder)) return undefined
+      if (repository && !open(root)) return refused('The person opened one folder of a repository, and Git answers for all of it. Start a task there and ask its agent.')
+      const within = repository ? root : folder
+      return { root: within, enterCheckout: !samePath(within, this.#shellOpened ?? '') }
     }
     const admitted = await admit()
     // With none named, what the window has in front may be a chat's own folder, which is not a project either.
     if (opened && !admitted) return refused(project === undefined
       ? 'The window has no project in front. Name the one to work in, from projects.' : 'That folder is not a project open in HarnessDesk. projects lists the ones that are.')
+    stillAllowed?.()
     const signal = AbortSignal.any([...(caller ? [caller] : []), AbortSignal.timeout(ASSISTANT_TOOL_MS)])
     const ended = new Promise<ToolResult>(resolve => {
       const end = () => resolve({ ok: false, error: 'The tool did not answer in time.' })
@@ -10219,6 +10236,7 @@ export class Host {
     if (this.#disposed || this.#state.state.workspaces[0] !== latest) return
     this.#shellProject = identity.project
     this.#shellCheckoutRoot = identity.checkoutRoot
+    this.#shellOpened = folder.path
     this.#extensions?.setWorkspace({
       root: latest.path, branch: git?.branch ?? null, admitted: [identity.checkoutRoot, identity.project],
     })
@@ -10260,6 +10278,7 @@ export class Host {
     // kernel has to learn about the change at the same moment the host does.
     this.#shellProject = shellIdentity.project
     this.#shellCheckoutRoot = shellIdentity.checkoutRoot
+    this.#shellOpened = realPath
     // A conversation here uses the folder's checkout or its project's main checkout as a fallback. Both can
     // run in the folder as opened; #shellWorkspace distinguishes a Seat's own checkout from that fallback.
     this.#extensions?.setWorkspace({
@@ -10268,9 +10287,13 @@ export class Host {
     // Fire-and-forget: opening a folder must not wait on re-pointing the
     // roster's watch, which walks every open project's ancestors afresh.
     void this.#watchProjects()
+    return this.#projectView(record, realPath, git)
+  }
+
+  async #projectView(record: WorkspaceRecord, realPath: string, git: Awaited<ReturnType<typeof gitService.status>>): Promise<HostResult<'workspace/open'>> {
     return {
       ...record,
-      name: described.name || basename(described.path),
+      name: record.name || basename(record.path),
       git: git ? { branch: git.branch, sha: git.headSha } : null,
       // Which project this folder is, so the session list can put a worktree
       // opened as a workspace under the project it is a checkout of.

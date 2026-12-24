@@ -156,6 +156,7 @@ test('Settings changes one permission at a time: anything needs Read, and withou
   await assistants.update(id, 'look', false)
   assert.deepEqual(assistants.may('example-client'), { look: false, start: false, settings: false })
   await assert.rejects(assistants.admit('example-client', asks()), code('assistantNotAllowed'), 'kept in the list as refused')
+  await assistants.update(id, 'look', true)
   await assistants.update(id, 'start', true)
   assert.deepEqual(assistants.may('example-client'), { look: true, start: true, settings: false })
 
@@ -164,6 +165,42 @@ test('Settings changes one permission at a time: anything needs Read, and withou
   await assert.rejects(assistants.update(id, 'look', true), code('assistantGone'))
   await assert.rejects(assistants.admit('example-client', asks([], 1)), code('assistantWaiting'), 'removed, it asks as new')
   assert.ok(events.some(([event]) => event === 'removed'))
+})
+
+test('a change made on a page opened before Read was taken away does not bring Read back', async t => {
+  const { assistants } = rig(t)
+  await allow(assistants, 'example-client', { start: true })
+  const { id } = (await assistants.state()).assistants[0]!
+  await assistants.update(id, 'look', false)
+  for (const permission of ['start', 'settings'] as const) {
+    await assert.rejects(assistants.update(id, permission, true), (error: Error) => code('refused')(error) && /Allow Read first/.test(error.message))
+    // Taking away what it no longer has is no error.
+    await assistants.update(id, permission, false)
+  }
+  assert.deepEqual(assistants.may('example-client'), { look: false, start: false, settings: false })
+})
+
+test('a question about a folder stays until it is answered, and nothing takes its place', async t => {
+  const { assistants } = rig(t)
+  const asked = async () => (await assistants.state()).page
+  assistants.show({ page: 'signIn', runtime: 'tuned' as never })
+  assistants.show({ page: 'addProject', folder: { path: '/projects/example', identity: 'one' } })
+  const first = await asked()
+  // The same assistant asks again, or another one does: it is the same question.
+  assistants.show({ page: 'addProject', folder: { path: '/projects/example', identity: 'one' } })
+  assert.equal((await asked())!.id, first!.id)
+  for (const page of [
+    { page: 'addProject', folder: { path: '/projects/other' } }, { page: 'addProject', folder: { path: '/projects/example', identity: 'another folder there now' } },
+    { page: 'signIn', runtime: 'tuned' as never }, { page: 'installPlugin', source: '/plugins/example' },
+  ] as const) {
+    assert.throws(() => assistants.show(page), (error: Error) => code('assistantsBusy')(error) && !/projects\/example/.test(error.message))
+  }
+  assert.deepEqual(await asked(), first)
+  await assistants.shown('another')
+  assert.deepEqual(await asked(), first)
+  assert.equal((await assistants.shown(first!.id)).page, null)
+  assistants.show({ page: 'signIn', runtime: 'tuned' as never })
+  assert.equal((await asked())!.page, 'signIn')
 })
 
 test('two answers at the same moment both stand', async t => {
@@ -315,6 +352,6 @@ test('with no window the call is told at once where the person answers, and the 
   // It can still ask about a folder there. It has nowhere to sign in or to install.
   assert.throws(() => assistants.show({ page: 'signIn', runtime: 'tuned' as never }), code('assistantNoWindow'))
   assert.throws(() => assistants.show({ page: 'installPlugin', source: '/plugins/example' }), code('assistantNoWindow'))
-  assistants.show({ page: 'addProject', path: '/projects/example' })
+  assistants.show({ page: 'addProject', folder: { path: '/projects/example' } })
   assert.equal((await assistants.state()).page?.page, 'addProject')
 })

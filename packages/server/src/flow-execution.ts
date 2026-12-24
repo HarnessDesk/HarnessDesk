@@ -270,6 +270,8 @@ export interface FlowStartRequest {
   readonly target?: FlowStartTarget
   /** Host-stamped for a start that came through the client door; never a request field. */
   readonly startedBy?: NonNullable<FlowExecution['startedBy']>
+  /** Host-only, and never kept with the run: throws once whoever asked may no longer start it. Asked right before its Goal is made. */
+  readonly stillAllowed?: () => void
 }
 
 /**
@@ -3388,6 +3390,13 @@ export class FlowExecutions {
       }
       goal = { id: request.goal.id }
     } else {
+      try { request.stillAllowed?.() }
+      catch (error) {
+        // Nothing outside the desk happened: the run stands as stopped, with the reason.
+        await this.#abortBaseStart(id, error)
+        await this.#put(this.#operation({ ...this.#get(id), state: 'stopped', reason: error instanceof Error ? error.message : String(error) }, 'start', { kind: 'round', state: 'finished', card: null, seat: null }))
+        throw error
+      }
       try {
         goal = await this.#port.createGoal({
           root: request.root, ...(request.cwd ? { cwd: request.cwd } : {}), sentence: request.sentence.trim() || policy.name,

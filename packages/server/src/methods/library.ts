@@ -1,10 +1,28 @@
+import { realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { applyLibrary, planLibrary, readDefinition } from '@harnessdesk/agent-inventory'
 import { runtimeId } from '@harnessdesk/protocol'
 
+import { projectHolding } from '../assistant-door.js'
+import { screenDefinition, screenLibrary } from '../assistant-screen.js'
 import { assertAbsoluteCwd } from '../workspace.js'
 import type { MethodsUnder } from './context.js'
+
+/**
+ * Whether an assistant may read this definition: a skill's own file, where it
+ * really is, in an open project. A server's entry is an agent's settings, with
+ * whatever key it was given.
+ */
+const openToAssistant = (projects: readonly string[], { kind, path }: { readonly kind: string; readonly path: string }): boolean => {
+  if (kind !== 'skill') return false
+  try {
+    const real = realpathSync(path)
+    // A skill is a folder with this file in it, or the file itself; the file can be a link out of the folder.
+    const file = statSync(real).isDirectory() ? realpathSync(join(real, 'SKILL.md')) : real
+    return projectHolding(real, projects) !== null && projectHolding(file, projects) !== null
+  } catch { return false }
+}
 
 /**
  * One library, every agent: the skills and MCP servers on the machine, which
@@ -25,22 +43,22 @@ export const libraryMethods = {
 
   'library/read': async (ctx, params) => {
     assertAbsoluteCwd(params)
-    return ctx.libraryUpdates().read(await ctx.runtimes.inventory(), params)
+    const library = await ctx.libraryUpdates().read(await ctx.runtimes.inventory(), params)
+    return ctx.assistant ? screenLibrary(library, ctx.assistant.projects()) : library
   },
 
   'library/definition': async (ctx, params) => {
     assertAbsoluteCwd(params)
+    const profiles = (await ctx.runtimes.inventory()).flatMap(agent => agent.inventoryProfile ?? [])
+    if (ctx.assistant && !openToAssistant(ctx.assistant.projects(), params)) return null
     // Synchronous and small: one file and a bounded directory listing.
     // It is not worth a worker, and the sheet that asked for it wants it
     // in the same frame it opened in.
-    return readDefinition(
+    const definition = readDefinition(
       { kind: params.kind, name: params.name, path: params.path },
-      {
-        home: ctx.libraryUpdates().home,
-        cwd: params.cwd,
-        profiles: (await ctx.runtimes.inventory()).flatMap(agent => agent.inventoryProfile ?? []),
-      },
+      { home: ctx.libraryUpdates().home, cwd: params.cwd, profiles },
     )
+    return ctx.assistant && definition ? screenDefinition(definition) : definition
   },
 
   'library/plan': async (ctx, params) => {

@@ -4,10 +4,11 @@ import { isAbsolute, parse } from 'node:path'
 
 import {
   CLI_ONLY_METHODS, PRIVATE_CLIENT_METHODS,
-  type AssistantPageRequest, type ClientMethodName, type HostParams, type RuntimeId,
+  type AssistantPageRequest, type ClientMethodName, type HostParams, type RuntimeId, type WorkspaceFolderBinding,
 } from '@harnessdesk/protocol'
 
 import { isWithinPath } from './path-confinement.js'
+import { readWorkspaceFolder } from './workspace.js'
 
 /**
  * What an allowed assistant may point a request at.
@@ -38,6 +39,18 @@ export interface AssistantGround {
   readonly answersIn: () => string
 }
 
+/** What answering an assistant's request may still ask, once the request is past the door. Absent for anyone else's. */
+export interface AssistantRequest {
+  /**
+   * Throws once the assistant has left, or the person has taken back what the
+   * request needs. Asked last, right before work starts, a message goes or a
+   * setting is kept: reaching that point can take an agent a minute.
+   */
+  readonly stillAllowed: () => void
+  /** The open projects as real paths, as they stand now. */
+  readonly projects: () => readonly string[]
+}
+
 const refusal = (wireCode: string, message: string): Error => Object.assign(new Error(message), { wireCode })
 const notOpen = (): Error => refusal('folderNotOpen',
   'That folder is not in a project open in HarnessDesk. projects lists the ones that are. Call open with the folder to ask the person to add it.')
@@ -61,6 +74,17 @@ type Reach = {
   readonly [M in AssistantMethod]: 'desk' | ((ground: AssistantGround, params: HostParams<M>) => Promise<HostParams<M>>)
 }
 
+/** Where a task works, as real paths. One that is gone is null. */
+const taskPlaces = (ground: AssistantGround, run: string): Promise<(string | null)[]> => Promise.all(ground.taskFolders(run).map(realFolder))
+const anyOpen = (places: readonly (string | null)[], projects: readonly string[]): boolean =>
+  places.some(place => place !== null && projectHolding(place, projects) !== null)
+
+/** A task whose project is still open. One that is not there is said by the method itself. */
+async function heldTask(ground: AssistantGround, run: string): Promise<void> {
+  const places = await taskPlaces(ground, run)
+  if (places.length > 0 && !anyOpen(places, ground.projects())) throw notOpen()
+}
+
 /** `root` names a project: a folder inside one is that project. */
 const inProject = async <P extends { readonly root: string }>(ground: AssistantGround, params: P): Promise<P> =>
   ({ ...params, root: (await held(ground, params.root)).project })
@@ -81,14 +105,11 @@ const REACH: Reach = {
   'plugin/api': 'desk', 'plugin/describe': 'desk',
 
   'brief/start': async (ground, params) => {
-    if (params.continue !== undefined) {
-      const folders = await Promise.all(ground.taskFolders(params.continue).map(realFolder))
-      // A task that is not there is said by the start itself.
-      if (folders.length > 0 && !folders.some(folder => folder && projectHolding(folder, ground.projects()))) throw notOpen()
-    }
+    if (params.continue !== undefined) await heldTask(ground, params.continue)
     return inFolder(ground, params)
   },
-  'brief/list': 'desk', 'brief/read': 'desk', 'brief/changes': 'desk', 'brief/stop': 'desk',
+  'brief/list': 'desk', 'brief/read': 'desk', 'brief/stop': 'desk',
+  'brief/changes': async (ground, params) => { await heldTask(ground, params.run); return params },
 
   'goal/list': 'desk', 'goal/read': 'desk', 'team/intent': 'desk', 'team/card-result': 'desk',
   'flow/catalog': inProject, 'flow/source': inProject, 'flow/preview': inProject,
@@ -126,9 +147,34 @@ const REACH: Reach = {
     if (folder === parse(folder).root || folder === await realpath(homedir())) {
       throw refusal('folderNotOpen', 'The home folder and the whole disk cannot be a project. Choose a folder inside.')
     }
-    ground.show({ page: 'addProject', path: folder })
+    // The folder that stands there now is the one the person is asked about, and the only one their answer adds.
+    ground.show({ page: 'addProject', folder: await readWorkspaceFolder(folder) })
     throw refusal('folderNotOpen', `HarnessDesk is asking the person whether to add this folder as a project. Ask them to answer ${ground.answersIn()}, then call open again.`)
   },
+}
+
+/** A start past the door: the folder it is for, held to the one that stood there, and the check to make until the work is under way. */
+export interface AssistantStart {
+  readonly folder?: WorkspaceFolderBinding
+  readonly stillAllowed: () => void
+}
+
+/** Holds a task to an open project for as long as it takes to begin, and refuses at once when it is in none. */
+export async function holdTask(ground: AssistantGround, params: HostParams<'brief/start'>, stillAllowed: () => void): Promise<AssistantStart> {
+  const folder = params.continue === undefined && params.cwd !== undefined ? await readWorkspaceFolder(params.cwd) : undefined
+  const places = folder ? [folder.path] : params.continue !== undefined ? await taskPlaces(ground, params.continue) : []
+  const check = (): void => {
+    stillAllowed()
+    if (places.length > 0 && !anyOpen(places, ground.projects())) throw notOpen()
+  }
+  check()
+  return { ...(folder ? { folder } : {}), stillAllowed: check }
+}
+
+/** The same for a Flow, whose project the door has already named by its real path. */
+export const holdFlow = (ground: AssistantGround, root: string, stillAllowed: () => void): (() => void) => () => {
+  stillAllowed()
+  if (!ground.projects().includes(root)) throw notOpen()
 }
 
 /** The request as an assistant may make it, with its folders as real paths; or a refusal, with nothing read. */

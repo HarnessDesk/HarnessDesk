@@ -1,5 +1,6 @@
 import type { ClientTier } from './client-surface.js'
 import type { RuntimeId } from './ids.js'
+import type { WorkspaceFolderBinding } from './wire.js'
 
 /**
  * An assistant on this computer that the person lets use the desk.
@@ -64,14 +65,14 @@ export type AssistantPageRequest =
   | { readonly page: 'signIn'; readonly runtime: RuntimeId }
   /** The source is filled in and nothing more: the page reads it, over the network or from a folder, once the person goes on. */
   | { readonly page: 'installPlugin'; readonly source: string }
-  /** A folder to add as a project, as its real path. The person adds it, or it stays out of every assistant's reach. */
-  | { readonly page: 'addProject'; readonly path: string }
+  /** A folder to add as a project: the one that stood there when the assistant asked, so another put in its place is not what the person adds. */
+  | { readonly page: 'addProject'; readonly folder: WorkspaceFolderBinding }
 
 export interface AssistantsState {
   readonly assistants: readonly Assistant[]
   /** The oldest first; the page shows one at a time. */
   readonly asking: readonly AssistantAsk[]
-  /** The page to open next, until a window says it has. */
+  /** The page to open next, until a window says it has. A folder is a question, so it stays until it is answered. */
   readonly page: AssistantPage | null
   /** A scripted desk lets every assistant do everything, through `HARNESSDESK_ASSISTANTS=1` in its environment. */
   readonly everyone: boolean
