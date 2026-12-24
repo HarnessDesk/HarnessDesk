@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { connect } from 'node:net'
 import { join } from 'node:path'
@@ -71,6 +71,19 @@ test('managed host ignores a stale state file and serializes concurrent starts',
   assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
   assert.match(JSON.stringify(results.find(result => result.status === 'rejected')), /already running or starting/)
   assert.match((await cli('status')).stdout, /1\.2\.3/)
+})
+
+test('managed host closes its home to other accounts and leaves what its agents write alone', { skip: process.platform === 'win32' }, async t => {
+  const home = tempDir('hd-managed-')
+  // A home from before, open to everyone, as an earlier `serve` leaves one.
+  await chmod(home, 0o755)
+  const cli = (command: string) => exec('/bin/sh', ['-c', 'umask 022; exec "$@"', 'sh', process.execPath, fixture.pathname, home, command], { timeout: 15_000 })
+  t.after(async () => { await cli('stop').catch(() => {}) })
+  await cli('start')
+  assert.equal((await stat(home)).mode & 0o777, 0o700)
+  // The fixture writes this from inside the host, as an agent installing a package would.
+  assert.equal((await stat(join(home, 'index.html'))).mode & 0o777, 0o644)
+  assert.equal((await stat(join(home, 'managed-host.json'))).mode & 0o777, 0o600)
 })
 
 test('managed host lets exactly one of two racing starts take the lease on a fresh home', async t => {

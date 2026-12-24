@@ -24,7 +24,7 @@ export const CliInstallFrame = () => {
           </DialogDescription>
           <DialogFooter>
             {request.buttons.map((label, index) => (
-              <Button key={label} variant={index === 0 ? 'default' : 'outline'}>{label}</Button>
+              <Button key={label} variant={index === 0 ? 'default' : 'secondary'}>{label}</Button>
             ))}
           </DialogFooter>
         </DialogContent>

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`${theme}: Browser ends above the floating shared dock while Conversation runs behind it`, async ({ page }) => {
+  test(`${theme}: Browser and Conversation both run behind the floating shared dock`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 })
     // Independent preview stores default to the system theme too.
     await page.emulateMedia({ colorScheme: theme })
@@ -27,15 +27,16 @@ for (const theme of ['light', 'dark'] as const) {
     const box = dock.locator('[data-slot="composer-text"]')
     for (const draft of ['Compare the retry budget.', 'Compare the retry budget.\n'.repeat(24)]) {
       await box.fill(draft)
-      // The browser ends where the dock starts, and conversation content
-      // inherits the measured clearance, as the draft grows.
+      // The browser reaches its tile's bottom behind the dock, and conversation
+      // content inherits the measured clearance, as the draft grows.
       await expect.poll(() => grid.evaluate(node => {
         const dock = node.querySelector('[data-shared-composer]')!
         const tiles = [...node.querySelectorAll('[data-slot="side-by-side-tile"]')]
         const browser = tiles[0]!.querySelector('iframe')!.closest('[data-slot="tool-pane"]')!
         const bodies = tiles.map(tile => tile.querySelector('[data-clear-composer]')!)
         const height = dock.getBoundingClientRect().height
-        return Math.abs(browser.getBoundingClientRect().bottom - dock.getBoundingClientRect().top) <= 1
+        return Math.abs(browser.getBoundingClientRect().bottom - tiles[0]!.getBoundingClientRect().bottom) <= 1
+          && browser.getBoundingClientRect().bottom > dock.getBoundingClientRect().top
           && tiles[1]!.querySelector('[data-clear-composer]')!.getBoundingClientRect().bottom > dock.getBoundingClientRect().top
           && bodies.every(body => Math.abs(parseFloat(getComputedStyle(body).getPropertyValue('--shared-composer-h')) - height) <= 1)
       }), { timeout: 10_000 }).toBe(true)

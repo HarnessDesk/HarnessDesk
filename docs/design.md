@@ -200,7 +200,7 @@ bottom hairline is additional to its content inset.
 | Board column around its cards, inspector group band, tool-pane content aligned with its bar | dense · 8px | `--hd-inset-dense` | The filled inspector band keeps symmetric vertical air and the rows' 12px inline edge; a non-bleeding tool body shares its header's leading edge. |
 | Compact panel section | row · 12px | `--hd-inset-row` | The section owns all four sides. |
 | Right-panel card (`ToolSection`) content | row · 12px | `--hd-inset-row` | The card's body has no inline padding; every child brings the row edge its label stands on. Rows, panel facts and `ToolProse` already do; a group's label is a `ToolGroup`, a muted line `ToolProse variant="note"`, buttons and fields `ToolBodyControls`, small list rows `ListRows surface="panel"`. A bare `Button`, `Text` or `SectionHead` lands on the border (`tool-section-inset.spec.ts`). A group's label sits 4px over its first row and 12px more under the group before it. A list of rows in a card (`ListRows surface="panel"`, Settings rows) carries no hairline between its rows; a summary of facts may rule its items, and any rule inside a card stops at the row edge on both sides. |
-| Modal question or sheet | dialog · 24px | `--hd-inset-dialog` | Header, body and footer; a bare primitive dialog owns the outer inset instead. A flush list body delegates to its rows. A subhead is a bar, keeping the same inline edge. |
+| Modal question or sheet | dialog · 20px | `--hd-inset-dialog` | Header, body and footer; a bare primitive dialog owns the outer inset instead. A flush list body delegates to its rows. A subhead is a bar, keeping the same inline edge. |
 | Pane's reading column | reading · 24px | `PaneColumn inset="reading"` | The pane owns the gutter before the reading measure; scrollbar reservation is additional layout space. A floating composer's bottom reserve is clearance, not a surface inset. |
 | Bar and navigation rail | bar · 8px | `--hd-bar-pad`, `--hd-rail-inset` | The bar owns the control-box edge; `--hd-bar-ink` includes the control's own inset for labels. Native window controls may add clearance. |
 
@@ -416,11 +416,11 @@ do not remain as a second public vocabulary:
 
 | variant | where |
 | --- | --- |
-| `secondary` | the ordinary action (grey frame); drawn quiet in a dialog footer beside a filled act |
+| `secondary` | the ordinary action (grey plate), and every answer beside the act in a dialog |
 | `default` | the one action a group exists for — at most one per group (ink fill) |
 | `outline` | bordered action on a transparent ground |
 | `ghost` | no frame until hover, for an action that repeats down a list |
-| `quiet` | the way out of a question — Keep, Cancel, Close — beside a filled act |
+| `quiet` | words alone, for a small act beside something that names it, such as a link in a dialog's aside |
 | `destructive` | a remove action on a page or in a row, red on the label only |
 | `danger` | the act of a destructive confirm, filled red |
 
@@ -435,27 +435,27 @@ Two rules keep red meaning something:
    (`destructive`), because a column of filled red buttons is a column nobody
    reads.
 
-**A dialog footer has one filled button.** Every footer has exactly one
-filled act: the confirm, `default`, or `danger` when it destroys — never none
-(three text buttons with no default) and never two. A lone button is that
-act, filled: a lone Close or Done in `secondary` was a frame the grey of the
-footer it stood on (245 on 245, 49 on 49 in dark) and read as a caption.
-Beside a filled act, `secondary` is drawn quiet (no
-fill, secondary ink; the footer reads the act's `data-filled`), or write
-`quiet` itself. `destructive` never stands in a footer. Write the proceeding
+**A dialog footer has one act, and one look for every other answer.** Every
+footer has exactly one filled act: the confirm, `default`, or `danger` when it
+destroys — never none (three text buttons with no default) and never two. A
+lone button is that act, filled: a lone `secondary` is a dialog whose only
+answer looks like the lesser one. Every other answer — Cancel, Keep, Close, a
+second way forward — is `secondary`, the grey plate. The audit refuses `quiet`
+and `outline` there: one answer had three looks, depending on the dialog. A
+link or a small tool in `footerAside` may be `quiet` or `secondary`. An
+approval follows the same rule. `destructive` never stands in a footer. Write the proceeding
 action first: the footer is `row-reverse`, so it paints rightmost and is the
 first a Tab reaches.
 
 A disabled filled act — ink or red — is drawn one way: its fill kept at 16%
-over the footer's ground and its label in its own ink mixed into that ground,
+over the sheet and its label in its own ink mixed into the sheet,
 solved so both land just over 3:1 (`--hd-btn-disabled-*-share`,
 `--hd-btn-danger-disabled-ink-share`, `--hd-btn-{primary,danger}-disabled-*`).
-The red ink loses contrast on its pale fill faster than the ink does on grey,
-so it keeps 85% of itself where the ink keeps 60%. It stays the act, in its own
+The red ink loses contrast on its pale fill faster than the ink does, so it keeps 85% of itself where the ink keeps 60%, and 76% on the dark sheet. It stays the act, in its own
 hue, and is clearly weaker than enabled: measured, the label goes from 17.2:1
-to 3.2:1 on the ink button in light (10.5 → 3.1 dark) and from 4.9:1 to 3.2:1
-on the red one (4.9 → 3.3 dark). Half opacity mixed the button into whatever
-lay under it — a mid-grey slab on the grey footer.
+to 3.3:1 on the ink button in light (10.5 → 3.5 dark) and from 4.9:1 to 3.3:1
+on the red one (4.9 → 3.4 dark). Half opacity mixed the button into whatever
+lay under it, which read as the second button.
 
 The design audit reads every `Dialog` footer as a syntax tree: both arms of
 each `?:`, with and without each `&&`, the `footerAside`, a hoisted `const`, a
@@ -2429,9 +2429,15 @@ Every application dialog composes the `DialogHead`, `DialogBody` and
 `DialogFooter` slots in `design/patterns/ModalDialog.tsx`; a confirmation uses
 the same slots. The header has a 16px semibold title with no leading icon, an
 optional context chip after the title, an optional one-line description in
-secondary ink, and a close control at the top right on the dialog's 24px inset.
-The body has 24px padding on all four sides in every layout, including a list
-or a reading body. Context that needs more room, such as a breadcrumb, starts
+secondary ink, and a close control at the top right whose cross stands on the
+dialog's 20px inset, on the name's line.
+
+A dialog is one sheet. Its head, body and footer share one ground, and what it
+holds stands 20px in from all four edges. Only space separates the parts: 16px
+from the name to the body, 20px from the body to the buttons. A line stands
+only where the body is cut: under the name once it has scrolled, and over the
+buttons while there is more below. A body that fits has no line. A sheet of
+panes (Sign in, an MCP server) hangs them from a rule under its head. Context that needs more room, such as a breadcrumb, starts
 inside the body through `bodyPrelude` rather than forming another header band.
 
 Dialog widths use the named `size` scale on `Dialog`: `sm`, `md`, `lg`, `xl`
@@ -2441,11 +2447,11 @@ New worktree uses `md`, and confirmations use the shared `sm` rung.
 
 Search fields use the shared `Search` component: its search glyph stays visible
 and its placeholder names the search plainly (`Search branches…`, not a
-colon-led instruction). The footer is one band with one shared minimum height.
+colon-led instruction). Every footer has one shared minimum height.
 Actions sit at the right, with the secondary action before the primary from
 left to right; write the primary first because the actions slot paints in
 reverse order. A quiet navigation link may sit at the left. The frame contract
-checks the title size and weight, close inset, body padding, footer height,
+checks the title size and weight, where the cross stands, body padding, footer height,
 action order, action inset and named width for every dialog the preview opens.
 The New Team shape step has Cancel and Continue at the right; Continue opens the
 highlighted shape, and clicking a card does the same. Back occupies the quiet
@@ -2459,7 +2465,7 @@ palette keep their own surface contracts.
 
 The search palette is a window-level surface, fixed at the top centre so its
 position does not change when results arrive or the query changes. Its content
-uses one 24px inset: query text, group labels and result icons share a left
+uses the dialog inset, 20px: query text, group labels and result icons share a left
 edge. The search field is borderless inside the header. Type tabs are **All**,
 **Sessions**, **Projects**, **Teams**, **Agents** and **Commands**; **Include tool output**
 remains a separate filter. With an empty query, **Recents** comes before

@@ -11,10 +11,18 @@ move is real work and is not news to a person weighing an upgrade.
 - **Use that computer from anywhere.** `harnessdesk-host account sign-in` and `account reachable on` let your phone reach it away from its network, with no port to open. This needs encrypted storage: start the host with `--unlock` and type a passphrase, which is never kept on the machine. Without it, the host refuses to sign in rather than store the secret unprotected.
 - **Keep that computer up.** `harnessdesk-host service on` starts the host by itself after a Linux machine restarts. It comes back locked: start it again with `--unlock` for what needs your passphrase. `install.sh --replace` in a newer archive takes the place of the one you have while the host is stopped, and shows how to keep a way back.
 - **Sign an agent in from your phone.** For a phone you allow, the phone opens the agent's own sign-in page and carries the code, and the sign-in stays on the computer. It works for Codex, Claude Code, Cursor and the newer Grok Build. The phone app needs an update before it shows this.
+
+## 0.8.0-beta.3 — 2026-12-24
+
+This beta lets plugins do more, and repairs something every 0.8.0 beta carried: after HarnessDesk updated itself, a few of its files could no longer be read. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.
+
+- **An update leaves every file of the app readable.** Ten files could not be read after the app had updated itself. We found nothing in the app that stopped working because of it. Updating to this version puts them right.
+- **Files an agent makes in the background keep your usual permissions.** When HarnessDesk runs without a window, what its agents made or installed could be opened only by you, even in folders you share with others on the same computer. New files now follow your own setting. HarnessDesk's own records stay private.
 - **Plugins can keep their own data.** A plugin can now remember things between runs, for each project and outside your files. The install review says so before you agree, and uninstalling the plugin removes what it kept. A plugin's background job can also save images, video and other files in its own temporary folder without permission to change your project.
 - **Plugins can work with more online services.** A plugin can now send and receive images, audio and other files, not only text. A service's API key can go where that service expects it, and the plugin still never sees the key. The install review names the place. Stopping a plugin's background job now also ends the request it was waiting for.
 - **Plugins can ask for less, and show more as they work.** A plugin can now name the programs it runs, so the install review says "Run ffmpeg and xcrun" where it used to say "Run programs", and it is refused any other. A plugin's background job can show what a program reports while it is still running, such as how far an export has come.
 - **A plugin's own screen can do more, and still asks you first.** It can show the pictures and videos its plugin made. It can ask to run one of its plugin's commands, such as Publish: HarnessDesk asks you over the screen, shows exactly what will run, and runs it only when you say yes, that one time. The install review names the commands it may ask for. A plugin's screen also follows light and dark.
+- **Edges are lighter around the rounder shapes.** Boxes, cards, menus and dialogs have a thinner-looking edge in light and dark. An unselected choice in a dialog is easier to see.
 
 ## 0.8.0-beta.2 — 2026-12-24
 
