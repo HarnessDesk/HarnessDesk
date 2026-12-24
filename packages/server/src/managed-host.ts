@@ -1,6 +1,6 @@
 import { fork } from 'node:child_process'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, existsSync } from 'node:fs'
 import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -12,6 +12,7 @@ import type { RunningServer } from './server.js'
 const secret = () => randomBytes(32).toString('hex')
 const secretFormat = /^[a-f0-9]{64}$/
 const stateName = 'managed-host.json'
+const lockName = 'managed-host.lock.sqlite'
 const alreadyRunning = 'A host is already running or starting in this home.'
 const startFailed = 'The host did not start. Check logs/host.ndjson in the host home.'
 const keyWanted = 'key wanted'
@@ -80,6 +81,19 @@ export const runningManagedHost = async (home: string): Promise<{ readonly port:
   return record && await controlRequest(record) ? { port: record.port, token: record.token } : null
 }
 
+/**
+ * Whether a host holds this home, asked of the lock and not of the host: one that is starting, stopping or too busy to
+ * answer holds it too.
+ */
+export const managedHomeInUse = (home: string): boolean => {
+  const file = join(home, lockName)
+  if (!existsSync(file)) return false
+  const lease = new DatabaseSync(file)
+  try { lease.exec('BEGIN EXCLUSIVE; ROLLBACK'); return false }
+  catch (error) { if ((error as { errcode?: number }).errcode === 5) return true; throw error }
+  finally { lease.close() }
+}
+
 const report = (message: string): number => {
   process.stderr.write(message + '\n')
   return 1
@@ -138,7 +152,7 @@ const serveDetached = async (options: Options, file: string): Promise<number> =>
   process.umask(0o077)
   // SQLite's OS write lock is per home and releases even after SIGKILL. The
   // status file can be replaced under that lock without PID or unlink races.
-  const lease = new DatabaseSync(join(options.home, 'managed-host.lock.sqlite'))
+  const lease = new DatabaseSync(join(options.home, lockName))
   // A start racing on a fresh home can see SQLITE_BUSY while the file is still
   // being created, so busy is retried briefly before it is read as "already
   // running". The bound keeps a second start prompt while the first holds the

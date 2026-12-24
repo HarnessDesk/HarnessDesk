@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
@@ -45,4 +46,19 @@ test('host service takes no option, because the host it starts would not have it
     assert.match(result.stderr, /takes none/)
   }
   assert.deepEqual(await readdir(home), [])
+})
+
+test('host __idle answers from the lock a host holds, before that host can answer for itself', async t => {
+  const home = await mkdtemp('/tmp/hd-idle-')
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const ask = () => spawnSync(process.execPath, [bin, '__idle'], { env: { ...process.env, HOME: home, HARNESSDESK_HOME: home }, encoding: 'utf8', timeout: 10_000 })
+  assert.equal(ask().status, 0)
+  assert.deepEqual(await readdir(home), [])
+  const lease = new DatabaseSync(join(home, 'managed-host.lock.sqlite'))
+  lease.exec('BEGIN EXCLUSIVE')
+  const held = ask()
+  assert.equal(held.status, 1)
+  assert.match(held.stderr, /A host is running with its data in/)
+  lease.close()
+  assert.equal(ask().status, 0)
 })

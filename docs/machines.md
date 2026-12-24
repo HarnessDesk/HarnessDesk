@@ -46,7 +46,8 @@ sh ./harnessdesk-host/install.sh
 "$HOME/.local/bin/harnessdesk-host" start
 ```
 
-Use your own version and target in the archive name. `status` prints JSON
+If your shell does not find `harnessdesk-host` by its name alone, sign in again or
+use the full path. Use your own version and target in the archive name. `status` prints JSON
 with the version, protocol version, port and private launch token. Keep
 that output private. `stop` shuts down the host and its work. The default
 host data directory is `~/.harnessdesk-host`. If you set
@@ -180,15 +181,17 @@ off until you turn it on:
 
 ```sh
 harnessdesk-host service on
-harnessdesk-host service status
-harnessdesk-host service off
 ```
 
-It writes one systemd unit of your own, `harnessdesk-host.service`, and runs as
-you. It needs your programs to be allowed to run while you are signed out. Where
-only an administrator can allow that, it changes nothing and shows the one
-command to run. Turning it on or off never starts or stops a host that is
-running.
+`service status` says whether it will, and `service off` ends it. Neither `on`
+nor `off` starts or stops a host that is running.
+
+It writes one systemd unit of your own, `harnessdesk-host.service`, which runs as
+you. A host that starts before you sign in needs your account's programs to be
+allowed to run while you are signed out. `service on` turns that on for the whole
+account and says so; `service off` leaves it on, and `loginctl disable-linger`
+ends it. Where only an administrator can allow it, nothing is changed and you see
+the one command to run.
 
 **It starts locked.** The unit holds no passphrase, so your sessions, your agents
 and phones on the same network come back, and your HarnessDesk account, phones
@@ -205,27 +208,36 @@ stopped or that failed later.
 
 ## Replace it with a newer version
 
-A new archive goes beside the old one, never over it. Wait until the host has no
-work running, then:
+A new archive goes in a folder of its own, never over the old one. Unpacking it
+changes nothing yet:
 
 ```sh
-harnessdesk-host stop
-cp -Rp ~/.harnessdesk-host ~/.harnessdesk-host.before-0.8.1
-mkdir ~/.local/share/harnessdesk-host-0.8.1
+mkdir ~/.local/share/harnessdesk-host-0.8.1 &&
 tar -xzf ~/harnessdesk-host-0.8.1-linux-x64.tar.gz -C ~/.local/share/harnessdesk-host-0.8.1 --strip-components 1
+```
+
+Wait until the host has no work running, then stop it and let the new one take
+its place:
+
+```sh
+harnessdesk-host stop &&
 sh ~/.local/share/harnessdesk-host-0.8.1/install.sh --replace
-harnessdesk-host start --unlock
 ```
 
 `--replace` moves the `harnessdesk-host` and `harnessdesk` commands to the new
-archive. It refuses while the host is running, and first checks that the new one
-runs on this machine. A host that starts by itself uses the new one from then on.
+archive. It refuses while a host is running, and an archive that is not complete
+or not for this machine. A host that starts by itself uses the new one from then
+on.
 
-The copy is your way back. A newer host may change its data so that an older one
-cannot open it. To go back, stop the host, put the copy in place of the data
-directory, and run the old archive's `install.sh --replace`. The copy holds
-everything the data directory does, so remove it, and the old archive, once you
-are happy with the new version.
+**Before you start it, copy the data directory.** A newer host may change its data
+so that an older one cannot open it, and the copy is the only way back.
+`--replace` prints the command to run. Then start the host as you did before.
+
+To go back, stop the host, put the copy in place of the data directory, and run
+the old archive's `install.sh --replace`. An archive made before this option
+existed does not know it: remove the two commands from `~/.local/bin` first, then
+run its `install.sh`. The copy holds everything the data directory does. Remove
+it, and the old archive, once you are happy with the new version.
 
 ## Sign its agents in
 

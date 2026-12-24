@@ -87,9 +87,13 @@ archive=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 launcher=$archive/bin/harnessdesk-host
 rm -f "$archive/node-path"
 "$launcher" --help >/dev/null
+for part in bin/harnessdesk packages/cli/dist/src/bin.js packages/server/host-version packages/ui/dist/index.html; do
+  if [ ! -f "$archive/$part" ]; then echo "This archive is not complete: $part is missing. Unpack it again." >&2; exit 1; fi
+done
 node -p process.execPath > "$archive/node-path"
 link=$HOME/.local/bin/harnessdesk-host
 command=$HOME/.local/bin/harnessdesk
+data=\${HARNESSDESK_HOME:-$HOME/.harnessdesk-host}
 version_of() { cat "$1/packages/server/host-version" 2>/dev/null || echo "(archive removed)"; }
 
 current=
@@ -103,22 +107,27 @@ if [ "$current" != "$launcher" ] && { [ -e "$link" ] || [ -L "$link" ]; }; then
   fi
   if [ -z "$replace" ]; then
     echo "Host $(version_of "$other") is installed from $other. Nothing was changed." >&2
-    echo "To use $(version_of "$archive") instead, stop that host, then run: sh $archive/install.sh --replace" >&2
+    echo "To use $(version_of "$archive") instead, stop that host, then run: sh \\"$archive/install.sh\\" --replace" >&2
     exit 1
   fi
-  # Either launcher may be the one that can still read what the running host wrote.
-  for asked in "$current" "$launcher"; do
-    if [ -x "$asked" ] && "$asked" status >/dev/null 2>&1; then
-      echo "The host is running, and stopping it ends its work. Nothing was changed." >&2
-      echo "When its work is done, run: $link stop" >&2
-      exit 1
-    fi
-  done
+  # The unit names its own data directory, and this shell may not.
+  unit=\${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/harnessdesk-host.service
+  own=
+  if [ -f "$unit" ]; then own=$(sed -n 's/^Environment="HARNESSDESK_HOME=\\(.*\\)"$/\\1/p' "$unit"); fi
+  if [ -n "$own" ] && [ "$own" != "$data" ]; then
+    echo "The host that starts by itself keeps its data in $own, not in $data. Nothing was changed." >&2
+    echo "Run: HARNESSDESK_HOME=\\"$own\\" sh \\"$archive/install.sh\\" --replace" >&2
+    exit 1
+  fi
+  if ! "$launcher" __idle; then
+    echo "Nothing was changed. When its work is done, run \\"$link stop\\", then this again." >&2
+    exit 1
+  fi
 fi
 
 mkdir -p "$HOME/.local/bin"
 # A rename, so there is no moment without a launcher.
-point() { ln -s "$1" "$2.$$" && mv -f "$2.$$" "$2"; }
+point() { ln -s "$1" "$2.$$" && mv -f "$2.$$" "$2" || { rm -f "$2.$$"; return 1; }; }
 if [ -L "$command" ] && [ "$(readlink "$command")" = "$archive/bin/harnessdesk" ]; then :
 elif [ -n "$other" ] && [ -L "$command" ] && [ "$(readlink "$command")" = "$other/bin/harnessdesk" ]; then
   point "$archive/bin/harnessdesk" "$command"
@@ -131,10 +140,10 @@ if [ "$current" = "$launcher" ]; then
 elif [ -n "$other" ]; then
   point "$launcher" "$link"
   echo "Host $(version_of "$other") was replaced with $(version_of "$archive"). Start it the way you started the old one."
-  data=\${HARNESSDESK_HOME:-$HOME/.harnessdesk-host}
   if [ -d "$other" ] && [ -d "$data" ]; then
     echo "The old one is still in $other, but it may not open your data once the new one has started."
-    echo "To be able to go back, first copy the data directory: cp -Rp \\"$data\\" \\"$data.before-$(version_of "$archive")\\""
+    echo "To be able to go back, copy the data directory before you start:"
+    echo "  cp -Rp \\"$data/\\" \\"$data.before-$(version_of "$archive")-$(date +%Y%m%d-%H%M%S)\\""
   fi
 else
   ln -s "$launcher" "$link"

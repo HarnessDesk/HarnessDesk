@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cp, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -79,8 +79,9 @@ test('the launcher keeps using the Node it was installed with when PATH has none
   await writeFile(join(host, 'package.json'), JSON.stringify({ name: '@harnessdesk/server', type: 'module', files: ['dist'] }))
   await writeFile(join(host, 'dist/src/bin.js'), 'console.log(process.execPath)')
   await writeFile(join(fixture, 'packages/ui/dist/index.html'), 'interface')
-  await mkdir(join(fixture, 'packages/cli'))
-  await writeFile(join(fixture, 'packages/cli/package.json'), JSON.stringify({ name: '@harnessdesk/cli', files: [] }))
+  await mkdir(join(fixture, 'packages/cli/dist/src'), { recursive: true })
+  await writeFile(join(fixture, 'packages/cli/package.json'), JSON.stringify({ name: '@harnessdesk/cli', files: ['dist'] }))
+  await writeFile(join(fixture, 'packages/cli/dist/src/bin.js'), '')
   const dest = join(fixture, 'stage')
   await stageHeadless({ root: fixture, destination: dest, version: '1.2.3', target: here })
   // Only the install shell knows the version manager's folder. An SSH command does not.
@@ -150,7 +151,7 @@ test('installing the host leaves a harnessdesk command that is already there alo
   assert.equal(execFileSync(join(home, '.local/bin/harnessdesk-host'), { env, encoding: 'utf8' }), 'host\n')
 })
 
-/** Two unpacked archives and one person's account; the older host says it is running while `up` is there. */
+/** Two unpacked archives and one person's account; a host holds the data directory while `up` is there. */
 const replaceFixture = async t => {
   const first = await commandFixture(t, 'hd-replace-')
   const { home, env } = first
@@ -159,7 +160,7 @@ const replaceFixture = async t => {
   for (const [archive, version] of [[older, '1.2.3'], [newer, '1.3.0']]) {
     await writeFile(join(archive, 'packages/server/host-version'), version + '\n')
     await writeFile(join(archive, 'packages/server/dist/src/bin.js'), `import { existsSync } from 'node:fs'
-if (process.argv[2] === 'status') process.exit(existsSync(${JSON.stringify(up)}) ? 0 : 3)
+if (process.argv[2] === '__idle') process.exit(existsSync(${JSON.stringify(up)}) ? 1 : 0)
 console.log(${JSON.stringify(version)})`)
   }
   const install = (archive, ...args) => spawnSync('/bin/sh', [join(archive, 'install.sh'), ...args], { env, encoding: 'utf8' })
@@ -175,14 +176,23 @@ test('a second archive takes the place of the first only when asked, and can be 
   const plain = install(newer)
   assert.equal(plain.status, 1)
   assert.match(plain.stderr, /1\.2\.3/)
-  assert.match(plain.stderr, /install\.sh --replace/)
+  assert.match(plain.stderr, /install\.sh" --replace/)
   assert.deepEqual(await links(), of(older))
   const replaced = install(newer, '--replace')
   assert.equal(replaced.status, 0, replaced.stderr)
   assert.match(replaced.stdout, /Host 1\.2\.3 was replaced with 1\.3\.0/)
-  // Said before the new host first starts, which is the last moment the copy is worth anything.
-  const copy = /cp -Rp "(.*)" "(.*)"/.exec(replaced.stdout)
-  assert.deepEqual(copy?.slice(1), [join(home, '.harnessdesk-host'), join(home, '.harnessdesk-host.before-1.3.0')])
+  // Said before the new host first starts, which is the last moment the copy is worth anything. It is run as printed,
+  // on a data directory that is a link, and a second time: neither may end up inside the first copy.
+  const data = join(home, '.harnessdesk-host')
+  await rename(data, join(home, 'disk'))
+  await symlink(join(home, 'disk'), data)
+  await writeFile(join(data, 'kept'), 'work')
+  const copy = /cp -Rp .*/.exec(replaced.stdout)?.[0] ?? ''
+  assert.match(copy, /\.harnessdesk-host\.before-1\.3\.0-\d{8}-\d{6}"$/)
+  execFileSync('/bin/sh', ['-c', copy], { env })
+  const made = /"([^"]*)"$/.exec(copy)[1]
+  assert.equal((await lstat(made)).isSymbolicLink(), false)
+  assert.deepEqual(await readdir(made), ['kept'])
   assert.deepEqual(await links(), of(newer))
   assert.equal(execFileSync(join(home, '.local/bin/harnessdesk-host'), { env, encoding: 'utf8' }), '1.3.0\n')
   assert.deepEqual((await readdir(join(home, '.local/bin'))).sort(), ['harnessdesk', 'harnessdesk-host'])
@@ -195,7 +205,7 @@ test('a host that is running is never replaced, because stopping it ends its wor
   await writeFile(up, '')
   const refused = install(newer, '--replace')
   assert.equal(refused.status, 1)
-  assert.match(refused.stderr, /running/)
+  assert.match(refused.stderr, /Nothing was changed/)
   assert.match(refused.stderr, /harnessdesk-host stop/)
   assert.deepEqual(await links(), of(older))
 })
@@ -204,6 +214,16 @@ test('an archive that cannot run here never takes the place of one that can', su
   const { older, newer, install, links, of } = await replaceFixture(t)
   await writeFile(join(newer, 'packages/server/dist/src/bin.js'), 'process.exit(9)')
   assert.notEqual(install(newer, '--replace').status, 0)
+  assert.deepEqual(await links(), of(older))
+  // Half an archive: the entry answers, and what a host needs next is not there.
+  await cp(join(older, 'packages/server/dist'), join(newer, 'packages/server/dist'), { recursive: true })
+  for (const part of ['packages/ui/dist/index.html', 'packages/cli/dist', 'packages/server/host-version']) {
+    await rename(join(newer, part), join(newer, 'part'))
+    const refused = install(newer, '--replace')
+    assert.equal(refused.status, 1, part)
+    assert.match(refused.stderr, /not complete/)
+    await rename(join(newer, 'part'), join(newer, part))
+  }
   assert.deepEqual(await links(), of(older))
   await writeFile(join(newer, 'target'), 'another-machine\n')
   assert.notEqual(install(newer, '--replace').status, 0)
@@ -243,6 +263,20 @@ test('replacing leaves commands that are not this product alone, and mends a lin
     assert.equal(install(older, '--replace').status, 1)
     assert.equal(await readlink(host), theirs)
   }
+})
+
+test('replacing asks for the data directory of the host that starts by itself', supported, async t => {
+  const { home, env, older, newer, links, of } = await replaceFixture(t)
+  const unit = join(home, '.config/systemd/user/harnessdesk-host.service')
+  await mkdir(dirname(unit), { recursive: true })
+  await writeFile(unit, '[Service]\nEnvironment="HARNESSDESK_HOME=/srv/my desk"\n')
+  const install = extra => spawnSync('/bin/sh', [join(newer, 'install.sh'), '--replace'], { env: { ...env, ...extra }, encoding: 'utf8' })
+  const refused = install({})
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /HARNESSDESK_HOME="\/srv\/my desk" sh /)
+  assert.deepEqual(await links(), of(older))
+  assert.equal(install({ HARNESSDESK_HOME: '/srv/my desk' }).status, 0)
+  assert.deepEqual(await links(), of(newer))
 })
 
 test('replacing leaves a harnessdesk command that leads somewhere else alone', supported, async t => {

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { access, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { access, constants, lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -26,7 +26,7 @@ export interface ServiceIo {
   /** The host's data directory. */
   readonly home: string
   readonly configDir: string
-  /** What the unit runs; null when this host was not installed from an archive. */
+  /** What the unit runs; null when this host is not the one `install.sh` put in place. */
   readonly launcher: string | null
   readonly run: (command: string, args: readonly string[]) => Promise<Ran>
   readonly write: (text: string) => void
@@ -47,7 +47,7 @@ Type=oneshot
 RemainAfterExit=yes
 Environment="HARNESSDESK_HOME=${home}"
 ExecStart="${launcher}" start
-ExecStop="${launcher}" stop
+ExecStop=-"${launcher}" stop
 TimeoutStartSec=90
 TimeoutStopSec=30
 
@@ -55,21 +55,21 @@ TimeoutStopSec=30
 WantedBy=default.target
 `
 
-interface Unit { readonly ours: boolean; readonly home: string | null; readonly launcher: string | null }
+interface Unit { readonly ours: boolean; readonly text: string; readonly home: string | null; readonly launcher: string | null }
 const readUnit = async (file: string): Promise<Unit | null> => {
-  let text
-  try { text = await readFile(file, 'utf8') }
+  let text = ''
+  // A link is somebody's own arrangement, whether or not it leads anywhere.
+  try { if (!(await lstat(file)).isSymbolicLink()) text = await readFile(file, 'utf8') }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
-  return { ours: text.startsWith(MARK + '\n'),
+  return { ours: text.startsWith(MARK + '\n'), text,
     home: /^Environment="HARNESSDESK_HOME=(.*)"$/m.exec(text)?.[1] ?? null, launcher: /^ExecStart="(.*)" start$/m.exec(text)?.[1] ?? null }
 }
 
-/** The link the installer made, while it leads to this archive, so the unit follows a replaced archive; else the archive's own. */
+/** The link the installer made, if it leads to this archive. Only that one: a unit that named the archive would not follow a newer one. */
 export const installedLauncher = async (here: string, userHome: string): Promise<string | null> => {
   const own = await realpath(resolve(here, '../../../../bin/harnessdesk-host')).catch(() => null)
-  if (!own) return null
   const link = join(userHome, '.local/bin/harnessdesk-host')
-  return await realpath(link).catch(() => null) === own ? link : own
+  return own && await realpath(link).catch(() => null) === own ? link : null
 }
 
 export const serviceIo = async (here: string, home: string): Promise<ServiceIo> => ({
@@ -96,7 +96,7 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
   const systemctl = (...rest: string[]) => io.run('systemctl', ['--user', ...rest])
   // Never a password prompt from here: what needs an administrator is said, and the person runs it.
   const loginctl = (...rest: string[]) => io.run('loginctl', ['--no-ask-password', ...rest])
-  const lingers = async () => (await loginctl('show-user', io.user, '--property=Linger', '--value')).out.trim() === 'yes'
+  const lingering = () => loginctl('show-user', io.user, '--property=Linger', '--value')
   const linger = `sudo loginctl enable-linger ${io.user}`
   const unit = await readUnit(file)
   if (unit && !unit.ours) return tell(`HarnessDesk did not write ${file}, so it was left alone.`, 1)
@@ -104,9 +104,11 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
   if (command === 'status') {
     if (!unit) return tell(`This host does not start by itself. ${START_YOURSELF}`, 3)
     const missing = []
-    if (!unit.launcher || !await access(unit.launcher).then(() => true, () => false)) missing.push(`${unit.launcher ?? 'The launcher'} is not there. Install the host again, then run "harnessdesk-host service on".`)
-    if ((await systemctl('is-enabled', UNIT)).out.trim() !== 'enabled') missing.push('systemd has it turned off. Run "harnessdesk-host service on".')
-    if (!await lingers()) missing.push(`It would wait until you sign in. Run: ${linger}`)
+    if (!unit.launcher || !await access(unit.launcher, constants.X_OK).then(() => true, () => false)) missing.push(`${unit.launcher ?? 'The launcher'} cannot be run. Install the host again, then run "harnessdesk-host service on".`)
+    const enabled = await systemctl('is-enabled', UNIT)
+    if (enabled.out.trim() !== 'enabled') missing.push(`systemd does not have it on: ${said(enabled)}. Run "harnessdesk-host service on".`)
+    const lingers = await lingering()
+    if (lingers.out.trim() !== 'yes') missing.push(lingers.code === 0 ? `It would wait until you sign in. Run: ${linger}` : `This machine did not say that your programs may run while you are signed out: ${said(lingers)}. If they may not, run: ${linger}`)
     if (missing.length > 0) return tell(`This host is set to start by itself, but will not:\n${missing.map(line => `  ${line}`).join('\n')}`, 1)
     return tell(`This host starts by itself after a restart, locked. Data directory: ${unit.home ?? 'unknown'}`, 0)
   }
@@ -114,13 +116,13 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
   if (command === 'off') {
     if (!unit) return tell('It was not on.', 0)
     const disabled = await systemctl('disable', UNIT)
-    if (disabled.code !== 0) return tell(`systemd did not turn it off: ${said(disabled)}\nNothing was changed.`, 1)
+    if (disabled.code !== 0) return tell(`systemd did not turn it off: ${said(disabled)}\nSee "harnessdesk-host service status", then try again.`, 1)
     await rm(file, { force: true })
     await systemctl('daemon-reload')
     return tell(`This host no longer starts by itself. A host that is running keeps running. ${START_YOURSELF}`, 0)
   }
 
-  if (!io.launcher) return tell('Only an installed host can start by itself. Unpack its archive and run install.sh first.', 1)
+  if (!io.launcher) return tell('Only the installed host can start by itself. Run install.sh in this archive first.', 1)
   for (const path of [io.home, io.launcher]) {
     if (!PLAIN_PATH.test(path)) return tell(`A systemd unit cannot hold this path as it is: ${JSON.stringify(path)}\nNothing was changed.`, 1)
   }
@@ -131,26 +133,36 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
       `They need a machine that runs systemd, and a sign-in of your own rather than "su" or "sudo". Nothing was changed. ${START_YOURSELF}`, 1)
   }
   // Before the unit: without lingering the host would start and stop with the person's own sign-ins.
-  if (!await lingers()) {
-    const allowed = await loginctl('enable-linger')
-    if (allowed.code !== 0 || !await lingers()) {
-      return tell(`This machine asks for an administrator before a program may run while you are signed out. Nothing was changed.\n` +
-        `Run this once, then "harnessdesk-host service on" again:\n  ${linger}`, 1)
+  let allowed = ''
+  if ((await lingering()).out.trim() !== 'yes') {
+    const asked = await loginctl('enable-linger')
+    if (asked.code !== 0) {
+      return tell(`This machine did not let you keep programs running while you are signed out: ${said(asked)}\nNothing was changed. ` +
+        `Someone who may allow it runs this once, then "harnessdesk-host service on" again:\n  ${linger}`, 1)
     }
+    allowed = '\nYour programs may now keep running while you are signed out. "service off" leaves that on; "loginctl disable-linger" ends it.'
   }
   await mkdir(dirname(file), { recursive: true })
-  const pending = `${file}.${process.pid}.tmp`
-  try {
-    await writeFile(pending, unitText(io.home, io.launcher), { mode: 0o600, flag: 'wx' })
-    await rename(pending, file)
-  } finally { await rm(pending, { force: true }) }
+  const put = async (text: string) => {
+    const pending = `${file}.${process.pid}.tmp`
+    await writeFile(pending, text, { mode: 0o600, flag: 'wx' })
+    try { await rename(pending, file) }
+    catch (error) { await rm(pending, { force: true }); throw error }
+  }
+  await put(unitText(io.home, io.launcher))
   const loaded = await systemctl('daemon-reload')
   const enabled = loaded.code === 0 ? await systemctl('enable', UNIT) : loaded
   if (enabled.code !== 0) {
-    await rm(file, { force: true })
+    if (unit) await put(unit.text)
+    else {
+      // systemd can have made its link before it failed.
+      await systemctl('disable', UNIT)
+      await rm(file, { force: true })
+    }
     await systemctl('daemon-reload')
-    return tell(`systemd did not take it: ${said(enabled)}\nThis host does not start by itself. ${START_YOURSELF}`, 1)
+    return tell(`systemd did not take it: ${said(enabled)}\n` +
+      (unit ? 'The setting is as it was. See "harnessdesk-host service status".' : `This host does not start by itself. ${START_YOURSELF}`) + allowed, 1)
   }
   return tell('This host starts by itself after the machine restarts. It starts locked: for your HarnessDesk account, phones away\n' +
-    'from its network and saved API keys, run "harnessdesk-host stop" and then "harnessdesk-host start --unlock".', 0)
+    'from its network and saved API keys, run "harnessdesk-host stop" and then "harnessdesk-host start --unlock".' + allowed, 0)
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { installedLauncher, serviceCommand, type ServiceIo } from '../src/managed-service.js'
@@ -8,14 +8,14 @@ import { tempDir } from './scratch.js'
 const UNIT = 'harnessdesk-host.service'
 
 /** A person's account on a Linux machine: its folders, and a systemd that remembers what it was told. */
-const machine = async (over: Partial<ServiceIo> & { lingers?: boolean; mayLinger?: boolean; reachable?: boolean; enableFails?: boolean } = {}) => {
-  const { lingers = false, mayLinger = true, reachable = true, enableFails = false, ...io } = over
+const machine = async (over: Partial<ServiceIo> & { lingers?: boolean; mayLinger?: boolean; reachable?: boolean; fails?: string } = {}) => {
+  const { lingers = false, mayLinger = true, reachable = true, fails, ...io } = over
   const userHome = tempDir('hd-service-')
   const launcher = join(userHome, '.local/bin/harnessdesk-host')
   await mkdir(dirname(launcher), { recursive: true })
   await writeFile(launcher, '#!/bin/sh\n')
   await chmod(launcher, 0o755)
-  const state = { lingers, enabled: false, calls: [] as string[], said: '' }
+  const state = { lingers, enabled: false, fails, signedIn: true, wants: false, calls: [] as string[], said: '' }
   const unit = join(userHome, '.config/systemd/user', UNIT)
   const done = (code = 0, out = '', err = '') => ({ code, out, err })
   const given: ServiceIo = {
@@ -26,14 +26,16 @@ const machine = async (over: Partial<ServiceIo> & { lingers?: boolean; mayLinger
       state.calls.push(line)
       if (command === 'loginctl') {
         assert.equal(args[0], '--no-ask-password')
-        if (args[1] === 'show-user') return state.lingers ? done(0, 'yes\n') : done(1, '', 'User ID 1000 is not logged in or lingering')
+        if (args[1] === 'show-user') return state.lingers ? done(0, 'yes\n') : state.signedIn ? done(0, 'no\n') : done(1, '', 'User ID 1000 is not logged in or lingering')
         if (args[1] === 'enable-linger') { if (!mayLinger) return done(1, '', 'Could not enable linger: Access denied'); state.lingers = true; return done() }
       }
       if (command === 'systemctl' && !reachable) return done(1, '', 'Failed to connect to bus: No medium found')
+      // The link is made before systemd says it failed, which is the half-done case.
+      if (state.fails && line.includes(` ${state.fails}`)) { if (state.fails === 'enable') state.wants = true; return done(1, '', `Failed to ${state.fails}`) }
       if (line === 'systemctl --user show-environment') return done(0, 'HOME=/home/jane\n')
       if (line === 'systemctl --user daemon-reload') return done()
-      if (line === `systemctl --user enable ${UNIT}`) { if (enableFails) return done(1, '', 'Failed to enable unit'); state.enabled = true; return done() }
-      if (line === `systemctl --user disable ${UNIT}`) { state.enabled = false; return done() }
+      if (line === `systemctl --user enable ${UNIT}`) { state.enabled = state.wants = true; return done() }
+      if (line === `systemctl --user disable ${UNIT}`) { state.enabled = state.wants = false; return done() }
       if (line === `systemctl --user is-enabled ${UNIT}`) return state.enabled ? done(0, 'enabled\n') : done(1, 'disabled\n')
       throw new Error(`Not expected: ${line}`)
     },
@@ -49,7 +51,8 @@ test('service on writes a unit that starts and stops this home, and turns it on 
   assert.equal(await ask('on'), 0)
   const text = await readFile(unit, 'utf8')
   assert.match(text, new RegExp(`^ExecStart="${launcher}" start$`, 'm'))
-  assert.match(text, new RegExp(`^ExecStop="${launcher}" stop$`, 'm'))
+  // A host the person stopped by hand is not a failure when the machine goes down.
+  assert.match(text, new RegExp(`^ExecStop=-"${launcher}" stop$`, 'm'))
   assert.match(text, new RegExp(`^Environment="HARNESSDESK_HOME=${given.home}"$`, 'm'))
   assert.match(text, /^WantedBy=default\.target$/m)
   assert.equal(state.enabled, true)
@@ -58,6 +61,11 @@ test('service on writes a unit that starts and stops this home, and turns it on 
   assert.ok(!state.calls.some(call => /--now|--user (start|stop|restart)\b/.test(call)), state.calls.join('\n'))
   assert.match(state.said, /starts by itself/)
   assert.match(state.said, /locked/)
+  // The account may do more than before, and that outlives the unit.
+  assert.match(state.said, /while you are signed out/)
+  assert.match(state.said, /loginctl disable-linger/)
+  await ask('on')
+  assert.doesNotMatch(state.said, /disable-linger/)
 })
 
 test('the unit holds no passphrase, no way to give one, and no other option', async () => {
@@ -65,7 +73,7 @@ test('the unit holds no passphrase, no way to give one, and no other option', as
   await ask('on')
   const text = await readFile(unit, 'utf8')
   assert.doesNotMatch(text, /unlock|passphrase|credential|StandardInput|EnvironmentFile/i)
-  assert.deepEqual(text.match(/^Exec.*$/gm)?.map(line => line.replace(/"[^"]*"/, 'X')), ['ExecStart=X start', 'ExecStop=X stop'])
+  assert.deepEqual(text.match(/^Exec.*$/gm)?.map(line => line.replace(/"[^"]*"/, 'X')), ['ExecStart=X start', 'ExecStop=-X stop'])
 })
 
 test('lingering comes first: without it nothing is written, and the person is told the one command', async () => {
@@ -88,11 +96,43 @@ test('a machine without systemd user services is refused in words, and nothing i
   assert.match(none.state.said, /systemd/)
 })
 
-test('a unit that could not be turned on is taken away again', async () => {
-  const { ask, unit, state } = await machine({ enableFails: true })
+test('a unit that could not be turned on is taken away again, with the link systemd had made', async () => {
+  const { ask, unit, state } = await machine({ fails: 'enable' })
   assert.equal(await ask('on'), 1)
   assert.equal(await exists(unit), false)
-  assert.match(state.said, /Failed to enable unit/)
+  assert.equal(state.wants, false)
+  assert.match(state.said, /Failed to enable/)
+  // What did change is said.
+  assert.match(state.said, /loginctl disable-linger/)
+  assert.doesNotMatch(state.said, /Nothing was changed/)
+})
+
+test('a unit that worked is still there when turning it on again fails', async () => {
+  for (const fails of ['daemon-reload', 'enable']) {
+    const { ask, unit, state } = await machine()
+    await ask('on')
+    const older = (await readFile(unit, 'utf8')).replace('TimeoutStopSec=30', 'TimeoutStopSec=20')
+    await writeFile(unit, older)
+    state.fails = fails
+    assert.equal(await ask('on'), 1)
+    assert.equal(await readFile(unit, 'utf8'), older)
+    assert.equal(state.enabled, true)
+    assert.match(state.said, /as it was/)
+  }
+})
+
+test('a link where the unit goes, and a file that is not this run\'s, are left alone', async () => {
+  const { ask, state, unit } = await machine()
+  await mkdir(dirname(unit), { recursive: true })
+  await symlink('/nowhere/harnessdesk-host.service', unit)
+  assert.equal(await ask('on'), 1)
+  assert.match(state.said, /did not write/)
+  assert.equal(await readlink(unit), '/nowhere/harnessdesk-host.service')
+  await rm(unit)
+  const pending = `${unit}.${process.pid}.tmp`
+  await writeFile(pending, 'theirs')
+  await assert.rejects(ask('on'), { code: 'EEXIST' })
+  assert.equal(await readFile(pending, 'utf8'), 'theirs')
 })
 
 test('a unit somebody else wrote is never replaced or removed', async () => {
@@ -144,15 +184,27 @@ test('service status tells on from off, and says what is missing when it is half
   assert.match(state.said, /starts by itself/)
   state.lingers = false
   assert.equal(await ask('status'), 1)
+  assert.match(state.said, /would wait until you sign in/)
   assert.match(state.said, /loginctl enable-linger jane/)
+  state.signedIn = false
+  assert.equal(await ask('status'), 1)
+  assert.match(state.said, /did not say.*not logged in or lingering.*loginctl enable-linger jane/)
   state.lingers = true
   state.enabled = false
   assert.equal(await ask('status'), 1)
   assert.match(state.said, /service on/)
   state.enabled = true
+  // An answer that did not come is not an answer of no.
+  state.fails = 'is-enabled'
+  assert.equal(await ask('status'), 1)
+  assert.match(state.said, /Failed to is-enabled/)
+  state.fails = undefined
+  await chmod(launcher, 0o644)
+  assert.equal(await ask('status'), 1)
+  assert.match(state.said, /cannot be run/)
   await rename(launcher, `${launcher}.gone`)
   assert.equal(await ask('status'), 1)
-  assert.match(state.said, /is not there/)
+  assert.match(state.said, /cannot be run/)
 })
 
 test('a path a unit file would read as something else is refused before anything is written', async () => {
@@ -183,7 +235,7 @@ test('only Linux, an installed host and the three words are accepted', async () 
   for (const args of [[], ['start'], ['on', 'now']]) await assert.rejects(ask(...args), /Usage: harnessdesk-host/)
 })
 
-test('the launcher is the link in ~/.local/bin when it leads to this archive, and the archive\'s own otherwise', async () => {
+test('only the installed launcher counts, because a unit that names an archive would not follow a newer one', async () => {
   // The real path: a Mac's temporary folder is itself behind a link.
   const root = await realpath(tempDir('hd-service-launcher-'))
   const archive = join(root, 'share/harnessdesk-host')
@@ -193,11 +245,11 @@ test('the launcher is the link in ~/.local/bin when it leads to this archive, an
   assert.equal(await installedLauncher(here, root), null)
   await mkdir(dirname(own), { recursive: true })
   await writeFile(own, '#!/bin/sh\n')
-  assert.equal(await installedLauncher(here, root), own)
+  assert.equal(await installedLauncher(here, root), null)
   const link = join(root, '.local/bin/harnessdesk-host')
   await mkdir(dirname(link), { recursive: true })
   await symlink(join(root, 'elsewhere'), link)
-  assert.equal(await installedLauncher(here, root), own)
+  assert.equal(await installedLauncher(here, root), null)
   await rm(link)
   await symlink(own, link)
   assert.equal(await installedLauncher(here, root), link)

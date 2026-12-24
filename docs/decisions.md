@@ -10810,9 +10810,12 @@ one. What comes back is what a locked host can do.
   could not be brought back without its person, so turning this on, off or on
   again leaves it alone.
 - **A unit of the person's own, not of the machine.** It needs no administrator
-  to write and runs as them. Running while they are signed out is the machine's
-  own setting; where that takes an administrator, the command says which one line
-  to run and changes nothing.
+  to write and runs as them. Running while they are signed out is a setting of the
+  whole account, so turning it on is said, and turning the host's unit off leaves
+  it. Where it takes an administrator, nothing is changed and the one line to run
+  is shown.
+- **It runs the installed command, never an archive's own path,** so a newer
+  archive that takes its place is what starts next.
 - **Rejected:** turning it on at install. A program that starts by itself on
   somebody's server is theirs to ask for.
 - **Rejected:** starting a host that failed again and again. It would come back
@@ -10821,8 +10824,9 @@ one. What comes back is what a locked host can do.
 ## A newer host replaces a stopped one, from beside it — 2026-12-24
 
 An archive is unpacked in a folder of its own, and `install.sh --replace` moves
-the two commands to it. It refuses while the host runs, because stopping a host
-ends its work and that is the person's step.
+the two commands to it. It refuses while a host holds the data directory, because
+stopping a host ends its work and that is the person's step. It asks the host's
+lock rather than the host: one that is starting or stopping does not answer.
 
 - **Going back needs a copy made first.** An older build refuses data a newer one
   has changed. The installer says so before the new host has started, while a copy
