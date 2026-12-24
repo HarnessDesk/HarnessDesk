@@ -17,7 +17,8 @@ import { PhoneCardsFeed } from './phone-cards.js'
 import type { PhoneScreenLink } from './phone-screen.js'
 import { phoneAutonomy, phoneConsentCall, phoneInbox, WorkspaceFeed } from './phone-work.js'
 import { phoneAlertsOf } from '@harnessdesk/protocol'
-import type { Approval } from '@harnessdesk/protocol'
+import type { Approval, PhoneTeamRun } from '@harnessdesk/protocol'
+import { phoneTeamRunLight } from './phone-team-run.js'
 
 /** What the wire methods under `phone/` reach: the window decides, the service obeys. */
 export interface PhoneLinkControl {
@@ -382,6 +383,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
         }, device.tiers, method, parsed.params)
       }
       const result = phoneResult(method, await host.call(parsed.method as HostMethodName, parsed.params as never))
+      // An open page reads its Run again by itself. What it finds, the list's row is made to say too.
+      if (method === 'workspace/team/run/read') feed.pageRead((parsed.params as { readonly id: string }).id, phoneTeamRunLight(result as PhoneTeamRun))
       // A browser's answer is cut by name from what a phone would be sent: it never holds the phone's snapshot.
       return kindOf(device) === 'browser' ? browserResult(method, result) : result
     } catch (error) {
