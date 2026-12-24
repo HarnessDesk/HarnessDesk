@@ -1692,6 +1692,23 @@ it('does not offer a registered runtime even when the scan has a stale unregiste
   expect(container.querySelector('[aria-label="Installed on this Mac"]')).toBeNull()
 })
 
+it.each([
+  ['browser', false],
+  ['apiKey', true],
+] as const)('says what is kept where before a %s sign-in', async (flow, keepsKey) => {
+  const info = harness.runtime('alpha', 'Alpha')
+  const { store } = rig(null, new Map(), {
+    runtimes: [{ ...info, capabilities: { ...info.capabilities, account: true } }],
+    activeRuntime: info.id,
+    accountsByRuntime: { [info.id]: { accounts: [], signInMethods: [{ id: flow, label: 'Sign in', flow }] } },
+  })
+  render(store, null)
+  await act(async () => {})
+  expect(container.textContent).toContain('your sign-in stays with it')
+  expect(container.textContent?.includes('A key you paste is kept by HarnessDesk on this Mac.')).toBe(keepsKey)
+  expect(container.textContent).not.toContain('never stores')
+})
+
 it('offers installed alternatives even while the selected runtime needs sign-in', async () => {
   const info = harness.runtime('alpha', 'Alpha')
   const { store } = rig(null, new Map(), {

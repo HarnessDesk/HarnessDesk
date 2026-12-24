@@ -132,7 +132,7 @@ Settings › Runtimes signs in each agent through its own flow. For Codex the
 first-run screen offers
 **Sign in with ChatGPT** (opens your browser) or **Sign in with a code** (for a
 machine whose browser cannot reach localhost). Codex runs the flow and keeps the
-credential in `~/.codex`; HarnessDesk never stores it. The CLI works too, and the
+sign-in in `~/.codex`; HarnessDesk makes no copy of it. The CLI works too, and the
 window notices either way:
 
 ```bash
@@ -148,9 +148,9 @@ cursor-agent login
 ```
 
 Agents requiring an API key (such as Gemini CLI or DeepSeek Harness) accept it in
-Settings › Runtimes or from their environment variables. HarnessDesk stores
-pasted keys in the host credential broker (backed by macOS Keychain in the
-desktop app) and passes them to the agent environment at startup.
+Settings › Runtimes or from their environment variables. HarnessDesk does keep a
+key you paste: on this Mac, encrypted through the macOS Keychain in the desktop
+app, and handed to the agent when it starts.
 
 ## First run
 
@@ -326,8 +326,9 @@ HarnessDesk keeps its main local data in two folders:
 
 - `~/.harnessdesk` — the host's own state: the conversation index and its daily
   snapshots, transcripts, work evidence, Teams, worktrees, downloaded agents,
-  your HarnessDesk account file and `logs/`. Setting `HARNESSDESK_HOME` moves
-  it. Settings › Storage measures part of it.
+  your HarnessDesk account file, the keys you pasted (`credentials.json`), a
+  folder for each extra account you added (`accounts/`) and `logs/`. Setting
+  `HARNESSDESK_HOME` moves it. Settings › Storage measures part of it.
 - `~/Library/Application Support/HarnessDesk` — the window's own data: the
   browser pane's cache, cookies and sign-ins.
 

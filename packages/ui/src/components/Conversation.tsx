@@ -312,12 +312,14 @@ const ConversationEmpty = ({
   if (runtime.capabilities.account && account && account.accounts.length === 0 && !account.unchecked) {
     const driveable = account.signInMethods.some((method) => method.flow !== 'external')
     const external = account.signInMethods.find((method) => method.flow === 'external')
+    // A sign-in is the runtime's own; a pasted key is the one thing kept here.
+    const takesKey = account.signInMethods.some((method) => method.flow === 'apiKey')
     return (
       <ConversationEmptyState height={height}>
         <EmptyTitle>Sign in to {words.name}</EmptyTitle>
         <EmptyBody>
-          HarnessDesk uses your existing {words.name} installation and never stores your
-          credentials.
+          HarnessDesk uses your existing {words.name} installation, and your sign-in stays with it.
+          {takesKey ? ' A key you paste is kept by HarnessDesk on this Mac.' : ''}
         </EmptyBody>
         {driveable ? (
           /* This pane's agent, by name: an empty member column on another

@@ -111,6 +111,20 @@ export const KeepAgentsRunningRow = () => {
 }
 
 /**
+ * Where a runtime's credentials are. A sign-in is the runtime's own; a pasted
+ * key goes into HarnessDesk's store, so the row says that too, and under what.
+ */
+const RuntimeSignInsRow = () => {
+  const { credentialProtection } = useSnapshot()
+  return (
+    <Row
+      title="Runtime sign-ins belong to the runtimes"
+      desc={`Each sign-in stays with its own runtime. A key you paste is kept by HarnessDesk on this Mac, under ${credentialProtection}.`}
+    />
+  )
+}
+
+/**
  * This copy of HarnessDesk.
  *
  * The local data page remains separate from the HarnessDesk account. It
@@ -136,10 +150,7 @@ export const GeneralSection = ({ rows }: { rows: ReactNode }) => (
         desc="HarnessDesk keeps its preferences, conversations and work records on this Mac. Runtimes connect to their own services."
         control={<RowValue>Local</RowValue>}
       />
-      <Row
-        title="Runtime sign-ins belong to the runtimes"
-        desc="Each credential stays with its own runtime; HarnessDesk never keeps a copy."
-      />
+      <RuntimeSignInsRow />
     </Rows>
 
     </Section>
