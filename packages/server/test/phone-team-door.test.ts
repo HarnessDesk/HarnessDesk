@@ -1499,3 +1499,38 @@ test('a stop whose key the desk lost still closes what the first try left owing'
   } finally { await d.done() }
 })
 
+test('the list’s row follows what an open page reads, when nothing told the phone the Run had changed', async () => {
+  const d = await door()
+  try {
+    d.state.team = teamRun()
+    const phone = await d.pair()
+    const rowOf = (snapshot: { items: PhoneWorkItem[] }) => snapshot.items.find(one => one.id === TEAM)!.team!.run!
+    const events = (): any[] => phone.inbox.filter(m => m.t === 'evt' && m.topic === 'workspace')
+    const quiet = () => new Promise(resolve => setTimeout(resolve, 150))
+    assert.equal(rowOf((await phone.request('workspace/read', {})).result).state, 'running')
+    // The page says what the list says: nothing is sent for it beyond the list's first copy.
+    assert.equal((await phone.request('workspace/team/run/read', { id: TEAM })).result.state, 'running')
+    await quiet()
+    for (const sent of events()) assert.equal(rowOf(sent.data).state, 'running')
+    phone.inbox.length = 0
+    // Somebody commits by hand in the writer's lane: the Run reads differently now, and the desk recorded nothing
+    // that would tell a phone so. The list is not sent again by itself.
+    const moved = teamRun([], COMMIT)
+    d.state.team = { ...moved, facts: { ...moved.facts, execution: { ...moved.facts.execution, state: 'stopped', reason: 'Stopped.' } } }
+    await quiet()
+    assert.deepEqual(events(), [])
+    // The open page asks again, and reads the Run as it is. The list's row is sent again, and says the same.
+    const page = (await phone.request('workspace/team/run/read', { id: TEAM })).result
+    assert.notEqual(page.state, 'running')
+    const sent = await phone.next(m => m.t === 'evt' && m.topic === 'workspace')
+    assert.deepEqual(rowOf(sent.data), { id: page.run, state: page.state, needs: page.needs.length, fromPhone: true })
+    // And only once: the same page read again finds the list agreeing, and sends nothing.
+    await quiet()
+    phone.inbox.length = 0
+    assert.equal((await phone.request('workspace/team/run/read', { id: TEAM })).result.state, page.state)
+    await quiet()
+    assert.deepEqual(events(), [])
+    phone.close()
+  } finally { await d.done() }
+})
+

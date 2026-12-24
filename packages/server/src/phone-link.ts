@@ -17,7 +17,8 @@ import type { PhoneScreenLink } from './phone-screen.js'
 import { phoneAutonomy, phoneConsent, phoneConsentCall, phoneInbox, WorkspaceFeed } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { phoneAlertsOf } from '@harnessdesk/protocol'
-import type { Approval } from '@harnessdesk/protocol'
+import type { Approval, PhoneTeamRun } from '@harnessdesk/protocol'
+import { phoneTeamRunLight } from './phone-team-run.js'
 
 /** What the wire methods under `phone/` reach: the window decides, the service obeys. */
 export interface PhoneLinkControl {
@@ -407,7 +408,10 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       if (method === 'lead/inbox/read' && device.tiers.includes('answer') && (answer as HostResult<'lead/inbox/read'>).items.some(item => item.kind === 'consent')) {
         answerable = await host.call('consent/pending/read', {}).then(rows => new Set(rows.filter(row => !phoneConsent(row).deskOnly).map(row => row.id)), () => undefined)
       }
-      return phoneResult(method, answer, answerable)
+      const result = phoneResult(method, answer, answerable)
+      // An open page reads its Run again by itself. What it finds, the list's row is made to say too.
+      if (method === 'workspace/team/run/read') feed.pageRead((parsed.params as { readonly id: string }).id, phoneTeamRunLight(result as PhoneTeamRun))
+      return result
     } catch (error) {
       if (error instanceof PhoneCallError) throw error
       // The log names the code the phone is sent: an error with no wire code of its own goes out as `methodFailed`, and

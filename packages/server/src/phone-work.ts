@@ -8,7 +8,7 @@ import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { brandKeyField, declinedWithReason, NO_MODELS_AVAILABLE, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
 import type { BackgroundTask, FindingPage, FindingView, PhoneActRefusal, PhoneFinding, PhoneTask } from '@harnessdesk/protocol'
-import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
+import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneApprovalState, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
@@ -1727,10 +1727,22 @@ export class WorkspaceFeed {
   #building = false
   #again = false
   #last: string | null = null
+  #lastSent: PhoneWorkSnapshot | null = null
   #invalidated = false
   #disposed = false
 
   constructor(options: WorkspaceFeedOptions) { this.#options = options }
+
+  /**
+   * A phone has just read a Team's run page. Every state on that page is derived when it is asked for, and some of
+   * what it is derived from the desk records nothing about (a commit made by hand in a checkout), so the page can
+   * know more than the list was last told. When the row this feed last sent says something else, the list is built
+   * again; when it has sent none yet, it is built once. A row sent without a Run's state has nothing to disagree with.
+   */
+  pageRead(team: string, light: PhoneTeamRunLight): void {
+    const row = this.#lastSent?.items.find(item => item.kind === 'team' && item.id === team)?.team?.run
+    if (!this.#lastSent || (row && JSON.stringify(row) !== JSON.stringify(light))) this.poke()
+  }
 
   /** Something that shows in the snapshot may have changed. */
   poke(invalidate = false): void {
@@ -1754,6 +1766,7 @@ export class WorkspaceFeed {
       if ((invalidated || text !== this.#last) && !this.#disposed && this.#options.listening()) {
         this.#options.publish(snapshot)
         this.#last = text
+        this.#lastSent = snapshot
       }
       // A snapshot built while a cold agent's models or the usage scan were still being read says so; the next one is
       // built a moment later, so what arrives reaches the phone without waiting for something else to change.
