@@ -75,7 +75,7 @@ const PLUGIN = `export const plugin = {
   },
 }`
 
-const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutMs?: number, more: { readonly jobStopGraceMs?: number; readonly concurrency?: number; readonly proposedApi?: readonly string[]; readonly source?: string; readonly permissions?: Record<string, unknown> } = {}) => {
+const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutMs?: number, more: { readonly jobStopGraceMs?: number; readonly concurrency?: number; readonly proposedApi?: readonly string[]; readonly source?: string; readonly permissions?: Record<string, unknown>; readonly commitOf?: () => Promise<string | undefined> } = {}) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-child-jobs-')))
   const project = join(base, 'project')
   const store = join(base, 'plugins')
@@ -98,6 +98,7 @@ const setup = async (t: { after(fn: () => Promise<void>): void }, invokeTimeoutM
   const work = new PluginWorkHost({
     board,
     store: artifacts,
+    ...(more.commitOf ? { commitOf: more.commitOf } : {}),
     describeKind: (id, kind) => host.definesJob(id, kind) ? { title: host.list('job').find((entry) => entry.name === kind)?.title ?? kind } : null,
   })
   host.setPluginWork(work)
@@ -703,6 +704,19 @@ export const plugin = { name: 'clips', inject: ['tools'], apply(ctx) {
   ctx.tools.register({ name: 'put', description: 'How its late file went', inputSchema: {}, execute: () => put ?? '' })
 } }
 `
+
+test('a file a job was still putting as it answered is on its record when it ends', async (t) => {
+  const source = `export const plugin = { name: 'clips', apply(ctx) {
+    ctx.jobs.define('hasty', { title: 'Answer first', run: async (_input, job) => { void job.artifacts.put({ name: 'one.txt', bytes: new TextEncoder().encode('one') }); return 'done' } })
+  } }`
+  const { host, board, artifacts, project, work } = await setup(t, undefined, { source, commitOf: () => new Promise((resolve) => setTimeout(resolve, 300, undefined)) })
+  const plugin = { id: 'clips', permissions: host.plugins().find((one) => one.identity.id === 'clips')!.permissions }
+  const job = await work.startJob(plugin, { kind: 'hasty', startedBy: 'person', scope: { workspaceRoot: project } })
+  const done = await board.settled(job.id)
+  assert.equal(done.result, 'done')
+  assert.deepEqual(done.artifacts, artifacts.list({ plugin: 'clips' }).map((facts) => facts.reference))
+  assert.equal(done.artifacts.length, 1)
+})
 
 test('nothing a job asks for along with its answer, or ever after, is the job’s, or starts a program', { skip: process.platform === 'win32', timeout: 60_000 }, async (t) => {
   const { host, board, project, work } = await setup(t, undefined, { source: AFTER_ITS_ANSWER })

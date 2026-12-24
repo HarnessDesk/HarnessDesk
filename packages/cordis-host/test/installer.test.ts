@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, stat, symlink, writeFile, mkdir } from 'node:fs/promises'
+import { chmod, cp, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, stat, symlink, writeFile, mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -469,6 +469,23 @@ test('an uninstall that is cut short leaves the whole plugin, and never only the
   // An update cut short between its two moves leaves only the kept one.
   await mkdir(previousCopy('sample'), { recursive: true })
   assert.equal(await copyOnDisk('sample'), previousCopy('sample'))
+})
+
+test('an update is done once the new copy is in its place, though the one it leaves behind will not go', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  const root = await withPluginsRoot(t)
+  await install(FIXTURE)
+  const fixed = join(root, 'sample', 'fixed')
+  await mkdir(fixed)
+  await writeFile(join(fixed, 'one.txt'), 'one')
+  await chmod(fixed, 0o555)
+  await install(FIXTURE)
+  try {
+    // The copy with the folder that will not go is the one kept, and this update replaces it.
+    assert.equal((await install(FIXTURE)).id, 'sample')
+    assert.deepEqual([existsSync(fixed), existsSync(join(previousCopy('sample'), 'fixed'))], [false, false])
+  } finally {
+    for (const left of await readdir(join(root, '.staging'))) await chmod(join(root, '.staging', left, 'fixed'), 0o755)
+  }
 })
 
 test('the installed copy remembers where it came from, and updates reload fresh code', async (t) => {

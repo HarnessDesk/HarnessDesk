@@ -382,7 +382,7 @@ export const install = async (specifier: string, reviewed?: string, options: Ins
     // copy this install fetched: a local folder is the person's own source,
     // whatever its path happens to contain.
     if (inspected.fetched) {
-      await rm(inspected.directory, { recursive: true, force: true })
+      await removeLeft(inspected.directory)
     }
   }
 
@@ -436,6 +436,12 @@ const LIVE_FS: SwapFs = { rename }
 
 const exists = (path: string): Promise<boolean> => lstat(path).then(() => true, () => false)
 
+/**
+ * Deletes what is already out of its place. The install or uninstall is done
+ * by then: a file that will not go stays, and does not make it a failure.
+ */
+const removeLeft = (path: string): Promise<void> => rm(path, { recursive: true, force: true }).catch(() => undefined)
+
 const recordInstall = async (id: string, incoming: string, options: InstallOptions): Promise<void> => {
   const digest = await packageDigest(incoming)
   if (options.packageDigest !== undefined && digest !== options.packageDigest) throw differentPackage(id, options.index !== undefined)
@@ -483,7 +489,7 @@ const swapIntoPlace = async (id: string, incoming: string, fs: SwapFs = LIVE_FS)
       ...(hadKept ? [() => fs.rename(aside, kept)] : []),
     ])
   }
-  if (hadKept) await rm(aside, { recursive: true, force: true })
+  if (hadKept) await removeLeft(aside)
 }
 
 /**
@@ -637,8 +643,7 @@ export const uninstall = async (id: string, fs: SwapFs = LIVE_FS): Promise<void>
       moved.push(removed)
     }
   } finally {
-    // Out of its place it is uninstalled: a file that will not go is left there, and does not make this a failure.
-    for (const removed of moved) await rm(removed, { recursive: true, force: true }).catch(() => undefined)
+    for (const removed of moved) await removeLeft(removed)
   }
 }
 
@@ -869,7 +874,7 @@ export const stageReload = async (
         if (had) await rename(aside, target)
         throw error
       }
-      if (had) await rm(aside, { recursive: true, force: true })
+      if (had) await removeLeft(aside)
     },
   }
 }

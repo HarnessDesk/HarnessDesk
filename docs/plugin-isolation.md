@@ -585,13 +585,13 @@ own copies of what was agreed, never what a process says:
 4. The called plugin is on and running, and its manifest offers the tool.
 
 The record is written from what a review showed. Each review has an id, and the
-host remembers for it the place the package would come from, the installed copy
-it would replace and the other plugins it was about: the copies this one would
+host remembers for it the package and its digest, the place it would come from,
+the installed copy it would replace and the other plugins it was about: the copies this one would
 call, and the copies of those that would call it, each by its manifest and by
 where it came from, a folder by its real path. The install names the review it
 answers. If any of that is another by then, the install is refused and the
 review has to be read again; another review of the same package, open or left,
-changes nothing. An install that names no review agrees to no call.
+changes nothing. An install that names no review agrees to no new call.
 
 The call then enters by the server's gate, from a context of its own, so nothing
 the calling tool was admitted for goes with it: not its answer from the person,

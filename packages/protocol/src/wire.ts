@@ -3648,8 +3648,8 @@ export interface HostMethods {
        * The review the person answered. The install is refused when what that
        * one showed has changed: the place the package comes from, the
        * installed copy, or the plugins it calls or that call it. Without it
-       * no call between plugins is agreed to, and a copy from another place
-       * is not replaced.
+       * no new call between plugins is agreed to, and a copy from another
+       * place is not replaced.
        */
       readonly review?: string
     }

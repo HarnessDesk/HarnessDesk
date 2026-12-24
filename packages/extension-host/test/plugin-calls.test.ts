@@ -721,6 +721,40 @@ test('of two reviews of one package that showed different things, only the one t
   } finally { await d.cleanup() }
 })
 
+test('an install is held to the code its review was of, and to the installed copy’s, where the manifests are alike', async () => {
+  const d = await desk('code of a review')
+  try {
+    const from = await d.source('word-count', 'word-count')
+    const path = join(from, 'index.js'), code = await readFile(path, 'utf8')
+    const shown = await d.host.inspectPlugin(from)
+    await writeFile(path, `${code}\n// other\n`)
+    await assert.rejects(d.host.installPlugin(from, shown.manifestDigest, { review: shown.review }), /The package of word-count changed after it was shown to you, so nothing was installed/)
+    await d.install(from)
+    await writeFile(path, code)
+    const update = await d.host.inspectPlugin(from)
+    // From another window, with the same manifest and from the same folder.
+    await writeFile(path, `${code}\n// a third\n`)
+    await d.install(from)
+    await writeFile(path, code)
+    await assert.rejects(d.host.installPlugin(from, update.manifestDigest, { review: update.review }), /The installed copy of .* changed after this was shown to you, so nothing was installed/)
+    await d.install(from)
+  } finally { await d.cleanup() }
+})
+
+test('a yes to call a plugin is for a copy whose own record says it came from there', async () => {
+  const d = await desk('record of a copy')
+  try {
+    await d.both()
+    assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3)
+    // What an install leaves that ended between its copy and its answer: the record of the yes is the earlier one's.
+    const note = join(d.store, 'word-count', '.harnessdesk-source.json')
+    await writeFile(note, JSON.stringify({ ...JSON.parse(await readFile(note, 'utf8')) as object, path: join(d.dir, 'elsewhere'), real: join(d.dir, 'elsewhere') }))
+    assert.match(refusal(await d.use('count_words', { path: 'notes.txt' })), /Word count is not the plugin Release was allowed to call, or comes from another place than it did then/)
+    await d.install(join(d.dir, 'release'))
+    assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3)
+  } finally { await d.cleanup() }
+})
+
 test('an install that names no review agrees to no call', async () => {
   const d = await desk('no review named')
   try {

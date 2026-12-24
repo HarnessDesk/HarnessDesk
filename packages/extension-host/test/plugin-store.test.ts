@@ -234,6 +234,22 @@ test('a listed plugin whose folder is gone hands nothing on to a package from an
   assert.equal(await stored.get('keeper', projects[0], 'state'), undefined)
 })
 
+test('the copy a package from another place replaced is no update cut short, and gets nothing of what came after it', async (t) => {
+  const { base, projects, host, stored, call } = await setup(t)
+  const plugins = join(base, 'plugins'), source = join(base, 'again'), elsewhere = join(base, 'elsewhere')
+  for (const folder of [source, elsewhere]) await cp(join(plugins, 'keeper'), folder, { recursive: true })
+  const install = async (folder: string) => {
+    const shown = await host.inspectPlugin(folder)
+    await host.installPlugin(folder, shown.manifestDigest, { review: shown.review })
+  }
+  await install(source)
+  await install(elsewhere)
+  await call('keeper', 'set', { key: 'state', value: 1 })
+  await rm(join(plugins, 'keeper'), { recursive: true })
+  await install(source)
+  assert.equal(await stored.get('keeper', projects[0], 'state'), undefined)
+})
+
 test('an uninstall is done once the plugin is out of its place, though some of its files will not go', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
   const { base, projects, host, stored, call } = await setup(t)
   const kept = join(base, 'plugins', 'keeper', 'fixed'), staging = join(base, 'plugins', '.staging')
