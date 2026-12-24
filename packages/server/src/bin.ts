@@ -62,6 +62,10 @@ const withPhoneId = (args: readonly string[]): string[] => {
   return id < 0 ? [...args] : [...args.slice(0, id), '--', ...args.slice(id)]
 }
 
+/** Everything a start loads. One list, so that `__can-start` cannot pass an archive a start would fail in. */
+const startModules = () => Promise.all([import('./bootstrap.js'), import('./crash.js'), import('./client-door.js'),
+  import('./server.js'), import('./host-key.js')])
+
 const here = dirname(fileURLToPath(import.meta.url))
 const main = async (): Promise<number> => {
   const [major = 0, minor = 0] = process.versions.node.split('.').map(Number)
@@ -96,12 +100,12 @@ const main = async (): Promise<number> => {
     ? resolve(here, '../../ui') : resolve(here, '../../../ui/dist')))
   const version = managed ? await readFile(resolve(here, '../../host-version'), 'utf8').then(value => value.trim(),
     async () => (JSON.parse(await readFile(resolve(here, '../../../desktop/package.json'), 'utf8')) as { version: string }).version) : '0.1.0'
-  const home = resolve(process.env['HARNESSDESK_HOME'] ?? join(homedir(), managed ? '.harnessdesk-host' : '.harnessdesk'))
+  const home = resolve(process.env['HARNESSDESK_HOME'] || join(homedir(), managed ? '.harnessdesk-host' : '.harnessdesk'))
   if (managed) process.env['HARNESSDESK_HOME'] = home
   // Asked by the archive's installer before it takes another one's place: that a start would find what it loads, and
   // that no host has this home.
   if (command === '__can-start') {
-    await Promise.all([import('./bootstrap.js'), import('./server.js'), import('./client-door.js')])
+    await startModules()
     if (!(await import('./managed-host.js')).managedHomeInUse(home)) return 0
     throw new Error(`A host is running with its data in ${home}. Stopping it ends its work.`)
   }
@@ -116,11 +120,8 @@ const main = async (): Promise<number> => {
     if (managed && !await stat(join(uiRoot, 'index.html')).then(info => info.isFile(), () => false)) {
       throw new Error('The host interface is missing. Install the complete archive.')
     }
-    const { createDefaultHost, loadBuiltinPlugins } = await import('./bootstrap.js')
-    const { recordCrash } = await import('./crash.js')
-    const { openClientDoor } = await import('./client-door.js')
-    const { serve } = await import('./server.js')
-    const { hostKeyCipher, lockedHostCipher } = await import('./host-key.js')
+    const [{ createDefaultHost, loadBuiltinPlugins }, { recordCrash }, { openClientDoor }, { serve }, { hostKeyCipher, lockedHostCipher }] =
+      await startModules()
     process.on('uncaughtException', error => {
       try { recordCrash('uncaughtException', error) }
       finally { process.exit(1) }

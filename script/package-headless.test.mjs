@@ -280,7 +280,10 @@ test('replacing asks for the data directory of the host that starts by itself', 
   assert.match(refused.stderr, /HARNESSDESK_HOME="\/srv\/my desk" sh /)
   assert.deepEqual(await links(), of(older))
   // The fixture's host is only in the default directory, so it answers 9 for any other: this one gets as far as asking.
-  assert.match(install({ HARNESSDESK_HOME: '/srv/my desk/' }).stderr, /Nothing was changed\. If a host is running/)
+  const other = join(home, 'my desk')
+  await mkdir(other)
+  await writeFile(unit, `[Service]\nEnvironment="HARNESSDESK_HOME=${other}"\n`)
+  assert.match(install({ HARNESSDESK_HOME: `${other}//` }).stderr, /Nothing was changed\. If a host is running/)
   assert.deepEqual(await links(), of(older))
   await writeFile(unit, `[Service]\nEnvironment="HARNESSDESK_HOME=${join(home, '.harnessdesk-host')}"\n`)
   // Set but empty is not set: the default directory is asked about, not the folder the person stands in.
@@ -290,12 +293,16 @@ test('replacing asks for the data directory of the host that starts by itself', 
 
 test('a file that has the name of the installer\'s own is not removed', supported, async t => {
   const { home, env, older, newer, links, of } = await replaceFixture(t)
-  const theirs = join(home, '.local/bin/harnessdesk')
-  // `exec` keeps the process number the installer puts in the name.
-  const refused = spawnSync('/bin/sh', ['-c', `printf theirs > "${theirs}.$$"; exec /bin/sh "${join(newer, 'install.sh')}" --replace`], { env, encoding: 'utf8' })
-  assert.notEqual(refused.status, 0)
-  assert.equal(await readFile(`${theirs}.${refused.pid}`, 'utf8'), 'theirs')
-  assert.deepEqual(await links(), of(older))
+  for (const name of ['harnessdesk', 'harnessdesk-host']) {
+    const theirs = join(home, '.local/bin', name)
+    // `exec` keeps the process number the installer puts in the name.
+    const refused = spawnSync('/bin/sh', ['-c', `printf theirs > "${theirs}.$$"; exec /bin/sh "${join(newer, 'install.sh')}" --replace`], { env, encoding: 'utf8' })
+    assert.notEqual(refused.status, 0)
+    assert.equal(await readFile(`${theirs}.${refused.pid}`, 'utf8'), 'theirs')
+    assert.deepEqual(await links(), of(older))
+    await rm(`${theirs}.${refused.pid}`)
+    assert.deepEqual((await readdir(join(home, '.local/bin'))).sort(), ['harnessdesk', 'harnessdesk-host'])
+  }
 })
 
 test('replacing leaves a harnessdesk command that leads somewhere else alone', supported, async t => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chmod, mkdir, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { installedLauncher, serviceCommand, type ServiceIo } from '../src/managed-service.js'
+import { installedLauncher, serviceCommand, serviceIo, type ServiceIo } from '../src/managed-service.js'
 import { tempDir } from './scratch.js'
 
 const UNIT = 'harnessdesk-host.service'
@@ -244,6 +244,12 @@ test('a path a unit file would read as something else is refused before anything
   const spaced = await machine()
   assert.equal(await serviceCommand(['on'], { ...spaced.given, home: '/srv/bücher/my desk' }), 0)
   assert.match(await readFile(spaced.unit, 'utf8'), /^Environment="HARNESSDESK_HOME=\/srv\/bücher\/my desk"$/m)
+})
+
+test('a tool this machine does not have is said to be missing, in words', async () => {
+  const io = await serviceIo('/nowhere/packages/server/dist/src', '/srv/desk')
+  assert.deepEqual(await io.run('hd-no-such-tool', []), { code: null, out: '', err: 'hd-no-such-tool is not installed' })
+  assert.deepEqual(await io.run(process.execPath, ['-e', 'console.log(1); console.error(2); process.exit(4)']), { code: 4, out: '1\n', err: '2\n' })
 })
 
 test('only Linux, an installed host and the three words are accepted', async () => {

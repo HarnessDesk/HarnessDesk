@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
@@ -61,4 +61,32 @@ test('host __can-start answers from the lock a host holds, before that host can 
   assert.match(held.stderr, /A host is running with its data in/)
   lease.close()
   assert.equal(ask().status, 0)
+})
+
+test('an empty HARNESSDESK_HOME is one that is not set, so nothing looks in the folder the person stands in', async t => {
+  const home = await mkdtemp('/tmp/hd-empty-home-')
+  t.after(() => rm(home, { recursive: true, force: true }))
+  await mkdir(join(home, '.harnessdesk-host'))
+  const lease = new DatabaseSync(join(home, '.harnessdesk-host', 'managed-host.lock.sqlite'))
+  lease.exec('BEGIN EXCLUSIVE')
+  const held = spawnSync(process.execPath, [bin, '__can-start'], { cwd: home, env: { ...process.env, HOME: home, HARNESSDESK_HOME: '' }, encoding: 'utf8', timeout: 30_000 })
+  lease.close()
+  assert.equal(held.status, 1)
+  assert.match(held.stderr, /\.harnessdesk-host\./)
+})
+
+test('an archive that lacks a module a start loads cannot start, and says so before it takes another one\'s place', async t => {
+  // A copy of the compiled host, laid out as an archive has it, with every start module in turn taken out. It is inside
+  // the build folder so that its dependencies are the real ones.
+  const root = await mkdtemp(join(fileURLToPath(new URL('..', import.meta.url)), 'hd-part-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await cp(fileURLToPath(new URL('../src', import.meta.url)), join(root, 'dist/src'), { recursive: true })
+  await writeFile(join(root, 'host-version'), '1.2.3\n')
+  const ask = () => spawnSync(process.execPath, [join(root, 'dist/src/bin.js'), '__can-start'], { env: { ...process.env, HOME: root, HARNESSDESK_HOME: join(root, 'home') }, encoding: 'utf8', timeout: 30_000 })
+  assert.equal(ask().status, 0, ask().stderr)
+  for (const part of ['bootstrap', 'crash', 'client-door', 'server', 'host-key']) {
+    await rename(join(root, 'dist/src', `${part}.js`), join(root, 'gone'))
+    assert.equal(ask().status, 1, part)
+    await rename(join(root, 'gone'), join(root, 'dist/src', `${part}.js`))
+  }
 })

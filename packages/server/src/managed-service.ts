@@ -78,7 +78,8 @@ export const serviceIo = async (here: string, home: string): Promise<ServiceIo> 
   write: text => { process.stdout.write(text) },
   run: (command, args) => new Promise(done => {
     execFile(command, [...args], { timeout: 20_000, env: { ...process.env, LC_ALL: 'C' } }, (error, out, err) => {
-      done({ code: !error ? 0 : typeof error.code === 'number' ? error.code : null, out, err: err || (error?.message ?? '') })
+      const missing = (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+      done({ code: !error ? 0 : typeof error.code === 'number' ? error.code : null, out, err: missing ? `${command} is not installed` : err || (error?.message ?? '') })
     })
   }),
 })
@@ -163,7 +164,7 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
     }
     await systemctl('daemon-reload')
     return tell(`systemd did not take it: ${said(enabled)}\n` +
-      (unit ? 'The setting is as it was. See "harnessdesk-host service status".' : `This host does not start by itself. ${START_YOURSELF}`), 1)
+      (unit ? 'Its unit is as it was. "harnessdesk-host service status" says whether it is on.' : `This host does not start by itself. ${START_YOURSELF}`), 1)
   }
   return tell('This host starts by itself after the machine restarts. It starts locked: for your HarnessDesk account, phones away\n' +
     'from its network and saved API keys, run "harnessdesk-host stop" and then "harnessdesk-host start --unlock".', 0)

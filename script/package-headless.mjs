@@ -94,7 +94,7 @@ node -p process.execPath > "$archive/node-path"
 link=$HOME/.local/bin/harnessdesk-host
 command=$HOME/.local/bin/harnessdesk
 data=\${HARNESSDESK_HOME:-$HOME/.harnessdesk-host}
-data=\${data%/}
+data=$(CDPATH='' cd -- "$data" 2>/dev/null && pwd || echo "$data")
 version_of() { cat "$1/packages/server/host-version" 2>/dev/null || echo "(archive removed)"; }
 
 current=
@@ -127,11 +127,16 @@ if [ "$current" != "$launcher" ] && { [ -e "$link" ] || [ -L "$link" ]; }; then
 fi
 
 mkdir -p "$HOME/.local/bin"
-# A rename, so there is no moment without a launcher.
-point() { ln -s "$1" "$2.$$" || return 1; mv -f "$2.$$" "$2" || { rm -f "$2.$$"; return 1; }; }
+if [ -n "$other" ]; then
+  # Both new links are made before either is renamed into place, so what stops one leaves the old pair whole.
+  ln -s "$launcher" "$link.$$"
+  if [ -L "$command" ] && [ "$(readlink "$command")" = "$other/bin/harnessdesk" ]; then
+    ln -s "$archive/bin/harnessdesk" "$command.$$" || { rm -f "$link.$$"; exit 1; }
+    mv -f "$command.$$" "$command"
+  fi
+  mv -f "$link.$$" "$link"
+fi
 if [ -L "$command" ] && [ "$(readlink "$command")" = "$archive/bin/harnessdesk" ]; then :
-elif [ -n "$other" ] && [ -L "$command" ] && [ "$(readlink "$command")" = "$other/bin/harnessdesk" ]; then
-  point "$archive/bin/harnessdesk" "$command"
 elif [ -e "$command" ] || [ -L "$command" ]; then
   echo "$command is already there and was left alone. This host's own is $archive/bin/harnessdesk."
 else ln -s "$archive/bin/harnessdesk" "$command"
@@ -139,7 +144,6 @@ fi
 if [ "$current" = "$launcher" ]; then
   echo "Host launcher is already installed."
 elif [ -n "$other" ]; then
-  point "$launcher" "$link"
   echo "Host $(version_of "$other") was replaced with $(version_of "$archive"). Start it the way you started the old one."
   if [ -d "$other" ]; then echo "The old one is still in $other, but it may not open your data once the new one has started."; fi
   if [ -d "$data" ]; then
