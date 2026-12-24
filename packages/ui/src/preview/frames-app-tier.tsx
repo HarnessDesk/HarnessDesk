@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { NO_PERMISSIONS, pluginInstanceId, type PluginInstance, type PluginState } from '@harnessdesk/protocol'
+import { NO_PERMISSIONS, pluginInstanceId, type CommandAsk, type PluginInstance, type PluginState } from '@harnessdesk/protocol'
 
 import { CameraIcon } from '../components/Icons'
 import { InstallPlugin } from '../components/InstallPlugin'
@@ -88,10 +88,39 @@ const AppDesk = ({ plugins, offline = false, ready = false, closed = false }: { 
   return <div className="relative h-[560px]" style={{ transform: 'translateZ(0)' }}><PagePreview fixture={fixture} page={{ kind: 'app', id: 'video-studio' }} /></div>
 }
 
+/** What its page asked to run: the desk's own question, over the page, with the whole argument. */
+const PUBLISH_ASK: CommandAsk = { ask: 'publish-ask', plugin: 'video-studio', name: 'Video Studio', sentence: 'Publish the finished video', undoable: false, expiresAt: 0 }
+const AppAsk = () => {
+  const box = useRef<HTMLDivElement>(null)
+  const fixture = useMemo(() => {
+    const seeded = previewStore({ ...store.getSnapshot(), plugins: [...store.getSnapshot().plugins, ...SCENES.running], theme })
+    const transport = seeded.transport as unknown as { request: (method: string, params: unknown) => Promise<unknown> }
+    const request = transport.request.bind(transport)
+    transport.request = async (method, params) => method === 'command/run' ? { handled: true, ask: PUBLISH_ASK } : method === 'command/answer' ? { handled: true } : method === 'jobs/list' ? [] : request(method, params)
+    return seeded
+  }, [])
+  useEffect(() => {
+    // The page's view is there once its session is sealed.
+    const timer = window.setInterval(() => {
+      const guest = box.current?.querySelector('webview')
+      if (!guest) return
+      window.clearInterval(timer)
+      Object.assign(guest, { getWebContentsId: () => 1 })
+      guest.dispatchEvent(new Event('did-attach'))
+      for (const event of [
+        { pluginId: 'video-studio', state: 'ready', guestId: 1 },
+        { pluginId: 'video-studio', state: 'run', guestId: 1, id: 1, name: 'publish', argument: 'launch-cut.mp4 --title "Spring launch" --audience everyone\nThe first minute, with captions in English and Spanish.' },
+      ] satisfies AppPageEvent[]) listeners.forEach(one => one(event))
+    }, 50)
+    return () => window.clearInterval(timer)
+  }, [])
+  return <div ref={box} className="relative h-[560px]" style={{ transform: 'translateZ(0)' }}><PagePreview fixture={fixture} page={{ kind: 'app', id: 'video-studio' }} /></div>
+}
+
 const installStore = previewStore({ ...store.getSnapshot(), theme, plugins: [app('video-studio', 'Video Studio', { permissions: { ...NO_PERMISSIONS, workspace: { read: true, write: true } }, app: undefined })] })
 ;(installStore as unknown as { transport: { request: (method: string) => Promise<unknown> } }).transport = {
   request: async (method: string) => method === 'plugin/inspect'
-    ? { id: 'video-studio', name: 'Video Studio', description: 'Cut, caption and render short videos.', version: '1.3.0', permissions: ['Read files in the open project', 'Change files in the open project', 'Show its own screen'], alreadyInstalled: true, manifestDigest: 'd'.repeat(64) }
+    ? { id: 'video-studio', name: 'Video Studio', description: 'Cut, caption and render short videos.', version: '1.3.0', permissions: ['Read files in the open project', 'Change files in the open project', 'Show its own screen', 'Ask you, from its own screen, to run /publish'], alreadyInstalled: true, manifestDigest: 'd'.repeat(64) }
     : undefined,
 }
 
@@ -173,6 +202,7 @@ export const AppTierFrames = () => {
       </div>
     </Frame>}
     {show('ready') && <Frame id="app-ready" title={params.has('plain') ? 'In a plain browser — no sandbox, so no page' : "Apps group and the desk's bar (the page itself draws only in the desktop app)"}><AppDesk plugins={SCENES.running} ready /></Frame>}
+    {show('ask') && <Frame id="app-ask" title="Its page asks to run a command — the desk's own question, with the whole argument"><AppAsk /></Frame>}
     {show('starting') && <Frame id="app-starting" title="Starting after half a second; not answering after fifteen"><AppDesk plugins={SCENES.running} /></Frame>}
     {show('refused') && <Frame id="app-refused" title="Refused — it changed since it was installed"><AppDesk plugins={SCENES.refused} /></Frame>}
     {show('crashed') && <Frame id="app-crashed" title="Crashed — stopped after the one restart"><AppDesk plugins={SCENES.crashed} /></Frame>}

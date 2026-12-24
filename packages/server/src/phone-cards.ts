@@ -32,7 +32,7 @@ import {
   type UiContribution,
   scopeApplies,
 } from '@harnessdesk/protocol'
-import type { CommandConsent } from './consent/commands.js'
+import type { CommandConsent } from '@harnessdesk/cordis-host'
 import { scrub, scrubText } from './phone-redact.js'
 
 /**

@@ -65,8 +65,18 @@ token-gated loopback connection as everything else, for the plugin that made
 them. `jobs/start` and `artifacts/read` act as the person who holds that
 connection's token, for any installed plugin that is turned on, naming it as
 the panel that asks. Jobs and artifacts add no network request of their own: a job reaches
-the network only through the plugin's granted `ctx.http`, as any plugin call
-does.
+the network only through the plugin's granted `ctx.http` and `ctx.binary`, as any
+plugin call does. Both send what the plugin wrote to a host its manifest names
+and its install review showed; `ctx.binary` carries bytes, up to 64 MB each way.
+
+A plugin with the `storage` permission can also keep small values of its own
+between runs. They are in `plugin-store/` in the same state folder: one folder
+for each plugin and one file for each project, readable only by the account
+that runs the desk, in plain text and up to 4 MB. No call gives them to
+another plugin, an agent or the window, nothing sends them anywhere, and
+uninstalling the plugin removes them. They are files, so an open project that
+contains the state folder, such as the home folder, contains them too. A file
+that cannot be read is copied aside beside it before a new one is started.
 
 ## Insight observations
 
@@ -188,7 +198,9 @@ of the same plugin; that install's review names them before you agree to it.
 The host uses a secret only to sign a request the plugin asked for, to a host
 in the plugin's network grant (and in the secret's pinned hosts, when it has
 them), over `https:` unless it is to this machine's loopback address; that
-request goes where the plugin sends it and nowhere else. A Google
+request goes where the plugin sends it and nowhere else. The value goes in the
+`Authorization` header, or in the one header or query parameter the plugin's
+manifest names for it, which the install sentence says. A Google
 service account key adds one request of the host's own: the host exchanges a
 signed assertion for an access token at the key's token endpoint (by default
 `oauth2.googleapis.com`), sending the account's email, the scopes the plugin
@@ -414,19 +426,23 @@ text, seats or commands. It is sent, for the Flows it can start, each one's id,
 name, summary, role names with their ceilings, check names and person steps;
 and for a preview the desk's name, the agent and model each seat would get,
 each check's command as the Flow file has it (a Flow whose command names a
-home folder or holds what reads as a key is not offered to a phone), the Flow's
+home folder or holds what reads as a key, a cookie header or another
+credential is not offered to a phone, and neither is one whose file name is an
+address or key-shaped), the Flow's
 loop limit and the starts left today. The desk keeps the switch, the day's count and, for 48
 hours, each key with the device id that sent it and its outcome (the Team and
-Run ids, or the refusal's sentence) in `phone-starts.json` in its state
-directory; the goal's text is not kept there. A Run started this way records
+Run ids, or the refusal's sentence; for a stop, the Team and the Run it stops) in `phone-starts.json` in its state
+directory; the goal's text is not kept there. A `phone-starts.json` the desk
+cannot read is left as it is and, once the person sets the switch again, kept
+beside the new one as `phone-starts.json.damaged-<hash>`. A Run started this way records
 the phone's device id and name. With Read, a phone can read a Team's latest
 Flow run: the Run id, the Flow's name, the name of the phone that started it,
-each round's role and answer word, each check's command scrubbed as a thread's text is, its exit status, commit
-and the last 2,000 characters of its output scrubbed as a thread's text is,
+each round's role and answer word, each check's command scrubbed as a thread's text is, its exit status and commit
+(nothing a check printed: that stays in the desk's evidence),
 each reviewing seat's agent, verdict word and commit, the writing checkout's
 current commit and branch name, and what the Run waits on (a seat's request,
 by the id the phone's answer takes). It can read the writing seat's change as
-it reads a session's, and with Run stop the Run. No path, account or token is
+it reads a session's, and with Run stop the Run it names by its id. No path, account or token is
 in any of it. The notification for a Team that needs its person is the
 Inbox's existing one and carries nothing new. It can also send to the Lead, stop or resume
 it, answer its cards and permitted worker questions, and request required
@@ -1129,8 +1145,16 @@ A phone that comes while the desk is not connected may say it can wait
 (`RelayHeaders.wait` in `packages/contract/src/relay.ts`). The relay then keeps
 its socket instead of closing it, and announces it to the desk the moment the
 desk connects, exactly as a phone arriving then would be. While it waits, the
-relay tells that phone only whether a desk is connected (`away`, `here`),
-nothing else about it, and the desk sends and receives nothing new.
+relay tells that phone only whether a desk is connected (`away`, `here`) and,
+when the relay saw the desk's connection end, when that was (`since`, by the
+relay's own clock), nothing else about it, and the desk sends and receives
+nothing new.
+
+So that a computer that is off can be called offline, and since when, the relay
+keeps two times for each desk: when it last connected, and when the relay last
+saw its connection end. They hold no content and no address. They are told to
+that desk's own account: its signed-in pages, and its linked phones as `since`
+above. Removing the computer from the account deletes both.
 
 The relay is also how the desk hears of account changes, since nothing reads the
 account on a timer. When the account ends a phone's link, the relay closes that
@@ -1168,7 +1192,8 @@ holds no key, token or account detail. Interrupted approvals are cleaned up on
 Cancel or startup using the desk key, best effort.
 
 **Retention:** the cloud keeps the account's desk registration and phone-link
-revocation records; signing out revokes this desk and its links rather than
+revocation records, and the relay keeps the two connection times above for each
+desk until the next ones replace them or the computer is removed; signing out revokes this desk and its links rather than
 deleting the cloud account. Settings › Mobile can unlink a phone; Settings › Account can sign out
 of HarnessDesk. Sign-out clears the local key, token and cached account
 identity and drops any account read waiting to retry; it keeps the record id

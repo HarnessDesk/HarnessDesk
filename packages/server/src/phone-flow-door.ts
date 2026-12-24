@@ -7,8 +7,11 @@ import {
   type PhoneStartReceipt, type PhoneStartRefusal, type PhoneStartRefused,
 } from '@harnessdesk/protocol'
 
+import { leadDataContainsCredential } from '@harnessdesk/lead'
+import { checksBeforeAnyWriter, writerRole } from './flow-handed.js'
+import { phoneStartStands } from './flows.js'
 import { scrub, scrubText } from './phone-redact.js'
-import { PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStarts } from './phone-starts.js'
+import { PHONE_KEY_TTL_MS, PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStarts } from './phone-starts.js'
 
 /**
  * The phone's door to a saved Flow: list the Flows a phone can start in a
@@ -35,10 +38,11 @@ export interface PhoneFlowDoorPorts {
   readonly starts: PhoneStarts
   readonly now: () => number
   readonly deskName: () => string
-  /** The project's catalogue, nearest layer first, as `flow/catalog` answers. */
-  readonly catalog: (root: string) => Promise<readonly FlowEntry[]>
-  /** One catalogue entry's saved text, as `flow/source` reads it. */
-  readonly source: (root: string, id: string) => Promise<string>
+  /**
+   * The project's catalogue from one read: for each id the entry that wins, with its own saved text (null where it
+   * has none that can run). Entry and text come together, so the entry that is judged is the entry whose text starts.
+   */
+  readonly catalog: (root: string) => Promise<readonly { readonly entry: FlowEntry; readonly source: string | null }[]>
   /** `flow/preview`, for attended work with no seat choices: spends nothing. */
   readonly preview: (root: string, source: string, vars: Readonly<Record<string, string>>) => Promise<FlowPreview>
   /** `flow/start-goal` with the token the preview minted, stamped with the phone's origin by the host. */
@@ -47,7 +51,7 @@ export interface PhoneFlowDoorPorts {
    * The Run a phone's key started, found by the stamp the host wrote on it; null when there is none. `goal` is empty
    * for a Run journaled before its Team was made, and `running` says whether the desk may still make it.
    */
-  readonly runOfRequest: (device: string, key: string) => { readonly id: string; readonly goal: string; readonly running: boolean } | null
+  readonly runOfRequest: (device: string, key: string, since: number) => { readonly id: string; readonly goal: string; readonly running: boolean } | null
   /** Whether this device is still paired here and may still run things. Asked again right before a start begins. */
   readonly paired: (device: string) => boolean
   /** The agent's mark, a brand key; null when it has none. */
@@ -62,6 +66,8 @@ interface HeldPreview {
   readonly goal: string
   readonly source: string
   readonly digest: string
+  /** The catalogue layer the looked-at entry came from: a start is of that entry, not of another with the same text. */
+  readonly origin: FlowEntry['origin']
   readonly vars: Readonly<Record<string, string>>
   readonly token: string
   readonly expiresAt: number
@@ -77,10 +83,22 @@ const digestOf = (source: string): string => createHash('sha256').update(source)
 export const phoneFlowRevision = (source: string): string => digestOf(source).slice(0, 12)
 
 const WRITES_IN_PROJECT = 'This Flow writes in the project’s own checkout. A phone starts only a Flow whose writing roles work in a checkout of their own (isolate: true).'
+const checkBeforeWriter = (check: string): string =>
+  `The ${scrub(check, 60) || 'first'} check of this Flow can run before any step has written a change, so it would run in the project’s own folder. A phone starts only a Flow whose checks follow a step that writes in a checkout of its own.`
+const GONE = 'That Flow is no longer saved in this project.'
+const KEY_STOPS = 'That key is stopping a Run. Use a new one to start work.'
+const NOT_THIS_TEAMS_RUN = 'That is not a Run of this Team on this computer. Open the Team again and stop the Run it shows.'
+const TOO_MANY_STOPS = 'This phone has sent as many stops as this computer keeps in two days. Stop this Run on the desk.'
+/** Whether a catalogue id, which is a file's name, reaches a phone exactly as it is: no address, nothing key-shaped. */
+const sendable = (id: string): boolean => id.length <= 128 && scrub(id, 200) === id && scrubText(id, 200) === id
 const COMMAND_NOT_SHOWN = 'A check of this Flow has a command a phone is not shown in full, so it starts at the computer.'
 const COMMAND_SHOWN = 1000
-/** Whether a command reaches a phone exactly as it will run: nothing in it a phone is not sent (a home path, a key), and not too long. */
+/**
+ * Whether a command reaches a phone exactly as it will run: nothing in it a phone is not sent (a home path, a key, a
+ * cookie), nothing the desk's own credential screen reads as a credential, and not too long.
+ */
 const shownWhole = (command: string): boolean =>
+  !leadDataContainsCredential(command) &&
   scrubText(command, COMMAND_SHOWN) === command.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
 
 const refused = (code: PhoneStartRefusal, problem: string): PhoneStartRefused => ({ problem: scrub(problem, 300) || 'The computer refused this.', code })
@@ -113,6 +131,11 @@ const startable = (entry: FlowEntry): { readonly policy: FlowPolicy } | { readon
     if (policy.roles.some(role => role.kind === 'agent' && role.grant !== 'read' && !role.isolate)) return { why: WRITES_IN_PROJECT }
     const seed = policy.roles.find(role => role.id === policy.seed.role)
     if (seed?.kind !== 'agent' || !seed.isolate) return { why: 'This Flow begins in the project’s own folder. A phone starts only a Flow whose first step works in a checkout of its own (isolate: true).' }
+    // A check runs where the work it follows was written. One that some route reaches with no writer before it has
+    // no checkout of its own, and would run in the project's folder. Here a writer is read from the Flow's grants;
+    // the preview reads it again from the seating, which is what the engine goes by.
+    const [bare] = checksBeforeAnyWriter(policy, id => { const role = policy.roles.find(one => one.id === id); return role?.kind === 'agent' && role.grant !== 'read' })
+    if (bare !== undefined) return { why: checkBeforeWriter(bare) }
     if (policy.roles.some(role => role.kind === 'check' && role.check.cwd)) return { why: 'A check of this Flow runs in a folder of the project itself, so it starts at the computer.' }
   }
   // The person agrees to each command as it will run, so a command a phone is not sent whole is not one to agree to there.
@@ -158,7 +181,7 @@ export class PhoneFlowDoor {
   /** Starts under way in this process, by device and key: a second call with the key waits for the first one's answer. */
   readonly #starting = new Map<string, Promise<{ readonly id: string; readonly run?: string } & Partial<PhoneStartRefused>>>()
   /** Stops under way in this process, by device and key, with the Team each is for: a second call with the key waits for the first. */
-  readonly #stopping = new Map<string, { readonly team: string; readonly done: Promise<'stopped' | 'not-running'> }>()
+  readonly #stopping = new Map<string, { readonly team: string; readonly run: string; readonly done: Promise<'stopped' | 'not-running'> }>()
 
   constructor(ports: PhoneFlowDoorPorts) { this.#ports = ports }
 
@@ -176,15 +199,15 @@ export class PhoneFlowDoor {
   /** The saved Flows a phone can start in this project. Weighs no seat and spends nothing. */
   async flows(root: string): Promise<PhoneFlowsResult> {
     if (!await this.enabled()) return { flows: [], ...OFF }
-    let entries: readonly FlowEntry[]
+    let entries: Awaited<ReturnType<PhoneFlowDoorPorts['catalog']>>
     try { entries = await this.#ports.catalog(root) } catch (error) { return { flows: [], ...refused('failed', error instanceof Error ? error.message : '') } }
     const flows: PhoneFlowChoice[] = []
-    for (const entry of entries) {
+    for (const { entry, source } of entries) {
       if (flows.length >= FLOWS_LISTED) break
+      // A file name a phone would not be sent whole is not sent in part either: the Flow is left out.
+      if (!sendable(entry.id)) continue
       const can = startable(entry)
-      if (!('policy' in can)) continue
-      let source: string
-      try { source = await this.#ports.source(root, entry.id) } catch { continue }
+      if (!('policy' in can) || source === null) continue
       const summary = scrub(entry.summary ?? '', 160)
       flows.push({
         id: entry.id, revision: phoneFlowRevision(source), name: scrub(entry.name, 80) || entry.id,
@@ -199,14 +222,16 @@ export class PhoneFlowDoor {
 
   /** The catalogue's entry for an id and its saved text, or the refusal that says why there is none to start. */
   async #saved(root: string, id: string): Promise<{ readonly entry: FlowEntry; readonly policy: FlowPolicy; readonly source: string } | PhoneStartRefused> {
-    let entries: readonly FlowEntry[]
+    if (!sendable(id)) return refused('flowGone', GONE)
+    // One read: the entry whose rules are checked is the entry whose text comes back.
+    let entries: Awaited<ReturnType<PhoneFlowDoorPorts['catalog']>>
     try { entries = await this.#ports.catalog(root) } catch (error) { return refused('failed', error instanceof Error ? error.message : '') }
-    const entry = entries.find(one => one.id === id)
-    if (!entry) return refused('flowGone', 'That Flow is no longer saved in this project.')
-    const can = startable(entry)
+    const found = entries.find(one => one.entry.id === id)
+    if (!found) return refused('flowGone', GONE)
+    const can = startable(found.entry)
     if (!('policy' in can)) return refused('notStartable', can.why)
-    try { return { entry, policy: can.policy, source: await this.#ports.source(root, id) } }
-    catch { return refused('flowGone', 'That Flow is no longer saved in this project.') }
+    if (found.source === null) return refused('flowGone', GONE)
+    return { entry: found.entry, policy: can.policy, source: found.source }
   }
 
   /**
@@ -216,7 +241,7 @@ export class PhoneFlowDoor {
   async preview(device: PhoneCallerDevice, root: string, project: string, params: { readonly flow: string; readonly revision: string; readonly goal: string; readonly key: string }): Promise<PhoneFlowPreviewResult> {
     const { key } = params, goal = params.goal.trim()
     if (!await this.enabled()) return { key, ...OFF }
-    if (this.#starting.has(this.#slot(device.id, key)) || await this.#ports.starts.record(device.id, key)) {
+    if (this.#starting.has(this.#slot(device.id, key)) || await this.#ports.starts.record(device.id, key) || this.#lost(device.id, key)) {
       return { key, ...refused('keyUsed', 'This request was already sent. Check what became of it before starting again.') }
     }
     const saved = await this.#saved(root, params.flow)
@@ -238,11 +263,16 @@ export class PhoneFlowDoor {
     // As the engine itself would seat it: every seat in a checkout of its own, or one cut from the work it is handed.
     const shared = policy.base ? undefined : preview.seats.find(seat => !seat.isolate && seat.atPredecessor !== 'always')
     if (shared) return { key, ...refused('notStartable', `The ${shared.role} seat of this Flow would work in the project’s own folder, so it starts at the computer.`) }
+    // As the engine itself counts a writer (`writes`, over the bindings this preview compiled): a seat that may write
+    // and does not only review. A check that some route reaches with no such seat before it would run in the
+    // project's folder, whatever the Flow's grants say.
+    const [bare] = policy.base ? [] : checksBeforeAnyWriter(policy, writerRole(preview.compiled))
+    if (bare !== undefined) return { key, ...refused('notStartable', checkBeforeWriter(bare)) }
     if (preview.commands.some(command => !shownWhole(command.run))) return { key, ...refused('notStartable', COMMAND_NOT_SHOWN) }
     const now = this.#ports.now(), expiresAt = now + PREVIEW_TTL_MS
     const slot = this.#slot(device.id, key)
     this.#previews.delete(slot)
-    this.#previews.set(slot, { root, project, flow: params.flow, goal, source: saved.source, digest: digestOf(saved.source), vars, token: preview.token, expiresAt })
+    this.#previews.set(slot, { root, project, flow: params.flow, goal, source: saved.source, digest: digestOf(saved.source), origin: saved.entry.origin, vars, token: preview.token, expiresAt })
     for (const [held, one] of this.#previews) if (one.expiresAt <= now) this.#previews.delete(held)
     while (this.#previews.size > PREVIEWS_HELD) this.#previews.delete(this.#previews.keys().next().value!)
     const machine = scrub(this.#ports.deskName(), 60) || 'this computer'
@@ -286,25 +316,43 @@ export class PhoneFlowDoor {
     const slot = this.#slot(device.id, params.key)
     const under = this.#starting.get(slot)
     if (under) return under
+    // One key does one thing. A key that is stopping a Run here starts nothing, whichever arrived first.
+    if (this.#stopping.has(slot)) return { id: '', ...refused('keyUsed', KEY_STOPS) }
     const used = await this.#ports.starts.record(device.id, params.key)
     // A start with this key may have begun while the record was read: its answer is this call's too.
     const begun = this.#starting.get(slot)
     if (begun) return begun
     if (used) return this.#answerOf(await this.#resolved(device.id, used))
+    // No record, and a Run that carries this key's stamp: the record was lost (a damaged file, replaced). The key made
+    // that Run, and it never makes a second one.
+    const lost = this.#lost(device.id, params.key)
+    if (lost?.goal) return { id: lost.goal, run: lost.id }
+    if (lost?.running) return { id: '', ...refused('keyUsed', STILL_FINISHING) }
     if (!await this.enabled()) return { id: '', ...OFF }
     if (root === null) return { id: '', ...refused('projectGone', 'That project is not open on the computer now, or more than one has its name.') }
     const held = this.#heldPreview(device.id, params.key)
     if (!held || held.root !== root || held.project !== project || held.flow !== params.flow || held.goal !== params.goal.trim()) return { id: '', ...refused('previewGone', PREVIEW_GONE) }
-    // The saved text is read again now: an edit since the preview refuses, and nothing is counted.
-    let saved: string
-    try { saved = await this.#ports.source(root, held.flow) } catch { this.#previews.delete(slot); return { id: '', ...refused('flowGone', 'That Flow is no longer saved in this project.') } }
-    if (digestOf(saved) !== held.digest) { this.#previews.delete(slot); return { id: '', ...refused('flowChanged', CHANGED) } }
+    // The Flow is read again now, entry and text together: an edit since the preview refuses, and so does another
+    // entry that has taken the id (a plugin's, say, once the project's copy is gone), and nothing is counted.
+    const saved = await this.#saved(root, held.flow)
+    if ('code' in saved) { this.#previews.delete(slot); return { id: '', ...(saved.code === 'flowGone' || saved.code === 'failed' ? saved : refused('flowChanged', CHANGED)) } }
+    if (saved.entry.origin !== held.origin || digestOf(saved.source) !== held.digest) { this.#previews.delete(slot); return { id: '', ...refused('flowChanged', CHANGED) } }
     // Another call with this key may have arrived while the file was read.
     const racing = this.#starting.get(slot)
     if (racing) return racing
+    if (this.#stopping.has(slot)) return { id: '', ...refused('keyUsed', KEY_STOPS) }
     const work = this.#admitted(device, slot, held, params.key)
     this.#starting.set(slot, work)
     try { return await work } finally { this.#starting.delete(slot) }
+  }
+
+  /**
+   * A Run this device's key made that the desk holds no record of, found by the stamp on the Run itself, within the
+   * time a key is remembered. Null in the ordinary case, where a key with no record has made nothing.
+   */
+  #lost(device: string, key: string): { readonly id: string; readonly goal: string; readonly running: boolean } | null {
+    const made = this.#ports.runOfRequest(device, key, this.#ports.now() - PHONE_KEY_TTL_MS)
+    return made && phoneStartStands(made) ? made : null
   }
 
   async #admitted(device: PhoneCallerDevice, slot: string, held: HeldPreview, key: string): Promise<{ readonly id: string; readonly run?: string } & Partial<PhoneStartRefused>> {
@@ -330,7 +378,9 @@ export class PhoneFlowDoor {
       return answer
     } catch (error) {
       // A start can fail after its Run was made. The Run stands, so the key's answer is that Run, and its count stays.
-      const made = this.#ports.runOfRequest(device.id, key)
+      // Only a Run of this admission counts: a key forgotten after its two days may be used again, and an older Run
+      // can carry the same stamp.
+      const made = this.#ports.runOfRequest(device.id, key, claim.at)
       if (made?.goal) {
         const answer = { id: made.goal, run: made.id }
         await this.#ports.starts.settle(device.id, key, answer).catch(() => {})
@@ -358,11 +408,12 @@ export class PhoneFlowDoor {
     if (record.kind !== 'start' || record.state !== 'starting') return record
     // Under way in this process: it is settled by the start itself, never from here.
     if (this.#starting.has(this.#slot(device, record.key))) return record
-    const made = this.#ports.runOfRequest(device, record.key)
+    const made = this.#ports.runOfRequest(device, record.key, record.at)
     // Journaled, its Team not yet made, and still running: the desk is finishing that start, so the key is not settled
     // yet. One that stopped with no Team was given up: nothing was started, and the key says so.
     if (made && !made.goal && made.running) return record
-    return this.#ports.starts.settle(device, record.key, made?.goal ? { id: made.goal, run: made.id } : { problem: RESTARTED, code: 'failed' })
+    // An admission that has just run out is no longer there to settle, and the key reads as it did.
+    return await this.#ports.starts.settle(device, record.key, made?.goal ? { id: made.goal, run: made.id } : { problem: RESTARTED, code: 'failed' }) ?? record
   }
 
   #answerOf(record: PhoneKeyRecord): { readonly id: string; readonly run?: string } & Partial<PhoneStartRefused> {
@@ -374,29 +425,62 @@ export class PhoneFlowDoor {
   }
 
   /**
-   * Stops a Team's Run once for a key: the first answer is kept under the device and the key, and the same key again
-   * answers it without stopping anything more. A key that started a Run is not a stop's key.
+   * Stops the Run the call names, for a key, once. The Run must be one of the Team's, and it is that Run and no other
+   * that is stopped: a stop sent again, after the Team has gone on or the desk's record of the key was lost, can
+   * reach nothing else. The key is written down with the Run before anything is stopped.
+   *
+   * `runs.of` reads one Run by its id: the Team it is of and how it stands, or null. `runs.stop` stops that one.
    */
-  async stop(device: PhoneCallerDevice, team: string, key: string, stop: () => Promise<'stopped' | 'not-running'>): Promise<{ readonly state: 'stopped' | 'not-running' }> {
+  async stop(device: PhoneCallerDevice, team: string, run: string, key: string, runs: {
+    readonly of: (run: string) => { readonly team: string; readonly state: 'running' | 'stopped' | 'ended' } | null
+    readonly stop: (run: string) => Promise<void>
+  }): Promise<{ readonly state: 'stopped' | 'not-running' }> {
     const slot = this.#slot(device.id, key)
     const elsewhere = new Error('That key was already used for something else. Use a new one to stop this Run.')
     // The key is taken before anything is awaited, so a call that arrives while the first is still reading or
-    // stopping waits for that one's answer instead of stopping again, or stopping another Team under the same key.
+    // stopping waits for that one's answer instead of stopping again, or stopping another Run under the same key.
     const under = this.#stopping.get(slot)
     if (under) {
-      if (under.team !== team) throw elsewhere
+      if (under.team !== team || under.run !== run) throw elsewhere
       return { state: await under.done }
     }
     if (this.#starting.has(slot)) throw elsewhere
-    const done = (async () => {
-      const used = await this.#ports.starts.record(device.id, key)
-      if (used?.kind === 'stop' && used.team === team) return used.result
-      if (used || this.#starting.has(slot)) throw elsewhere
-      const result = await stop()
-      const kept = await this.#ports.starts.stopped(device.id, key, team, result).catch(() => null)
-      return kept?.kind === 'stop' ? kept.result : result
+    const done = (async (): Promise<'stopped' | 'not-running'> => {
+      const starts = this.#ports.starts
+      let held = await starts.record(device.id, key)
+      // A key that started a Run is that Run's, with or without the desk's record of it.
+      if (this.#starting.has(slot) || (!held && this.#lost(device.id, key))) throw elsewhere
+      // A key is one Run's. A record from before Runs were kept with their keys names none, and has its answer.
+      if (held && (held.kind !== 'stop' || held.team !== team || (held.run !== run && held.run !== ''))) throw elsewhere
+      if (held?.kind === 'stop' && held.result) return held.result
+      const named = runs.of(run)
+      // Nothing is claimed for a Run the desk does not have, or one that is another Team's.
+      if (!named || named.team !== team) throw new Error(NOT_THIS_TEAMS_RUN)
+      // A key the desk already holds without an answer is an earlier try at this stop, cut short: `stopped` when done.
+      const again = held !== null
+      if (!held) {
+        // Written before anything is stopped. A record that cannot be written stops nothing: the phone is told, and
+        // the Run is the desk's to stop.
+        const claim = await starts.claimStop(device.id, key, team, run)
+        if (claim.state === 'full') throw new Error(TOO_MANY_STOPS)
+        if (claim.state === 'used' && (claim.record.kind !== 'stop' || claim.record.team !== team || claim.record.run !== run)) throw elsewhere
+        if (claim.state === 'used' && claim.record.kind === 'stop' && claim.record.result) return claim.record.result
+      }
+      // The Run is looked at again, now that the key is written: it may have ended by itself meanwhile, and a Run that
+      // did is not told to stop and is not said to have been stopped.
+      const settle = async (result: 'stopped' | 'not-running'): Promise<'stopped' | 'not-running'> => { await starts.stopped(device.id, key, result).catch(() => {}); return result }
+      const before = runs.of(run)?.state ?? 'ended'
+      if (before === 'ended') return settle('not-running')
+      // Running, or stopped already: it is asked to stop either way. Stopping is safe to ask twice, and what a stop
+      // still owes after the Run has ended (the person's cards) is done only when it returns: a stop that fails there
+      // fails again here, and the key is answered after it. That holds for a key the desk has lost, too.
+      await runs.stop(run)
+      // If the answer's write is lost the key stays claimed for that Run, and the next call asks the stop again.
+      // A Run this key found stopped was not stopped by it, unless the key is an earlier try of its own; and one that
+      // ended by itself while it was being asked was not stopped at all.
+      return settle(runs.of(run)?.state !== 'ended' && (before === 'running' || again) ? 'stopped' : 'not-running')
     })()
-    this.#stopping.set(slot, { team, done })
+    this.#stopping.set(slot, { team, run, done })
     try { return { state: await done } } finally { this.#stopping.delete(slot) }
   }
 
@@ -413,6 +497,9 @@ export class PhoneFlowDoor {
       return { state: 'starting' }
     }
     if (record) return { state: 'unknown' }
+    // A key the desk has no record of may still have made a Run, which says so itself.
+    const lost = this.#lost(device.id, key)
+    if (lost) return lost.goal ? { state: 'started', id: lost.goal, run: lost.id } : { state: 'starting' }
     return this.#heldPreview(device.id, key) ? { state: 'previewed' } : { state: 'unknown' }
   }
 }

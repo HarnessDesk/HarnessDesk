@@ -5,7 +5,9 @@
  *   const app = await HarnessDesk.connect()   // also tells the desk the page is ready
  *   const answer = await app.call('render', { cut: 'launch' })
  *   app.on('progress', data => …)             // from ctx.app.post('progress', data)
- *   app.onDesk(({ online }) => …)              // the desk's own state
+ *   app.onDesk(({ online, scheme }) => …)      // the desk's own state: 'light' or 'dark'
+ *   picture.src = app.artifact(reference)      // one of its plugin's own artifacts
+ *   const ran = await app.run('publish', 'launch')   // asks the person; true if it ran
  *
  * JSON only, both ways. The page reaches its own plugin process and nothing
  * else; the process acts with its own grants, checked at the point of use.
@@ -17,6 +19,9 @@
   // call that could not be read is refused here rather than left waiting.
   const LIMIT = 1024 * 1024
   const METHOD = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/
+  const COMMAND = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
+  const ARGUMENT_LIMIT = 1000
+  const ARTIFACT = /^artifact:([A-Za-z0-9_-]{6,64})$/
   const applyTokens = (tokens) => {
     if (!tokens || typeof tokens !== 'object') return
     for (const [name, value] of Object.entries(tokens)) {
@@ -29,7 +34,7 @@
     const waiting = new Map()
     const listeners = new Map()
     const deskListeners = new Set()
-    const desk = { online: true }
+    const desk = { online: true, scheme: window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' }
     const send = (message) => port.postMessage(JSON.stringify(message))
     port.onmessage = ({ data }) => {
       let message
@@ -45,7 +50,10 @@
         for (const listener of listeners.get(message.name) ?? []) listener(message.data)
       } else if (message.t === 'desk') {
         if (typeof message.online === 'boolean') desk.online = message.online
+        if (message.scheme === 'light' || message.scheme === 'dark') desk.scheme = message.scheme
         applyTokens(message.tokens)
+        document.documentElement.setAttribute('data-hd-scheme', desk.scheme)
+        document.documentElement.style.setProperty('color-scheme', desk.scheme)
         document.documentElement.toggleAttribute('data-hd-offline', !desk.online)
         for (const listener of deskListeners) listener({ ...desk })
       }
@@ -79,12 +87,39 @@
         set.add(listener)
         return () => set.delete(listener)
       },
-      /** Hears the desk's own state: `{ online }`. */
+      /**
+       * Asks the person to run one of its plugin's commands, named in
+       * `permissions.appCommands`: the desk asks over the page, with the
+       * command and the whole argument. Resolves to true when it ran and
+       * false when it did not; rejects when it could not be asked, or failed.
+       * Call it from a press: the desk asks only just after one.
+       */
+      run: (name, argument = '') => new Promise((resolve, reject) => {
+        if (typeof name !== 'string' || !COMMAND.test(name)) {
+          reject(new Error('Name a command without its slash.'))
+          return
+        }
+        if (typeof argument !== 'string' || argument.length > ARGUMENT_LIMIT) {
+          reject(new Error(`A command’s argument is text of at most ${ARGUMENT_LIMIT} characters, so the person can read it all.`))
+          return
+        }
+        const id = next++
+        waiting.set(id, { resolve, reject })
+        send({ t: 'run', id, name, argument })
+      }),
+      /** The address of one of its plugin's own artifacts, for an image, a video or `fetch`. */
+      artifact: (reference) => {
+        const id = ARTIFACT.exec(typeof reference === 'string' ? reference : '')?.[1]
+        if (!id) throw new Error('An artifact is named by its reference, artifact:<id>.')
+        return `/.harnessdesk/artifact/${id}`
+      },
+      /** Hears the desk's own state: `{ online, scheme }`, `scheme` being 'light' or 'dark'. */
       onDesk: (listener) => {
         deskListeners.add(listener)
         return () => deskListeners.delete(listener)
       },
       get online() { return desk.online },
+      get scheme() { return desk.scheme },
     })
   }
 

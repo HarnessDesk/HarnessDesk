@@ -5,7 +5,7 @@ import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
-import { toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import { assertScreenCommand, CommandConsent, commandTargetIn, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission } from './dispatch-admission.js'
@@ -41,7 +41,6 @@ import { leadChatHandlesPort } from './lead/chat-handles.js'
 import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork } from './lead/work.js'
 import { LeadAutonomyStore } from './lead/autonomy.js'
 import { TurnSignals } from './consent/call-signal.js'
-import { CommandConsent } from './consent/commands.js'
 import { PendingConsent } from './consent/pending.js'
 import { ConsentGate } from './consent/gate.js'
 import { PhoneCards } from './phone-cards.js'
@@ -1678,7 +1677,7 @@ export class Host {
     })
     this.#audit = new AuditLog(join(this.#state.directory, 'audit.ndjson'))
     this.#mcpStarts = new McpStarts(join(this.#state.directory, 'client-starts.json'))
-    this.#phoneStarts = new PhoneStarts(join(this.#state.directory, 'phone-starts.json'))
+    this.#phoneStarts = new PhoneStarts(join(this.#state.directory, 'phone-starts.json'), undefined, undefined, sameDay => this.#flows.phoneStartsWhere(sameDay))
     this.#browserSites = new BrowserAccessGate({
       credentials: this.#credentials,
       path: join(this.#state.directory, 'browser-sites.json'),
@@ -3176,14 +3175,11 @@ export class Host {
       onClosed: ask => this.#push({ method: 'command/questionClosed', params: { ask } }),
       targetFor: (name, scope, owner) => {
         const extensions = this.#extensions
-        if (!extensions || this.#disposed) return undefined
-        const command = extensions.commandFor
-          ? extensions.commandFor(name, scope, owner)
-          : extensions.list('command', scope).find(entry => entry.name === name && (owner === undefined || String(entry.owner) === owner))
-        const plugin = command && extensions.plugins().find(plugin => plugin.instanceId === command.owner)
-        if (!command || !plugin?.enabled || plugin.state.type !== 'active') return undefined
-        const action = plugin.actions?.find(action => action.id === command.action)
-        return { command, plugin: plugin.identity.id, name: plugin.identity.name, ...(action ? { action } : {}) }
+        return extensions && !this.#disposed ? commandTargetIn(extensions, name, scope, owner) : undefined
+      },
+      assertScreen: target => {
+        if (!this.#extensions) throw new Error('This plugin has no screen of its own.')
+        assertScreenCommand(this.#extensions, target)
       },
       run: (command, argument, scope) => this.#extensions?.runCommand(command.name, argument, scope, String(command.owner), command) ?? Promise.resolve(false),
       projectOf: async scope => {
@@ -3191,6 +3187,7 @@ export class Host {
         const admitted = await this.#shellWorkspace(scope)
         return admitted ? consentProject(typeof admitted === 'string' ? admitted : admitted.root) : null
       },
+      openProject: async () => this.#pluginFolder === null ? null : consentProject(this.#pluginFolder),
       modeFor: (project, plugin, action) => this.#consentPolicy.modeFor(project, plugin, action),
       record: entry => this.#consentRecord.append(entry),
     })
@@ -6890,6 +6887,8 @@ export class Host {
   /** The last project opened by the host, never a runtime-reported session directory. */
   #shellProject: string | null = null
   #shellCheckoutRoot: string | null = null
+  /** The folder plugins were told is open: where a command that belongs to no conversation runs. */
+  #pluginFolder: string | null = null
 
   /** A preview may inspect the selected folder; only Start persists its admission. */
   async #teamProjectIdentity(folder: string): Promise<ShellProjectIdentity> {
@@ -10140,6 +10139,7 @@ export class Host {
     if (this.#disposed || this.#state.state.workspaces[0] !== latest) return
     this.#shellProject = identity.project
     this.#shellCheckoutRoot = identity.checkoutRoot
+    this.#pluginFolder = latest.path
     this.#extensions?.setWorkspace({
       root: latest.path, branch: git?.branch ?? null, admitted: [identity.checkoutRoot, identity.project],
     })
@@ -10183,6 +10183,7 @@ export class Host {
     this.#shellCheckoutRoot = shellIdentity.checkoutRoot
     // A conversation here uses the folder's checkout or its project's main checkout as a fallback. Both can
     // run in the folder as opened; #shellWorkspace distinguishes a Seat's own checkout from that fallback.
+    this.#pluginFolder = described.path
     this.#extensions?.setWorkspace({
       root: described.path, branch: git?.branch ?? null, admitted: [shellIdentity.checkoutRoot, shellIdentity.project],
     })
@@ -18283,6 +18284,9 @@ export class Host {
     return {
       facts: {
         execution, cards: board.intents, records, subject,
+        // The Lead's part in a Run is not in what a window is sent of it, so the phone is told here: a Run the Lead
+        // started is somebody else's, never "started at this computer".
+        lead: this.#flows.isLeadManaged(execution.id),
         seat: id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? { role: seat.role, agent: labelOf(seat) } : null },
       },
       seats: members.map(seat => ({
@@ -18340,12 +18344,11 @@ export class Host {
         starts: this.#phoneStarts,
         now: () => Date.now(),
         deskName: () => this.#phoneLink?.state().deskName ?? '',
-        catalog: root => this.#flows.catalog(root),
-        source: (root, id) => this.#flows.catalogSource(root, id),
+        catalog: root => this.#flows.catalogWithSource(root),
         // Attended work with the Flow's own seats: a phone sends no seat choice, and no ceiling a seat cannot hold is waived.
         preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
         start: (request, startedBy) => startGoal(this.#context, { ...request, attended: true }, startedBy),
-        runOfRequest: (device, key) => this.#flows.startedFromPhone(device, key),
+        runOfRequest: (device, key, since) => this.#flows.startedFromPhone(device, key, since),
         // Asked again right before a start begins: a phone removed, or no longer allowed to run things, starts nothing.
         paired: device => this.#phoneLink?.state().devices.some(one => one.id === device && one.tiers.includes('run')) ?? false,
         brand: runtime => {
@@ -18356,6 +18359,7 @@ export class Host {
       teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.
       stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
+      runOf: run => this.#flows.runOf(run),
       workspace: this.#phoneWorkspaceView(),
       transcripts: this.#transcripts,
       noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,

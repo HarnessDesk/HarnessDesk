@@ -44,6 +44,17 @@ test('a plugin asking to reach every host is not described as a hostname', () =>
   )
 })
 
+test('a plugin that may run some programs says which, and what it sets for them', () => {
+  const line = (shell: PluginPermissions['shell']) => describePermissions(grant({ shell })).filter((one) => /run|Run/.test(one) && one !== FALLBACK)
+  assert.deepEqual(line({ programs: ['ffmpeg'] }), ['Run ffmpeg on this machine, and what it starts'])
+  assert.deepEqual(line({ programs: ['ffmpeg', 'xcrun'] }), ['Run ffmpeg and xcrun on this machine, and what they start'])
+  assert.deepEqual(line({ programs: ['ffmpeg', 'git', 'xcrun'], env: ['FORMAT', 'QUALITY'] }), ['Run ffmpeg, git and xcrun on this machine, and what they start, setting FORMAT and QUALITY'])
+  // The whole grant is worded as it always was, and never as a list.
+  assert.equal(line(true).length, 1)
+  assert.doesNotMatch(line(true)[0]!, /what (it|they) start/)
+  assert.deepEqual(line(false), [])
+})
+
 test('several hosts are one line, because the surface renders one row per line', () => {
   /* The shape question. Each line becomes a `Row` on the Plugins page, and a
      row is ~58px of card whether it holds a sentence or a hostname — so one
@@ -90,6 +101,8 @@ const EVERY_GRANT: Record<keyof PluginPermissions, PluginPermissions> = {
   forge: grant({ forge: true }),
   secrets: grant({ secrets: [{ name: 'deploy-token', label: 'Deploy token', kind: 'bearer' }] }),
   app: grant({ app: true }),
+  appCommands: grant({ appCommands: ['publish'] }),
+  storage: grant({ storage: true }),
 }
 
 test('a screen of its own is one sentence, with the hint the install dialog draws under it', () => {
@@ -98,6 +111,12 @@ test('a screen of its own is one sentence, with the hint the install dialog draw
   assert.equal(permissionHint('Run programs on this machine'), undefined)
   // Absent is not granted: a permission set from before the grant existed describes no screen.
   assert.ok(!describePermissions({ ...NO_PERMISSIONS, app: undefined }).includes(APP_SCREEN_LINE))
+})
+
+test('commands its screen may ask to run are named, and described only when there are some', () => {
+  assert.deepEqual(describePermissions(grant({ app: true, appCommands: ['publish'] })), [APP_SCREEN_LINE, 'Ask you, from its own screen, to run /publish'])
+  assert.deepEqual(describePermissions(grant({ app: true, appCommands: ['publish', 'render'] })), [APP_SCREEN_LINE, 'Ask you, from its own screen, to run /publish and /render'])
+  assert.deepEqual(describePermissions(grant({ app: true, appCommands: [] })), [APP_SCREEN_LINE])
 })
 
 test('no grant the manifest type allows goes undescribed', () => {
@@ -131,9 +150,13 @@ test('a secret is a signing line, and reading it is a line of its own', () => {
   assert.deepEqual(describePermissions(grant({ secrets: [
     { name: 'asc', label: 'App Store Connect key', kind: 'asc-jwt', hosts: ['api.appstoreconnect.apple.com'] },
     { name: 'token', label: 'Deploy token', kind: 'bearer', read: true },
+    { name: 'maps', label: 'Maps key', kind: 'bearer', header: 'X-Api-Key', hosts: ['maps.acme.dev'] },
+    { name: 'images', label: 'Images key', kind: 'bearer', query: 'key' },
   ] })), [
     'Sign requests to api.appstoreconnect.apple.com with the "App Store Connect key" secret you enter for it',
     'Sign requests with the "Deploy token" secret you enter for it',
+    'Sign requests to maps.acme.dev with the "Maps key" secret you enter for it, in the X-Api-Key header',
+    'Sign requests with the "Images key" secret you enter for it, in the web address as "key"',
     'Read the value of the "Deploy token" secret itself',
   ])
 })

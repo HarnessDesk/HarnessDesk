@@ -1,5 +1,5 @@
 /**
- * The HarnessDesk plugin API, version 1.6.0: what `ctx` offers (`HarnessContext`),
+ * The HarnessDesk plugin API, version 1.10.0: what `ctx` offers (`HarnessContext`),
  * the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json`
  * (`PluginManifestFile`).
  *
@@ -12,7 +12,7 @@
 declare const brand: unique symbol
 
 /** The plugin API version these declarations describe; `engines.harnessdesk` in a manifest names a range of it. */
-export type PluginApiVersion = '1.6.0'
+export type PluginApiVersion = '1.10.0'
 
 export type AndroidAction = { center: PixelPoint; durationMs: number; endDistance: number; frameId?: string; kind: "pinch"; startDistance: number } | { durationMs: number; frameId?: string; from: PixelPoint; kind: "swipe"; to: PixelPoint } | { durationMs: number; frameId?: string; kind: "longPress"; x: number; y: number } | { frameId?: string; kind: "drag"; path: readonly TimedPoint[] } | { kind: "rotateDevice"; orientation: IosOrientation }
 
@@ -569,7 +569,7 @@ export interface HarnessContext extends ProposedApis {
     exists: (path: string) => Promise<boolean>
     list: (path?: string) => Promise<{ directory: boolean; name: string }[]>
     read: (path: string) => Promise<string>
-    write: (path: string, content: string) => Promise<void>
+    write: (path: string, content: Uint8Array<ArrayBufferLike> | string, options?: { readonly folders?: boolean }) => Promise<void>
   }
   get: (name: string) => any
   readonly harness: {
@@ -899,6 +899,7 @@ export interface PluginManifest {
     }
     readonly android?: boolean
     readonly app?: boolean
+    readonly appCommands?: readonly string[]
     readonly browser?: boolean
     readonly computer?: boolean
     readonly editor?: boolean
@@ -908,7 +909,8 @@ export interface PluginManifest {
       readonly hosts: readonly string[]
     }
     readonly secrets?: readonly (PluginSecretDeclaration | string)[]
-    readonly shell?: boolean
+    readonly shell?: PluginProgramGrant | boolean
+    readonly storage?: boolean
     readonly team?: boolean
     readonly ui?: {
       readonly contribute: boolean
@@ -956,6 +958,7 @@ export interface PluginManifestPermissions {
   }
   readonly android?: boolean
   readonly app?: boolean
+  readonly appCommands?: readonly string[]
   readonly browser?: boolean
   readonly computer?: boolean
   readonly editor?: boolean
@@ -965,7 +968,8 @@ export interface PluginManifestPermissions {
     readonly hosts?: readonly string[]
   }
   readonly secrets?: readonly (PluginManifestSecret | string)[]
-  readonly shell?: boolean
+  readonly shell?: boolean | { readonly env?: readonly string[]; readonly programs: readonly string[] }
+  readonly storage?: boolean
   readonly team?: boolean
   readonly ui?: {
     readonly contribute?: boolean
@@ -978,11 +982,18 @@ export interface PluginManifestPermissions {
 }
 
 export interface PluginManifestSecret {
+  readonly header?: string
   readonly hosts?: readonly string[]
   readonly kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
   readonly label?: string
   readonly name: string
+  readonly query?: string
   readonly read?: boolean
+}
+
+export interface PluginProgramGrant {
+  readonly env?: readonly string[]
+  readonly programs: readonly string[]
 }
 
 export interface PluginRequirements {
@@ -991,10 +1002,12 @@ export interface PluginRequirements {
 }
 
 export interface PluginSecretDeclaration {
+  readonly header?: string
   readonly hosts?: readonly string[]
   readonly kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
   readonly label: string
   readonly name: string
+  readonly query?: string
   readonly read?: true
 }
 
@@ -1244,6 +1257,28 @@ export interface ArtifactsApi {
 }
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface BinaryApi {
+  fetch: (url: string, init?: BinaryRequestInit) => Promise<BinaryResponse>
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface BinaryRequestInit {
+  readonly auth?: HttpAuth
+  readonly body?: Uint8Array<ArrayBufferLike> | string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly maxBytes?: number
+  readonly method?: string
+  readonly timeoutMs?: number
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface BinaryResponse {
+  readonly bytes: Uint8Array<ArrayBufferLike>
+  readonly headers: Readonly<Record<string, string>>
+  readonly status: number
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface ConfigApi {
   get: () => Promise<Readonly<Record<string, unknown>>>
 }
@@ -1282,6 +1317,18 @@ export interface ConsentSpendRequest {
 export type ConsentVerdict = "no" | "observe" | "yes"
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface FileRange {
+  readonly length?: number
+  readonly offset?: number
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface FilesApi {
+  mkdir: (path: string) => Promise<void>
+  read: (path: string, range?: FileRange) => Promise<Uint8Array<ArrayBufferLike>>
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface FlowStepIdentity {
   readonly card: number
   readonly kind: "consent" | "job"
@@ -1299,13 +1346,17 @@ export interface FlowsApi {
 export interface ProposedApis {
   readonly app: AppApi
   readonly artifacts: ArtifactsApi
+  readonly binary: BinaryApi
   readonly config: ConfigApi
   readonly consent: ConsentApi
+  readonly files: FilesApi
   readonly flows: FlowsApi
   readonly jobs: JobsApi
   readonly notify: NotifyApi
+  readonly programs: ProgramsApi
   readonly runRecord: RunRecordApi
   readonly secrets: SecretsApi
+  readonly store: StoreApi
 }
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
@@ -1410,6 +1461,22 @@ export type PluginSecretOwner = "lead" | "person"
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export type PluginSecretValue = { readonly issuerId: string; readonly keyId: string; readonly kind: "asc-jwt"; readonly privateKey: string } | { readonly kind: "basic"; readonly password: string; readonly username: string } | { readonly kind: "bearer"; readonly token: string } | { readonly kind: "google-service-account"; readonly serviceAccount: string }
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface ProgramRunOptions {
+  readonly cwd?: string
+  readonly env?: Readonly<Record<string, string>>
+  readonly onOutput?: (text: string, stream: ProgramStream) => void
+  readonly timeoutMs?: number
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export type ProgramStream = "stderr" | "stdout"
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface ProgramsApi {
+  run: (command: string, args?: readonly string[], options?: ProgramRunOptions) => Promise<ShellResult>
+}
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface RunRecordApi {
@@ -1531,4 +1598,12 @@ export interface RunRecordView {
 export interface SecretsApi {
   describe: (name: string) => Promise<PluginSecretDescription>
   read: (name: string) => Promise<PluginSecretValue>
+}
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface StoreApi {
+  delete: (key: string) => Promise<boolean>
+  get: <T = unknown>(key: string) => Promise<T | undefined>
+  keys: (prefix?: string) => Promise<readonly string[]>
+  set: (key: string, value: unknown) => Promise<void>
 }

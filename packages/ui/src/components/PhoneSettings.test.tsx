@@ -837,6 +837,81 @@ it('the switch is saved against the revision the window read, and read again whe
   expect(phone.starts).toBeNull()
 })
 
+it('a switch another window changed is read again when this one is refused, and Off still ends up off', async () => {
+  const sent: { method: string; params: unknown }[] = []
+  let held = { ...startsOff, mayStart: true, revision: 3 }
+  const phone = createPhoneState({ request: (async (method: string, params: { revision?: number; mayStart?: boolean }) => {
+    sent.push({ method, params })
+    if (method === 'phone/starts/set') {
+      // As the window receives it: the host's own name for this refusal, on the error.
+      if (params.revision !== held.revision) throw Object.assign(new Error('These phone settings changed. Read them again before saving.'), { code: 'phoneStartsStale' })
+      held = { ...held, revision: held.revision + 1, mayStart: params.mayStart! }
+    }
+    return held
+  }) as never })
+  await phone.refreshStarts()
+  // Another window saves these settings, so the revision this window holds is old. The person presses Off here.
+  held = { ...held, revision: 4 }
+  await phone.setMayStart(false)
+  expect(held.mayStart).toBe(false)
+  expect(phone.starts).toMatchObject({ revision: 5, mayStart: false })
+  expect(sent.map(one => one.method)).toEqual(['phone/starts/get', 'phone/starts/set', 'phone/starts/get', 'phone/starts/set'])
+  // On is never pressed for the person. It is refused once, the page then shows what is saved, and the next press is sent against that.
+  held = { ...held, revision: 9 }
+  await expect(phone.setMayStart(true)).rejects.toThrow(/changed/)
+  expect(phone.starts).toMatchObject({ revision: 9, mayStart: false })
+  await phone.setMayStart(true)
+  expect(phone.starts).toMatchObject({ revision: 10, mayStart: true })
+  // Off asked for where another window already turned it off: read again, and nothing more to save.
+  held = { ...held, revision: 14, mayStart: false }
+  const before = sent.length
+  await phone.setMayStart(false)
+  expect(phone.starts).toMatchObject({ revision: 14, mayStart: false })
+  expect(sent.slice(before).map(one => one.method)).toEqual(['phone/starts/set', 'phone/starts/get'])
+})
+
+it('only that refusal is tried again: any other failure of the switch is shown as it is, and nothing more is sent', async () => {
+  const sent: string[] = []
+  const phone = createPhoneState({ request: (async (method: string) => {
+    sent.push(method)
+    if (method === 'phone/starts/set') throw Object.assign(new Error('The record of phone starts could not be read.'), { code: 'methodFailed' })
+    return { ...startsOff, mayStart: true, revision: 3 }
+  }) as never })
+  await phone.refreshStarts()
+  await expect(phone.setMayStart(false)).rejects.toThrow(/could not be read/)
+  expect(sent).toEqual(['phone/starts/get', 'phone/starts/set'])
+})
+
+it('an Off pressed before Mobile was turned off and on again is not sent to the Mobile that is there now', async () => {
+  const sent: { method: string; params: { revision?: number; mayStart?: boolean } }[] = []
+  let held = { ...startsOff, mayStart: true, revision: 3 }
+  let answer!: () => void
+  const pending = new Promise<void>(resolve => { answer = resolve })
+  const phone = createPhoneState({ request: (async (method: string, params: { revision?: number; mayStart?: boolean }) => {
+    sent.push({ method, params })
+    if (method === 'phone/starts/set') {
+      // The first save waits for its answer, which comes back refused as stale, after Mobile has been turned off and on.
+      if (sent.filter(one => one.method === 'phone/starts/set').length === 1) {
+        await pending
+        throw Object.assign(new Error('These phone settings changed. Read them again before saving.'), { code: 'phoneStartsStale' })
+      }
+      held = { ...held, revision: held.revision + 1, mayStart: params.mayStart! }
+    }
+    return held
+  }) as never })
+  await phone.refreshStarts()
+  const saving = phone.setMayStart(false)
+  await Promise.resolve()
+  // Mobile is turned off and on while the save is out: what the page holds belongs to the Mobile before.
+  phone.reset()
+  held = { ...held, mayStart: true, revision: 1 }
+  answer()
+  await expect(saving).rejects.toThrow()
+  expect(sent.filter(one => one.method === 'phone/starts/set')).toHaveLength(1)
+  expect(held.mayStart).toBe(true)
+  expect(phone.starts).toBeNull()
+})
+
 // ------------------------------------------------------------------ a browser: its own button, its own list, its own dialog
 
 const online: PhoneLinkState = { ...linked, relay: 'connected', pending: [] }

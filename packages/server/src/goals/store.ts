@@ -61,6 +61,10 @@ export function restoredLane(lane: Lane): Lane {
 export const GOAL_DOCUMENT_LIMIT = 8 * 1024 * 1024
 
 /** Human-readable encoded names where possible; collision-resistant names for long historical ids. */
+/** The Runs a Goal belongs to: the one that made it, and one that reserved it to continue in. */
+const runsOf = (document: GoalDocument): readonly string[] =>
+  [...(document.goal.origin.kind === 'flow' ? [document.goal.origin.run] : []), ...(document.flowReservation ? [document.flowReservation.run] : [])]
+
 export const goalFile = (id: string): string => {
   if (!id || id.length > 4096) {
     throw new Error('This Goal id cannot be stored under the current file naming rule. The original file was kept.')
@@ -266,6 +270,8 @@ export class GoalStore {
   #index: GoalIndex = { version: 1, noticeSeen: true, ids: [] }
   #tail: Promise<void> = Promise.resolve()
   #problem: Error | null = null
+  /** Runs whose Goal a failed save may have left on disk, where the file could not be read to say: see `forRun`. */
+  readonly #inDoubt = new Set<string>()
 
   /** This store's own machine-state directory — never a repository path — for a sibling like the memory citation archive to be placed under. */
   get directory(): string {
@@ -323,8 +329,26 @@ export class GoalStore {
   /** Enumerate identities without copying boards, channels or receipts. */
   ids(): readonly GoalId[] { return [...this.#documents.keys()] }
 
-  /** Recovery needs only identities, including a continuation's reserved Run. */
+  /**
+   * Whether a save that failed left this document on disk: true, false, or null when the file cannot be read to say.
+   * No file is a certain no; a file holding this Goal at an earlier revision is the save before this one.
+   */
+  async #landed(file: string, document: GoalDocument): Promise<boolean | null> {
+    try {
+      const found = documentOf(JSON.parse(await readFile(file, 'utf8')))
+      return found.goal.id === document.goal.id && found.goal.revision === document.goal.revision
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT' ? false : null
+    }
+  }
+
+  /**
+   * Recovery needs only identities, including a continuation's reserved Run. Refused for a Run whose Goal a failed
+   * save may or may not have left on disk: "none" would be a guess, and the caller would end the Run on it. The next
+   * start of the desk reads the files and knows.
+   */
   forRun(run: string): readonly GoalId[] {
+    if (this.#inDoubt.has(run)) throw new Error('This desk could not tell whether the Goal of that run was saved. It is settled when the desk starts again.')
     const ids: GoalId[] = []
     for (const document of this.#documents.values()) {
       if ((document.goal.origin.kind === 'flow' && document.goal.origin.run === run) || document.flowReservation?.run === run) {
@@ -411,13 +435,27 @@ export class GoalStore {
           ? { ...card, previousClaim: null } : card) } : copy.board
       const retained = { ...copy, board, ...(retiredWork.length || copy.retiredWork ? { retiredWork } : {}), ...(current?.lastSeenAt === undefined ? {} : { lastSeenAt: current.lastSeenAt }),
         ...(current?.readyAt === undefined ? {} : { readyAt: current.readyAt }) }
-      await this.#persist(join(this.#directory, goalFile(copy.goal.id)), retained)
+      const file = join(this.#directory, goalFile(copy.goal.id))
+      try {
+        await this.#persist(file, retained)
+      } catch (error) {
+        // The file is renamed into place before its folder is flushed, so a save that failed may have landed. It is
+        // looked at, by the id and revision this save gave it, before anything says there is no such Goal.
+        const landed = await this.#landed(file, retained)
+        if (landed) this.#hold(retained)
+        else if (landed === null) for (const run of runsOf(retained)) this.#inDoubt.add(run)
+        throw error
+      }
+      // Held as soon as its own file is written. That file is what the store is read back from, and the index is
+      // put right from the files at the next start; so a Goal whose index write then fails is a Goal all the same,
+      // now as after a restart. A start that looks for the Goal of its Run must find it, or it would end the Run
+      // as having none and leave the Goal without one.
+      this.#hold(retained)
       if (!current) {
         const index: GoalIndex = { ...this.#index, ids: [...this.#index.ids, copy.goal.id].sort() }
         await this.#persist(join(this.#directory, 'index.json'), index)
         this.#index = index
       }
-      this.#hold(retained)
     })
   }
 

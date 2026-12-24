@@ -1,4 +1,4 @@
-import { PLUGIN_OS, type PluginOs, type PluginRequirements } from '@harnessdesk/protocol'
+import { PLUGIN_OS, type PluginOs, type PluginPermissions, type PluginRequirements } from '@harnessdesk/protocol'
 
 import { whichOnPath } from './which.js'
 
@@ -64,6 +64,44 @@ export const readRequirements = (value: unknown): { requires?: PluginRequirement
   }
   const requires: PluginRequirements = { ...(os ? { os } : {}), ...(programs?.length ? { programs } : {}) }
   return Object.keys(requires).length > 0 ? { requires } : {}
+}
+
+/** The most programs, and the most variables, one grant names: past this a person is not reading a list. */
+const MOST_NAMED = 32
+
+/** A variable a program is given. */
+export const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+
+/**
+ * Variables that decide what code any program runs, whichever it is: where
+ * programs and libraries are found, and what is loaded first. A grant that
+ * names programs cannot name these, since the names would then say nothing.
+ */
+const DECIDES_CODE = /^(?:PATH|PATHEXT|COMSPEC|SHELL|ENV|BASH_ENV|NODE_OPTIONS|LD_.*|DYLD_.*)$/i
+
+/**
+ * Reads a manifest's `permissions.shell`: `true` for any program, or
+ * `{ "programs": [...], "env": [...] }` for the ones it names and the
+ * variables it may set for them. One that does not read in full grants
+ * nothing, and `problem` says why.
+ */
+export const readShellGrant = (value: unknown): { readonly shell: PluginPermissions['shell']; readonly problem?: string } => {
+  if (typeof value !== 'object' || value === null) return { shell: value === true }
+  const refused = (problem: string) => ({ shell: false, problem: `permissions.shell ${problem}` })
+  const { programs, env = [], ...others } = value as Record<string, unknown>
+  if (Array.isArray(value) || Object.keys(others).length > 0 || !Array.isArray(programs) || programs.length === 0 || !Array.isArray(env)) {
+    return refused('must be true, or name programs as { "programs": ["ffmpeg"] }, with the variables it sets for them as "env"')
+  }
+  for (const name of programs) {
+    if (typeof name !== 'string' || !PROGRAM.test(name)) return refused(`names ${JSON.stringify(name)}; write a command name such as "ffmpeg", not a path`)
+  }
+  for (const name of env) {
+    if (typeof name !== 'string' || !VARIABLE.test(name)) return refused(`names ${JSON.stringify(name)}, which is not a variable`)
+    if (DECIDES_CODE.test(name)) return refused(`cannot name ${name}: it decides what code a program runs, whichever program that is`)
+  }
+  const named = { programs: [...new Set(programs as string[])], env: [...new Set(env as string[])] }
+  if (named.programs.length > MOST_NAMED || named.env.length > MOST_NAMED) return refused(`names at most ${MOST_NAMED} programs and as many variables`)
+  return { shell: { programs: named.programs, ...(named.env.length > 0 ? { env: named.env } : {}) } }
 }
 
 /** The computer a requirement is checked against. Tests and a remote machine's report pass their own. */

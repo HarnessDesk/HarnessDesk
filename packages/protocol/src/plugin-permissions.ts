@@ -1,5 +1,8 @@
 import type { PluginPermissions } from './capability.js'
 
+const listed = (names: readonly string[]): string =>
+  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+
 /**
  * What a permission set lets a plugin do, as sentences a person can judge.
  *
@@ -57,7 +60,14 @@ export const describePermissions = (permissions: PluginPermissions): string[] =>
   }
   if (permissions.workspace.read) out.push('Read files in the open project')
   if (permissions.workspace.write) out.push('Change files in the open project')
-  if (permissions.shell) out.push('Run programs on this machine')
+  if (permissions.storage === true) out.push("Keep its own data on this computer, outside your project's files")
+  // A program can start others (`git` runs hooks, `xcrun` runs tools), so the
+  // names are where it starts, and the line says as much.
+  if (permissions.shell === true) out.push('Run programs on this machine')
+  else if (permissions.shell) {
+    const { programs, env = [] } = permissions.shell
+    out.push(`Run ${listed(programs)} on this machine, and what ${programs.length === 1 ? 'it starts' : 'they start'}${env.length > 0 ? `, setting ${listed(env)}` : ''}`)
+  }
   if (permissions.network.hosts.length > 0) {
     out.push(
       permissions.network.hosts.includes('*')
@@ -69,11 +79,14 @@ export const describePermissions = (permissions: PluginPermissions): string[] =>
   if (permissions.ui.contribute) out.push('Add panels to the interface')
   if (permissions.ui.phone === true) out.push(PHONE_CARDS_LINE)
   if (permissions.app === true) out.push(APP_SCREEN_LINE)
+  if (permissions.appCommands?.length) out.push(`Ask you, from its own screen, to run ${listed(permissions.appCommands.map((name) => `/${name}`))}`)
   // A secret is used by the host on the plugin's behalf; the value reaching
   // the plugin itself is a grant of its own, so it is a line of its own.
   for (const secret of permissions.secrets) {
     const where = secret.hosts && secret.hosts.length > 0 ? ` to ${secret.hosts.join(', ')}` : ''
-    out.push(`Sign requests${where} with the "${secret.label}" secret you enter for it`)
+    // A key in the address is in the service's own logs too, so where it goes is said.
+    const how = secret.header ? `, in the ${secret.header} header` : secret.query ? `, in the web address as "${secret.query}"` : ''
+    out.push(`Sign requests${where} with the "${secret.label}" secret you enter for it${how}`)
   }
   for (const secret of permissions.secrets) {
     if (secret.read) out.push(`Read the value of the "${secret.label}" secret itself`)

@@ -16,13 +16,30 @@ and its own count, and a Run it starts says a phone started it).
    paired phones start a saved Flow*, off by default, kept in
    `phone-starts.json` in the desk's state directory. No phone method reads or
    changes the switch. While it is off the snapshot says
-   `capabilities.startFlow: false`, every call of the door answers `code: 'off'`,
-   and the phone offers the plan path it always had. A desk launched with
+   `capabilities.startFlow: false`, listing, previewing and starting answer
+   `code: 'off'`, and the phone offers the plan path it always had. A key that
+   was already used still gets its answer, a receipt is still read, and a Run
+   can still be stopped. A desk launched with
    `HARNESSDESK_PHONE_STARTS=1` starts with it on, which is how a test rig
    opens the door with nobody at the desk. Like the launch defaults of Mobile
    and the Lead it applies only while no choice is saved: the switch in
    Settings shows it, and turning the switch off, or on, is the choice that
    stands from then on.
+
+   A `phone-starts.json` that is there and cannot be read whole (it is not the
+   file this desk wrote, a number in it is out of range, its saved choice is
+   there and is neither yes nor no, or one of its keys cannot be read) is not
+   a missing file. The door then reads as off, whatever the launch default
+   says, and nothing is written over the file: no start is admitted and no
+   stop is taken, because the desk no longer knows which keys were used. It
+   stays so until the person sets the switch at the desk. That copies the
+   damaged bytes aside as `phone-starts.json.damaged-<hash>`, kept for whoever
+   wants to read it, flushes the folder so the copy's name in it lasts, and
+   then puts the new record in the file's place in one step, so there is never a moment with no file, which a restart would read
+   as a desk that never kept one. If that write fails the record is still the
+   damaged one and the door stays closed. The new record's count for the day
+   is the Runs phones started that day, counted from the Runs themselves, and
+   the switch answers with the record as it was saved.
 2. **The phone is its own origin.** The host stamps the Run
    `startedBy: { via: 'phone', client, name, request }`: the paired device's
    id and name as the link proved them, and the key of the request. No wire
@@ -39,14 +56,35 @@ and its own count, and a Run it starts says a phone started it).
    which the person may have open with work of their own in it. The engine
    gives a role its own checkout only where the Flow says so, and runs a check
    where the work it follows was written. So the door offers only a Flow whose
-   writing roles say `isolate: true`, whose first step is such a role, and
-   whose checks name no folder of the project (`cwd`); or a Flow with a `base`,
-   which always isolates. At the preview it also refuses a Flow one of whose
-   seats the engine would open in the project's folder. A Flow with a step a
+   writing roles say `isolate: true`, whose first step works in a checkout of
+   its own, whose checks each follow a step that writes on every route that
+   reaches them (a check with no writer before it has no checkout of its own),
+   and whose checks name no folder of the project (`cwd`); or a Flow with a
+   `base`, which always isolates. A Flow that begins by reading is offered
+   while its checks come after a writer. At the preview the door also refuses
+   a Flow one of whose seats the engine would open in the project's folder,
+   and it reads the writers again from the seating, with the engine's own test
+   (`writes` in `packages/server/src/flow-handed.ts`): a step that may write by
+   its grant and is seated with an agent that only reviews is no writer, and a
+   check after it is refused. The engine keeps the same rule where work
+   happens, for what no file can show (a writer's card abandoned behind a rule
+   with no `when` leaves the next step nothing to be handed). In a Run a phone
+   started, a check that has no writer's checkout to run in and no `base`, and
+   a seat that is neither isolated nor cut from work it is handed, are refused
+   before they run or open, and the Run stalls with the reason
+   (`CHECK_IN_PROJECT_FROM_PHONE`, `SEAT_IN_PROJECT_FROM_PHONE`). Reading a
+   Flow's routes for these rules enters each role once, so a Flow with many
+   ways through it is read as fast as one with a single way. A Flow with a step a
    plugin runs, a Flow a plugin provides, one in the old format, one with an
    error, one that asks for more than a goal, and one whose check command a
    phone is not sent whole (it names a home folder, or holds what reads as a
-   key) all start at the desk: the door answers `notStartable`.
+   key, a cookie, a secret's value or any other credential the desk's own
+   screen knows)
+   all start at the desk: the door answers `notStartable`. A Flow whose file
+   name would not reach a phone exactly as it is (an address, something
+   key-shaped, or 40 or more letters, digits and hyphens with no space, which
+   the phone's text cleaning reads as a key) is not listed and cannot be
+   named. Give such a Flow a shorter file name to start it from a phone.
 5. **Tiers.** Listing Flows, reading a Run and its change, and asking what
    became of a key are Read. Previewing, starting and stopping are Run. A
    phone without the tier is refused by the link before the host sees the
@@ -66,7 +104,58 @@ and its own count, and a Run it starts says a phone started it).
    mid-start finds the Run by the request stamped on it. While such a start is
    not settled yet (its Run is journaled and its Team not made), the key
    answers `keyUsed` and its receipt `starting`, never `failed`: a phone told
-   it failed would start the same work again. Keys are kept 48 hours.
+   it failed would start the same work again. A start whose Team could not be
+   made is ended there and then, with the reason, by the same steps a restart
+   takes: its key answers `failed` and its place in the day goes back. A Team
+   that was made before the call failed is found and kept: where its save
+   failed, its file is looked at by its id before anything says there is no
+   Team. Where even that cannot be told, the start is left as it is, reading
+   `starting`, and the next start of the desk settles it. A Team that was
+   kept and cannot be opened stalls its Run with the reason, so no Run reads
+   as running with no step.
+
+   Keys are kept 48 hours. One past that is not found, whether or not anything
+   was written since, and may be used again; its answer is then looked for
+   only among Runs started since it was admitted, newest first, so a Run the
+   key made the first time is never the answer to the second. Inside its 48
+   hours a key is never dropped to make room for another: a phone that holds
+   400 start keys is refused a new start, as one that holds 200 stop keys is
+   refused a new stop. A key the desk has no record of, on a Run that carries
+   its stamp inside those 48 hours, still answers with that Run and starts
+   nothing.
+
+   The Flow is read again at the start, entry and text in one read of the
+   catalogue. The start goes ahead only for the entry the person looked at,
+   from the same layer, with the same text, and still one a phone may start: a
+   plugin's Flow that takes the id once the project's copy is gone is another
+   entry, whatever its text.
+
+   A stop names the Run it stops (`run`), the one the person was looking at,
+   and the door stops that Run only. It must be a Run of the Team the call
+   names: one of another Team, or one the desk does not have, is refused in a
+   sentence and nothing is written down for it. A Run that has already ended
+   answers `not-running`, whatever the Team has gone on to since. So a stop
+   sent again can reach nothing but the Run it names, also when the desk's
+   record of its key was lost in between. The Run is looked at once more
+   after the key is written down: one that ended by itself in that moment is
+   not told to stop, and is answered `not-running`.
+
+   A stop has a key too, and for a key the desk still has, one key does one
+   thing: it never starts a Run, a start's key never stops one, whichever
+   arrived first, and the same key for another Run is refused. The key is
+   written down with its Run before anything is stopped. A stop's key is kept
+   for its 48 hours and never dropped early to make room. A phone that holds
+   200 of them is refused another until the oldest is two days old, and a
+   stop whose key cannot be written down stops nothing: both are the desk's to
+   do. A key the desk has lost (its record damaged and set again) is a new
+   key: there is no second place where keys are kept, and what holds then is
+   only that a stop reaches the Run it names.
+
+   A Run that reads stopped is asked to stop all the same, by a new key as by
+   one sent again: stopping is safe to ask twice, and what a stop still owed
+   after the Run ended (a person's card it could not close) is done only when
+   it returns. A stop that fails there fails again, and its key is answered
+   only once it has returned.
 8. **The plan path is unchanged.** `workspace/team/start` with `flow: 'plan'`
    and no key starts an isolated Goal for the person to plan at the desk, as
    before, and the snapshot's `flows` list is as it was.
@@ -82,7 +171,7 @@ and its own count, and a Run it starts says a phone started it).
 | `workspace/team/receipt` | Read | What became of a key this phone sent, for a start whose answer never arrived. |
 | `workspace/team/run/read` | Read | The Team's latest Flow run: what it needs, its steps, its checks and reviews, whether it waits for a merge. |
 | `workspace/team/changes` | Read | The writing seat's change, as `workspace/session/changes` answers a session's. |
-| `workspace/team/stop` | Run | Stops the Run, once per key, with a reason that names the phone. |
+| `workspace/team/stop` | Run | Stops the Run it names (`run`), once per key, with a reason that names the phone. `not-running` when that Run has ended. |
 
 A refusal the person can act on is a result, `{ problem, code }`, with a
 sentence to show as it is. The codes are `PhoneStartRefusal`. A Flow edited
@@ -116,15 +205,65 @@ changes is never an approval, whatever rules the Flow routes on it.
 Three facts stay three: `checks`, `reviews` and `landing`. `landing` is
 `waiting-for-you` only when every check passed, a role the Flow declares
 independent of a writing role approved the subject, no review of the subject
-asks for changes, and no round of agents or checks was left unanswered: a Run
+asks for changes, the person has not already ended the Run without merging
+it, and no round of agents or checks was left unanswered: a Run
 stopped while a reviewer had still to speak, or while a repair it asked for
-was not made, is not ready. That is read from the cards of the Run's last
+was not made, is not ready. A person's step that ended the Run with any
+outcome but `merged` (the change was dropped) is a decision made: the Run is
+finished and not ready, however green its checks. That is read from the cards of the Run's last
 round. A round the Flow went on past was settled by the Flow when it opened the
 next one, so a card the person abandoned there, with the Flow going on without
 that seat, does not hold the Run at not ready. The merge itself is decided at
-the desk. A check's
-command is shown on this page as a thread's text is, without a home path or a
-key.
+the desk.
+
+Whether the commit waits for its person is the Flow's to say. Ready is not
+what is left when nothing speaks against it: with the three facts in place it
+is said in two cases, and in no other.
+
+1. The Run is running and the Flow has opened a step of the person's that is
+   still open: a card of it is neither done nor abandoned, and none is
+   answered. And one of that step's answers lands the change: `merged`, or a
+   word the Flow lists as an ending for that step (`complete`) and routes
+   nowhere. A step whose only answer sends the work on is what the Run needs,
+   listed as such, and not a change waiting to be merged.
+2. The engine settled the Run after a round that was an agent's, a check's or
+   a plugin's, and every card of it was answered. The engine read every rule
+   there and fired none, so nothing is owed. Where it settled on an agent's
+   word that no rule took up, the word must say the work was finished or
+   approved (`approve`, `approved`, `agreed`, `committed`, `done`,
+   `gathered`, `merged`, `met`, `picked`, `published`): a refusal, or a word
+   of the Flow's own that the reading cannot judge, does not wait to be
+   merged.
+
+Everything else is not ready. A Run that was stopped or stalled did not end by
+itself and waits for nobody: it says stopped or stalled, whatever its checks
+and reviews say, and the facts themselves are still shown as they are. So
+does a Run whose person abandoned their card, or answered it, in the round
+that ended the Run, with anything but a merge; one a plugin's step ended (a
+consent answered no, a job that failed or ran out of time); one still running
+between two rounds; and one whose round has no card yet. An answer of the
+person's in an earlier round, which the Flow went on from, declines nothing.
+A reader the Flow has on only one branch is not waited for on the other.
+
+What a check printed is not sent to a phone at all. A phone reads whether the
+check passed, its exit status, the commit it ran at, and its command. The
+output stays on the desk, in the desk's own evidence, where the Run's page in
+the window shows it. The command is the Flow file's own text, and it is shown
+as a thread's text is, without a home path, a key or a cookie. What follows a
+secret's or a cookie's name in any text a phone is sent is hidden as a value
+read whole (a string in quotes that closes, or a plain run, ending its line or
+at a separator) or, for anything else, to the end of its line: a header's
+scheme and credential, a quote that never closes, a cookie in any quoting, a
+name inside JSON that is itself in a string, with a line break or a tab that
+is written out (`\n`, `\t`) before the name or between it and its colon.
+Losing the end of a line is nothing; sending the part of a value no pattern
+foresaw is the fault. One gap is known and stays: a value on the line after
+its name (a header's name at the end of one line and its value on the next)
+is not hidden by its name, only by its own shape if it has one.
+
+`startedBy` is `phone` for a Run this door started, `desk` for one the person
+started in the window, and `other` for every other origin: a trigger, the MCP
+door, and the Lead, which the host reports for the Run itself.
 
 What a seat asks comes first (`needs`), each with the conversation and the
 request id the phone's existing answer calls take. A Team seat takes allow once

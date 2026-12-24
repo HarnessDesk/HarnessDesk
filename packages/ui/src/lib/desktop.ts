@@ -84,11 +84,38 @@ export interface AppUpdateFact {
  * why. `guestId` is the page's web contents, so a note about a page already
  * replaced is not taken for the one now drawn.
  */
-export interface AppPageEvent {
+export interface AppPageNote {
   readonly pluginId: string
   readonly state: 'ready' | 'page-gone' | 'closed'
   readonly guestId?: number
   readonly cause?: 'not-text' | 'too-large' | 'flood' | 'stale' | 'lost'
+}
+
+/** A page asks the person to run one of its plugin's commands, and waits to hear how that ended (`answerAppPage`). */
+export interface AppPageAsk {
+  readonly pluginId: string
+  readonly state: 'run'
+  readonly guestId: number
+  readonly id: number
+  readonly name: string
+  readonly argument: string
+}
+
+/** The page that asked is gone, and its question with it. */
+export interface AppPageAskWithdrawn {
+  readonly pluginId: string
+  readonly state: 'run-withdrawn'
+  readonly guestId: number
+  readonly id: number
+}
+
+export type AppPageEvent = AppPageNote | AppPageAsk | AppPageAskWithdrawn
+
+/** The desk's own state, lent to every open page: whether it is online, its look, and whether that is light or dark. */
+export interface AppDeskState {
+  readonly online?: boolean
+  readonly tokens?: Readonly<Record<string, string>>
+  readonly scheme?: 'light' | 'dark'
 }
 
 export interface DesktopBridge {
@@ -141,15 +168,18 @@ export interface DesktopBridge {
   /**
    * Plugins' own screens (`desktop/electron/app-pages.mjs`). The desk
    * prepares a page's sealed session before drawing it, lends its pages its
-   * look and its online state, and hears when one is ready, gone, or closed.
+   * look and its online state, hears when one is ready, gone, or closed, and
+   * puts a page's question to the person.
    * Absent in a plain browser, where no app page is shown.
    */
   readonly appPages?: {
     prepare?(pluginId: string): Promise<boolean>
-    setDesk(state: { readonly online?: boolean; readonly tokens?: Readonly<Record<string, string>> }): void
+    setDesk(state: AppDeskState): void
     onEvent(handler: (event: AppPageEvent) => void): () => void
     /** What the desk last knew of one guest, for a window that may have missed it saying so. */
-    state?(guestId: number): Promise<AppPageEvent | null>
+    state?(guestId: number): Promise<AppPageNote | null>
+    /** How a page's question ended: whether its command ran, or why it could not. */
+    ran?(guestId: number, id: number, outcome: boolean | { readonly error: string }): void
   }
   browserGone?(request: { profile: string | null; webContentsId: number | null }): void
   browserFocused?(request: number): void
@@ -284,11 +314,14 @@ export const hasInlineBrowser = (): boolean => typeof desktop()?.browserReady ==
 export const hasAppPages = (): boolean => typeof desktop()?.appPages?.onEvent === 'function'
 export const onAppPageEvent = (handler: (event: AppPageEvent) => void): (() => void) =>
   desktop()?.appPages?.onEvent(handler) ?? (() => {})
-export const askAppPage = async (guestId: number): Promise<AppPageEvent | null> => {
+export const askAppPage = async (guestId: number): Promise<AppPageNote | null> => {
   try { return await desktop()?.appPages?.state?.(guestId) ?? null } catch { return null }
 }
-export const setAppDesk = (state: { readonly online?: boolean; readonly tokens?: Readonly<Record<string, string>> }): void => {
+export const setAppDesk = (state: AppDeskState): void => {
   desktop()?.appPages?.setDesk(state)
+}
+export const answerAppPage = (guestId: number, id: number, outcome: boolean | { readonly error: string }): void => {
+  desktop()?.appPages?.ran?.(guestId, id, outcome)
 }
 /** Readies a plugin's sandboxed session; false when it could not be sealed, and its page is not drawn. */
 export const prepareAppPage = async (pluginId: string): Promise<boolean> => {

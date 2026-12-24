@@ -82,6 +82,11 @@ import { requirementsRefusal } from './requirements.js'
 import { attachNotes, type PluginNotes } from './notify.js'
 // Defines the `runRecord` proposal wherever a kernel runs, as importing `consent.js` and `jobs.js` defines theirs.
 import './run-record.js'
+// And the `store` and `files` proposals.
+import './plugin-store.js'
+import './files.js'
+import './binary.js'
+import './programs.js'
 import { install, inspect, listInstalled, loadInstalled, readInstalledForReview, uninstall } from './installer.js'
 import { updateReview } from './plugin-updates.js'
 import { manifestDigest as digestOf } from './plugin-consent.js'
@@ -237,6 +242,8 @@ export const mergePermissions = (
   // A built-in written for the first shape lists names: each is a bearer token.
   secrets: (requested?.secrets ?? []).map((one) => typeof one === 'string' ? { name: one, label: one, kind: 'bearer' as const } : one),
   app: requested?.app ?? false,
+  ...(requested?.appCommands?.length ? { appCommands: requested.appCommands } : {}),
+  ...(requested?.storage === true ? { storage: true } : {}),
 })
 
 export class ExtensionKernel implements CapabilityRegistry {
