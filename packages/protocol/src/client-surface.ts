@@ -38,6 +38,9 @@ export const PRIVATE_CLIENT_METHODS = {
   'consent/policy/propose': 'read',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
+/** Methods only an assistant the person allowed may call: a plugin's own powers go to one they answered for by name, not to whatever runs a command. */
+export const ASSISTANT_ONLY_METHODS = { 'client/plugin/use': 'run' } as const satisfies Readonly<Record<string, ClientTier>>
+
 /** What the command line and an allowed assistant reach and the Lead does not: it starts, reads and stops its work
  * through its own tools, and it never changes what the person set. */
 export const NOT_FOR_LEAD_METHODS = {
@@ -52,6 +55,13 @@ export const NOT_FOR_LEAD_METHODS = {
   // Opens HarnessDesk's own sign-in page for the person. Nothing about the sign-in passes through here.
   'client/agent/signIn': 'read',
   'client/projects': 'read',
+  'client/plugins': 'read',
+  'client/plugin': 'read',
+  // Work the desk does at the assistant's word: it reaches what the person let the plugin reach.
+  'client/plugin/use': 'run',
+  'client/plugin/set': 'settings',
+  // Opens HarnessDesk's own install page for the person, who installs or does not.
+  'client/plugin/install': 'read',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
 export const CLI_ONLY_METHODS = {

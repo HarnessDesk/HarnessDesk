@@ -124,10 +124,12 @@ Settings › Permissions.
 `harnessdesk mcp` speaks only to the assistant that started it, over standard
 input and output, and to the desk's local socket. It makes no network request.
 What you allow is what it can hand that assistant, which sends what it reads to
-its own vendor. Which assistants you have answered, and what each may do, is
-kept in `assistants.json` in the desk's state folder: the name each gave, your
-answer, and when it was last used. How many times they started work today is in
-`client-starts.json` beside it. Neither file holds a key.
+its own vendor. With Start work, that includes what a plugin's tool answers, and
+the tool may use the network as far as you let that plugin. Which assistants you
+have answered, and what each may do, is kept in `assistants.json` in the desk's
+state folder: the name each gave, your answer, and when it was last used. How
+many times they started work today is in `client-starts.json` beside it. Neither
+file holds a key.
 
 **Retention:** yours. Deleting the folder deletes it.
 

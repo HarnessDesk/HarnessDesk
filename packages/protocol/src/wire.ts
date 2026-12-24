@@ -18,6 +18,7 @@ import type { RuntimeInboxEntry } from './notices.js'
 import type { SeatDoing, SeatActivityState } from './tool-activity.js'
 import type { AssistantHelloAsk, AssistantMay, AssistantPermission, AssistantsState } from './assistants.js'
 import type { ClientAgent, ClientAgentDetail, ClientProject, ClientRunChanges } from './client-agents.js'
+import type { ClientPlugin, ClientPluginAnswer, ClientPluginDetail } from './client-plugins.js'
 import type { ClientTier, ClientTopic, FlowExecutionSummary, McpStartsView } from './client-surface.js'
 import type { AgentEntry, AgentEntrySelection, AgentOrigin, CeilingUpdate, MachineSeating, SeatPlan } from './agent.js'
 import type { ApprovalDecision } from './approval.js'
@@ -1293,6 +1294,17 @@ export interface HostMethods {
   'client/agent/set': { params: { readonly runtime: RuntimeId; readonly set: Readonly<Record<string, OptionValue>> }; result: ClientAgentDetail }
   'client/agent/signIn': { params: { readonly runtime: RuntimeId }; result: { readonly opened: true } }
   'client/projects': { params: Record<string, never>; result: readonly ClientProject[] }
+  'client/plugins': { params: Record<string, never>; result: readonly ClientPlugin[] }
+  /** One plugin, with its tools and which of them an assistant may use itself. */
+  'client/plugin': { params: { readonly plugin: string }; result: ClientPluginDetail }
+  /** Uses one tool of a plugin, in the named open project or the one the window has open. */
+  'client/plugin/use': {
+    params: { readonly plugin: string; readonly tool: string; readonly arguments: Readonly<Record<string, unknown>>; readonly project?: string }
+    result: ClientPluginAnswer
+  }
+  'client/plugin/set': { params: { readonly plugin: string; readonly enabled: boolean }; result: ClientPluginDetail }
+  /** Opens HarnessDesk's own install page with the source filled in. The person reads what the plugin asks for, and installs it or not. */
+  'client/plugin/install': { params: { readonly source: string }; result: { readonly opened: true } }
   'client/subscribe': {
     params: { readonly topics: readonly ClientTopic[]; readonly scope?: { readonly team?: GoalId; readonly run?: string; readonly project?: string } }
     result: { readonly baseline: number }

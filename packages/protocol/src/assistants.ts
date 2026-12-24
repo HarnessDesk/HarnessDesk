@@ -49,11 +49,12 @@ export interface AssistantAsk {
  * person does the rest there: a password, a code or a key is typed into
  * HarnessDesk or the agent's own page, never through the assistant.
  */
-export interface AssistantPage {
-  readonly id: string
-  readonly page: 'signIn'
-  readonly runtime: RuntimeId
-}
+export type AssistantPage = { readonly id: string } & AssistantPageRequest
+
+export type AssistantPageRequest =
+  | { readonly page: 'signIn'; readonly runtime: RuntimeId }
+  /** The source is filled in and nothing more: the page reads it, over the network or from a folder, once the person goes on. */
+  | { readonly page: 'installPlugin'; readonly source: string }
 
 export interface AssistantsState {
   readonly assistants: readonly Assistant[]

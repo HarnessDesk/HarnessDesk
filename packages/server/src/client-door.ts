@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { connect as connectSocket } from 'node:net'
 import { join } from 'node:path'
 import {
-  ASSISTANT_PERMISSIONS, ASSISTANT_TIERS, CLIENT_METHODS, PRIVATE_CLIENT_METHODS, CLI_ONLY_METHODS, NOT_FOR_LEAD_METHODS, CLIENT_PROTOCOL, clientTierFor, parseClientEnvelope, parseClientMessage,
+  ASSISTANT_ONLY_METHODS, ASSISTANT_PERMISSIONS, ASSISTANT_TIERS, CLIENT_METHODS, PRIVATE_CLIENT_METHODS, CLI_ONLY_METHODS, NOT_FOR_LEAD_METHODS, CLIENT_PROTOCOL, clientTierFor, parseClientEnvelope, parseClientMessage,
   wireCodeOf, wireDataOf, wireError,
   type ClientTier, type ClientTopic, type ClientMethodName, type FlowExecutionSummary, type GoalView, type HostParams,
   type HostToClient, type WireNotification,
@@ -375,6 +375,9 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         if (Object.hasOwn(CLI_ONLY_METHODS, method) && (surface === 'mcp' || policy)) {
           refuse(id, method, 'notOnClientSurface', 'This method is available from the command line only.'); return
         }
+        if (Object.hasOwn(ASSISTANT_ONLY_METHODS, method) && !policy && surface !== 'mcp') {
+          refuse(id, method, 'tierNotGranted', 'The command line does not use a plugin’s tools. An assistant you allowed can, and so can an agent in a task.'); return
+        }
         if (Object.hasOwn(NOT_FOR_LEAD_METHODS, method) && policy) {
           refuse(id, method, 'notOnClientSurface', 'This method is not one of this connection\'s own.'); return
         }
@@ -427,6 +430,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
               methods: Object.keys(CLIENT_METHODS).filter(method =>
                 (policy || !Object.hasOwn(PRIVATE_CLIENT_METHODS, method)) &&
                 (!policy || !Object.hasOwn(NOT_FOR_LEAD_METHODS, method)) &&
+                (surface === 'mcp' || !Object.hasOwn(ASSISTANT_ONLY_METHODS, method)) &&
                 (!(policy || surface === 'mcp') || !Object.hasOwn(CLI_ONLY_METHODS, method))), runtimes } })
             audit({ kind: 'client/connected', client: identity, statedPid, method, tier: 'read', outcome: 'ok' })
           } catch (error) {

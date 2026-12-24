@@ -96,6 +96,11 @@ const SHAPES: Readonly<Record<string, { readonly drop: ReadonlySet<string>; read
       title: { type: 'string', minLength: 1, maxLength: 4096, description: 'What to call the task. Left out, the first line of task.' },
     },
   },
+  'plugin use': {
+    drop: new Set(), required: [],
+    schemas: { arguments: { type: 'object', description: 'What the tool takes, matching its inputSchema from plugin_tools. Leave it out for a tool that takes nothing.' } },
+  },
+  'plugin set': { drop: new Set(), required: [], schemas: { state: { type: 'string', enum: ['on', 'off'] } } },
 }
 
 interface Slot { readonly key: string; readonly spelling?: string; readonly switch: boolean; readonly required: boolean; readonly value?: string }
@@ -139,6 +144,19 @@ const MCP_COPY: Readonly<Record<string, { description?: string; returns?: string
     returns: '`opened`. It means the page was asked for, not that anybody signed in: ask the person to say when they have, then read agents.',
   },
   projects: { description: 'Lists the projects open on this desk, the most recently used first. Use open to add a folder.' },
+  'plugin tools': { returns: 'The plugin, with `tools`: each has `name`, `description` and `inputSchema`. `refused` on a tool says why you cannot use it yourself; an agent may, so start a task for it.' },
+  'plugin use': {
+    description: 'Uses one tool of a plugin in an open project and returns what it answers. Read plugin_tools first for its name and inputSchema. plugin_tools marks the ones refused here, such as a tool that asks the person first: give that work to an agent with run_start.',
+  },
+  'plugin set': {
+    description: 'Turns a plugin on or off, for every conversation on this desk. A plugin that checks what agents do before they do it can be turned on here but not off.',
+    returns: 'The plugin and its `tools` after the change.',
+  },
+  'plugin install': {
+    description: 'Opens HarnessDesk\'s own install page with the source filled in, for the person to read what the plugin asks for and install it or not. Nothing is downloaded or read before they go on.',
+    returns: '`opened`. It means the page was asked for, not that anything was installed: ask the person to say when they are done, then read plugins.',
+  },
+  'plugin inspect': { description: 'For writing a plugin: what the desk offers plugins, or with an id, one plugin\'s full definition and permissions. To see or use the plugins here, call plugins and plugin_tools instead.' },
   'run start': {
     description: 'Gives one agent a task, or with continue sends the next message to a task that has finished. The tool call confirms the start, which spends agent usage and counts as one of today\'s starts. It returns at once: follow it with run_wait, then read run_changes.',
     returns: '`run` (the id the other run tools take), `runtime`, `sessionId` and `mode`.',
@@ -178,7 +196,8 @@ function propertyOf(command: CommandLike, slot: Slot): Record<string, unknown> {
   const words = slot.key === 'card' ? 'The whole-number card id, written as a string of digits (for example, "42"). Keep its Team id for follow-up calls.'
     : command.name === 'flow start' && slot.key === 'flow' ? 'The id of a saved flow in the project, user or built-in catalogue.'
     : command.name === 'run stop' && slot.key === 'run' ? 'The run id from run_start, flow_start or runs.'
-    : command.name === 'connect' && slot.key === 'start' ? 'True when the task will start work: a Flow or a task.'
+    : command.name === 'connect' && slot.key === 'start' ? 'True when the task will start work: a Flow, a task or a plugin\'s tool.'
+    : command.name === 'plugin install' && slot.key === 'source' ? 'An npm package, a Git address, or a folder on this computer as a full path.'
     : command.name === 'connect' && slot.key === 'settings' ? 'True when the task will change an agent\'s model or options, or turn a plugin on or off.'
     : described
   const description = words === undefined ? {} : { description: words }
@@ -210,6 +229,10 @@ function textOf(key: string, schema: Record<string, unknown>, value: unknown): s
         : `${key} is a whole number from ${minimum} to ${maximum}`)
     }
     return String(value)
+  }
+  if (schema['type'] === 'object') {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new ToolInputError(`${key} is an object`)
+    return JSON.stringify(value)
   }
   if (typeof value !== 'string') throw new ToolInputError(key === 'card' ? 'card is a string of digits, for example "42"' : `${key} is a string`)
   const allowed = schema['enum'] as readonly string[] | undefined

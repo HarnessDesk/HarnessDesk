@@ -88,6 +88,13 @@ test('an agent’s settings are named values, and changing them is not a read or
     assert.throws(() => request('client/agent/set', params), ValidationError, JSON.stringify(params).slice(0, 80))
   }
   assert.throws(() => request('client/agent', {}), ValidationError)
+  assert.deepEqual(['client/plugins', 'client/plugin', 'client/plugin/use', 'client/plugin/set', 'client/plugin/install'].map(method => clientTierFor(method)), ['read', 'read', 'run', 'settings', 'read'])
+  assert.doesNotThrow(() => request('client/plugin/use', { plugin: 'files', tool: 'read_file', arguments: { path: 'a', deep: { list: [1, null] } }, project: '/work' }))
+  for (const params of [{ plugin: 'files', tool: 'read_file' }, { plugin: 'files', tool: '', arguments: {} }, { plugin: 'files', tool: 'a', arguments: [] }, { plugin: 'files', tool: 'a', arguments: 'x' }]) {
+    assert.throws(() => request('client/plugin/use', params), ValidationError, JSON.stringify(params))
+  }
+  assert.throws(() => request('client/plugin/set', { plugin: 'files', enabled: 'off' }), ValidationError)
+  assert.throws(() => request('client/plugin/install', { source: '' }), ValidationError)
   assert.throws(() => request('brief/changes', { run: '' }), ValidationError)
   assert.equal(clientTierFor('assistants/pageOpened'), null, 'the window’s own')
 })

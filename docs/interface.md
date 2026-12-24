@@ -2516,6 +2516,10 @@ read the same saved values (`runtime/defaultsChanged`). When an assistant asks
 for an agent's sign-in, the app comes forward with **Sign in** open on that
 agent, once (`useAssistantPage`); if no window was open, it opens there within
 ten minutes. A task it starts is an ordinary conversation in the sidebar.
+Asked to install a plugin, the app opens **Install a plugin** the same way, with
+the source filled in and a line saying an assistant asked. Nothing is read until
+Continue, and the person installs it or not. A plugin an assistant turns on or
+off changes in Settings › Plugins at once.
 
 **Settings › Permissions › Local clients** has one switch, **Let command-line
 clients answer for me**, off by default. Its hover title includes other local

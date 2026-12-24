@@ -588,6 +588,7 @@ const assistantAnswer: Validator<HostParams<'assistants/answer'>> = (value, path
     : { id: assistantDeny(value, path).id, allow: false }
 
 const clientRuntime: Validator<RuntimeId> = (value, path = '') => runtimeId(atMost(200, isFilled)(value, path))
+const clientName = atMost(200, isFilled)
 /** Named settings and their new values: at least one, and never more than an agent could declare. */
 const clientSettings: Validator<Readonly<Record<string, string | boolean>>> = (value, path = '') => {
   const set = recordOf(optionValueValidator)(value, path)
@@ -606,6 +607,11 @@ const goalValidators = {
   'client/agent/set': goalShape({ runtime: clientRuntime, set: clientSettings }),
   'client/agent/signIn': goalShape({ runtime: clientRuntime }),
   'client/projects': goalShape({}),
+  'client/plugins': goalShape({}),
+  'client/plugin': goalShape({ plugin: clientName }),
+  'client/plugin/use': goalShape({ plugin: clientName, tool: clientName, arguments: isObject, project: optional(atMost(4096, isFilled)) }),
+  'client/plugin/set': goalShape({ plugin: clientName, enabled: isBoolean }),
+  'client/plugin/install': goalShape({ source: atMost(4096, isFilled) }),
   'client/subscribe': goalShape({ topics: arrayOf(literalUnion('runs', 'cards', 'teams', 'waiting', 'notices', 'seats', 'reviews', 'chats')), scope: optional(goalShape({ team: optional(goalId), run: optional(isFilled), project: optional(atMost(4096, isFilled)) })) }),
   'flow/executions': goalShape({ team: optional(goalId), project: optional(atMost(4096, isFilled)), active: optional(isBoolean) }),
   'goal/list': goalShape({ root: optional(atMost(4096, isFilled)) }),

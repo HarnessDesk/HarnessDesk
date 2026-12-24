@@ -10807,3 +10807,32 @@ access in with it, so the line is drawn once and used by all of them.
   page to be allowed on, so `agent set` is refused there.
 - **The Lead has none of these methods.** It has its own tools for work, and it
   proposes a setting rather than making one.
+
+## An assistant uses a plugin's tool only where nobody has to be asked — 2026-12-23
+
+A plugin's tool normally runs inside a conversation, and that is where its limits
+and the person's answers live. An assistant's call belongs to no conversation, so
+the gate every tool passes had no limit to hold it to.
+
+- **What HarnessDesk ships with: reading tools only,** and only from the plugins
+  that need a folder and nothing else (Git, files, search, web). The rest look at
+  a conversation, a device or a page an agent opened.
+- **What the person installed: its own tools,** under what the person agreed to
+  when they installed it. Two grants take a plugin out of this: starting agents,
+  which would pass by Starts a day, and acting on pull requests, which can merge.
+- **A tool that asks first is refused, not queued.** The same answer is given
+  when a check another plugin runs would ask. The refusal says to start a task,
+  because a task has a page to ask on. Rejected for now: a page for each tool
+  call, which would put a second kind of approval in front of the person for work
+  a task already does.
+- **It runs in a project the person opened,** the one named or the one the window
+  shows, and is held to that folder like any other call.
+- **Using a tool is not a start.** Starts a day counts work that spends an agent's
+  plan.
+- **On and off, but never a check off.** A plugin that looks at what agents do
+  before they do it can be turned on by an assistant and only turned off by the
+  person.
+- **Installing is a page.** The source is filled in and nothing is read until the
+  person continues, so an assistant cannot make the app fetch an address by
+  asking.
+- **The terminal lists plugins and uses none.** It has no page to be allowed on.

@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { AssistantsState, HostMethodName, McpStartsView } from '@harnessdesk/protocol'
+import type { AssistantPage, AssistantsState, HostMethodName, McpStartsView } from '@harnessdesk/protocol'
 
 import { answerAssistants, assistantAskFixture, assistantsFixture } from '../preview/assistants-fixture'
 import { previewStore } from '../preview/harness'
@@ -225,7 +225,7 @@ it('an answer the desk has already moved past is not put back over its newer sta
 it('opens a page an assistant asked for once, and tells the desk it did', async () => {
   const { store, assistants, calls } = desk(assistantsFixture(NOW))
   const opened: string[] = []
-  const open = (page: { readonly runtime: string }) => { opened.push(page.runtime) }
+  const open = (page: AssistantPage) => { opened.push(page.page === 'signIn' ? page.runtime : page.source) }
   const Page = () => { useAssistantPage(open); return null }
   await mount(<Page />, store as never)
   expect(opened).toEqual([])
@@ -241,4 +241,6 @@ it('opens a page an assistant asked for once, and tells the desk it did', async 
   expect(opened).toEqual(['one'])
   await asked('p2', 'two')
   expect(opened).toEqual(['one', 'two'])
+  await act(async () => { assistants.changed({ method: 'assistants/changed', params: { ...assistants.state, page: { id: 'p3', page: 'installPlugin', source: '/plugins/example' } } }) })
+  expect(opened).toEqual(['one', 'two', '/plugins/example'])
 })

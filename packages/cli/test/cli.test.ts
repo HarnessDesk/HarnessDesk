@@ -94,7 +94,7 @@ test('root help reports an output failure through the normal error boundary', as
 })
 
 test('the executable command table covers exactly the public client surface', () => {
-  assert.deepEqual(COMMANDS.map(command => command.name), ['connect', 'desks', 'agents', 'agent show', 'agent set', 'agent sign-in', 'projects', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run start', 'run show', 'run changes', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting', 'record', 'plugin inspect', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
+  assert.deepEqual(COMMANDS.map(command => command.name), ['connect', 'desks', 'agents', 'agent show', 'agent set', 'agent sign-in', 'projects', 'plugins', 'plugin tools', 'plugin use', 'plugin set', 'plugin install', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run start', 'run show', 'run changes', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting', 'record', 'plugin inspect', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
   const methods = new Set<string>(COMMANDS.flatMap(command => [...command.methods]))
   for (const command of COMMANDS) for (const method of command.methods) { const tier = clientTierFor(method, 'action' in command ? { action: command.action } : undefined); assert.ok(tier === 'read' || tier === command.tier, `${command.name}: ${method}`) }
   for (const method of methods) assert.ok(Object.hasOwn(CLIENT_METHODS, method), method)
@@ -116,6 +116,18 @@ test('library command arguments and option ownership are strict', () => {
     ['library', 'list', '--text'], ['library', 'show'], ['library', 'show', 'demo', '--issues'],
     ['library', 'list', '--kind', 'plugin'], ['library', 'show', 'demo', '--kind', 'plugin'],
     ['library', 'list', '--kind', 'skill', '--kind', 'mcp'], ['library', 'show', 'demo', 'extra'],
+  ]) assert.throws(() => parseArgs(args), /usage/i, args.join(' '))
+})
+
+test('a plugin’s tool takes one JSON object, and a plugin is on or off', () => {
+  assert.deepEqual(parseArgs(['plugin', 'use', 'files', 'read_file', '--arguments', '{"path":"a b"}', '--project', '.']), {
+    command: 'plugin use', target: 'files', tool: 'read_file', arguments: '{"path":"a b"}', project: '.',
+  })
+  assert.deepEqual(parseArgs(['plugin', 'set', 'files', 'off']), { command: 'plugin set', target: 'files', state: 'off' })
+  for (const args of [
+    ['plugin', 'tools'], ['plugin', 'use', 'files'], ['plugin', 'use', 'files', 'read_file', 'extra'], ['plugin', 'install'],
+    ...['[1]', 'null', '"path"', '{path}'].map(text => ['plugin', 'use', 'files', 'read_file', '--arguments', text]),
+    ['plugin', 'set', 'files'], ['plugin', 'set', 'files', 'maybe'], ['plugins', '--arguments', '{}'],
   ]) assert.throws(() => parseArgs(args), /usage/i, args.join(' '))
 })
 
@@ -188,8 +200,8 @@ const usageFlags = (usage: string) => {
   const required = new Set([...usage.replace(/\[[^\]]*\]/g, ' ').replace(/\(([^|)]*)\|[^)]*\)/g, '$1').matchAll(/(--[a-z-]+)/g)].map(hit => hit[1]!))
   return [...usage.matchAll(/(--[a-z-]+)/g)].map(hit => ({ flag: hit[1]!, required: required.has(hit[1]!) }))
 }
-const SAMPLE_ARGUMENT: Readonly<Record<string, string>> = { team: 'team-1', card: '1', outcome: 'shipped', run: 'run-1', flow: 'review-pr', path: '.' }
-const SAMPLE_VALUE = (value: string | undefined) => value === undefined ? undefined : value === 'FILE' ? 'brief.md' : value === 'read|write|full' ? 'read' : value === 'SECONDS' ? '5' : value === 'settled' ? 'settled' : value === 'PATH|-' ? '-' : value === 'skill|mcp' ? 'skill' : value.startsWith('ROLE=') ? 'writer=fake/high' : value === 'NAME=VALUE' || value === 'OPTION=VALUE' ? 'a=b' : 'x'
+const SAMPLE_ARGUMENT: Readonly<Record<string, string>> = { team: 'team-1', card: '1', outcome: 'shipped', run: 'run-1', flow: 'review-pr', path: '.', state: 'on' }
+const SAMPLE_VALUE = (value: string | undefined) => value === undefined ? undefined : value === 'FILE' ? 'brief.md' : value === 'read|write|full' ? 'read' : value === 'SECONDS' ? '5' : value === 'settled' ? 'settled' : value === 'PATH|-' ? '-' : value === 'skill|mcp' ? 'skill' : value.startsWith('ROLE=') ? 'writer=fake/high' : value === 'JSON' ? '{}' : value === 'NAME=VALUE' || value === 'OPTION=VALUE' ? 'a=b' : 'x'
 
 test('every command is described for the reference, and says how it can end', () => {
   for (const command of COMMANDS) {

@@ -76,6 +76,11 @@ Every command ends with one of these. A command's own section lists the codes th
 | [`agent set`](#harnessdesk-agent-set) | Changes what new work on an agent starts with: its model, how hard it thinks, its speed. | settings |
 | [`agent sign-in`](#harnessdesk-agent-sign-in) | Opens the sign-in page for an agent in the app. | read |
 | [`projects`](#harnessdesk-projects) | Lists the projects open on this desk, the most recently used first. | read |
+| [`plugins`](#harnessdesk-plugins) | Lists the plugins on this desk: which are on and running, and how many of its tools each lets an assistant use. | read |
+| [`plugin tools`](#harnessdesk-plugin-tools) | Shows one plugin with every tool it offers and what each takes. | read |
+| [`plugin use`](#harnessdesk-plugin-use) | Uses one tool of a plugin and prints what it answers. | run |
+| [`plugin set`](#harnessdesk-plugin-set) | Turns a plugin on or off, for every conversation on this desk. | settings |
+| [`plugin install`](#harnessdesk-plugin-install) | Opens the page that installs a plugin, with the source filled in. | read |
 | [`status`](#harnessdesk-status) | Shows one desk at a glance: its agents, and each Team with a run in flight. | read |
 | [`teams`](#harnessdesk-teams) | Lists the desk's Teams: each one's id, what it is doing or its state, and its sentence. | read |
 | [`runs`](#harnessdesk-runs) | Lists runs, newest first: each run's id, Team, state, flow, round and the reason it is not running. | read |
@@ -254,6 +259,122 @@ A single object, `{ "projects": [...] }`. Each has `path`, `name` and `lastOpene
 **Exit codes**
 
 - `0`: Done.
+
+### `harnessdesk plugins`
+
+```
+harnessdesk plugins
+```
+
+Lists the plugins on this desk: which are on and running, and how many of its tools each lets an assistant use.
+
+Needs the **read** tier.
+
+**With `--json`**
+
+A single object, `{ "plugins": [...] }`. Each has `id`, `name`, `description`, `version`, `source` (`builtin` ships with HarnessDesk), `enabled`, `state`, `problem` when it is not running, and `tools`, the number an assistant can use itself. What is stored in a plugin’s settings is never shown.
+
+**Exit codes**
+
+- `0`: Done.
+
+### `harnessdesk plugin tools`
+
+```
+harnessdesk plugin tools <plugin>
+```
+
+Shows one plugin with every tool it offers and what each takes.
+
+Needs the **read** tier.
+
+**Arguments**
+
+- `<plugin>`: The plugin’s id, as `harnessdesk plugins` lists it.
+
+**With `--json`**
+
+The plugin as `plugins` lists it, with `tools`: each has `name`, `description` and `inputSchema`. `refused` on a tool says why it cannot be used from here.
+
+**Exit codes**
+
+- `0`: Done.
+- `4`: There is no such plugin on this desk.
+
+### `harnessdesk plugin use`
+
+```
+harnessdesk plugin use <plugin> <tool> [--arguments JSON] [--project PATH]
+```
+
+Uses one tool of a plugin and prints what it answers. For an assistant you allowed to start work; from a terminal it is always refused. It works in an open project: the one named, or the one the window has open. A tool of HarnessDesk’s own that does more than read, and any tool that asks you first, is refused here too, because only a task can ask you. Give that work to an agent with `run start`.
+
+Needs the **run** tier.
+
+**Arguments**
+
+- `<plugin>`: The plugin’s id, as `harnessdesk plugins` lists it.
+- `<tool>`: The tool’s `name`, as `plugin tools` lists it.
+
+**Flags**
+
+- `--arguments JSON`: What the tool takes, as one JSON object that matches its `inputSchema`. Left out, it is given nothing.
+- `--project PATH`: The project to work in. It has to be open on this desk: see `projects`.
+
+**With `--json`**
+
+A single object: `plugin`, `tool`, `project` (where it ran, or null) and `text`. `images` counts pictures it answered with, which are left out, and `truncated` is true when the text was longer.
+
+**Exit codes**
+
+- `0`: Done.
+- `4`: Refused: from a terminal, or a tool only an agent may use. Or the tool failed: the message says which.
+
+### `harnessdesk plugin set`
+
+```
+harnessdesk plugin set <plugin> <state>
+```
+
+Turns a plugin on or off, for every conversation on this desk. For an assistant you allowed to change settings; from a terminal it is always refused, because you do this in the app. A plugin that checks what agents do before they do it can be turned on here but not off.
+
+Needs the **settings** tier.
+
+**Arguments**
+
+- `<plugin>`: The plugin’s id, as `harnessdesk plugins` lists it.
+- `<state>`: `on` or `off`.
+
+**With `--json`**
+
+What `plugin tools` prints, after the change.
+
+**Exit codes**
+
+- `0`: Changed.
+- `4`: Refused: from a terminal, no such plugin, or one that is yours to turn off.
+
+### `harnessdesk plugin install`
+
+```
+harnessdesk plugin install <source>
+```
+
+Opens the page that installs a plugin, with the source filled in. You read what the plugin asks for there, and install it or not. Nothing is downloaded or read before you go on.
+
+Needs the **read** tier.
+
+**Arguments**
+
+- `<source>`: An npm package, a Git address, or a folder on this computer.
+
+**With `--json`**
+
+`{ "opened": true }`. It says the page was asked for, not that anything was installed: read `plugins` for that.
+
+**Exit codes**
+
+- `0`: The app is opening the page.
 
 ### `harnessdesk status`
 
@@ -1034,6 +1155,11 @@ Each command listed below is one tool. Its schema describes the available argume
 | `agent_set` | [`agent set`](#harnessdesk-agent-set) | Change settings |
 | `agent_sign_in` | [`agent sign-in`](#harnessdesk-agent-sign-in) | Read |
 | `projects` | [`projects`](#harnessdesk-projects) | Read |
+| `plugins` | [`plugins`](#harnessdesk-plugins) | Read |
+| `plugin_tools` | [`plugin tools`](#harnessdesk-plugin-tools) | Read |
+| `plugin_use` | [`plugin use`](#harnessdesk-plugin-use) | Start work |
+| `plugin_set` | [`plugin set`](#harnessdesk-plugin-set) | Change settings |
+| `plugin_install` | [`plugin install`](#harnessdesk-plugin-install) | Read |
 | `status` | [`status`](#harnessdesk-status) | Read |
 | `teams` | [`teams`](#harnessdesk-teams) | Read |
 | `runs` | [`runs`](#harnessdesk-runs) | Read |

@@ -2,9 +2,9 @@ import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/pro
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
 import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
 import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
-import { ASSISTANT_WAIT_MAX_MS, type AssistantHelloAsk, type ClientAgent, type ClientAgentDetail, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
+import { ASSISTANT_WAIT_MAX_MS, type AssistantHelloAsk, type ClientAgent, type ClientAgentDetail, type ClientPlugin, type ClientPluginDetail, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
-import { AGENT_ARGUMENT, CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
+import { AGENT_ARGUMENT, CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, PLUGIN_ARGUMENT, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
 
 interface Arguments {
   command: string
@@ -41,6 +41,9 @@ interface Arguments {
   reason?: string
   card?: string
   outcome?: string
+  tool?: string
+  arguments?: string
+  state?: string
   contextFile?: string
   watch?: boolean
   runtime?: string
@@ -140,6 +143,54 @@ export const COMMANDS = [
     options: [],
     json: 'A single object, `{ "projects": [...] }`. Each has `path`, `name` and `lastOpenedAt`.',
     exits: { 0: 'Done.' },
+  },
+  {
+    name: 'plugins', tier: 'read', methods: ['client/plugins'], flags: [], execute: plugins,
+    usage: 'plugins',
+    description: 'Lists the plugins on this desk: which are on and running, and how many of its tools each lets an assistant use.',
+    arguments: [],
+    options: [],
+    json: 'A single object, `{ "plugins": [...] }`. Each has `id`, `name`, `description`, `version`, `source` (`builtin` ships with HarnessDesk), `enabled`, `state`, `problem` when it is not running, and `tools`, the number an assistant can use itself. What is stored in a plugin’s settings is never shown.',
+    exits: { 0: 'Done.' },
+  },
+  {
+    name: 'plugin tools', tier: 'read', methods: ['client/plugin'], flags: ['target'], execute: pluginTools,
+    usage: 'plugin tools <plugin>',
+    description: 'Shows one plugin with every tool it offers and what each takes.',
+    arguments: [PLUGIN_ARGUMENT],
+    options: [],
+    json: 'The plugin as `plugins` lists it, with `tools`: each has `name`, `description` and `inputSchema`. `refused` on a tool says why it cannot be used from here.',
+    exits: { 0: 'Done.', 4: 'There is no such plugin on this desk.' },
+  },
+  {
+    name: 'plugin use', tier: 'run', methods: ['client/plugin/use'], flags: ['target', 'tool', 'arguments', 'project'], execute: pluginUse,
+    usage: 'plugin use <plugin> <tool> [--arguments JSON] [--project PATH]',
+    description: 'Uses one tool of a plugin and prints what it answers. For an assistant you allowed to start work; from a terminal it is always refused. It works in an open project: the one named, or the one the window has open. A tool of HarnessDesk’s own that does more than read, and any tool that asks you first, is refused here too, because only a task can ask you. Give that work to an agent with `run start`.',
+    arguments: [PLUGIN_ARGUMENT, { name: 'tool', description: 'The tool’s `name`, as `plugin tools` lists it.' }],
+    options: [
+      { flag: '--arguments', value: 'JSON', description: 'What the tool takes, as one JSON object that matches its `inputSchema`. Left out, it is given nothing.' },
+      { flag: '--project', value: 'PATH', description: 'The project to work in. It has to be open on this desk: see `projects`.' },
+    ],
+    json: 'A single object: `plugin`, `tool`, `project` (where it ran, or null) and `text`. `images` counts pictures it answered with, which are left out, and `truncated` is true when the text was longer.',
+    exits: { 0: 'Done.', 4: 'Refused: from a terminal, or a tool only an agent may use. Or the tool failed: the message says which.' },
+  },
+  {
+    name: 'plugin set', tier: 'settings', methods: ['client/plugin/set'], flags: ['target', 'state'], execute: pluginSet,
+    usage: 'plugin set <plugin> <state>',
+    description: 'Turns a plugin on or off, for every conversation on this desk. For an assistant you allowed to change settings; from a terminal it is always refused, because you do this in the app. A plugin that checks what agents do before they do it can be turned on here but not off.',
+    arguments: [PLUGIN_ARGUMENT, { name: 'state', description: '`on` or `off`.' }],
+    options: [],
+    json: 'What `plugin tools` prints, after the change.',
+    exits: { 0: 'Changed.', 4: 'Refused: from a terminal, no such plugin, or one that is yours to turn off.' },
+  },
+  {
+    name: 'plugin install', tier: 'read', methods: ['client/plugin/install'], flags: ['target'], execute: pluginInstall,
+    usage: 'plugin install <source>',
+    description: 'Opens the page that installs a plugin, with the source filled in. You read what the plugin asks for there, and install it or not. Nothing is downloaded or read before you go on.',
+    arguments: [{ name: 'source', description: 'An npm package, a Git address, or a folder on this computer.' }],
+    options: [],
+    json: '`{ "opened": true }`. It says the page was asked for, not that anything was installed: read `plugins` for that.',
+    exits: { 0: 'The app is opening the page.' },
   },
   {
     name: 'status', tier: 'read', methods: ['client/hello', 'client/subscribe', 'insight/goal', 'goal/list'], flags: ['team'], execute: status,
@@ -532,7 +583,7 @@ export const GLOBAL_FLAG_KEYS: readonly string[] = ['home', 'json', 'traceWire']
 const repeated = new Set(['input', 'seat', 'set'])
 const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats', 'start', 'settings'])
 /** Every flag's spelling, and the key the parser stores it under. */
-export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--task': 'task', '--set': 'set', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings' }
+export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--task': 'task', '--set': 'set', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings', '--arguments': 'arguments' }
 
 /** `--set model=x --set effort=high` as the settings it names. */
 function settingsOf(pairs: readonly string[]): Record<string, string> {
@@ -545,6 +596,15 @@ function settingsOf(pairs: readonly string[]): Record<string, string> {
     set[id] = pair.slice(at + 1)
   }
   return set
+}
+
+/** `--arguments '{"path":"README.md"}'` as the object it is. */
+function toolArguments(text: string | undefined): Record<string, unknown> {
+  if (text === undefined) return {}
+  let value: unknown
+  try { value = JSON.parse(text) } catch { usage('--arguments is not JSON') }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) usage('--arguments needs one JSON object, such as \'{"path":"README.md"}\'')
+  return value as Record<string, unknown>
 }
 
 export function parseArgs(argv: readonly string[]): Arguments {
@@ -562,7 +622,9 @@ export function parseArgs(argv: readonly string[]): Arguments {
         const name = `${result['command']} ${arg}`
         if (!names.includes(name)) unknown(name)
         result['command'] = name
-      } else if (['open', 'agent show', 'agent set', 'agent sign-in', 'flow preview', 'flow start', 'session show', 'run show', 'run changes', 'run wait', 'run stop', 'library show', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev', 'plugin inspect'].includes(String(result['command'])) && !result['target']) result['target'] = arg
+      } else if (['open', 'agent show', 'agent set', 'agent sign-in', 'flow preview', 'flow start', 'session show', 'run show', 'run changes', 'run wait', 'run stop', 'library show', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev', 'plugin inspect', 'plugin tools', 'plugin use', 'plugin set', 'plugin install'].includes(String(result['command'])) && !result['target']) result['target'] = arg
+      else if (result['command'] === 'plugin use' && !result['tool']) result['tool'] = arg
+      else if (result['command'] === 'plugin set' && !result['state']) result['state'] = arg
       else if (String(result['command']).startsWith('card ') && !result['team']) result['team'] = arg
       else if (String(result['command']).startsWith('card ') && !result['card']) result['card'] = arg
       else if (result['command'] === 'card answer' && !result['outcome']) result['outcome'] = arg
@@ -607,6 +669,11 @@ export function parseArgs(argv: readonly string[]): Arguments {
     if (!args.set) usage('agent set requires --set OPTION=VALUE')
     settingsOf(args.set)
   }
+  if (command.name === 'plugin use') {
+    if (!args.tool) usage('plugin use requires a tool')
+    toolArguments(args.arguments)
+  }
+  if (command.name === 'plugin set' && args.state !== 'on' && args.state !== 'off') usage('plugin set requires on or off')
   if (command.name === 'run start') {
     if (!args.brief === !args.task) usage('run start requires one of --brief FILE and --task TEXT')
     if (args.mode && !['read', 'write', 'full'].includes(args.mode)) usage('--mode must be read, write or full')
@@ -846,6 +913,71 @@ async function projects(args: Arguments, io: CommandIo): Promise<number> {
       if (!found.length) line(io, ['No projects are open.'])
       for (const project of found) line(io, [project.name, project.path])
     })
+    return 0
+  } finally { client.close() }
+}
+
+const pluginLine = (io: CommandIo, plugin: ClientPlugin | ClientPluginDetail) => {
+  line(io, [plugin.name, plugin.id, !plugin.enabled ? 'off' : plugin.state === 'active' ? 'on' : plugin.state, plugin.version, typeof plugin.tools === 'number' ? `${plugin.tools} ${plugin.tools === 1 ? 'tool' : 'tools'} to use here` : undefined])
+  if (plugin.problem) line(io, ['', plugin.problem])
+}
+
+async function plugins(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try {
+    const found = await client.call('client/plugins', {})
+    output(io, args, { plugins: found }, () => {
+      if (!found.length) line(io, ['No plugins.'])
+      for (const plugin of found) pluginLine(io, plugin)
+    })
+    return 0
+  } finally { client.close() }
+}
+
+function printPlugin(args: Arguments, io: CommandIo, plugin: ClientPluginDetail): void {
+  output(io, args, plugin, () => {
+    pluginLine(io, plugin)
+    for (const tool of plugin.tools) {
+      line(io, [tool.name, tool.description])
+      line(io, ['', tool.refused ?? `takes ${schemaFields(tool.inputSchema as Readonly<Record<string, unknown>>)}`])
+    }
+  })
+}
+
+async function pluginTools(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try { printPlugin(args, io, await client.call('client/plugin', { plugin: args.target! })); return 0 }
+  finally { client.close() }
+}
+
+async function pluginUse(args: Arguments, io: CommandIo): Promise<number> {
+  const project = args.project ? await canonicalProject(args.project) : undefined
+  const client = await open(args, io)
+  try {
+    const answer = await client.call('client/plugin/use', { plugin: args.target!, tool: args.tool!, arguments: toolArguments(args.arguments), ...(project ? { project } : {}) })
+    output(io, args, answer, () => {
+      for (const text of answer.text.split('\n')) line(io, [text])
+      if (answer.images) line(io, [`${answer.images} ${answer.images === 1 ? 'picture' : 'pictures'} left out`])
+      if (answer.truncated) line(io, ['The answer was longer, and is cut here.'])
+    })
+    return 0
+  } finally { client.close() }
+}
+
+async function pluginSet(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try { printPlugin(args, io, await client.call('client/plugin/set', { plugin: args.target!, enabled: args.state === 'on' })); return 0 }
+  finally { client.close() }
+}
+
+async function pluginInstall(args: Arguments, io: CommandIo): Promise<number> {
+  const relative = /^\.{1,2}(\/|$)/.test(args.target!)
+  // An assistant's server runs in a folder nobody chose, so a relative one would name something else.
+  if (relative && io.surface === 'mcp') usage('A folder is given as a full path')
+  const client = await open(args, io)
+  try {
+    const result = await client.call('client/plugin/install', { source: relative ? await canonicalProject(args.target!) : args.target! })
+    output(io, args, result, () => line(io, ['HarnessDesk is opening its install page. Read what the plugin asks for there.']))
     return 0
   } finally { client.close() }
 }

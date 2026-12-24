@@ -10,6 +10,7 @@ import { ArchiveSection } from '../components/Archive'
 import { CeilingUpdate } from '../components/CeilingUpdate'
 import { CeilingsSection } from '../components/SettingsCeilings'
 import { ExtensionsSection } from '../components/Extensions'
+import { ASSISTANT_INSTALL } from '../components/Assistants'
 import { InstallPlugin } from '../components/InstallPlugin'
 import { PluginsSection } from '../components/PluginsSection'
 import { SchemaForm } from '../components/SchemaForm'
@@ -91,7 +92,7 @@ const PHONE_LINK_REFUSED = {
   refusals: [{ reason: 'not-paired', at: Date.now() - 120_000, name: 'Jane Doe’s phone' }],
 } as const satisfies PhoneLinkState
 
-const DIALOG_OPTIONS = ['off', 'new agent', 'update ceiling', 'install plugin', 'MCP detail', 'plugins'] as const
+const DIALOG_OPTIONS = ['off', 'new agent', 'update ceiling', 'install plugin', 'assistant install', 'MCP detail', 'plugins'] as const
 type DialogOption = (typeof DIALOG_OPTIONS)[number]
 
 /**
@@ -121,6 +122,7 @@ export const SettingsFrames = () => {
         {dialog === 'new agent' && <AgentNew root={PREVIEW_ROOT} onCreated={() => setDialog('off')} onClose={() => setDialog('off')} />}
         {dialog === 'update ceiling' && <CeilingUpdate entry={LEGACY_PERMISSION_AGENT} onClose={() => setDialog('off')} />}
         {dialog === 'install plugin' && <InstallPlugin onClose={() => setDialog('off')} />}
+        {dialog === 'assistant install' && <InstallPlugin suggested="@acme/word-count" reason={ASSISTANT_INSTALL} onClose={() => setDialog('off')} />}
         {dialog === 'MCP detail' && (
           <McpSheet
             entry={LIBRARY.entries.find(entry => entry.kind === 'mcp') as never}

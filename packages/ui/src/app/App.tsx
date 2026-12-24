@@ -34,7 +34,8 @@ import { Toaster } from '../design'
 import { Notices } from '../components/Notices'
 import { PluginReview } from '../components/PluginReview'
 import { conversationAttention, useConversationOrder } from '../components/SessionTree'
-import { AssistantAsk, useAssistantPage } from '../components/Assistants'
+import { ASSISTANT_INSTALL, AssistantAsk, useAssistantPage } from '../components/Assistants'
+import { InstallPlugin } from '../components/InstallPlugin'
 import { PhoneAsk } from '../components/PhoneSettings'
 import { CommandQuestion } from '../components/CommandQuestion'
 import { CommandPalette } from '../components/CommandPalette'
@@ -137,7 +138,8 @@ export const App = () => {
   const openFrontDoor = useCallback((root: string) => { setFrontDoorRoot(root) }, [])
   // `true` opens the sign-in page where it thinks best; a runtime id pins it.
   const [signInOpen, setSignInOpen] = useState<boolean | RuntimeId>(false)
-  useAssistantPage(useCallback(page => setSignInOpen(page.runtime), []))
+  const [installAsked, setInstallAsked] = useState<{ readonly id: string; readonly source: string } | null>(null)
+  useAssistantPage(useCallback(page => { if (page.page === 'signIn') setSignInOpen(page.runtime); else setInstallAsked(page) }, []))
   const [paletteOpen, setPaletteOpen] = useState(false)
   const openPage = useCallback((target: PageDestination) => store.openDestination(target), [store])
   const openSettingsAt = useCallback((section: Section, focus: string | null) => {
@@ -739,6 +741,7 @@ export const App = () => {
           onClose={() => setSignInOpen(false)}
         />
       )}
+      {installAsked && <InstallPlugin key={installAsked.id} suggested={installAsked.source} reason={ASSISTANT_INSTALL} onClose={() => setInstallAsked(null)} />}
       <ShellOutlets activeOwner={frameOwner} hostOwner={pageActive?'work':undefined} />
     </div></ShellHostsProvider></TopBarProvider>
     </ShellProvider>

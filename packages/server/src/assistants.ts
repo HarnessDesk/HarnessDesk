@@ -3,7 +3,7 @@ import { open, readFile, rename, rm } from 'node:fs/promises'
 
 import {
   ASSISTANT_PERMISSIONS, assistantName,
-  type Assistant, type AssistantAsk, type AssistantHelloAsk, type AssistantMay, type AssistantPage, type AssistantPermission, type AssistantsState,
+  type Assistant, type AssistantAsk, type AssistantHelloAsk, type AssistantMay, type AssistantPage, type AssistantPageRequest, type AssistantPermission, type AssistantsState,
 } from '@harnessdesk/protocol'
 
 /**
@@ -156,7 +156,7 @@ export class Assistants {
   }
 
   /** Asks the window for one of its own pages. With no window open the app opens one, which finds it here. */
-  show(page: Omit<AssistantPage, 'id'>): void {
+  show(page: AssistantPageRequest): void {
     if (this.#page) clearTimeout(this.#page.expiry)
     const asked: AssistantPage = { ...page, id: randomUUID() }
     const expiry = setTimeout(() => { void this.shown(asked.id) }, ASSISTANT_ASK_MS)

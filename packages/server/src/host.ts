@@ -204,6 +204,7 @@ import {
   type ContributionId,
   type CommandContribution,
   type ScopeQuery,
+  type ToolResult,
   type WorkspaceAdmission,
   type GoalSeatRequest,
   type GoalReceipt,
@@ -408,6 +409,7 @@ import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from './worksp
 import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
 import { dispatch, TERMINAL_CHIP, type HostContext } from './methods/index.js'
 import { startGoal } from './methods/flows.js'
+import { ASKS_IN_A_TASK } from './client-plugins.js'
 import { startAssistantBrief } from './methods/briefs.js'
 import { seatAgent } from './methods/agents.js'
 import { managedResumeAttempt } from './managed-resume-attempt.js'
@@ -606,6 +608,8 @@ export class PreviewFileTooLargeError extends Error {
 }
 
 const START_TIMEOUT_MS = 15_000
+/** How long an assistant's plugin tool may take: most assistants give up on a call that never ends. */
+const ASSISTANT_TOOL_MS = 5 * 60_000
 /**
  * The waits, in order, between the asks that follow a first ask whose program
  * was there and would not answer — a launcher that has not yet found its
@@ -6466,7 +6470,7 @@ export class Host {
   // ------------------------------------------------------------------ methods
 
   async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal): Promise<HostResult<M>> {
-    if (method === 'brief/read' && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
+    if ((method === 'brief/read' || method === 'client/plugin/use') && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
     if (method === 'turn/interrupt' || method === 'session/close' || method === 'session/delete') {
       const target = params as { runtime: RuntimeId; sessionId: SessionId }
       const conversation = JSON.stringify([String(target.runtime), String(target.sessionId)])
@@ -7080,6 +7084,36 @@ export class Host {
     const inFallback = ordinaryCwd !== undefined && realRoot !== undefined &&
       (samePath(ordinaryCwd, realRoot) || ordinaryCwd.startsWith(`${realRoot}${sep}`))
     return { root: cwd, enterCheckout: (source === 'own' || inFallback) && !samePath(cwd, this.#shellCheckoutRoot ?? '') }
+  }
+
+  /** One plugin tool, used by an assistant: in a project the person opened, and ended when the assistant goes or after `ASSISTANT_TOOL_MS`. */
+  async #runAssistantTool(tool: ContributionId, args: unknown, { project, signal: caller }: { readonly project?: string; readonly signal?: AbortSignal }): Promise<{ result: ToolResult; project: string | null }> {
+    const opened = project ?? this.#shellCheckoutRoot ?? this.#shellProject
+    const admit = async (): Promise<{ root: string; enterCheckout: boolean } | undefined> => {
+      const identity = await this.#admitShellProject(opened, opened ?? undefined)
+      if (!identity) return undefined
+      const root = await this.#worktrees.shellRoot(identity.project, opened ?? undefined, identity.gitCommonDir, identity.checkoutRoot)
+      return { root, enterCheckout: !samePath(root, this.#shellCheckoutRoot ?? '') }
+    }
+    const admitted = await admit()
+    if (project !== undefined && !admitted) {
+      throw Object.assign(new Error('That folder is not a project open in HarnessDesk. Open it first.'), { wireCode: 'refused' })
+    }
+    const signal = AbortSignal.any([...(caller ? [caller] : []), AbortSignal.timeout(ASSISTANT_TOOL_MS)])
+    const ended = new Promise<ToolResult>(resolve => {
+      const end = () => resolve({ ok: false, error: 'The tool did not answer in time.' })
+      if (signal.aborted) end()
+      else signal.addEventListener('abort', end, { once: true })
+    })
+    const answer = new GatedRegistry(this.#requireExtensions(), () => null, {
+      // `off` is how the registry is told the reason is to be read out rather than put as the person's own no.
+      consent: () => ({ decide: async () => ({ answer: 'no', mode: 'off', reason: ASKS_IN_A_TASK }) }),
+      signalFor: () => signal,
+      live: () => true,
+      workspace: admit,
+      refusal: this.hookApproval.refusal,
+    }).invokeTool(tool, args, admitted ? { workspaceRoot: admitted.root } : {})
+    return { result: await Promise.race([answer, ended]), project: admitted?.root ?? null }
   }
 
   readonly #contextSuggestion = new AsyncLocalStorage<{
@@ -8600,6 +8634,7 @@ export class Host {
       },
       mcpConnectionTests: () => this.#mcpConnectionTests ??= new McpConnectionTests(this.options.libraryHome !== undefined ? { home: this.options.libraryHome } : {}),
       extensions: () => this.#requireExtensions(),
+      runAssistantTool: (tool, args, options) => this.#runAssistantTool(tool, args, options),
       proposedApi: this.#proposedApi,
       pluginReload: this.#pluginReload,
       suggestContext: (id, query, scope) => this.#suggestContext(id, query, scope),

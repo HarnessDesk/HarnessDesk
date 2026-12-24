@@ -11,6 +11,11 @@ const TOOL_TABLE: readonly (readonly [name: string, tier: string, properties: re
   ['agent_set', 'settings', ['agent', 'set'], ['agent', 'set']],
   ['agent_sign_in', 'read', ['agent'], ['agent']],
   ['projects', 'read', [], []],
+  ['plugins', 'read', [], []],
+  ['plugin_tools', 'read', ['plugin'], ['plugin']],
+  ['plugin_use', 'run', ['plugin', 'tool', 'arguments', 'project'], ['plugin', 'tool']],
+  ['plugin_set', 'settings', ['plugin', 'state'], ['plugin', 'state']],
+  ['plugin_install', 'read', ['source'], ['source']],
   ['status', 'read', ['team'], []],
   ['teams', 'read', ['project'], []],
   ['runs', 'read', ['team', 'project', 'all'], []],
@@ -59,7 +64,7 @@ test('no tool offers a flag the server decides, or one that would raise a ceilin
 test('every tool call becomes a command line the parser accepts, naming the same command', () => {
   for (const tool of tools) {
     const input: Record<string, unknown> = {}
-    for (const key of tool.inputSchema.required) input[key] = key === 'card' ? '1' : key === 'set' ? ['model=x'] : 'x'
+    for (const key of tool.inputSchema.required) input[key] = key === 'card' ? '1' : key === 'set' ? ['model=x'] : key === 'state' ? 'on' : 'x'
     const argv = tool.toArgv(input)
     const parsed = parseArgs([...argv, '--json'])
     assert.equal(parsed.command, tool.command, tool.name)
@@ -151,6 +156,22 @@ test('a task from an assistant names its folder, because the server runs in none
   const io: CommandIo = { out: () => {}, err: text => err.push(text), interactive: false, surface: 'mcp' }
   assert.equal(await runCommand(['run', 'start', '--task', 'x', '--yes', '--json'], io), 2)
   assert.match(err[0]!, /Give cwd.*projects/)
+})
+
+test('a plugin’s tool is given an object, and only an object', () => {
+  const use = tools.find(tool => tool.name === 'plugin_use')!, set = tools.find(tool => tool.name === 'plugin_set')!
+  const argv = use.toArgv({ plugin: 'files', tool: 'read_file', arguments: { path: '--x "y"' }, project: '/work/repo' })
+  assert.deepEqual(argv, ['plugin', 'use', 'files', 'read_file', '--arguments', '{"path":"--x \\"y\\""}', '--project', '/work/repo'])
+  assert.deepEqual(JSON.parse(parseArgs(argv).arguments!), { path: '--x "y"' })
+  for (const bad of ['{}', ['a'], 3, true]) assert.throws(() => use.toArgv({ plugin: 'files', tool: 'read_file', arguments: bad }), /arguments is an object/)
+  assert.throws(() => set.toArgv({ plugin: 'files', state: 'maybe' }), /state is one of on, off/)
+})
+
+test('a folder to install from is a full path, because the server runs in none of the person’s', async () => {
+  const err: string[] = []
+  const io: CommandIo = { out: () => {}, err: text => err.push(text), interactive: false, surface: 'mcp' }
+  for (const source of ['./plugin', '../plugin', '.']) assert.equal(await runCommand(['plugin', 'install', source, '--json'], io), 2, source)
+  assert.match(err[0]!, /full path/)
 })
 
 test('a setting is an option and a value, each named once', () => {

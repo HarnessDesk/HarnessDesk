@@ -74,6 +74,10 @@ export const AGENT_ARGUMENT: ArgumentDoc = {
   name: 'agent',
   description: 'The agent’s id, as `harnessdesk agents` lists it.',
 }
+export const PLUGIN_ARGUMENT: ArgumentDoc = {
+  name: 'plugin',
+  description: 'The plugin’s id, as `harnessdesk plugins` lists it.',
+}
 export const RUN_ARGUMENT: ArgumentDoc = {
   name: 'run',
   description: 'The id from `run start` or `harnessdesk runs`.',

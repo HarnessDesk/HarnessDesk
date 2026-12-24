@@ -6,10 +6,11 @@
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { ExtensionKernel } from '@harnessdesk/cordis-host'
 import type { McpStartsView } from '@harnessdesk/protocol'
 import { allow, askedPage, bin, cleanEnv, initialize, LOADED_MACHINE_MS, mcpServer, type McpMessage } from './mcp-server.js'
 const { openClientDoor } = await import(new URL('../../../server/dist/src/client-door.js', import.meta.url).href) as typeof import('../../server/src/client-door.js')
@@ -82,15 +83,22 @@ test('a real MCP client starts a saved Flow and waits on its run until it settle
   t.diagnostic(`MCP proof: flow_start → run ${runId} → ${progress.map(one => one.params.message).join(' → ')} → ${waited.result.structuredContent.ended}`)
 })
 
-test('an assistant finds an agent, sets its model, hands it a task and reads what changed', flowRig.E2E, async t => {
+test('an assistant finds an agent, sets its model, hands it a task, reads what changed and uses a plugin', flowRig.E2E, async t => {
   const directory = await mkdtemp('/tmp/hd-mcp-'); await chmod(directory, 0o700)
   const home = join(directory, 'home'); await mkdir(home)
   const repo = await makeRepo('hd-mcp-task-')
-  const agent = new TunedFake()
-  const h = await start({ catalogRefreshMs: 0 }, home, agent)
+  const agent = new TunedFake(), extensions = new ExtensionKernel()
+  const h = await start({ catalogRefreshMs: 0, extensions }, home, agent)
+  await extensions.load({
+    manifest: { id: 'counter', name: 'Counter', permissions: { workspace: { read: true, write: false } }, source: { kind: 'local', path: '/plugins/counter' } },
+    plugin: { name: 'counter', inject: ['tools', 'fs'], apply: (ctx: any) => {
+      ctx.tools.register({ name: 'count_letters', description: 'Counts the letters in a file.', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+        execute: async (args: any) => `${(await ctx.fs.read(args.path)).trim().length} letters` })
+    } },
+  })
   const door = await openClientDoor({ host: h.host, logger: silent, home, directory, hostVersion: '9.9.9' })
   assert.ok(door)
-  t.after(async () => { await door.close(); await stop(h); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) })
+  t.after(async () => { await door.close(); await stop(h); await extensions.dispose(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) })
   await h.host.call('workspace/open', { path: repo.dir })
   const server = mcpServer(t, { HARNESSDESK_CLIENT_DIR: directory, HARNESSDESK_HOME: home })
   await initialize(server)
@@ -123,6 +131,18 @@ test('an assistant finds an agent, sets its model, hands it a task and reads wha
   assert.match(files[0].diff, /^\+hello$/m)
   assert.ok((await answered('runs')).runs !== undefined)
   assert.equal((await h.host.call('app/mcpStarts/get', {}) as McpStartsView).started, 1)
+
+  assert.deepEqual((await answered('plugins')).plugins.map((one: any) => [one.id, one.enabled, one.tools]), [['counter', true, 1]])
+  const [tool] = (await answered('plugin_tools', { plugin: 'counter' })).tools
+  assert.deepEqual([tool.name, tool.inputSchema.required], ['count_letters', ['path']])
+  const counted = await answered('plugin_use', { plugin: 'counter', tool: tool.name, arguments: { path: 'added.txt' }, project: project.path })
+  assert.deepEqual([counted.text, counted.project], ['5 letters', await realpath(repo.dir)])
+  assert.equal((await answered('plugin_set', { plugin: 'counter', state: 'off' })).enabled, false)
+  assert.match(JSON.stringify(await server.tool('plugin_use', { plugin: 'counter', tool: tool.name })), /Counter is turned off/)
+
   assert.deepEqual((await answered('agent_sign_in', { agent: 'tuned' })).opened, true)
-  assert.equal((await h.host.call('assistants/state', {})).page?.runtime, 'tuned')
+  const page = async () => ({ ...(await h.host.call('assistants/state', {})).page, id: '' })
+  assert.deepEqual(await page(), { id: '', page: 'signIn', runtime: 'tuned' })
+  assert.equal((await answered('plugin_install', { source: '/plugins/example' })).opened, true)
+  assert.deepEqual(await page(), { id: '', page: 'installPlugin', source: '/plugins/example' })
 })

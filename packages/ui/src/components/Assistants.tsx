@@ -87,6 +87,9 @@ export const AssistantAsk = () => {
   return <AssistantPage key={ask.id} ask={ask} />
 }
 
+/** Said on the install page when an assistant asked for it: the source came from there, and the choice does not. */
+export const ASSISTANT_INSTALL = 'An assistant asked to install this plugin.'
+
 /** Opens a page of the app's own that an assistant asked for, once. What the person does there never reaches the assistant. */
 export const useAssistantPage = (open: (page: AskedPage) => void) => {
   const store = useStore()
