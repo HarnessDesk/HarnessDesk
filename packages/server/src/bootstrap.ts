@@ -12,6 +12,7 @@ import { ComputerEngine, ComputerHelper, computerPlatformProblem, IosEngine, ios
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { bridgeToolView, invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
+import { ASSISTANTS_COMMAND } from './assistants.js'
 import { attachmentGateway } from './attachments/wiring.js'
 import { builtinPlugins } from '@harnessdesk/plugins'
 
@@ -289,6 +290,9 @@ export const createDefaultHost = (
 
   if (process.env['HARNESSDESK_MCP_MAY_START'] === '1') {
     logger.warn('HARNESSDESK_MCP_MAY_START no longer does anything. A scripted host allows every assistant with HARNESSDESK_ASSISTANTS=1.')
+  }
+  if (!native && process.env['HARNESSDESK_ASSISTANTS'] === '1') {
+    logger.warn(`HARNESSDESK_ASSISTANTS does nothing on a host with no window. The person allows each assistant with: ${ASSISTANTS_COMMAND}.`)
   }
 
   // Before any runtime exists: the app opened from the Dock has launchd's

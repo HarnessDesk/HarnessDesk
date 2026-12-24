@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 
+import { createDefaultHost } from '../src/bootstrap.js'
 import { openClientDoor } from '../src/client-door.js'
 import { assistantsCommand, type AssistantsIo } from '../src/managed-assistants.js'
 import { assistantHello, Peer } from './fixtures/door-peer.js'
@@ -71,6 +72,7 @@ test('No to Read asks nothing else, and is remembered', async t => {
   assert.doesNotMatch(said, /\u001b/)
   assert.match(said, /Not allowed: /)
   assert.equal((await one.call('client/hello', assistantHello([], 1, 'line\u001b[2Jbreaker'))).error?.code, 'assistantNotAllowed')
+  assert.match((await one.call('client/hello', assistantHello([], 1, 'line\u001b[2Jbreaker'))).error!.message, /in a terminal, with: harnessdesk-host assistants remove\./, 'there is no Settings page to send them to')
   assert.equal((await host.call('assistants/state', {})).asking.length, 0)
   await assert.rejects(run(['allow']), /Usage: harnessdesk-host/)
 })
@@ -90,5 +92,27 @@ test('a folder an assistant asked for is added in the terminal, or stays out', a
   await one.call('workspace/open', { path: project })
   assert.match(await run([], ['yes']), /Added/)
   assert.equal((await one.call('workspace/open', { path: project })).error, undefined)
-  assert.equal((await one.call('client/agent/signIn', { runtime: 'tuned' })).error?.code, 'assistantNotAllowed')
+  const refused = (await one.call('client/agent/signIn', { runtime: 'tuned' })).error
+  assert.equal(refused?.code, 'assistantNotAllowed')
+  assert.match(refused!.message, /in a terminal, with: harnessdesk-host assistants remove\./)
+})
+
+test('the switch a shell carries allows nobody on a host with no window, which says so in its log', async t => {
+  const root = await mkdtemp('/tmp/hd-switch-')
+  const set = { HARNESSDESK_ASSISTANTS: '1', HARNESSDESK_HOME: root, HARNESSDESK_NO_UPDATE_CHECK: '1' }
+  const before = Object.keys(set).map(name => [name, process.env[name]] as const)
+  Object.assign(process.env, set)
+  t.after(async () => {
+    for (const [name, value] of before) { if (value === undefined) delete process.env[name]; else process.env[name] = value }
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  })
+  const { host, extensions } = createDefaultHost({
+    stateDir: root, codexHome: join(root, 'codex'), codexBinaryPath: join(root, 'missing-codex'), console: false, headlessMachine: true,
+  })
+  t.after(async () => { await host.dispose(); await extensions.dispose() })
+  assert.deepEqual(host.assistants.may('example-client'), { look: false, start: false, settings: false })
+  assert.equal((await host.call('assistants/state', {})).everyone, false)
+  const log = async (): Promise<string> => readFile(join(root, 'logs', 'host.ndjson'), 'utf8').catch(() => '')
+  for (let tries = 0; tries < 100 && !(await log()).includes('HARNESSDESK_ASSISTANTS'); tries++) await new Promise(wake => setTimeout(wake, 20))
+  assert.match(await log(), /HARNESSDESK_ASSISTANTS does nothing on a host with no window[^\n]*harnessdesk-host assistants/)
 })

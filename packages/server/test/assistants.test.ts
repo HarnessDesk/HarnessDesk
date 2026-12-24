@@ -331,6 +331,13 @@ test('a scripted desk lets every assistant in without a page, and says so', asyn
   assert.deepEqual(await assistants.state(), { assistants: [], asking: [], page: null, everyone: true })
 })
 
+test('the scripted switch does nothing where there is no window to say that it is on', async t => {
+  const { assistants } = rig(t, true, true)
+  assert.deepEqual(assistants.may('anything'), { look: false, start: false, settings: false })
+  await assert.rejects(assistants.admit('anything', asks(['settings'])), code('assistantNoWindow'))
+  assert.equal((await assistants.state()).everyone, false)
+})
+
 test('a desk that closes lets go of the calls still waiting', async t => {
   const { assistants } = rig(t)
   const shown = page(assistants)
@@ -344,7 +351,7 @@ test('with no window the call is told at once where the person answers, and the 
   const { assistants } = rig(t, false, true)
   // A wait far longer than this test: held open, it would never come back.
   await assert.rejects(assistants.admit('example-client', asks(['start'], 60_000)), (error: Error & { wireCode?: string }) =>
-    error.wireCode === 'assistantNoWindow' && /in a terminal, with: harnessdesk-host assistants/.test(error.message) && /Do not use the command line instead/.test(error.message))
+    error.wireCode === 'assistantNoWindow' && /themselves, in a terminal on that computer, with: harnessdesk-host assistants\. Do not run it for them/.test(error.message))
   const { asking } = await assistants.state()
   assert.deepEqual(asking.map(one => one.needs), [['look', 'start']], 'the question stays for the person')
   await assistants.answer(asking[0]!.id, { allow: true, start: false, settings: false })

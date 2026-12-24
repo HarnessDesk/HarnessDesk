@@ -29,10 +29,9 @@ const TOUCH_MS = 60_000
 
 /** Said with every refusal: the command line reaches the same desk, and going round the person's answer is not the way on. */
 export const NOT_THE_COMMAND_LINE = 'Do not use the command line instead.'
-const NOT_ALLOWED = `The person does not let this assistant use HarnessDesk. They can change that in HarnessDesk, in Settings › Permissions › Assistants. ${NOT_THE_COMMAND_LINE}`
 /** The command a person answers with where the host has no window of its own (`managed-assistants.ts`). */
 export const ASSISTANTS_COMMAND = 'harnessdesk-host assistants'
-const NO_WINDOW = `This HarnessDesk has no window to ask in. The person allows this assistant on that computer, in a terminal, with: ${ASSISTANTS_COMMAND}. Then call again. ${NOT_THE_COMMAND_LINE}`
+const NO_WINDOW = `This HarnessDesk has no window to ask in. Ask the person to allow this assistant themselves, in a terminal on that computer, with: ${ASSISTANTS_COMMAND}. Do not run it for them. Then call again.`
 const NEWER_FILE = 'A newer HarnessDesk wrote the list of allowed assistants, and this one cannot read it, so it lets none in. The person can update HarnessDesk.'
 const NOTHING: AssistantMay = { look: false, start: false, settings: false }
 const EVERYTHING: AssistantMay = { look: true, start: true, settings: true }
@@ -48,7 +47,7 @@ export type AssistantEvent = 'asked' | 'allowed' | 'refused' | 'changed' | 'remo
 export interface AssistantsOptions {
   readonly path: string
   readonly now?: () => number
-  /** A scripted desk's switch: every assistant may do everything, and nobody is asked. */
+  /** A scripted desk's switch: every assistant may do everything, and nobody is asked. It does nothing with `noWindow`. */
   readonly everyone?: () => boolean
   /** A host that runs with no window of its own: the person answers in a terminal, so no call is held open for them. */
   readonly noWindow?: boolean
@@ -95,6 +94,11 @@ export class Assistants {
     return this.#options.noWindow ? `on that computer, in a terminal, with: ${ASSISTANTS_COMMAND}` : 'in HarnessDesk'
   }
 
+  /** Where the person changes an answer. With no window they remove the assistant, and it asks again. */
+  get changedIn(): string {
+    return this.#options.noWindow ? `on that computer, in a terminal, with: ${ASSISTANTS_COMMAND} remove` : 'in HarnessDesk, in Settings › Permissions › Assistants'
+  }
+
   async state(): Promise<AssistantsState> {
     await this.#load()
     return this.#view()
@@ -122,7 +126,7 @@ export class Assistants {
     const asked = await this.#next(async () => {
       if (this.#unread === 'newer') throw refusal('assistantNotAllowed', NEWER_FILE)
       const held = this.#held(name)
-      if (held && !held.look) throw refusal('assistantNotAllowed', NOT_ALLOWED)
+      if (held && !held.look) throw this.#notAllowed()
       if (!held && !ask) throw refusal('assistantNotAllowed', `The person has not been asked about this assistant yet. Call connect to ask them. ${NOT_THE_COMMAND_LINE}`)
       // Once answered, a permission is the person's to change in Settings, never an assistant's to ask for again.
       const needs = inOrder(['look', ...ask?.needs ?? []])
@@ -134,7 +138,7 @@ export class Assistants {
       throw refusal('assistantWaiting', `HarnessDesk is asking the person whether to allow this. Ask them to answer in HarnessDesk, then call again. ${NOT_THE_COMMAND_LINE}`)
     }
     const may = this.may(name)
-    if (!may.look) throw refusal('assistantNotAllowed', NOT_ALLOWED)
+    if (!may.look) throw this.#notAllowed()
     this.#touch(name)
     return may
   }
@@ -228,7 +232,13 @@ export class Assistants {
     await this.#chain
   }
 
+  #notAllowed(): Error {
+    return refusal('assistantNotAllowed', `The person does not let this assistant use HarnessDesk. They can change that ${this.changedIn}. ${NOT_THE_COMMAND_LINE}`)
+  }
+
+  /** Never with no window: the switch arrives there with a shell's own settings, and nothing on screen would say that it is on. */
   #everyone(): boolean {
+    if (this.#options.noWindow) return false
     return this.#options.everyone ? this.#options.everyone() : process.env['HARNESSDESK_ASSISTANTS'] === '1'
   }
 

@@ -69,7 +69,6 @@ export async function assistantsCommand({ host, io, args }: {
   }
   if (verb !== undefined) return usage()
   const state = await host.call('assistants/state', {})
-  if (state.everyone) io.write('Every assistant is allowed on this host: HARNESSDESK_ASSISTANTS is set in its environment.\n')
   const folder = state.page?.page === 'addProject' ? state.page : null
   const waiting = state.asking.length + (folder ? 1 : 0)
   if (waiting > 0 && !io.interactive) {

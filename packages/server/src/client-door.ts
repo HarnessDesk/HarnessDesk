@@ -370,7 +370,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         if (refused === 'tierNotGranted' && assistant !== null) {
           refuse(id, method, 'assistantNotAllowed', tier === 'answer'
             ? 'An assistant cannot answer for the person. Ask them to answer in HarnessDesk.'
-            : `HarnessDesk does not let this assistant do that. The person can change it in HarnessDesk, in Settings › Permissions › Assistants. ${NOT_THE_COMMAND_LINE}`); return
+            : `HarnessDesk does not let this assistant do that. The person can change it ${options.host.assistants.changedIn}. ${NOT_THE_COMMAND_LINE}`); return
         }
         if (refused) {
           const message = refused === 'tierNotGranted' && tier === 'answer'

@@ -2516,7 +2516,7 @@ midnight, and its row says how many are used; a start that fails is not counted.
 All of it is host state (`assistants/*`, `app/mcpStarts/*`), checked on every
 call, so a change applies to an assistant already connected. There is no other
 switch that allows one. `HARNESSDESK_ASSISTANTS=1` allows every assistant on a
-scripted desk, and the section says so. A run started this way carries an **MCP**
+scripted desk, and the section says so; a host with no window ignores it. A run started this way carries an **MCP**
 chip before its title in a Team's Runs, whose hover title names the client.
 
 With **Change settings**, an assistant's change to an agent shows at once where

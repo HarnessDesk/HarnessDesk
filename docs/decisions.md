@@ -10810,10 +10810,15 @@ before.
 - **A host with no window says so at once.** Nobody could press Allow there, so
   the call does not wait: it names the command the person runs on that computer
   (`harnessdesk-host assistants`), which asks the same questions in the same
-  words. Rejected: taking a connected browser as proof that somebody is looking.
+  words. It asks only at a terminal, and the assistant is told to leave it to the
+  person. That is a request, not a lock: a program of the same user can open a
+  terminal too. Rejected: taking a connected browser as proof that somebody is
+  looking.
 - **A scripted host says it once.** `HARNESSDESK_ASSISTANTS=1` allows every
-  assistant. `HARNESSDESK_MCP_MAY_START=1` allowed starts only, does nothing now,
-  and is named in the host's log where it is still set.
+  assistant. A host with no window ignores it and says so in its log: it starts
+  with a shell's own settings, and nobody would see that everyone is allowed.
+  `HARNESSDESK_MCP_MAY_START=1` allowed starts only, does nothing now, and is
+  named in the log where it is still set.
 
 ## An assistant sets how an agent works, not what it may do — 2026-12-23
 
