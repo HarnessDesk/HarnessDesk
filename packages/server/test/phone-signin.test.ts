@@ -116,6 +116,34 @@ test('an agent that cannot say whether it is signed in is not signed in again', 
   assert.deepEqual(s.logins, [])
 })
 
+test('an agent whose last word is a session’s refusal is asked itself before a phone signs it in', async () => {
+  const held: AccountStatus = { accounts: [{ kind: 'chatgpt', label: 'dev@example.com' }], signInMethods: [DEVICE] }
+  const refused: AccountStatus = { ...signedOut(DEVICE), refusal: 'Authentication required.', unasked: true }
+  const answers = (...given: AccountStatus[]) => {
+    const r = rig()
+    r.s.account = async () => given.length > 1 ? given.shift()! : given[0]!
+    return r
+  }
+  const listed = answers(refused, held)
+  assert.equal(refusal(await listed.start()), 'signedIn', 'the agent still lists an account, so it is renewed on the computer')
+  assert.deepEqual(listed.s.logins, [])
+
+  const out = answers(refused, { ...signedOut(DEVICE), refusal: 'Authentication required.' })
+  assert.equal(attemptOf(await out.start()).step, 'open', 'asked, it lists none')
+
+  const never = answers(refused)
+  assert.equal(refusal(await never.start()), 'agentUnavailable')
+  assert.deepEqual(never.s.logins, [])
+})
+
+test('an ended sign-in keeps no code, even one its agent repeats as it gives up', async () => {
+  const { start, says, row } = rig()
+  attemptOf(await start())
+  says({ loginId: 'login-1', success: false, error: 'The code ABCD-1234 was not used in time.' })
+  const ended = (await row()).attempt!
+  assert.deepEqual([ended.step, ended.error, ended.code], ['failed', 'The code … was not used in time.', undefined])
+})
+
 test('a resting agent is woken before it is signed in, so a sign-in made at a terminal since is not replaced', async () => {
   const { s, row, start } = rig({ agents: [agent({ resting: true })] })
   s.account = async () => s.started ? { accounts: [{ kind: 'agent', label: 'Signed in' }], signInMethods: [DEVICE] } : s.status

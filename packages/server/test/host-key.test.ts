@@ -99,6 +99,7 @@ test('a locked host refuses a new secret and keeps the one it holds', async () =
   await open.put('agent-key', 'placeholder-key', 'alpha')
   await open.put('other', 'placeholder-other', 'alpha')
   await open.storeLead('anthropic', 'placeholder-lead')
+  const endpoint = await open.store('endpoint', 'placeholder-endpoint', { kind: 'gateway' })
 
   const locked = new CredentialBroker(file, await lockedHostCipher(home))
   await assert.rejects(locked.put('agent-key', 'placeholder-new', 'alpha'), /--unlock/)
@@ -109,6 +110,7 @@ test('a locked host refuses a new secret and keeps the one it holds', async () =
   for (const view of [await locked.signIns(), await locked.pluginSecrets('sample', [secret])]) {
     assert.deepEqual([view.available, view.protection], [false, 'Host passphrase, locked'])
   }
+  await assert.rejects(locked.resolve(endpoint), /locked.*--unlock/, 'locked, so not told to enter it again')
   // A change that is allowed writes the whole file again, so what a refusal dropped would be lost here.
   await locked.forget('other')
 
@@ -116,4 +118,5 @@ test('a locked host refuses a new secret and keeps the one it holds', async () =
   await again.warm()
   assert.deepEqual([again.peek('agent-key'), again.peek('other')], ['placeholder-key', undefined])
   assert.equal(await again.resolveLead('anthropic'), 'placeholder-lead')
+  assert.equal(await again.resolve(endpoint), 'placeholder-endpoint')
 })

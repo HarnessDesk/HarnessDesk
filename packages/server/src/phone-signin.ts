@@ -32,6 +32,8 @@ const START_ANSWER_MS = 8_000
 const READ_DEADLINE_MS = 6_000
 /** Starting an agent to ask it takes longer than asking one that runs. */
 const CHECK_DEADLINE_MS = 20_000
+/** A refused conversation is answered before the agent is asked, so the next read is its own; another may land between. */
+const CHECK_READS = 3
 const CODE_SHOWN_LIMIT = 64
 const URL_LIMIT = 8_192
 
@@ -269,11 +271,10 @@ export class PhoneSignIns {
     if (known.unavailable) throw new Refused('agentUnavailable', `${name} is not available on this computer.`)
     if (!known.tracked || !known.drivable) throw new Refused('notFromPhone', `${name} cannot be signed in from a phone.`)
     await stopped
-    // A resting agent answers from memory, and it may have been signed in at a terminal since.
-    const status = await within(this.ports.ensureStarted(known.runtime).then(() => this.ports.account(known.runtime)), CHECK_DEADLINE_MS).catch(() => null)
+    const status = await within(this.#check(known), CHECK_DEADLINE_MS).catch(() => null)
     if (!this.#stillOpen(attempt)) return
     // An agent that cannot say may hold a sign-in that works, and a new one would replace it.
-    if (!status || status.unchecked) throw new Refused('agentUnavailable', `${name} did not say whether it is signed in. Try again.`)
+    if (!status || status.unchecked || status.unasked) throw new Refused('agentUnavailable', `${name} did not say whether it is signed in. Try again.`)
     if (status.accounts.length > 0) throw new Refused('signedIn', `${name} is signed in already.`)
     const way = status.signInMethods.find(method => method.id === attempt.way)
     if (!way || !finishesOnPhone(way)) throw new Refused('notFromPhone', `${name} cannot be signed in this way from a phone.`)
@@ -296,6 +297,14 @@ export class PhoneSignIns {
     attempt.step = 'open'
     attempt.settle()
     this.#publish()
+  }
+
+  /** What the agent itself says it holds now. A resting one answers from memory, and may have been signed in at a terminal since. */
+  async #check(known: PhoneSignInRuntime): Promise<AccountStatus> {
+    await this.ports.ensureStarted(known.runtime)
+    let status = await this.ports.account(known.runtime)
+    for (let reads = 1; status.unasked && reads < CHECK_READS; reads++) status = await this.ports.account(known.runtime)
+    return status
   }
 
   #begin(runtime: RuntimeId, phone: string, way: string): Attempt {
@@ -325,7 +334,8 @@ export class PhoneSignIns {
     if (attempt.endedAt !== null) return Promise.resolve()
     attempt.step = step
     attempt.endedAt = this.#now()
-    if (error) attempt.error = error
+    // An agent may repeat its own code as it gives up, and an ended sign-in keeps none.
+    if (error) attempt.error = attempt.code ? error.replaceAll(attempt.code, '…') : error
     delete attempt.url
     delete attempt.code
     attempt.takesCode = false

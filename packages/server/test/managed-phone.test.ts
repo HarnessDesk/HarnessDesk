@@ -149,6 +149,64 @@ test('pairing from a terminal shows the code, asks before it lets the phone in, 
   assert.match(listed.slice(listed.indexOf(more.phone.id)).split('\n').slice(0, 2).join(' '), /\(read, run, answer, sign agents in\)/)
 })
 
+test('pairing asks only about the phone that used the code it shows', { timeout: 60_000 }, async t => {
+  const { home, ok, phonePort } = rig(t)
+  await ok('start')
+  await ok('phone', 'on')
+  const port = await phonePort()
+  const enroll = async (text: string, name: string): Promise<PhoneSim> => {
+    const phone = await PhoneSim.fromCode(/harnessdesk:\/\/\S+/.exec(text)![0])
+    await phone.open(port, phone.offer!.deskPub)
+    await phone.enroll(phone.offer!.enroll, name)
+    return phone
+  }
+  const listed = async (name: string): Promise<string> => {
+    for (let tries = 0; tries < 40; tries++) {
+      const lines = (await ok('phone', 'list')).split('\n')
+      const at = lines.findIndex(one => one.includes(name))
+      if (at > 0) return lines[at - 1]!.trim()
+    }
+    throw new Error(`${name} never asked.`)
+  }
+  const terminal = async (answers: string[]) => {
+    const heard = { said: '', asked: [] as string[] }
+    const io: CommandIo = { interactive: true, write: text => { heard.said += text }, ask: async question => { heard.asked.push(question); return answers.shift() ?? '' } }
+    const done = managedCommand({ host: await runningManagedHost(home), command: 'phone', args: ['pair'], io })
+    done.catch(() => {})
+    await until(() => /harnessdesk:\/\/\S+/.test(heard.said))
+    return { heard, done }
+  }
+  // A phone from an earlier code is still waiting when the person makes a new one for theirs.
+  await enroll(await ok('phone', 'pair'), 'Earlier phone')
+  const earlier = await listed('Earlier phone')
+  const mine = await terminal(['y', 'n'])
+  assert.match(mine.heard.said, /phone list/, 'it says that another phone is waiting')
+  await enroll(mine.heard.said, 'Jane’s phone')
+  assert.equal(await mine.done, 0)
+  assert.equal(mine.heard.asked.length, 2)
+  assert.match(mine.heard.asked[0]!, /Jane’s phone/)
+  const after = await ok('phone', 'list')
+  assert.ok(after.indexOf('Earlier phone') < after.indexOf('Paired phones'), 'the earlier phone was let in by nobody')
+  await ok('phone', 'deny', earlier)
+
+  // A host with all the phones it allows turns the next one away, and the command says so instead of waiting for ever.
+  const link = await HostConnection.open((await runningManagedHost(home))!)
+  try {
+    while ((await link.call('phone/state', {})).devices.length < 8) {
+      const phone = await enroll((await link.call('phone/pairing', {})).url, 'One more phone')
+      let asking: string | undefined
+      while (!asking) asking = (await link.call('phone/state', {})).pending[0]?.id
+      await link.call('phone/allow', { id: asking })
+      await phone.next(m => m.t === 'enroll.ok')
+    }
+  } finally { link.close() }
+  const full = await terminal(['y'])
+  const extra = await enroll(full.heard.said, 'Ninth phone')
+  await extra.closedWith()
+  await assert.rejects(full.done, /most phones/)
+  assert.deepEqual(full.heard.asked, [])
+})
+
 test('the passphrase opens encrypted storage for one run, and a host without it refuses an account sign-in', { timeout: 120_000 }, async t => {
   const { home, cli, ok } = rig(t)
   await ok('start')

@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
-import type { PhoneSignInAnswer, PhoneSignInAttempt, PhoneSignInList, PhoneTier } from '@harnessdesk/protocol'
+import { runtimeId, type PhoneSignInAnswer, type PhoneSignInAttempt, type PhoneSignInList, type PhoneTier } from '@harnessdesk/protocol'
 
 import { Logger } from '../src/index.js'
 import { PHONE_POLICY } from '../src/phone-link.js'
-import type { FakeRuntime } from './fixtures/fake-runtime.js'
+import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { start, stop, until } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
@@ -60,7 +60,7 @@ const rig = async (t: TestContext) => {
     assert.ok('attempt' in answer, JSON.stringify(answer))
     return answer.attempt
   }
-  return { host, logger, file, pair, rowOf, attempt }
+  return { host, home, runtime, logger, file, pair, rowOf, attempt }
 }
 
 test('signing agents in is a permission of its own that no paired phone has by default', async t => {
@@ -142,4 +142,96 @@ test('removing the phone on the connection it holds stops the sign-in it started
   assert.equal((await phone.closedWith()).code, 4423)
   await until(() => ended.length === 1)
   assert.deepEqual(ended, ['false'])
+})
+
+test('an account the agent still lists is not replaced after a conversation was refused', { timeout: 60_000 }, async t => {
+  const { host, home, runtime, pair, attempt } = await rig(t)
+  const { phone } = await pair('Jane’s phone', ['read', 'signIn'])
+  const start = () => phone.request('phone/signin/start', { agent: 'rig-agent', way: 'cli-browser' })
+  await writeFile(join(home, 'signed-in'), '')
+  const asked = () => host.call('runtime/account', { runtime: runtimeId('rig-agent') })
+  await eventually(async () => (await asked()).accounts.length === 1)
+  const reads = t.mock.method(runtime, 'getAccount')
+  const refuse = () => runtime.refusedForSignIn(new Error('Authentication required. Sign in again.'))
+  refuse()
+  // The computer may read the account because of that. A second refusal in the same words tells nobody, so the phone's
+  // read is the first after it.
+  await new Promise(resolve => setTimeout(resolve, 300))
+  if (reads.mock.callCount() === 0) await asked()
+  refuse()
+  assert.equal((await start()).result.code, 'signedIn', 'the command was asked, and still names an account')
+  // Signed out for real, a phone may sign it in.
+  await rm(join(home, 'signed-in'))
+  refuse()
+  assert.notEqual(attempt(await start()).step, 'failed')
+  phone.close()
+})
+
+test('turning phone access off ends sign-ins at once, whatever else is still finishing', { timeout: 60_000 }, async t => {
+  const { host, runtime, pair, rowOf, attempt } = await rig(t)
+  const ended: string[] = []
+  host.addBroadcaster(notification => {
+    if (notification.method === 'event' && notification.params.event.type === 'account/loginCompleted') ended.push(String(notification.params.event.success))
+  })
+  const logins = t.mock.method(runtime, 'login')
+  const { phone } = await pair('Jane’s phone', ['read', 'signIn'])
+  attempt(await phone.request('phone/signin/start', { agent: 'rig-agent', way: 'cli-browser' }))
+  await eventually(async () => (await rowOf(phone)).attempt?.step === 'open')
+
+  // A request the host is still answering keeps the link from closing at once.
+  let release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  const reads = t.mock.method(runtime, 'getAccount', async () => { await held; return { accounts: [], signInMethods: [] } })
+  void phone.request('phone/signin/list', { agent: 'rig-agent' }).catch(() => {})
+  await until(() => reads.mock.callCount() > 0)
+  // The phone is on the vendor's page and no longer connected, so nothing about its connection is left to change.
+  phone.close()
+  await eventually(async () => (await host.call('phone/state', {})).devices[0]!.route === null)
+  const off = host.call('app/features/set', { feature: 'mobile', enabled: false })
+  await until(() => ended.length === 1)
+  assert.deepEqual(ended, ['false'], 'stopped while the link was still closing')
+  release()
+  await off
+  assert.equal(logins.mock.callCount(), 1)
+})
+
+test('a sign-in still starting when phone access goes off never reaches the agent', { timeout: 60_000 }, async t => {
+  const { host, runtime, pair } = await rig(t)
+  const { phone } = await pair('Jane’s phone', ['read', 'signIn'])
+  const logins = t.mock.method(runtime, 'login')
+  const answer = await host.call('runtime/account', { runtime: runtimeId('rig-agent') })
+  assert.deepEqual([answer.accounts.length, answer.unchecked, answer.signInMethods.length > 0], [0, undefined, true], 'nothing but phone access is in the way')
+  let release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  const reads = t.mock.method(runtime, 'getAccount', async () => { await held; return answer })
+  void phone.request('phone/signin/start', { agent: 'rig-agent', way: 'cli-browser' }).catch(() => {})
+  await until(() => reads.mock.callCount() > 0)
+  const off = host.call('app/features/set', { feature: 'mobile', enabled: false })
+  await phone.closedWith()
+  release()
+  await off
+  assert.equal(logins.mock.callCount(), 0)
+})
+
+test('an account a person named reaches a phone by its number, not by that name', { timeout: 60_000 }, async t => {
+  const row = (id: string, name: string): FakeRuntime => {
+    const runtime = new FakeRuntime({ id: runtimeId(id), name })
+    Object.assign(runtime.info, { presentation: { ...runtime.info.presentation, name } })
+    return runtime
+  }
+  const harness = await start({ mobileEnabled: true, phoneLink: { host: '127.0.0.1', port: 0, includeLoopback: true },
+    accounts: { canAdd: () => true, slotOf: (info: { id: string }) => ({ agent: runtimeId('alpha'), home: null, removable: info.id !== 'alpha', asksName: true }) } } as never, undefined, row('alpha', 'Agent Alpha'))
+  t.after(() => stop(harness))
+  const { host } = harness
+  host.register(row('alpha-1a2b3c', 'Acme payroll'))
+  host.register(row('alpha-4d5e6f', 'Agent Alpha 2'))
+  const phone = await PhoneSim.fromCode((await host.call('phone/pairing', {})).url)
+  await phone.open((await host.call('phone/state', {})).port!, phone.offer!.deskPub)
+  await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+  await eventually(async () => (await host.call('phone/state', {})).pending.length === 1)
+  await host.call('phone/allow', { id: (await host.call('phone/state', {})).pending[0]!.id, tiers: ['signIn'] })
+  await phone.next(m => m.t === 'enroll.ok')
+  const list = (await phone.request('phone/signin/list', {})).result as PhoneSignInList
+  assert.deepEqual(list.agents.map(one => [one.agent, one.name]), [['alpha', 'Agent Alpha'], ['alpha-1a2b3c', 'Agent Alpha (account 2)'], ['alpha-4d5e6f', 'Agent Alpha 2']])
+  phone.close()
 })

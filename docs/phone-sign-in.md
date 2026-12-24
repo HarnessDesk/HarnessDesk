@@ -19,7 +19,7 @@ harnessdesk-host phone sign-ins <id> off
 
 Taking it back, removing the phone or turning phone access off ends a sign-in that phone has open, on the connection it already holds.
 
-A phone cannot sign an agent out, add a second account or store an API key. Those stay on the computer. The computer starts the agent and asks it before each sign-in, and goes no further with one that says it is signed in, or that cannot say. So a sign-in the service has stopped accepting, but the agent still lists, is renewed on the computer. A check of Claude Code or Cursor that fails reads as signed out, so there a start goes ahead.
+A phone cannot sign an agent out, add a second account or store an API key. Those stay on the computer. The computer starts the agent and asks it before each sign-in, and goes no further with one that says it is signed in, or that cannot say. A conversation the service refused does not count as the agent's answer. So a sign-in the service has stopped accepting, but the agent still lists, is renewed on the computer. A check of Claude Code or Cursor that fails reads as signed out, so there a start goes ahead.
 
 ## Which agents
 
@@ -214,7 +214,7 @@ A wrong code can also end the attempt as `failed`: that is the agent's choice. S
 ## Limits
 
 - One sign-in at a time for each agent. One started in the desk's own window is not shown to phones, and either can replace the other.
-- When an agent holds several accounts as separate entries, each is its own row.
+- When an agent holds several accounts as separate entries, each is its own row. One a person gave a name of its own is shown as the agent and a number, `Agent (account 2)`, not by that name.
 - Settings › Mobile does not show this permission yet, so it is given on the command line.
 
 ## What leaves the computer, and what is kept

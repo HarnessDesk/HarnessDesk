@@ -46,6 +46,8 @@ export interface PhonePendingView {
   readonly name: string
   readonly deviceId: string
   readonly requestedAt: number
+  /** The code it showed, by `PhonePairing.id`: which phone is behind which code. Absent from an older desk. */
+  readonly code?: string
 }
 
 export interface PhoneLinkState {

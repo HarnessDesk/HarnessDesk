@@ -181,6 +181,13 @@ export interface AccountStatus {
    * declared; they are its offer, not a verdict.
    */
   readonly unchecked?: boolean
+  /**
+   * True when nobody is listed because a conversation was refused for want of
+   * a sign-in, and the agent has not been asked since: its own record may
+   * still name an account. The next read asks it. For anything that would
+   * replace a sign-in, this is no proof that there is none.
+   */
+  readonly unasked?: boolean
 }
 
 /**

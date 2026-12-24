@@ -47,26 +47,26 @@ describe('desk identity', () => {
 describe('device registry', () => {
   test('a pairing secret works once, and only before it expires', async () => {
     const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
-    const { secret, expiresAt } = registry.issueOffer(1000, 10)
+    const { id, secret, expiresAt } = registry.issueOffer(1000, 10)
     const text = b64u(secret)
-    assert.equal(registry.takeOffer('x'.repeat(22), 20), false)
-    assert.equal(registry.takeOffer(text, 20), true)
-    assert.equal(registry.takeOffer(text, 21), false)
+    assert.equal(registry.takeOffer('x'.repeat(22), 20), null)
+    assert.equal(registry.takeOffer(text, 20), id)
+    assert.equal(registry.takeOffer(text, 21), null)
     const late = registry.issueOffer(1000, 10)
-    assert.equal(registry.takeOffer(b64u(late.secret), expiresAt + 1), false)
+    assert.equal(registry.takeOffer(b64u(late.secret), expiresAt + 1), null)
   })
 
   test('a used code is remembered by its id, never its secret, and only the latest few are kept', async () => {
     const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
     // A wrong secret and an expired code spend nothing.
     const late = registry.issueOffer(5, 10)
-    assert.equal(registry.takeOffer(b64u(late.secret), late.expiresAt + 1), false)
+    assert.equal(registry.takeOffer(b64u(late.secret), late.expiresAt + 1), null)
     const first = registry.issueOffer(1000, 10)
     assert.notEqual(first.id, b64u(first.secret))
     assert.deepEqual(registry.usedOffers, [])
     registry.takeOffer('x'.repeat(22), 20)
     assert.deepEqual(registry.usedOffers, [])
-    assert.equal(registry.takeOffer(b64u(first.secret), 20), true)
+    assert.equal(registry.takeOffer(b64u(first.secret), 20), first.id)
     assert.deepEqual(registry.usedOffers, [first.id])
     // A new code retires the live one, so each is used before the next is made.
     const more = Array.from({ length: USED_OFFERS_KEPT }, () => { const offer = registry.issueOffer(1000, 30); registry.takeOffer(b64u(offer.secret), 40); return offer })
@@ -84,7 +84,7 @@ describe('device registry', () => {
     const second = registry.issueOffer(1000, 20)
     assert.equal(second.replaced, 1)
     assert.deepEqual(registry.replacedOffers, [first.id])
-    assert.equal(registry.takeOffer(b64u(first.secret), 30), false)
+    assert.equal(registry.takeOffer(b64u(first.secret), 30), null)
     assert.equal(registry.liveOffers, 1)
     // A code that already ran out is not "replaced": it expired.
     const third = registry.issueOffer(5, 40)
@@ -92,14 +92,14 @@ describe('device registry', () => {
     assert.equal(third.replaced, 1)
     assert.equal(fourth.replaced, 0)
     assert.deepEqual(registry.replacedOffers, [first.id, second.id])
-    assert.equal(registry.takeOffer(b64u(fourth.secret), 110), true)
+    assert.equal(registry.takeOffer(b64u(fourth.secret), 110), fourth.id)
     assert.deepEqual(registry.usedOffers, [fourth.id])
     // Only the latest few are kept.
     const many = Array.from({ length: USED_OFFERS_KEPT + 2 }, () => registry.issueOffer(1000, 200))
     assert.deepEqual(registry.replacedOffers, many.slice(0, -1).slice(-USED_OFFERS_KEPT).map(offer => offer.id))
     const late = registry.issueOffer(5, 300)
     registry.issueOffer(1000, 400)
-    assert.equal(registry.takeOffer(b64u(late.secret), 301), false)
+    assert.equal(registry.takeOffer(b64u(late.secret), 301), null)
   })
 
   test('remembers devices and removals across a restart, and refuses a file it cannot read', async () => {

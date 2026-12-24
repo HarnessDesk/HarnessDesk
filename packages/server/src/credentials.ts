@@ -639,6 +639,8 @@ export class CredentialBroker {
     if (entry.writer === 'pluginSecret') throw new Error("Use the plugin's settings to manage this secret.")
     const value = this.#read(entry)
     if (value === undefined) {
+      // Locked, not lost: this key store opens it again once it can, so entering it anew is not the fix.
+      if (this.#cipher.unavailable && (entry.protection ?? plainCipher.protection) === this.#cipher.protection) throw new Error(this.#cipher.unavailable)
       throw new Error(
         `${entry.name} was stored with different protection (${entry.protection ?? plainCipher.protection}) and cannot be read here. Enter it again.`,
       )

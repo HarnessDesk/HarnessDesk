@@ -18235,6 +18235,21 @@ export class Host {
     return required !== false && this.#usageService.cached(id)?.error?.needsSignIn === true
   }
 
+  /**
+   * An agent's name for a phone that signs agents in. A second account may carry a name a person typed for it, which
+   * says whose it is; that phone is told the agent and which of its accounts this is.
+   */
+  #nameWithoutAccount(info: RuntimeInfo): string {
+    const slot = this.options.accounts?.slotOf(info)
+    if (!slot?.removable || !slot.asksName) return info.presentation.name
+    const original = this.#runtimes.get(slot.agent)
+    const agent = original ? this.#infoOf(original).presentation.name : 'Agent'
+    // The name the desk gives by itself is a number already, and the same on the computer.
+    if (info.presentation.name.startsWith(`${agent} `) && /^\d+$/.test(info.presentation.name.slice(agent.length + 1))) return info.presentation.name
+    const accounts = [...this.#runtimes.values()].map(one => one.info).filter(one => this.options.accounts?.slotOf(one)?.agent === slot.agent)
+    return `${agent} (account ${accounts.findIndex(one => one.id === info.id) + 1})`
+  }
+
   /** Reaches the agents only through the calls the window makes, so a phone's sign-in is the same sign-in. */
   #phoneSignInService(): PhoneSignIns {
     return new PhoneSignIns({
@@ -18243,7 +18258,7 @@ export class Host {
         const health = runtime.health()
         const command = info.presentation.signIn?.command ?? info.install?.signIn?.terminal
         return {
-          runtime: info.id, name: info.presentation.name, ...brandKeyField(brandForRuntime(info)),
+          runtime: info.id, name: this.#nameWithoutAccount(info), ...brandKeyField(brandForRuntime(info)),
           tracked: info.capabilities.account !== false, drivable: !!runtime.login && !!runtime.cancelLogin,
           unavailable: health.state === 'unavailable' && health.reason !== 'unknown', resting: health.state === 'idle',
           ...(command ? { command } : {}),

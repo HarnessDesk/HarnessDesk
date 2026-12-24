@@ -65,9 +65,10 @@ harnessdesk-host phone pair
 ```
 
 `phone pair` draws a code in the terminal. Scan it with the HarnessDesk app,
-then answer the question the terminal asks before the phone is let in. The code
-works once, for ten minutes. In a script, with no terminal, it prints the link
-only, and you answer with `phone allow <id>`.
+then answer the question the terminal asks before the phone is let in. It asks
+only about the phone that used the code it shows. The code works once, for ten
+minutes. In a script, with no terminal, it prints the link only, and you answer
+with `phone allow <id>`.
 
 | Command | What it does |
 | --- | --- |

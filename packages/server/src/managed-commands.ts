@@ -133,6 +133,8 @@ const pick = <T extends { readonly id: string }>(entries: readonly T[], id: stri
 
 /** How long a phone the person allowed has to be kept: it is one write away. */
 const PAIRED_WITHIN_MS = 30_000
+/** How long a used code may have no phone asking before this stops waiting for one. */
+const ASKS_WITHIN_MS = 5_000
 const NOT_PAIRED = 'No paired phone has that id. "harnessdesk-host phone list" shows them.'
 const withSignIn = (tiers: readonly PhoneTier[], on: boolean): PhoneTier[] => [...tiers.filter(tier => tier !== 'signIn'), ...(on ? ['signIn' as const] : [])]
 
@@ -155,6 +157,7 @@ const pair = async (host: HostConnection, io: CommandIo): Promise<number> => {
   })
   try {
     const known = new Set(state.devices.map(device => device.id))
+    const madeAt = now()
     const code = await host.call('phone/pairing', {})
     if (io.interactive) io.write(`${qr(code.url)}\n\n`)
     io.write(`${code.url}\n\nScan the code with the HarnessDesk app on your phone, or open the link there. It works once, for ${minutesLeft(code.expiresAt)}.\n`)
@@ -165,9 +168,12 @@ const pair = async (host: HostConnection, io: CommandIo): Promise<number> => {
       io.write('Then answer the phone: "harnessdesk-host phone list", and "harnessdesk-host phone allow <id>".\n')
       return 0
     }
+    const others = state.pending.filter(one => one.code !== code.id).length
+    if (others > 0) io.write(`\n${others === 1 ? 'Another phone is' : `${others} other phones are`} waiting for an answer from an earlier code. "harnessdesk-host phone list" shows ${others === 1 ? 'it' : 'them'}.\n`)
     io.write('\nWaiting for the phone. Press Ctrl-C to stop waiting; the code stays valid.\n')
     const answered = new Set<string>()
     let allowed: { readonly id: string; readonly before: number | undefined; readonly at: number } | null = null
+    let usedAt: number | null = null
     for (;;) {
       if (gone) throw new Error('The host stopped.')
       if (!state.enabled) throw new Error('Phone access was turned off.')
@@ -184,7 +190,8 @@ const pair = async (host: HostConnection, io: CommandIo): Promise<number> => {
         return 0
       }
       if (allowed !== null && now() - allowed.at > PAIRED_WITHIN_MS) throw new Error('The phone went away before it was paired. Make a new code and try again.')
-      const asking: PhoneLinkState['pending'][number] | undefined = state.pending.find(one => !answered.has(one.id))
+      // Only the phone that showed this code: the person is looking at that one, and another may be waiting too.
+      const asking: PhoneLinkState['pending'][number] | undefined = state.pending.find(one => one.code === code.id && !answered.has(one.id))
       if (asking) {
         answered.add(asking.id)
         const again = known.has(asking.deviceId) ? ' again' : ''
@@ -201,8 +208,13 @@ const pair = async (host: HostConnection, io: CommandIo): Promise<number> => {
       if (state.replacedCodes.includes(code.id)) throw new Error('A newer pairing code replaced this one.')
       const left = code.expiresAt - now()
       if (!used && allowed === null && left <= 0) throw new Error('The code ended before a phone used it.')
+      if (used && allowed === null) {
+        if (state.refusals.some(one => one.reason === 'desk-full' && one.at >= madeAt)) throw new Error('This machine already has the most phones it allows. Remove one with "harnessdesk-host phone remove <id>", then make a new code.')
+        usedAt ??= now()
+        if (now() - usedAt > ASKS_WITHIN_MS) throw new Error('The phone that used this code is not waiting for an answer. "harnessdesk-host phone list" shows what is paired. Make a new code to try again.')
+      }
       await new Promise<void>(resolve => {
-        // A used code still has a phone behind it, which says so within the time the host waits for an answer.
+        // The phone behind a used code asks at once, so a short look is enough.
         const timer = setTimeout(resolve, used || allowed !== null ? 1000 : Math.min(left, 60_000))
         wake = () => { clearTimeout(timer); resolve() }
       })

@@ -21,6 +21,8 @@ export interface Enrollment {
   readonly name: string
   readonly devicePub: string
   readonly deviceId: string
+  /** The pairing code it showed, by `PairingCode.id`. */
+  readonly code: string
 }
 
 export interface EndpointDeps {
@@ -219,7 +221,8 @@ export class PhoneEndpoint {
     if (this.closed) return
     // Checked before the code is spent, so a wrong key on the relay leaves the code for the right phone.
     if (!this.#expected(deviceId)) return this.#refuse(CloseCode.UNAUTHORIZED, 'not the phone this account linked')
-    if (!registry.takeOffer(parsed.data.secret, this.deps.now())) {
+    const code = registry.takeOffer(parsed.data.secret, this.deps.now())
+    if (code === null) {
       // Used, expired, replaced and never-issued codes read alike to the phone; the desk's own notice tells them apart.
       // A code the desk never issued records no name: the caller chose it and has shown nothing the desk can vouch for.
       const why = registry.whyNotOffered(parsed.data.secret)
@@ -230,7 +233,7 @@ export class PhoneEndpoint {
     // Waiting here is the point: the phone has shown a valid code, and a person decides whether it is theirs.
     this.#disarm()
     this.#confirming = true
-    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId })
+    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId, code })
     this.#confirming = false
     if (this.closed) return
     if (tiers === null) return this.#refuse(CloseCode.UNAUTHORIZED, 'the person at the desk said no')

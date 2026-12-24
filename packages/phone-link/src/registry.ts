@@ -130,22 +130,22 @@ export class DeviceRegistry {
   }
 
   /**
-   * True once per secret, and only before it expires. Taking it is what uses the code: from then on it is spent,
-   * whatever the person answers or the desk refuses next.
+   * The code's id, once per secret and only before it expires; null otherwise. Taking it is what uses the code: from
+   * then on it is spent, whatever the person answers or the desk refuses next.
    */
-  takeOffer(secret: string, now: number): boolean {
+  takeOffer(secret: string, now: number): string | null {
     this.#sweepOffers(now)
     let found: string | null = null
     for (const known of this.#offers.keys()) {
       const a = Buffer.from(known), b = Buffer.from(secret)
       if (a.length === b.length && timingSafeEqual(a, b)) found = known
     }
-    if (found === null) return false
+    if (found === null) return null
     const { id } = this.#offers.get(found)!
     this.#offers.delete(found)
     this.#spend(found, 'used')
     this.#used = [...this.#used, id].slice(-USED_OFFERS_KEPT)
-    return true
+    return id
   }
 
   /**

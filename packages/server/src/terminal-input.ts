@@ -33,6 +33,8 @@ export const askLine = async (text: string): Promise<string> => {
 export const askSecret = async (text: string): Promise<string> => {
   if (!process.stdin.isTTY) {
     let given = ''
+    // As a stream of text: a pipe may cut a character in two, and the halves read apart are another passphrase.
+    process.stdin.setEncoding('utf8')
     for await (const chunk of process.stdin) {
       given += String(chunk)
       if (given.includes('\n') || given.length > LINE_MAX) break

@@ -675,12 +675,13 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     enabled: true, deskName: service.name, deskId: service.deskId, port: service.port, relay: relayState,
     devices: service.devices().map(({ id, name, tiers, createdAt, lastSeenAt }) => ({ id, name, tiers, createdAt, lastSeenAt, route: service.routeOf(id),
       alerts: alertsOf(id) })),
-    pending: service.pending().map(({ id, name, deviceId, requestedAt }) => ({ id, name, deviceId, requestedAt })),
+    pending: service.pending().map(({ id, name, deviceId, requestedAt, code }) => ({ id, name, deviceId, requestedAt, code })),
     usedCodes: [...service.usedCodes()],
     replacedCodes: [...service.replacedCodes()],
     refusals: service.refusals().map(({ reason, at, name }) => ({ reason, at, name })),
     refusalsMore: service.refusalsMore(),
   })
+  const signInWatchers = new Set<() => void>()
   const control: PhoneLinkControl = {
     state,
     pairing: () => controlWork(async () => {
@@ -755,11 +756,17 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       paired: () => service.devices().length,
     },
     signIns: {
+      // Closing waits for the requests still being answered, and no sign-in may begin or finish meanwhile.
       device: id => {
+        if (closed) return null
         const device = service.devices().find(known => known.id === id)
         return device ? { id: device.id, tiers: device.tiers } : null
       },
-      onDevicesChanged: listener => service.onChange(change => { if (change === 'devices') listener() }),
+      onDevicesChanged: listener => {
+        signInWatchers.add(listener)
+        const off = service.onChange(change => { if (change === 'devices') listener() })
+        return () => { signInWatchers.delete(listener); off() }
+      },
       publish: () => { if (!closed) service.publish('signIns', { v: 1 }) },
     },
   }
@@ -776,7 +783,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   return {
     service, control,
     noticeRequest: pushId => push?.noticeRequest(pushId) ?? null,
-    close: async (reason = 'desk-closed') => { closed = true; dropLaterRead(); dropEventRead(); service.seal(reason); detach(); for (const held of threadMoves.values()) clearTimeout(held.timer); threadMoves.clear(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); cards.close(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
+    close: async (reason = 'desk-closed') => { closed = true; for (const lost of [...signInWatchers]) lost(); dropLaterRead(); dropEventRead(); service.seal(reason); detach(); for (const held of threadMoves.values()) clearTimeout(held.timer); threadMoves.clear(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); cards.close(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
   }
 }
 
