@@ -2148,6 +2148,24 @@ test('a session refusal begun during a failed sign-out remains visible after it 
   } finally { releaseLogout(); releaseOpen(); await runtime.dispose() }
 })
 
+test('a sign-in that may no longer start reaches neither the agent nor its command', async (t) => {
+  const logins = t.mock.method(CliAccount.prototype, 'login')
+  const runtime = statusIsRecord(() => null, {}, { login: { command: FAKE_CLI, args: ['login'] } })
+  const events: AgentEvent[] = []
+  runtime.subscribe((event) => events.push(event))
+  await runtime.start()
+  const requests = t.mock.method(runtime.connection, 'request')
+  const no = () => { throw new Error('Not any more.') }
+  try {
+    for (const method of ['acp:device', 'cli-browser']) await assert.rejects(runtime.login(method, no), { message: 'Not any more.' })
+    assert.deepEqual([requests.mock.calls.filter((call) => call.arguments[0] === 'authenticate').length, logins.mock.callCount()], [0, 0])
+    assert.deepEqual(events.filter((event) => event.type === 'account/loginCompleted'), [], 'and no sign-in is said to have ended')
+    let told = 0
+    await runtime.login('acp:device', () => { told++ })
+    assert.deepEqual([told, requests.mock.calls.filter((call) => call.arguments[0] === 'authenticate').length], [1, 1])
+  } finally { await runtime.dispose() }
+})
+
 test('a sign-in begun before a failed sign-out can still establish sign-in', async (t) => {
   let releaseLogout!: () => void
   const logoutHeld = new Promise<void>((resolve) => { releaseLogout = resolve })
@@ -3874,9 +3892,12 @@ test('a session refusal outranks the last CLI status until a fresh status or ses
     const refused = await runtime.getAccount()
     assert.deepEqual(refused.accounts, [])
     assert.equal(refused.refusal, 'Authentication required.')
+    assert.equal(refused.unasked, true, 'the agent itself was not asked, and may still list an account')
     assert.ok(refused.signInMethods.some(method => method.id === 'cli-browser'))
     const probe = t.mock.method(CliAccount.prototype, 'status')
-    assert.equal((await runtime.getAccount()).accounts.length, 1, 'a subsequent status answer can restore sign-in')
+    const asked = await runtime.getAccount()
+    assert.equal(asked.accounts.length, 1, 'a subsequent status answer can restore sign-in')
+    assert.equal(asked.unasked, undefined)
     assert.equal(probe.mock.callCount(), 1, 'the status answer that restored sign-in is returned to its caller')
     assert.equal((await runtime.getAccount()).refusal, undefined)
     runtime.refusedForSignIn(new Error('Authentication required. Sign in again.'))

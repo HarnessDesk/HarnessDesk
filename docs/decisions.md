@@ -10799,6 +10799,93 @@ machine idle it stays on a hosted one.
 - **Rejected:** sixteen or more shards on hosted machines alone. Two runs would
   then wait for each other, and the split would cost more than it saves.
 
+## A machine with no keychain asks for a passphrase, and stays locked without it — 2026-12-23
+
+A background host can now sign in to a HarnessDesk account and keep API keys,
+and both need encrypted storage. The desktop has the system keychain. A server
+usually has none that is open, and the rule that secrets are never kept under
+file permissions alone does not bend because a machine has no screen.
+
+So the key is made from a passphrase its person types at
+`harnessdesk-host start --unlock`, and lives in the host's memory only. The disk
+holds a salt and a check value. A host started without it is locked: it seals
+nothing, opens nothing and replaces nothing, and what needs the storage says how
+to unlock. Everything that does not need it works, phones on the same network
+included.
+
+The cost is one typed line at each unlocked start. It protects what is on the
+disk, not against a program of the same user while the host runs, and the page
+says so.
+
+- **Rejected:** falling back to a file only its owner can read. That is what the
+  rule exists to refuse.
+- **Rejected:** a credential the service manager opens at boot. The machine could
+  then unlock itself, which is convenient, and so could any program of the same
+  user that asks for it. After a restart a person types the passphrase again.
+- **Rejected as the default:** the Linux desktop keyring. A machine reached over
+  SSH rarely runs one, and one that runs is often locked, so the answer would
+  depend on how the person happened to log in.
+
+## A background host starts with its machine only when asked, and locked — 2026-12-24
+
+A machine that restarts at night should not wait for its person to notice, so
+`harnessdesk-host service on` writes one systemd unit that starts the host. The
+passphrase decision above stays: the unit holds none and names no place to find
+one. What comes back is what a locked host can do.
+
+- **It never starts or stops a host itself.** A host that is running unlocked
+  could not be brought back without its person, so turning this on, off or on
+  again leaves it alone.
+- **A unit of the person's own, not of the machine.** It needs no administrator
+  to write and runs as them. Running while they are signed out is a setting of the
+  whole account, so turning it on is said, and turning the host's unit off leaves
+  it. Where it takes an administrator, nothing is changed and the one line to run
+  is shown.
+- **It runs the installed command, never an archive's own path,** so a newer
+  archive that takes its place is what starts next.
+- **Rejected:** turning it on at install. A program that starts by itself on
+  somebody's server is theirs to ask for.
+- **Rejected:** starting a host that failed again and again. It would come back
+  locked, and look well while the phone away from its network cannot reach it.
+
+## A newer host replaces a stopped one, from beside it — 2026-12-24
+
+An archive is unpacked in a folder of its own, and `install.sh --replace` moves
+the two commands to it. It refuses while a host holds the data directory, because
+stopping a host ends its work and that is the person's step. It asks the host's
+lock rather than the host: one that is starting or stopping does not answer.
+
+- **Going back needs a copy made first.** An older build may refuse data a newer
+  one has changed. The installer says so before the new host has started, while a copy
+  is still worth making, and gives the command. It does not make the copy itself:
+  the directory can be large and holds everything the host knows.
+- **Rejected:** a command that downloads and installs by itself. Nobody publishes
+  these archives yet, so there is nothing to check one against.
+- **Rejected:** replacing without `--replace`. Unpacking a second archive to look
+  at it should not change which one runs.
+
+## Signing an agent in from a phone is a permission of its own — 2026-12-23
+
+A machine with no screen still needs its agents signed in, and a phone has the
+browser it lacks. The agent's own sign-in runs on the machine; the phone opens the
+vendor's page and carries a code. Nothing is copied between machines.
+
+It changes which account does the work and who pays for it, for everyone who uses
+that machine. So it is a fifth permission, `signIn`, that no phone has by default
+and no other permission implies, for the list as well as the action.
+
+- **The link dropping does not end a sign-in.** Opening the vendor's page is what
+  sends the phone's app to the background. Removing the phone, taking the
+  permission back or turning Mobile off does end it.
+- **Only ways a phone can finish are offered.** An adapter says so for a page
+  (`AuthMethod.anyDevice`); a page that ends at an address on the computer itself
+  is never sent.
+- **Rejected:** copying a sign-in from the person's own computer. Vendors tie a
+  sign-in to where it was made, and a copy is a second secret to lose.
+- **Rejected:** letting a phone store an API key, sign an agent out or replace a
+  working sign-in. Each can be done on the machine, and a lost phone should not be
+  able to.
+
 ## The relay says since when a desk has been away — 2026-12-23
 
 A phone or a page asked about a computer that was off could say only "offline".

@@ -585,6 +585,11 @@ vendor — a runtime declares which one it has, and the right control appears:
 | `apiKey` | a masked field, a help link, Save — then Replace / Remove |
 | `external` | what to do instead, when HarnessDesk cannot drive the flow directly |
 
+**A paired phone can finish two of these,** when its person allows it: a
+`deviceCode`, and a `browser` flow whose adapter says the page may be opened on
+any device (`AuthMethod.anyDevice`). [phone-sign-in.md](phone-sign-in.md) lists
+which agents that covers.
+
 **The key never comes back.** A pasted secret goes straight to the host and
 into the credential broker, which hands it to the runtime as an environment
 variable when that runtime next starts. It is never in the snapshot, never
@@ -603,7 +608,9 @@ declared in the registry, not detected:
 
 **What "stored" is worth is stated, not implied.** At-rest protection comes
 from the host: the desktop shell supplies an Electron keychain cipher
-(macOS Keychain material), and a standalone host has only file permissions.
+(macOS Keychain material), a background host unlocked with its passphrase
+seals under that ([machines.md](machines.md#encrypted-storage)) and stores
+nothing while it is locked, and a host run in a terminal has only file permissions.
 The host reports which is in force and the page prints it — "kept on this
 machine (macOS Keychain)" or "(file permissions only)" — because a promise of
 a keychain that is not there is worse than no promise.

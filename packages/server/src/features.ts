@@ -44,8 +44,7 @@ export class DeskFeatures {
   constructor(private readonly file: string, defaults: Choices,
     private readonly transition: (feature: DeskFeature, enabled: boolean) => Promise<void>,
     private readonly changed: (state: DeskFeatureState) => void,
-    private readonly io: { write: typeof atomicJson } = { write: atomicJson },
-    private readonly unavailable: Partial<Record<DeskFeature, string>> = {}) {
+    private readonly io: { write: typeof atomicJson } = { write: atomicJson }) {
     this.#pending = `${file}.pending`
     this.#repairMarker = `${file}.repair`
     try {
@@ -64,8 +63,7 @@ export class DeskFeatures {
     } catch { this.#state = OFF; this.#problem = preferenceProblem }
   }
   read(): DeskFeatureState {
-    return { lead: !this.unavailable.lead && this.#state.lead, mobile: !this.unavailable.mobile && this.#state.mobile,
-      ...(this.#problem ? { problem: this.#problem } : {}) }
+    return { ...this.#state, ...(this.#problem ? { problem: this.#problem } : {}) }
   }
   /** Portable explicit choices only. Unknown or transitional preferences never enter a backup. */
   choices(): Partial<Choices> | null { return this.#problem || this.#changing ? null : { ...this.#choices } }
@@ -100,7 +98,6 @@ export class DeskFeatures {
   }
   set(feature: DeskFeature, enabled: boolean): Promise<DeskFeatureState> {
     return this.#queue(async () => {
-      if (enabled && this.unavailable[feature]) throw Error(this.unavailable[feature])
       if (this.#problem) throw Error('Repair feature settings before changing features.')
       const choices = { ...this.#choices, [feature]: enabled }, before = this.#state
       let transitioned = false, saved = false

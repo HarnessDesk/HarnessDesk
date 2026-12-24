@@ -126,9 +126,10 @@ export interface KnownAgent {
     /**
      * A sign-in that prints a URL and exits 0 when done; drivable from the
      * desk. `pasteCode` is the prompt it prints when it also takes the code a
-     * browser page shows, pasted into its input — see `AcpLoginSpec`.
+     * browser page shows, pasted into its input; `anyDevice` says its page can
+     * be opened on another device than this one — see `AcpLoginSpec`.
      */
-    readonly login?: CommandSpec & { readonly pasteCode?: string; readonly pasteCodeRejected?: string }
+    readonly login?: CommandSpec & { readonly pasteCode?: string; readonly pasteCodeRejected?: string; readonly anyDevice?: boolean }
     readonly logout?: CommandSpec
     /** A sign-in that needs a terminal — the desk opens one on this. */
     readonly terminal?: string
@@ -749,7 +750,7 @@ export const KNOWN_AGENTS: readonly KnownAgent[] = [
     auth: {
       kind: 'browser',
       status: cli('cursor-agent', 'status'),
-      login: { command: 'cursor-agent', args: ['login'], env: { NO_OPEN_BROWSER: '1' } },
+      login: { command: 'cursor-agent', args: ['login'], env: { NO_OPEN_BROWSER: '1' }, anyDevice: true },
       logout: cli('cursor-agent', 'logout'),
       note: '`cursor-agent login` prints the link with NO_OPEN_BROWSER=1 and exits when signed in.',
     },

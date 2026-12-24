@@ -10,9 +10,10 @@ export type PhonePendingConsent =
 
 /**
  * What a paired phone may do. `answer` is the verb that settles a decision for the person. `screen` uses this
- * computer's apps from the phone; it is never a default tier, and the person grants it per phone at the desk.
+ * computer's apps from the phone, and `signIn` signs its agents in to their own accounts; neither is ever a default
+ * tier, and the person grants each per phone at the desk.
  */
-export type PhoneTier = 'read' | 'run' | 'answer' | 'screen'
+export type PhoneTier = 'read' | 'run' | 'answer' | 'screen' | 'signIn'
 
 /** How a phone reaches the desk now: on the same network, or through the account's relay. */
 export type PhoneRoute = 'nearby' | 'account'
@@ -56,6 +57,8 @@ export interface PhonePendingView {
   readonly name: string
   readonly deviceId: string
   readonly requestedAt: number
+  /** The code it showed, by `PhonePairing.id`: which phone is behind which code. Absent from an older desk. */
+  readonly code?: string
 }
 
 export interface PhoneLinkState {

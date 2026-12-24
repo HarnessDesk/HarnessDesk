@@ -2,9 +2,9 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
-/** `screen` (this computer's apps on the phone) is never a default tier: the person grants it per phone. */
-export type PhoneTier = 'read' | 'run' | 'answer' | 'screen'
-export const PHONE_TIERS: readonly PhoneTier[] = ['read', 'run', 'answer', 'screen']
+/** `screen` (this computer's apps on the phone) and `signIn` (its agents' accounts) are never default tiers: the person grants each per phone. */
+export type PhoneTier = 'read' | 'run' | 'answer' | 'screen' | 'signIn'
+export const PHONE_TIERS: readonly PhoneTier[] = ['read', 'run', 'answer', 'screen', 'signIn']
 
 /**
  * What a paired device is. The person fixes it with the button they press at the desk; it travels in the code that
@@ -218,12 +218,12 @@ export class DeviceRegistry {
   }
 
   /**
-   * True once per secret, and only before it expires. Taking it is what uses the code: from then on it is spent,
-   * whatever the person answers or the desk refuses next.
+   * The code's id, once per secret and only before it expires; null otherwise. Taking it is what uses the code: from
+   * then on it is spent, whatever the person answers or the desk refuses next.
    */
-  takeOffer(secret: string, now: number, claim?: string): boolean {
+  takeOffer(secret: string, now: number, claim?: string): string | null {
     const taken = this.redeemOffer(secret, now, claim)
-    return taken !== null && taken !== 'wrong-kind'
+    return taken === null || taken === 'wrong-kind' ? null : taken.id
   }
 
   /**
@@ -236,7 +236,7 @@ export class DeviceRegistry {
    * the account's relay); and `device`, its id, when a device already paired here as another kind shows it. A kind
    * never changes after pairing: the device is removed first, then paired again.
    */
-  redeemOffer(secret: string, now: number, claim?: string, from: { readonly device?: string; readonly nearby?: boolean } = {}): { readonly kind: DeviceKind } | 'wrong-kind' | null {
+  redeemOffer(secret: string, now: number, claim?: string, from: { readonly device?: string; readonly nearby?: boolean } = {}): { readonly id: string; readonly kind: DeviceKind } | 'wrong-kind' | null {
     this.#sweepOffers(now)
     let found: string | null = null
     for (const known of this.#offers.keys()) {
@@ -251,7 +251,7 @@ export class DeviceRegistry {
     this.#offers.delete(found)
     this.#spend(found, 'used')
     this.#used = [...this.#used, id].slice(-USED_OFFERS_KEPT)
-    return { kind }
+    return { id, kind }
   }
 
   /**

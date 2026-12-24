@@ -37,6 +37,8 @@ export interface Enrollment {
   readonly deviceId: string
   /** What the code it showed pairs, from the desk's own record of that code: never what the device said of itself. */
   readonly kind: DeviceKind
+  /** The pairing code it showed, by `PairingCode.id`. */
+  readonly code: string
 }
 
 export interface EndpointDeps {
@@ -326,7 +328,7 @@ export class PhoneEndpoint {
     // Waiting here is the point: the phone has shown a valid code, and a person decides whether it is theirs.
     this.#disarm()
     this.#confirming = true
-    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId, kind })
+    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId, kind, code: taken.id })
     this.#confirming = false
     if (this.closed) return
     if (tiers === null) return this.#refuse(CloseCode.UNAUTHORIZED, 'the person at the desk said no')

@@ -516,11 +516,12 @@ export class FakeRuntime implements AgentRuntime {
     }
   }
 
-  async login(method: string): Promise<LoginStart> {
+  async login(method: string, beforeStart?: () => void): Promise<LoginStart> {
     if (this.accountNeedsStart && !this.#started) {
       throw new Error('Cannot call account/login/start: fake runtime is starting')
     }
     if (!this.signInDriveable) throw new Error('fake runtime cannot sign in')
+    beforeStart?.()
     this.logins.push(method)
     return { type: 'browser', loginId: `login-${this.logins.length}`, url: 'https://fake.example/auth' }
   }
@@ -541,7 +542,8 @@ export class FakeRuntime implements AgentRuntime {
     })
   }
 
-  async submitLoginCode(loginId: string, code: string): Promise<void> {
+  async submitLoginCode(loginId: string, code: string, beforeSubmit?: () => void): Promise<void> {
+    beforeSubmit?.()
     if (this.refusePaste) throw new Error(this.refusePaste)
     this.pasted.push([loginId, code])
   }

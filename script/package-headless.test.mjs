@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -21,6 +21,7 @@ test('the archive carries none of the host\'s source, which is how a host knows 
   await put(join(host, 'dist/src/bin.js'), '')
   await put(join(host, 'src/bin.ts'), 'source')
   await put(join(fixture, 'packages/ui/dist/index.html'), 'interface')
+  await put(join(fixture, 'packages/cli/package.json'), JSON.stringify({ name: '@harnessdesk/cli', files: [] }))
   const dest = join(fixture, 'stage')
   await stageHeadless({ root: fixture, destination: dest, version: '1.2.3', target: 'linux-x64' })
   assert.equal(await readFile(join(dest, 'packages/server/dist/src/bin.js'), 'utf8'), '')
@@ -50,6 +51,7 @@ test('the headless staging tree contains UI and resolved production dependencies
   // An agent bridge the host runs by path, not as a dependency.
   await put(fixture, 'packages/claude-acp/package.json', JSON.stringify({ name: '@harnessdesk/claude-acp', type: 'module', files: ['dist'] }))
   await put(fixture, 'packages/claude-acp/dist/src/main.js', 'bridge')
+  await put(fixture, 'packages/cli/package.json', JSON.stringify({ name: '@harnessdesk/cli', files: [] }))
   await mkdir(join(host, 'node_modules/@harnessdesk'), { recursive: true })
   await symlink(dependency, join(host, 'node_modules/@harnessdesk/dep'))
   await stageHeadless({ root: fixture, destination: dest, version: '1.2.3', target: 'linux-arm64' })
@@ -77,6 +79,9 @@ test('the launcher keeps using the Node it was installed with when PATH has none
   await writeFile(join(host, 'package.json'), JSON.stringify({ name: '@harnessdesk/server', type: 'module', files: ['dist'] }))
   await writeFile(join(host, 'dist/src/bin.js'), 'console.log(process.execPath)')
   await writeFile(join(fixture, 'packages/ui/dist/index.html'), 'interface')
+  await mkdir(join(fixture, 'packages/cli/dist/src'), { recursive: true })
+  await writeFile(join(fixture, 'packages/cli/package.json'), JSON.stringify({ name: '@harnessdesk/cli', files: ['dist'] }))
+  await writeFile(join(fixture, 'packages/cli/dist/src/bin.js'), '')
   const dest = join(fixture, 'stage')
   await stageHeadless({ root: fixture, destination: dest, version: '1.2.3', target: here })
   // Only the install shell knows the version manager's folder. An SSH command does not.
@@ -95,6 +100,220 @@ test('the launcher keeps using the Node it was installed with when PATH has none
   // A Node that has since been removed falls back to PATH, and says so when there is none.
   await writeFile(join(dest, 'node-path'), join(fixture, 'gone') + '\n')
   assert.throws(() => execFileSync(launcher, ['status'], { env: bare, stdio: 'pipe' }), error => error.status === 69)
+})
+
+/** A host and a command in one fixture tree, each printing what it was started with. */
+const commandFixture = async (t, name) => {
+  const { stageHeadless } = await import('./package-headless.mjs')
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), name)))
+  t.after(() => rm(fixture, { recursive: true, force: true }))
+  const put = async (path, body) => {
+    await mkdir(dirname(join(fixture, path)), { recursive: true })
+    await writeFile(join(fixture, path), body)
+  }
+  const { bin, files } = JSON.parse(await readFile(new URL('../packages/cli/package.json', import.meta.url), 'utf8'))
+  await put('packages/server/package.json', JSON.stringify({ name: '@harnessdesk/server', type: 'module', files: ['dist'] }))
+  await put('packages/server/dist/src/bin.js', 'console.log("host")')
+  // The real command's entry and published files, so moving either fails here and not on a person's server.
+  await put('packages/cli/package.json', JSON.stringify({ name: '@harnessdesk/cli', type: 'module', files, bin }))
+  await put(join('packages/cli', bin.harnessdesk), 'console.log(JSON.stringify([process.env.HARNESSDESK_HOME, ...process.argv.slice(2)]))')
+  await put('packages/cli/src/bin.ts', 'source')
+  await put('packages/ui/dist/index.html', 'interface')
+  await put('home/keep', '')
+  const dest = join(fixture, 'stage'), home = join(fixture, 'home')
+  await stageHeadless({ root: fixture, destination: dest, version: '1.2.3', target: here })
+  const env = { HOME: home, PATH: `${dirname(process.execPath)}:/usr/bin:/bin` }
+  const install = () => execFileSync('/bin/sh', [join(dest, 'install.sh')], { env, encoding: 'utf8' })
+  return { dest, home, env, install, command: join(home, '.local/bin/harnessdesk') }
+}
+
+const supported = { skip: !['linux-x64', 'linux-arm64', 'darwin-arm64'].includes(here) }
+test('the archive installs the harnessdesk command beside the host, and it talks to the background host', supported, async t => {
+  const { dest, home, env, install, command } = await commandFixture(t, 'hd-command-test-')
+  await assert.rejects(readFile(join(dest, 'packages/cli/src/bin.ts')), { code: 'ENOENT' })
+  install()
+  const ask = extra => JSON.parse(execFileSync(command, ['sessions', '--json'], { env: { ...env, ...extra }, encoding: 'utf8' }))
+  // The host keeps a home of its own. Without this the command would look for the app's and find no desk.
+  assert.deepEqual(ask({}), [join(home, '.harnessdesk-host'), 'sessions', '--json'])
+  assert.deepEqual(ask({ HARNESSDESK_HOME: '/srv/desk' }), ['/srv/desk', 'sessions', '--json'])
+  assert.equal(execFileSync(join(home, '.local/bin/harnessdesk-host'), { env, encoding: 'utf8' }), 'host\n')
+  // Installing the same archive again changes nothing and still succeeds.
+  install()
+  assert.equal(await readlink(command), join(dest, 'bin/harnessdesk'))
+})
+
+test('installing the host leaves a harnessdesk command that is already there alone, and says so', supported, async t => {
+  const { home, env, install, command } = await commandFixture(t, 'hd-command-kept-')
+  await mkdir(dirname(command), { recursive: true })
+  await writeFile(command, 'theirs', { mode: 0o755 })
+  assert.match(install(), /harnessdesk is already there and was left alone/)
+  assert.equal(await readFile(command, 'utf8'), 'theirs')
+  assert.equal(execFileSync(join(home, '.local/bin/harnessdesk-host'), { env, encoding: 'utf8' }), 'host\n')
+})
+
+/** Two unpacked archives and one person's account; a host holds the data directory while `up` is there. */
+const replaceFixture = async t => {
+  const first = await commandFixture(t, 'hd-replace-')
+  const { home, env } = first
+  const older = first.dest, newer = join(dirname(older), 'newer'), up = join(home, 'up')
+  await cp(older, newer, { recursive: true, verbatimSymlinks: true })
+  for (const [archive, version] of [[older, '1.2.3'], [newer, '1.3.0']]) {
+    await writeFile(join(archive, 'packages/server/host-version'), version + '\n')
+    await writeFile(join(archive, 'packages/server/dist/src/bin.js'), `import { existsSync } from 'node:fs'
+if (process.argv[2] === '__can-start') process.exit(process.env.HARNESSDESK_HOME !== ${JSON.stringify(join(home, '.harnessdesk-host'))} ? 9 : existsSync(${JSON.stringify(up)}) ? 1 : 0)
+console.log(${JSON.stringify(version)})`)
+  }
+  const install = (archive, ...args) => spawnSync('/bin/sh', [join(archive, 'install.sh'), ...args], { env, encoding: 'utf8' })
+  const links = async () => [await readlink(join(home, '.local/bin/harnessdesk-host')), await readlink(join(home, '.local/bin/harnessdesk')).catch(() => null)]
+  const of = archive => [join(archive, 'bin/harnessdesk-host'), join(archive, 'bin/harnessdesk')]
+  await mkdir(join(home, '.harnessdesk-host'))
+  assert.equal(install(older).status, 0)
+  return { ...first, older, newer, up, install, links, of }
+}
+
+test('a second archive takes the place of the first only when asked, and can be put back', supported, async t => {
+  const { home, env, older, newer, install, links, of } = await replaceFixture(t)
+  const plain = install(newer)
+  assert.equal(plain.status, 1)
+  assert.match(plain.stderr, /1\.2\.3/)
+  assert.match(plain.stderr, /install\.sh" --replace/)
+  assert.deepEqual(await links(), of(older))
+  const replaced = install(newer, '--replace')
+  assert.equal(replaced.status, 0, replaced.stderr)
+  assert.match(replaced.stdout, /Host 1\.2\.3 was replaced with 1\.3\.0/)
+  // Said before the new host first starts, which is the last moment the copy is worth anything. It is run as printed,
+  // on a data directory that is a link, and a second time: neither may end up inside the first copy.
+  const data = join(home, '.harnessdesk-host')
+  await rename(data, join(home, 'disk'))
+  await symlink(join(home, 'disk'), data)
+  await chmod(join(home, 'disk'), 0o700)
+  await writeFile(join(data, 'kept'), 'work')
+  const copy = /mkdir -m 700 .*/.exec(replaced.stdout)?.[0] ?? ''
+  assert.match(copy, /\.harnessdesk-host\.before-1\.3\.0-\d{8}-\d{6}"$/)
+  execFileSync('/bin/sh', ['-c', copy], { env })
+  const made = /"([^"]*)"$/.exec(copy)[1]
+  assert.equal((await lstat(made)).isSymbolicLink(), false)
+  assert.equal((await lstat(made)).mode & 0o777, 0o700)
+  assert.deepEqual(await readdir(made), ['kept'])
+  assert.throws(() => execFileSync('/bin/sh', ['-c', copy], { env, stdio: 'pipe' }))
+  assert.deepEqual(await readdir(made), ['kept'])
+  assert.deepEqual(await links(), of(newer))
+  assert.equal(execFileSync(join(home, '.local/bin/harnessdesk-host'), { env, encoding: 'utf8' }), '1.3.0\n')
+  assert.deepEqual((await readdir(join(home, '.local/bin'))).sort(), ['harnessdesk', 'harnessdesk-host'])
+  assert.equal(install(older, '--replace').status, 0)
+  assert.deepEqual(await links(), of(older))
+})
+
+test('a host that is running is never replaced, because stopping it ends its work', supported, async t => {
+  const { older, newer, up, install, links, of } = await replaceFixture(t)
+  await writeFile(up, '')
+  const refused = install(newer, '--replace')
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /Nothing was changed/)
+  assert.match(refused.stderr, /harnessdesk-host stop/)
+  assert.deepEqual(await links(), of(older))
+})
+
+test('an archive that cannot run here never takes the place of one that can', supported, async t => {
+  const { older, newer, install, links, of } = await replaceFixture(t)
+  await writeFile(join(newer, 'packages/server/dist/src/bin.js'), 'process.exit(9)')
+  assert.notEqual(install(newer, '--replace').status, 0)
+  assert.deepEqual(await links(), of(older))
+  // Half an archive: the entry answers, and what a host needs next is not there.
+  await cp(join(older, 'packages/server/dist'), join(newer, 'packages/server/dist'), { recursive: true })
+  for (const part of ['packages/ui/dist/index.html', 'packages/cli/dist', 'packages/server/host-version']) {
+    await rename(join(newer, part), join(newer, 'part'))
+    const refused = install(newer, '--replace')
+    assert.equal(refused.status, 1, part)
+    assert.match(refused.stderr, /not complete/)
+    await rename(join(newer, 'part'), join(newer, part))
+  }
+  assert.deepEqual(await links(), of(older))
+  await writeFile(join(newer, 'target'), 'another-machine\n')
+  assert.notEqual(install(newer, '--replace').status, 0)
+  assert.deepEqual(await links(), of(older))
+})
+
+test('replacing leaves commands that are not this product alone, and mends a link to a removed archive', supported, async t => {
+  const { home, older, newer, install, links, of } = await replaceFixture(t)
+  const host = join(home, '.local/bin/harnessdesk-host'), command = join(home, '.local/bin/harnessdesk')
+  await rm(command)
+  await writeFile(command, 'theirs')
+  const kept = install(newer, '--replace')
+  assert.equal(kept.status, 0, kept.stderr)
+  assert.match(kept.stdout, /harnessdesk is already there and was left alone/)
+  assert.equal(await readFile(command, 'utf8'), 'theirs')
+  // The archive in use was deleted by hand: nothing can be running from its launcher, so there is nothing to ask it.
+  await rm(newer, { recursive: true })
+  assert.equal(install(older).status, 1)
+  assert.equal(install(older, '--replace').status, 0)
+  assert.equal(await readlink(host), of(older)[0])
+  await rm(host)
+  await writeFile(host, 'theirs')
+  for (const args of [[], ['--replace']]) {
+    const refused = install(older, ...args)
+    assert.equal(refused.status, 1)
+    assert.match(refused.stderr, /is not a HarnessDesk host launcher/)
+    assert.equal(await readFile(host, 'utf8'), 'theirs')
+  }
+  assert.equal(install(older, '--force').status, 2)
+  // Another program, and one that only has the same name and folder.
+  const namesake = join(home, 'elsewhere/bin/harnessdesk-host')
+  await mkdir(dirname(namesake), { recursive: true })
+  await writeFile(namesake, 'theirs', { mode: 0o755 })
+  for (const theirs of ['/usr/bin/true', namesake]) {
+    await rm(host)
+    await symlink(theirs, host)
+    assert.equal(install(older, '--replace').status, 1)
+    assert.equal(await readlink(host), theirs)
+  }
+})
+
+test('replacing asks for the data directory of the host that starts by itself', supported, async t => {
+  const { home, env, older, newer, links, of } = await replaceFixture(t)
+  const unit = join(home, '.config/systemd/user/harnessdesk-host.service')
+  await mkdir(dirname(unit), { recursive: true })
+  await writeFile(unit, '[Service]\nEnvironment="HARNESSDESK_HOME=/srv/my desk"\n')
+  const install = extra => spawnSync('/bin/sh', [join(newer, 'install.sh'), '--replace'], { env: { ...env, ...extra }, encoding: 'utf8' })
+  const refused = install({})
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /HARNESSDESK_HOME="\/srv\/my desk" sh /)
+  assert.deepEqual(await links(), of(older))
+  // The fixture's host is only in the default directory, so it answers 9 for any other: this one gets as far as asking.
+  const other = join(home, 'my desk')
+  await mkdir(other)
+  await writeFile(unit, `[Service]\nEnvironment="HARNESSDESK_HOME=${other}"\n`)
+  assert.match(install({ HARNESSDESK_HOME: `${other}//` }).stderr, /Nothing was changed\. If a host is running/)
+  assert.deepEqual(await links(), of(older))
+  await writeFile(unit, `[Service]\nEnvironment="HARNESSDESK_HOME=${join(home, '.harnessdesk-host')}"\n`)
+  // Set but empty is not set: the default directory is asked about, not the folder the person stands in.
+  assert.equal(install({ HARNESSDESK_HOME: '' }).status, 0)
+  assert.deepEqual(await links(), of(newer))
+})
+
+test('a file that has the name of the installer\'s own is not removed', supported, async t => {
+  const { home, env, older, newer, links, of } = await replaceFixture(t)
+  for (const name of ['harnessdesk', 'harnessdesk-host']) {
+    const theirs = join(home, '.local/bin', name)
+    // `exec` keeps the process number the installer puts in the name.
+    const refused = spawnSync('/bin/sh', ['-c', `printf theirs > "${theirs}.$$"; exec /bin/sh "${join(newer, 'install.sh')}" --replace`], { env, encoding: 'utf8' })
+    assert.notEqual(refused.status, 0)
+    assert.equal(await readFile(`${theirs}.${refused.pid}`, 'utf8'), 'theirs')
+    assert.deepEqual(await links(), of(older))
+    await rm(`${theirs}.${refused.pid}`)
+    assert.deepEqual((await readdir(join(home, '.local/bin'))).sort(), ['harnessdesk', 'harnessdesk-host'])
+  }
+})
+
+test('replacing leaves a harnessdesk command that leads somewhere else alone', supported, async t => {
+  const { home, newer, install, links, of } = await replaceFixture(t)
+  const command = join(home, '.local/bin/harnessdesk')
+  await rm(command)
+  await symlink('/usr/bin/true', command)
+  const replaced = install(newer, '--replace')
+  assert.equal(replaced.status, 0, replaced.stderr)
+  assert.match(replaced.stdout, /harnessdesk is already there and was left alone/)
+  assert.deepEqual(await links(), [of(newer)[0], '/usr/bin/true'])
 })
 
 test('archives carry no metadata that other systems would warn about', async () => {

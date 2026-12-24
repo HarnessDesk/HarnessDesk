@@ -2695,6 +2695,7 @@ export class AcpRuntime implements AgentRuntime {
         signInMethods: methods(status.signInMethods, observed.signInMethods),
         ...(observed.refusal ? { refusal: observed.refusal } : {}),
         ...(accounts.length === 0 && (observed.unchecked || status.unchecked) ? { unchecked: true } : {}),
+        ...(accounts.length === 0 && freshRefusal ? { unasked: true } : {}),
       }
     }
     const observed = await this.#observedAccount(keyAccounts.length > 0, background)
@@ -2792,15 +2793,20 @@ export class AcpRuntime implements AgentRuntime {
 
   loginRequiresStart(method: string): boolean { return method.startsWith(ACP_METHOD) }
 
-  async login(method: string): Promise<LoginStart> {
+  async login(method: string, beforeStart?: () => void): Promise<LoginStart> {
     const commands = this.#config.accountDependsOnLaunch ? await this.#resolveAccountAction() : this.#accountCommands()
     if (this.isUnifiedGrok && method.startsWith(ACP_METHOD) && !this.#declaredMethods().some(one => one.id === method)) {
       throw new Error('The agent has not advertised this sign-in method.')
     }
-    if (method.startsWith(ACP_METHOD)) return this.#authenticateOverAcp(method.slice(ACP_METHOD.length))
+    if (method.startsWith(ACP_METHOD)) {
+      beforeStart?.()
+      return this.#authenticateOverAcp(method.slice(ACP_METHOD.length))
+    }
     if (!commands.login) throw new Error(`${this.#name} declares no sign-in command.`)
     const generation = this.#authGeneration
     let started: string | undefined
+    // After the lookup above, and the command is spawned in this same turn.
+    beforeStart?.()
     try {
       return await this.#cliAccount.login((id) => { started = id; this.#cliLoginGenerations.set(id, generation) }, commands.login)
     } catch (error) {
@@ -2888,8 +2894,9 @@ export class AcpRuntime implements AgentRuntime {
    * takes no input once sent, so only a flow the account commands started can
    * take one — and only when its login spec declared the prompt.
    */
-  async submitLoginCode(loginId: string, code: string): Promise<void> {
+  async submitLoginCode(loginId: string, code: string, beforeSubmit?: () => void): Promise<void> {
     if (this.#acpLogins.has(loginId) || !this.#account) throw new Error('This sign-in does not take a pasted code.')
+    beforeSubmit?.()
     await this.#account.submitCode(loginId, code)
   }
 

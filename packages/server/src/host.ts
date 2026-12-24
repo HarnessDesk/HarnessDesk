@@ -46,6 +46,7 @@ import { PendingConsent } from './consent/pending.js'
 import { ConsentGate } from './consent/gate.js'
 import { PhoneCards } from './phone-cards.js'
 import { PhoneNotes } from './phone-notes.js'
+import { PhoneSignIns } from './phone-signin.js'
 import { ConsentPolicy, consentProject } from './consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog } from './consent/store.js'
 import { LeadSlots } from './lead/slots.js'
@@ -73,6 +74,7 @@ import { SessionWorktrees } from './session-worktrees.js'
 import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
+import { startLogin } from './methods/runtimes.js'
 import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
@@ -302,6 +304,7 @@ import { PlanStore } from './usage/plan-store.js'
 import { suggestionFor } from './usage/plan-prices.js'
 import { planOverlay } from './usage/plan-merge.js'
 import { CredentialBroker, plainCipher, type CredentialCipher } from './credentials.js'
+import { accountCipher } from './host-key.js'
 import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
 import * as gitHistory from './git-history.js'
@@ -428,6 +431,9 @@ import { ownedResumePreparation } from './session-resume.js'
 
 /** Preferences that are a choice about this machine: a backup neither carries nor restores them. */
 const MACHINE_PREFERENCES: ReadonlySet<string> = new Set([ProposedApiSwitch.PREFERENCE, PluginReloadSwitch.PREFERENCE, PLUGIN_INDEX_PREFERENCE])
+
+/** What a backup leaves alone on a background host besides: its person opens it to phones on the machine itself, never by restoring a file. */
+const REACH_PREFERENCES: ReadonlySet<string> = new Set(['accountReachable'])
 
 /** The values an effort control has carried; a legacy pick on a vanished control with one is not a model. */
 const LEGACY_EFFORT_WORDS: ReadonlySet<string> = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
@@ -748,7 +754,8 @@ export interface HostOptions {
   /** Launch default only; an explicit saved feature choice takes precedence. */
   readonly leadEnabled?: boolean
   readonly mobileEnabled?: boolean
-  readonly mobileUnavailable?: boolean
+  /** A background host, with no window of its own. Restoring a backup never changes who can reach it. */
+  readonly headlessMachine?: boolean
   readonly phoneLink?: Omit<PhoneLinkOptions, 'home' | 'account'>
   /** Replaces the fixed provider destination for the Lead's model requests; tests script it, the app never sets it. */
   readonly leadMessagesTransport?: MessagesTransport
@@ -1023,7 +1030,7 @@ const READ_REST_MS = 60_000
 const READ_HELD_MAX = 3
 const LIVE_RUNTIME_METHODS = new Set<PropertyKey>([
   'createSession', 'resumeSession', 'forkSession', 'readSession', 'sourceOf', 'searchSessions', 'archiveSession',
-  'deleteSession', 'setOption', 'setSkillEnabled', 'login', 'cancelLogin', 'submitLoginCode',
+  'deleteSession', 'setOption', 'setSkillEnabled', 'login', 'submitLoginCode',
   'logout', 'refreshCatalog', 'checkInstallation', 'listHooks',
 ])
 const CACHED_RUNTIME_READ_METHODS = new Set<PropertyKey>([
@@ -1486,6 +1493,8 @@ export class Host {
   readonly #handleLives = new WeakMap<AgentSession, AbortController>()
   readonly #phoneCards: PhoneCards
   readonly #phoneNotes: PhoneNotes
+  /** This computer's agents, signed in from a paired phone (`phone-signin.ts`). */
+  readonly #phoneSignIns = this.#phoneSignInService()
   /** What each open conversation was told a plugin change did not bring it (`plugin-tools-notice.ts`). */
   readonly #pluginToolsTold = new PluginToolsTold()
   /** The look at open conversations a burst of plugin changes is waiting on. */
@@ -1631,7 +1640,7 @@ export class Host {
         if (state.problem) { this.#leadReady = false; this.#leadLifetime?.seal() }
         this.#push({ method: 'app/features/changed', params: state })
         void this.#intake.followingChanged().catch(() => {})
-      }, undefined, options.mobileUnavailable ? { mobile: 'Mobile is not available on this machine.' } : {})
+      })
     this.#leadEnabled = !this.#features.read().problem && this.#features.read().lead
     this.#unsubscribeChatRoots = this.#state.onChatRootsChanged(snapshot => {
       this.#push({ method: 'chats/rootsChanged', params: snapshot })
@@ -1676,7 +1685,7 @@ export class Host {
       }),
     })
     this.#harnessDeskAccount = new HarnessDeskAccount({
-      state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, staySignedInAt: options.accountStayCloudUrl, deskName: options.deskName,
+      state: this.#state, cipher: accountCipher(options.credentialCipher), cloudUrl: options.accountCloudUrl, staySignedInAt: options.accountStayCloudUrl, deskName: options.deskName,
       openExternal: options.accountOpenExternal,
       changed: (status) => {
         this.#sendAccount(status)
@@ -3704,6 +3713,9 @@ export class Host {
         if (key === 'accountIdentitySnapshot') {
           return () => this.#withRuntimeRead(target, () => Reflect.apply(member, target, []) as Promise<{ key: string; generation: number } | null>)
         }
+        // Ending a sign-in starts nothing. Its command can outlive the agent that started it, and is stopped whether or not
+        // that agent would come up again; a flow that lived in the agent ended with it.
+        if (key === 'cancelLogin') return (...args: unknown[]) => this.#withRuntimeActivity(target, async () => Reflect.apply(member, target, args) as unknown)
         if (LIVE_RUNTIME_METHODS.has(key)) {
           return (...args: unknown[]) => this.#withRuntimeActivity(target, async () => {
             if (key !== 'listHooks' && typeof args[0] === 'string') await this.#restingSessions.get(sessionKey(id, args[0]))
@@ -3840,6 +3852,7 @@ export class Host {
     const runtime = this.#runtimes.get(id)
     if (!runtime) return
     this.options.installs?.forget?.(String(id))
+    this.#phoneSignIns.agentRemoved(id)
     this.#invalidateDelegations(id)
     this.#settleHeld(id)
     this.#expireApprovals(id)
@@ -4576,6 +4589,8 @@ export class Host {
 
   #runtimeIsIdle(id: RuntimeId, includeReads = true): boolean {
     if ((this.#runtimeActivity.get(String(id)) ?? 0) > 0) return false
+    // A person is on the vendor's page, and the sign-in would go with the agent. It ends by itself (`SIGN_IN_WAIT_MS`).
+    if (this.#phoneSignIns.holds(id)) return false
     if (includeReads && (this.#runtimeReads.get(String(id)) ?? 0) > 0) return false
     if (this.registry.all().some((record) => record.runtime === id && (
       record.live !== null || record.running.size > 0 || record.approvals.size > 0 ||
@@ -5011,6 +5026,7 @@ export class Host {
     this.#flows.dispose()
     const jobsGone = this.#jobs.dispose()
     this.#phoneNotes.close()
+    this.#phoneSignIns.close()
     this.options.computer?.engine.dispose()
     try { this.#consultAuthority?.close() } catch { this.#consultAuthorityFailed = true }
     const featuresClosed = this.#features.close()
@@ -8577,6 +8593,7 @@ export class Host {
       commands: this.#commands,
       phoneCards: this.#phoneCards,
       phoneNotes: this.#phoneNotes,
+      phoneSignIns: this.#phoneSignIns,
       leadWakesRead: async () => (await this.#leadWindow()).readWakes(),
       leadChatControl: {
         reset: () => this.#resetChatControl(),
@@ -9840,6 +9857,8 @@ export class Host {
       }
       featureChoices = payload['choices']
     }
+    const headless = this.options.headlessMachine === true
+    if (headless) featureChoices = featureChoices.lead === undefined ? {} : { lead: featureChoices.lead }
     for (const feature of ['lead', 'mobile'] as const) {
       const enabled = featureChoices[feature]
       if (enabled !== undefined) await this.#features.set(feature, enabled)
@@ -9877,7 +9896,7 @@ export class Host {
     let preferences = featurePreferences
     const patch = Object.fromEntries(Object.entries(
       typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {},
-    ).filter(([key]) => !MACHINE_PREFERENCES.has(key)))
+    ).filter(([key]) => !MACHINE_PREFERENCES.has(key) && !(headless && REACH_PREFERENCES.has(key))))
     if (Object.keys(patch).length > 0) {
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()
@@ -16647,10 +16666,12 @@ export class Host {
           this.#logger.warn('the limits of a conversation could not be held again after its turn ended', { runtime: String(runtime), session: String(event.sessionId), error: describeError(error) }))
       }
     }
+    if (event.type === 'account/loginCompleted') outgoing = this.#phoneSignIns.forOthers(runtime, event)
     const bodyEvent = event.type === 'session/started' || event.type.startsWith('turn/') || event.type.startsWith('item/') || event.type === 'notice' || event.type === 'error'
     if (record?.transcriptIncomplete && bodyEvent) this.#invalidateTranscriptCache(record)
     else this.#push({ method: 'event', params: { runtime, event: outgoing, ...(record ? { transcriptFence: { epoch: this.#transcriptEpoch, generation: record.bodyGeneration, revision: record.bodyRevision } } : {}) } })
     if (record && !record.transcriptIncomplete && event.type !== 'item/delta') this.#saveRecoveredTranscript(record)
+    if (event.type === 'account/loginCompleted' || event.type === 'account/loginAwaitsCode' || event.type === 'account/changed') this.#phoneSignIns.observe(runtime, event)
     // A sign-in that landed on an identity another account already holds did
     // not add an account. Checked after the event has gone out, so the screen
     // that started the flow sees it succeed — which it did — before the row it
@@ -18567,16 +18588,75 @@ export class Host {
       },
     })
   }
+
+  /** Whether this agent wants a sign-in, from its latest account read or a usage read its service refused. */
+  #needsSignIn(id: RuntimeId): boolean {
+    const account = this.#runtimeCache.get(String(id)).account
+    const required = this.#signInRequired.get(id)
+    if (required ?? (account && !account.unchecked && !account.accounts.length &&
+      !!(account.signInMethods.length || account.signInFlows?.length || account.refusal))) return true
+    return required !== false && this.#usageService.cached(id)?.error?.needsSignIn === true
+  }
+
+  /**
+   * An agent's name for a phone that signs agents in. A second account may carry a name a person typed for it, which
+   * says whose it is, and nothing tells that name from one the desk gave; that phone is told the agent and which of its
+   * accounts this is.
+   */
+  #nameWithoutAccount(info: RuntimeInfo): string {
+    const slot = this.options.accounts?.slotOf(info)
+    if (!slot?.removable || !slot.asksName) return info.presentation.name
+    const original = this.#runtimes.get(slot.agent)
+    const agent = original ? this.#infoOf(original).presentation.name : 'Agent'
+    const accounts = [...this.#runtimes.values()].map(one => one.info).filter(one => this.options.accounts?.slotOf(one)?.agent === slot.agent)
+    return `${agent} (account ${accounts.findIndex(one => one.id === info.id) + 1})`
+  }
+
+  /** Reaches the agents only through the calls the window makes, so a phone's sign-in is the same sign-in. */
+  #phoneSignInService(): PhoneSignIns {
+    return new PhoneSignIns({
+      runtimes: () => this.#disposed ? [] : [...this.#runtimes.values()].map(runtime => {
+        const info = this.#infoOf(runtime)
+        const health = runtime.health()
+        const command = info.presentation.signIn?.command ?? info.install?.signIn?.terminal
+        return {
+          runtime: info.id, name: this.#nameWithoutAccount(info), ...brandKeyField(brandForRuntime(info)),
+          tracked: info.capabilities.account !== false, drivable: !!runtime.login && !!runtime.cancelLogin,
+          unavailable: health.state === 'unavailable' && health.reason !== 'unknown', resting: health.state === 'idle',
+          ...(command ? { command } : {}),
+        }
+      }),
+      account: runtime => this.call('runtime/account', { runtime }),
+      needsSignIn: runtime => this.#needsSignIn(runtime),
+      ensureStarted: async runtime => {
+        const target = this.#runtimes.get(runtime)
+        if (target) await this.#ensureStarted(target)
+      },
+      login: async (runtime, method, check) => {
+        const target = this.#runtime({ runtime })
+        const start = await startLogin(this.#context, target, method, check)
+        // Ended where it was started: another agent may answer to this id by then.
+        return { start, stop: async () => target.cancelLogin?.(start.loginId) }
+      },
+      submitCode: async (runtime, loginId, code, check) => {
+        const target = this.#runtime({ runtime })
+        if (!target.submitLoginCode) throw new Error('This sign-in does not take a pasted code.')
+        // Here for an adapter that does not look itself, and again where one hands the code over.
+        await this.#ensureStarted(target)
+        check()
+        await target.submitLoginCode(loginId, code, check)
+      },
+      log: (message, fields) => this.#logger.info(message, fields),
+    })
+  }
+
   /** The phone's snapshot, conversation and approval answers, built on first use over the same planes. */
   #phoneWorkView(): PhoneWork {
     // Phone snapshots have their own lifetime, but each Lead-backed projection
     // must join the current Lead owner before touching it and stay until done.
     const readLead = async <T>(read: () => Promise<T>): Promise<T | null> => await this.#leadLifetime?.run(read) ?? null
     const agentProblem = (id: RuntimeId) => {
-      const account = this.#runtimeCache.get(String(id)).account
-      const requiresLogin = this.#signInRequired.get(id) ?? (account && !account.unchecked && !account.accounts.length &&
-        !!(account.signInMethods.length || account.signInFlows?.length || account.refusal))
-      if (requiresLogin || (this.#signInRequired.get(id) !== false && this.#usageService.cached(id)?.error?.needsSignIn)) return 'Sign in on the computer.'
+      if (this.#needsSignIn(id)) return 'Sign in on the computer.'
       const health = this.#runtimes.get(id)?.health()
       if (!health || (health.state === 'unavailable' && health.reason !== 'unknown')) return 'Unavailable on the computer.'
       return modelsUnavailable(id)
@@ -18923,9 +19003,11 @@ export class Host {
     const unsubscribe = control.onChange(() => { this.#push({ method: 'phone/changed', params: control.state() }); this.assistants.follow(control); this.#deviceKindsMoved() })
     this.#phoneUnsubscribe = unsubscribe
     const detachScreen = this.options.phoneScreen?.attach(control.screen)
+    const detachSignIns = this.#phoneSignIns.attach(control.signIns)
     return () => {
       unsubscribe()
       detachScreen?.()
+      detachSignIns()
       if (this.#phoneLink !== control) return
       // What the link held is what the saved list holds: kept, so the account's list reads the same with Mobile off.
       try { this.#savedDeviceKinds = deviceKindsOf(control.state().devices) } catch { /* the link is gone; the saved list is read when next needed */ }

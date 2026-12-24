@@ -180,34 +180,35 @@ describe('the device file', () => {
 
   test('a code keeps its kind beside its secret, and a wrong claim leaves the code good for the right device', async () => {
     const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    const took = (taken: ReturnType<DeviceRegistry['redeemOffer']>) => taken === null || taken === 'wrong-kind' ? taken : taken.kind
     const forBrowser = b64u(registry.issueOffer(1000, 10, 'browser').secret)
     assert.equal(registry.redeemOffer(forBrowser, 20, 'phone'), 'wrong-kind')
-    assert.equal(registry.takeOffer(forBrowser, 20, 'phone'), false)
+    assert.equal(registry.takeOffer(forBrowser, 20, 'phone'), null)
     assert.deepEqual(registry.usedOffers, [], 'not spent by the wrong device')
-    assert.deepEqual(registry.redeemOffer(forBrowser, 21, 'browser'), { kind: 'browser' })
+    assert.equal(took(registry.redeemOffer(forBrowser, 21, 'browser')), 'browser')
     assert.equal(registry.redeemOffer(forBrowser, 22, 'browser'), null, 'spent once')
     // A device that says nothing takes the code's kind; a code made with no kind is a phone's, as before.
-    assert.deepEqual(registry.redeemOffer(b64u(registry.issueOffer(1000, 30, 'browser').secret), 31), { kind: 'browser' })
-    assert.deepEqual(registry.redeemOffer(b64u(registry.issueOffer(1000, 40).secret), 41), { kind: 'phone' })
+    assert.equal(took(registry.redeemOffer(b64u(registry.issueOffer(1000, 30, 'browser').secret), 31)), 'browser')
+    assert.equal(took(registry.redeemOffer(b64u(registry.issueOffer(1000, 40).secret), 41)), 'phone')
     // On this network only a phone pairs: a browser's code shown there is turned away, unspent, whatever is claimed.
     const nearby = b64u(registry.issueOffer(1000, 42, 'browser').secret)
     assert.equal(registry.redeemOffer(nearby, 43, 'browser', { nearby: true }), 'wrong-kind')
     assert.equal(registry.redeemOffer(nearby, 43, undefined, { nearby: true }), 'wrong-kind')
-    assert.deepEqual(registry.redeemOffer(b64u(registry.issueOffer(1000, 44, 'phone').secret), 45, undefined, { nearby: true }), { kind: 'phone' })
+    assert.equal(took(registry.redeemOffer(b64u(registry.issueOffer(1000, 44, 'phone').secret), 45, undefined, { nearby: true })), 'phone')
     // A kind never changes after pairing: a device paired as one kind cannot take a code of another, and can take its own.
     await registry.add(phone('a'))
     await registry.add(aBrowser('b'))
     const again = b64u(registry.issueOffer(1000, 46, 'browser').secret)
     assert.equal(registry.redeemOffer(again, 47, undefined, { device: phone('a').id }), 'wrong-kind', 'a paired phone is not made a browser')
-    assert.deepEqual(registry.redeemOffer(again, 47, undefined, { device: aBrowser('b').id }), { kind: 'browser' }, 'the same browser pairs again')
+    assert.equal(took(registry.redeemOffer(again, 47, undefined, { device: aBrowser('b').id })), 'browser', 'the same browser pairs again')
     const forPhone = b64u(registry.issueOffer(1000, 48, 'phone').secret)
     assert.equal(registry.redeemOffer(forPhone, 49, 'phone', { device: aBrowser('b').id }), 'wrong-kind', 'a paired browser is not made a phone')
-    assert.deepEqual(registry.redeemOffer(forPhone, 49, undefined, { device: phone('a').id }), { kind: 'phone' })
+    assert.equal(took(registry.redeemOffer(forPhone, 49, undefined, { device: phone('a').id })), 'phone')
     // One live code at a time, across kinds: either retires the other.
     const first = registry.issueOffer(1000, 50, 'phone')
     assert.equal(registry.issueOffer(1000, 51, 'browser').replaced, 1)
     assert.deepEqual(registry.replacedOffers.slice(-1), [first.id])
-    assert.equal(registry.takeOffer(b64u(first.secret), 52), false)
+    assert.equal(registry.takeOffer(b64u(first.secret), 52), null)
     const second = registry.issueOffer(1000, 53, 'browser')
     assert.equal(registry.issueOffer(1000, 54, 'phone').replaced, 1)
     assert.deepEqual(registry.replacedOffers.slice(-1), [second.id])
@@ -216,7 +217,7 @@ describe('the device file', () => {
     for (const claim of ['phone', 'browser']) assert.equal(registry.redeemOffer(b64u(third.secret), 56, claim), 'wrong-kind', claim)
     assert.equal(registry.redeemOffer(b64u(third.secret), 56, 'assistant', { nearby: true }), 'wrong-kind')
     assert.equal(registry.redeemOffer(b64u(third.secret), 56, undefined, { device: aBrowser('b').id }), 'wrong-kind', 'a paired browser is not made an assistant')
-    assert.deepEqual(registry.redeemOffer(b64u(third.secret), 57, 'assistant'), { kind: 'assistant' })
+    assert.equal(took(registry.redeemOffer(b64u(third.secret), 57, 'assistant')), 'assistant')
   })
 })
 

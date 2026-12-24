@@ -155,6 +155,14 @@ const UNREACHED = {
     'likewise — the native phone reads the notes plugins sent it and its own mutes; the desk has no list of notes',
   'phone/cards/mute':
     'likewise — a phone mutes a plugin\'s notes for itself only; the window sends no notes to mute',
+  'phone/signin/list':
+    'the native phone lists which agents need a sign-in (docs/phone-sign-in.md); the window reads each agent\'s account through runtime/account',
+  'phone/signin/start':
+    'likewise — a phone the person allowed starts an agent\'s own sign-in here; the window calls runtime/login, which this calls',
+  'phone/signin/code':
+    'likewise — the phone hands back the code the vendor\'s page showed; the window calls runtime/login/code',
+  'phone/signin/cancel':
+    'likewise — the phone ends the sign-in it started; the window calls runtime/login/cancel',
   'screen/windows':
     'likewise — a paired phone with Use apps lists the desk\'s windows here (docs/phone-screen.md); the window reaches only screen/state, the switch and an id-less screen/stop',
   'screen/apps':

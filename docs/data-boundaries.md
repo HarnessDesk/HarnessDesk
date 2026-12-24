@@ -111,7 +111,9 @@ backup import can replace it. Explicit Lead and Mobile choices live in
 travel only when the person exports a backup: the optional `features` sidecar
 contains acknowledged partial booleans, never launch defaults, pending intents,
 repair markers, provider keys or phone identities. Unknown or transitioning
-choices are omitted. Import validates the sidecar before any writes and applies
+choices are omitted. A background host leaves its own Mobile choice, and whether
+its account can be reached, as they are when a backup is restored onto it.
+Import validates the sidecar before any writes and applies
 choices through the live host lifecycle, so restoring an explicit On may open
 the corresponding lane below. Feature controls are desktop-only; phones and
 agent tools cannot change them. Local phone access adds a
@@ -327,6 +329,10 @@ removing a saved machine or quitting closes the connection.
 
 Settings › Mobile › Enable Mobile enables a LAN WebSocket listener.
 `HARNESSDESK_PHONE_LINK=1` is only the default for a desk with no explicit choice.
+A background host has no window, so `harnessdesk-host phone on` enables the same
+listener and `harnessdesk-host phone pair` shows the code and asks its person
+before a phone is let in. Those commands reach the host over loopback with the
+launch token from its owner-only state file, and draw the code locally.
 Settings › Mobile
 issues a code containing the desk's public key, local endpoints and an
 enrollment secret that works once for ten minutes. The phone proves its key;
@@ -521,6 +527,33 @@ may add Run, role, card and optional Team ids. They carry no project path,
 full log or artifact bytes. See the [wire contract](../packages/phone-link/lead.md#flow-questions-and-jobs).
 
 The same plugins can send the person a note (`ctx.notify`, the `notify` proposal; `docs/phone-cards.md`). A note is its plugin's manifest id and name, a title of one line (at most 120 characters, scrubbed as card text is), the name of one of the plugin's cards or none, when it was sent, and for a summary how many notes it stands for. The desk sends at most three of a plugin's notes an hour and folds the rest into one summary when the hour is up. It keeps the newest 50 notes in memory only and drops a plugin's notes when the plugin stops or is removed. With Read, a phone reads its notes (`phone/cards/notes`, named with the calling phone the same way as `phone/alerts/read`) and mutes or unmutes a plugin for itself (`phone/cards/mute`); the desk keeps each phone's mutes, the phone's device id and the plugin ids it muted, in `phone-cards/mutes.json` in its home, and drops a phone's entry when the phone is removed. When a note is sent or goes, or a mute changes, the desk sends the topic `notes` (read tier) with `{ v: 1 }` and nothing else. A note is pushed to each account-linked phone that has not muted its plugin, sealed like the desk's other pushes (see the account section). The workspace snapshot also carries up to two of the desk's running or queued plugin jobs as Live Activity rows, from plugins allowed **Show cards on your phone**: each job's plugin id and name, its id, its title (scrubbed, at most 80 characters), queued or running, how far along it is in hundredths, and its progress message (scrubbed, at most 40 characters), with a count of the rest.
+
+### Signing agents in from a phone
+
+Off for every phone until its person allows it for that phone
+(`harnessdesk-host phone sign-ins <id> on`). It is a permission of its own,
+`signIn`, and no default or other permission includes it.
+
+A phone with it receives, over its end-to-end encrypted session, each agent's id,
+name and brand, whether it is signed in, the ways a phone can finish, and for the
+rest the command to run on the computer. It never receives an account name,
+address or plan. The phone that starts a sign-in, and only that phone, also
+receives the vendor's page and the code to type, and may send back the code the
+page showed. Other phones with the permission hear that the agent is busy. The
+topic `signIns` carries `{ v: 1 }` and nothing else.
+
+The agent's own tool on this computer makes the sign-in and talks to its vendor
+as it does for any other sign-in. The phone's browser opens the vendor's page
+directly. What the sign-in makes stays where the agent keeps it on this computer
+and is never sent to a phone or to another computer. This path adds no request of
+HarnessDesk's own; an agent signed in from a phone is then used as one signed in
+at the desk is.
+
+The page and the code are kept in memory until the sign-in ends, at most fifteen
+minutes, and how it ended for ten more. They are in no file, log or notification.
+The host log records when a phone sign-in started and ended, with the phone's
+device id, the agent, the way and the outcome. The full contract is
+[phone-sign-in.md](phone-sign-in.md).
 
 ### Optional phone use of this computer's apps
 
@@ -1091,7 +1124,15 @@ agent credential or project path is sent through this lane (the names, goals and
 read are the one thing apart: [below](#an-assistant-connected-through-your-account--only-after-you-make-its-code-and-press-allow)); a push to a linked phone travels sealed, as described
 below, and the service cannot read it.
 
-The desktop host's complete account request inventory is below. Paths are
+The desk key, session and cached account data are sealed on this computer: by the
+system keystore for the desktop, and for a background host by a key made from the
+passphrase its person types at `harnessdesk-host start --unlock`. That key and the
+passphrase stay in the host's memory and are sent nowhere; `host-key.json` in the
+host's data directory holds a salt and a check value. A background host started
+without the passphrase makes no account request at all. `harnessdesk-host account …`
+asks for the same operations as Settings › Account and adds none.
+
+The host's complete account request inventory is below. Paths are
 relative to that origin. JSON requests carry
 `Content-Type: application/json`; authenticated rows carry the renewable desk
 token as `Authorization: Bearer …`. Host JSON requests have a ten-second deadline; picture downloads have a
@@ -1286,6 +1327,52 @@ Permissions, when the account ends its link, or when this computer signs out.
 Signing in does not enable hosted execution or work synchronization, and opens
 no relay connection until Reachable from your phone is turned on. Local phone
 pairing and agent/provider connections have their own boundaries above.
+
+## Planned, not built yet: a sealed list of recent Runs
+
+**The app does not do this today.** It has no switch for it and sends nothing,
+and our service has no place to keep it. Only the format exists, in
+`packages/crypto/src/page.ts`, and nothing uses it. This section says what the
+list will be allowed to hold, before anyone builds the rest.
+
+**What it is for:** reading on your phone how the last Runs went while the
+computer is off. It will be off until you turn it on, with a switch of its own,
+and will need a signed-in HarnessDesk account with Reachable from your phone on.
+
+**What it will hold:** the format's version, the time it was made and, for at
+most 50 Runs that ended or changed in the 30 days before that: the Run's id,
+title (at most 80 characters) and project name (at most 60, never its path); its
+state, start and end; why it ended, from a fixed list of reasons; how many checks
+passed, failed or did not run; how many reviews approved or asked for changes;
+and whether it waits on you. A title is free text and holds whatever was typed
+into it. Nothing else will be in it: no conversation, code, diff, output, file
+name, path, branch, account, cost or model name.
+
+| Request | What it will carry | When |
+| --- | --- | --- |
+| Write the list | The desk's token and the sealed list | When a Run ends or its state changes, at most every five minutes; at once after a phone is paired or removed |
+| Read the list, from a phone | An authorization for that phone, that computer and that account, checked against the live link | When the phone shows a computer that is not connected |
+| Delete the list | The desk's token | When the switch is turned off, repeated until the service confirms |
+
+**Who will be able to open it:** only phones paired with that computer, allowed to
+read there and linked to the same account. The computer will seal each list under
+a new key, seal that key separately for each of those phones, and sign the whole.
+Our service will hold no key that opens it, and cannot recover it for you: the
+original is on your computer. A browser or an assistant will never be given a key.
+
+**What our service will see:** which computer has a list and which account it
+belongs to; which phones it is for, with a key number for each; the format's
+version and a counter, so how many lists were made; which of four padded sizes it
+is; and when it is written, read and deleted, and from which address. The service
+could hold back a new list, so the phone will always show when the list was made.
+
+**Retention:** one list per computer, replaced each time. It will be deleted when
+you turn the switch off, remove the computer or delete the account. 30 days after
+it was written it will no longer be served, and then it will be deleted, so a Run
+on it can be up to 60 days old. Signing out everywhere will not delete it, but
+your phones cannot fetch it until they sign in again. The computer will say it is
+deleted only when the service answers that there is none. A phone you removed can
+still open the lists made for it before that.
 
 ## Local provenance
 

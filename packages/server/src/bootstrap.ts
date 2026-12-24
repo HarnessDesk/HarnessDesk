@@ -862,9 +862,10 @@ export const createDefaultHost = (
       defaultDevice,
       showFrame: udid => iosEngine.frame(udid),
       tapFrame: (udid, x, y, frameId) => iosEngine.tapFrame(udid, x, y, frameId),
-    } } : { mobileUnavailable: true }),
+    } } : {}),
     leadEnabled: options.leadEnabled === true,
     mobileEnabled: options.mobileEnabled === true,
+    headlessMachine: options.headlessMachine === true,
     ...(options.phoneLink ? { phoneLink: options.phoneLink } : {}),
     ...(options.leadMessagesTransport ? { leadMessagesTransport: options.leadMessagesTransport } : {}),
     ...(options.leadRuntimes ? { leadRuntimes: options.leadRuntimes } : {}),
@@ -886,8 +887,8 @@ export const createDefaultHost = (
     ...(process.env['HARNESSDESK_CATALOG_REFRESH_MINUTES'] !== undefined
       ? { catalogRefreshMs: Math.max(0, Number(process.env['HARNESSDESK_CATALOG_REFRESH_MINUTES']) || 0) * 60_000 }
       : {}),
-    ...(native ? (options.credentialCipher ? { credentialCipher: options.credentialCipher } : {})
-      : { credentialCipher: unavailableCipher }),
+    // A machine with no desktop never falls back to clear bytes: without a cipher of its own it stores nothing.
+    ...(options.credentialCipher ? { credentialCipher: options.credentialCipher } : native ? {} : { credentialCipher: unavailableCipher }),
     ...(options.accountOpenExternal ? { accountOpenExternal: options.accountOpenExternal } : {}),
     ...(options.accountCloudUrl ? { accountCloudUrl: options.accountCloudUrl } : {}),
     ...(options.accountStayCloudUrl ? { accountStayCloudUrl: options.accountStayCloudUrl } : {}),
