@@ -113,6 +113,14 @@ for (const surface of ['window', 'phone']) test(`person runs missing required ch
   }
 })
 
+/** A write already on its way may move the revision first; a person then presses Stop again on what they now see. */
+const personStop = async (rig: Awaited<ReturnType<typeof createLeadRig>>) => {
+  for (let attempt = 0; ; attempt += 1) {
+    try { return await rig.host.call('lead/stop', { expectedRevision: rig.journal.state.seq }) }
+    catch (error) { if ((error as { wireCode?: unknown }).wireCode !== 'lead-revision-stale' || attempt === 4) throw error }
+  }
+}
+
 test('a premature step 2 during review is cleanly refused and later starts without a person resume', async t => {
   const rig = await createLeadRig({ premature: true, holdWorkers: true }); t.after(() => rig.dispose())
   await rig.sendGoal(); await rig.waitFor(() => !!rig.pending('plan'), 'plan')
@@ -177,7 +185,7 @@ test('Stop goal stops only its owned live Flow and leaves worktrees and commits 
   const owned = [...rig.journal.state.runs]
   const paths = await rig.worktrees()
   const before = await Promise.all(paths.map(path => readFile(join(path, '.git'), 'utf8')))
-  const stopped = await rig.host.call('lead/stop', { expectedRevision: rig.journal.state.seq })
+  const stopped = await personStop(rig)
   await rig.settle()
   assert.equal(stopped.thread.state, 'stopped'); assert.equal(stopped.wayOut, null)
   assert.ok(owned.length > 0)
@@ -194,7 +202,7 @@ test('a new person Stop resolves an unresolved child hold after recording the pe
   const hold = rig.service.holdMentionExit()
   assert.ok(hold)
   try {
-    await rig.host.call('lead/stop', { expectedRevision: rig.journal.state.seq })
+    await personStop(rig)
     assert.equal(rig.journal.state.phase, 'stopped')
     assert.equal(rig.journal.state.stopEffectsPending, null)
     assert.ok((await rig.records()).some(record => record.type === 'stop' && !('from' in record)))
@@ -217,7 +225,7 @@ test('a fresh person Stop cleans up the one-shot protected Lead Team through the
   assert.equal(rig.host.flowsPlane.protectedMentionStop(owned.runId), true)
   const view = await rig.host.call('lead/thread/read', {})
   assert.equal(view.canStop, true)
-  await rig.host.call('lead/stop', { expectedRevision: rig.journal.state.seq })
+  await personStop(rig)
   await rig.settle()
   assert.equal(rig.host.flowsPlane.protectedMentionStop(owned.runId), false)
   assert.deepEqual(rig.host.flowsPlane.executionOf(owned.runId)?.end, { kind: 'stopped', by: 'person' })

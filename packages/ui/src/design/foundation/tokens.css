@@ -995,7 +995,7 @@ body {
   --hd-diagram-light-line: var(--hdp-static-grey-600);
   --hd-diagram-light-edge: var(--hdp-static-grey-300);
   --hd-code-edge: var(--hd-hairline);
-  --hd-code-radius: var(--hd-radius);
+  --hd-code-radius: var(--hd-plate-radius); /* desk: 10px → 12px, a code block takes the corner every card has */
   --hd-code-inset: var(--hd-space-3);
   --hd-code-text: var(--hd-text-xs);
   --hd-code-line: var(--hd-line-sm);
@@ -1370,9 +1370,13 @@ body {
   --hd-seg-trim: calc(var(--hd-seg-pad) * 2); /* Both edges let the track meet the row. */
   /* The cell's label is the small rung's, with the small rung's box. */
   --hd-seg-text: var(--hd-btn-text-sm);
-  /* A switcher is a 32px track of 30px cells; the cell's room is 12px a side. */
-  --hd-switcher-pad: 1px; /* desk: 2 → 1, with the cell 24 → 30 the track is 32 */
-  --hd-switcher-item-h: 30px; /* desk: 24 → 30 */
+  /* A switcher is a 32px track of 28px cells; the cell's room is 12px a side. */
+  --hd-switcher-pad: 2px; /* desk: 1px → 2px, the track's corner less this is the cell's, so the two curves share a centre */
+  --hd-switcher-item-h: 28px; /* desk: 30px → 28px, with the inset the track stays 32 */
+  /* Set per theme rather than with `light-dark()`: the build lowers that
+     function to variables only a `color-scheme` rule defines, and the app sets
+     the scheme from script, so the built app's open cell had no fill at all. */
+  --hd-switcher-selected-fill: var(--hd-background);
   --hd-switcher-item-inset: var(--hd-space-3); /* desk: 9 → 12 */
   --hd-tabs-h: 32px; /* desk: 26 → 32, the line tabs match the switcher */
   --hd-tabs-inset: var(--hd-space-3); /* desk: 8 → 12 */
@@ -1402,6 +1406,7 @@ body {
      the surface holds, so a filled footer covered it along the bottom. */
   --hd-surface-fill: var(--hd-popover);
   --hd-surface-radius: var(--hd-radius-xl); /* desk: 14px → 16px, the corner a menu has */
+  --hd-tooltip-radius: var(--hd-radius-md); /* desk: 6px → 8px, a tooltip takes a control's corner */
   --hd-surface-shadow: var(--hd-shadow-lg); /* desk: the inset hairline went → the surface draws its own border */
   --hd-scrim: var(--hdp-alias-bg-mask-1);
   --hd-scrim-strong: color-mix(in srgb, var(--hd-scrim), black 30%);
@@ -1436,6 +1441,7 @@ body {
  * prompted the measurement. That is the point of having had a token layer.
  */
 body[data-hd-dark-theme] {
+  --hd-switcher-selected-fill: color-mix(in srgb, var(--hd-muted) 85%, var(--hd-foreground));
   /* The light theme's two ink tiers are fixed greys (above), so the dark theme
      takes the palette's own theme-aware answer back: it already had three
      distinct tiers on a dark ground (231, 208, 177) and the darker step was
@@ -1619,13 +1625,12 @@ body[data-hd-interface='studio'][data-hd-dark-theme] {
   --hd-ring-muted: color-mix(in srgb, var(--hd-ring) 55%, transparent);
 }
 
-/* The Settings menu keeps the working sidebar's 32px rows, 1px apart, and the
-   control radius. Icon to label is the sidebar's own 8px, so a label starts
-   at 40 in every mode of the left column. */
+/* The Settings menu keeps the working sidebar's 32px rows and their corner,
+   1px apart. Icon to label is the sidebar's own 8px, so a label starts at 40
+   in every mode of the left column. */
 [data-left-settings] {
   --hd-left-row-h: 32px;
   --hd-left-row-gap: 1px;
-  --hd-nav-radius: var(--hd-radius-md);
 }
 
 /*
