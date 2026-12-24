@@ -204,7 +204,8 @@ export class Pages {
         this.#questions.set(key, gone)
         const owner = String(this.host.plugins().find((one) => one.identity.id === pluginId)?.instanceId)
         this.commands.run({ name, argument, owner, scope: {} }, gone.signal)
-          .then(({ ran }) => ran, (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }))
+          // Only a question that was asked is answered with true or false; a step that is Off refuses, as an error.
+          .then((outcome) => outcome.ran || outcome.asked ? outcome.ran : { error: outcome.refusal }, (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }))
           .then((outcome) => bridge.ran(guestId, id, outcome))
           .finally(() => this.#questions.delete(key))
       },

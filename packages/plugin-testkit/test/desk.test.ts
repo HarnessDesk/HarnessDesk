@@ -23,15 +23,22 @@ const started = async (t: TestContext, options: KitOptions = {}) => {
   return kit
 }
 
-/** The sample plugin with its manifest changed: the same code, granted something else. */
-const changed = async (t: TestContext, change: (manifest: { permissions: Record<string, unknown> } & Record<string, unknown>) => void): Promise<string> => {
+type Manifest = { permissions: Record<string, unknown> } & Record<string, unknown>
+
+/** The sample plugin with its manifest changed, and where a test needs it one piece of its code. */
+const changed = async (t: TestContext, change: (manifest: Manifest) => void, code?: readonly [from: string, to: string]): Promise<string> => {
   const folder = await mkdtemp(join(tmpdir(), 'hd-kit-sample-'))
   t.after(() => rm(folder, { recursive: true, force: true }))
   await cp(SAMPLE, folder, { recursive: true })
   const path = join(folder, 'harnessdesk.plugin.json')
-  const manifest = JSON.parse(await readFile(path, 'utf8')) as Parameters<typeof change>[0]
+  const manifest = JSON.parse(await readFile(path, 'utf8')) as Manifest
   change(manifest)
   await writeFile(path, JSON.stringify(manifest))
+  if (code) {
+    const source = await readFile(join(folder, 'index.js'), 'utf8')
+    assert.equal(source.split(code[0]).length, 2, 'the piece to change is there once')
+    await writeFile(join(folder, 'index.js'), source.replace(code[0], () => code[1]))
+  }
   return folder
 }
 
@@ -221,5 +228,88 @@ test('what the manifest leaves out stays refused, whatever the test scripts and 
   const page = await kit.page('sample')
   await assert.rejects(page.press(() => page.app.run('publish', 'the cut')), /Permission denied: appCommands/)
   assert.equal(kit.consent.asked.length, 0)
-  await assert.rejects(kit.page('other'), /./)
+  await assert.rejects(kit.page('other'), /It has no screen of its own/)
+})
+
+test('a step the manifest turns off, only observes or lets act is so for a button, and a page’s question is asked even then', async (t) => {
+  const publish = (step: object) => (manifest: Manifest) => { manifest['actions'] = [{ id: 'publish', sentence: 'Publish {build}', ...step }] }
+  for (const [step, name] of [[{ undoable: false, default: 'off' }, 'Off'], [{ undoable: true, default: 'observe' }, 'Observe']] as const) {
+    const kit = await startKit({ consent: 'yes' })
+    try {
+      await kit.load(await changed(t, publish(step)))
+      const refusal = `This step is set to ${name} in this project.`
+      assert.deepEqual(await kit.press('Publish'), { ran: false, refusal })
+      const page = await kit.page('sample')
+      // Not `false`: that is the person's no, and nobody was asked.
+      await assert.rejects(page.press(() => page.app.run('publish', 'the cut')), new RegExp(refusal))
+      assert.equal(kit.consent.asked.length, 0)
+    } finally {
+      await kit.dispose()
+    }
+  }
+
+  const kit = await started(t, { consent: 'no' })
+  await kit.load(await changed(t, publish({ undoable: true, fromNowOn: true, default: 'act' })))
+  assert.deepEqual(await kit.press('Publish'), { ran: true })
+  assert.equal(kit.consent.asked.length, 0)
+  const page = await kit.page('sample')
+  assert.equal(await page.press(() => page.app.run('publish', 'the cut')), false)
+  assert.equal(kit.consent.asked.length, 1)
+})
+
+test('a question closes with its plugin, and an answer that never comes does not hold the button', async (t) => {
+  let asked = (): void => {}
+  const question = new Promise<void>((resolve) => { asked = resolve })
+  const kit = await started(t, { consent: () => { asked(); return new Promise(() => {}) } })
+  await kit.load(SAMPLE)
+  const pressed = kit.press('Publish')
+  await question
+  await kit.host.setEnabled('sample', false)
+  assert.deepEqual(await pressed, { ran: false, refusal: 'The question closed before it was answered.' })
+})
+
+test('a button is pressed only where its panel shows, and with what the desk would take from it', async (t) => {
+  const kit = await started(t)
+  await kit.load(await changed(t, () => {}, ["      label: 'Sample',\n", "      label: 'Sample',\n      scope: { kind: 'agent', runtime: 'fake-agent' },\n"]))
+  assert.deepEqual(await kit.press('Clear'), { ran: true })
+  await assert.rejects(kit.press('Clear', { agent: null }), /No panel shows a button "Clear"\./)
+  await assert.rejects(kit.press('Clear', { agent: kit.agent({ runtime: 'other-agent' }) }), /No panel shows a button "Clear"\./)
+
+  await kit.host.setEnabled('sample', false)
+  await assert.rejects(kit.press('Clear'), /No panel shows a button "Clear"\./)
+})
+
+test('a job button whose input is not an object is refused, as the desk refuses it', async (t) => {
+  const kit = await started(t)
+  await kit.load(await changed(t, () => {}, ["input: { prompt: 'a lighthouse' }", "input: ['a lighthouse']"]))
+  await assert.rejects(kit.press('Draw'), /message\.params\.input/)
+  assert.equal(kit.requests.length, 0)
+})
+
+test('a redirect is held to the grant again, and one that would carry the key is not followed', async (t) => {
+  const kit = await started(t, { services: {
+    'images.acme.dev': (request) => ({ status: 302, headers: { location: request.url.endsWith('/draw') ? 'https://images.acme.dev/v2/draw' : 'https://acme.dev/' } }),
+    'acme.dev': { body: 'elsewhere' },
+  } })
+  await kit.load(await changed(t, () => {}, ["ctx.http.fetch('https://acme.dev/')", "ctx.http.fetch('https://images.acme.dev/away')"]), { secrets: { images: KEY } })
+  assert.match(resultText(await kit.callTool('sample_fetch')), /Permission denied: network/)
+  assert.match((await kit.settled(await kit.startJob('draw', { prompt: 'a lighthouse' }))).error ?? 'it ran', /the service answered 302/, 'the plugin hears of it, and the host goes nowhere')
+  assert.deepEqual(kit.requests.map((request) => request.url), ['https://images.acme.dev/away', 'https://images.acme.dev/v1/draw'])
+})
+
+test('the network is put back when the kit is disposed, and when it could not start', async (t) => {
+  // What the host sends a plugin's request with, once it is allowed; private to the host's package.
+  const { sendHttp } = await import(new URL('../../../cordis-host/dist/src/http-transport.js', import.meta.url).href) as { sendHttp: (url: string, init: object) => Promise<Response> }
+  const reached: string[] = []
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => { reached.push(String(url)); return new Response('real') }
+  t.after(() => { globalThis.fetch = real })
+
+  const kit = await startKit({ services: { 'acme.dev': { body: 'scripted' } } })
+  assert.equal(await (await sendHttp('https://acme.dev/', {})).text(), 'scripted')
+  await kit.dispose()
+  assert.equal(await (await sendHttp('https://acme.dev/', {})).text(), 'real')
+  await assert.rejects(startKit({ services: { 'https://acme.dev': {} } }), /named by its host/)
+  assert.equal(await (await sendHttp('https://acme.dev/', {})).text(), 'real')
+  assert.deepEqual(reached, ['https://acme.dev/', 'https://acme.dev/'])
 })

@@ -350,7 +350,7 @@ export class Kit {
    * starts as the person's.
    */
   press(label: string, options: PressOptions = {}): Promise<Pressed> {
-    return this.#commands.press(label, this.panels(), options.agent === undefined ? this.defaultAgent : options.agent, options.plugin)
+    return this.#commands.press(label, options.agent === undefined ? this.defaultAgent : options.agent, options.plugin)
   }
 
   /** Opens a loaded plugin's own page, on the desk's own code for one. Throws with the desk's reason when it may not be shown. */
