@@ -55,6 +55,7 @@
       "output": "release"
     },
     "beforePack": "./script/before-pack.mjs",
+    "afterPack": "./script/after-pack.mjs",
     "files": [
       "electron/**/*.mjs",
       "electron/**/*.cjs",
