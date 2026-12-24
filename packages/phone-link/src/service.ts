@@ -340,7 +340,7 @@ export class PhoneLinkService {
   async revoke(deviceId: string): Promise<boolean> {
     const device = await this.registry.revoke(deviceId, this.#now())
     if (!device) return false
-    for (const endpoint of this.#endpoints) if (endpoint.device?.id === deviceId) endpoint.kick(CloseCode.REVOKED, 'this phone was removed')
+    for (const endpoint of this.#endpoints) if (endpoint.device?.id === deviceId) endpoint.kick(CloseCode.REVOKED, kindOf(device) === 'phone' ? 'this phone was removed' : 'this device was removed')
     this.#changed('devices')
     return true
   }

@@ -89,20 +89,31 @@ const refused = (from: Fields): boolean => from['code'] !== undefined || from['p
 export interface AssistantDesk {
   /** The Teams the person wrapped, which a phone's rows do not say: to a phone one is a Team that is done. */
   readonly wrapped: ReadonlySet<string>
-  readonly projects: AssistantProjects
+  /** The names a call may use for a project (`AssistantProjects`). */
+  readonly projects: readonly string[]
+  /** What each Team's project is called to it, by the Team's id: none for a Team in a folder it may not work in. */
+  readonly projectOf: ReadonlyMap<string, string>
 }
 /**
  * The projects it may work in, by name. A home folder opened as a project is not one of them, and its name is the
- * person's own: `offered` is what a call may name, and `known` is every name a Team's project may be told by.
+ * person's own: `offered` is what a call may name, and `of` is what the project a Team's folder is in is called to it,
+ * or null when that is none of these.
  */
-export interface AssistantProjects { readonly offered: readonly string[]; readonly known: ReadonlySet<string> }
-const NOTHING: AssistantDesk = { wrapped: new Set(), projects: { offered: [], known: new Set() } }
+export interface AssistantProjects { readonly offered: readonly string[]; readonly of: (folder: string) => string | null }
+/** The desk's part of an assistant's `workspace/read`, from its own list of Teams, which knows each one's folder. */
+export const assistantDesk = (goals: readonly { readonly goal: { readonly id: unknown; readonly state: string; readonly root: string } }[], projects: AssistantProjects): AssistantDesk => ({
+  wrapped: new Set(goals.flatMap(({ goal }) => goal.state === 'wrapped' ? [String(goal.id)] : [])),
+  projects: projects.offered,
+  projectOf: new Map(goals.flatMap(({ goal }) => { const name = projects.of(goal.root); return name === null ? [] : [[String(goal.id), name] as const] })),
+})
+const NOTHING: AssistantDesk = { wrapped: new Set(), projects: [], projectOf: new Map() }
 
-const team = (value: unknown, { wrapped, projects }: AssistantDesk): AssistantTeam | null => {
+const team = (value: unknown, { wrapped, projectOf }: AssistantDesk): AssistantTeam | null => {
   const item = fields(value), id = ident(item['id']), updatedAt = moment(item['updatedAt'])
   // A conversation's row carries a conversation's title: only Teams are told, and none the person wrapped.
   if (item['kind'] !== 'team' || !id || wrapped.has(id) || !PHASES.has(item['phase']) || updatedAt === undefined) return null
-  const named = words(item['project'], 120), project = projects.known.has(named) ? named : '', run = fields(fields(item['team'])['run']), runId = ident(run['id'])
+  // The row's own `project` is a folder's name, which can be the person's: what the desk calls it to an assistant is told instead.
+  const project = words(projectOf.get(id), 120), run = fields(fields(item['team'])['run']), runId = ident(run['id'])
   return {
     id, kind: 'team', title: words(item['title'], 300), ...(project ? { project } : {}), phase: item['phase'] as PhoneWorkPhase, updatedAt,
     ...(runId && RUN_STATES.has(run['state']) ? { team: { run: { id: runId, state: run['state'] as PhoneRunState, needs: amount(run['needs']) } } } : {}),
@@ -111,7 +122,7 @@ const team = (value: unknown, { wrapped, projects }: AssistantDesk): AssistantTe
 
 const RESULTS: Readonly<Record<string, (from: Fields, tiers: readonly PhoneTier[], desk: AssistantDesk) => unknown>> = {
   'workspace/read': (from, tiers, desk): AssistantWork => ({
-    projects: desk.projects.offered.flatMap(name => { const said = words(name, 120); return said ? [said] : [] }),
+    projects: desk.projects.flatMap(name => { const said = words(name, 120); return said ? [said] : [] }),
     items: list(from['items']).flatMap(item => { const row = team(item, desk); return row ? [row] : [] }),
     // Its own permission, never the phones' switch: what it may do is on its own row.
     capabilities: { startFlow: tiers.includes('run') },

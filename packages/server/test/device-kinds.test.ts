@@ -166,14 +166,14 @@ const start = async (over: { readonly host?: Host; readonly soon?: boolean } = {
       if (method === 'workspace/read') { reads.push(params); return snapshot }
       if (fails && method === 'workspace/team/run/read') throw fails
       if (method === 'workspace/team/run/read') return { run: 'flow-run-1', team: 'goal-1', state: 'needs-you' }
-      if (method === 'goal/list') { if (failsGoals) throw failsGoals; return wrapped.map(id => ({ goal: { id, state: 'wrapped' } })) }
+      if (method === 'goal/list') { if (failsGoals) throw failsGoals; return [{ goal: { id: 'goal-1', state: wrapped.includes('goal-1') ? 'wrapped' : 'open', root: '/work/acme-app' } }] }
       if (method === 'phone/state') return control!.state()
       if (method === 'phone/unpair') return {}
       return { echoed: method }
     },
     addBroadcaster: (listener: (notification: WireNotification) => void) => { broadcast = listener; return () => {} },
     attachPhoneLink: (attached: PhoneLinkControl) => { control = attached },
-    assistantProjects: () => ({ offered: ['acme-app'], known: new Set(['acme-app']) }),
+    assistantProjects: () => ({ offered: ['acme-app'], of: (folder: string) => folder === '/work/acme-app' ? 'acme-app' : null }),
   }
   running = await startPhoneLink(host as never, new Logger('test', { console: false }), {
     home, host: '127.0.0.1', includeLoopback: true, name: 'Studio', account, workspaceDelayMs: 20, relay: { heartbeatMs: 40, random: () => 0, maxBackoffMs: 20 },
@@ -492,6 +492,64 @@ test('a home folder still on the list of projects is never named to an assistant
   sim.close(); phone.close()
 })
 
+test('a home folder saved under a link by an earlier build, or listed by a backup, is no project of an assistant’s either', async t => {
+  const at = await realpath(tempDir('hd-assistant-old-home-')), home = join(at, 'jane-doe'), before = process.env['HOME']
+  const app = join(home, 'acme-app'), notes = join(home, 'notes')
+  for (const folder of [app, notes, join(at, 'volume'), join(at, 'backup')]) await mkdir(folder, { recursive: true })
+  process.env['HOME'] = home
+  t.after(() => { if (before === undefined) delete process.env['HOME']; else process.env['HOME'] = before })
+  const linked = join(at, 'volume', 'jane-doe'), restored = join(at, 'backup', 'jane-doe'), whole = join(at, 'volume', 'jane-disk')
+  await symlink(home, linked)
+  await symlink(home, restored)
+  await symlink('/', whole)
+  const state = new StateStore(join(tempDir('hd-assistant-old-home-state-'), 'state.json'))
+  const host = new Host({ logger: silent, state, builtinAgents: tempDir('hd-assistant-old-home-builtins-'), catalogRefreshMs: 0 })
+  await host.start()
+  t.after(() => host.dispose())
+  await host.call('workspace/open', { path: app })
+  // As an early build saved them: the path as it was spelled, and nothing of where it led.
+  for (const path of [linked, whole]) await state.touchWorkspace({ path, name: 'jane-doe', lastOpenedAt: 1 })
+  assert.deepEqual(await state.restoreWorkspaces([{ path: restored, name: 'jane-doe' }, { path: notes, name: 'notes' }]), { restored: 2, skipped: 0 })
+  assert.deepEqual(host.assistantProjects().offered, ['acme-app'])
+  assert.deepEqual(host.assistantGround.projects(), [app], 'nor of one on this computer')
+  for (const folder of [home, linked, restored, whole, '/', notes]) assert.equal(host.assistantProjects().of(folder), null, folder)
+  // A project of a backup’s is like any other once the person opens it here.
+  await host.call('workspace/open', { path: notes })
+  assert.deepEqual(host.assistantProjects().offered, ['acme-app', 'notes'])
+})
+
+test('a Team is told under its own project’s name, never under another project’s that has the same one', async t => {
+  const at = await realpath(tempDir('hd-assistant-same-name-')), [one, two] = [join(at, 'one', 'app'), join(at, 'two', 'app')]
+  for (const folder of [one!, two!]) {
+    await mkdir(folder, { recursive: true })
+    await promisify(execFile)('git', ['-C', folder, 'init', '-q'])
+  }
+  const state = new StateStore(join(tempDir('hd-assistant-same-name-state-'), 'state.json'))
+  const host = new Host({ logger: silent, state, builtinAgents: tempDir('hd-assistant-same-name-builtins-'), catalogRefreshMs: 0 })
+  await host.start()
+  t.after(() => host.dispose())
+  const goals: Record<string, string> = {}
+  for (const [root, sentence] of [[one!, 'Fix the reconnect banner'], [two!, 'Tidy the settings page']] as const) {
+    await host.call('workspace/open', { path: root })
+    goals[String((await host.call('goal/create', { root, sentence })).goal.id)] = sentence
+  }
+  const desk = await online({ host })
+  const { sim } = await pairAssistant(desk, ['read', 'run'])
+  const read = async () => {
+    const told = (await sim.request('workspace/read', {})).result as { projects: string[]; items: { id: string; project?: string }[] }
+    return { projects: told.projects, of: Object.fromEntries(told.items.map(item => [goals[item.id], item.project])) }
+  }
+  // Both open: each goes by a name a call can use, and the two are told apart.
+  const both = await read()
+  assert.equal(both.projects.length, 2)
+  assert.deepEqual(Object.values(both.of).sort(), both.projects)
+  assert.equal((await sim.request('workspace/team/flows', { project: both.of['Tidy the settings page'] })).result.code, undefined)
+  // The first is closed: its Team is still listed, and not as the other's.
+  await host.call('workspace/forget', { path: one! })
+  assert.deepEqual(await read(), { projects: ['app'], of: { 'Fix the reconnect banner': undefined, 'Tidy the settings page': 'app' } })
+  sim.close()
+})
+
 test('an assistant is on the record as allowed once it is let in, and never when it was not', async t => {
   const desk = await online()
   const events: [string, string][] = []
@@ -792,6 +850,38 @@ for (const [how, ends] of [
     phone.close()
   })
 }
+
+test('a list read before the account ended a link does not keep the assistant that was being let in then', async t => {
+  const desk = await online({ soon: true })
+  const phone = await pairPhone(desk, 'Jane’s phone', 'account')
+  await until(() => account.snapshot.phones.length === 1, 'the account’s list to name the phone')
+  const write = heldWrite(t)
+  const { sim, asked } = await asksToPair(desk, 'assistant', 'Example Assistant')
+  // A read under way, for the phone's sake, holds the account's list as it is now: with this device on it.
+  let answer = () => {}
+  account.holdRead = new Promise<void>(resolve => { answer = resolve })
+  const reads = account.reads
+  away += 2 * 60_000
+  relay.notifyRevoked(phone.id)
+  await until(() => account.reads > reads, 'the read')
+  account.holdRead = null
+  desk.allow(asked.id, ['read', 'run'])
+  await until(() => write.begun, 'the device to be written')
+  account.ended.add(sim.id)
+  relay.notifyRevoked(sim.id)
+  sim.close()
+  await settled()
+  // It is written, and the old list, which names it, arrives right after.
+  let named = false
+  account.onChange(status => { named ||= status.phones.some(one => one.deviceId === sim.id) })
+  desk.onChange(() => { if (desk.state().devices.length === 2) answer() })
+  away += 2 * 60_000
+  write.release()
+  await until(() => named, 'the old list')
+  await until(() => desk.state().devices.length === 1, 'it to be let go')
+  assert.deepEqual(desk.state().devices.map(device => device.name), ['Jane’s phone'])
+  phone.close()
+})
 
 test('one whose connection dropped while it was let in is on the list, and signs in again', async t => {
   const desk = await online()

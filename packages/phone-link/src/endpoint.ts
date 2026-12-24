@@ -185,7 +185,7 @@ export class PhoneEndpoint {
     return true
   }
 
-  /** End the session with a code the phone understands (4423: this phone was removed). */
+  /** End the session with a code the phone understands (4423: this device was removed). */
   kick(code: number, reason: string): void { this.#close(code, reason) }
 
   async idle(): Promise<void> { await this.#queue; await Promise.allSettled([...this.#requests]); await this.#outbound }
@@ -223,7 +223,8 @@ export class PhoneEndpoint {
     if (parsed.data.t === 'auth') {
       const id = parsed.data.dev
       if (!this.#expected(id)) return this.#refuse(CloseCode.UNAUTHORIZED, 'not the phone this account linked')
-      if (registry.isRevoked(id)) return this.#refuse(CloseCode.REVOKED, 'this phone was removed', 'removed')
+      // The list keeps a removed device's id and not its kind.
+      if (registry.isRevoked(id)) return this.#refuse(CloseCode.REVOKED, 'this device was removed', 'removed')
       const device = registry.get(id)
       // Kept in the file by a newer build, of a kind this one does not know: not let in, and not told it is unpaired,
       // which would have it delete a key that is still good on the build that made it.

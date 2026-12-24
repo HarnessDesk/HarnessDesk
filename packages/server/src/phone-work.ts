@@ -18,6 +18,8 @@ import { fallbackValue } from './option-fallback.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
+import { canonicalPath } from './path-identity.js'
+import { samePath } from './worktree.js'
 import type { AssistantProjects } from './assistant-device.js'
 import type { StateStore } from './state.js'
 import type { PhoneCallerDevice, PhoneFlowDoor } from './phone-flow-door.js'
@@ -190,8 +192,11 @@ export interface PhoneWorkPorts {
   /** Admitted project roots, with no caller-supplied path and no per-chat folder the host made for a no-folder chat. */
   readonly projectRoots: () => readonly string[]
   readonly projectName?: (root: string) => string | null
-  /** The projects an assistant connected through the account may work in, and what each is called to it. */
-  readonly assistantProjects?: () => readonly { readonly root: string; readonly name: string }[]
+  /**
+   * The projects an assistant connected through the account may work in, what each is called to it, and the folders a
+   * Team of that project can be in: its own and its repository's, with every link resolved.
+   */
+  readonly assistantProjects?: () => readonly { readonly root: string; readonly name: string; readonly places: readonly string[] }[]
   readonly canDelete?: (runtime: RuntimeId) => boolean
   readonly canInterrupt: (runtime: RuntimeId) => boolean
   readonly models: (runtime: RuntimeId) => Promise<readonly ModelInfo[]>
@@ -957,10 +962,24 @@ export class PhoneWork {
 
   /** The names an account assistant is told the projects by (`AssistantProjects`): none of a folder it may not work in. */
   assistantProjects(): AssistantProjects {
-    const names = this.#projectNames(true)
-    // A Team's row goes by its folder's own name, which is not the project's where that is one folder of a repository.
-    const folders = (this.#ports.assistantProjects?.() ?? []).map(one => scrub(folderName(one.root) ?? '', 120)).filter(Boolean)
-    return { offered: [...names].filter(([, roots]) => roots.length === 1).map(([name]) => name).sort().slice(0, 50), known: new Set([...names.keys(), ...folders]) }
+    const open = this.#ports.assistantProjects?.() ?? []
+    const offered = new Map([...this.#projectNames(true)].flatMap(([name, roots]) => roots.length === 1 ? [[name, roots[0]!] as const] : []))
+    const nameOf = new Map([...offered].map(([name, root]) => [root, name]))
+    const told = new Map<string, string | null>()
+    return {
+      offered: [...offered.keys()].sort().slice(0, 50),
+      // By the folder, never by its name: a project that is closed can have the name of another that is open.
+      of: folder => {
+        const known = told.get(folder)
+        if (known !== undefined) return known
+        const at = canonicalPath(folder), held = open.filter(one => one.places.some(place => samePath(place, at)))
+        // One project goes by the name a call may use. Several open folders of one repository go by the name they share.
+        const names = new Set(held.length === 1 ? [nameOf.get(held[0]!.root) ?? ''] : held.map(one => scrub(one.name, 60)))
+        const name = names.size === 1 ? [...names][0]! || null : null
+        told.set(folder, name)
+        return name
+      },
+    }
   }
 
   /** What tells an assistant two projects of one name apart is made with: this desk's while it runs, and told to nobody. */

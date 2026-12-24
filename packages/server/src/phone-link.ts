@@ -7,7 +7,7 @@ import {
   type PhoneAlertsReport, type PhonePairing, type PhoneRelayState, type PhoneTier, type WireNotification,
 } from '@harnessdesk/protocol'
 import { kindOf, PhoneCallError, PhoneLinkService, RelayLink, type AccountOffer, type Device, type PhonePolicy } from '@harnessdesk/phone-link'
-import { ASSISTANT_SURFACE, assistantError, assistantParams, assistantResult } from './assistant-device.js'
+import { ASSISTANT_SURFACE, assistantDesk, assistantError, assistantParams, assistantResult } from './assistant-device.js'
 import { BROWSER_SURFACE, browserParams, browserResult } from './browser-device.js'
 import type { PhoneInvite, PhonePushStatus, RelayAccess, SealedPhonePush } from './harnessdesk-account.js'
 import type { Host } from './host.js'
@@ -390,10 +390,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       const result = phoneResult(method, await host.call(parsed.method as HostMethodName, parsed.params as never))
       // An assistant's answer is made of the few things the person agreed may be read on the way, and nothing else.
       // Which Teams the person wrapped is read after the rows, so one wrapped meanwhile is left out too.
-      if (assistant) return assistantResult(method, result, device.tiers, method === 'workspace/read' ? {
-        wrapped: new Set((await host.call('goal/list', {})).flatMap(({ goal }) => goal.state === 'wrapped' ? [String(goal.id)] : [])),
-        projects: host.assistantProjects(),
-      } : undefined)
+      if (assistant) return assistantResult(method, result, device.tiers,
+        method === 'workspace/read' ? assistantDesk(await host.call('goal/list', {}), host.assistantProjects()) : undefined)
       // A browser's answer is cut by name from what a phone would be sent: it never holds the phone's snapshot.
       return kindOf(device) === 'browser' ? browserResult(method, result) : result
     } catch (error) {
@@ -628,6 +626,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       // A browser and an assistant have no way in but their account link, so when the account ends that link the row
       // here goes too. A phone keeps its pairing on this network, as before.
       dropLinked(device => device.id === dev, 'its account link ended')
+      if (!service.devices().some(device => device.id === dev)) noteEndedUnlisted(dev)
       if (accountStatus?.status === 'signedIn' && !accountStatus.phones.some(phone => phone.deviceId === dev)) return
       readForEvent('phone unlinked')
     },
@@ -691,13 +690,22 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   // is a new link, which the list may not name yet): its turn among the reads asked, counted and not timed, so a clock
   // set back changes nothing; whether the account's list has named it since; and whether a read asked after it paired
   // has answered.
-  interface AccountLinkFacts { readonly paired: number; readonly seen: number; named: boolean; settled: boolean }
+  interface AccountLinkFacts { readonly paired: number; readonly seen: number; named: boolean; settled: boolean; readonly doubted: boolean }
   const accountLinks = new Map<string, AccountLinkFacts>()
+  // Devices whose link the account ended while they were not on this desk's list. One being let in is written a moment
+  // after it is allowed, and a read asked before the end can still name it once it is there. So its name on the
+  // account's list is not believed (`doubted`) until a read asked after it paired has answered. The newest few are kept.
+  const endedUnlisted = new Set<string>()
+  const noteEndedUnlisted = (dev: string): void => {
+    endedUnlisted.delete(dev)
+    endedUnlisted.add(dev)
+    if (endedUnlisted.size > ENDED_UNLISTED) endedUnlisted.delete(endedUnlisted.values().next().value!)
+  }
   let turn = 0
   const linkOf = (device: Device): AccountLinkFacts => {
     const held = accountLinks.get(device.id)
     if (held?.paired === device.createdAt) return held
-    const fresh = { paired: device.createdAt, seen: ++turn, named: false, settled: false }
+    const fresh = { paired: device.createdAt, seen: ++turn, named: false, settled: false, doubted: endedUnlisted.delete(device.id) }
     accountLinks.set(device.id, fresh)
     return fresh
   }
@@ -732,15 +740,16 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
    * A browser or an assistant the account's list has not named since the link saw it paired, or since the sign-in came
    * back: its link may have ended while Mobile was off, or while it was being let in, and the relay says that once.
    * Turning Mobile on, and a device coming in, have the account read by themselves, so only one still not named a
-   * little later costs a read. One read asked after it paired settles it; one that fails is asked again when the
-   * account next says something, never in a loop here.
+   * little later costs a read. One the account let go as it was being let in costs one too, whatever the list says. One
+   * read asked after it paired settles it; one that fails is asked again when the account next says something, never in
+   * a loop here.
    */
   let settleRead: unknown
   const dropSettleRead = (): void => { if (settleRead !== undefined) clearTimer(settleRead); settleRead = undefined }
   const unsettled = (): boolean => service.devices().some(device => {
     if (!linkedOnly(device)) return false
-    const { named, settled } = linkOf(device)
-    return !named && !settled
+    const { named, settled, doubted } = linkOf(device)
+    return !settled && (!named || doubted)
   })
   const settleLinks = (): void => {
     if (settleRead !== undefined || !unsettled()) return
@@ -1014,6 +1023,8 @@ export const ASSISTANT_NOT_YET = 'Connecting an assistant through your account i
 
 /** The least time between two account reads made for one phone missing from the account's list. */
 const LINK_CHECK_MS = 5_000
+/** How many devices whose link ended while they were not on this desk's list are remembered. */
+const ENDED_UNLISTED = 64
 /** The least time between two account reads made because the relay came back after a drop; one sooner waits for it. */
 const RECONNECT_READ_MS = 10 * 60_000
 /** The least time between two account reads made because the relay or the account service said something; one sooner waits for it. */

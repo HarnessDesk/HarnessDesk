@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { Session, b64u } from '@harnessdesk/crypto'
-import { AssistantAuthOk, AssistantEnrollOk, AuthOk, EnrollOk, decodePairingOffer } from '@harnessdesk/contract'
+import { AssistantAuthOk, AssistantEnrollOk, AuthOk, CloseCode, EnrollOk, decodePairingOffer } from '@harnessdesk/contract'
 import {
   DEVICE_KINDS, DeviceKindConflict, DeviceRegistry, KIND_CEILING, MAX_DEVICES, PhoneLinkService, RelayLink, tiersOnAllow,
   type AccountOffer, type Device, type DeviceKind, type DeviceSurface, type PhonePolicy,
@@ -621,6 +621,21 @@ describe('a browser or an assistant on the link', () => {
       held.mock.restore()
       sim.close()
       await service.revoke(sim.id)
+    }
+  })
+
+  test('one that is removed is told so in words that fit it, and again when it comes back', async () => {
+    await start()
+    for (const [kind, said] of [['assistant', 'this device was removed'], ['browser', 'this device was removed'], ['phone', 'this phone was removed']] as const) {
+      const { sim } = await enroll(kind)
+      await allowNext()
+      await sim.next(m => m.t === 'enroll.ok')
+      await service.revoke(sim.id)
+      assert.deepEqual(await sim.closedWith(), { code: CloseCode.REVOKED, reason: said })
+      const back = await PhoneSim.create(sim.key)
+      await connect(back, sim.offer!.deskPub, kind === 'phone' ? 'nearby' : 'account')
+      await back.auth()
+      assert.deepEqual(await back.closedWith(), { code: CloseCode.REVOKED, reason: 'this device was removed' }, kind)
     }
   })
 

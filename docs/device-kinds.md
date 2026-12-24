@@ -133,8 +133,10 @@ and this table differ:
   again. What tells two projects of one name apart is made the same way.
 - `projects` are the ones an assistant may start work in, the same that a start
   is held to. The home folder is not one of them, whichever way it was opened,
-  since its name is usually the person's. A Team in a folder that is not one of
-  them is listed without a `project`.
+  since its name is usually the person's, and neither is a project only a backup
+  listed, until the person opens it. A Team's `project` is found by the folder
+  the Team is in and told by the same name; a Team in a folder that is not one of
+  them is listed without one, also when an open project has that folder's name.
 - An assistant that knows a wrapped Team's id, such as one it started, can
   still read the state of its Run: that is one of the four things above, and
   how it learns that the work ended.
@@ -226,13 +228,17 @@ holds for one as for a browser.
   relay says that to nobody. So when the desk is signed in and still holds a
   browser or an assistant that the account's list has not named, the link reads
   the account once more. One read that succeeds, asked after that device paired,
-  settles it for that device. The link does not repeat a read that fails on a
-  timer of its own: it asks again when the account is next heard from. (The
-  account service itself tries a failed read again, after 30 seconds and then
-  twice as long each time up to 15 minutes.)
+  settles it for that device. A device that has just paired can have the account
+  read twice: at once, and about five seconds later when the first read brought
+  no answer. After that the link repeats nothing on a timer of its own: it asks
+  again when the account is next heard from. (The account service itself tries a
+  failed read again, after 30 seconds and then twice as long each time up to 15
+  minutes.)
 - One that is let in just as the desk signs out, or as the account ends its
-  link, is written to the list after that was heard. It is dropped as soon as
-  it is there.
+  link, is written to the list after that was heard. After a sign-out it is
+  dropped as soon as it is there. After an ended link it is dropped by a read of
+  the account asked once it is there, normally within a minute; a list from
+  before that still names it is not believed.
 - This computer signs out: every browser is dropped. That is a sign-out made
   here, one the account made from elsewhere, and one made while Mobile was
   off, which the link hears as it starts.

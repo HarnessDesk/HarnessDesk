@@ -73,7 +73,7 @@ const REFUSED: Readonly<Record<string, unknown>> = {
 }
 
 /** What the desk says beside the rows, since no row says it: the Teams the person wrapped, and the projects an assistant may work in. */
-const OF_THE_DESK: AssistantDesk = { wrapped: new Set(['goal-0']), projects: { offered: ['acme-app'], known: new Set(['acme-app']) } }
+const OF_THE_DESK: AssistantDesk = { wrapped: new Set(['goal-0']), projects: ['acme-app'], projectOf: new Map([['goal-0', 'acme-app'], ['goal-1', 'acme-app']]) }
 
 const pathsOf = (value: unknown, at = ''): string[] =>
   Array.isArray(value) ? value.flatMap(one => pathsOf(one, `${at}[]`))

@@ -6290,10 +6290,13 @@ export class Host {
   /** The projects an assistant may work in, under the path it knows each by. */
   #assistantProjects() {
     const home = canonicalPath(homedir())
-    // Where the folder was when the person opened it. One without that record counts by its own spelling, so a link is not followed.
-    return new Map(this.#state.state.workspaces.filter(one => !isManagedChatFolder(this.#state, one.path))
+    const kept = (path: string): boolean => !samePath(path, home) && !samePath(path, parse(path).root)
+    // Where the folder was when the person opened it. One without that record counts by its own spelling, so a link is
+    // not followed to a place to work; where it leads is looked at all the same, since that can be the home folder.
+    // A project only a backup listed is nobody's place to work until the person opens it here.
+    return new Map(this.#state.state.workspaces.filter(one => !one.fromBackup && !isManagedChatFolder(this.#state, one.path))
       .map(one => [savedWorkspaceFolder(one) ?? one.path, one] as const)
-      .filter(([path]) => !samePath(path, home) && !samePath(path, parse(path).root)))
+      .filter(([path]) => kept(path) && kept(canonicalPath(path))))
   }
 
   /** Where an assistant may work and what it may read, as the desk stands now. */
@@ -18654,7 +18657,9 @@ export class Host {
         const home = canonicalPath(homedir()), may = new Set([...this.#assistantProjects().values()].map(one => one.path))
         return projectRoots().filter(root => may.has(root)).map(root => {
           const repo = this.#sessionIndex.repo(root)?.repo?.root
-          return { root, name: folderName(repo && !samePath(canonicalPath(repo), home) ? repo : root) ?? '' }
+          const at = canonicalPath(root), whole = repo === undefined ? at : canonicalPath(repo)
+          return samePath(whole, home) ? { root, name: folderName(root) ?? '', places: [at] }
+            : { root, name: folderName(repo ?? root) ?? '', places: [at, whole] }
         })
       },
       canDelete: runtime => this.#runtimes.get(runtime)?.info.capabilities.deleteHistory === 'trash',
