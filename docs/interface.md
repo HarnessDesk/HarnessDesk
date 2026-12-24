@@ -1806,14 +1806,15 @@ draft's own carries a **Selected** chip on its name's line (its hover names
 any runtime that is out of quota); each runtime installed on this Mac is a row with **Add**, and a runtime
 an Add makes is asked at once, its chip reading **Checking…** until it answers
 Ready or the reason it cannot run. Below it, the
-folder (**Working in storefront · Change**, or **Choose folder…**), with
-**Changes go to a separate copy, a new worktree, until you merge them.** under
-it while the draft defaults to a new worktree, and three
+folder (**Working in storefront · Change**, or **Choose folder…**) and three
 examples (**Explain this project**, **Find and fix a failing test**, **Add a
-README**) that fill the text box without sending. While no runtime can run, the
+README**) that fill the text box without sending. Last, while the draft
+defaults to a new worktree, **Changes go to a separate copy, a new worktree,
+until you merge them.**: under everything else, so choosing a folder moves
+nothing on the page. While no runtime can run, the
 folder and examples give way to a line naming what would fix that, and Add
-reads **Add and use**. On a Mac with no runtime installed, one that HarnessDesk
-carries a copy of comes first, marked **Nothing to install**, and the line
+reads **Add and use**. On a Mac with no runtime installed, one that this
+build of HarnessDesk carries a copy of comes first, marked **Nothing to install**, and the line
 under the list is **See every runtime you can add, and how to install it: Add a
 runtime…**, which opens Settings › Runtimes › Add a runtime. The welcome replaces the sign-in, plan-window and
 unavailable panes described below until the desk has worked, and it never

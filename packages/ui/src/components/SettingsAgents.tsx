@@ -1520,7 +1520,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
                       {template.requires.channelLabel ? ` via ${template.requires.channelLabel}` : ''}.
                     </>
                   )}
-                  {template.requires && !template.requires.found && (
+                  {template.requires?.carried && !template.requires.found && (
                     <>
                       {' '}
                       Works without {template.requires.command} installed, using the bridge's own

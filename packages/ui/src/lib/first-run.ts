@@ -86,10 +86,11 @@ export const addIncludedTitle = (name: string): string =>
  * a slow registry never holds back the template agents.
  *
  * `offers` are on this Mac. `included` are not, and can be added all the same:
- * the host says the template is available without the program it drives,
- * because it runs from the copy that ships with the app. They are kept apart
- * because every list of `offers` calls them installed on this Mac. A registry
- * agent the host would have to download is neither.
+ * the host says this build carries a copy of the program for this computer.
+ * That is asked for by name, since a template can also be available without its
+ * program and without a copy, and then there is something to install. They are
+ * kept apart because every list of `offers` calls them installed on this Mac. A
+ * registry agent the host would have to download is neither.
  */
 export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeInfo[]) => {
   const [templates, setTemplates] = useState<readonly AgentTemplateInfo[]>([])
@@ -120,7 +121,7 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   const offerOf = (template: AgentTemplateInfo): InstalledOffer => ({
     key: template.key, name: template.name, ...(template.alias ? { alias: template.alias } : {}), ...(template.brand ? { brand: template.brand } : {}), source: 'template',
   })
-  const included: readonly InstalledOffer[] = addable.filter(template => template.requires?.found === false).map(offerOf)
+  const included: readonly InstalledOffer[] = addable.filter(template => template.requires?.found === false && template.requires.carried).map(offerOf)
   const aliases = new Set(templates.flatMap(template => template.catalogAliases ?? []))
   const offers: readonly InstalledOffer[] = [
     ...fromTemplates.map(offerOf),

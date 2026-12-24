@@ -700,6 +700,7 @@ export class AgentDirectory {
         const registered = live.has(template.key) || this.options.store.has(template.key)
         const bridgeMissing = !unified && template.bridge !== undefined && bundledBridgePath(template.bridge) === null
         const cliPath = copy?.path ?? (template.requires ? await which(template.requires.command) : null)
+        const known = knownAgent(template.key)
         const cliMissing =
           template.requires !== undefined && template.requires.cliRequired && cliPath === null
         const reason = bridgeMissing
@@ -722,6 +723,7 @@ export class AgentDirectory {
                 requires: {
                   command: template.requires.command,
                   found: cliPath !== null,
+                  carried: known !== undefined && this.options.installs?.carriesCopyOf(known) === true,
                   ...(template.requires.installCommand
                     ? { installCommand: template.requires.installCommand }
                     : {}),

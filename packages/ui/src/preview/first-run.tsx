@@ -48,7 +48,7 @@ const store = previewStore({
   teams: new Map(), goals: new Map(), draftOptions: [], tasks: new Map(), approvals: [], inbox: [], usage: (quota ? [spent] : []) as never,
 })
 store.agentCatalog = async () => query.has('none') ? []
-  : clean ? [{ ...templates[0]!, requires: { command: 'beta-cli', found: false } }, { ...templates[1]!, available: false, requires: { command: 'gamma-cli', found: false } }]
+  : clean ? [{ ...templates[0]!, requires: { command: 'beta-cli', found: false, carried: true } }, { ...templates[1]!, available: false, requires: { command: 'gamma-cli', found: false } }]
     : templates
 store.addAgent = async ({ template }) => {
   const added = infos.find(info => info.id === template)!

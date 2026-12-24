@@ -127,7 +127,7 @@ it('one that is not installed says so neutrally, below the one that needs nothin
     'gone',
     {},
     {
-      agentCatalog: async () => [{ key: 'beta', name: 'Beta', available: true, registered: false, requires: { command: 'beta', found: false } }],
+      agentCatalog: async () => [{ key: 'beta', name: 'Beta', available: true, registered: false, requires: { command: 'beta', found: false, carried: true } }],
       addAgent, checkRuntime: async () => {},
     },
   )

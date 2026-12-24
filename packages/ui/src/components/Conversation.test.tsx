@@ -5,7 +5,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { sessionBrowserProfile, wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type GoalView, type Session } from '@harnessdesk/protocol'
+import { sessionBrowserProfile, wrapContext, reduceSession, runtimeId, sessionId, sessionKey, turnId, itemId, type AgentEntry, type AgentTemplateInfo, type GoalView, type Session } from '@harnessdesk/protocol'
 
 import { seatAgentKey } from '../lib/agents'
 import { KeyboardHereContext, PaneProvider, StoreProvider } from '../state/context'
@@ -1338,7 +1338,7 @@ it('a refused local file entry consumes the link instead of falling through to b
 
 const installedTemplate = (key: string, name: string) => ({
   key, name, available: true, registered: false,
-  requires: { command: key, found: true },
+  requires: { command: key, found: true } as NonNullable<AgentTemplateInfo['requires']>,
 })
 
 it('offers two installed runtimes and registers each through the Add page path', async () => {
@@ -2442,7 +2442,7 @@ describe('the first-run welcome (#2346)', () => {
       remediation: 'Install it with `brew install codex` or `npm i -g @openai/codex`.',
     }
     /** What the host answers for a runtime whose program it carries: addable, and its own program is not here. */
-    const carried = (key: string, name: string) => ({ ...installedTemplate(key, name), requires: { command: key, found: false } })
+    const carried = (key: string, name: string) => ({ ...installedTemplate(key, name), requires: { command: key, found: false, carried: true } })
     const open = async (templates: readonly ReturnType<typeof installedTemplate>[], over: Partial<AppSnapshot> = {}) => {
       const { store } = rig(null, new Map(), {
         historyLoaded: true, deskWorked: false, activeRuntime: runtimeId('codex'), health: missing, healthByRuntime: { codex: missing }, ...over,
@@ -2471,6 +2471,14 @@ describe('the first-run welcome (#2346)', () => {
       await act(async () => add.click())
       expect(store.addAgent).toHaveBeenCalledWith({ template: 'beta' })
       expect(store.selectRuntime).toHaveBeenCalledWith(runtimeId('beta'), { remember: false })
+    })
+
+    it('promises nothing to install only when the host says this build carries the copy', async () => {
+      // Available without its program and without a copy: a build that carries none for this computer.
+      await open([{ ...carried('beta', 'Beta'), requires: { command: 'beta', found: false, carried: false } }])
+      expect(rows()).toHaveLength(1)
+      expect(welcome()?.textContent).not.toContain('Nothing to install')
+      expect(welcome()?.querySelector('button[aria-label="Add Beta"]')).toBeNull()
     })
 
     it('says Not installed in the neutral tone, on the page and in the composer', async () => {

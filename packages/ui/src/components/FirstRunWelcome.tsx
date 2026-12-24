@@ -167,13 +167,10 @@ export const FirstRunWelcome = ({
         {/* The folder comes first and is the page's one primary action: with a
             runtime ready it is the only choice left before a first send. */}
         {ready && (folder ? (
-          <ConversationEmptySection>
-            <InlineParts wrap={false} actionHeight>
-              <Text as="span" role="meta" truncate title={folder}>Working in <Text as="span" role="row">{folder}</Text></Text>
-              <Button type="button" variant="link" size="inline-link" onClick={chooseFolder}>Change</Button>
-            </InlineParts>
-            {isAutomaticWorktreeDraft(snapshot) && <Text as="p" role="meta" align="center">{WELCOME_SEPARATE_COPY}</Text>}
-          </ConversationEmptySection>
+          <InlineParts wrap={false} actionHeight>
+            <Text as="span" role="meta" truncate title={folder}>Working in <Text as="span" role="row">{folder}</Text></Text>
+            <Button type="button" variant="link" size="inline-link" onClick={chooseFolder}>Change</Button>
+          </InlineParts>
         ) : (
           <Button type="button" variant="default" onClick={chooseFolder}><FolderIcon />Choose folder…</Button>
         ))}
@@ -235,6 +232,8 @@ export const FirstRunWelcome = ({
                 ))}
               </InlineParts>
             </ConversationEmptySection>
+            {/* Last, so that choosing a folder or Local moves nothing the person was looking at. */}
+            {isAutomaticWorktreeDraft(snapshot) && <Text as="p" role="meta" align="center">{WELCOME_SEPARATE_COPY}</Text>}
           </>
         ) : moves.length > 0 ? (
           <Text as="p" role="meta" align="center">{sentence(moves)}, and the desk is ready.</Text>

@@ -583,6 +583,11 @@ export class InstallService {
     return known && matchesCommand(spec.command, known.cli.commands) ? this.#embeddedOf(known) : null
   }
 
+  /** Whether this build carries a copy of a known agent's CLI for this computer: what its row may promise without one installed. */
+  carriesCopyOf(known: KnownAgent): boolean {
+    return this.#embeddedOf(known) !== null
+  }
+
   /**
    * The copy of the agent's CLI its bridge carries, when this build has one for this computer. Looked up once: it
    * ships with the build, so it cannot change while the desk runs.
