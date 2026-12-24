@@ -676,9 +676,10 @@ it was when it was given: where it was installed from, the action exactly as
 it was declared, the tools that claim it, and the plugin's version — for a
 plugin installed from npm, also the version npm installed and the package's
 integrity. Change any of those and the plugin is asked again until the person
-chooses the row anew. A plugin loaded from a local folder is known by its
-manifest's `version`: editing its code keeps its choices until that version
-changes, so bump it when a change should be asked about again.
+chooses the row anew. A plugin loaded from a local folder is known by that
+folder's path as it was given and its manifest's `version`: editing its code,
+or leading a link at that path to another folder, keeps its choices until that
+version changes, so bump it when a change should be asked about again.
 
 **What the person sees.** An Ask is a card in the conversation that made the
 call, and in the desk's list of what needs the person. It is titled "Approve
@@ -842,10 +843,10 @@ too. The desk's record keeps who called what and how it ended (`answered`,
   plugin's own log, not in the desk's record.
 - A third plugin. A tool that runs for another plugin cannot call one itself.
 - A copy of the called plugin the person was not shown. The yes is for the plugin
-  from where it came from then, with the manifest it had then. Installing or
-  updating the called plugin shows who uses it, and agreeing to that review is a
-  yes for the new copy too; when it asks for more, or a step of it no longer
-  waits, the review says so. A copy from elsewhere with the same id is refused,
+  from where it came from then, a folder by its real path, with the manifest it
+  had then. Installing or updating the called plugin shows who uses it, and
+  agreeing to that review is a yes for the new copy too; when it asks for more, or
+  a step of it no longer waits, the review says so. A copy from elsewhere with the same id is refused,
   and so is an earlier one a rollback brings back, unless it was agreed to for
   this caller. Installing the caller again shows the copy that is here now and asks
   about that. A built-in plugin has no copy to compare: it changes with the app.
@@ -2310,7 +2311,8 @@ A package with the same id from another place takes over what the installed one
 saved and the secrets stored for it, so the dialog names both places first and
 says so. A folder reached through a link that leads somewhere else than it did
 at the install is another place too. If another copy of the plugin was installed
-after the dialog was shown, nothing is installed until it is read again.
+after the dialog was shown, or the link was led somewhere else, nothing is
+installed until it is read again.
 What is installed is the package the dialog showed, held to its package
 digest. For git, the install fetches the reviewed commit by SHA, even when
 its tag moves. If npm's `latest` now serves different bytes, install

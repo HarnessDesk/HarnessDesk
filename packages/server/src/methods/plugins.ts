@@ -105,6 +105,7 @@ export const pluginMethods = {
       ...(params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
       ...(params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {}),
       ...(params.gitCommit !== undefined ? { gitCommit: params.gitCommit } : {}),
+      ...(params.review !== undefined ? { review: params.review } : {}),
     }),
   }),
 

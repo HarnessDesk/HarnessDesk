@@ -163,7 +163,7 @@ test('a package from another place than the installed one says where that one ca
     assert.deepEqual(other.replaces, { source: initial.source })
 
     // Agreed to, it is what a later version is compared with.
-    await d.host.installPlugin(folder, other.manifestDigest)
+    await d.host.installPlugin(folder, other.manifestDigest, { review: other.review })
     assert.equal((await d.host.inspectPlugin(folder)).replaces, undefined)
     assert.deepEqual((await d.host.inspectPlugin(v1)).replaces, { source: { kind: 'local', path: folder } })
 
@@ -184,9 +184,13 @@ test('a link that leads to another folder than it did at the install is another 
       await writeFile(join(folder, 'harnessdesk.plugin.json'), JSON.stringify(GOOD, null, 2))
     }
     await lead(one)
-    await d.host.installPlugin(link, (await d.host.inspectPlugin(link)).manifestDigest)
-    assert.equal((await d.host.inspectPlugin(link)).replaces, undefined)
+    const install = async (): Promise<unknown> => { const shown = await d.host.inspectPlugin(link); return d.host.installPlugin(link, shown.manifestDigest, { review: shown.review }) }
+    await install()
+    const before = await d.host.inspectPlugin(link)
+    assert.equal(before.replaces, undefined)
     await lead(two)
+    // Led there after the review: the same package word for word, and not the place that was shown.
+    await assert.rejects(d.host.installPlugin(link, before.manifestDigest, { review: before.review }), /The folder Well-behaved plugin \(good\) would be installed from is not the one you were shown, so nothing was installed\. Read it again before installing\./)
     assert.deepEqual((await d.host.inspectPlugin(link)).replaces, { source: { kind: 'local', path: await realpath(one) } })
     await lead(one)
     assert.equal((await d.host.inspectPlugin(link)).replaces, undefined)
@@ -206,19 +210,45 @@ test('a package is not put over an installed copy its review did not know of', a
     const v1 = `git+${d.repo}#v1.0.0`
     const other = await d.host.inspectPlugin(v1)
     await d.host.installPlugin(v1, other.manifestDigest, { gitCommit: reviewedCommit(other) })
-    await assert.rejects(d.host.installPlugin(folder, first.manifestDigest), /installed copy of Well-behaved plugin.*changed after this was shown to you, so nothing was installed\. Read it again/)
+    await assert.rejects(d.host.installPlugin(folder, first.manifestDigest, { review: first.review }), /installed copy of Well-behaved plugin.*changed after this was shown to you, so nothing was installed\. Read it again/)
     assert.equal(d.host.plugins().find((plugin) => plugin.identity.id === 'good')?.identity.source.kind, 'git')
 
     // Read again it says so, and is installed as shown.
     const again = await d.host.inspectPlugin(folder)
     assert.deepEqual(again.replaces, { source: other.source })
-    await d.host.installPlugin(folder, again.manifestDigest)
+    await d.host.installPlugin(folder, again.manifestDigest, { review: again.review })
     assert.equal(d.host.plugins().find((plugin) => plugin.identity.id === 'good')?.identity.source.kind, 'local')
     // One version after another from the same place needs nothing more than its own review.
     for (const version of ['1.2.0', '1.3.0']) {
       await writeFile(join(folder, 'harnessdesk.plugin.json'), JSON.stringify({ ...GOOD, version }, null, 2))
-      await d.host.installPlugin(folder, (await d.host.inspectPlugin(folder)).manifestDigest)
+      const next = await d.host.inspectPlugin(folder)
+      await d.host.installPlugin(folder, next.manifestDigest, { review: next.review })
     }
+  } finally { await cleanup(d) }
+})
+
+test('a review the person left without answering is in the way of no later one', async () => {
+  const d = await desk('left unanswered')
+  try {
+    const folder = join(d.dir, 'elsewhere')
+    const version = async (at: string) => {
+      await cp(join(FIXTURES, 'plugin-good'), folder, { recursive: true })
+      await writeFile(join(folder, 'harnessdesk.plugin.json'), JSON.stringify({ ...GOOD, version: at }, null, 2))
+      return d.host.inspectPlugin(folder)
+    }
+    const install = (shown: { readonly manifestDigest: string; readonly review: string }) => d.host.installPlugin(folder, shown.manifestDigest, { review: shown.review })
+    const installed = () => d.host.plugins().find((plugin) => plugin.identity.id === 'good')?.identity.version
+    await install(await version('1.0.0'))
+    // Read and left, then uninstalled: the same package is read again and installed.
+    await version('1.0.0')
+    await d.host.uninstallPlugin('good')
+    await install(await version('1.0.0'))
+    assert.equal(installed(), '1.0.0')
+    // Read and left, with another version installed in between.
+    await version('2.0.0')
+    await install(await version('1.5.0'))
+    await install(await version('2.0.0'))
+    assert.equal(installed(), '2.0.0')
   } finally { await cleanup(d) }
 })
 
@@ -237,7 +267,8 @@ test('a desk started since the review still does not put a package over a copy f
     try {
       await later.loadInstalledPlugins()
       await assert.rejects(later.installPlugin(folder, manifestDigest), /Read it again before installing/)
-      await later.installPlugin(folder, (await later.inspectPlugin(folder)).manifestDigest)
+      const read = await later.inspectPlugin(folder)
+      await later.installPlugin(folder, read.manifestDigest, { review: read.review })
     } finally { await later.dispose() }
   } finally { await cleanup(d) }
 })

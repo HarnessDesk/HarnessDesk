@@ -249,6 +249,17 @@ test('on the desk itself: only a granted command is asked about, and a step turn
   const again = await ask('publish')
   assert.deepEqual(await host.call('command/answer', { ask: again.ask!.ask, yes: true }), { handled: true })
   assert.deepEqual(await ran(), { ok: true, content: [{ type: 'text', text: 'publish launch cut' }] })
+
+  // Opened through a link, the steps asked about are those of the folder it led to then, where the command would run.
+  if (process.platform === 'win32') return
+  const link = join(root, 'current'), other = join(root, 'other')
+  await mkdir(other)
+  await symlink(work, link)
+  await host.call('workspace/open', { path: link })
+  await host.call('consent/policy/set', { project: work, plugin: 'studio', action: 'publish', mode: 'off' })
+  await symlink(other, `${link}.next`)
+  await rename(`${link}.next`, link)
+  assert.match((await ask('publish')).refusal ?? '', /set to Off/)
 })
 
 test('on the desk itself, with two worktrees of one repository: a screen’s command runs in the one it was approved in, for as long as it runs', async t => {

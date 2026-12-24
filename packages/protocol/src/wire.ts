@@ -3610,6 +3610,8 @@ export interface HostMethods {
       readonly alreadyInstalled: boolean
       /** The sha256 of the manifest shown; the install that follows passes it back. */
       readonly manifestDigest: string
+      /** This review, by an id of its own; the install that answers it passes it back. */
+      readonly review?: string
       /**
        * Why it will not be installed, in a sentence: a program or a system
        * this computer lacks, or — with `projectPlugin` — another plugin, or a
@@ -3642,6 +3644,14 @@ export interface HostMethods {
       readonly packageDigest?: string
       /** The commit `plugin/inspect` reported in its git source. */
       readonly gitCommit?: string
+      /**
+       * The review the person answered. The install is refused when what that
+       * one showed has changed: the place the package comes from, the
+       * installed copy, or the plugins it calls or that call it. Without it
+       * no call between plugins is agreed to, and a copy from another place
+       * is not replaced.
+       */
+      readonly review?: string
     }
     result: { readonly pluginId: string }
   }

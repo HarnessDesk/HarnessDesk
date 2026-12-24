@@ -490,6 +490,7 @@ export interface ExtensionHost extends CapabilityRegistry {
     permissions: readonly string[]
     alreadyInstalled: boolean
     manifestDigest: string
+    review?: string
     refused?: string
     packageDigest?: string
     update?: import('@harnessdesk/protocol').PluginUpdateReview
@@ -497,8 +498,8 @@ export interface ExtensionHost extends CapabilityRegistry {
     proposedApi?: readonly string[]
     secrets?: readonly { name: string; label: string; kind: string }[]
   }>
-  /** Installs what `inspectPlugin` showed, held to the digests it reported and, for a project install, to the project's entry. */
-  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string }): Promise<string>
+  /** Installs what `inspectPlugin` showed in `review`, held to the digests it reported and, for a project install, to the project's entry. */
+  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly review?: string }): Promise<string>
   /** Asks the sources of installed plugins for newer versions; absent where plugins are not installed from a source. */
   checkPluginUpdates?(options: { readonly pluginId?: string; readonly index: string | null }): Promise<import('@harnessdesk/protocol').PluginUpdatesResult>
   /** Puts back the copy a plugin's last update replaced. */
@@ -3184,8 +3185,9 @@ export class Host {
         const admitted = await this.#shellWorkspace(scope)
         return admitted ? consentProject(typeof admitted === 'string' ? admitted : admitted.root) : null
       },
-      openProject: async () => this.#pluginFolder === null ? null : consentProject(this.#pluginFolder.path),
-      openFolder: () => this.#pluginFolder?.path ?? null,
+      // By the real path, where the command runs: a link opened as the project may lead to another one by now.
+      openProject: async () => this.#pluginFolder === null ? null : consentProject(this.#pluginFolder.real),
+      openFolder: () => this.#pluginFolder?.real ?? null,
       modeFor: (project, plugin, action) => this.#consentPolicy.modeFor(project, plugin, action),
       record: entry => this.#consentRecord.append(entry),
     })

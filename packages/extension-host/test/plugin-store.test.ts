@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -171,8 +171,8 @@ test('a plugin whose folder is gone starts with nothing kept when it is installe
   const { base, projects, host, stored, call } = await setup(t)
   const source = join(base, 'again')
   await cp(join(base, 'plugins', 'keeper'), source, { recursive: true })
-  const { manifestDigest } = await host.inspectPlugin(source)
-  await host.installPlugin(source, manifestDigest)
+  const { manifestDigest, review } = await host.inspectPlugin(source)
+  await host.installPlugin(source, manifestDigest, { review })
   await call('keeper', 'set', { key: 'state', value: 1 })
   // An uninstall that was cut short after its files went: the record of the yes and the data are both still there.
   await host.dispose()
@@ -190,8 +190,8 @@ test('an update cut short between its two moves loses nothing the plugin kept, u
   const { base, projects, host, stored, call } = await setup(t)
   const plugins = join(base, 'plugins'), source = join(base, 'again'), elsewhere = join(base, 'elsewhere')
   for (const folder of [source, elsewhere]) await cp(join(plugins, 'keeper'), folder, { recursive: true })
-  const { manifestDigest } = await host.inspectPlugin(source)
-  await host.installPlugin(source, manifestDigest)
+  const { manifestDigest, review } = await host.inspectPlugin(source)
+  await host.installPlugin(source, manifestDigest, { review })
   await call('keeper', 'set', { key: 'state', value: 1 })
   await host.dispose()
   // The installed copy was set aside, and the new one never took its place.
@@ -206,12 +206,50 @@ test('an update cut short between its two moves loses nothing the plugin kept, u
     return next
   }
   const second = await cutShort()
-  await second.installPlugin(source, (await second.inspectPlugin(source)).manifestDigest)
+  const read = await second.inspectPlugin(source)
+  await second.installPlugin(source, read.manifestDigest, { review: read.review })
   assert.equal(await stored.get('keeper', projects[0], 'state'), '1', 'the same package goes on with what it kept')
   await second.dispose()
   const third = await cutShort()
-  await third.installPlugin(elsewhere, (await third.inspectPlugin(elsewhere)).manifestDigest)
+  const other = await third.inspectPlugin(elsewhere)
+  await third.installPlugin(elsewhere, other.manifestDigest, { review: other.review })
   assert.equal(await stored.get('keeper', projects[0], 'state'), undefined, 'another package starts with nothing')
+})
+
+test('a listed plugin whose folder is gone hands nothing on to a package from another place', async (t) => {
+  const { base, projects, host, stored, call } = await setup(t)
+  const plugins = join(base, 'plugins'), source = join(base, 'again'), elsewhere = join(base, 'elsewhere')
+  for (const folder of [source, elsewhere]) await cp(join(plugins, 'keeper'), folder, { recursive: true })
+  const install = async (folder: string) => {
+    const shown = await host.inspectPlugin(folder)
+    await host.installPlugin(folder, shown.manifestDigest, { review: shown.review })
+    return shown
+  }
+  await install(source)
+  await call('keeper', 'set', { key: 'state', value: 1 })
+  await rm(join(plugins, 'keeper'), { recursive: true })
+  await rm(join(plugins, '.previous'), { recursive: true, force: true })
+  assert.ok(host.plugins().some((plugin) => plugin.identity.id === 'keeper'), 'it is listed until the desk starts again')
+  assert.equal((await install(elsewhere)).alreadyInstalled, false, 'there is no copy to replace')
+  assert.equal(await stored.get('keeper', projects[0], 'state'), undefined)
+})
+
+test('an uninstall is done once the plugin is out of its place, though some of its files will not go', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  const { base, projects, host, stored, call } = await setup(t)
+  const kept = join(base, 'plugins', 'keeper', 'fixed'), staging = join(base, 'plugins', '.staging')
+  await mkdir(kept)
+  await writeFile(join(kept, 'one.txt'), 'one')
+  await chmod(kept, 0o555)
+  await call('keeper', 'set', { key: 'state', value: 1 })
+  try {
+    assert.deepEqual(await host.uninstallPlugin('keeper'), {})
+    assert.equal((await readdir(staging)).length, 1, 'what will not go is out of its place')
+  } finally {
+    await chmod(kept, 0o755).catch(() => undefined)
+    for (const left of await readdir(staging)) await chmod(join(staging, left, 'fixed'), 0o755)
+  }
+  assert.equal(host.plugins().some((plugin) => plugin.identity.id === 'keeper'), false)
+  assert.equal(await stored.get('keeper', projects[0], 'state'), undefined)
 })
 
 test('an uninstall whose question named no saved data is not done once there is some', async (t) => {

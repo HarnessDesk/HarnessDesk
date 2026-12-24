@@ -68,6 +68,8 @@ interface Inspected {
   readonly permissions: readonly string[]
   readonly alreadyInstalled: boolean
   readonly manifestDigest: string
+  /** The host's id for this review, which the install names. */
+  readonly review?: string
   /** Why the host will not install it: a program this computer lacks, or a version the project does not accept. */
   readonly refused?: string
   readonly source?: PluginSource
@@ -135,6 +137,7 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', projectPlug
       await store.transport.request('plugin/install', {
         specifier: specifier.trim(),
         manifestDigest: inspected.manifestDigest,
+        ...(inspected.review !== undefined ? { review: inspected.review } : {}),
         ...(projectPlugin !== undefined ? { projectPlugin } : {}),
         // Git stays at the reviewed commit, and npm stays held to the bytes shown.
         ...(inspected.packageDigest ? { packageDigest: inspected.packageDigest } : {}),

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after as afterAll, afterEach, test } from 'node:test'
@@ -54,7 +54,7 @@ const desk = async (label: string, { gate, ...options }: { readonly gate?: boole
   /** Read, shown and agreed to, as the install dialog does. */
   const install = async (from: string) => {
     const shown = await host.inspectPlugin(from)
-    await host.installPlugin(from, shown.manifestDigest)
+    await host.installPlugin(from, shown.manifestDigest, { review: shown.review })
     return shown
   }
   const invoke = async (name: string, args: unknown = {}): Promise<ToolResult> => {
@@ -245,7 +245,7 @@ test('another package that takes the called plugin’s id is not covered by the 
     // Installing Release again shows the plugin that is here now, and agreeing to that is the new yes.
     const again = await d.host.inspectPlugin(join(d.dir, 'release'))
     assert.ok(again.update?.changes.some((change) => change.change === 'added' && change.line === 'Use count_words from Word count too (word-count), which can read files in the open project'), JSON.stringify(again.update))
-    await d.host.installPlugin(join(d.dir, 'release'), again.manifestDigest)
+    await d.host.installPlugin(join(d.dir, 'release'), again.manifestDigest, { review: again.review })
     assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3)
   } finally { await d.cleanup() }
 })
@@ -270,7 +270,7 @@ test('an update from another place is told to break the calls, and one that asks
     assert.equal(await noted({ proposedApi: [...manifest.proposedApi as string[], 'notify'] }), true)
     assert.equal(await noted({ permissions: { calls: manifest.permissions.calls } }), false)
     await writeFile(path, JSON.stringify({ ...manifest, version: '1.1.0', permissions: { ...manifest.permissions, network: { hosts: ['*'] } } }))
-    await d.host.installPlugin(same, more.manifestDigest)
+    await d.host.installPlugin(same, more.manifestDigest, { review: more.review })
     assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3, 'the same package at a new version is the same plugin')
 
     const elsewhere = await d.host.inspectPlugin(await d.source('word-count', 'fork'))
@@ -657,7 +657,7 @@ test('a yes covers the copies the person was shown: one put back by a rollback t
     // The next review of the calling plugin names the call as new, though not a word of its own manifest changed.
     const again = await d.host.inspectPlugin(join(d.dir, 'release'))
     assert.ok(again.update?.changes.some((change) => change.change === 'added' && change.line.startsWith('Use count_words from Word count')), JSON.stringify(again.update))
-    await d.host.installPlugin(join(d.dir, 'release'), again.manifestDigest)
+    await d.host.installPlugin(join(d.dir, 'release'), again.manifestDigest, { review: again.review })
     assert.equal(json(await count())['words'], 3)
     // That yes is for the copy it was shown with, and takes the place of the one before.
     await d.host.rollbackPlugin('word-count')
@@ -680,10 +680,10 @@ test('an install agrees to what its review showed: if another plugin it is about
     const from = await d.source('release', 'release')
     const shown = await d.host.inspectPlugin(from)
     await d.install(await d.edit('word-count', (manifest) => { manifest.version = '1.1.0'; manifest.permissions.network = { hosts: ['*'] } }))
-    await assert.rejects(d.host.installPlugin(from, shown.manifestDigest), changed)
+    await assert.rejects(d.host.installPlugin(from, shown.manifestDigest, { review: shown.review }), changed)
     assert.equal(d.host.plugins().some((plugin) => plugin.identity.id === 'release'), false)
     // Not by asking a second time either.
-    await assert.rejects(d.host.installPlugin(from, shown.manifestDigest), changed)
+    await assert.rejects(d.host.installPlugin(from, shown.manifestDigest, { review: shown.review }), changed)
     await d.install(from)
     assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3)
 
@@ -691,30 +691,62 @@ test('an install agrees to what its review showed: if another plugin it is about
     const called = await d.edit('word-count', (manifest) => { manifest.version = '1.2.0' })
     const update = await d.host.inspectPlugin(called)
     await d.install(await d.edit('release', (manifest) => { manifest.version = '1.1.0'; manifest.permissions.calls = ['word-count/count_words'] }))
-    await assert.rejects(d.host.installPlugin(called, update.manifestDigest), changed)
+    await assert.rejects(d.host.installPlugin(called, update.manifestDigest, { review: update.review }), changed)
     assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3, 'the copy that was here still is, and is still agreed to')
 
     // Nor is another package that says the same of itself the caller that was shown.
     const third = await d.edit('word-count', (manifest) => { manifest.version = '1.3.0' })
     const again = await d.host.inspectPlugin(third)
     await d.install(await d.source('release', 'elsewhere', (manifest) => { manifest.version = '1.1.0'; manifest.permissions.calls = ['word-count/count_words'] }))
-    await assert.rejects(d.host.installPlugin(third, again.manifestDigest), changed)
+    await assert.rejects(d.host.installPlugin(third, again.manifestDigest, { review: again.review }), changed)
   } finally { await d.cleanup() }
 })
 
-test('two reviews of one package that showed different things are neither of them agreed to', async () => {
+test('of two reviews of one package that showed different things, only the one that still holds is agreed to', async () => {
   const d = await desk('two reviews')
   try {
     await d.install(await d.source('word-count', 'word-count'))
     const from = await d.source('release', 'release')
     const first = await d.host.inspectPlugin(from)
     await d.install(await d.edit('word-count', (manifest) => { manifest.version = '1.1.0'; manifest.permissions.network = { hosts: ['*'] } }))
-    // Opened a second time, in another window: the install does not say which of the two it is from.
+    // Opened a second time, in another window.
     const second = await d.host.inspectPlugin(from)
     assert.notDeepEqual(first.permissions, second.permissions)
     assert.equal(first.manifestDigest, second.manifestDigest)
-    await assert.rejects(d.host.installPlugin(from, first.manifestDigest), /Read it again before installing/)
-    await d.install(from)
+    await assert.rejects(d.host.installPlugin(from, first.manifestDigest, { review: first.review }), /changed after this was shown to you, so nothing was installed\. Read it again before installing/)
+    await d.host.installPlugin(from, second.manifestDigest, { review: second.review })
     assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3)
+    // A review is agreed to once, and one this desk never gave is none.
+    for (const review of [second.review, 'never-given']) await assert.rejects(d.host.installPlugin(from, second.manifestDigest, { review }), /no longer has the review you answered, so nothing was installed\. Read it again before installing/)
+  } finally { await d.cleanup() }
+})
+
+test('an install that names no review agrees to no call', async () => {
+  const d = await desk('no review named')
+  try {
+    await d.install(await d.source('word-count', 'word-count'))
+    const from = await d.source('release', 'release')
+    await d.host.installPlugin(from, (await d.host.inspectPlugin(from)).manifestDigest)
+    assert.equal(refusal(await d.use('count_words', { path: 'notes.txt' })), 'Refused: nobody has allowed Release to call Word count yet. Install Release again to allow it.')
+  } finally { await d.cleanup() }
+})
+
+test('a yes to call a plugin installed through a link is for the folder the link led to', { skip: process.platform === 'win32' }, async () => {
+  const d = await desk('called through a link')
+  try {
+    const link = join(d.dir, 'current')
+    const lead = async (folder: string): Promise<void> => { await symlink(folder, `${link}.next`); await rename(`${link}.next`, link) }
+    // The same manifest, word for word, in both.
+    const [one, two] = [await d.source('word-count', 'one'), await d.source('word-count', 'two')]
+    await lead(one)
+    await d.install(link)
+    await d.install(await d.source('release', 'release'))
+    const count = () => d.use('count_words', { path: 'notes.txt' })
+    assert.equal(json(await count())['words'], 3)
+    await lead(two)
+    await d.install(link)
+    assert.match(refusal(await count()), /Word count is not the plugin Release was allowed to call, or comes from another place than it did then/)
+    await d.install(join(d.dir, 'release'))
+    assert.equal(json(await count())['words'], 3)
   } finally { await d.cleanup() }
 })

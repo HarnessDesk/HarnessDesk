@@ -90,7 +90,8 @@ const desk = async (t: TestContext, answer: () => HeldAnswer = () => 'allowed', 
     await writeFile(join(from, 'index.js'), code)
     await writeFile(join(from, 'package.json'), '{"type":"module"}')
     await writeFile(join(from, 'harnessdesk.plugin.json'), JSON.stringify({ id, version: '1.0.0', main: './index.js', ...manifest }))
-    await extensions.installPlugin(from, (await extensions.inspectPlugin(from)).manifestDigest)
+    const { manifestDigest, review } = await extensions.inspectPlugin(from)
+    await extensions.installPlugin(from, manifestDigest, { review })
   }
   const scope: ScopeQuery = { runtime: runtimeId('fake'), sessionId: sessionId('chat'), workspaceRoot: project }
   const invoke = (name: string, args: unknown = {}): Promise<ToolResult> => {

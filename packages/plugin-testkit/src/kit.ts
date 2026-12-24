@@ -304,7 +304,7 @@ export class Kit {
     const inspected = await this.host.inspectPlugin(specifier)
     this.#secrets.declare(inspected.id, inspected.secrets ?? [])
     for (const [name, entry] of Object.entries(options.secrets ?? {})) this.#secrets.set(inspected.id, name, entry)
-    const id = await this.host.installPlugin(specifier, inspected.manifestDigest)
+    const id = await this.host.installPlugin(specifier, inspected.manifestDigest, { review: inspected.review })
     this.#loaded.push(id)
     if (options.config) await this.host.reconfigure(id, options.config)
     const plugin = await this.plugin(id)

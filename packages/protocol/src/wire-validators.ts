@@ -2260,6 +2260,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     projectPlugin: optional(atMost(64, isFilled)),
     packageDigest: optional(packageDigestField),
     gitCommit: optional(pluginGitCommitField),
+    review: optional(atMost(64, isFilled)),
   }),
   'plugin/project/read': isObject,
   'plugin/project/pin': shape({ pluginId: atMost(64, isFilled) }),

@@ -47,7 +47,7 @@ it('updating from source reads the new manifest first and installs only what was
   const box = document.createElement('div'); document.body.append(box)
   const root = createRoot(box), close = vi.fn(), notice = vi.fn()
   const request = vi.fn(async (method: string) => method === 'plugin/inspect'
-    ? { id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files', 'Run commands'], alreadyInstalled: true, manifestDigest: 'b'.repeat(64) }
+    ? { id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files', 'Run commands'], alreadyInstalled: true, manifestDigest: 'b'.repeat(64), review: 'the-one-shown' }
     : undefined)
   const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice } as unknown as AppStore
   try {
@@ -59,7 +59,7 @@ it('updating from source reads the new manifest first and installs only what was
     expect(dialog.textContent).toContain('Run commands')
     const footer = dialog.querySelector('[data-slot="dialog-footer"]')!
     await act(async () => [...footer.querySelectorAll('button')].find(button => button.textContent === 'Install and enable')!.click())
-    expect(request).toHaveBeenLastCalledWith('plugin/install', { specifier: '/work/plugins/sample', manifestDigest: 'b'.repeat(64) })
+    expect(request).toHaveBeenLastCalledWith('plugin/install', { specifier: '/work/plugins/sample', manifestDigest: 'b'.repeat(64), review: 'the-one-shown' })
     expect(notice).toHaveBeenCalledWith('info', 'Sample plugin updated from /work/plugins/sample.')
     expect(close).toHaveBeenCalledOnce()
   } finally { await act(async () => root.unmount()); box.remove() }

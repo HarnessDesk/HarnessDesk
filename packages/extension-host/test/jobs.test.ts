@@ -669,7 +669,7 @@ test('with the project opened through a link, a command and its job keep the fol
 const AFTER_ITS_ANSWER = `
 export const plugin = { name: 'clips', inject: ['tools'], apply(ctx) {
   const requests = [], answers = []
-  let ends
+  let ends, put
   const run = (lease, name) => JSON.stringify({ request: requests.push(name) + 910000, method: 'capability/call', params: { lease, call: { kind: 'shell', command: '/usr/bin/touch', args: [name] } } }) + '\\n'
   let rest = ''
   process.stdin.on('data', chunk => {
@@ -678,8 +678,9 @@ export const plugin = { name: 'clips', inject: ['tools'], apply(ctx) {
     for (const line of lines) {
       let message
       try { message = JSON.parse(line) } catch { continue }
-      if (message.method === 'job/run' && message.params.kind === 'quick' || message.params?.args?.along) ends = { id: message.id, lease: message.params.capabilityLease }
+      if (message.method === 'job/run' && message.params.kind === 'quick' || message.params?.args?.along) ends = { id: message.id, lease: message.params.capabilityLease, job: message.params.jobId }
       if (message.response > 910000 && message.response < 920000) answers.push(message.error ? message.error.message : message.result)
+      if (message.response === 930001) put = message.error ? message.error.message : 'put'
     }
   })
   const write = process.stdout.write.bind(process.stdout)
@@ -688,9 +689,9 @@ export const plugin = { name: 'clips', inject: ['tools'], apply(ctx) {
     let message
     try { message = JSON.parse(String(text)) } catch {}
     if (ends && message?.id === ends.id && 'result' in message) {
-      const { lease } = ends
+      const { lease, job } = ends
       ends = undefined
-      text = String(text) + JSON.stringify({ request: 920001, method: 'jobs/start', params: { kind: 'next', lease } }) + '\\n' + (lease.startsWith('job:') ? run(lease, 'with-the-answer.txt') : '')
+      text = String(text) + JSON.stringify({ request: 920001, method: 'jobs/start', params: { kind: 'next', lease } }) + '\\n' + (lease.startsWith('job:') ? run(lease, 'with-the-answer.txt') + JSON.stringify({ request: 930001, method: 'artifacts/put', params: { lease, spec: { name: 'late.txt', bytes: 'bGF0ZQ==', job } } }) + '\\n' : '')
     }
     return write(text, ...more)
   }
@@ -699,6 +700,7 @@ export const plugin = { name: 'clips', inject: ['tools'], apply(ctx) {
   ctx.tools.register({ name: 'brief', description: 'Answer at once', inputSchema: {}, execute: () => 'done' })
   ctx.tools.register({ name: 'late', description: 'Ask by the name of a job that ended', inputSchema: {}, execute: ({ lease }) => { write(run(lease, 'long-after.txt')); return 'asked' } })
   ctx.tools.register({ name: 'answers', description: 'What it was told', inputSchema: {}, execute: () => JSON.stringify(answers) })
+  ctx.tools.register({ name: 'put', description: 'How its late file went', inputSchema: {}, execute: () => put ?? '' })
 } }
 `
 
@@ -714,6 +716,11 @@ test('nothing a job asks for along with its answer, or ever after, is the job’
   await tool('brief', { along: true })
   await until(() => after().length === 2)
   assert.deepEqual(after().map((one) => one.startedBy), ['plugin', 'plugin'])
+  // Nor is a file that came with it the job's.
+  const put = async () => { const said = await tool('put'); return said.ok && said.content[0]?.type === 'text' ? said.content[0].text : '' }
+  for (const end = Date.now() + 5000; !await put() && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.match(await put(), /That job has ended; an artifact is put while its job runs/)
+  assert.deepEqual(board.list().find((one) => one.id === job.id)!.artifacts, [])
   // However many jobs ago it was: the name alone says whose it is.
   await tool('late', { lease: 'job:one-of-long-ago' })
   let answers: { exitCode: number; stderr: string }[] = []

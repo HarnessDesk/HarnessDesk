@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdtemp, readFile, readdir, readlink, realpath, rm, stat, symlink, writeFile, mkdir } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, stat, symlink, writeFile, mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -455,7 +455,10 @@ test('an uninstall that is cut short leaves the whole plugin, and never only the
   await install(FIXTURE)
   assert.equal(await copyOnDisk('sample'), join(root, 'sample'))
   const whole = (await readdir(join(root, 'sample'))).sort()
-  await assert.rejects(uninstall('sample', { rename: () => Promise.reject(new Error('the disk went away')) }), /the disk went away/)
+  const failing = (path: string) => ({ rename: (from: string, to: string) => from === path ? Promise.reject(new Error('the disk went away')) : rename(from, to) })
+  await assert.rejects(uninstall('sample', failing(previousCopy('sample'))), /the disk went away/)
+  assert.deepEqual([existsSync(previousCopy('sample')), (await readdir(join(root, 'sample'))).sort()], [true, whole])
+  await assert.rejects(uninstall('sample', failing(join(root, 'sample'))), /the disk went away/)
   assert.deepEqual((await readdir(join(root, 'sample'))).sort(), whole)
   assert.equal(existsSync(previousCopy('sample')), false, 'the kept copy goes first')
 

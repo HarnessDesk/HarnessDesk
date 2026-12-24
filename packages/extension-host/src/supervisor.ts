@@ -24,7 +24,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -558,6 +558,8 @@ export class PluginHostProcess {
     readonly hold: () => () => void
     readonly started?: { readonly scope: ScopeQuery; readonly by: PluginJobStarter }
     readonly job?: AbortSignal
+    /** Set for a job: its id. While its lease is here, an artifact may be put under it. */
+    readonly jobId?: string
     /**
      * Set for what runs in a call one plugin made to another: the call itself, which what the host asks a person for it
      * names both plugins by.
@@ -738,6 +740,7 @@ export class PluginHostProcess {
         started: { scope: request.scope, by: request.startedBy },
         // The job's Stop, and its own end, end the programs it asked the host to run.
         job: AbortSignal.any([signal, lifetime.controller.signal]),
+        jobId: request.jobId,
       })
     }
     const endAuthority = (): void => {
@@ -866,6 +869,9 @@ export class PluginHostProcess {
           ...(spec['retention'] !== undefined ? { retention: spec['retention'] as never } : {}),
           ...(typeof spec['job'] === 'string' ? { job: spec['job'] } : {}),
         }
+        // Asked here as well as of the board, which hears a moment later that a job ended. The put itself may come from
+        // outside the job: its handle works wherever the plugin calls it.
+        if (put.job !== undefined && ![...this.#capabilityLeases.values()].some((entry) => entry.jobId === put.job)) throw new Error('That job has ended; an artifact is put while its job runs.')
         const release = leased?.hold()
         try {
           return await work.putArtifact(plugin, put, leased?.lease ? leased.lease.root : this.#openRoot ?? undefined, this.#capabilities.readsUnder(leased?.lease))
@@ -4054,7 +4060,7 @@ export class SupervisedExtensionHost {
     const member = this.#members.get(id)
     if (!member || !entry || member.manifest !== entry.manifest) return undefined
     // Installed before the record kept sources: the installer's own note, for a copy nothing has replaced since.
-    const source = entry.source ?? (member.identity ? pluginSourceKey(member.identity.source) : undefined)
+    const source = entry.source ?? (member.identity ? await placeOf(member.identity.source, member.directory) : undefined)
     return source === undefined ? undefined : { source, manifest: entry.manifest }
   }
 
@@ -4180,36 +4186,33 @@ export class SupervisedExtensionHost {
   // ------------------------------------------- what a call is agreed to with
 
   /**
-   * What the last reviews showed about calls and the installed copy, by the
-   * plugin, manifest and source reviewed. An install agrees to exactly that:
-   * if the plugins here are not as they were shown, it is refused and has to
-   * be read again.
+   * What each review showed: the package, the place it would come from, and
+   * the calls and the installed copy. By the id the review carries, which an
+   * install gives back and agrees to exactly that: if any of it is not as it
+   * was shown, the install is refused and the package has to be read again.
    */
-  readonly #callsShown = new Map<string, { readonly seen: string; mixed: boolean; refused: boolean }>()
-
-  #reviewKey(inspected: InspectedPlugin): string {
-    return JSON.stringify([inspected.id, inspected.manifestDigest, pluginSourceKey(inspected.source)])
-  }
+  readonly #reviews = new Map<string, { readonly package: string; readonly place: string; readonly seen: string }>()
 
   /**
    * The plugins a review is about, as they are now: the copies of those this
    * one would call, of those here that would call it, and the installed one it
-   * would replace. `seen` is all of it as one string, to compare.
+   * would replace. `seen` is all of it as one string, to compare. `place` is
+   * where the package comes from, a link followed to where it leads now.
    */
-  async #callsNow(inspected: InspectedPlugin): Promise<{ readonly called: ReadonlyMap<string, PluginCopy>; readonly callers: ReadonlyMap<string, PluginCopy>; readonly seen: string }> {
+  async #callsNow(inspected: InspectedPlugin): Promise<{ readonly place: string; readonly called: ReadonlyMap<string, PluginCopy>; readonly callers: ReadonlyMap<string, PluginCopy>; readonly seen: string }> {
     const called = new Map<string, PluginCopy>()
     for (const value of inspected.calls ?? []) {
       const id = parsePluginCallName(value)?.plugin
       const copy = id === undefined || called.has(id) ? undefined : await this.#copyOf(id)
       if (id !== undefined && copy) called.set(id, copy)
     }
-    const source = pluginSourceKey(inspected.source)
+    const place = await placeOf(inspected.source)
     const callers = new Map<string, PluginCopy>()
     for (const member of [...this.#members.values()]) {
       if (this.#toolsOf(inspected, member).length === 0) continue
       const copy = await this.#copyOf(member.id)
       const agreed = await this.#agreedCall(member.id, inspected.id)
-      if (copy && (!agreed || agreed.source === source)) callers.set(member.id, copy)
+      if (copy && (!agreed || agreed.source === place)) callers.set(member.id, copy)
     }
     const byId = ([one]: readonly [string, unknown], [other]: readonly [string, unknown]): number => one < other ? -1 : 1
     // The installed copy by what is on disk, which is what an install replaces, whatever the record of yeses says of it.
@@ -4219,7 +4222,7 @@ export class SupervisedExtensionHost {
       from: await installedFrom(directory),
       manifest: await readInstalledManifest(directory).then(({ bytes }) => manifestDigest(bytes), () => null),
     }
-    return { called, callers, seen: JSON.stringify([[...called].sort(byId), [...callers].sort(byId), replaced]) }
+    return { place, called, callers, seen: JSON.stringify([[...called].sort(byId), [...callers].sort(byId), replaced]) }
   }
 
   /** The tools `inspected` offers that another plugin here names. */
@@ -4239,8 +4242,8 @@ export class SupervisedExtensionHost {
     return { name: plugin.identity.name, offers: plugin.offers ?? [], permissions: member && !(member.permissions && member.manifest) ? null : plugin.permissions, proposedApi: member?.proposes ?? [] }
   }
 
-  /** The review's lines for calls between plugins, which only this host can word: it knows the other plugins. */
-  async #reviewCalls(inspected: InspectedPlugin, update: PluginUpdateReview | undefined): Promise<Pick<InspectedPlugin, 'permissions' | 'update'>> {
+  /** The review's lines for calls between plugins, which only this host can word: it knows the other plugins. And its id. */
+  async #reviewCalls(inspected: InspectedPlugin, update: PluginUpdateReview | undefined): Promise<Pick<InspectedPlugin, 'permissions' | 'update'> & { readonly review: string }> {
     // Read before a word is said: whatever changes after this is not what the review shows, and its install is refused.
     const now = await this.#callsNow(inspected)
     const current = await this.#copyOf(inspected.id)
@@ -4271,7 +4274,7 @@ export class SupervisedExtensionHost {
         const line = `Let ${name} use its ${tool} tool`
         if (!now.callers.has(member.id)) {
           // Said once, when this copy takes the place of the one it was agreed for.
-          if (covered && agreed?.source !== pluginSourceKey(inspected.source)) changes.push({ area: 'permission', change: 'removed', line, note: `This comes from another place than the plugin ${name} was allowed to call. Install ${name} again to allow it` })
+          if (covered && agreed?.source !== now.place) changes.push({ area: 'permission', change: 'removed', line, note: `This comes from another place than the plugin ${name} was allowed to call. Install ${name} again to allow it` })
           continue
         }
         lines.push(line)
@@ -4279,40 +4282,36 @@ export class SupervisedExtensionHost {
         else if (widened) changes.push({ area: 'permission', change: 'changed', line, note: 'This version changes what that tool can do' })
       }
     }
-    const key = this.#reviewKey(inspected), last = this.#callsShown.get(key)
-    // Two reviews of one package may be open, and an install does not say which it is from. Where they showed different
-    // things, neither is taken: the install is refused once, and the next review stands alone.
-    const mixed = last !== undefined && !last.refused && (last.mixed || last.seen !== now.seen)
-    this.#callsShown.delete(key)
+    const review = randomUUID()
     // Reviews nobody went on with are not kept for ever: the oldest goes first.
-    for (const old of [...this.#callsShown.keys()].slice(0, Math.max(0, this.#callsShown.size - 63))) this.#callsShown.delete(old)
-    this.#callsShown.set(key, { seen: now.seen, mixed, refused: false })
-    return { permissions: [...inspected.permissions.map(said), ...lines], ...(update ? { update: { ...update, changes } } : {}) }
+    for (const old of [...this.#reviews.keys()].slice(0, Math.max(0, this.#reviews.size - 63))) this.#reviews.delete(old)
+    this.#reviews.set(review, { package: packageShown(inspected), place: now.place, seen: now.seen })
+    return { permissions: [...inspected.permissions.map(said), ...lines], ...(update ? { update: { ...update, changes } } : {}), review }
   }
 
   /**
-   * What the person agreed to about calls when they were shown this package,
-   * for the record. Throws when the plugins here have changed since: the ones
-   * it calls or that call it, or the installed copy it takes the place of.
+   * What the person agreed to about calls in the review an install names, for
+   * the record. Throws when what it showed has changed since: the place the
+   * package comes from, the plugins it calls or that call it, or the installed
+   * copy it takes the place of.
    */
-  async #agreedCalls(inspected: InspectedPlugin): Promise<{ readonly bound: ConsentBinding & { readonly source: string }; readonly callers: ReadonlyMap<string, PluginCopy> }> {
-    const source = pluginSourceKey(inspected.source)
-    const shown = this.#callsShown.get(this.#reviewKey(inspected))
-    const changed = (): Error => new Error(`The installed copy of ${shownPluginName(inspected.id, inspected.name)}, or another plugin that it calls or that calls it, changed after this was shown to you, so nothing was installed. Read it again before installing.`)
-    if (!shown) {
+  async #agreedCalls(inspected: InspectedPlugin, review: string | undefined): Promise<{ readonly bound: ConsentBinding & { readonly source: string }; readonly callers: ReadonlyMap<string, PluginCopy> }> {
+    const name = shownPluginName(inspected.id, inspected.name), again = 'so nothing was installed. Read it again before installing.'
+    if (review === undefined) {
       // A copy from another place is never replaced by one whose review is not known to have said so.
-      if (await this.#replacesAnother(inspected)) throw changed()
-      // Nothing was shown since this desk started. The same manifest from the same place keeps what it was agreed to with.
+      if (await this.#replacesAnother(inspected)) throw new Error(`The installed copy of ${name} comes from another place, and this install does not say that you were shown that, ${again}`)
+      // No review is named, so no call is agreed to: the same manifest from the same place keeps what it was agreed to with.
+      const source = await placeOf(inspected.source)
       const before = await this.#consent.entry(inspected.id).catch(() => undefined)
       const same = before?.manifest === inspected.manifestDigest && before.source === source
       return { bound: { source, ...(same && before.calls ? { calls: before.calls } : {}) }, callers: new Map() }
     }
+    const shown = this.#reviews.get(review)
+    if (shown?.package !== packageShown(inspected)) throw new Error(`HarnessDesk no longer has the review you answered, ${again}`)
     const now = await this.#callsNow(inspected)
-    if (shown.refused || shown.mixed || shown.seen !== now.seen) {
-      shown.refused = true
-      throw changed()
-    }
-    return { bound: { source, calls: Object.fromEntries([...now.called].map(([id, copy]) => [id, agreedCopy(copy)])) }, callers: now.callers }
+    if (shown.place !== now.place) throw new Error(`The folder ${name} would be installed from is not the one you were shown, ${again}`)
+    if (shown.seen !== now.seen) throw new Error(`The installed copy of ${name}, or another plugin that it calls or that calls it, changed after this was shown to you, ${again}`)
+    return { bound: { source: now.place, calls: Object.fromEntries([...now.called].map(([id, copy]) => [id, agreedCopy(copy)])) }, callers: now.callers }
   }
 
   /** True when the plugin, running, defines the kind. */
@@ -4703,7 +4702,7 @@ export class SupervisedExtensionHost {
    * proc runs no plugins, so whether one with this id is already installed,
    * and would be replaced, is the host's to answer from its own inventory.
    */
-  async inspectPlugin(specifier: string, options: { readonly index?: string | null; readonly projectPlugin?: string; readonly gitCommit?: string } = {}): Promise<InspectedPlugin & { readonly refused?: string; readonly replaces?: PluginReplaces }> {
+  async inspectPlugin(specifier: string, options: { readonly index?: string | null; readonly projectPlugin?: string; readonly gitCommit?: string } = {}): Promise<InspectedPlugin & { readonly review: string; readonly refused?: string; readonly replaces?: PluginReplaces }> {
     const read = await this.#inspectResolved(await this.#resolveIndexed(specifier, options.index), options.gitCommit)
     const { baselineDigest, update, calls: _calls, offers: _offers, ...inspected } = read
     // An update lists only what changes against the manifest agreed to. An
@@ -4716,7 +4715,7 @@ export class SupervisedExtensionHost {
     return {
       ...inspected,
       ...await this.#reviewCalls(read, agreed ? update : undefined),
-      alreadyInstalled: this.#members.has(inspected.id),
+      alreadyInstalled: await this.#inPlace(inspected.id),
       ...(replaces ? { replaces } : {}),
       ...(refused ? { refused } : {}),
     }
@@ -4740,9 +4739,15 @@ export class SupervisedExtensionHost {
     return source.kind === 'local' && source.path === member.directory ? {} : { source }
   }
 
+  /** Whether a plugin is installed with its folder where it was put. One whose folder went is still listed, and is no copy. */
+  async #inPlace(id: string): Promise<boolean> {
+    const member = this.#members.get(id)
+    return member !== undefined && await lstat(member.directory).then(() => true, (error: NodeJS.ErrnoException) => error.code !== 'ENOENT')
+  }
+
   /**
-   * Whether a copy of this package, from this place, is on disk with nothing
-   * listed as installed: an update that was cut short left it. What the
+   * Whether a copy of this package, from this place, is on disk with none in
+   * the installed one's place: an update that was cut short left it. What the
    * plugin kept is then still its own, where an uninstall would have taken
    * both the copy and the data (`uninstall` in the installer).
    */
@@ -4778,12 +4783,14 @@ export class SupervisedExtensionHost {
    *
    * `packageDigest` is the digest `inspectPlugin` reported for the whole
    * package shown, where it reported one. A git source is also held to the
-   * commit shown, fetched by its SHA even if the tag moves.
+   * commit shown, fetched by its SHA even if the tag moves. `review` is the
+   * id of the review the person answered: without it no call to another
+   * plugin is agreed to, and no copy from another place is replaced.
    */
   async installPlugin(
     specifier: string,
     manifestDigest: string,
-    options: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string } = {},
+    options: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly review?: string } = {},
   ): Promise<string> {
     // An older version of the same plugin stops before its files are
     // replaced: a process left running through the install could rewrite the
@@ -4815,18 +4822,18 @@ export class SupervisedExtensionHost {
       ...(packageDigest ? { packageDigest } : {}),
       ...(gitCommit !== undefined ? { gitCommit } : {}),
       ...(resolved.index ? { index: resolved.index } : {}),
-    }))
+    }, options.review))
   }
 
   async #install(
     inspected: InspectedPlugin, specifier: string,
-    held: { readonly packageDigest?: string; readonly index?: string; readonly gitCommit?: string } = {},
+    held: { readonly packageDigest?: string; readonly index?: string; readonly gitCommit?: string }, review: string | undefined,
   ): Promise<string> {
     const { id, name, manifestDigest } = inspected
     const existing = this.#members.get(id)
     if (existing?.uninstalling) throw new Error(`${name} is being uninstalled; install it again once that is done.`)
     // In this plugin's turn, and before anything stops: a plugin replaced while this one waited counts as changed.
-    const agreed = await this.#agreedCalls(inspected)
+    const agreed = await this.#agreedCalls(inspected, review)
     if (existing) await this.#stop(existing)
     // The record is written before the copy replaces anything. A record that
     // cannot be written then leaves the installed version's files as they
@@ -4837,8 +4844,8 @@ export class SupervisedExtensionHost {
     try {
       previous = await this.#consent.entry(id)
       // A plugin that is not installed starts with nothing kept: what an uninstall left behind is another package's,
-      // and so is what is there with the plugin's folder gone, whatever the record of the yes still says.
-      if (!existing && !await this.#cutShort(inspected)) await this.#clearStore(id)
+      // and so is what is there with the plugin's folder gone, though it is still listed or its yes still recorded.
+      if (!await this.#inPlace(id) && !await this.#cutShort(inspected)) await this.#clearStore(id)
       await this.#consent.record(id, manifestDigest, agreed.bound)
     } catch (error) {
       if (existing?.enabled) await this.#start(existing)
@@ -4855,7 +4862,7 @@ export class SupervisedExtensionHost {
       if (existing?.enabled) await this.#start(existing)
       throw error
     }
-    this.#callsShown.delete(this.#reviewKey(inspected))
+    if (review !== undefined) this.#reviews.delete(review)
     // The plugins the review named as calling this one: their yes covers this copy as well now.
     for (const [caller, copy] of agreed.callers) {
       await this.#consent.bindCall(caller, id, { source: agreed.bound.source, manifest: manifestDigest }, copy).catch((error: unknown) =>
@@ -5077,7 +5084,7 @@ export class SupervisedExtensionHost {
     // Off first, so nothing restarts it while its files go.
     member.enabled = false
     await this.#stop(member)
-    // Asked once it has stopped: from here on it saves nothing more.
+    // Asked once it was told to stop. What a process that will not end still sends is its own, and goes with the rest.
     const kept = expectNoData ? await this.pluginDataKept(pluginId) : false
     if (kept !== false) {
       member.uninstalling = false
@@ -5464,6 +5471,20 @@ const ledElsewhere = async (directory: string, source: PluginSource): Promise<st
   const real = (await installedFrom(directory))?.real ?? null
   return real !== null && real !== await realpath(source.path).catch(() => null) ? real : null
 }
+
+/**
+ * `pluginSourceKey` with a folder by its real path, so that a link leading
+ * elsewhere is another place. For the copy in `directory`, the real path is
+ * the one it was installed from.
+ */
+const placeOf = async (source: PluginSource, directory?: string): Promise<string> => {
+  if (source.kind !== 'local') return pluginSourceKey(source)
+  const installed = directory === undefined ? null : (await installedFrom(directory))?.real ?? null
+  return pluginSourceKey({ kind: 'local', path: installed ?? await realpath(source.path).catch(() => source.path) })
+}
+
+/** The package a review is of. */
+const packageShown = (inspected: InspectedPlugin): string => JSON.stringify([inspected.id, inspected.manifestDigest, pluginSourceKey(inspected.source)])
 
 /** Text that ends as a sentence does, so another can follow it. */
 const sentence = (text: string): string => {

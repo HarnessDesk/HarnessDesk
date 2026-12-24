@@ -627,12 +627,19 @@ export const uninstall = async (id: string, fs: SwapFs = LIVE_FS): Promise<void>
   if (!isPluginId(id)) {
     throw new InstallError(`Refusing to remove ${target}: "${id}" is not a plugin id`)
   }
-  await rm(previousCopy(id, root), { recursive: true, force: true })
-  if (!(await exists(target))) return
-  const removed = join(root, '.staging', `${id}.removed-${randomUUID()}`)
-  await mkdir(dirname(removed), { recursive: true })
-  await fs.rename(target, removed)
-  await rm(removed, { recursive: true, force: true })
+  const moved: string[] = []
+  try {
+    for (const copy of [previousCopy(id, root), target]) {
+      if (!(await exists(copy))) continue
+      const removed = join(root, '.staging', `${id}.removed-${randomUUID()}`)
+      await mkdir(dirname(removed), { recursive: true })
+      await fs.rename(copy, removed)
+      moved.push(removed)
+    }
+  } finally {
+    // Out of its place it is uninstalled: a file that will not go is left there, and does not make this a failure.
+    for (const removed of moved) await rm(removed, { recursive: true, force: true }).catch(() => undefined)
+  }
 }
 
 /**
