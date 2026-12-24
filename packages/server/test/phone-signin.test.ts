@@ -4,6 +4,7 @@ import { runtimeId, type AccountStatus, type AgentEvent, type AuthMethod, type L
 
 import { finishesOnPhone, PhoneSignIns, type PhoneSignInRuntime } from '../src/phone-signin.js'
 import { until } from './fixtures/harness.js'
+import { collectGarbage } from './fixtures/garbage.js'
 
 const ALPHA = runtimeId('alpha')
 const DEVICE: AuthMethod = { id: 'device', label: 'Sign in with a device code', flow: 'deviceCode' }
@@ -168,6 +169,7 @@ test('what an agent says as a phone’s sign-in ends goes to that phone alone', 
   const heard = (loginId: string | null) => service.forOthers(ALPHA, end(loginId)).error
   const first = attemptOf(await start())
   assert.deepEqual([heard('login-1'), heard('the computer’s own')], [undefined, 'ABCD-1234'])
+  assert.equal(heard(null), undefined, 'an end that names no sign-in may be the phone’s')
   await service.cancel({ id: first.id, phone: 'jane' })
   // Nor when the phone was removed before the agent had named the flow, or before it said how it ended.
   let answer = (_: LoginStart) => {}
@@ -180,6 +182,84 @@ test('what an agent says as a phone’s sign-in ends goes to that phone alone', 
   await until(() => s.cancelled.includes('login-2'))
   assert.deepEqual([heard('login-2'), heard('the computer’s own')], [undefined, 'ABCD-1234'])
   await asked
+})
+
+test('an answer the account has moved since does not start a sign-in', async () => {
+  const account: AccountStatus = { accounts: [{ kind: 'chatgpt', label: 'dev@example.com' }], signInMethods: [DEVICE] }
+  // Signed in from the computer while the sign-in was being prepared.
+  const { s, start, says } = rig()
+  s.prepare = async () => { s.status = account; says({ loginId: 'the computer’s own', success: true }) }
+  assert.equal(refusal(await start()), 'signedIn')
+  assert.deepEqual(s.logins, [])
+
+  // Moved, and still signed out: asked again, and started.
+  const again = rig()
+  let asked = 0
+  again.s.account = async () => { asked++; return again.s.status }
+  again.s.prepare = async () => { if (asked === 1) again.service.observe(ALPHA, { type: 'account/changed', runtime: ALPHA }) }
+  assert.equal(attemptOf(await again.start()).step, 'open')
+  assert.deepEqual([asked, again.s.logins], [2, ['device']])
+
+  // The change is told in the same breath as an answer from before it.
+  const breath = rig()
+  let reads = 0
+  breath.s.account = async () => {
+    if (++reads > 1) return account
+    breath.service.observe(ALPHA, { type: 'account/changed', runtime: ALPHA })
+    return signedOut(DEVICE)
+  }
+  breath.s.prepare = async () => { assert.fail('prepared, which clears the usage history, before the agent had settled') }
+  assert.equal(refusal(await breath.start()), 'signedIn')
+
+  // An account that never rests is not one to sign in over.
+  const restless = rig()
+  restless.s.prepare = async () => { restless.service.observe(ALPHA, { type: 'account/changed', runtime: ALPHA }) }
+  assert.equal(refusal(await restless.start()), 'agentUnavailable')
+  assert.deepEqual([breath.s.logins, restless.s.logins], [[], []])
+})
+
+test('an agent signed in another way meanwhile ends a phone’s sign-in, before or after it has a name', async () => {
+  for (const loginId of ['the computer’s own', null]) {
+    const { s, start, says, row } = rig()
+    attemptOf(await start())
+    says({ loginId, success: true })
+    assert.deepEqual([(await row()).attempt!.step, s.cancelled], ['done', ['login-1']])
+
+    const early = rig()
+    early.s.login = async () => { early.says({ loginId, success: true }); return { type: 'deviceCode', loginId: 'login-1', url: PAGE, code: 'ABCD-1234' } }
+    assert.equal(attemptOf(await early.start()).step, 'done')
+    assert.deepEqual(early.s.cancelled, ['login-1'])
+  }
+})
+
+test('the computer’s own sign-in keeps its words while a phone’s is only being prepared', async () => {
+  const { s, service, start } = rig()
+  let release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  let preparing = false
+  s.prepare = () => { preparing = true; return held }
+  const asked = start()
+  await until(() => preparing)
+  assert.equal(service.forOthers(ALPHA, { type: 'account/loginCompleted', runtime: ALPHA, loginId: 'the computer’s own', success: false, error: 'It said why.' }).error, 'It said why.')
+  release()
+  attemptOf(await asked)
+})
+
+test('an ended sign-in holds on to nothing the agent gave, however it ended', async () => {
+  for (const how of ['done', 'failed', 'cancelled', 'removed'] as const) {
+    const { s, service, start, says, row } = rig()
+    let given: WeakRef<LoginStart> | undefined
+    s.login = async () => { const flow: LoginStart = { type: 'deviceCode', loginId: 'login-1', url: PAGE, code: 'ABCD-1234' }; given = new WeakRef(flow); return flow }
+    const { id } = attemptOf(await start())
+    if (how === 'done') says({ loginId: 'login-1', success: true })
+    if (how === 'failed') says({ loginId: 'login-1', success: false })
+    if (how === 'cancelled') await service.cancel({ id, phone: 'jane' })
+    if (how === 'removed') service.agentRemoved(ALPHA)
+    assert.equal((await row()).attempt!.step, how === 'done' ? 'done' : 'failed')
+    await collectGarbage()
+    assert.equal(given!.deref(), undefined, how)
+    assert.deepEqual(s.cancelled, how === 'cancelled' || how === 'removed' ? ['login-1'] : [], 'and an agent that is through is told nothing')
+  }
 })
 
 test('a phone that may no longer ask starts nothing, however late the agent is told', async () => {
@@ -228,7 +308,7 @@ test('a sign-in gives its page and code to the phone that started it, and to no 
   assert.equal(attemptOf(await start()).id, open.id, 'asking again answers with the open one')
   assert.equal(s.logins.length, 1)
 
-  says({ loginId: 'someone-elses', success: true })
+  says({ loginId: 'someone-elses', success: false })
   assert.equal((await row()).attempt!.step, 'open')
   says({ loginId: 'login-1', success: true })
   const done = (await row()).attempt!

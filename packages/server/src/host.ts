@@ -3799,6 +3799,7 @@ export class Host {
     const runtime = this.#runtimes.get(id)
     if (!runtime) return
     this.options.installs?.forget?.(String(id))
+    this.#phoneSignIns.agentRemoved(id)
     this.#invalidateDelegations(id)
     this.#settleHeld(id)
     this.#expireApprovals(id)

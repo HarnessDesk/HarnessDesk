@@ -143,10 +143,10 @@ A way whose page gives a code to bring back:
 | `starting` | The agent has not given its page yet |
 | `open` | `url` is ready, with `code` to type there or `takesCode` for one to bring back |
 | `checking` | The agent is trying the pasted code |
-| `done` | Signed in |
+| `done` | The agent is signed in, by this sign-in or by another one that finished first |
 | `failed` | Over; `error` says why, in a sentence |
 
-`url` is always `https`. `url`, `code` and `takesCode` are gone once the attempt is `done` or `failed`. `expiresAt` is when the computer stops waiting: 15 minutes after the start, in epoch milliseconds.
+`url` is always `https`. `url`, `code` and `takesCode` are gone once the attempt is `done` or `failed`. `expiresAt` is when the computer stops waiting: 15 minutes after the start, in epoch milliseconds. An attempt also ends when its agent is removed from the computer.
 
 ### `phone/signin/code`
 
