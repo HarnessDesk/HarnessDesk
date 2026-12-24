@@ -860,6 +860,9 @@ it('a browser has its own button: off until the computer can be reached through 
   const now = Date.now()
   const shown = mount(online, browserLink(now + 300_000))
   expect(shown.box.querySelector('[data-slot="browser-link"]')?.textContent).toBe('harnessdesk://pair?c=browser')
+  // The live link's own line is a browser's: pasted, never scanned with a phone.
+  expect(shown.box.textContent).toContain('Paste it on the HarnessDesk website. A browser can only read. It works once. Expires in')
+  expect(shown.box.textContent).not.toContain('Scan it with the phone')
   expect(shown.box.querySelector('[data-slot="pairing-link"]')).toBeNull()
   expect(shown.box.textContent).not.toContain('Scan with the phone')
   expect(buttonNamed(shown.box, 'New link')).toBeTruthy()

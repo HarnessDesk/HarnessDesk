@@ -84,6 +84,8 @@ const PairingCountdown = ({ pairing, clock }: { readonly pairing: PhonePairing; 
   const [, setTick] = useState(0)
   useEffect(() => clock.every(1000, () => setTick(next => next + 1)), [clock])
   const left = `Expires in ${expiresIn(pairing.expiresAt - clock.now())}.`
+  // A browser's link is pasted, not scanned, and a browser can only read: said here too, where the link is live.
+  if (pairing.kind === 'browser') return <>{`Paste it on the HarnessDesk website. A browser can only read. It works once. ${left}`}</>
   return <>{pairing.away ? `Scan it with the phone, on this network or away from it. It works once. ${left}`
     : `Scan it with the phone on this network. It works once. ${left}`}</>
 }
