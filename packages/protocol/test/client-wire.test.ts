@@ -80,7 +80,8 @@ test('Team read marks stay off the client door until a client command sets one',
 test('an agent’s settings are named values, and changing them is not a read or a start', () => {
   assert.equal(clientTierFor('client/agent/set'), 'settings')
   assert.equal(isLeadTier(clientTierFor('client/agent/set')), false)
-  for (const method of ['client/agents', 'client/agent', 'client/agent/signIn', 'client/projects', 'brief/changes']) assert.equal(clientTierFor(method), 'read', method)
+  assert.equal(clientTierFor('client/agent/signIn'), 'settings', 'it brings up a page')
+  for (const method of ['client/agents', 'client/agent', 'client/projects', 'brief/changes']) assert.equal(clientTierFor(method), 'read', method)
   for (const method of Object.keys(NOT_FOR_LEAD_METHODS)) assert.ok(Object.hasOwn(CLIENT_METHODS, method), method)
   assert.doesNotThrow(() => request('client/agent/set', { runtime: 'fake', set: { model: 'large', fast: true } }))
   for (const params of [{ runtime: 'fake', set: {} }, { runtime: 'fake', set: { model: 3 } }, { runtime: '', set: { model: 'a' } }, { set: { model: 'a' } },
@@ -88,7 +89,7 @@ test('an agent’s settings are named values, and changing them is not a read or
     assert.throws(() => request('client/agent/set', params), ValidationError, JSON.stringify(params).slice(0, 80))
   }
   assert.throws(() => request('client/agent', {}), ValidationError)
-  assert.deepEqual(['client/plugins', 'client/plugin', 'client/plugin/use', 'client/plugin/set', 'client/plugin/install'].map(method => clientTierFor(method)), ['read', 'read', 'run', 'settings', 'read'])
+  assert.deepEqual(['client/plugins', 'client/plugin', 'client/plugin/use', 'client/plugin/set', 'client/plugin/install'].map(method => clientTierFor(method)), ['read', 'read', 'run', 'settings', 'settings'])
   assert.doesNotThrow(() => request('client/plugin/use', { plugin: 'files', tool: 'read_file', arguments: { path: 'a', deep: { list: [1, null] } }, project: '/work' }))
   for (const params of [{ plugin: 'files', tool: 'read_file' }, { plugin: 'files', tool: '', arguments: {} }, { plugin: 'files', tool: 'a', arguments: [] }, { plugin: 'files', tool: 'a', arguments: 'x' }]) {
     assert.throws(() => request('client/plugin/use', params), ValidationError, JSON.stringify(params))
