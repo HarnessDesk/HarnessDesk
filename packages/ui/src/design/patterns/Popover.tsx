@@ -132,7 +132,6 @@ export const Popover = ({
   triggerClassName,
   triggerVariant,
   triggerEdge,
-  triggerEdgeGlyph = 16,
   triggerRef,
   openRef,
   returnFocusTo,
@@ -159,8 +158,6 @@ export const Popover = ({
   triggerVariant?: Parameters<typeof buttonVariants>[0]
   /** Align an icon-sized trigger's glyph with the row's text column. */
   triggerEdge?: 'start' | 'end'
-  /** The icon's rendered size when it differs from the usual 16px. */
-  triggerEdgeGlyph?: number
   /** The trigger itself, for a caller that sends focus back to it. */
   triggerRef?: Ref<HTMLButtonElement>
   /** Opens this menu from a related action and gives keyboard focus to its choices. */
@@ -223,7 +220,7 @@ export const Popover = ({
     setOpen(true)
   })
   const trigger = useRef<HTMLButtonElement>(null)
-  const edge = triggerEdge ? buttonEdge('icon-sm', triggerEdge, triggerEdgeGlyph) : undefined
+  const edge = triggerEdge ? buttonEdge(triggerVariant?.size === 'icon-xs' ? 'icon-xs' : 'icon-sm', triggerEdge) : undefined
   const triggerClasses = triggerEdge || tightTrigger
     ? cn(
         triggerVariant ? buttonVariants(triggerVariant) : (triggerClassName ?? styles.trigger),

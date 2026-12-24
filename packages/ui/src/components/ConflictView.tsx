@@ -133,10 +133,10 @@ export const ConflictView = ({ path, repository, runtime, branch, mergeMessage, 
           {blocks.length === 1 ? '1 conflict' : `${current + 1} of ${blocks.length} conflicts`}
         </Text>
         <Button variant="ghost" size="icon-xs" disabled={current <= 0} onClick={() => go(current - 1)} aria-label="Previous conflict" title="Previous conflict">
-          <ChevronIcon size={11} style={{ transform: 'rotate(-90deg)' }} />
+          <ChevronIcon style={{ transform: 'rotate(-90deg)' }} />
         </Button>
         <Button variant="ghost" size="icon-xs" disabled={current >= blocks.length - 1} onClick={() => go(current + 1)} aria-label="Next conflict" title="Next conflict">
-          <ChevronIcon size={11} style={{ transform: 'rotate(90deg)' }} />
+          <ChevronIcon style={{ transform: 'rotate(90deg)' }} />
         </Button>
       </PatchHeader>
       <ListRows>

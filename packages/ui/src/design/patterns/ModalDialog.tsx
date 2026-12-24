@@ -121,7 +121,7 @@ export const DialogHead = ({
         aria-label="Close"
         disabled={closeDisabled}
       >
-        <CrossIcon size={13} />
+        <CrossIcon size={14} className="size-3.5" />
       </Close>
     </div>
   )

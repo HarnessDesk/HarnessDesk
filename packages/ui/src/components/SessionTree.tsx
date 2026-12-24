@@ -479,8 +479,8 @@ export const SessionListControls = ({ searching = false }: { searching?: boolean
         title="How this list is shown"
         drop="down"
         align="left"
-        triggerClassName={buttonVariants({ variant: 'muted', size: 'icon-xs' })}
-        label={<SlidersIcon size={13} />}
+        triggerClassName={buttonVariants({ variant: 'muted', size: 'icon-sm' })}
+        label={<SlidersIcon />}
        icons="none">
         {(close) => (
           <Menu close={close}>

@@ -2680,9 +2680,15 @@ Every page choice under it opens an in-page menu unless the choice names its own
 `packages/ui/src/design/patterns/PageOptions.tsx`
 
 Current choices, search and read actions in the first body block. A title
-uses the page role on the content edge, with the primary choice and verb
-on the right. Search and secondary choices follow at the page stack gap;
-long titles and menu choices wrap within the page.
+uses the page role on the content edge, with the primary choice and the
+page's act on the right. Search and secondary choices follow at the page
+stack gap; long titles and menu choices wrap within the page.
+
+The act is the page's one filled button and it stands last, on the content's
+right edge, so it is in the same place on every page: a page is read from
+its name to what can be done with it. A row under a title or beside a field
+is 32px tall and so is the act; a bare tool row is 28px, like the tabs and
+the View beside it.
 
 ### `PageTitle`
 
@@ -3478,7 +3484,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1898 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1889 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 

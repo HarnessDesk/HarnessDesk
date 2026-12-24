@@ -173,10 +173,9 @@ const Dismiss = ({ onDismiss, onMute }: { onDismiss: () => void; onMute?: (() =>
   return (
     <>
       <Button
-        variant="ghost"
+        variant="muted"
         size="icon-xs"
         edge="end"
-        edgeGlyph={12}
         type="button"
         className={styles.dismiss}
         aria-label="Dismiss"
@@ -190,7 +189,7 @@ const Dismiss = ({ onDismiss, onMute }: { onDismiss: () => void; onMute?: (() =>
           setMenuAt({ x: rect.left, y: rect.bottom + 4 })
         }}
       >
-        <CrossIcon size={12} />
+        <CrossIcon />
       </Button>
       {onMute ? (
         <ContextMenu at={menuAt} label="Message options" onClose={() => setMenuAt(null)} icons="all">
@@ -241,13 +240,13 @@ const Pager = ({ at, count, onPrevious, onNext }: { at: number; count: number; o
   return (
     <span className={styles.pager} data-slot="notice-pager" role="toolbar" aria-label="Message pages">
       <Button ref={previousRef} variant="ghost" size="icon-xs" type="button" aria-label="Previous message" disabled={previousDisabled} tabIndex={stop === 'previous' ? 0 : -1} onFocus={() => setActive('previous')} onKeyDown={onKeyDown} onClick={onPrevious}>
-        <ArrowLeftIcon size={12} />
+        <ArrowLeftIcon />
       </Button>
       <span className={styles.count}>
         {at + 1} of {count}
       </span>
-      <Button ref={nextRef} variant="ghost" size="icon-xs" edge="end" edgeGlyph={12} type="button" aria-label="Next message" disabled={nextDisabled} tabIndex={stop === 'next' ? 0 : -1} onFocus={() => setActive('next')} onKeyDown={onKeyDown} onClick={onNext}>
-        <ChevronIcon size={12} />
+      <Button ref={nextRef} variant="ghost" size="icon-xs" edge="end" type="button" aria-label="Next message" disabled={nextDisabled} tabIndex={stop === 'next' ? 0 : -1} onFocus={() => setActive('next')} onKeyDown={onKeyDown} onClick={onNext}>
+        <ChevronIcon />
       </Button>
     </span>
   )
@@ -740,8 +739,8 @@ export const InboxList = ({
           </Button>
         ) : null}
         {onClear && messages.length > 0 ? (
-          <Button variant="ghost" size="icon-sm" edge="end" edgeGlyph={14} type="button" aria-label="Clear the inbox" title="Clear the inbox" onClick={onClear}>
-            <TrashIcon size={14} />
+          <Button variant="ghost" size="icon-sm" edge="end" type="button" aria-label="Clear the inbox" title="Clear the inbox" onClick={onClear}>
+            <TrashIcon />
           </Button>
         ) : null}
       </div>
@@ -789,7 +788,7 @@ export const InboxPanel = ({
       triggerVariant={{ variant: 'ghost', size }}
       label={
         <span className={styles.bell} data-slot="inbox-button" data-size={size} {...(unread + needs > 0 ? { 'data-unread': '' } : {})}>
-          <span className="sr-only">{name}</span><BellIcon size={14} />
+          <span className="sr-only">{name}</span><BellIcon />
           {unread + needs > 0 ? <span className={styles.bellCount} data-slot="inbox-dot" aria-hidden /> : null}
         </span>
       }

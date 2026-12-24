@@ -123,9 +123,9 @@ export const ProjectRepositories = ({ root }: { root: string }) => {
             control={
               <Toolbar role="group" aria-label={member.folder}>
                 <Button ref={hold(keyOf('up', member.path))} variant="ghost" size="icon-sm" aria-label={`Move ${member.folder} up`} title={`Move ${member.folder} up`}
-                  disabled={busy || index === 0} focusableWhenDisabled={busy} onClick={() => move(index, -1)}><MoveUpIcon size={14} /></Button>
+                  disabled={busy || index === 0} focusableWhenDisabled={busy} onClick={() => move(index, -1)}><MoveUpIcon /></Button>
                 <Button ref={hold(keyOf('down', member.path))} variant="ghost" size="icon-sm" aria-label={`Move ${member.folder} down`} title={`Move ${member.folder} down`}
-                  disabled={busy || index === paths.length - 1} focusableWhenDisabled={busy} onClick={() => move(index, 1)}><MoveDownIcon size={14} /></Button>
+                  disabled={busy || index === paths.length - 1} focusableWhenDisabled={busy} onClick={() => move(index, 1)}><MoveDownIcon /></Button>
                 <Button ref={hold(keyOf('remove', member.path))} variant="outline" size="sm" disabled={busy} focusableWhenDisabled
                   onClick={() => void attempt(keyOf('remove', member.path), () => save(paths.filter(path => path !== member.path)), removed(member.path, index))}>Remove</Button>
               </Toolbar>

@@ -406,10 +406,10 @@ export const SideBySide = ({
                     event.stopPropagation()
                     onChange(was => setTileMode(focusTile(was, key), key, was.modes[key] === 'browser' ? 'conversation' : 'browser'))
                   }}>
-                  {state.modes[key] === 'browser' ? <CommentIcon size={14} /> : <GlobeIcon size={14} />}
+                  {state.modes[key] === 'browser' ? <CommentIcon /> : <GlobeIcon />}
                 </Button></span>
                 <DropdownMenu icons="none">
-                  <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`${nickname} actions`} title="Tile actions"><MoreIcon size={14} /></Button>} />
+                  <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`${nickname} actions`} title="Tile actions"><MoreIcon /></Button>} />
                   <DropdownMenuContent align="end">
                     <DropdownMenuItem aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${nickname}`} onClick={event => {
                       event.stopPropagation()

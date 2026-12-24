@@ -37,7 +37,7 @@
 /* The running ring ends on the same trailing guide as its 24px mark slot. */
 .mark:has(> [data-slot='spinner']) { justify-content: flex-end; }
 .mark { position: relative; width: var(--hd-icon-target); height: var(--hd-icon-target); display: flex; align-items: center; justify-content: center; }
-.action { display: inline-flex; align-items: center; justify-content: center; width: var(--hd-icon-target); height: var(--hd-icon-target); border-radius: var(--hd-radius-sm); visibility: hidden; opacity: 0; pointer-events: none; }
+.action { display: inline-flex; align-items: center; justify-content: center; width: var(--hd-icon-target); height: var(--hd-icon-target); border-radius: var(--hd-radius-md); /* desk: 6px → 8px, a row button's own corner */ visibility: hidden; opacity: 0; pointer-events: none; }
 .row:is(:hover, :focus-within:not(:has(.button[aria-expanded])), :has(:focus-visible)) .action, .action[aria-expanded='true'] { visibility: visible; opacity: 1; pointer-events: auto; }
 /* A row's state stays in sight while its actions show. The mark gave way to
    the ⋯ on hover, so a running, failed or waiting row lost its state just when
@@ -59,11 +59,14 @@
 .lead { flex: 1; min-width: 0; container: left-column-controls / inline-size; }
 .topActions { flex: none; }
 .topActions button { flex: none; width: var(--hd-frame-icon-button); height: var(--hd-frame-icon-button); }
-.topButton { flex: none; padding: 0; display: inline-flex; align-items: center; justify-content: center; width: var(--hd-frame-icon-button); height: var(--hd-frame-icon-button); border-radius: var(--hd-radius-sm); }
+.topButton { flex: none; padding: 0; display: inline-flex; align-items: center; justify-content: center; width: var(--hd-frame-icon-button); height: var(--hd-frame-icon-button); border-radius: var(--hd-radius-md); /* desk: 6px → 8px, a bar's own corner */ }
 @container left-column-top (width < 240px) { .history { display: none; } }
 /* The lead's available width already excludes the native corner, mode track
    and rail inset. Four full 28px targets fit at the native default width
-   without gaps; below that, WindowControls carries history in the main bar. */
+   without gaps; below that, WindowControls carries history in the main bar.
+   With room for the three gaps too, they stand 4px apart, so a hovered or
+   focused square never touches its neighbour. */
+@container left-column-controls (width >= 124px) { .history { gap: var(--hd-space-1); margin-inline-start: var(--hd-space-1); } .lead > .topActions { margin-inline-start: var(--hd-space-1); } }
 @container left-column-controls (width < 112px) { .history { display: none; } }
 /* The main bar is inert under a drawer. Give its folded arrows their own row. */
 @container left-column-top (width < 256px) {
@@ -76,7 +79,7 @@
 .seatMenu :is([data-slot='popover-trigger'], [data-slot='button']) { padding-inline: var(--hd-space-2); }
 .topButton[aria-pressed='true'] { background: var(--hd-selected); }
 
-.menuAction { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; width: var(--hd-icon-target); height: var(--hd-icon-target); padding: 0; border: 0; border-radius: var(--hd-radius-sm); background: transparent; color: var(--hd-secondary-foreground); }
+.menuAction { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; width: var(--hd-icon-target); height: var(--hd-icon-target); padding: 0; border: 0; border-radius: var(--hd-radius-md); /* desk: 6px → 8px, a row button's own corner */ background: transparent; color: var(--hd-secondary-foreground); }
 .menuAction:hover, .menuAction[data-open] { background: var(--hd-hover); }
 
 .list { min-width: 0; }
@@ -92,7 +95,7 @@
 .projectsLabel { display: block; min-width: 0; }
 .projectsHead > [data-slot='navigation-group-label'] { flex: 1; min-width: 0; }
 .filtered { display: inline-flex; align-items: center; gap: var(--hd-space-0-5); }
-.projectFilter { flex: none; width: var(--hd-icon-target); min-width: 0; }
+.projectFilter { flex: none; width: var(--hd-btn-h-sm); min-width: 0; }
 .projectFilter > [data-slot='search'] { width: 100%; }
 .projectsHead[data-filtering] .projectFilter { flex: 1; width: auto; }
 .projectsHead[data-filtering] > [data-slot='navigation-group-label'], .projectsHead[data-filtering] .filtered { display: none; }

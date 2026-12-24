@@ -9,6 +9,6 @@ export const SubjectActionRows = ({ actions = [], choice }: { readonly actions?:
     {choice.options.map(option => <MenuItem key={option.value} label={option.label} disabled={option.disabled} selected={choice.value === option.value} keepOpen onSelect={() => choice.onChange(option.value)} />)}
   </Submenu></>}
 </>
-export const SubjectActionsMenu = ({ label, actions, choice }: { readonly label: string; readonly actions?: readonly AgentCardAction[]; readonly choice?: AgentCardSubject['choice'] }) => !actions?.length && !choice ? null : <Popover title={`${label} actions`} label={<MoreIcon size={16} />} panelWidth="wide" icons="all">
+export const SubjectActionsMenu = ({ label, actions, choice }: { readonly label: string; readonly actions?: readonly AgentCardAction[]; readonly choice?: AgentCardSubject['choice'] }) => !actions?.length && !choice ? null : <Popover title={`${label} actions`} label={<MoreIcon />} panelWidth="wide" icons="all" triggerVariant={{ variant: 'muted', size: 'icon-xs' }}>
   {close => <Menu close={close}><SubjectActionRows actions={actions} choice={choice} /></Menu>}
 </Popover>

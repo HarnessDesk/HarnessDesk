@@ -363,13 +363,13 @@ it('aligns a trailing icon trigger to the row text column', () => {
   const EdgePopover = Popover as ComponentType<Record<string, unknown>>
   act(() => root.render(
     <EdgePopover label={<span aria-hidden="true">⌕</span>} title="Display controls"
-      triggerVariant={{ variant: 'muted', size: 'icon-sm' }} triggerEdge="end" triggerEdgeGlyph={13}>
+      triggerVariant={{ variant: 'muted', size: 'icon-sm' }} triggerEdge="end">
       {() => <span>Controls</span>}
     </EdgePopover>,
   ))
   const button = trigger()
   expect(button.className).toContain('me-(--edge-pull)')
-  expect(button.style.getPropertyValue('--edge-pull')).toBe('calc((var(--hd-btn-h-sm) - 13px) / -2)')
+  expect(button.style.getPropertyValue('--edge-pull')).toBe('calc((var(--hd-btn-h-sm) - 16px) / -2)')
 })
 
 

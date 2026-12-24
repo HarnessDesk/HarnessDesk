@@ -63,7 +63,7 @@ export const CopyButton = ({
           .catch(() => onError?.())
       }
     >
-      {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+      {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
       {caption && (copied ? 'Copied' : caption)}
     </Button>
   )

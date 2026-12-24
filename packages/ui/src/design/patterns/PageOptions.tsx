@@ -35,28 +35,32 @@ export const PageOptionsMenus = ({ children }: { readonly children?: ReactNode }
   <ChoiceMode.Provider value="menu">{children}</ChoiceMode.Provider>
 
 /** Current choices, search and read actions in the first body block. A title
- * uses the page role on the content edge, with the primary choice and verb
- * on the right. Search and secondary choices follow at the page stack gap;
- * long titles and menu choices wrap within the page. */
-export const PageOptions = ({ title, choices = [], search, read, action, actionLast = false, children }: {
+ * uses the page role on the content edge, with the primary choice and the
+ * page's act on the right. Search and secondary choices follow at the page
+ * stack gap; long titles and menu choices wrap within the page.
+ *
+ * The act is the page's one filled button and it stands last, on the content's
+ * right edge, so it is in the same place on every page: a page is read from
+ * its name to what can be done with it. A row under a title or beside a field
+ * is 32px tall and so is the act; a bare tool row is 28px, like the tabs and
+ * the View beside it. */
+export const PageOptions = ({ title, choices = [], search, read, action, children }: {
   /** A standalone page names itself in the content column beside its own controls. */
   readonly title?: string
   readonly children?: ReactNode
   readonly choices?: readonly PageOption[]
   readonly search?: { readonly label: string; readonly value: string; readonly change: (value: string) => void }
-  /** Context controls choose a view before acting on it. */
-  readonly actionLast?: boolean
   readonly read?: ReactNode
-  readonly action?: { readonly label: string; readonly icon?: ReactNode; readonly disabled?: boolean | string; readonly run: () => void }
+  readonly action?: { readonly label: string; readonly icon?: ReactNode; readonly disabled?: boolean | string
+    /** A way out or an act on what is already here, not the thing this page is for: it is drawn as an outline. */
+    readonly quiet?: boolean; readonly run: () => void }
 }) => {
   const mode = useContext(ChoiceMode)
-  // Beside a menu the verb takes the menu's height: two boxes on one line that differ by a few pixels read as a mistake.
-  const besideMenu = (title ? choices.slice(0, 1) : choices).some(choice => (choice.mode ?? mode) === 'menu')
-  const verb = action && <Button variant="outline" size={besideMenu ? 'default' : 'control'} aria-label={action.label} disabled={Boolean(action.disabled)} title={typeof action.disabled === 'string' ? action.disabled : undefined} onClick={action.run}>{action.icon}{action.label}</Button>
+  const besideFields = Boolean(title || search || children) || choices.length > 0
+  const verb = action && <Button variant={action.quiet ? 'outline' : 'default'} size={besideFields ? 'default' : 'sm'} aria-label={action.label} disabled={Boolean(action.disabled)} title={typeof action.disabled === 'string' ? action.disabled : undefined} onClick={action.run}>{action.icon}{action.label}</Button>
   const controls = (items: readonly PageOption[], primary = true, filters = true) => <div data-slot={title ? undefined : 'page-options'} data-page-controls className={styles.options}>
   {/* When the page was last read belongs beside the action that reads it again, not on a line of its own. */}
   {title && primary && read && <Text role="meta">{read}</Text>}
-  {primary && !actionLast && verb}
   {items.map(choice => {
     const current = choice.items.find(item => item.value === choice.value)
     return (choice.mode ?? mode) === 'menu'
@@ -76,7 +80,7 @@ export const PageOptions = ({ title, choices = [], search, read, action, actionL
   {filters && search && <Search label={search.label} placeholder={search.label} value={search.value} onChange={search.change} />}
   {!title && filters && read && <Text role="meta">{read}</Text>}
   {primary && children}
-  {primary && actionLast && verb}
+  {primary && verb}
 </div>
   return title ? <div data-slot="page-options" className={styles.group}>
     <PageTitle title={title}>{controls(choices.slice(0, 1), true, false)}</PageTitle>

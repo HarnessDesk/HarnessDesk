@@ -43,8 +43,8 @@ interface PanelProps {
 type ReviewView = 'files' | 'walkthrough'
 export const ReviewViews = ({ value, change }: { value: ReviewView; change: (value: ReviewView) => void }) => (
   <InlineParts aria-label="Review view" role="group">
-    <Button variant={value === 'files' ? 'secondary' : 'ghost'} size="control" aria-pressed={value === 'files'} onClick={() => change('files')}>Files</Button>
-    <Button variant={value === 'walkthrough' ? 'secondary' : 'ghost'} size="control" aria-pressed={value === 'walkthrough'}
+    <Button variant={value === 'files' ? 'secondary' : 'ghost'} aria-pressed={value === 'files'} onClick={() => change('files')}>Files</Button>
+    <Button variant={value === 'walkthrough' ? 'secondary' : 'ghost'} aria-pressed={value === 'walkthrough'}
       onClick={() => change('walkthrough')}>Walkthrough</Button>
   </InlineParts>
 )

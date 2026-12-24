@@ -170,14 +170,9 @@ export const NoticeShell = ({
       {buttons.length > 0 && <div ref={actionsRef} className={styles.actions}>{buttons}</div>}
       {onDismiss && (
         <Button
-          variant="ghost"
-          // The card's own 28px/24px target, exactly: `icon-sm`'s box is
-          // `--hd-btn-h-sm` (28px) and `icon-xs`'s is `--hd-icon-target`
-          // (24px), so the compact card's smaller dismiss is a size rather
-          // than a one-off measurement in `.dismiss`.
-          size={compact ? 'icon-xs' : 'icon-sm'}
+          variant="muted"
+          size="icon-xs"
           edge="end"
-          edgeGlyph={compact ? 11 : 13}
           type="button"
           className={styles.dismiss}
           aria-label="Dismiss"
@@ -196,7 +191,7 @@ export const NoticeShell = ({
             setMenuAt({ x: rect.left, y: rect.bottom + 4 })
           }}
         >
-          <CrossIcon size={compact ? 11 : 13} />
+          <CrossIcon />
         </Button>
       )}
       {onDismiss && onMute && (

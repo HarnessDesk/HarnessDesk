@@ -156,7 +156,7 @@ const DialogContent = forwardRef<
             data-slot="dialog-close"
             className="absolute top-(--hd-inset-dialog) right-(--hd-inset-dialog) grid size-6 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none"
           >
-            <CrossIcon size={13} />
+            <CrossIcon size={14} className="size-3.5" />
             <span className="sr-only">Close</span>
           </DialogPrimitive.Close>
         )}

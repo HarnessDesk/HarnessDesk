@@ -41,7 +41,7 @@ export const SeatList = ({ rows }: { rows: readonly SeatListRow[] }) => <ListRow
   key={one.id} size="sm" role="group" aria-label={`${one.context ?? one.name} · ${one.state}`} selected={one.selected} interactive={!one.refusal} onClick={event => {
     if (!one.refusal && !(event.target as Element).closest('button')) one.open()
   }} title={<span title={one.refusal ?? one.context ?? one.name}>{one.name}</span>} wrapSubtitle={Boolean(one.refusal || one.wrapDetail)} subtitle={<Text role="meta" title={one.detail || undefined}>{one.detail}{one.refusal ? ` · ${one.refusal}` : ''}</Text>} lead={one.mark}
-  trail={<><Chip tone="neutral">{one.state}</Chip><Popover title={`Actions for ${one.name}`} label={<MoreIcon />} icons="all" triggerVariant={{ variant: 'ghost', size: 'icon-sm' }} triggerEdge="end">
+  trail={<><Chip tone="neutral">{one.state}</Chip><Popover title={`Actions for ${one.name}`} label={<MoreIcon />} icons="all" triggerVariant={{ variant: 'muted', size: 'icon-xs' }} triggerEdge="end">
     {close => <Menu close={close}>
       <MenuGroup refusal={one.refusal}>
         <MenuItem icon={<SessionIcon size={16} />} label="Open conversation" onSelect={() => { one.open(); close() }} />

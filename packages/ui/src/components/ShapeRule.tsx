@@ -112,8 +112,8 @@ export const ShapeRule = ({ rule, policy, onChange, embedded = false }: ShapeRul
                             <option value="merged">merged</option>
                           </NativeSelect>
                         )}
-                        <Button size="sm" variant="outline" aria-label={`Remove guard ${index + 1}`} onClick={() => removeGuard(index)}>
-                          <CrossIcon size={14} />
+                        <Button size="icon-xs" variant="muted" aria-label={`Remove guard ${index + 1}`} onClick={() => removeGuard(index)}>
+                          <CrossIcon />
                         </Button>
                       </span>
                     )}

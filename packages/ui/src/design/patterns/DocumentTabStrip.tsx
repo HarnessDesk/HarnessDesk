@@ -74,7 +74,7 @@ export const DocumentTabStrip = ({
       onValueChange(next.id)
     }}>{children}</ToolPaneTabViewport>
     {(clipped.length > 0 || menuActions) && <Popover
-      label={clipped.length > 0 ? <CaretIcon size={14} /> : <MoreIcon size={14} />}
+      label={clipped.length > 0 ? <CaretIcon /> : <MoreIcon />} triggerVariant={{ variant: 'ghost', size: 'icon-sm' }}
       title={clipped.length > 0 ? `More tabs (${clipped.length})` : 'Tab actions'} align="right" icons="none">
       {close => <Menu close={close}>
         {clipped.map(index => tabs[index]).filter(tab => tab !== undefined).map(tab => (

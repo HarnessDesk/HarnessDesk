@@ -81,8 +81,8 @@ export const LineNotes = ({ sessionKey }: { sessionKey: SessionKey | null }) => 
         {notes.map(one => {
           const where = one.quoted.split('\n')[0]!
           return <Row key={one.id} density="compact" kind="record" title={where} desc={one.note} control={
-            <Button variant="ghost" size="icon-xs" disabled={sending} aria-label={`Remove note on ${where}`} onClick={() => lineNotes.remove(sessionKey, one.id)}>
-              <CrossIcon size={11} />
+            <Button variant="muted" size="icon-xs" disabled={sending} aria-label={`Remove note on ${where}`} onClick={() => lineNotes.remove(sessionKey, one.id)}>
+              <CrossIcon />
             </Button>} />
         })}
       </Rows>
