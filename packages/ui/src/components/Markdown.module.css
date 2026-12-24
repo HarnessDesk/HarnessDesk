@@ -354,7 +354,7 @@
 /* Its inline ground is removed when the block is mounted; the plate
    keeps the same fill before and after its grammar arrives. */
 .markdown pre:global(.shiki) {
-  background: var(--hd-code-fill); /* desk: the renderer removes the inline ground before mounting (#954) */
+  background: transparent; /* desk: var(--hd-code-fill) → transparent, the plate owns the fill, and a second one here covers the edge drawn inside it */
 }
 
 /* The text inside, from either renderer: shiki's `<code>` is a child of its

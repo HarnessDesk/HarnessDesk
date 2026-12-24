@@ -33,7 +33,7 @@ const Checkbox = ({ className, checked, defaultChecked, label, ...props }: Check
     <CheckboxPrimitive.Root
       data-slot="checkbox"
       className={cn(
-        'peer border-input dark:bg-input/30 data-checked:bg-(--hd-toggle-on) data-checked:text-(--hd-toggle-knob-on) data-checked:border-(--hd-toggle-on) size-4 shrink-0 rounded-(--hd-radius-sm) border transition-colors outline-none data-disabled:cursor-not-allowed data-disabled:opacity-50 aria-invalid:border-destructive',
+        'peer border-(--hd-border-heavy) dark:bg-input/30 data-checked:bg-(--hd-toggle-on) data-checked:text-(--hd-toggle-knob-on) data-checked:border-(--hd-toggle-on) size-4 shrink-0 rounded-(--hd-radius-xs) border transition-colors outline-none data-disabled:cursor-not-allowed data-disabled:opacity-50 aria-invalid:border-destructive',
         label == null && className,
       )}
       checked={checked === 'indeterminate' ? false : checked}

@@ -39,7 +39,7 @@ const RadioGroupItem = ({ className, variant = 'default', children, render, ...p
     {...(variant === 'choice' && render ? {} : { 'data-slot': 'radio-group-item' })}
     render={render}
     className={cn(
-      variant === 'default' && 'aspect-square size-4 shrink-0 rounded-full border border-(--hd-border-strong) outline-none transition-colors',
+      variant === 'default' && 'aspect-square size-4 shrink-0 rounded-full border border-(--hd-border-heavy) outline-none transition-colors',
       /* Checked is the solid, the same ink a filled button and an on switch
          are drawn in — see `--hd-solid`. */
       variant === 'default' && 'data-checked:border-(--hd-toggle-on) data-checked:bg-(--hd-toggle-on)',
