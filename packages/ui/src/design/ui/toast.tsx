@@ -49,7 +49,7 @@ const Toaster = ({ theme = 'light', ...props }: ComponentProps<typeof Sonner>) =
         '--normal-bg': 'var(--hd-popover)',
         '--normal-text': 'var(--hd-popover-foreground)',
         '--normal-border': 'var(--hd-border-strong)',
-        '--border-radius': 'var(--hd-radius)',
+        '--border-radius': 'var(--hd-notice-radius)',
       } as CSSProperties
     }
     toastOptions={{

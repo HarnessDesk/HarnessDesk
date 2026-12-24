@@ -1109,8 +1109,16 @@ A phone that comes while the desk is not connected may say it can wait
 (`RelayHeaders.wait` in `packages/contract/src/relay.ts`). The relay then keeps
 its socket instead of closing it, and announces it to the desk the moment the
 desk connects, exactly as a phone arriving then would be. While it waits, the
-relay tells that phone only whether a desk is connected (`away`, `here`),
-nothing else about it, and the desk sends and receives nothing new.
+relay tells that phone only whether a desk is connected (`away`, `here`) and,
+when the relay saw the desk's connection end, when that was (`since`, by the
+relay's own clock), nothing else about it, and the desk sends and receives
+nothing new.
+
+So that a computer that is off can be called offline, and since when, the relay
+keeps two times for each desk: when it last connected, and when the relay last
+saw its connection end. They hold no content and no address. They are told to
+that desk's own account: its signed-in pages, and its linked phones as `since`
+above. Removing the computer from the account deletes both.
 
 The relay is also how the desk hears of account changes, since nothing reads the
 account on a timer. When the account ends a phone's link, the relay closes that
@@ -1148,7 +1156,8 @@ holds no key, token or account detail. Interrupted approvals are cleaned up on
 Cancel or startup using the desk key, best effort.
 
 **Retention:** the cloud keeps the account's desk registration and phone-link
-revocation records; signing out revokes this desk and its links rather than
+revocation records, and the relay keeps the two connection times above for each
+desk until the next ones replace them or the computer is removed; signing out revokes this desk and its links rather than
 deleting the cloud account. Settings › Mobile can unlink a phone; Settings › Account can sign out
 of HarnessDesk. Sign-out clears the local key, token and cached account
 identity and drops any account read waiting to retry; it keeps the record id
