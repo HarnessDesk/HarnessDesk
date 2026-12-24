@@ -10761,6 +10761,11 @@ The doubts that answered "hosted" still do. The count stops at 18:00 Pacific by
 default (`SELF_HOSTED_UNTIL`), an hour before the machines switch off, because a
 browser shard starts later in a run and takes longer than the old two jobs did.
 
+*Amended 2026-12-24:* the first idle machine starts the hosted Mac VM instead of
+taking a shard. That job only asks for the VM and follows its log, yet it once
+waited 25 minutes in the hosted queue for tests that took under six. With no
+machine idle it stays on a hosted one.
+
 - **Rejected:** a hand-written list of specs per job. It goes out of balance
   with the next spec and lets a new one go unrun; a spec no topic claims runs
   under "Other screens".

@@ -34,6 +34,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       own_machines: ${{ steps.own.outputs.idle }}
+      own_mac_launch: ${{ steps.own.outputs.mac }}
       tier: ${{ steps.paths.outputs.tier }}
       browser: ${{ steps.paths.outputs.browser }}
       native: ${{ steps.paths.outputs.native }}
@@ -68,7 +69,8 @@ jobs:
             ui-impact-map-${{ github.ref_name }}-
             ui-impact-map-main-
             ui-impact-map-
-      # Our own Linux machines, when they are on: each idle one takes one browser
+      # Our own Linux machines, when they are on. The first idle one starts the Mac
+      # VM, which would otherwise wait in the hosted queue; each other idle one takes a browser
       # shard, and a complete pull request suite is cut into one more for each. Off, busy, unreadable, close to their
       # evening stop or a fork's pull request: none, and everything runs hosted.
       - name: Count our idle Linux machines
@@ -87,8 +89,11 @@ jobs:
               --jq '[.runners[] | select(.status == "online" and .busy == false and any(.labels[]; .name == "azure-linux"))] | length' 2>/dev/null || echo 0)
           fi
           [[ "$idle" =~ ^[0-8]$ ]] || idle=0
-          echo "idle=$idle" >> "$GITHUB_OUTPUT"
           echo "Our idle Linux machines: $idle" >> "$GITHUB_STEP_SUMMARY"
+          mac=false
+          if (( idle > 0 )); then mac=true; idle=$((idle - 1)); fi
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
+          echo "idle=$idle" >> "$GITHUB_OUTPUT"
       - name: Select UI integration jobs
         id: paths
         env:
@@ -526,7 +531,8 @@ jobs:
   mac-vm:
     name: Mac tests on a hosted VM
     needs: changes
-    runs-on: ubuntu-latest
+    # One of our own idle machines when there is one, so the VM starts without waiting for a hosted one.
+    runs-on: ${{ needs.changes.outputs.own_mac_launch == 'true' && fromJSON('["self-hosted","azure-linux"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     timeout-minutes: 25
@@ -718,7 +724,7 @@ jobs:
     needs: [changes, ui-system-build]
     if: needs.changes.outputs.browser == 'all'
     name: "Browser tests: ${{ matrix.shard.name }}"
-    # The first shards go to our own idle machines, one each; the rest are hosted.
+    # The first shards go to the idle machines of ours the Mac VM's job left, one each; the rest are hosted.
     runs-on: ${{ matrix.shard.index <= fromJSON(needs.changes.outputs.own_machines || '0') && fromJSON('["self-hosted","azure-linux"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
