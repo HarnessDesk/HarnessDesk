@@ -54,3 +54,10 @@ test('a page that cannot see the other plugins still names each tool', () => {
     ['Use count_words from the word-count plugin', 'Use publish from the release plugin'])
   assert.equal(permissionHint('Use count_words from the word-count plugin'), undefined)
 })
+
+test('a proposed API the called plugin uses is part of its reach, except those that reach nothing', () => {
+  assert.equal(line({ proposedApi: ['app', 'plugins', 'consent'] }), 'Use count_words from Word count, which reaches nothing of yours itself')
+  assert.equal(line({ proposedApi: ['consent', 'jobs'] }), 'Use count_words from Word count, which can use the proposed API jobs')
+  assert.equal(line({ permissions: granted({ workspace: { read: true, write: false } }), proposedApi: ['programs', 'secrets'] }),
+    'Use count_words from Word count, which can read files in the open project; use the proposed APIs programs, secrets')
+})

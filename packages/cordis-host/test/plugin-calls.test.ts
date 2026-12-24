@@ -4,8 +4,8 @@ import { test } from 'node:test'
 import { PLUGIN_CALL_LIMITS, type ToolResult } from '@harnessdesk/protocol'
 
 import {
-  askedByPlugin, boundPluginAnswer, callingPlugin, cleanPluginCall, ExtensionKernel, parseManifest, runningToolCall, withCallingPlugin,
-  type HarnessContext, type PluginCallRequest,
+  askedByPlugin, boundPluginAnswer, callingPlugin, cleanPluginCall, ExtensionKernel, parseManifest, pluginCallNow, resumePluginCall, runningToolCall, withCallingPlugin,
+  type HarnessContext, type PluginCallNow, type PluginCallRequest,
 } from '../src/index.js'
 
 /**
@@ -185,4 +185,54 @@ test('a manifest’s calls and offers are read whole, or the manifest is refused
     [{ offers: ['release/publish'] }, /offers names "release\/publish"/],
     [{ offers: Array.from({ length: 65 }, (_, i) => `t${i}`) }, /at most 64/],
   ] as const) assert.throws(() => read(over), reason)
+})
+
+const parties = { caller: { id: 'release', name: 'Release' }, called: { id: 'word-count', name: 'Word count' } }
+
+test('a call names both plugins while it runs, and is over with itself or with the call it was made in', async () => {
+  assert.equal(pluginCallNow(), null)
+  const made = new AbortController()
+  let first: PluginCallNow | null = null, second: PluginCallNow | null = null
+  await withCallingPlugin(parties.caller, () => {
+    first = pluginCallNow()
+    assert.deepEqual([first?.caller, first?.called, first?.over.aborted], [parties.caller, parties.called, false])
+    assert.equal(pluginCallNow(), first, 'one call is one object, which what is allowed for it is kept by')
+  }, { called: parties.called })
+  assert.equal(first!.over.aborted, true)
+  await withCallingPlugin(parties.caller, () => {
+    second = pluginCallNow()
+    made.abort()
+    assert.equal(second?.over.aborted, true, 'the call it was made in ended')
+  }, { called: parties.called, signal: made.signal })
+  assert.notEqual(first, second)
+  // Without the other party there is no call to name: an agent's, or one from before a tool is known.
+  assert.equal(await withCallingPlugin(parties.caller, () => pluginCallNow()), null)
+  assert.equal(await withCallingPlugin(null, () => pluginCallNow()), null)
+})
+
+test('what a plugin’s process asks for is taken up again as the call it belongs to, and never once that is over', async () => {
+  let kept: PluginCallNow | null = null
+  let inside!: () => void, end!: () => void
+  const started = new Promise<void>((resolve) => { inside = resolve })
+  const running = withCallingPlugin(parties.caller, async () => {
+    kept = pluginCallNow()
+    inside()
+    await new Promise<void>((resolve) => { end = resolve })
+  }, { called: parties.called })
+  await started
+  // From outside, as a message on a pipe comes in: nothing of the call is there until it is taken up.
+  assert.equal(pluginCallNow(), null)
+  assert.equal(resumePluginCall(kept, () => pluginCallNow()), kept)
+  assert.deepEqual(resumePluginCall(kept, () => callingPlugin()), parties.caller)
+  // A request that belongs to no such call is nobody's, whatever happens to be running where it arrives.
+  await withCallingPlugin(parties.caller, () => {
+    assert.equal(resumePluginCall(null, () => pluginCallNow()), null)
+    assert.equal(resumePluginCall(undefined, () => callingPlugin()), null)
+  }, { called: parties.called })
+  end()
+  await running
+  let ran = false
+  assert.throws(() => resumePluginCall(kept, () => { ran = true }), /whose call is over/)
+  assert.throws(() => resumePluginCall({ ...parties, over: new AbortController().signal }, () => { ran = true }), /whose call is over/, 'one nobody made')
+  assert.equal(ran, false)
 })

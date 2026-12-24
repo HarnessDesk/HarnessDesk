@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { ComputerEngine, ExtensionKernel, withComputerInvocation, type ComputerControl as ComputerLease, type ComputerHelperTransport } from '@harnessdesk/cordis-host'
+import { ComputerEngine, ExtensionKernel, withCallingPlugin, withComputerInvocation, type ComputerControl as ComputerLease, type ComputerHelperTransport } from '@harnessdesk/cordis-host'
 import { computerPlugin } from '@harnessdesk/plugins'
 import { type Session, type ScopeQuery, type ToolResult } from '@harnessdesk/protocol'
 import { Host, StateStore } from '../src/index.js'
@@ -249,4 +249,32 @@ test('Stop during a running turn revokes computer access before its first tool',
   assert.deepEqual(r.calls, [])
   assert.deepEqual(r.controls, [])
   acknowledge(); await stopping
+})
+
+test('a plugin’s tool that uses the computer for another plugin asks by both names, for that call, and its card goes with the call', async t => {
+  const r = await rig(t), session = await r.create()
+  const tool = r.registry.list('tool').find((entry) => entry.name === 'computer_screenshot')!
+  const cards = () => [...r.host.registry.get(FAKE_RUNTIME_ID, session.id)!.approvals.values()]
+  const forPlugin = (signal?: AbortSignal) => withCallingPlugin({ id: 'release', name: 'Release' },
+    () => r.registry.invokeTool(tool.id, { app: 'Example Notes' }, { runtime: FAKE_RUNTIME_ID, sessionId: session.id } as ScopeQuery),
+    { called: { id: 'word-count', name: 'Word count' }, ...(signal ? { signal } : {}) })
+  // The agent itself is allowed this app for the conversation.
+  const own = r.call(session); await r.approve(session); assert.equal((await own).ok, true)
+
+  const work = forPlugin()
+  await until(() => cards().length === 1)
+  const card = cards()[0]!
+  assert.ok(card.type === 'permission')
+  assert.equal(card.summary, 'Allow computer use of Example Notes?')
+  assert.equal(card.reason, 'Asked by Release, through Word count. This agent can see and operate this app on your Mac. Access lasts for this call only.')
+  assert.deepEqual(card.options.map((option) => option.label), ['Allow once', 'Deny'])
+  await r.host.call('approval/respond', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, approvalId: card.id, decision: { type: 'option', optionId: 'allow' } })
+  assert.equal((await work).ok, true)
+
+  const stop = new AbortController(), stopped = forPlugin(stop.signal)
+  await until(() => cards().length === 1)
+  stop.abort()
+  assert.equal((await stopped).ok, false)
+  await until(() => cards().length === 0)
+  assert.equal((await r.call(session)).ok, true, 'the agent goes on as it was, without a question')
 })

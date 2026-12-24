@@ -639,6 +639,14 @@ download id, while the question is open; *Allow* moves it into Downloads and
 *Don't allow* stops it and removes what arrived. A download nobody is asked
 about lands there as soon as it finishes.
 
+**A plugin that uses another plugin's tool is asked about on its own.** When a
+tool runs for [another plugin](extending.md#using-another-plugins-tools), the
+question starts with both names, as in "Asked by Release, through Word count",
+and its answers are *Allow once* and *Don't allow*. Nothing allowed before
+answers it, *Always allow* included, and *Allow once* lasts for that one call.
+Blocked sites stay blocked. A site refused in this turn, to the agent or to
+another such call, is refused without asking. Local sites open as for an agent.
+
 **Settings › Browser › Sites** lists what has been answered for good: every
 site always allowed and every site blocked, each with a *Remove* button, a box
 to add one by hand, and the local-sites switch. The host keeps the list in

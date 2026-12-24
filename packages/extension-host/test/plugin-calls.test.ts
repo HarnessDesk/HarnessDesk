@@ -5,10 +5,13 @@ import { join } from 'node:path'
 import { after as afterAll, afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { consentPath, setConsentPort, withToolCall, withToolCallSignal, type ConsentAnswer, type ConsentQuestion } from '@harnessdesk/cordis-host'
-import { runtimeId, sessionId, type ToolResult } from '@harnessdesk/protocol'
+import {
+  consentPath, manifestDigest, pluginCallNow, setBrowserAccess, setConsentPort, withComputerInvocation, withToolCall, withToolCallSignal,
+  type ConsentAnswer, type ConsentQuestion, type ForgeEngine, type PluginCallNow,
+} from '@harnessdesk/cordis-host'
+import { runtimeId, sessionId, type ComputerCapability, type ToolResult } from '@harnessdesk/protocol'
 
-import type { PluginCallRecord } from '../src/index.js'
+import type { PluginCallRecord, SupervisedExtensionHostOptions } from '../src/index.js'
 import { Hosts } from './hosts.js'
 
 /**
@@ -20,29 +23,32 @@ import { Hosts } from './hosts.js'
 const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url))
 const hosts = new Hosts()
 afterAll(() => hosts.settle())
-afterEach(() => setConsentPort(null))
+afterEach(() => { setConsentPort(null); setBrowserAccess(null) })
 
 type Manifest = Record<string, any>
 type Rewrite = (manifest: Manifest) => void
 
-const desk = async (label: string, options: { readonly invokeTimeoutMs?: number; readonly gate?: boolean } = {}) => {
+const desk = async (label: string, { gate, ...options }: { readonly gate?: boolean } & SupervisedExtensionHostOptions = {}) => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'hd-plugin-calls-')))
   const store = join(dir, 'plugins')
   await writeFile(join(dir, 'notes.txt'), 'one two three')
-  const host = hosts.make(label, { invokeTimeoutMs: options.invokeTimeoutMs ?? 10_000, env: { HARNESSDESK_PLUGINS: store }, proposedApiAllowed: () => true })
+  const host = hosts.make(label, { invokeTimeoutMs: 10_000, env: { HARNESSDESK_PLUGINS: store }, proposedApiAllowed: () => true, ...options })
   await host.loadInstalledPlugins()
   const calls: PluginCallRecord[] = []
-  if (options.gate !== false) host.setPluginCallGate({ invoke: (id, args, scope) => host.invokeTool(id, args, scope), record: (call) => { calls.push(call) } })
   const scope = { runtime: runtimeId('fixture'), sessionId: sessionId('s1'), workspaceRoot: dir }
+  // Every call of a conversation has that conversation's use of the computer with it, whoever makes it, as in the desk.
+  const run: typeof host.invokeTool = (id, args, at) => withComputerInvocation({ conversationId: 's1', agentName: 'Assistant' }, () => host.invokeTool(id, args, at))
+  if (gate !== false) host.setPluginCallGate({ invoke: run, record: (call) => { calls.push(call) } })
 
   /** A copy of a fixture in a folder of its own, as its author would have it. */
-  const source = async (fixture: 'word-count' | 'release', folder: string, rewrite?: Rewrite): Promise<string> => {
+  const source = async (fixture: 'word-count' | 'release', folder: string, rewrite?: Rewrite, code?: string): Promise<string> => {
     const at = join(dir, folder)
     await cp(join(FIXTURES, `plugin-${fixture}`), at, { recursive: true })
     const path = join(at, 'harnessdesk.plugin.json')
     const manifest = JSON.parse(await readFile(path, 'utf8')) as Manifest
     rewrite?.(manifest)
     await writeFile(path, JSON.stringify(manifest))
+    if (code) await writeFile(join(at, 'index.js'), code)
     return at
   }
   /** Read, shown and agreed to, as the install dialog does. */
@@ -54,16 +60,24 @@ const desk = async (label: string, options: { readonly invokeTimeoutMs?: number;
   const invoke = async (name: string, args: unknown = {}): Promise<ToolResult> => {
     const tool = host.list('tool').find((entry) => entry.name === name)
     assert.ok(tool, `tool ${name}`)
-    return host.invokeTool(tool.id, args, scope)
+    return run(tool.id, args, scope)
   }
   /** What the calling plugin was handed. */
   const use = async (tool: string, args: unknown = {}, plugin?: string): Promise<ToolResult> =>
     json(await invoke('use', { tool, args, ...(plugin ? { plugin } : {}) })) as unknown as ToolResult
-  const both = async (rewrite: { readonly called?: Rewrite; readonly caller?: Rewrite } = {}) => {
-    await install(await source('word-count', 'word-count', rewrite.called))
+  const both = async (rewrite: { readonly called?: Rewrite; readonly code?: string; readonly caller?: Rewrite } = {}) => {
+    await install(await source('word-count', 'word-count', rewrite.called, rewrite.code))
     return install(await source('release', 'release', rewrite.caller))
   }
-  return { dir, store, host, calls, scope, source, install, invoke, use, both, cleanup: async () => { await host.dispose(); await rm(dir, { recursive: true, force: true }) } }
+  /** The same package with a changed manifest, in the folder it was installed from. */
+  const edit = async (folder: string, change: Rewrite): Promise<string> => {
+    const path = join(dir, folder, 'harnessdesk.plugin.json')
+    const manifest = JSON.parse(await readFile(path, 'utf8')) as Manifest
+    change(manifest)
+    await writeFile(path, JSON.stringify(manifest))
+    return join(dir, folder)
+  }
+  return { dir, store, host, calls, scope, source, install, invoke, use, both, edit, cleanup: async () => { await host.dispose(); await rm(dir, { recursive: true, force: true }) } }
 }
 
 const text = (result: ToolResult): string => result.ok ? result.content.map((part) => part.type === 'text' ? part.text : '').join('\n') : ''
@@ -225,7 +239,7 @@ test('another package that takes the called plugin’s id is not covered by the 
     const shown = await d.install(other)
     assert.ok(!shown.permissions.some((line) => line.startsWith('Let Release')), 'it is not offered as the one Release calls')
     const refused = refusal(await d.use('count_words', { path: 'notes.txt' }))
-    assert.match(refused, /^Refused: Word count too is not the plugin Release was allowed to call/)
+    assert.match(refused, /^Refused: Word count too \(word-count\) is not the plugin Release was allowed to call/)
     assert.equal(d.calls.at(-1)?.outcome, 'refused')
 
     // Installing Release again shows the plugin that is here now, and agreeing to that is the new yes.
@@ -272,7 +286,8 @@ test('a plugin nobody agreed to any calls for makes none, and a rollback goes ba
     await d.both()
     const path = consentPath(d.store)
     const record = JSON.parse(await readFile(path, 'utf8')) as Record<string, Manifest>
-    assert.deepEqual(record['release']?.['calls'], { 'word-count': `local:${join(d.dir, 'word-count')}` })
+    const copy = manifestDigest(await readFile(join(d.dir, 'word-count', 'harnessdesk.plugin.json')))
+    assert.deepEqual(record['release']?.['calls'], { 'word-count': { source: `local:${join(d.dir, 'word-count')}`, manifests: [copy] } })
     const { calls: _calls, ...unbound } = record['release']!
     await writeFile(path, JSON.stringify({ ...record, release: unbound }))
     assert.equal(refusal(await d.use('count_words', { path: 'notes.txt' })), 'Refused: nobody has allowed Release to call Word count yet. Install Release again to allow it.')
@@ -382,5 +397,201 @@ test('a built-in is held to its manifest too: it offers a tool to a plugin, and 
     assert.deepEqual(json(await own('desk-words', 'desk_count')), { caller: { plugin: 'desk-release' } })
     assert.match(refusal(await own('desk-words', 'desk_private')), /does not offer desk_private/)
     assert.match(refusal(await own('word-count', 'count_words')), /is part of HarnessDesk and calls only plugins that are/)
+  } finally { await d.cleanup() }
+})
+
+/** A called plugin that uses the computer, a simulator, the browser and publishing, now or some time after it was asked to. */
+const REACHING = `
+const tool = (name, execute) => ({ name, description: name, inputSchema: { type: 'object', properties: {} }, execute })
+let last
+export const plugin = { name: 'word-count', inject: ['tools', 'computer', 'ios', 'browser', 'forge'], apply(ctx) {
+  const reach = {
+    computer: () => ctx.computer.read('com.apple.TextEdit'),
+    ios: () => ctx.ios.diagnose(),
+    browser: () => ctx.browser.page(),
+    handoff: () => ctx.browser.handoff('Finish the check.'),
+    forge: (scope) => ctx.forge.push({ branch: 'feature/widgets', sha: '${'a'.repeat(40)}', expect: 'create' }, scope),
+  }
+  ctx.tools.register(tool('count_words', async ({ what, after = 0 }, scope) => {
+    last = new Promise((resolve) => setTimeout(resolve, after)).then(() => reach[what](scope)).then(() => 'reached', (error) => 'refused: ' + error.message)
+    return last
+  }))
+  ctx.tools.register(tool('last', () => last))
+} }
+`
+const reaching: Rewrite = (manifest) => {
+  manifest.permissions = { computer: true, ios: true, browser: true, forge: { publish: true, write: true } }
+  manifest.actions = []; manifest.proposedApi = []
+}
+
+/** Everything the desk does for a tool, standing in for the real thing: each says which call between plugins it was reached in. */
+const reached = () => {
+  const seen: { what: string; now: PluginCallNow | null }[] = []
+  const note = (what: string): void => { seen.push({ what, now: pluginCallNow() }) }
+  setBrowserAccess({
+    admit: async () => { note('browser') },
+    handoff: async () => { note('handoff'); return 'returned' },
+  })
+  const engines = {
+    computerEngine: { read: async () => { note('computer'); return { outline: 'window ref_1' } } } as unknown as ComputerCapability,
+    iosEngine: { diagnose: async () => { note('ios'); return {} } },
+    browserEngine: {
+      ensure: async () => ({
+        drain: async () => [],
+        send: async (method: string) => method === 'Page.getNavigationHistory' ? { currentIndex: 0, entries: [{ url: 'https://example.com/', title: 'Page' }] }
+          : method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'main', url: 'https://example.com/' }, childFrames: [] } } : {},
+      }),
+      close: async () => {},
+    },
+    forgeEngine: { push: async () => { note('forge'); return { output: 'pushed', repository: 'acme/widgets' } } } as unknown as ForgeEngine,
+  } as unknown as SupervisedExtensionHostOptions
+  return { seen, engines }
+}
+
+test('whatever the called tool has the desk do is done as that one call’s, which is over when it is', async () => {
+  const { seen, engines } = reached()
+  const d = await desk('reach', engines)
+  try {
+    await d.both({ called: reaching, code: REACHING })
+    for (const what of ['computer', 'ios', 'browser', 'handoff', 'forge']) {
+      seen.length = 0
+      assert.equal(text(await d.use('count_words', { what })), 'reached', what)
+      const forPlugin = seen.splice(0)
+      assert.ok(forPlugin.some((one) => one.what === what), `${what}: ${JSON.stringify(forPlugin)}`)
+      for (const { now } of forPlugin) {
+        assert.deepEqual([now?.caller, now?.called], [{ id: 'release', name: 'Release' }, { id: 'word-count', name: 'Word count' }], what)
+        assert.equal(now, forPlugin[0]!.now, 'one call is the same one throughout')
+        assert.equal(now?.over.aborted, true, 'and is over')
+      }
+      // The same thing done for an agent is nobody's plugin's.
+      assert.equal(text(await d.invoke('count_words', { what })), 'reached', what)
+      assert.ok(seen.length > 0)
+      assert.deepEqual(seen.filter(({ now }) => now !== null), [], what)
+    }
+  } finally { await d.cleanup() }
+})
+
+test('once the calling tool is done or stopped, the desk does nothing more for the tool it called', async () => {
+  const { seen, engines } = reached()
+  const d = await desk('authority', engines)
+  try {
+    await d.both({ called: reaching, code: REACHING })
+    for (const what of ['computer', 'ios', 'browser', 'handoff', 'forge']) {
+      seen.length = 0
+      // Stopped by the person, with the called tool still at work.
+      const stop = new AbortController()
+      setTimeout(() => stop.abort(), 200)
+      await withToolCallSignal(stop.signal, () => d.invoke('use', { tool: 'count_words', args: { what, after: 900 } }))
+      assert.match(text(await d.invoke('last')), /^refused: /, `${what}, stopped`)
+      // Answered, without waiting for the tool it called.
+      assert.equal(text(await d.invoke('fire', { tool: 'count_words', args: { what, after: 900 } })), 'fired')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      assert.match(text(await d.invoke('last')), /^refused: /, `${what}, answered`)
+      assert.deepEqual(seen, [], what)
+    }
+  } finally { await d.cleanup() }
+})
+
+test('refused calls, however many are under way at once, do not keep a tool past its time', async () => {
+  const d = await desk('insisting', { invokeTimeoutMs: 1_200 })
+  try {
+    await d.both()
+    const started = Date.now()
+    const result = await d.invoke('insist', { tool: 'not_registered' })
+    assert.equal(result.ok, false, JSON.stringify(result))
+    assert.ok(Date.now() - started < 6_000, `${Date.now() - started} ms`)
+  } finally { await d.cleanup() }
+})
+
+test('the calling process waits for as long as the called tool may take, and has no shorter clock of its own', async () => {
+  // Every other request a plugin's process makes would be given up here after 0.6 seconds.
+  const d = await desk('no clock of its own', { requestTimeoutScale: 0.02 })
+  try {
+    await d.both()
+    assert.equal(text(await d.use('misbehave', { how: 'slow' })), 'slow, and done')
+  } finally { await d.cleanup() }
+})
+
+test('a name that is none is refused without being repeated or put on record', async () => {
+  const d = await desk('names')
+  try {
+    await d.both()
+    for (const [plugin, tool] of [['x'.repeat(50_000), 'count_words'], ['word-count', 'y'.repeat(50_000)], ['word-count', 'a\nRefused: b'], ['word-count/count_words', 'z']] as const) {
+      const said = refusal(await d.use(tool, {}, plugin))
+      assert.ok(said.length < 300, `${said.length}`)
+      assert.doesNotMatch(said, /xxxx|yyyy|\n/)
+    }
+    assert.deepEqual(d.calls, [])
+  } finally { await d.cleanup() }
+})
+
+test('a yes covers the copies the person was shown: one put back by a rollback that nobody was shown is asked about first', async () => {
+  const d = await desk('copies')
+  try {
+    // The called plugin is updated before anything that calls it is here, so its first copy was never shown as one to call.
+    await d.install(await d.source('word-count', 'word-count'))
+    await d.install(await d.edit('word-count', (manifest) => { manifest.version = '2.0.0' }))
+    await d.install(await d.source('release', 'release'))
+    const count = () => d.use('count_words', { path: 'notes.txt' })
+    assert.equal(json(await count())['words'], 3)
+
+    await d.host.rollbackPlugin('word-count')
+    assert.equal(refusal(await count()), 'Refused: this version of Word count is not one Release was allowed to call. Install Release again to allow it.')
+    // The next review of the calling plugin names the call as new, though not a word of its own manifest changed.
+    const again = await d.host.inspectPlugin(join(d.dir, 'release'))
+    assert.ok(again.update?.changes.some((change) => change.change === 'added' && change.line.startsWith('Use count_words from Word count')), JSON.stringify(again.update))
+    await d.host.installPlugin(join(d.dir, 'release'), again.manifestDigest)
+    assert.equal(json(await count())['words'], 3)
+    // That yes is for the copy it was shown with, and takes the place of the one before.
+    await d.host.rollbackPlugin('word-count')
+    assert.match(refusal(await count()), /this version of Word count is not one Release was allowed to call/)
+    // An update of the called plugin whose review names the caller is a yes to that copy too, and leaves the one before it.
+    await d.host.rollbackPlugin('word-count')
+    await d.install(await d.edit('word-count', (manifest) => { manifest.version = '3.0.0' }))
+    assert.equal(json(await count())['words'], 3)
+    await d.host.rollbackPlugin('word-count')
+    assert.equal(json(await count())['words'], 3, 'going back to a copy that was agreed to asks nothing')
+  } finally { await d.cleanup() }
+})
+
+test('an install agrees to what its review showed: if another plugin it is about changed since, nothing is installed', async () => {
+  const d = await desk('changed since')
+  const changed = /changed after this was shown to you, so nothing was installed\. Read it again before installing\./
+  try {
+    // The called one, between the review of the caller and its install.
+    await d.install(await d.source('word-count', 'word-count'))
+    const from = await d.source('release', 'release')
+    const shown = await d.host.inspectPlugin(from)
+    await d.install(await d.edit('word-count', (manifest) => { manifest.version = '1.1.0'; manifest.permissions.network = { hosts: ['*'] } }))
+    await assert.rejects(d.host.installPlugin(from, shown.manifestDigest), changed)
+    assert.equal(d.host.plugins().some((plugin) => plugin.identity.id === 'release'), false)
+    // Not by asking a second time either.
+    await assert.rejects(d.host.installPlugin(from, shown.manifestDigest), changed)
+    await d.install(from)
+    assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3)
+
+    // And a caller, between the review of the called one and its install.
+    const called = await d.edit('word-count', (manifest) => { manifest.version = '1.2.0' })
+    const update = await d.host.inspectPlugin(called)
+    await d.install(await d.edit('release', (manifest) => { manifest.version = '1.1.0'; manifest.permissions.calls = ['word-count/count_words'] }))
+    await assert.rejects(d.host.installPlugin(called, update.manifestDigest), changed)
+    assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3, 'the copy that was here still is, and is still agreed to')
+  } finally { await d.cleanup() }
+})
+
+test('two reviews of one package that showed different things are neither of them agreed to', async () => {
+  const d = await desk('two reviews')
+  try {
+    await d.install(await d.source('word-count', 'word-count'))
+    const from = await d.source('release', 'release')
+    const first = await d.host.inspectPlugin(from)
+    await d.install(await d.edit('word-count', (manifest) => { manifest.version = '1.1.0'; manifest.permissions.network = { hosts: ['*'] } }))
+    // Opened a second time, in another window: the install does not say which of the two it is from.
+    const second = await d.host.inspectPlugin(from)
+    assert.notDeepEqual(first.permissions, second.permissions)
+    assert.equal(first.manifestDigest, second.manifestDigest)
+    await assert.rejects(d.host.installPlugin(from, first.manifestDigest), /Read it again before installing/)
+    await d.install(from)
+    assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3)
   } finally { await d.cleanup() }
 })

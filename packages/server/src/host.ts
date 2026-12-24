@@ -5,7 +5,8 @@ import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
-import { assertScreenCommand, CommandConsent, commandTargetIn, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import { assertScreenCommand, CommandConsent, commandTargetIn, pluginCallNow, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import { askedByLine } from '@harnessdesk/protocol'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission } from './dispatch-admission.js'
@@ -1869,7 +1870,11 @@ export class Host {
             scope: { runtime: runtimeId(scope.runtime!), sessionId: makeSessionId(scope.sessionId!), ...(scope.turnId ? { turnId: scope.turnId as TurnId } : {}) }, publishes: true })
           if (!result.admitted) throw new Error(result.refusal)
         },
-        askPerson: (scope, question, signal) => this.#askHeld(scope.runtime!, scope.sessionId!, question, this.options.heldWaitMs ?? 10 * 60_000, signal),
+        askPerson: (scope, question, signal) => {
+          // One plugin's call to another is over with the call it was made in: its question goes with it.
+          const over = pluginCallNow()?.over
+          return this.#askHeld(scope.runtime!, scope.sessionId!, question, this.options.heldWaitMs ?? 10 * 60_000, over ? AbortSignal.any([over, ...(signal ? [signal] : [])]) : signal)
+        },
         guardedMerge: (scope) => {
           if (!scope.runtime || !scope.sessionId) return false
           const kept = this.#evidence.seats.latestKeptOf(scope.runtime, scope.sessionId)
@@ -11002,13 +11007,15 @@ export class Host {
     const scope = { runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) }
     if (!this.computerInvocation(scope)) return 'unanswered'
     const tier = input.tier === 'view' ? 'View only' : input.tier === 'click' ? 'Click only' : 'Full'
+    // An answer given for one plugin's call to another is that call's alone (`ComputerEngine`).
+    const once = pluginCallNow() !== null
     const limits = input.tier === 'view' ? 'Use the browser tools for web pages. This grant allows viewing only.' : input.tier === 'click' ? 'Left clicks and scrolling only. Menu commands, dragging, typing, keys and modifier clicks are refused.' : 'This agent can see and operate this app on your Mac.'
     const answer = await this.#askHeld(runtime, sessionId, {
       gateway: true,
       summary: `Allow computer use of ${input.app.name}?`,
-      reason: `${limits} Access lasts for this conversation.`,
+      reason: `${limits} Access lasts for this ${once ? 'call only' : 'conversation'}.`,
       facts: [{ label: 'App', value: input.app.bundleId }, { label: 'Access', value: tier }],
-      options: [{ id: HELD_ALLOW, label: 'Allow for this conversation', intent: 'approve' }, { id: HELD_REFUSE, label: 'Deny', intent: 'deny' }],
+      options: [{ id: HELD_ALLOW, label: once ? 'Allow once' : 'Allow for this conversation', intent: 'approve' }, { id: HELD_REFUSE, label: 'Deny', intent: 'deny' }],
     }, undefined, input.signal)
     if (!this.computerInvocation(scope)) return 'unanswered'
     return answer === 'allowed' ? 'allowed' : answer === 'refused' ? 'denied' : 'unanswered'
@@ -11042,6 +11049,8 @@ export class Host {
     if (signal?.aborted) return 'unanswered'
     const id = makeApprovalId(`held-${randomBytes(6).toString('hex')}`)
     const turnId = [...record.running].at(-1)
+    // Whatever asks while one plugin's tool runs for another, the person reads both first.
+    const behind = pluginCallNow(), asked = behind ? askedByLine(behind.caller, behind.called) : ''
     const approval: Approval = {
       id,
       sessionId: record.session.id,
@@ -11049,7 +11058,7 @@ export class Host {
       requestedAt: Date.now(),
       type: 'permission',
       summary: question.summary,
-      reason: question.reason,
+      reason: question.reason.startsWith(asked) ? question.reason : `${asked} ${question.reason}`,
       ...(question.facts ? { facts: question.facts } : {}),
       ...(question.gateway ? { gateway: true } : {}),
       ...(question.asks ? { asks: question.asks } : {}),
@@ -11194,7 +11203,7 @@ export class Host {
     if (!record?.live || this.#disposed || signal.aborted) return null
     const id = makeApprovalId(`held-${randomBytes(6).toString('hex')}`)
     const turnId = [...record.running].at(-1)
-    const words = browserQuestionWords(this.#agentName(caller.runtime, caller.sessionId), question, record.session.cwd)
+    const words = browserQuestionWords(this.#agentName(caller.runtime, caller.sessionId), question, record.session.cwd, caller.behind)
     const approval: Approval = {
       id,
       sessionId: record.session.id,
@@ -11207,7 +11216,7 @@ export class Host {
       browser: question.kind === 'signIn'
         ? { kind: 'signIn', site: question.site.label, username: question.username }
         : question.kind === 'handoff'
-          ? { kind: 'handoff', reason: question.reason }
+          ? { kind: 'handoff', reason: words.reason }
           : question.kind === 'browser'
             ? { kind: 'browser' }
             : { kind: question.kind, site: question.site.label },
@@ -11250,11 +11259,15 @@ export class Host {
     return this.#team.nameOf(runtime, sessionId) ?? record?.seatedAs?.name ?? this.#runtimes.get(runtimeId(runtime))?.info.presentation.name ?? 'The agent'
   }
 
-  /** The conversation a browser call belongs to: the host's own word for it, never the plugin's. */
+  /**
+   * The conversation a browser call belongs to, and the call between two
+   * plugins it is made in, if it is: the host's own word for both, never the
+   * plugin's.
+   */
   #browserCaller(identity: BrowserIdentity): BrowserCaller | null {
-    if (identity.caller) return identity.caller
-    const owner = browserProfileSession(identity.profile)
-    return owner ? { runtime: String(owner.runtime), sessionId: String(owner.sessionId) } : null
+    const behind = pluginCallNow()
+    const owner = identity.caller ?? browserProfileSession(identity.profile)
+    return owner ? { runtime: String(owner.runtime), sessionId: String(owner.sessionId), ...(behind ? { behind } : {}) } : null
   }
 
   /** What decides a plugin step that waits for a person, installed into the extension host at bootstrap. */

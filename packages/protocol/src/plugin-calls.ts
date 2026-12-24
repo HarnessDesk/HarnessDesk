@@ -69,6 +69,8 @@ export interface CalledPluginFacts {
   readonly offers: readonly string[]
   /** Null when the host has no grants agreed to for it, so what it can reach is not known. */
   readonly permissions: PluginPermissions | null
+  /** The proposed APIs its manifest names: a tool of it uses them whoever asks. */
+  readonly proposedApi?: readonly string[]
 }
 
 const lowerFirst = (line: string): string => /^[A-Z][a-z]/.test(line) ? `${line[0]!.toLowerCase()}${line.slice(1)}` : line
@@ -94,6 +96,9 @@ export const describePluginCalls = (
   if (!called.offers.includes(name.tool)) return [`Use ${name.tool} from ${from}, which does not offer it to other plugins`]
   // Its panels and its screen are no part of what a tool of it does, and a tool it runs for another plugin calls no third.
   const reach = grantLines({ ...called.permissions, ui: { ...called.permissions.ui, contribute: false }, app: false, appCommands: [], calls: [] })
+  // Its screen and calls of its own are left out for the same reason, and asking the person first reaches nothing.
+  const proposed = (called.proposedApi ?? []).filter((one) => one !== 'app' && one !== 'plugins' && one !== 'consent')
+  if (proposed.length > 0) reach.push(`use the proposed API${proposed.length > 1 ? 's' : ''} ${proposed.join(', ')}`)
   if (reach.length === 0) return [`Use ${name.tool} from ${from}, which reaches nothing of yours itself`]
   return [`Use ${name.tool} from ${from}, which can ${reach.map(lowerFirst).join('; ')}`]
 })

@@ -6,9 +6,9 @@ import { FLOWS_PROPOSAL, PLUGIN_FLOW_LIMIT, isPluginFlowId, isPluginFlowSource }
 import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
 import { manifestDigest, pinProjectPlugin, projectConfig, projectInstallRefusal, projectRefusal, requirementsRefusal, standProjectPlugins, type InstalledPluginFacts } from '@harnessdesk/cordis-host'
 import {
-  assertNamesPlugin, boundPluginAnswer, callingPlugin, CALLS_AT_ONCE_REFUSAL, CALLS_IN_ALL_REFUSAL, cleanPluginCall, namesPluginCall, NO_PLUGIN_CALLS_REFUSAL, notNamedRefusal, OUTSIDE_TOOL_CALL_REFUSAL,
-  PLUGINS_PROPOSAL, pluginSourceKey, rolledBack, runningToolCall, THIRD_PLUGIN_REFUSAL, withCallingPlugin, withToolCall,
-  type ConsentBinding, type PluginCaller, type PluginCallRequest, type PluginCallStatus, type ToolCallLife,
+  agreedCopy, assertNamesPlugin, boundPluginAnswer, CALLER_GONE_REFUSAL, callingPlugin, CALLS_AT_ONCE_REFUSAL, CALLS_IN_ALL_REFUSAL, cleanPluginCall, coversCopy, namesPluginCall, NO_PLUGIN_CALLS_REFUSAL, notNamedRefusal, OUTSIDE_TOOL_CALL_REFUSAL,
+  PLUGINS_PROPOSAL, pluginCallNow, pluginSourceKey, resumePluginCall, rolledBack, runningToolCall, THIRD_PLUGIN_REFUSAL, withCallingPlugin, withToolCall,
+  type AgreedCall, type ConsentBinding, type PluginCaller, type PluginCallNow, type PluginCallRequest, type PluginCallStatus, type PluginCopy, type RawPluginCall, type ToolCallLife,
 } from '@harnessdesk/cordis-host'
 import { describePluginCalls, parsePluginCallName, PLUGIN_CALL_LIMITS, shownPluginName, type CalledPluginFacts, type PluginGrantChange, type PluginSource, type PluginUpdateReview } from '@harnessdesk/protocol'
 import { clearPluginStore, cleanNote, PermissionDenied, readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, type PluginNotes } from '@harnessdesk/cordis-host'
@@ -433,11 +433,13 @@ interface PluginCallOrigin extends ToolCallLife {
   readonly scope: ScopeQuery
   /** Set when the calling tool itself runs for another plugin: it calls no third one. */
   readonly calledBy?: PluginCaller
+  /** Makes the calling tool's own time limit wait; what it returns gives it back. Taken only while the other tool runs. */
+  readonly hold?: () => () => void
 }
 
 /** The host's answers to one plugin's `ctx.plugins`. `origin` is null for a call made outside any of its tool calls. */
 interface PluginCallsFor {
-  call(request: PluginCallRequest, origin: PluginCallOrigin | null): Promise<ToolResult>
+  call(request: RawPluginCall, origin: PluginCallOrigin | null): Promise<ToolResult>
   status(plugin: string): PluginCallStatus
 }
 
@@ -468,8 +470,8 @@ export interface PluginCallGate {
 const BROWSER_HOLD_AFTER_MS = 250
 
 export class PluginHostProcess {
-  readonly #computerInvocations = new Map<string,{owner:string;invocation:ComputerInvocation;signal:AbortSignal;hold:()=>()=>void;abort:()=>void}>()
-  readonly #iosInvocations = new Map<string, { scope: ScopeQuery; owner: string; signal: AbortSignal; hold: () => () => void; abort: () => void }>()
+  readonly #computerInvocations = new Map<string,{owner:string;behind:PluginCallNow|null;invocation:ComputerInvocation;signal:AbortSignal;hold:()=>()=>void;abort:()=>void}>()
+  readonly #iosInvocations = new Map<string, { scope: ScopeQuery; owner: string; behind: PluginCallNow | null; signal: AbortSignal; hold: () => () => void; abort: () => void }>()
   #child: ChildProcess | null = null
   #negotiated: ChildProcess | null = null
   #registrationGeneration = randomUUID()
@@ -488,9 +490,10 @@ export class PluginHostProcess {
   /**
    * The browser leases an agent's tool call holds, by invocation. Only these
    * are held to the person's say; a command the person runs and a context
-   * read are not, as in the host's own process.
+   * read are not, as in the host's own process. Each is kept with the call
+   * another plugin made it for, if one did.
    */
-  readonly #agentBrowserLeases = new Set<string>()
+  readonly #agentBrowserLeases = new Map<string, PluginCallNow | null>()
   #plugins: readonly PluginInstance[] = []
   #restartMessage: string | undefined
 
@@ -536,6 +539,11 @@ export class PluginHostProcess {
     readonly started?: { readonly scope: ScopeQuery; readonly by: PluginJobStarter }
     readonly job?: AbortSignal
     /**
+     * Set for a call another plugin made: aborted once that plugin's own call is over. Whatever is asked on the lease
+     * after that is refused (`#leased`), and what it was doing is stopped, though the tool itself may not have ended yet.
+     */
+    readonly over?: AbortSignal
+    /**
      * Set for an agent's tool call: the conversation `ctx.consent` asks in, when the call ends, and who to tell while
      * it waits on the person. One object per call, so it is also the call's identity: a token issued to it is spent
      * in it or not at all.
@@ -544,8 +552,22 @@ export class PluginHostProcess {
       readonly scope: ScopeQuery; readonly signal: () => AbortSignal; readonly waiting?: (open: boolean) => void
       /** The plugin the call is made for, when another plugin made it: named on every step it puts to the person. */
       readonly calledBy?: PluginCaller
+      /** That call itself: what the host asks a person for it names both plugins. */
+      readonly behind?: PluginCallNow
     }
   }>()
+
+  /**
+   * The invocation a request from the process names, if it is one in flight.
+   * One made for another plugin whose own call is over is refused here, never
+   * taken for background work.
+   */
+  #leased(raw: unknown) {
+    const leased = typeof raw === 'string' ? this.#capabilityLeases.get(raw) : undefined
+    if (leased?.over?.aborted) throw new Error(CALLER_GONE_REFUSAL)
+    return leased
+  }
+
   /** The open folder, as last told to the process: where a put outside any call is read from. */
   #openRoot: string | null = null
 
@@ -734,7 +756,7 @@ export class PluginHostProcess {
     // is part of `jobs`, any other put, list or open is `artifacts`.
     const jobsPut = method === 'artifacts/put' && typeof (params['spec'] as { job?: unknown } | undefined)?.job === 'string'
     this.#capabilities.assertProposal(method.startsWith('jobs/') || jobsPut ? JOBS_PROPOSAL : ARTIFACTS_PROPOSAL)
-    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
+    const leased = this.#leased(params['lease'])
     const text = (key: string): string => {
       const value = params[key]
       if (typeof value !== 'string') throw new Error(`${method} needs ${key}.`)
@@ -1507,7 +1529,7 @@ export class PluginHostProcess {
             timer=setTimeout(()=>{reject(new Error('The computer operation exceeded its bounded work deadline.'));lease.abort()},timeoutMs)
             timer.unref?.()
           })
-          const work=withComputerInvocation(lease.invocation,()=>withComputerInputSignal(lease.signal,()=>answerComputerCall(this.#options.computerEngine!,params.call)))
+          const work=resumePluginCall(lease.behind,()=>withComputerInvocation(lease.invocation,()=>withComputerInputSignal(lease.signal,()=>answerComputerCall(this.#options.computerEngine!,params.call))))
           work.catch(()=>{})
           const result=await Promise.race([work,expired])
           if(lease.signal.aborted)throw new Error('Stopped by the person.')
@@ -1535,7 +1557,7 @@ export class PluginHostProcess {
             }, timeoutMs)
             timer.unref?.()
           })
-          const result = await Promise.race([withIosInputSignal(lease.signal, () => withIosScope(lease.scope, () => answerIosCall(this.#options.iosEngine!, params.call))), expired])
+          const result = await Promise.race([resumePluginCall(lease.behind, () => withIosInputSignal(lease.signal, () => withIosScope(lease.scope, () => answerIosCall(this.#options.iosEngine!, params.call)))), expired])
           reply({ response: request.request, result: result === undefined ? null : result }); return
         } finally { clearTimeout(timer); release() }
       }
@@ -2086,7 +2108,7 @@ export class PluginHostProcess {
             refuse('This desk cannot hand the browser to the person.')
             return
           }
-          reply({ response: request.request, result: await gate.handoff(reason, identity, signal) })
+          reply({ response: request.request, result: await resumePluginCall(this.#agentBrowserLeases.get(String(invocation)), () => gate.handoff(reason, identity, signal)) })
           return
         } finally {
           release?.()
@@ -2193,7 +2215,7 @@ export class PluginHostProcess {
           // until the person gives its conversation full access to the
           // browser, which is what reading the raw stream asks for.
           const drained = (await sender.drain?.()) ?? []
-          const whole = !this.#agentBrowserLeases.has(String(invocation)) || (browserAccess()?.holdsBrowser?.(identity) ?? false)
+          const whole = !this.#agentBrowserLeases.has(String(invocation)) || resumePluginCall(this.#agentBrowserLeases.get(String(invocation)), () => browserAccess()?.holdsBrowser?.(identity) ?? false)
           // The engine keeps what it collected across a navigation, so a
           // site-level read is cut to the document in front here, at the
           // boundary, rather than trusting the process to drop the rest.
@@ -2235,11 +2257,11 @@ export class PluginHostProcess {
     const signal = this.#browserInvocations.signal(invocation)
     // Requests read from the page are read again once answered: the page
     // can move to another site while the person is asked (`admitBrowserRequests`).
-    const admitted = typeof requests === 'function'
+    const admitted = resumePluginCall(this.#agentBrowserLeases.get(invocation), () => typeof requests === 'function'
       ? admitBrowserRequests(requests, (request) => gate.admit(request, identity, signal))
       : (async () => {
         for (const request of requests) await gate.admit(request, identity, signal)
-      })()
+      })())
     // Most calls are answered already and settle at once; only one that is
     // still waiting a moment later is waiting on the person, and only that
     // one holds the call's deadline, so a busy plugin is still timed.
@@ -2271,7 +2293,7 @@ export class PluginHostProcess {
     const capabilities = this.#capabilities
     if (!capabilities) throw new Error('The installer process runs no plugin.')
     const params = typeof raw === 'object' && raw !== null ? raw as { readonly lease?: unknown; readonly call?: unknown } : {}
-    const leased = typeof params.lease === 'string' ? this.#capabilityLeases.get(params.lease) : undefined
+    const leased = this.#leased(params.lease)
     const call = readCapabilityRequest(params.call)
     // While the host does the work, the invocation's deadline waits for it,
     // up to the call's own bound: a plugin is not timed out for waiting on
@@ -2286,7 +2308,7 @@ export class PluginHostProcess {
     const bound = setTimeout(release, capabilityWorkMs(call) * (this.#options.requestTimeoutScale ?? 1))
     bound.unref?.()
     try {
-      return await capabilities.serve(call, leased?.lease, leased?.job, this.#programOutput(call))
+      return await resumePluginCall(leased?.call?.behind, () => capabilities.serve(call, leased?.lease, leased?.job ?? leased?.over, this.#programOutput(call)))
     } finally {
       clearTimeout(bound)
       release()
@@ -2317,7 +2339,7 @@ export class PluginHostProcess {
     this.#capabilities?.assertProposal('config')
     if (!this.#options.plugin || !this.#options.projectConfig) throw new Error('Refused: this process answers no plugin\'s settings.')
     const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
-    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
+    const leased = this.#leased(params['lease'])
     return this.#options.projectConfig(this.projectRootFor(leased?.lease))
   }
 
@@ -2332,7 +2354,7 @@ export class PluginHostProcess {
     this.#capabilities.assertProposal(RUN_RECORD_PROPOSAL)
     if (!plugin.permissions.workspace.read) throw new PermissionDenied('workspace.read', 'this plugin cannot read the workspace')
     const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
-    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
+    const leased = this.#leased(params['lease'])
     const root = (leased?.lease ? leased.lease.root : this.#openRoot) ?? null
     if (!root) throw new Error(RUN_RECORD_NO_PROJECT)
     return readRunRecord(parseRunRecordQuery(params['query'], 'query'), root)
@@ -2352,7 +2374,7 @@ export class PluginHostProcess {
     const plugin = this.#options.plugin
     this.#capabilities?.assertProposal('consent')
     const params = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
-    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
+    const leased = this.#leased(params['lease'])
     const owner = plugin ? String(installedInstanceId(plugin.id)) : ''
     const current = (): boolean => this.alive && typeof params['lease'] === 'string' && this.#capabilityLeases.get(params['lease']) === leased
     if (method === 'consent/use') {
@@ -2364,10 +2386,10 @@ export class PluginHostProcess {
       return { answer: 'no', mode: 'ask', reason: 'Refused: `ctx.consent` asks only during one of this plugin’s own tool calls, for that call’s conversation.' }
     }
     const release = leased.hold()
-    const { calledBy } = leased.call
+    const { behind } = leased.call
     try {
       // This frame carries nothing of the call it belongs to: the plugin the call is made for is said again here.
-      return await withCallingPlugin(calledBy, () => answerConsentRequest(
+      return await resumePluginCall(behind, () => answerConsentRequest(
         cleanConsentRequest(params),
         { plugin: plugin.id, pluginName: plugin.identity.name, actions: plugin.actions ?? [] },
         {
@@ -2383,8 +2405,9 @@ export class PluginHostProcess {
   /**
    * `ctx.plugins` for the plugin this process runs. The caller is the plugin
    * on this pipe and the conversation is the leased call's; the request names
-   * only the other plugin, its tool and the arguments. The call's deadline
-   * waits meanwhile, because the other tool is held to its own.
+   * only the other plugin, its tool and the arguments. Nothing of it is read
+   * before the call is counted, and the calling tool's own deadline waits only
+   * while the other tool runs, which is held to its own.
    */
   async #servePluginCalls(method: 'plugins/call' | 'plugins/status', raw: unknown): Promise<unknown> {
     const plugin = this.#options.plugin, calls = this.#options.pluginCalls
@@ -2397,22 +2420,13 @@ export class PluginHostProcess {
       return calls?.status(named) ?? { installed: false, on: false }
     }
     if (!calls) return { ok: false, error: NO_PLUGIN_CALLS_REFUSAL }
-    const request = cleanPluginCall(params)
-    if ('refused' in request) return { ok: false, error: request.refused }
-    const leased = typeof params['lease'] === 'string' ? this.#capabilityLeases.get(params['lease']) : undefined
-    const call = leased?.call
-    if (!leased || !call) return calls.call(request, null)
-    const release = leased.hold()
-    try {
-      return await calls.call(request, {
-        call,
-        scope: call.scope, signal: call.signal(),
-        ...(call.waiting ? { waiting: call.waiting } : {}),
-        ...(call.calledBy ? { calledBy: call.calledBy } : {}),
-      })
-    } finally {
-      release()
-    }
+    const leased = this.#leased(params['lease']), call = leased?.call
+    if (!leased || !call) return calls.call(params, null)
+    return calls.call(params, {
+      call, scope: call.scope, signal: call.signal(), hold: leased.hold,
+      ...(call.waiting ? { waiting: call.waiting } : {}),
+      ...(call.calledBy ? { calledBy: call.calledBy } : {}),
+    })
   }
 
   /**
@@ -2513,6 +2527,11 @@ export class PluginHostProcess {
     const iosInvocations: Record<string, IosInvocationAuthority> = {}
     const iosController = new AbortController()
     let capabilityLease: string | undefined
+    // A tool that runs for another plugin has that plugin's call behind it, and its own authority ends when that does.
+    const calledBy = method === 'tool/invoke' ? callingPlugin() : undefined
+    // What its process asks for arrives with nothing of that call on it: this is what every question names both plugins by.
+    const behind = calledBy ? pluginCallNow() : null
+    const over = calledBy ? new AbortController() : undefined
     if (method === 'tool/invoke') {
       const input = params as PluginHostMethods['tool/invoke']['params']
       const namespaced = this.#namespaced(input.id)
@@ -2533,7 +2552,7 @@ export class PluginHostProcess {
           : undefined
         const identity = this.#browserInvocations.begin(input.browser.profile, String(owner.instanceId), caller)
         browserInvocation = identity.invocation
-        this.#agentBrowserLeases.add(identity.invocation)
+        this.#agentBrowserLeases.set(identity.invocation, behind)
         // The child is not told the caller: it asks the parent, which knows.
         params = { ...params, browser: { invocation: identity.invocation, profile: identity.profile } } as PluginHostMethods[M]['params']
       } else if (input.browser) {
@@ -2564,32 +2583,32 @@ export class PluginHostProcess {
         iosInvocations[this.#reportedInstanceId ?? String(owner.instanceId)] = token
         const input = params as { scope?: ScopeQuery; query?: ScopeQuery; invocation?: HookInvocation }
         const scope = input.scope ?? input.query ?? input.invocation?.scope ?? {}
-        this.#iosInvocations.set(token, { scope, owner: String(owner.instanceId), signal: iosController.signal,
+        this.#iosInvocations.set(token, { scope, owner: String(owner.instanceId), behind, signal: iosController.signal,
           hold: () => lifetime.hold(), abort: () => iosController.abort() })
       }
       if(computerGranted && computerInvocation)for(const owner of computerOwners){
         const token=randomUUID()
         computerInvocations[this.#reportedInstanceId??String(owner.instanceId)]=token
-        this.#computerInvocations.set(token,{owner:String(owner.instanceId),invocation:computerInvocation,signal:computerController.signal,hold:()=>lifetime.hold(),abort:()=>computerController.abort()})
+        this.#computerInvocations.set(token,{owner:String(owner.instanceId),behind,invocation:computerInvocation,signal:computerController.signal,hold:()=>lifetime.hold(),abort:()=>computerController.abort()})
       }
       const { iosInvocations: _untrusted, computerInvocations: _forgedComputer, capabilityLease: _forged, ...plain } = params as { iosInvocations?: unknown; computerInvocations?:unknown; capabilityLease?: unknown }
       params = { ...plain, iosInvocations, computerInvocations } as PluginHostMethods[M]['params']
       if (this.#capabilities) {
         // The agent's call itself, from the host: a question the plugin asks is withdrawn when it is gone, and its
         // caller told while it waits on the person.
-        const callSignal = toolCallSignal(), callWaiting = toolCallWaiting(), calledBy = callingPlugin()
+        const callSignal = toolCallSignal(), callWaiting = toolCallWaiting()
         capabilityLease = randomUUID()
         const callScope = (params as { readonly scope?: ScopeQuery }).scope
         const by: PluginJobStarter | undefined = method === 'tool/invoke' ? 'agent' : method === 'command/run' ? 'person' : undefined
         this.#capabilityLeases.set(capabilityLease, {
-          lease: this.#leaseFor(method, params), hold: () => lifetime.hold(),
+          lease: this.#leaseFor(method, params), hold: () => lifetime.hold(), ...(over ? { over: over.signal } : {}),
           ...(by && callScope ? { started: { scope: callScope, by } } : {}),
           ...(method === 'tool/invoke'
             ? { call: {
                 scope: (params as PluginHostMethods['tool/invoke']['params']).scope,
                 signal: () => callSignal ? AbortSignal.any([lifetime.controller.signal, callSignal]) : lifetime.controller.signal,
                 ...(callWaiting ? { waiting: callWaiting } : {}),
-                ...(calledBy ? { calledBy } : {}),
+                ...(calledBy ? { calledBy } : {}), ...(behind ? { behind } : {}),
               } }
             : {}),
         })
@@ -2635,6 +2654,32 @@ export class PluginHostProcess {
       lifetimes.add(lifetime); this.#forgeLifetimes.set(key, lifetimes)
     }
     for (const key of armKeys) this.#teamScopes.set(key, (this.#teamScopes.get(key) ?? 0) + 1)
+    let armed = true
+    const disarm = (): void => {
+      if (!armed) return
+      armed = false
+      for (const key of armKeys) {
+        const lifetimes = this.#forgeLifetimes.get(key)
+        lifetimes?.delete(lifetime)
+        if (!lifetimes?.size) this.#forgeLifetimes.delete(key)
+        const count = (this.#teamScopes.get(key) ?? 1) - 1
+        if (count <= 0) this.#teamScopes.delete(key)
+        else this.#teamScopes.set(key, count)
+      }
+    }
+    // Everything the host does for this call: the devices, the browser, the team and publishing.
+    const endAuthority = (): void => {
+      over?.abort()
+      computerController.abort()
+      iosController.abort()
+      if (browserInvocation) this.#browserInvocations.end(browserInvocation)
+      controller.abort()
+      disarm()
+    }
+    // The process is not told: a tool cannot be stopped from here without its process. What it may still do is.
+    const callerLife = over ? toolCallSignal() : undefined
+    callerLife?.addEventListener('abort', endAuthority, { once: true })
+    if (callerLife?.aborted) endAuthority()
     const agent = method === 'tool/invoke'
     if (agent) this.#agentCalls += 1
     try {
@@ -2648,25 +2693,15 @@ export class PluginHostProcess {
       if (agent) this.#agentCalls -= 1
       if (capabilityLease) this.#capabilityLeases.delete(capabilityLease)
       computerInvocation?.signal?.removeEventListener('abort',computerCancel)
-      computerController.abort()
+      callerLife?.removeEventListener('abort', endAuthority)
+      endAuthority()
       for(const token of Object.values(computerInvocations))this.#computerInvocations.delete(token)
-      iosController.abort()
       for (const value of Object.values(iosInvocations)) if (typeof value === 'string') this.#iosInvocations.delete(value)
       if (browserInvocation) {
-        this.#browserInvocations.end(browserInvocation)
         this.#browserHolds.delete(browserInvocation)
         this.#agentBrowserLeases.delete(browserInvocation)
       }
-      controller.abort()
       if (forgeLease) this.#suggestionForgeLeases.delete(forgeLease)
-      for (const key of armKeys) {
-        const lifetimes = this.#forgeLifetimes.get(key)
-        lifetimes?.delete(lifetime)
-        if (!lifetimes?.size) this.#forgeLifetimes.delete(key)
-        const count = (this.#teamScopes.get(key) ?? 1) - 1
-        if (count <= 0) this.#teamScopes.delete(key)
-        else this.#teamScopes.set(key, count)
-      }
     }
   }
 
@@ -3330,7 +3365,10 @@ export class SupervisedExtensionHost {
         source: pkg.manifest.source ?? { kind: 'local', path: member.directory },
       }
       member.configSchema = pkg.manifest.configSchema ?? null
+      // Until this start has checked the manifest, nothing here says which copy the grants are of.
+      member.manifest = undefined
       member.offers = pkg.manifest.offers ?? []
+      member.proposes = pkg.manifest.proposedApi ?? []
       const installed = await readInstallRecord(member.id, this.#root).catch(() => undefined)
       if (!current()) return
       member.installed = installed
@@ -3361,6 +3399,7 @@ export class SupervisedExtensionHost {
           ? mergePermissions(pkg.manifest.permissions)
           : null
         member.actions = member.permissions ? this.#readActions(pkg.manifest) : []
+        member.manifest = member.permissions ? manifestDigest(bytes) : undefined
         return
       }
       // Checked against the bytes the permissions below were parsed from.
@@ -3370,6 +3409,7 @@ export class SupervisedExtensionHost {
       }
       member.permissions = mergePermissions(pkg.manifest.permissions)
       member.actions = this.#readActions(pkg.manifest)
+      member.manifest = manifestDigest(bytes)
       // What it needs of this computer, looked up by the host: a program
       // missing from this PATH, or another system, and no process starts.
       const unmet = requirementsRefusal(member.identity.name, pkg.manifest.requires)
@@ -3916,14 +3956,42 @@ export class SupervisedExtensionHost {
     return { installed: plugin !== undefined, on: plugin !== undefined && plugin.enabled && plugin.state.type === 'active' }
   }
 
-  /** Where the plugin with that id was installed from, as the host recorded it at the install. */
-  async #sourceOf(id: string): Promise<string | undefined> {
-    if (this.#kernelPluginIds().has(id)) return 'builtin'
+  /**
+   * The copy of the plugin with that id that is here now, or undefined when
+   * there is none a yes could be bound to: it is not installed, was never
+   * agreed to, or is being replaced, when its grants here are still another
+   * copy's.
+   */
+  async #copyOf(id: string): Promise<PluginCopy | undefined> {
+    if (this.#kernelPluginIds().has(id)) return { source: 'builtin' }
+    const entry = await this.#consent.entry(id).catch(() => undefined)
     const member = this.#members.get(id)
-    if (!member) return undefined
-    const recorded = (await this.#consent.entry(id).catch(() => undefined))?.source
+    if (!member || !entry || member.manifest !== entry.manifest) return undefined
     // Installed before the record kept sources: the installer's own note, for a copy nothing has replaced since.
-    return recorded ?? (member.identity ? pluginSourceKey(member.identity.source) : undefined)
+    const source = entry.source ?? (member.identity ? pluginSourceKey(member.identity.source) : undefined)
+    return source === undefined ? undefined : { source, manifest: entry.manifest }
+  }
+
+  /** What the person agreed to about the plugin `id` may call, by its record. */
+  async #agreedCall(caller: string, called: string): Promise<AgreedCall | undefined> {
+    const calls = (await this.#consent.entry(caller).catch(() => undefined))?.calls
+    return calls && Object.hasOwn(calls, called) ? calls[called] : undefined
+  }
+
+  /** Why `caller` may not call the copy of `called` that is here now; null when a yes covers it. */
+  async #callRefusal(caller: PluginCaller, called: string, name: string): Promise<string | null> {
+    const from = shownPluginName(caller.id, caller.name)
+    const own = this.#kernelPluginIds().has(caller.id)
+    const agreed = own ? agreedCopy({ source: 'builtin' }) : await this.#agreedCall(caller.id, called)
+    // The other plugin was not here, or could not be shown, when this one was agreed to.
+    if (!agreed) return `Refused: nobody has allowed ${from} to call ${name} yet. Install ${from} again to allow it.`
+    const now = await this.#copyOf(called)
+    if (coversCopy(agreed, now)) return null
+    if (own) return `Refused: ${from} is part of HarnessDesk and calls only plugins that are.`
+    if (!now) return `Not done: ${name} is not running.`
+    return agreed.source === now.source
+      ? `Refused: this version of ${name} is not one ${from} was allowed to call. Install ${from} again to allow it.`
+      : `Refused: ${name} is not the plugin ${from} was allowed to call, or comes from another place than it did then. Install ${from} again to allow it.`
   }
 
   /**
@@ -3933,24 +4001,26 @@ export class SupervisedExtensionHost {
    */
   async #callPlugin(
     caller: PluginCaller & { readonly permissions: PluginPermissions | null },
-    request: PluginCallRequest,
+    asked: RawPluginCall,
     origin: PluginCallOrigin | null,
   ): Promise<ToolResult> {
     const startedAt = Date.now()
     const made = origin ? this.#callsMade.get(origin.call) ?? { open: 0, all: 0 } : null
     if (origin && made) this.#callsMade.set(origin.call, made)
-    // Counted before anything is judged, so a call that is refused is not a free one.
+    // Counted before anything of it is read, so a call that is refused is not a free one, whatever it was refused for.
     const nth = made ? ++made.all : 0
+    // A name is only ever repeated once it reads as one.
+    const named = parsePluginCallName(`${String(asked.plugin)}/${String(asked.tool)}`)
     const done = (outcome: PluginCallRecord['outcome'], result: ToolResult): ToolResult => {
       const reason = outcome === 'refused' && !result.ok ? result.error : undefined
       const member = this.#members.get(caller.id)
-      if (reason && member) remember(member.log, `${new Date().toISOString()} ctx.plugins.call ${request.plugin}/${request.tool}: ${reason}`)
-      // The record is the desk's, and no plugin's to fill: a call made outside any tool call, or past what one may make, is
-      // in the plugin's own log alone. The first past the limit is kept, so the record shows that it was reached.
-      if (!origin || nth > PLUGIN_CALL_LIMITS.perToolCall + 1) return result
+      if (reason && member) remember(member.log, `${new Date().toISOString()} ctx.plugins.call${named ? ` ${named.plugin}/${named.tool}` : ''}: ${reason}`)
+      // The record is the desk's, and no plugin's to fill: a call that names no tool, was made outside any tool call, or is
+      // past what one may make, is in the plugin's own log alone. The first past the limit is kept, so the record shows it.
+      if (!origin || !named || nth > PLUGIN_CALL_LIMITS.perToolCall + 1) return result
       try {
         this.#callGate?.record?.({
-          caller: caller.id, plugin: request.plugin, tool: request.tool, scope: origin.scope, outcome,
+          caller: caller.id, plugin: named.plugin, tool: named.tool, scope: origin.scope, outcome,
           ...(reason ? { reason } : {}), durationMs: Date.now() - startedAt,
         })
       } catch (error) {
@@ -3961,6 +4031,8 @@ export class SupervisedExtensionHost {
     const refuse = (error: string): ToolResult => done('refused', { ok: false, error })
 
     if (nth > PLUGIN_CALL_LIMITS.perToolCall) return refuse(CALLS_IN_ALL_REFUSAL)
+    const request = cleanPluginCall(asked)
+    if ('refused' in request) return refuse(request.refused)
     if (!namesPluginCall(caller.permissions, request.plugin, request.tool)) return refuse(notNamedRefusal(request.plugin, request.tool))
     if (origin?.calledBy) return refuse(THIRD_PLUGIN_REFUSAL)
     if (!origin || !made || origin.signal?.aborted) return refuse(OUTSIDE_TOOL_CALL_REFUSAL)
@@ -3985,19 +4057,10 @@ export class SupervisedExtensionHost {
     const refuse = (error: string): ToolResult => done('refused', { ok: false, error })
     const called = this.#pluginCalled(request.plugin)
     if (!called) return refuse(`Not done: the plugin ${request.plugin} is not installed.`)
-    const name = called.identity.name
-    // The yes was for the plugin of that id that was there, or that the person was told of when it came: from one source.
-    const own = this.#kernelPluginIds().has(caller.id)
-    const agreed = own ? 'builtin' : (await this.#consent.entry(caller.id).catch(() => undefined))?.calls?.[request.plugin]
-    if (agreed === undefined) {
-      // The other plugin was not here, or could not be shown, when this one was agreed to.
-      return refuse(`Refused: nobody has allowed ${caller.name} to call ${name} yet. Install ${caller.name} again to allow it.`)
-    }
-    if (agreed !== await this.#sourceOf(request.plugin)) {
-      return refuse(own
-        ? `Refused: ${caller.name} is part of HarnessDesk and calls only plugins that are.`
-        : `Refused: ${name} is not the plugin ${caller.name} was allowed to call, or comes from another place than it did then. Install ${caller.name} again to allow it.`)
-    }
+    const name = shownPluginName(request.plugin, called.identity.name)
+    // The yes was for a copy of that plugin the person was shown, when either of the two was installed.
+    const refused = await this.#callRefusal(caller, request.plugin, name)
+    if (refused) return refuse(refused)
     if (!called.enabled) return refuse(`Not done: ${name} is turned off.`)
     if (called.state.type !== 'active') return refuse(`Not done: ${name} is not running.`)
     if (!called.offers?.includes(request.tool)) return refuse(`Refused: ${name} does not offer ${request.tool} to other plugins.`)
@@ -4010,16 +4073,20 @@ export class SupervisedExtensionHost {
       stop = () => resolve(null)
       signal?.addEventListener('abort', stop, { once: true })
     })
+    // Only a call that is made holds the calling tool's deadline: a refused one costs that tool its own time.
+    const release = origin.hold?.()
     try {
       const result = await Promise.race([stopped, this.#ofNoCall(() =>
         withToolCall({ ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) }, () =>
-          withCallingPlugin({ id: caller.id, name: caller.name }, () => gate.invoke(tool.id, request.args, origin.scope))))])
-      // The tool is told to stop as well, and is held to its own time limit, but nobody waits here for how it ends.
+          withCallingPlugin({ id: caller.id, name: caller.name }, () => gate.invoke(tool.id, request.args, origin.scope),
+            { called: { id: request.plugin, name: called.identity.name }, ...(signal ? { signal } : {}) })))])
+      // What the host does for that tool ends with this call, and the tool is held to its own time limit; nobody waits here for it.
       if (result === null || (signal?.aborted && !result.ok)) return done('stopped', { ok: false, error: CONSENT_WITHDRAWN })
       return done(result.ok ? 'answered' : 'failed', boundPluginAnswer(request.tool, result))
     } catch (error) {
       return done(signal?.aborted ? 'stopped' : 'failed', { ok: false, error: error instanceof Error ? error.message : String(error) })
     } finally {
+      release?.()
       if (stop) signal?.removeEventListener('abort', stop)
     }
   }
@@ -4027,88 +4094,127 @@ export class SupervisedExtensionHost {
   // ------------------------------------------- what a call is agreed to with
 
   /**
-   * What the last review of each plugin id showed about calls, which an
-   * install of that same manifest agrees to: the plugins it would call, as
-   * they are installed now, and the plugins here that would call it.
+   * What the last reviews showed about calls, by the plugin, manifest and
+   * source reviewed. An install agrees to exactly that: if the other plugins
+   * are not as they were shown, it is refused and has to be read again.
    */
-  readonly #callsShown = new Map<string, { readonly digest: string; readonly calls: Readonly<Record<string, string>>; readonly source: string; readonly callers: readonly string[] }>()
+  readonly #callsShown = new Map<string, { readonly seen: string; mixed: boolean; refused: boolean }>()
+
+  #reviewKey(inspected: InspectedPlugin): string {
+    return JSON.stringify([inspected.id, inspected.manifestDigest, pluginSourceKey(inspected.source)])
+  }
+
+  /**
+   * The other plugins a review is about, as they are now: the copies of those
+   * this one would call, and the manifests of those here that would call it.
+   * `seen` is all of it as one string, to compare.
+   */
+  async #callsNow(inspected: InspectedPlugin): Promise<{ readonly called: ReadonlyMap<string, PluginCopy>; readonly callers: ReadonlyMap<string, string>; readonly seen: string }> {
+    const called = new Map<string, PluginCopy>()
+    for (const value of inspected.calls ?? []) {
+      const id = parsePluginCallName(value)?.plugin
+      const copy = id === undefined || called.has(id) ? undefined : await this.#copyOf(id)
+      if (id !== undefined && copy) called.set(id, copy)
+    }
+    const source = pluginSourceKey(inspected.source)
+    const callers = new Map<string, string>()
+    for (const member of [...this.#members.values()]) {
+      if (this.#toolsOf(inspected, member).length === 0) continue
+      const entry = await this.#consent.entry(member.id).catch(() => undefined)
+      const agreed = await this.#agreedCall(member.id, inspected.id)
+      if (entry && member.manifest === entry.manifest && (!agreed || agreed.source === source)) callers.set(member.id, entry.manifest)
+    }
+    const byId = ([one]: readonly [string, unknown], [other]: readonly [string, unknown]): number => one < other ? -1 : 1
+    return { called, callers, seen: JSON.stringify([[...called].sort(byId), [...callers].sort(byId)]) }
+  }
+
+  /** The tools `inspected` offers that another plugin here names. */
+  #toolsOf(inspected: InspectedPlugin, member: Member): string[] {
+    if (member.id === inspected.id) return []
+    return (member.permissions?.calls ?? []).flatMap((value) => {
+      const call = parsePluginCallName(value)
+      return call?.plugin === inspected.id && inspected.offers?.includes(call.tool) ? [call.tool] : []
+    })
+  }
 
   /** What the review says about a plugin another one would call. Null grants: it is here, and nobody agreed to its manifest. */
   #calledFacts(id: string): CalledPluginFacts | undefined {
     const plugin = this.#pluginCalled(id)
     if (!plugin) return undefined
     const member = this.#kernelPluginIds().has(id) ? undefined : this.#members.get(id)
-    return { name: plugin.identity.name, offers: plugin.offers ?? [], permissions: member && !member.permissions ? null : plugin.permissions }
+    return { name: plugin.identity.name, offers: plugin.offers ?? [], permissions: member && !(member.permissions && member.manifest) ? null : plugin.permissions, proposedApi: member?.proposes ?? [] }
   }
 
   /** The review's lines for calls between plugins, which only this host can word: it knows the other plugins. */
   async #reviewCalls(inspected: InspectedPlugin, update: PluginUpdateReview | undefined): Promise<Pick<InspectedPlugin, 'permissions' | 'update'>> {
-    const before = await this.#consent.entry(inspected.id).catch(() => undefined)
+    // Read before a word is said: whatever changes after this is not what the review shows, and its install is refused.
+    const now = await this.#callsNow(inspected)
+    const current = await this.#copyOf(inspected.id)
     const calls = inspected.calls ?? []
     const words = (lines: readonly string[]): Map<string, string> =>
       new Map(lines.flatMap((line) => { const [plain] = describePluginCalls([line]), [full] = describePluginCalls([line], (id) => this.#calledFacts(id)); return plain && full ? [[plain, full] as const] : [] }))
     const worded = words([...calls, ...(this.#members.get(inspected.id)?.permissions?.calls ?? [])])
     const said = (line: string): string => worded.get(line) ?? line
 
-    const bound: Record<string, string> = {}
     const changes: PluginGrantChange[] = (update?.changes ?? []).map((change) => change.area === 'permission' ? { ...change, line: said(change.line) } : change)
     for (const value of calls) {
-      const id = parsePluginCallName(value)?.plugin
-      if (id === undefined) continue
-      const now = this.#calledFacts(id)?.permissions === null ? undefined : await this.#sourceOf(id)
-      if (now === undefined) continue
-      bound[id] = now
+      const id = parsePluginCallName(value)?.plugin, copy = id === undefined ? undefined : now.called.get(id)
+      if (id === undefined || !copy) continue
       const [line] = describePluginCalls([value], (one) => this.#calledFacts(one))
-      // The same words in the manifest, and another plugin behind them: that is asked again.
-      if (line && before?.calls?.[id] !== now && !changes.some((change) => change.line === line)) changes.push({ area: 'permission', change: 'added', line })
+      // The same words in the manifest, and another copy behind them than the one agreed to: that is asked again.
+      if (line && !coversCopy(await this.#agreedCall(inspected.id, id), copy) && !changes.some((change) => change.line === line)) changes.push({ area: 'permission', change: 'added', line })
     }
 
     // The other way round: the plugins here that name a tool of this one.
-    const source = pluginSourceKey(inspected.source)
     const offered = this.#pluginCalled(inspected.id)?.offers ?? []
     // Any change to a step that waits counts too: one that is gone is a step the tool now takes without asking.
     const widened = (update?.changes ?? []).some((change) => change.area === 'action' || (change.area !== 'requirement' && change.change !== 'removed'))
-    const callers: string[] = [], lines: string[] = []
-    for (const member of this.#members.values()) {
-      if (member.id === inspected.id) continue
-      const agreed = (await this.#consent.entry(member.id).catch(() => undefined))?.calls?.[inspected.id]
+    const lines: string[] = []
+    for (const member of [...this.#members.values()]) {
+      const agreed = await this.#agreedCall(member.id, inspected.id), covered = coversCopy(agreed, current)
       const name = shownPluginName(member.id, member.identity?.name ?? member.id)
-      for (const value of member.permissions?.calls ?? []) {
-        const call = parsePluginCallName(value)
-        if (call?.plugin !== inspected.id || !inspected.offers?.includes(call.tool)) continue
-        const line = `Let ${name} use its ${call.tool} tool`
-        if (agreed !== undefined && agreed !== source) {
+      for (const tool of this.#toolsOf(inspected, member)) {
+        const line = `Let ${name} use its ${tool} tool`
+        if (!now.callers.has(member.id)) {
           // Said once, when this copy takes the place of the one it was agreed for.
-          if (agreed === await this.#sourceOf(inspected.id)) changes.push({ area: 'permission', change: 'removed', line, note: `This comes from another place than the plugin ${name} was allowed to call. Install ${name} again to allow it` })
+          if (covered && agreed?.source !== pluginSourceKey(inspected.source)) changes.push({ area: 'permission', change: 'removed', line, note: `This comes from another place than the plugin ${name} was allowed to call. Install ${name} again to allow it` })
           continue
         }
-        if (agreed === undefined) callers.push(member.id)
         lines.push(line)
-        if (agreed === undefined || !offered.includes(call.tool)) changes.push({ area: 'permission', change: 'added', line })
+        if (!covered || !offered.includes(tool)) changes.push({ area: 'permission', change: 'added', line })
         else if (widened) changes.push({ area: 'permission', change: 'changed', line, note: 'This version changes what that tool can do' })
       }
     }
-    this.#callsShown.delete(inspected.id)
+    const key = this.#reviewKey(inspected), last = this.#callsShown.get(key)
+    // Two reviews of one package may be open, and an install does not say which it is from. Where they showed different
+    // things, neither is taken: the install is refused once, and the next review stands alone.
+    const mixed = last !== undefined && !last.refused && (last.mixed || last.seen !== now.seen)
+    this.#callsShown.delete(key)
     // Reviews nobody went on with are not kept for ever: the oldest goes first.
     for (const old of [...this.#callsShown.keys()].slice(0, Math.max(0, this.#callsShown.size - 63))) this.#callsShown.delete(old)
-    this.#callsShown.set(inspected.id, { digest: inspected.manifestDigest, calls: bound, source, callers })
+    this.#callsShown.set(key, { seen: now.seen, mixed, refused: false })
     return { permissions: [...inspected.permissions.map(said), ...lines], ...(update ? { update: { ...update, changes } } : {}) }
   }
 
-  /** What the person agreed to about calls when they were shown this manifest, for the record. */
-  async #agreedCalls(id: string, digest: string, source: PluginSource): Promise<{ readonly bound: ConsentBinding; readonly callers: readonly string[] }> {
-    const key = pluginSourceKey(source)
-    const shown = this.#callsShown.get(id)
-    if (shown?.digest !== digest || shown.source !== key) {
+  /**
+   * What the person agreed to about calls when they were shown this package,
+   * for the record. Throws when the other plugins have changed since.
+   */
+  async #agreedCalls(inspected: InspectedPlugin): Promise<{ readonly bound: ConsentBinding & { readonly source: string }; readonly callers: ReadonlyMap<string, string> }> {
+    const source = pluginSourceKey(inspected.source)
+    const shown = this.#callsShown.get(this.#reviewKey(inspected))
+    if (!shown) {
       // Nothing was shown since this desk started. The same manifest from the same place keeps what it was agreed to with.
-      const before = await this.#consent.entry(id).catch(() => undefined)
-      const same = before?.manifest === digest && before.source === key
-      return { bound: { source: key, ...(same && before.calls ? { calls: before.calls } : {}) }, callers: [] }
+      const before = await this.#consent.entry(inspected.id).catch(() => undefined)
+      const same = before?.manifest === inspected.manifestDigest && before.source === source
+      return { bound: { source, ...(same && before.calls ? { calls: before.calls } : {}) }, callers: new Map() }
     }
-    const calls: Record<string, string> = {}
-    // Only a plugin that is still the one the review named.
-    for (const [called, was] of Object.entries(shown.calls)) if (await this.#sourceOf(called) === was) calls[called] = was
-    return { bound: { source: key, calls }, callers: shown.callers }
+    const now = await this.#callsNow(inspected)
+    if (shown.refused || shown.mixed || shown.seen !== now.seen) {
+      shown.refused = true
+      throw new Error(`Another plugin that ${shownPluginName(inspected.id, inspected.name)} calls, or that calls it, changed after this was shown to you, so nothing was installed. Read it again before installing.`)
+    }
+    return { bound: { source, calls: Object.fromEntries([...now.called].map(([id, copy]) => [id, agreedCopy(copy)])) }, callers: now.callers }
   }
 
   /** True when the plugin, running, defines the kind. */
@@ -4194,8 +4300,15 @@ export class SupervisedExtensionHost {
       if (signal?.aborted) return { ok: false, error: CONSENT_WITHDRAWN }
       consent = decided
     }
+    const calledBy = callingPlugin()
+    if (calledBy) {
+      // A step may have waited on a person, and the plugin been replaced meanwhile: the copy that runs is one the yes covers.
+      const own = [...this.#members.values()].find((candidate) => candidate.proc === proc)
+      const gone = own ? await this.#callRefusal(calledBy, own.id, shownPluginName(own.id, own.identity?.name ?? own.id)) : CALLER_GONE_REFUSAL
+      if (gone) return { ok: false, error: gone }
+    }
     try {
-      const profile = this.#browserResolver(scope), calledBy = callingPlugin()
+      const profile = this.#browserResolver(scope)
       return await proc.call('tool/invoke', {
         id: proc.strip(id),
         args,
@@ -4544,8 +4657,7 @@ export class SupervisedExtensionHost {
       throw new Error(`${inspected.name} is being uninstalled; install it again once that is done.`)
     }
     const packageDigest = resolved.packageDigest ?? shown ?? (options.projectPlugin !== undefined ? inspected.packageDigest : undefined)
-    const agreed = await this.#agreedCalls(inspected.id, manifestDigest, inspected.source)
-    return this.#serially(inspected.id, () => this.#install(inspected.id, inspected.name, resolved.specifier, manifestDigest, agreed, {
+    return this.#serially(inspected.id, () => this.#install(inspected, resolved.specifier, {
       ...(packageDigest ? { packageDigest } : {}),
       ...(gitCommit !== undefined ? { gitCommit } : {}),
       ...(resolved.index ? { index: resolved.index } : {}),
@@ -4553,12 +4665,14 @@ export class SupervisedExtensionHost {
   }
 
   async #install(
-    id: string, name: string, specifier: string, manifestDigest: string,
-    agreed: { readonly bound: ConsentBinding; readonly callers: readonly string[] },
+    inspected: InspectedPlugin, specifier: string,
     held: { readonly packageDigest?: string; readonly index?: string; readonly gitCommit?: string } = {},
   ): Promise<string> {
+    const { id, name, manifestDigest } = inspected
     const existing = this.#members.get(id)
     if (existing?.uninstalling) throw new Error(`${name} is being uninstalled; install it again once that is done.`)
+    // In this plugin's turn, and before anything stops: a plugin replaced while this one waited counts as changed.
+    const agreed = await this.#agreedCalls(inspected)
     if (existing) await this.#stop(existing)
     // The record is written before the copy replaces anything. A record that
     // cannot be written then leaves the installed version's files as they
@@ -4586,9 +4700,10 @@ export class SupervisedExtensionHost {
       if (existing?.enabled) await this.#start(existing)
       throw error
     }
-    // The plugins the review named as calling this one, whose calls waited for a plugin to be here.
-    for (const caller of agreed.callers) {
-      await this.#consent.bindCall(caller, id, agreed.bound.source!).catch((error: unknown) =>
+    this.#callsShown.delete(this.#reviewKey(inspected))
+    // The plugins the review named as calling this one: their yes covers this copy as well now.
+    for (const [caller, manifest] of agreed.callers) {
+      await this.#consent.bindCall(caller, id, { source: agreed.bound.source, manifest: manifestDigest }, manifest).catch((error: unknown) =>
         this.#logger.error?.('a yes to call this plugin could not be recorded, so those calls stay refused', { plugin: id, caller, error: String(error) }),
       )
     }
@@ -5097,8 +5212,12 @@ interface Member {
   generation: number
   /** The steps that wait for a person, from the agreed manifest; empty until one has matched. */
   actions: readonly PluginAction[]
+  /** The digest of the manifest `permissions`, `actions` and `offers` are from, once it has matched the record. */
+  manifest?: string | undefined
   /** Its tools other plugins may use, by the manifest on disk. Read by the host only beside grants that were agreed to. */
   offers?: readonly string[]
+  /** The proposed APIs the same manifest names, started or not. */
+  proposes?: readonly string[]
   /** The screen its installed manifest declares, agreed to or not; null when it has none. */
   app: MemberApp | null
   /** How its process last quit on its own; drawn only once the desk has stopped restarting it. */

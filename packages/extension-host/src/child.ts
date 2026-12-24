@@ -239,8 +239,6 @@ const PERSON_METHODS: ReadonlySet<string> = new Set([
   'browser/events',
   'browser/close',
   'browser/handoff',
-  // Another plugin's tool: held to its own deadline, and any step of it may wait on the person.
-  'plugins/call',
 ])
 const PERSON_REPLY_TIMEOUT_MS = 35 * 60_000
 /** Copying a large file into the artifact store is the host's work, and can take minutes. */
@@ -259,6 +257,13 @@ const askHost = <M extends keyof ChildToHostMethods>(
     // A computer call can wait for the person's approval before it works, so
     // it is held to its own end-to-end bound rather than the generic one.
     const consent = method === 'consent/request' ? params as ChildToHostMethods['consent/request']['params'] : undefined
+    // Another plugin's tool is held to its own deadline by the parent, and any step of it may wait on the person: with a
+    // deadline of its own here, a call answered late would read as one that never ran.
+    if (method === 'plugins/call') {
+      hostPending.set(id, { resolve: resolve as (value: unknown) => void, reject })
+      send({ request: id, method, params })
+      return
+    }
     const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : computer ? computerReplyTimeoutMs(computer.call) : capability ? capabilityReplyTimeoutMs(capability) : consent ? consentReplyTimeoutMs(consent.deadline) : PERSON_METHODS.has(method) ? PERSON_REPLY_TIMEOUT_MS : method === 'artifacts/put' ? ARTIFACT_PUT_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
     const timer = setTimeout(() => {
       hostPending.delete(id)

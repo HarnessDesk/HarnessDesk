@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
 
-import { FORGE_READS, validateForgeArgs, type ForgePush, type ForgeCreate, type ForgeUpdate, type ForgeMerge, type ForgeReview, type ForgeComment, type ForgeRecordQuery, type ForgeAttribute, type ForgeVerb, type ForgeWriteResult, type ForgeEngine, type ForgeIdentity, type ForgeScope, type ForgeSeat, type ForgeThreadsQuery, type ForgeReviewThreads, type ForgeThreadSettle, type ForgeThreadSettled } from '@harnessdesk/cordis-host'
+import { FORGE_READS, pluginCallNow, validateForgeArgs, type ForgePush, type ForgeCreate, type ForgeUpdate, type ForgeMerge, type ForgeReview, type ForgeComment, type ForgeRecordQuery, type ForgeAttribute, type ForgeVerb, type ForgeWriteResult, type ForgeEngine, type ForgeIdentity, type ForgeScope, type ForgeSeat, type ForgeThreadsQuery, type ForgeReviewThreads, type ForgeThreadSettle, type ForgeThreadSettled } from '@harnessdesk/cordis-host'
 import { isForgeReference, isReviewThreadId, itemId, type ConfigOption, type ForgeAssociatedPullRequest, type ForgeReference, type PublicationItem } from '@harnessdesk/protocol'
 
 import type { GitGateway, GitRequester, GitApproval } from './git-gateway/index.js'
@@ -206,6 +206,8 @@ export class ForgePlane implements ForgeEngine {
     }
   }
   async push(args: ForgePush, scope: ForgeScope): Promise<ForgeWriteResult> {
+    // Neither an earlier yes nor the branch being this conversation's own answers for a push one plugin makes through another.
+    const behind = pluginCallNow()
     const ctx = await this.#context(scope, 'push', args)
     const { gateway, checkout, requester } = ctx
     const proposed = await gateway.proposedRepository(checkout.cwd)
@@ -230,16 +232,17 @@ export class ForgePlane implements ForgeEngine {
       const continuation = owned !== 'outside' && owned !== false && owned.kind === 'session' && owned.id === requester.id && ownCreation
       let approval: GitApproval = { by: 'standing', at: Date.now() }
       let rewrite = assessment !== null && assessment.head !== null && !assessment.fastForward
-      if (!ctx.repository || rewrite || !(continuation || this.#standing.has(standingKey))) {
+      if (!ctx.repository || rewrite || behind || !(continuation || this.#standing.has(standingKey))) {
+        this.#live(scope)
         const approved = gitSteerContext.getStore()?.approved
         const answer = approved?.repository === repository && approved.branch === args.branch && approved.sha === args.sha && !rewrite ? 'allowed' : await this.port.askPerson?.(scope, {
           gateway: true, summary: `Push ${args.branch} to ${repository}`,
           reason: `${!ctx.repository ? 'Approve and pin this repository for the project. ' : ''}${rewrite ? 'This rewrites the branch. ' : ''}Push from HarnessDesk’s own copy, as you, and keep a record. The checkout’s git settings are not used.`,
           facts: [{ label: 'Repository', value: repository }, { label: 'Branch', value: args.branch }, { label: 'Head', value: args.sha }],
-          options: [{ id: 'allow', label: 'Push', intent: 'approve' }, { id: 'standing', label: 'Push this branch without asking', intent: 'approveAlways' }, { id: 'refuse', label: "Don't push", intent: 'deny' }],
+          options: [{ id: 'allow', label: 'Push', intent: 'approve' }, ...(behind ? [] : [{ id: 'standing', label: 'Push this branch without asking', intent: 'approveAlways' as const }]), { id: 'refuse', label: "Don't push", intent: 'deny' }],
         }, gitSteerContext.getStore()?.signal)
         if (answer !== 'allowed' && answer !== 'standing') throw new Error(answer === 'unanswered' ? 'Push question timed out; nothing was written.' : 'Push refused: the person did not approve it.')
-        if (answer === 'standing') this.#standing.add(standingKey)
+        if (answer === 'standing' && !behind) this.#standing.add(standingKey)
         this.#live(scope)
         approval = { by: 'person', at: Date.now() }
         if (!ctx.repository) await gateway.pins.pin(checkout.root, repository, requester)

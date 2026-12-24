@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { ExtensionKernel, setForgeEngine, type ForgeScope } from '@harnessdesk/cordis-host'
+import { ExtensionKernel, setForgeEngine, type ForgeScope, withCallingPlugin } from '@harnessdesk/cordis-host'
 import { gitPlugin } from '@harnessdesk/plugins'
 import type { ForgeReference } from '@harnessdesk/protocol'
 import { ForgePlane } from '../src/forge.js'
@@ -611,4 +611,47 @@ test('final D2 push question receives the disconnected steering caller signal', 
     askPerson: async (_scope, _question, signal) => { assert.equal(signal, controller.signal); controller.abort(); return 'unanswered' },
     agentOf: () => ({ name: 'Test Agent', version: null }), optionsOf: () => [], toolsOffered: () => true, record: () => true })
   await assert.rejects(gitSteerContext.run({ command: 'git push', signal: controller.signal }, () => plane.push({ branch: 'feature/widgets', sha: git(f.checkout, 'rev-parse', 'HEAD'), expect: 'create' }, { plugin: 'git', runtime: 'fixture', sessionId: 's1', signal: controller.signal })), /timed out|abort/i)
+})
+
+/** One plugin's call to the Git plugin's push, as the desk runs one. */
+const forPlugin = <T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> =>
+  withCallingPlugin({ id: 'release', name: 'Release' }, run, { called: { id: 'git', name: 'Git' }, ...(signal ? { signal } : {}) })
+
+test('a push one plugin makes through another is asked about every time, whatever the branch was allowed before', async t => {
+  const f = await fixture(t)
+  const again = () => git(f.checkout, 'commit', '--allow-empty', '-qm', 'Next')
+  f.answer('standing'); await f.run('git_push', { set_upstream: true })
+  again(); await f.run('git_push', {})
+  assert.equal(f.questions.length, 1, 'the agent pushes this branch without asking')
+
+  again(); f.answer('allowed')
+  await forPlugin(() => f.run('git_push', {}))
+  assert.equal(f.questions.length, 2)
+  assert.deepEqual(f.questions[1]!.options?.map(option => option.label), ['Push', "Don't push"], 'nothing that would answer for the next one')
+  assert.equal((await f.rows())[0]?.approval?.by, 'person')
+  again()
+  await forPlugin(() => f.run('git_push', {}))
+  assert.equal(f.questions.length, 3)
+
+  const before = git(f.remote, 'rev-parse', 'refs/heads/feature/widgets')
+  again(); f.answer('refused')
+  await assert.rejects(forPlugin(() => f.run('git_push', {})), /person did not approve/)
+  assert.equal(git(f.remote, 'rev-parse', 'refs/heads/feature/widgets'), before, 'nothing was pushed')
+  // The agent's own standing answer is as it was.
+  f.answer('allowed'); await f.run('git_push', {})
+  assert.equal(f.questions.length, 4)
+})
+
+test('an answer that would stand for later pushes is not kept from a plugin’s push', async t => {
+  const f = await fixture(t)
+  await f.run('git_push', { set_upstream: true })
+  // Another conversation, whose own creation the branch is not.
+  git(f.checkout, 'commit', '--allow-empty', '-qm', 'Next')
+  f.answer('standing')
+  await forPlugin(() => f.run('git_push', {}, 's2'))
+  assert.equal(f.questions.length, 2)
+  git(f.checkout, 'commit', '--allow-empty', '-qm', 'Next')
+  f.answer('refused')
+  await assert.rejects(f.run('git_push', {}, 's2'), /person did not approve/)
+  assert.equal(f.questions.length, 3)
 })

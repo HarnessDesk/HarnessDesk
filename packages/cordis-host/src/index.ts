@@ -107,7 +107,10 @@ export { GitSourceError, fetchGitSource, listRemoteTags, parseTags } from './git
 export { packageDigest } from './package-digest.js'
 export { checkInstalled, checkUpdates, grantChanges, updateReview, type InstalledForCheck, type UpdateSources } from './plugin-updates.js'
 export { PluginIndexError, checkIndexUrl, fetchPluginIndex, parsePluginIndex } from './plugin-index.js'
-export { ConsentRecord, consentPath, manifestDigest, rolledBack, type ConsentBinding, type ConsentCheck, type ConsentEntry } from './plugin-consent.js'
+export {
+  agreedCopy, ConsentRecord, consentPath, coversCopy, manifestDigest, rolledBack,
+  type AgreedCall, type ConsentBinding, type ConsentCheck, type ConsentEntry, type PluginCopy,
+} from './plugin-consent.js'
 export { parseVersion, satisfiesRange, versionRangeProblem } from './version-range.js'
 export { checkConfig, type ConfigCheck } from './config-schema.js'
 export {
@@ -145,11 +148,11 @@ export type {
   ToolSpec,
   UiSpec,
 } from './services.js'
-export { callingPlugin, withCallingPlugin, type PluginCaller } from './calling-plugin.js'
+export { callingPlugin, pluginCallNow, resumePluginCall, withCallingPlugin, type PluginCaller, type PluginCallNow } from './calling-plugin.js'
 export {
-  assertNamesPlugin, boundPluginAnswer, CALLS_AT_ONCE_REFUSAL, CALLS_IN_ALL_REFUSAL, cleanPluginCall, namesPluginCall, NO_PLUGIN_CALLS_REFUSAL, notNamedRefusal,
+  assertNamesPlugin, boundPluginAnswer, CALLER_GONE_REFUSAL, CALLS_AT_ONCE_REFUSAL, CALLS_IN_ALL_REFUSAL, cleanPluginCall, namesPluginCall, NO_PLUGIN_CALLS_REFUSAL, notNamedRefusal,
   OUTSIDE_TOOL_CALL_REFUSAL, PLUGINS_PROPOSAL, pluginSourceKey, THIRD_PLUGIN_REFUSAL,
-  type PluginCallEngine, type PluginCallRequest, type PluginCallStatus, type PluginsApi,
+  type PluginCallEngine, type PluginCallRequest, type PluginCallStatus, type PluginsApi, type RawPluginCall,
 } from './plugin-calls.js'
 export { cleanNote, type NotifyApi, type PluginNote, type PluginNoteResult, type PluginNotes } from './notify.js'
 export { PANEL_BLOCKS, type PanelBlock, type PanelBlocks, type PanelButton, type PanelChart, type PanelListItem, type PanelMedia, type PanelProgress, type PanelTable, type PanelTableColumn } from './blocks.js'

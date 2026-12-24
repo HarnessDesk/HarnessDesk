@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto'
+
 import { parsePluginCallName, PLUGIN_CALL_LIMITS, type PluginPermissions, type PluginSource, type ToolResult } from '@harnessdesk/protocol'
 
 import { callingPlugin } from './calling-plugin.js'
-import { redactCredentials } from './installer.js'
 import { PermissionDenied } from './permissions.js'
 import { npmPackageName } from './plugin-updates.js'
 import { defineProposal, type ProposalScope } from './proposals.js'
@@ -18,9 +19,9 @@ import type { HostRuntime } from './runtime.js'
  *
  * What has to agree, checked by the host on every call: the caller names the
  * tool in `permissions.calls`, which the person agreed to at install; the
- * other plugin lists it in `offers`; that plugin is the one the person agreed
- * to, from the same source; and a tool that itself runs for a plugin calls no
- * third one.
+ * other plugin lists it in `offers`; that plugin is a copy the person was
+ * shown when they agreed (`AgreedCall`); and a tool that itself runs for a
+ * plugin calls no third one.
  */
 export interface PluginsApi {
   /**
@@ -73,16 +74,17 @@ export const PLUGINS_PROPOSAL = 'plugins'
 // ------------------------------------------------------------------- sources
 
 /**
- * Where a plugin was installed from, as one string: what a yes to call it is
- * bound to. A new version from the same place is the same plugin; the same id
- * from another place is not.
+ * Where a plugin was installed from, as one string: half of what a yes to
+ * call it is bound to (`AgreedCall`). Two places never share one: a git
+ * address is kept whole, and an npm specifier that is no package's name is
+ * told apart by its digest, so none of it is written down.
  */
 export const pluginSourceKey = (source: PluginSource): string => {
   switch (source.kind) {
     case 'builtin': return 'builtin'
     case 'local': return `local:${source.path}`
-    case 'npm': return `npm:${npmPackageName(source.specifier) ?? redactCredentials(source.specifier)}`
-    case 'git': return `git:${redactCredentials(source.url)}#${source.directory ?? ''}`
+    case 'npm': return `npm:${npmPackageName(source.specifier) ?? `sha256:${createHash('sha256').update(source.specifier).digest('hex')}`}`
+    case 'git': return `git:${source.url}#${source.directory ?? ''}`
   }
 }
 
@@ -90,8 +92,15 @@ export const pluginSourceKey = (source: PluginSource): string => {
 
 const bytesOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(value) ?? 'null')
 
+/** What a plugin's process asks for: nothing of it is believed before `cleanPluginCall`. */
+export interface RawPluginCall {
+  readonly plugin?: unknown
+  readonly tool?: unknown
+  readonly args?: unknown
+}
+
 /** A call as the host takes it, copied as JSON; or the sentence that refuses it. */
-export const cleanPluginCall = (input: { readonly plugin?: unknown; readonly tool?: unknown; readonly args?: unknown }): PluginCallRequest | { readonly refused: string } => {
+export const cleanPluginCall = (input: RawPluginCall): PluginCallRequest | { readonly refused: string } => {
   const name = parsePluginCallName(`${String(input.plugin)}/${String(input.tool)}`)
   if (!name) return { refused: 'Refused: a call names a plugin by its id and one of its tools, such as call("word-count", "count_words").' }
   let text: string | undefined
@@ -125,6 +134,8 @@ export const THIRD_PLUGIN_REFUSAL = 'Refused: this tool runs for another plugin,
 export const OUTSIDE_TOOL_CALL_REFUSAL = 'Refused: `ctx.plugins.call` works only during one of this plugin’s own tool calls, for that call’s conversation.'
 export const CALLS_AT_ONCE_REFUSAL = `Not done: this tool call already has ${PLUGIN_CALL_LIMITS.atOnce} calls to other plugins open. Wait for one to answer.`
 export const CALLS_IN_ALL_REFUSAL = `Refused: one tool call makes at most ${PLUGIN_CALL_LIMITS.perToolCall} calls to other plugins.`
+/** What a tool that ran for another plugin is told once that plugin's own call is over. */
+export const CALLER_GONE_REFUSAL = 'Refused: this ran for another plugin, whose own tool call is over.'
 export const NO_PLUGIN_CALLS_REFUSAL = 'Refused: nothing here runs calls between plugins.'
 
 /** Refuses a question about a plugin that `calls` does not name: which others are installed is not this plugin's to learn. */

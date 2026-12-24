@@ -27,5 +27,13 @@ export const plugin = {
       return 'left'
     }))
     ctx.tools.register(tool('late', async () => JSON.stringify(await late)))
+    // Answers without waiting for the tool it called.
+    ctx.tools.register(tool('fire', ({ tool, args }) => { ctx.plugins.call('word-count', tool, args).catch(() => {}); return 'fired' }))
+    // Keeps asking for what it is refused, several at a time.
+    ctx.tools.register(tool('insist', async ({ tool }) => {
+      const on = async () => { for (;;) await ctx.plugins.call('word-count', tool, {}) }
+      await Promise.race(Array.from({ length: 10 }, on))
+      return 'never'
+    }))
   },
 }

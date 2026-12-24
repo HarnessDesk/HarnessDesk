@@ -569,10 +569,20 @@ own copies of what was agreed, never what a process says:
    gives the conversation, the project and Stop; the request has no field for
    them. A lease that itself runs for another plugin is refused, so there is
    never a third in the chain.
-3. The plugin with that id is the one the person agreed to. The consent record
-   keeps, for each plugin a caller may call, where that plugin was installed
-   from; a package that takes the id over later does not match.
+3. The plugin with that id is a copy the person agreed to. The consent record
+   keeps, for each plugin a caller may call, where that plugin was installed from
+   and the digests of the manifests the person was shown for it, the newest
+   eight. A package that takes the id over later does not match, and neither does
+   a copy a rollback brings back that was never shown for this caller. The same
+   check is made again when the tool is about to run, after any step that waited.
 4. The called plugin is on and running, and its manifest offers the tool.
+
+The record is written from what a review showed. The host remembers, for each
+review, the other plugins it was about: the copies this one would call, and the
+manifests of those that would call it. If any of them is another by the time of
+the install, the install is refused and the review has to be read again. Two open
+reviews of one package that showed different things are refused the same way,
+since an install does not say which of the two it came from.
 
 The call then enters by the server's gate, from a context of its own, so nothing
 the calling tool was admitted for goes with it: not its answer from the person,
@@ -580,9 +590,27 @@ its checkout or its grants. The ceiling, the pins, the hooks and the person are
 asked as for an agent. The called tool runs in its own plugin's process with its
 own plugin's grants, and is told who called. A step that waits is asked about
 under both names, and an answer given for one caller, or for an agent, is not an
-answer for another. The caller's deadline waits for the call, which has its own.
-So that a waiting deadline is not a way to keep another plugin busy, the host
-counts by lease: 4 calls open at a time and 100 in all, refused ones included.
+answer for another. The caller's deadline waits for a call that is made, which
+has its own, and never for one that is refused. So that a waiting deadline is not
+a way to keep another plugin busy, the host counts by lease: 4 calls open at a
+time and 100 in all, every call the host is asked for among them.
+
+What the called tool then asks the host for comes down its own pipe, with nothing
+on it that says for whom. The host knows: each lease it minted for that tool call
+holds the call between the two plugins (`pluginCallNow`), and the host takes that
+up again before it serves a request under the lease. So the browser's gate, the
+computer's, a push and every held question see one call object, name both plugins,
+and keep a yes by that object alone. What the conversation was allowed is not
+read for it, and what was blocked or refused is. A lease ends with the call, and
+with the caller's own tool call if that ends first, even while the called tool is
+still at work: its next request is refused.
+
+Two limits of this. A page can start a download after the click that asked for it
+has answered, and nothing in the browser says which click that was. A download
+that starts during such a call, or within ten seconds of its end, is asked about
+as that call's, and one that starts later as the agent's own. And where an
+agent's client gives a call up before the person has answered, the question goes
+with the call instead of waiting for the agent to ask again.
 
 Both the call and a refusal are written to the desk's record, without what was
 said. A request that names no live tool call, or is past the count, is written to

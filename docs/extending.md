@@ -782,8 +782,10 @@ A call never throws: a refusal, a failure and a plugin that is not there all
 come back as `{ ok: false, error }`, so write the tool to do without. Only tools
 can be called, up to 32 of them by name, and a plugin can offer up to 64. A tool
 nobody lists under `offers` stays the agents' alone. One tool call has at most 4
-calls to other plugins open at a time and makes at most 100, and a refused one
-counts.
+calls to other plugins open at a time and makes at most 100. Every call the desk
+is asked for counts, one it refuses too. A call to a tool the manifest does not
+name, or with arguments that are not JSON or are too large, is refused before the
+desk is asked.
 
 **Who agrees.** The author of the called plugin does, with `offers`. The person
 does, when they install the calling plugin: its review has a line for each tool
@@ -793,16 +795,28 @@ later, its own review says who will use it. And the person is asked again at
 [each step that waits](#steps-that-wait-for-a-person), every time: the card says
 "Asked by Release, through Word count", it has no "From now on", and a project
 set to **Act** for that step still asks, because that answer was given for the
-other plugin. **Off** and **Observe** hold as they are. A question about what the
-conversation itself may do says who asked in the same way. Wherever two plugins
-are named, one whose name does not read as its id is shown with the id.
+other plugin. **Off** and **Observe** hold as they are. Wherever two plugins are
+named, one whose name does not read as its id is shown with the id.
+
+The same goes for every question the called tool leads to: using a site, a
+sign-in, a download, developer access, an app on this computer, handing the
+browser over, a push, or a merge that no Flow guards. Each names both plugins and
+is asked even when the agent was allowed the same thing for the turn, for the
+conversation or for good. A yes is for that one call, and there is no lasting
+answer to choose. A no given earlier holds for as long as it holds for the agent,
+whether it was said to the agent or to another call like this one. A question
+still open when the call ends is withdrawn with it.
 
 **What the called tool can reach** is what its own plugin was granted, and none
 of it passes to the caller. It runs in the caller's conversation and project,
 which a caller cannot choose, and goes the way an agent's call goes: the
 conversation's ceiling, the project's pins, every hook, Stop and the tool's own
-time limit. The calling tool's time limit waits meanwhile. Stop ends the wait and
-tells the called tool to stop; what it had already done stays done.
+time limit. The calling tool's time limit waits while the called one runs, and
+not for a call that is refused. The call ends when the calling tool answers,
+fails, runs out of time or is stopped, whether or not that tool waited for it.
+From then on the desk does nothing more for the called tool on its behalf: no
+browser, computer, simulator, publishing or step. What it had already done stays
+done.
 
 **What each side sees.** The caller sees the answer, up to 1 MB, and for a plugin
 it names, whether that is installed and on. The called tool sees its arguments,
@@ -818,12 +832,16 @@ too. The desk's record keeps who called what and how it ended (`answered`,
   for. Have a tool make the call and hand the answer on. The refusal is in the
   plugin's own log, not in the desk's record.
 - A third plugin. A tool that runs for another plugin cannot call one itself.
-- Another plugin with the same id. The yes is for the plugin that was installed
-  then, from where it came from: a version from elsewhere is refused until the
-  person installs the caller again and agrees to it. A new version from the same
-  place is the same plugin, and when it asks for more, or a step of it no longer
-  waits, its review names the plugins that will get it. Going back to its earlier
-  copy brings back what was agreed to for that copy, for them as well.
+- A copy of the called plugin the person was not shown. The yes is for the plugin
+  from where it came from then, with the manifest it had then. Installing or
+  updating the called plugin shows who uses it, and agreeing to that review is a
+  yes for the new copy too; when it asks for more, or a step of it no longer
+  waits, the review says so. A copy from elsewhere with the same id is refused,
+  and so is an earlier one a rollback brings back, unless it was agreed to for
+  this caller. Installing the caller again shows the copy that is here now and asks
+  about that. A built-in plugin has no copy to compare: it changes with the app.
+- An install whose review is out of date. If another plugin the review is about
+  changed after it was shown, nothing is installed and it has to be read again.
 - A plugin that is off, missing or not running, and a tool it does not offer.
 
 A built-in plugin is held to the same rules, and calls only other built-ins.

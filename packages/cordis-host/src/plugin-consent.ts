@@ -27,6 +27,39 @@ export const consentPath = (pluginsDirectory: string): string =>
  */
 export type ConsentCheck = 'agreed' | 'recorded' | 'changed'
 
+/** One installed copy of a plugin: where it came from, and the digest of its manifest. A built-in one has no digest: it is part of HarnessDesk. */
+export interface PluginCopy {
+  readonly source: string
+  readonly manifest?: string
+}
+
+/**
+ * The copies of one plugin that a yes to call it covers: all from one source,
+ * each named by the digest of the manifest the person was shown with that
+ * yes. A copy they were not shown is not covered, whatever put it there: an
+ * update, or going back to an earlier one.
+ */
+export interface AgreedCall {
+  readonly source: string
+  /** Absent for a built-in plugin, which changes with HarnessDesk. */
+  readonly manifests?: readonly string[]
+}
+
+/** How many copies of one plugin a yes keeps: the newest shown. */
+const AGREED_COPIES = 8
+const DIGEST = /^[0-9a-f]{64}$/
+
+/** Whether a yes to call a plugin covers the copy of it that is here now. */
+export const coversCopy = (agreed: AgreedCall | undefined, now: PluginCopy | undefined): boolean => {
+  if (!agreed || !now || agreed.source !== now.source) return false
+  if (now.source === 'builtin') return true
+  return now.manifest !== undefined && agreed.manifests?.includes(now.manifest) === true
+}
+
+/** A yes for one copy, as it was shown. */
+export const agreedCopy = (copy: PluginCopy): AgreedCall =>
+  ({ source: copy.source, ...(copy.manifest === undefined ? {} : { manifests: [copy.manifest] }) })
+
 export interface ConsentEntry {
   readonly manifest: string
   /**
@@ -38,11 +71,11 @@ export interface ConsentEntry {
   /** Where this copy was installed from (`pluginSourceKey`), as the person was shown it. */
   readonly source?: string
   /**
-   * The source each plugin this one may call had when the person agreed to
-   * it, by that plugin's id. A plugin under the same id from another source
-   * is not the one they agreed to, so a call to it is refused.
+   * The copies of each plugin this one may call that the person was shown
+   * when they agreed, by that plugin's id. A call to any other copy, from
+   * another source or with another manifest, is refused.
    */
-  readonly calls?: Readonly<Record<string, string>>
+  readonly calls?: Readonly<Record<string, AgreedCall>>
   /** `source` and `calls` of the copy kept for rollback. */
   readonly earlier?: Pick<ConsentEntry, 'source' | 'calls'>
 }
@@ -61,11 +94,18 @@ export const rolledBack = (entry: ConsentEntry | undefined): ConsentEntry | null
   entry?.previous === undefined ? null
     : { manifest: entry.previous, ...boundTo(entry.earlier), previous: entry.manifest, earlier: boundTo(entry) }
 
+const readAgreedCall = (value: unknown): AgreedCall | null => {
+  const { source, manifests } = (typeof value === 'object' && value !== null ? value : {}) as { source?: unknown; manifests?: unknown }
+  if (typeof source !== 'string') return null
+  if (!Array.isArray(manifests)) return { source }
+  return { source, manifests: manifests.filter((one): one is string => typeof one === 'string' && DIGEST.test(one)).slice(-AGREED_COPIES) }
+}
+
 /** A binding as it was written, or nothing: one that does not read only means the calls it covered are refused. */
 const readBinding = (value: unknown): ConsentBinding => {
   const { source, calls } = (typeof value === 'object' && value !== null ? value : {}) as { source?: unknown; calls?: unknown }
   const kept = typeof calls === 'object' && calls !== null && !Array.isArray(calls)
-    ? Object.entries(calls).filter((one): one is [string, string] => typeof one[1] === 'string') : []
+    ? Object.entries(calls).flatMap(([id, one]) => { const read = readAgreedCall(one); return read ? [[id, read] as const] : [] }) : []
   return {
     ...(typeof source === 'string' ? { source } : {}),
     ...(kept.length > 0 ? { calls: Object.fromEntries(kept) } : {}),
@@ -128,17 +168,21 @@ export class ConsentRecord {
   }
 
   /**
-   * Binds the calls `id` may make to `called` to the source that plugin is
-   * installed from now, which the person agreed to when they installed it.
-   * Only for a plugin whose calls were bound to nothing: it was not installed
-   * when `id` was agreed to. One bound to another source keeps that binding.
+   * Adds a copy of `called` to those `id` may call: the person was shown both
+   * when they installed that copy. `caller` is the manifest `id` had then; if
+   * it is another one by now, nothing is added. Nor is a copy from another
+   * source than the one `id` was agreed to call: that takes a new yes to `id`.
    */
-  bindCall(id: string, called: string, source: string): Promise<void> {
+  bindCall(id: string, called: string, copy: PluginCopy, caller: string): Promise<void> {
     return this.#serialised(async () => {
       const entries = await this.#read()
       const entry = entries[id]
-      if (!entry || Object.hasOwn(entry.calls ?? {}, called)) return
-      entries[id] = { ...entry, calls: { ...entry.calls, [called]: source } }
+      if (!entry || entry.manifest !== caller) return
+      const agreed = Object.hasOwn(entry.calls ?? {}, called) ? entry.calls![called] : undefined
+      if (agreed && agreed.source !== copy.source) return
+      const manifests = copy.manifest === undefined ? undefined
+        : [...(agreed?.manifests ?? []).filter((one) => one !== copy.manifest), copy.manifest].slice(-AGREED_COPIES)
+      entries[id] = { ...entry, calls: { ...entry.calls, [called]: { source: copy.source, ...(manifests ? { manifests } : {}) } } }
       await this.#write(entries)
     })
   }
@@ -226,14 +270,14 @@ export class ConsentRecord {
       const manifest = (value as { manifest?: unknown } | null)?.manifest
       // An entry that is there but unreadable is not an absent one: dropped,
       // the next check would record whatever manifest is on disk as agreed.
-      if (typeof manifest !== 'string' || !/^[0-9a-f]{64}$/.test(manifest)) {
+      if (typeof manifest !== 'string' || !DIGEST.test(manifest)) {
         throw new Error(`${this.path} has an entry for "${id}" that is not a consent record.`)
       }
       // The kept copy's manifest: one that does not read only means no rollback is offered.
       const previous = (value as { previous?: unknown }).previous
       out[id] = {
         manifest, ...readBinding(value),
-        ...(typeof previous === 'string' && /^[0-9a-f]{64}$/.test(previous) ? { previous, earlier: readBinding((value as { earlier?: unknown }).earlier) } : {}),
+        ...(typeof previous === 'string' && DIGEST.test(previous) ? { previous, earlier: readBinding((value as { earlier?: unknown }).earlier) } : {}),
       }
     }
     return out
