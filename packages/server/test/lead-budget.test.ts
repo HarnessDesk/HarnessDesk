@@ -774,6 +774,21 @@ test('a run that ends while its cost is being read is not stopped over that cost
   assert.equal(leadBudgetProjection(s.journal.state.budget!, 100).spend, 'unknown', 'the Lead itself still waits for the cost')
 })
 
+test('a run that starts while the cost is being read is read again, and is not stopped over that cost', async t => {
+  const s = await leadRig(t, undefined, { caps: { usdMicros: 5_000_000, rounds: 10 } })
+  await s.start()
+  await s.observe(0)
+  const live = s.budgets.port.runs(), earlier = live.map(run => ({ ...run, id: 'earlier', state: 'settled' as const }))
+  let reads = 0
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none',
+    runs: () => reads === 0 ? earlier : [...earlier, ...live],
+    usage: async () => { reads++; return { complete: true, samples: [] } } })
+  await s.budgets.meter(s.journal)
+  assert.equal(reads, 2)
+  assert.equal(s.journal.state.budget!.stop, null)
+  assert.notEqual(leadBudgetProjection(s.journal.state.budget!, 100).spend, 'unknown')
+})
+
 test('a withdrawn project still stops an uncapped goal on recovery', async t => {
   const s = await leadRig(t, undefined, { caps: { usdMicros: LEAD_LIMITS.maxUsdMicros, rounds: 10 } })
   await s.start()

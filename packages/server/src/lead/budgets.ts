@@ -252,7 +252,7 @@ export class LeadBudgets implements FlowLeadGuard {
     void task.finally(() => this.#metering.delete(id)).catch(() => {})
     return task
   }
-  /** One read and one observation. True when a Seat's turn started or ended after the read's moment: it is not covered, so nothing is written and the caller reads again. */
+  /** One read and one observation. True when a Seat's turn or a run of the goal started after the read's moment, or a turn ended: it is not covered, so nothing is written and the caller reads again. */
   async #meter(id: string, journal: LeadJournal, last: boolean): Promise<boolean> {
     // The journal moves on to the thread's next goal, which this goal's cost must never be charged to.
     const current = () => journal.state.budget?.logicalGoalId === id
@@ -268,7 +268,9 @@ export class LeadBudgets implements FlowLeadGuard {
     catch { read = { samples: [], complete: false } }
     if (this.#meteringStopped || !current()) return false
     const raced = seats.some(seat => { const turn = this.#turns.get(seat.id); return (turn?.started ?? 0) > now || (turn?.ended ?? 0) > now })
-    if (raced && !last) return true
+    // The goal's next run can start while the read is out too. The list above does not have it yet.
+    const begun = journal.state.budget!.executionIds.some(execution => !runs.some(one => one.id === execution))
+    if ((raced || begun) && !last) return true
     const windows = seats.map(seatWindowOf)
     let complete = read.complete && seats.length === ids.size && journal.state.budget!.executionIds.every(execution => runs.some(one => one.id === execution))
     const meters = seats.map(seat => {
