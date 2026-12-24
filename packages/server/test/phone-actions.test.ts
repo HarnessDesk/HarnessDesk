@@ -311,6 +311,25 @@ test('a key is remembered across a restart, a key whose action never recorded an
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
+test('two keys that arrive together are both remembered, whichever is written last', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-phone-acts-together-'))
+  try {
+    const path = join(dir, 'phone-acts.json')
+    const acts = new PhoneActs(path)
+    let done = 0
+    const send = (over: PhoneActs, n: number) => over.once('phone-1', key(n), 'steer', 'agent-a:s1', async () => { done++; return { state: 'added', n } })
+    // The record is already in hand, so both keys look at it before either has written its own.
+    await send(acts, 1)
+    assert.deepEqual(await Promise.all([send(acts, 2), send(acts, 3), send(acts, 4)]), [2, 3, 4].map(n => ({ state: 'added', n })))
+    assert.equal(done, 4)
+    // The phone heard no answer and asks again, now and after a restart: nothing is done twice.
+    for (const over of [acts, new PhoneActs(path)]) {
+      for (const n of [1, 2, 3, 4]) assert.deepEqual(await send(over, n), { state: 'added', n })
+    }
+    assert.equal(done, 4)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
 test('a waiting reply is sent now without ever stopping a turn to make room', async () => {
   const d = await desk()
   try {

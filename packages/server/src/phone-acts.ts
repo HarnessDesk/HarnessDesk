@@ -127,7 +127,10 @@ export class PhoneActs {
     if (under) return under.kind === kind && under.target === target ? under.done as Promise<T | PhoneActProblem> : problem(KEY_USED_ELSEWHERE)
     const done = (async (): Promise<T | PhoneActProblem> => {
       // What is past its two days is forgotten here too, not only when the file is next written.
-      const acts = this.#kept(await this.#load())
+      // The record is read after the wait and written below with no wait between: a key that came in at the same
+      // moment is already in it, and is not lost when this one is written.
+      await this.#load()
+      const acts = this.#kept(this.#acts ?? [])
       const mine = (one: Act): boolean => one.device === device && one.key === key
       const held = acts.find(mine)
       if (held) {
