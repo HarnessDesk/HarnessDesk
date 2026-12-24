@@ -595,9 +595,8 @@ export class LeadControls {
     // A failure is one by the projection's own rule: a wait on the person whose reason is a request that did not complete.
     const failure = stopped || state.phase !== 'waiting-for-user' ? null : leadRequestFailure(state.managementReason, leadDisplayName(state.name), this.options.readRateLimit?.() ?? null)
     const budget = state.budget, stop = budget?.stop?.reason ?? 'cancelled'
-    const limited = !!budget && !leadNoSpendLimit(budget.caps.usdMicros)
     const line = stopped ? stop === 'budget' && budget && leadStoppedAtCeiling(budget) ? 'Stopped by a spending safeguard.'
-      : stop === 'unknown-spend' && limited ? 'Stopped, because the desk could not confirm what the workers spent.' : LEAD_STOP_RECORD[stop] : failure ? leadFailureRecord(failure.detail) : null
+      : LEAD_STOP_RECORD[stop] : failure ? leadFailureRecord(failure.detail) : null
     if (!line) return false
     // The line is written when the thread moves on, which may be long after (a message queued while the desk was away);
     // it carries the time of what it records, so a surface dates it there and not at the moment it was written.

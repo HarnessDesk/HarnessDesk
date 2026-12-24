@@ -637,9 +637,9 @@ it('says the goal was stopped when nothing else in the thread does', async () =>
 it('names why a goal stopped when the stop was not the person\'s', async () => {
   const base = leadProjection(), stopped = { ...base.thread, state: 'stopped' as const, messages: [goalMessage], contract: leadPlan.contract }
   const unread = (usdMicros: number) => ({ ...stopped, budget: { ...leadBudget, caps: { ...leadBudget.caps, usdMicros }, stop: { reason: 'unknown-spend' as const, revision: leadBudget.revision } } })
-  // Only a spending limit makes the workers' cost the reason.
+  // The ledger does not keep whether a cost or something else could not be verified, and the limit may have changed since.
   const { box, update } = await mount({ ...base, thread: unread(5_000_000) })
-  expect(liveLine(box)?.textContent).toBe("This goal was stopped because HarnessDesk couldn't confirm what the workers spent.")
+  expect(liveLine(box)?.textContent).toBe('This goal was stopped because HarnessDesk could not verify that it could continue.')
   await update({ thread: unread(LEAD_LIMITS.maxUsdMicros) })
   expect(liveLine(box)?.textContent).toBe('This goal was stopped because HarnessDesk could not verify that it could continue.')
   // A limit turned Off since the stop does not change what stopped it; only the overflow ceiling is a safeguard.
