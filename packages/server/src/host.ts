@@ -6905,7 +6905,7 @@ export class Host {
     this.#pluginFolder = folder
     this.#extensions?.setWorkspace({ root: folder.path, branch, real: folder.real, admitted: [identity.checkoutRoot, identity.project] })
     // A link opened again can lead somewhere else by now.
-    if (last?.path !== folder.path || last.real !== folder.real) this.#commands.folderChanged()
+    if (!last || !samePath(last.path, folder.path) || last.real !== folder.real) this.#commands.folderChanged()
   }
 
 

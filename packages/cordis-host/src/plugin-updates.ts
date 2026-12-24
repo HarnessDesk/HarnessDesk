@@ -198,8 +198,8 @@ const NPM_FILE = /^\.|\.(?:tgz|tar|tar\.gz)$/i
 
 /**
  * An npm specifier's package name, or null when it names a tarball, a folder,
- * a git repository or another package instead: `word-count@npm:other` and
- * `word-count@other.tgz` do not install `word-count`.
+ * a git repository or another package instead: `word-count` followed by
+ * `@npm:other` or by a tarball's name does not install `word-count`.
  */
 export const npmPackageName = (specifier: string): string | null => {
   const match = /^((?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*)(?:@([^\s/\\:]*))?$/.exec(specifier.trim())

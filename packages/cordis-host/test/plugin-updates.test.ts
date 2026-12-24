@@ -281,7 +281,7 @@ test('an update check asks npm for the newest version, and a source that does no
 
 test('a specifier that takes a package from elsewhere is not looked up by the name in front of it', async () => {
   const looked: string[] = []
-  const elsewhere = ['word-count@npm:other-count@1.0.0', 'word-count@word-count-2.0.0.tgz', 'word-count@../word-count', 'word-count@file:../word-count', 'word-count.tgz']
+  const elsewhere = ['word-count@npm:other-count@1.0.0', 'word-count@word-count-2.0.0.tgz', 'word-count@../word-count', 'word-count@file:../word-count', 'word-count.tgz'] // package names, not addresses: hd-secrets-ok
   const found = await checkUpdates(elsewhere.map((specifier, at) => ({ id: `p${at}`, version: '1.0.0', source: { kind: 'npm' as const, specifier } })), null, {
     npmLatest: async (name) => { looked.push(name); return '9.0.0' },
     gitTags: async () => new Map(),
@@ -514,7 +514,7 @@ test('an index lists ids, versions, engines, a source and a digest, and one bad 
   bad({ id: 'x', version: '1.0.0', source: { kind: 'tarball', url: 'https://example.com/x.tgz' }, digest })
   bad({ id: '../x', version: '1.0.0', source: { kind: 'npm', specifier: 'x' }, digest })
   bad({ id: 'x', version: '1.0.0', source: { kind: 'npm', specifier: 'x@npm:y@1.0.0' }, digest })
-  bad({ id: 'x', version: '1.0.0', source: { kind: 'npm', specifier: 'x@y-1.0.0.tgz' }, digest })
+  bad({ id: 'x', version: '1.0.0', source: { kind: 'npm', specifier: 'x@y-1.0.0.tgz' }, digest }) // a package name, not an address: hd-secrets-ok
   assert.throws(() => parsePluginIndex(JSON.stringify({ plugins: [
     { id: 'x', version: '1.0.0', source: { kind: 'npm', specifier: 'x' }, digest },
     { id: 'x', version: '1.0.0', source: { kind: 'npm', specifier: 'x' }, digest },
