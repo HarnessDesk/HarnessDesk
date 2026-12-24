@@ -22,8 +22,12 @@ may do, each to something it is already shown. The code is
   phone made. The desk writes the key down before the action begins and its
   answer after, in `phone-acts.json`, for 48 hours. A later call with the key
   answers the same and does nothing. A key whose action began and recorded no
-  answer reads `keyUsed`, "look before sending again", never "failed". A
-  refusal did nothing, so its key is free. The file never holds the words.
+  answer reads `keyUsed`, "look before sending again", never "failed". So
+  does one whose outcome is not known: the agent did not confirm it took the
+  words, or went away. Only a refusal that is known to have done nothing frees
+  its key. A key that is not settled is never forgotten inside its 48 hours,
+  however many came after it; of answered keys the newest 40 a phone are
+  kept. The file never holds the words.
 
 ## The six
 
@@ -38,18 +42,27 @@ may do, each to something it is already shown. The code is
 | Words for the Lead's worker | `lead/steer` | Run |
 
 - **Added words are the person's own message**, under the session's present
-  permissions, and change none of them. They join the turn that is running or
-  go nowhere: with no turn running, or an agent that cannot take words while
-  it works, nothing is sent and the phone keeps the words. A phone never
-  starts a turn this way, and never stops one to make room. The desk's own
-  "send now" stops the turn for an agent that cannot take words; a phone's
-  leaves the reply waiting.
+  permissions, and change none of them. The desk treats them as it treats a
+  reply the person sent: they win over a carry-on, and start the job-notice
+  count again. They join the turn that is running or go nowhere: with no turn
+  running, or an agent that cannot take words while it works, nothing is sent
+  and the phone keeps the words. A phone never starts a turn this way, and
+  never stops one to make room.
+- **"Send now" refuses before it touches the queue.** The desk's own "send
+  now" stops the turn for an agent that cannot take words; a phone's leaves
+  the reply waiting, in its place and with its time. A reply held for a
+  conversation the Lead is managing waits for its own turn, and is refused
+  the same way, whatever the agent can take.
 - **A task is stopped only if it is the one that was listed.** An agent can
   use an id again, so each listed task carries a token made from what
   identifies it, and a stop with a token that no longer fits is refused. A
   task's output is never sent: it is read in the conversation.
-- **Findings are read, not decided.** While a review round is still out its
-  findings stay unseen, as they do for its reviewers, and the list is empty.
+- **Findings are read, not decided.** While any review round of the Goal is
+  still out its findings stay unseen, as they do for its reviewers, and the
+  list is empty. A seal that cannot be read is not an open round: nothing is
+  sent, and the page says so. What holds the round is read first, then what
+  is open, then the rest, each by the ledger's own filter and through its
+  pages, newest first, since the ledger answers oldest first.
 - **A check is run again only after a look.** The look is the desk's own
   preview of a check retry, bound to the Run's saved source and inputs: the
   exact command, and the commit its checkout is on. The desk keeps that look's

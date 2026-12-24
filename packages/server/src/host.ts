@@ -6519,7 +6519,8 @@ export class Host {
     // The person writing there starts the job-notice wake cap again; a relayed steer is not their words.
     if ((method === 'turn/send' || method === 'turn/queue' || (method === 'turn/steer' && (params as { readonly relayed?: unknown }).relayed !== true)) &&
         typeof address?.runtime === 'string' && typeof address.sessionId === 'string') this.#jobNotices.personSent(address.runtime, address.sessionId)
-    if (method === 'workspace/session/send') {
+    // A phone's reply, and the words it adds to a running turn, are the person's own as much as the window's are.
+    if (method === 'workspace/session/send' || method === 'workspace/session/steer') {
       const chat = (params as { readonly id?: unknown }).id, at = typeof chat === 'string' ? chat.indexOf(':') : -1
       if (typeof chat === 'string' && at > 0) void this.#carryOn.personSent(chat.slice(0, at), chat.slice(at + 1)).catch(() => {})
       if (typeof chat === 'string' && at > 0) this.#jobNotices.personSent(chat.slice(0, at), chat.slice(at + 1))
@@ -18354,11 +18355,25 @@ export class Host {
       acts: this.#phoneActs,
       steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,
       steerTurn: async ({ runtime, sessionId, text }) => {
-        if (!this.#sessionIndex.isOwn(runtime, sessionId)) throw new Error('That is not a session this desk can show.')
-        this.#assertDispatchable({ runtime, sessionId })
+        // Refused here, the words never left the desk.
+        try {
+          if (!this.#sessionIndex.isOwn(runtime, sessionId)) throw new Error('That is not a session this desk can show.')
+          this.#assertDispatchable({ runtime, sessionId })
+        } catch (error) { return { refused: error instanceof Error ? error.message : '' } }
         this.#noteReach({ runtime, sessionId })
-        // The person's own words, into this turn only: when it ended first this rejects, and nothing is started.
-        await this.#dispatch({ runtime, sessionId }, live => live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true }))
+        // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
+        try { await this.#dispatch({ runtime, sessionId }, live => live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true })) } catch (error) {
+          const why = error instanceof Error ? error.message : ''
+          // Said before any request left, or by the agent as it turned the words away: no turn was there to take them.
+          if (/ended before it could take|no (running|active) turn|no turn is currently running/i.test(why)) return 'ended'
+          // The agent answered the request with an error of its own: it took nothing. A process that exited carries its
+          // exit code and is not that; nor is a request that timed out, or a link that dropped.
+          const answered = error as { readonly code?: unknown; readonly rpcCode?: unknown; readonly exitCode?: unknown } | null
+          if (answered && typeof answered === 'object' && answered.exitCode === undefined && (typeof answered.rpcCode === 'number' || typeof answered.code === 'number')) return { refused: why }
+          // Anything else does not say whether the words went.
+          throw error
+        }
+        return 'added'
       },
       workspace: this.#phoneWorkspaceView(),
       transcripts: this.#transcripts,
@@ -18542,13 +18557,25 @@ export class Host {
           // One waiting reply, now. Idle, it goes first. Mid-turn it joins the turn where the agent takes words. A
           // phone's "now" never stops a turn to make room, which is what the window's does for an agent that cannot.
           if (params.reply === undefined) return
+          const reply = record.queue.messages.find(message => message.id === params.reply)
+          // Gone or already going: nothing to send, and no error.
+          if (!reply || reply.state === 'sending') return
           const steer = this.#runtimes.get(params.runtime)?.info.capabilities.steer === true
           const refused = (): never => { throw Object.assign(new Error('This agent cannot take a reply while it works.'), { wireCode: 'cannotSteer' }) }
-          if (!steer && (record.running.size > 0 || this.#sendingNow.has(recordKey(record)))) refused()
+          // Every refusal comes before the queue is touched: a reply that is refused keeps its place and its time.
+          if (record.running.size > 0 || this.#sendingNow.has(recordKey(record))) {
+            // A reply held for a conversation the Lead manages waits for its own admission, and is never pushed into
+            // the turn that is running. That is the reason, whatever the agent can take.
+            if (this.registry.queuedAdmission(record, reply.id)) {
+              const lead = !!this.#leadOwnsWorker?.(params.runtime, params.sessionId, false)
+              throw Object.assign(new Error(lead ? 'The Lead is managing this conversation. This reply goes when the turn ends.' : 'This reply waits for the turn to end before it is sent.'), lead ? { wireCode: 'leadHolds' } : {})
+            }
+            if (!steer) refused()
+          }
           this.#assertDispatchable(params)
           this.#noteReach(params)
           effectStarted?.()
-          await this.#sendQueuedNow(record, params.reply, { steer, stop: async () => { refused() } })
+          await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() } })
           return
         }
         effectStarted?.()

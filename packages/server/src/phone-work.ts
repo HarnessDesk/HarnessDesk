@@ -21,6 +21,7 @@ import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
 import type { StateStore } from './state.js'
 import type { PhoneCallerDevice, PhoneFlowDoor } from './phone-flow-door.js'
+import { PhoneActUnsettled } from './phone-acts.js'
 import { phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts } from './phone-team-run.js'
 import type { PhoneWorkspace } from './phone-workspace.js'
 import type { TranscriptStore } from './transcripts.js'
@@ -213,13 +214,22 @@ export interface PhoneWorkPorts {
    * them. Without it a held queue refuses the message, unless the message is a refusal's reason (`afterDeny`).
    */
   readonly queue: (params: HostParams<'turn/queue'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>, releases?: boolean) => Promise<HostResult<'turn/queue'>>
-  /** Continues a held queue, or discards one waiting reply (`reply`) or all of them. Host-only receipt as `queue`. */
   /** The keys of a phone's once-only actions (`PhoneActs`). A host with none refuses those actions. */
   readonly acts?: import('./phone-acts.js').PhoneActs
   /** Whether this agent takes words into a turn that is running. */
   readonly steers?: (runtime: RuntimeId) => boolean
-  /** Adds the person's words to the turn in flight and to nothing else: it rejects once that turn is over, and starts none. */
-  readonly steerTurn?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly text: string }) => Promise<void>
+  /**
+   * Adds the person's words to the turn in flight and to nothing else; it starts none. It answers only what is known:
+   * `added`; `ended`, the turn was over before it could take them; or `refused`, with the reason, when the desk never
+   * sent them or the agent answered that it would not take them. Whenever it cannot tell whether the words went (the
+   * agent did not confirm, it exited, the link dropped) it rejects, and the caller must not treat that as not sent.
+   */
+  readonly steerTurn?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly text: string }) => Promise<'added' | 'ended' | { readonly refused: string }>
+  /**
+   * Continues a held queue, discards one waiting reply (`reply`) or all of them, or sends one waiting reply now. Host-only
+   * receipt as `queue`. `now` refuses, before it touches the queue, with `cannotSteer` or `leadHolds` as its wire code
+   * when the reply cannot join the turn that is running: it never stops that turn.
+   */
   readonly queueControl?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string }, effectStarted?: () => void) => Promise<void>
   readonly interrupt: (params: HostParams<'turn/interrupt'>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>) => Promise<void>
   /** A session's option list as the desk already holds it, never by opening the session; null when it holds none. */
@@ -620,6 +630,10 @@ export const phoneMemory = (memory: PhoneLeadMemory): PhoneLeadMemory => ({
 const ONLY_A_PHONE = 'Only a paired phone does this.'
 const TURN_ENDED = 'The turn has ended. Send this as a reply.'
 const REPLY_WAITS = 'This agent cannot take a reply while it works. It goes when the turn ends.'
+const LEAD_HOLDS_REPLY = 'The Lead is managing this conversation. This reply goes when the turn ends.'
+const SEAL_UNREAD = 'The desk could not tell whether a review round is still out. Read the findings on the desk.'
+/** How many pages of the ledger one read follows for each of what holds the round, what is open, and the rest. */
+const FINDING_PAGES = 10
 const LOOK_AGAIN = 'This check or its checkout changed since you looked. Look again.'
 const TASKS_LISTED = 30
 const FINDINGS_LISTED = 50
@@ -1185,11 +1199,13 @@ export class PhoneWork {
       if (!this.#ports.live(runtime, session).running) return said('notRunning', TURN_ENDED)
       if (!this.#ports.steers?.(runtime)) return said('cannotSteer', 'This agent cannot take words while it works. Send them as a reply and they wait for the turn to end.')
       this.#target(params.id)
-      try { await steer({ runtime, sessionId: session, text: params.text }) } catch (error) {
-        // The turn ended between the look and the words: nothing joined it, and nothing was started.
-        if (!this.#ports.live(runtime, session).running) return said('notRunning', TURN_ENDED)
-        return said('failed', scrub(error instanceof Error ? error.message : '', 200) || 'The desk could not add that.')
-      }
+      // From here the words may leave. The key is freed only when it is known that they did not: the turn was over
+      // before it could take them, or they were refused. An agent that did not confirm, or went away, may have taken
+      // them: that stays unsettled, and the phone is told to look before it sends them again.
+      let outcome: Awaited<ReturnType<typeof steer>>
+      try { outcome = await steer({ runtime, sessionId: session, text: params.text }) } catch { throw new PhoneActUnsettled() }
+      if (outcome === 'ended') return said('notRunning', TURN_ENDED)
+      if (outcome !== 'added') return said('failed', scrub(outcome.refused, 200) || 'The desk could not add that.')
       return { state: 'added' }
     }))
   }
@@ -1233,8 +1249,10 @@ export class PhoneWork {
    * findings stay unseen, here as for the reviewers, so the list is empty and says so.
    */
   async teamFindings(params: HostParams<'workspace/team/findings'>, read: {
-    readonly list: (goal: string) => Promise<FindingPage>
-    readonly sealed: (goal: string, run: string) => Promise<boolean>
+    /** One page of the Goal's ledger, oldest first, of what holds the round, what is open, or all of it. */
+    readonly list: (goal: string, filter: 'blocking' | 'open' | 'all', cursor?: string) => Promise<FindingPage>
+    /** Whether any round of the Goal is still out, of any of its runs: the list is the whole Goal's. */
+    readonly sealed: (goal: string) => Promise<boolean> | boolean
   }): Promise<HostResult<'workspace/team/findings'>> {
     const none = { run: null, open: 0, blocking: 0, sealed: false, findings: [], more: 0 }
     const team = await this.#teamRun(params.id).catch(() => null)
@@ -1245,12 +1263,30 @@ export class PhoneWork {
     }
     const goal = team.source.facts.execution.goal, run = team.source.facts.execution.id
     return guarded(async () => {
-      const sealed = await read.sealed(goal, run).catch(() => false)
-      const page = await read.list(goal)
-      const totals = page.totals
-      const base = { run, open: totals?.open ?? null, blocking: totals?.blocking ?? null, ...(page.problem ? { problem: scrub(page.problem, 200) } : {}) }
+      // A seal that cannot be read is not an open round: nothing is sent, and the page says why.
+      let sealed: boolean
+      try { sealed = await read.sealed(goal) } catch { return { run, open: null, blocking: null, sealed: false, findings: [], more: 0, problem: SEAL_UNREAD } }
+      // What holds the round is read first, then what is open, then the rest, each by the ledger's own filter and
+      // through its pages: the ledger answers oldest first, so the first page alone would miss a long Goal's newest.
+      const rows = new Map<string, FindingView>()
+      let totals: FindingPage['totals'] | undefined, problem: string | null = null
+      for (const filter of ['blocking', 'open', 'all'] as const) {
+        let cursor: string | undefined, kept: FindingView[] = []
+        for (let page = 0; page < FINDING_PAGES; page++) {
+          const got = await read.list(goal, filter, cursor)
+          if (totals === undefined) totals = got.totals
+          problem ??= got.problem
+          kept = kept.concat(got.rows)
+          if (!got.next || sealed) break
+          cursor = got.next
+        }
+        // The newest of each kind first, so a list that is cut keeps them.
+        for (const row of kept.reverse()) if (!rows.has(String(row.id))) rows.set(String(row.id), row)
+        if (sealed || rows.size >= FINDINGS_LISTED) break
+      }
+      const base = { run, open: totals?.open ?? null, blocking: totals?.blocking ?? null, ...(problem ? { problem: scrub(problem, 200) } : {}) }
       if (sealed) return { ...base, sealed: true, findings: [], more: 0 }
-      const findings = phoneFindings(page.rows)
+      const findings = phoneFindings([...rows.values()])
       const shown = findings.slice(0, FINDINGS_LISTED)
       return { ...base, sealed: false, findings: shown, more: Math.max(0, (totals?.all ?? findings.length) - shown.length) }
     })
@@ -1446,9 +1482,14 @@ export class PhoneWork {
       // One waiting reply, sent now. Mid-turn it joins the turn where the agent takes words; where it cannot, the
       // desk's own "send now" would stop the turn, and a phone's never does: the reply stays waiting.
       if (params.reply === undefined) return refuse('Name the waiting reply to send.')
-      if (this.#ports.live(runtime, session).running && !this.#ports.steers?.(runtime)) return said('cannotSteer', REPLY_WAITS)
+      const running = this.#ports.live(runtime, session).running
+      if (running && this.#ports.leadHolds?.(runtime, session)) return said('leadHolds', LEAD_HOLDS_REPLY)
+      if (running && !this.#ports.steers?.(runtime)) return said('cannotSteer', REPLY_WAITS)
+      // The desk decides the same two again, with the queue in hand and before it touches it; anything else it says is
+      // the link's error, as for continue and discard.
       try { await control({ runtime, sessionId: session, action: 'now', reply: params.reply }) } catch (error) {
         if (wireCodeOf(error) === 'cannotSteer') return said('cannotSteer', REPLY_WAITS)
+        if (wireCodeOf(error) === 'leadHolds') return said('leadHolds', LEAD_HOLDS_REPLY)
         return guarded(() => Promise.reject(error))
       }
       return {}

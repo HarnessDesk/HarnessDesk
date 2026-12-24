@@ -10,7 +10,8 @@ import type { PhoneActProblem } from '@harnessdesk/protocol'
  * The relay keeps no buffer, so a phone that hears no answer asks again with the same key. The desk writes the key
  * down before the action begins and the answer after it, and answers every later call from that record: the action
  * is done once, across a restart too. A key whose action began and never recorded an answer is not settled, and the
- * phone is told to look before sending again, never that it failed. A refusal that did nothing frees its key.
+ * phone is told to look before sending again, never that it failed. The same holds for an action whose outcome is not
+ * known (`PhoneActUnsettled`): it may have happened. Only a refusal that is known to have done nothing frees its key.
  *
  * The file holds keys, what each was for and the small answer. It never holds the words a phone sent.
  */
@@ -19,6 +20,14 @@ const KEPT_MS = 48 * 60 * 60 * 1000
 const KEPT_PER_DEVICE = 40
 
 export const NOT_SETTLED = 'This may already have been done. Look before sending it again.'
+
+/**
+ * Thrown by an action that cannot say whether it happened: the request left, and what came back does not say it was
+ * refused. Its key stays taken and reads as not settled, so the same words are never sent a second time on a guess.
+ */
+export class PhoneActUnsettled extends Error {
+  constructor() { super(NOT_SETTLED) }
+}
 export const KEY_USED_ELSEWHERE = 'That key was already used for something else. Send this again as a new request.'
 
 interface Act {
@@ -66,8 +75,14 @@ export class PhoneActs {
   #kept(acts: readonly Act[]): Act[] {
     const fresh = acts.filter(act => act.at > this.now() - KEPT_MS)
     const seen = new Map<string, number>()
-    // Newest first per phone, so what is dropped is the oldest.
-    return fresh.slice().reverse().filter(act => { const count = (seen.get(act.device) ?? 0) + 1; seen.set(act.device, count); return count <= KEPT_PER_DEVICE }).reverse()
+    // Newest first per phone, so what is dropped is the oldest answered one. A key that is not settled is never
+    // dropped inside its two days, however many came after it: forgetting it would let its action happen twice.
+    return fresh.slice().reverse().filter(act => {
+      if (act.state === 'pending') return true
+      const count = (seen.get(act.device) ?? 0) + 1
+      seen.set(act.device, count)
+      return count <= KEPT_PER_DEVICE
+    }).reverse()
   }
 
   #save(acts: Act[]): Promise<void> {
@@ -85,9 +100,9 @@ export class PhoneActs {
   /**
    * Does `act` once for this phone's key and answers what it answered; a later call with the key answers the same and
    * does nothing. `kind` and `target` are what the key is for: the same key for anything else is refused. An answer
-   * that is a refusal did nothing, so its key is free again. An error from `act` is passed on with the key freed too:
-   * the caller turns what the desk said into a refusal before it gets here, and what is left is a desk that could not
-   * begin.
+   * that is a refusal did nothing, so its key is free again. `PhoneActUnsettled` from `act` leaves the key taken and
+   * answers that it is not settled. Any other error from `act` is passed on with the key freed: the caller turns what
+   * the desk said into a refusal before it gets here, and what is left is a desk that could not begin.
    */
   async once<T extends object>(device: string, key: string, kind: string, target: string, act: () => Promise<T | PhoneActProblem>): Promise<T | PhoneActProblem> {
     const slot = `${device}\u0000${key}`
@@ -106,6 +121,8 @@ export class PhoneActs {
       await this.#save([...acts, { device, key, kind, target, at: this.now(), state: 'pending' }])
       let answer: T | PhoneActProblem
       try { answer = await act() } catch (error) {
+        // It may have happened: the record stays as it is, pending, and every later call is told to look first.
+        if (error instanceof PhoneActUnsettled) return problem(NOT_SETTLED)
         await this.#save((this.#acts ?? []).filter(one => !mine(one))).catch(() => {})
         throw error
       }

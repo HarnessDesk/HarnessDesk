@@ -50,8 +50,9 @@ export const phoneWorkspaceMethods = {
   'workspace/session/tasks': (ctx, params) => ctx.phoneWork.sessionTasks(params, address => turnMethods['tasks/list'](ctx, address)),
   'workspace/session/task/stop': (ctx, params) => ctx.phoneWork.sessionTaskStop(params, address => turnMethods['tasks/list'](ctx, address), address => turnMethods['tasks/stop'](ctx, address)),
   'workspace/team/findings': (ctx, params) => ctx.phoneWork.teamFindings(params, {
-    list: goal => ctx.findings.list({ goal: goal as never, filter: 'all' }),
-    sealed: async (goal, run) => (await ctx.findings.run({ goal: goal as never, run })).embargoed,
+    list: (goal, filter, cursor) => ctx.findings.list({ goal: goal as never, filter, ...(cursor === undefined ? {} : { cursor }) }),
+    // Any round of the Goal that is still out, whichever of its runs opened it: the list is the whole Goal's.
+    sealed: goal => ctx.flows.embargoedRounds(goal).length > 0,
   }),
   // The look is the desk's own preview of a check retry, bound to the run's saved source and inputs; the act redeems
   // that look's token through the desk's own retry. The phone names the Team and the check, and holds no token.

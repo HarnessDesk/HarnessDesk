@@ -8,7 +8,7 @@ import { runtimeId, sessionId, type BackgroundTask, type FindingView, type FlowE
 import { parseFlowPolicy } from '../src/flow-policy.js'
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
-import { KEY_USED_ELSEWHERE, NOT_SETTLED, PhoneActs } from '../src/phone-acts.js'
+import { KEY_USED_ELSEWHERE, NOT_SETTLED, PhoneActs, PhoneActUnsettled } from '../src/phone-acts.js'
 import { phoneLinkOff, PHONE_POLICY, phoneResult, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
 import { phoneFindings, phoneInbox, phoneTasks, phoneTaskToken, PhoneWork, type PhoneTeamRunSource } from '../src/phone-work.js'
 
@@ -60,12 +60,13 @@ const desk = async () => {
   const state = {
     now: 1_798_000_000_000,
     running: true, steers: true, leadHolds: false,
-    steered: [] as string[], steerFails: null as Error | null, endsAtSteer: false,
-    queued: [] as unknown[], nowRefused: false,
+    /** What the desk's steer answers next: the turn was over, the words were refused, or (an error) nobody can say whether they went. */
+    steered: [] as string[], steerAnswers: null as 'ended' | { refused: string } | Error | null, steerCalls: 0,
+    queued: [] as unknown[], nowRefused: null as 'cannotSteer' | 'leadHolds' | null,
     unread: [] as string[],
     tasks: [task()] as BackgroundTask[], stopped: [] as string[], canStop: true,
     team: teamSource() as PhoneTeamRunSource | null,
-    findings: [finding('f-1')] as FindingView[], sealed: false, ledgerProblem: null as string | null,
+    findings: [finding('f-1')] as FindingView[], sealed: false, sealFails: false, ledgerProblem: null as string | null, listed: [] as string[],
     command: 'pnpm test', looks: [] as [string, number][], lookFails: null as Error | null, retries: [] as [string, number, string][], retryFails: null as Error | null,
     worker: true, leadSteers: [] as string[],
   }
@@ -77,12 +78,15 @@ const desk = async () => {
     teamRun: async team => team === TEAM ? state.team : null,
     acts, steers: () => state.steers, leadHolds: () => state.leadHolds,
     steerTurn: async ({ text }) => {
-      if (state.endsAtSteer) { state.running = false; throw new Error('The turn is over.') }
-      if (state.steerFails) throw state.steerFails
+      state.steerCalls++
+      const answers = state.steerAnswers
+      if (answers instanceof Error) throw answers
+      if (answers) return answers
       state.steered.push(text)
+      return 'added'
     },
     queueControl: async params => {
-      if (state.nowRefused) throw Object.assign(new Error('This agent cannot take a reply while it works.'), { wireCode: 'cannotSteer' })
+      if (state.nowRefused) throw Object.assign(new Error('refused at the desk'), { wireCode: state.nowRefused })
       state.queued.push(params)
     },
     deskName: () => 'Studio', home: '/home/dev',
@@ -110,11 +114,19 @@ const desk = async () => {
     servers: { merge: (_address: unknown, tasks: BackgroundTask[]) => tasks, hasTask: () => false },
     registry: { get: () => undefined },
     logger: { info: () => {} },
+    // The ledger as the desk answers it: oldest first, a hundred rows a page, by its own filters.
     findings: {
-      list: async () => ({ goal: TEAM, stamp: 's', rows: state.findings, next: null, totals: state.ledgerProblem ? null : { all: state.findings.length, open: state.findings.filter(one => one.lifecycle.state === 'open').length, blocking: state.findings.filter(one => one.blocking).length }, problem: state.ledgerProblem }),
-      run: async () => ({ goal: TEAM, run: RUN, embargoed: state.sealed }),
+      list: async ({ filter = 'all', cursor }: { filter?: 'all' | 'open' | 'blocking'; cursor?: string }) => {
+        state.listed.push(`${filter}:${cursor ?? ''}`)
+        const of = state.findings.filter(one => filter === 'all' || (filter === 'open' ? one.lifecycle.state === 'open' : one.blocking && one.lifecycle.state === 'open'))
+        const from = Number(cursor ?? 0)
+        return { goal: TEAM, stamp: 's', rows: of.slice(from, from + 100), next: from + 100 < of.length ? String(from + 100) : null, problem: state.ledgerProblem,
+          totals: state.ledgerProblem ? null : { all: state.findings.length, open: state.findings.filter(one => one.lifecycle.state === 'open').length, blocking: state.findings.filter(one => one.blocking).length } }
+      },
     },
     flows: {
+      // The rounds of the Goal that are still out, whichever of its runs opened them.
+      embargoedRounds: () => { if (state.sealFails) throw new Error('the run store could not be read'); return state.sealed ? [{ run: 'an-earlier-run', round: 3 }] : [] },
       storedRun: (run: string) => run === RUN ? { source: SOURCE, vars: { work: 'Fix it' } } : null,
       executionOf: (run: string) => run === RUN ? state.team?.facts.execution ?? null : null,
       retryCheck: async (run: string, card: number) => { if (state.retryFails) throw state.retryFails; state.retries.push([run, card, 'ran']); return state.team!.facts.execution },
@@ -211,28 +223,42 @@ test('words are added to the running turn once per key, and a refusal sends noth
     // No turn running: nothing is sent and nothing is started.
     d.state.running = false
     assert.equal((await steer(4)).result.code, 'notRunning')
-    // The turn ended between the look and the words: the desk's steer joins a turn or does nothing.
+    // The turn ended between the look and the words: the agent says it was over before it could take them. Known, so the key is free.
     d.state.running = true
-    d.state.endsAtSteer = true
+    d.state.steerAnswers = 'ended'
     assert.equal((await steer(5)).result.code, 'notRunning')
-    d.state.endsAtSteer = false
-    d.state.running = true
+    d.state.steerAnswers = null
+    assert.deepEqual((await steer(5)).result, { state: 'added' }, 'known not to have gone: the same key may carry them')
     // A conversation the Lead is managing is not added to from a phone.
     d.state.leadHolds = true
     assert.equal((await steer(6)).result.code, 'leadHolds')
     d.state.leadHolds = false
-    // What the desk said when it could not: a sentence with no path in it.
-    d.state.steerFails = new Error('ENOENT: /home/dev/acme-app/.agent/socket')
+    // The words were refused, by the desk before it sent them or by the agent: said in a sentence with no path in it.
+    d.state.steerAnswers = { refused: 'ENOENT: /home/dev/acme-app/.agent/socket' }
     const failed = (await steer(7)).result
     assert.equal(failed.code, 'failed')
     assert.ok(!failed.problem.includes('/home/dev'), failed.problem)
-    d.state.steerFails = null
-    assert.equal(d.state.steered.length, 3, 'three keys added words; every refusal added none')
+    d.state.steerAnswers = null
+    assert.deepEqual((await steer(7)).result, { state: 'added' }, 'a refusal is known, and frees its key too')
+    assert.equal(d.state.steered.length, 5, 'five keys added words; every refusal added none')
     // A session this phone is not shown, and params that are not the call's, never reach the desk.
     assert.equal((await phone.request('workspace/session/steer', { id: `${RT}:${OTHER}`, text: 'x', key: key(8) })).error.code, 'methodFailed')
     assert.equal((await phone.request('workspace/session/steer', { id: SESSION, text: 'x', key: 'short' })).error.code, 'badRequest')
     assert.equal((await phone.request('workspace/session/steer', { id: SESSION, text: 'x', key: key(9), images: ['a'] })).error.code, 'badRequest')
     assert.equal((await phone.request('workspace/session/steer', { id: SESSION, text: 'x', key: key(9), phone: 'someone-else' })).result.state, 'added', 'the caller is the phone the link proved, whatever the request says')
+
+    // Nobody can say whether the words went: the agent did not confirm, or it went away after taking them. That is
+    // not "not sent". The key stays taken, the phone is told to look first, and the same key never sends them again.
+    for (const [n, unclear] of [[20, new Error('The agent did not confirm steering the running turn.')], [21, Object.assign(new Error('The agent exited.'), { code: -32000, exitCode: 1 })]] as const) {
+      d.state.steerAnswers = unclear
+      const calls = d.state.steerCalls
+      assert.deepEqual((await steer(n)).result, { problem: NOT_SETTLED, code: 'keyUsed' })
+      d.state.steerAnswers = null
+      assert.deepEqual((await steer(n)).result, { problem: NOT_SETTLED, code: 'keyUsed' }, 'still not settled, with the agent well again')
+      assert.equal(d.state.steerCalls, calls + 1, 'asked of the agent once, and never again under that key')
+    }
+    // The person looked, and sends them as a new request: a new key.
+    assert.deepEqual((await steer(22)).result, { state: 'added' })
     // The file keeps keys and answers, and never the words.
     const kept = await readFile(join(d.dir, 'phone-acts.json'), 'utf8')
     assert.ok(kept.includes(key(1)) && !kept.includes('Reconnect.tsx') && !kept.includes('someone-else'), kept)
@@ -265,6 +291,16 @@ test('a key is remembered across a restart, a key whose action never recorded an
     assert.deepEqual(await third.once('phone-1', key(3), 'steer', 'agent-a:s1', async () => ({ problem: 'No.', code: 'notRunning' as const })), { problem: 'No.', code: 'notRunning' })
     await assert.rejects(third.once('phone-1', key(3), 'steer', 'agent-a:s1', async () => { throw new Error('could not begin') }), /could not begin/)
     assert.deepEqual(await third.once('phone-1', key(3), 'steer', 'agent-a:s1', async () => { done++; return { state: 'added' } }), { state: 'added' })
+    // An action that cannot say whether it happened keeps its key: not settled, now and after a restart, and never run again.
+    assert.deepEqual(await third.once('phone-1', key(4), 'steer', 'agent-a:s1', async () => { done++; throw new PhoneActUnsettled() }), { problem: NOT_SETTLED, code: 'keyUsed' })
+    const after = done
+    assert.deepEqual(await new PhoneActs(path, () => now).once('phone-1', key(4), 'steer', 'agent-a:s1', async () => { done++; return { state: 'added' } }), { problem: NOT_SETTLED, code: 'keyUsed' })
+    assert.equal(done, after)
+    // However many keys come after it inside the two days, a key that is not settled is not the one forgotten.
+    for (let n = 30; n < 80; n++) await third.once('phone-1', key(n), 'steer', 'agent-a:s1', async () => ({ state: 'added' }))
+    const kept = JSON.parse(await readFile(path, 'utf8')).acts.filter((act: { device: string }) => act.device === 'phone-1')
+    assert.deepEqual([kept.filter((act: { state: string }) => act.state === 'pending').map((act: { key: string }) => act.key).sort(), kept.filter((act: { state: string }) => act.state === 'done').length], [[key(2), key(4)], 40])
+    assert.deepEqual(await third.once('phone-1', key(4), 'steer', 'agent-a:s1', async () => ({ state: 'added' })), { problem: NOT_SETTLED, code: 'keyUsed' })
     // Two days on, the key is forgotten.
     now += 49 * 60 * 60 * 1000
     assert.deepEqual(await third.once('phone-1', key(1), 'steer', 'agent-a:s2', async () => ({ state: 'added' })), { state: 'added' })
@@ -287,11 +323,26 @@ test('a waiting reply is sent now without ever stopping a turn to make room', as
     d.state.running = false
     assert.deepEqual((await now()).result, {})
     // A turn that began between the look and the send is not stopped either: the desk refuses, and the phone is told.
-    d.state.nowRefused = true
+    d.state.nowRefused = 'cannotSteer'
     assert.equal((await now()).result.code, 'cannotSteer')
+    d.state.nowRefused = null
+    // A conversation the Lead is managing: its replies wait for their turn, whatever the agent can take. Said as it is for added words.
+    d.state.running = true
+    d.state.steers = true
+    d.state.leadHolds = true
+    const before = d.state.queued.length
+    const held = (await now()).result
+    assert.equal(held.code, 'leadHolds')
+    assert.match(held.problem, /Lead is managing/)
+    assert.equal(d.state.queued.length, before, 'the desk was not asked')
+    d.state.leadHolds = false
+    // The desk finds the same with the queue in hand, before it touches it.
+    d.state.nowRefused = 'leadHolds'
+    assert.equal((await now()).result.code, 'leadHolds')
+    d.state.running = false
     // Now names one reply; continue and discard are as they were.
     assert.equal((await phone.request('workspace/session/queue', { id: SESSION, action: 'now' })).error.code, 'badRequest')
-    d.state.nowRefused = false
+    d.state.nowRefused = null
     assert.deepEqual((await phone.request('workspace/session/queue', { id: SESSION, action: 'continue' })).result, {})
   } finally { await d.done() }
 })
@@ -364,7 +415,7 @@ test('a review’s findings are read as named fields, what holds the round first
     ]
     const read = (await phone.request('workspace/team/findings', { id: TEAM })).result
     assert.deepEqual([read.run, read.open, read.blocking, read.sealed, read.more], [RUN, 2, 1, false, 0])
-    assert.deepEqual(read.findings.map((one: { id: string }) => one.id), ['f-3', 'f-2', 'f-1'], 'blocking and open first')
+    assert.deepEqual(read.findings.map((one: { id: string }) => one.id), ['f-3', 'f-2', 'f-1'], 'what holds the round, then what is open, then the rest')
     assert.deepEqual(read.findings[0], { id: 'f-3', title: 'Finding f-3', body: 'The retry never backs off.', category: 'ordinary', blocking: true, state: 'open', confirmed: false, round: 3, file: 'src/Reconnect.tsx', line: 41, problem: 'Its details are missing.' })
     assert.deepEqual([read.findings[2].state, read.findings[2].confirmed], ['repaired', true])
     const security = read.findings[1]
@@ -375,6 +426,12 @@ test('a review’s findings are read as named fields, what holds the round first
     const sealed = (await phone.request('workspace/team/findings', { id: TEAM })).result
     assert.deepEqual([sealed.sealed, sealed.findings, sealed.open], [true, [], 2])
     d.state.sealed = false
+    // Whether a round is still out could not be read. That is not an open round: no finding is sent, and the page says why.
+    d.state.sealFails = true
+    const unread = (await phone.request('workspace/team/findings', { id: TEAM })).result
+    assert.deepEqual([unread.findings, unread.sealed, unread.open, unread.blocking], [[], false, null, null])
+    assert.match(unread.problem, /could not tell whether a review round is still out/)
+    d.state.sealFails = false
     // A ledger the desk could not read whole says so, with no reassuring zero.
     d.state.ledgerProblem = 'A finding record is damaged.'
     const damaged = (await phone.request('workspace/team/findings', { id: TEAM })).result
@@ -384,6 +441,15 @@ test('a review’s findings are read as named fields, what holds the round first
     d.state.findings = Array.from({ length: 53 }, (_, n) => finding(`f-${n}`))
     const many = (await phone.request('workspace/team/findings', { id: TEAM })).result
     assert.deepEqual([many.findings.length, many.more], [50, 3])
+    // A long Goal. The ledger answers a hundred rows a page, oldest first, and the two that hold the round now are its
+    // newest: they are read by the ledger's own filter, and lead the list, with the newest open ones after them.
+    d.state.findings = [...Array.from({ length: 128 }, (_, n) => finding(`old-${n}`, n < 120 ? { lifecycle: { state: 'repaired', confirmed: true, repairs: ['r'] } as never } : {})),
+      finding('late-1', { blocking: true, activeBlocking: true } as never), finding('late-2', { blocking: true, activeBlocking: true } as never)]
+    d.state.listed.length = 0
+    const long = (await phone.request('workspace/team/findings', { id: TEAM })).result
+    assert.deepEqual(long.findings.slice(0, 4).map((one: { id: string }) => one.id), ['late-2', 'late-1', 'old-127', 'old-126'])
+    assert.deepEqual([long.findings.length, long.more, long.open, long.blocking], [50, 80, 10, 2])
+    assert.deepEqual(d.state.listed, ['blocking:', 'open:', 'all:', 'all:100'], 'the filters first, then the pages of the rest')
     // A Team with no Run of the current format has none; a Team this phone cannot name is refused.
     d.state.team = null
     assert.deepEqual((await phone.request('workspace/team/findings', { id: TEAM })).result, { run: null, open: 0, blocking: 0, sealed: false, findings: [], more: 0 })

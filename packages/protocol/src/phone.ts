@@ -1237,10 +1237,6 @@ export const PHONE_START_KEY = /^[A-Za-z0-9._:-]{8,64}$/
 export const PHONE_FLOW_GOAL_CHARS = 2000
 
 /**
- * Whether a paired phone may start a saved Flow on this desk, and how many starts phones have had today. Host-owned,
- * set only from the window (Settings › Mobile): no phone method reads or changes it. Off until the person turns it on.
- */
-/**
  * Why the desk would not do one of a phone's later actions (docs/phone-actions.md): adding to a turn, stopping a task,
  * running a check again. As a start's refusal, it arrives as a result beside `problem`, the sentence to show.
  */
@@ -1323,6 +1319,10 @@ export type PhoneCheckRetryResult =
   | { readonly key: string; readonly state: 'started'; readonly run: string }
   | ({ readonly key: string } & PhoneActProblem)
 
+/**
+ * Whether a paired phone may start a saved Flow on this desk, and how many starts phones have had today. Host-owned,
+ * set only from the window (Settings › Mobile): no phone method reads or changes it. Off until the person turns it on.
+ */
 export interface PhoneStartsView {
   readonly version: 1
   readonly revision: number
