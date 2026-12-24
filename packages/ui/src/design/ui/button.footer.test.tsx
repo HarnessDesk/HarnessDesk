@@ -11,13 +11,13 @@ import snapshot from '../tokens.snapshot.txt?raw'
 import { Button, buttonVariants } from './button'
 
 /**
- * A dialog's footer has one filled button.
+ * A dialog's footer has one act, and one look for every other answer.
  *
- * The confirm is filled — ink, or red when it destroys — and the way out is
- * quiet. Two things had broken that: a destructive confirm's act was the soft
- * red-text button, the same weight as the Keep beside it (two equal ghosts,
- * no default), and a disabled primary was drawn at half opacity, which on the
- * grey footer is a mid-grey slab that reads as the secondary button.
+ * The confirm is filled — ink, or red when it destroys — and every other
+ * answer wears the grey plate. Two things had broken that: a destructive
+ * confirm's act was the soft red-text button, the same weight as the Keep
+ * beside it (two equal ghosts, no default), and a disabled primary was drawn
+ * at half opacity, a mid-grey slab that reads as the secondary button.
  *
  * Utilities are compiled by Tailwind itself for the classes the rendered
  * buttons wear, as `dialog.test.tsx` does, so what is asserted is what the
@@ -64,7 +64,7 @@ const filled = (button: HTMLElement): boolean => {
   return ground !== '' && ground !== 'transparent' && ground !== 'rgba(0, 0, 0, 0)'
 }
 
-it('a destructive confirm acts with a filled red button and keeps with a quiet one', async () => {
+it('a destructive confirm acts with a filled red button and keeps with a grey one', async () => {
   act(() => root.render(
     <ConfirmDialog title="Remove worktree" confirmLabel="Remove worktree" tone="destructive" onConfirm={() => {}} onCancel={() => {}}>
       The folder goes.
@@ -75,11 +75,11 @@ it('a destructive confirm acts with a filled red button and keeps with a quiet o
   await applyUtilities(classesIn(document))
   expect(act_.getAttribute('data-variant')).toBe('danger')
   expect(getComputedStyle(act_).backgroundColor).toContain('--hd-btn-danger-fill')
-  expect(filled(keep), 'Keep has no ground of its own').toBe(false)
-  expect(keep.getAttribute('data-variant')).toBe('quiet')
+  expect(filled(keep), 'Keep stands on a plate of its own').toBe(true)
+  expect(keep.getAttribute('data-variant')).toBe('secondary')
 })
 
-it('draws Cancel quiet in a dialog footer, and the same secondary button filled anywhere else', async () => {
+it('draws Cancel in a dialog footer as the same grey button it is anywhere else', async () => {
   act(() => root.render(
     <>
       <Button variant="secondary">Elsewhere</Button>
@@ -98,30 +98,32 @@ it('draws Cancel quiet in a dialog footer, and the same secondary button filled 
   await applyUtilities(classesIn(document))
   const footer = document.querySelector('[data-slot="dialog-footer"]')!
   const buttons = [...footer.querySelectorAll('button')]
-  // Exactly one filled button in the footer: the confirm.
-  expect(buttons.filter(filled).map((one) => one.textContent)).toEqual(['Save'])
-  expect(getComputedStyle(byText(footer, 'Cancel')).color).toContain('--hd-secondary-foreground')
-  expect(filled(byText(container, 'Elsewhere'))).toBe(true)
+  // One act: the confirm carries the mark, and Cancel never does.
+  expect(buttons.filter((one) => one.hasAttribute('data-filled')).map((one) => one.textContent)).toEqual(['Save'])
+  // The footer changes nothing about the other: same ground, same ink.
+  const look = (one: HTMLElement) => [getComputedStyle(one).backgroundColor, getComputedStyle(one).color]
+  expect(filled(byText(footer, 'Cancel'))).toBe(true)
+  expect(look(byText(footer, 'Cancel'))).toEqual(look(byText(container, 'Elsewhere')))
 })
 
 it.each([
   ['default', 'primary'],
   ['danger', 'danger'],
-] as const)('draws a disabled %s act one way: its own hue dimmed toward the ground, not half opacity', async (variant, token) => {
+] as const)('draws a disabled %s act one way: its own hue dimmed toward the sheet, not half opacity', async (variant, token) => {
   act(() => root.render(<Button variant={variant} disabled>Act</Button>))
   const button = byText(container, 'Act')
   await applyUtilities(button.className.split(/\s+/))
   const style = getComputedStyle(button)
-  // Not the shared half opacity, which mixed the ink with the footer's grey…
+  // Not the shared half opacity, which made a slab of the ink…
   expect(['1', '100%']).toContain(style.opacity)
-  // …but the variant's own fill and ink, dimmed toward the footer's ground.
+  // …but the variant's own fill and ink, dimmed toward the sheet.
   expect(style.backgroundColor).toContain(`--hd-btn-${token}-disabled-fill`)
   expect(style.color).toContain(`--hd-btn-${token}-disabled-foreground`)
   // Every other variant still dims the whole control.
   expect(buttonVariants({ variant: 'secondary' })).toContain('disabled:opacity-50')
 })
 
-it('leaves a lone Close its frame: a footer quiets only beside a filled act', async () => {
+it('leaves a lone Close its plate', async () => {
   act(() => root.render(
     <Dialog title="Record" onClose={() => {}} footer={<Button variant="secondary">Close</Button>} />,
   ))

@@ -233,7 +233,7 @@ it.each(['overlay', 'docked'] as const)('keeps refusals and grants in their own 
   const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-part="decision-actions"] button')]
   expect(buttons).toHaveLength(2)
   expect(buttons[0]!.parentElement).not.toBe(buttons[1]!.parentElement)
-  expect(buttons.every(button => button.dataset.variant === 'outline')).toBe(true)
+  expect(buttons.every(button => button.dataset.variant === 'secondary')).toBe(true)
   expect(buttons.some(button => button.hasAttribute('data-filled'))).toBe(false)
   await act(() => root.unmount())
 })

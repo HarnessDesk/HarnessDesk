@@ -20,7 +20,7 @@ export const AnswerFilePicker = ({ root, runtime, onFile, onImages, onClose }: {
       title="Attach to your answer"
       onClose={onClose}
       footerAside={onImages && (
-        <Button variant="outline" onClick={onImages}><ImageIcon size={16} />Attach images…</Button>
+        <Button variant="secondary" onClick={onImages}><ImageIcon size={16} />Attach images…</Button>
       )}
     >
       <FormStack>

@@ -92,7 +92,7 @@ describe('an access card names what it lets in', () => {
     expect(meta).toEqual(['Pagehttp://127.0.0.1:8000/', 'CallTarget.createTarget'])
     const answers = [...document.querySelectorAll<HTMLButtonElement>('[data-part="decision-actions"] button')]
     expect(answers.map(button => button.getAttribute('aria-label'))).toEqual(["Don't allow", 'Deny with a reason…', 'Allow in this conversation', 'Allow once'])
-    expect(answers.every(button => button.dataset.variant === 'outline')).toBe(true)
+    expect(answers.every(button => button.dataset.variant === 'secondary')).toBe(true)
   })
 
   it('names the file a file request opens', () => {

@@ -81,8 +81,8 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark', wid
     await expect(allow).toBeVisible()
     await expect(session).toBeVisible()
     await expect(allow).toHaveAttribute('data-variant', 'default')
-    // Every answer but the primary one is the same outlined button.
-    await expect(session).toHaveAttribute('data-variant', 'outline')
+    // Every answer but the primary one is the same grey button.
+    await expect(session).toHaveAttribute('data-variant', 'secondary')
     await expect(dialog.locator('[data-slot="keycap"]')).toHaveCount(3)
 
 

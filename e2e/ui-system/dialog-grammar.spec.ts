@@ -3,10 +3,11 @@ import { expect, test, type Page } from '@playwright/test'
 /**
  * A dialog's footer and form, measured in the real engine.
  *
- * - A footer quiets its secondary buttons only beside a filled act; a lone
- *   Close keeps its frame.
+ * - A footer has one act, and every other answer wears the grey plate.
+ * - A line stands under the name, or over the buttons, only where the body is
+ *   cut there.
  * - A disabled filled act (the ink or the red one) is one treatment: its own
- *   hue dimmed toward the footer's ground, clearly weaker than enabled, in
+ *   hue dimmed toward the sheet, clearly weaker than enabled, in
  *   both themes. The contrasts are computed from what the engine paints.
  * - A radio group that is not all `RowChoice` rows keeps its card: the
  *   branch picker in New worktree has its edge and its ground.
@@ -50,7 +51,7 @@ const mount = async (page: Page) => {
             open === 'pair' && h(Dialog, { title: 'Pair', onClose: close,
               footer: h(gramReact.Fragment, null, h(Button, null, 'Save'), h(Button, { variant: 'secondary' }, 'Cancel')) }, 'Body'),
             open === 'lone' && h(Dialog, { title: 'Lone', onClose: close, footer: h(Button, null, 'Done') }, 'Body'),
-            open === 'tall' && h(Dialog, { title: 'Tall', onClose: close }, h('div', { style: { height: '2000px' } }, 'A long body')),
+            open === 'tall' && h(Dialog, { title: 'Tall', onClose: close, footer: h(Button, null, 'Done') }, h('div', { style: { height: '2000px' } }, 'A long body')),
             open === 'disabled' && h(Dialog, { title: 'Disabled', onClose: close,
               footer: h(gramReact.Fragment, null,
                 h(Button, { 'data-testid': 'on-default' }, 'Save'),
@@ -115,22 +116,47 @@ test.beforeEach(async ({ page }) => {
 })
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`a footer quiets Cancel beside a filled act, and its one button stands off the footer (${theme})`, async ({ page }) => {
+  test(`Cancel wears the grey plate beside a filled act, and a footer's one button stands off the sheet (${theme})`, async ({ page }) => {
     if (theme === 'dark') await page.evaluate(() => document.body.setAttribute('data-hd-dark-theme', ''))
     let dialog = await open(page, 'pair')
     const footerOf = (title: string) => `[aria-label="${title}"] [data-slot="dialog-footer"]`
     const button = (title: string, name: string) => `${footerOf(title)} button:text-is("${name}")`
-    expect(await dialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: 'Cancel', exact: true }).evaluate((node) => getComputedStyle(node).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
-    const pairFooter = await painted(page, footerOf('Pair'), 'backgroundColor')
-    expect(contrast(await painted(page, button('Pair', 'Save'), 'backgroundColor'), pairFooter)).toBeGreaterThanOrEqual(3)
+    // The footer has no ground of its own: its buttons stand on the sheet.
+    expect(await dialog.locator('[data-slot="dialog-footer"]').evaluate((node) => getComputedStyle(node).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+    const pairSheet = await painted(page, '[aria-label="Pair"]', 'backgroundColor')
+    const save = await painted(page, button('Pair', 'Save'), 'backgroundColor')
+    const cancel = await painted(page, button('Pair', 'Cancel'), 'backgroundColor')
+    expect(contrast(save, pairSheet)).toBeGreaterThanOrEqual(3)
+    expect(cancel, 'Cancel is a plate, not words alone').not.toEqual(pairSheet)
+    expect(contrast(cancel, pairSheet), 'and far weaker than the act').toBeLessThan(1.5)
     await page.keyboard.press('Escape')
     dialog = await open(page, 'lone')
-    // A lone footer button is the act, filled — measured against the footer
-    // it stands on, not merely "has a colour": a secondary there was 245 on
-    // 245 in light and 49 on 49 in dark, a frame the colour of its ground.
-    const loneFooter = await painted(page, footerOf('Lone'), 'backgroundColor')
+    // A lone footer button is the act, filled — measured against the sheet it
+    // stands on, not merely "has a colour".
+    const loneSheet = await painted(page, '[aria-label="Lone"]', 'backgroundColor')
     const done = await painted(page, button('Lone', 'Done'), 'backgroundColor')
-    expect(contrast(done, loneFooter), 'the lone button stands off the footer').toBeGreaterThanOrEqual(3)
+    expect(contrast(done, loneSheet), 'the lone button stands off the sheet').toBeGreaterThanOrEqual(3)
+  })
+}
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`a line stands only where a dialog's body is cut, motion ${reducedMotion}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion })
+    const lines = (at: 'top' | 'middle' | 'end', title: string) => page.locator(`[aria-label="${title}"]`).evaluate(async (dialog, at) => {
+      const body = dialog.querySelector<HTMLElement>('[data-slot="modal-dialog-body"]')!
+      const max = body.scrollHeight - body.clientHeight
+      body.scrollTop = at === 'top' ? 0 : at === 'end' ? max : max / 2
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      const line = (slot: string, side: string) => Number(getComputedStyle(dialog.querySelector(`[data-slot="${slot}"]`)!, side).opacity)
+      return { cut: max > 0, head: line('dialog-head', '::after'), foot: line('dialog-footer', '::before') }
+    }, at)
+    await open(page, 'tall')
+    expect(await lines('top', 'Tall')).toEqual({ cut: true, head: 0, foot: 1 })
+    expect(await lines('middle', 'Tall')).toEqual({ cut: true, head: 1, foot: 1 })
+    expect(await lines('end', 'Tall')).toEqual({ cut: true, head: 1, foot: 0 })
+    await page.keyboard.press('Escape')
+    await open(page, 'pair')
+    expect(await lines('top', 'Pair'), 'a body that fits has no line').toEqual({ cut: false, head: 0, foot: 0 })
   })
 }
 
@@ -147,10 +173,10 @@ test('a dialog stands 80% of the window high at most, and 720px above that', asy
 })
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`a disabled filled act is its own hue dimmed toward the footer, clearly weaker (${theme})`, async ({ page }) => {
+  test(`a disabled filled act is its own hue dimmed toward the sheet, clearly weaker (${theme})`, async ({ page }) => {
     if (theme === 'dark') await page.evaluate(() => document.body.setAttribute('data-hd-dark-theme', ''))
     await open(page, 'disabled')
-    const footer = await painted(page, '[aria-label="Disabled"] [data-slot="dialog-footer"]', 'backgroundColor')
+    const sheet = await painted(page, '[aria-label="Disabled"]', 'backgroundColor')
     const report: string[] = []
     for (const variant of ['default', 'danger']) {
       const on = { fill: await painted(page, `[data-testid="on-${variant}"]`, 'backgroundColor'), ink: await painted(page, `[data-testid="on-${variant}"]`, 'color') }
@@ -158,11 +184,11 @@ for (const theme of ['light', 'dark'] as const) {
       const opacity = await page.locator(`[data-testid="off-${variant}"]`).evaluate((node) => getComputedStyle(node).opacity)
       const line = {
         enabledLabel: contrast(on.ink, on.fill), disabledLabel: contrast(off.ink, off.fill),
-        enabledShape: contrast(on.fill, footer), disabledShape: contrast(off.fill, footer),
+        enabledShape: contrast(on.fill, sheet), disabledShape: contrast(off.fill, sheet),
       }
-      report.push(`${theme} ${variant}: label ${line.enabledLabel.toFixed(2)} → ${line.disabledLabel.toFixed(2)}, fill/footer ${line.enabledShape.toFixed(2)} → ${line.disabledShape.toFixed(2)}`)
+      report.push(`${theme} ${variant}: label ${line.enabledLabel.toFixed(2)} → ${line.disabledLabel.toFixed(2)}, fill/sheet ${line.enabledShape.toFixed(2)} → ${line.disabledShape.toFixed(2)}`)
       expect(opacity, 'no half-opacity outlier').toBe('1')
-      // Still a shape on the footer, still a label you can make out…
+      // Still a shape on the sheet, still a label you can make out…
       expect(line.disabledShape).toBeGreaterThan(1.05)
       // A disabled label is still read: 3:1, the floor for a large or
       // non-text mark, and the one both acts are solved to reach.
