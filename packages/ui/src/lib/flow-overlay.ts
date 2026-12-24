@@ -12,6 +12,8 @@ export interface FlowStepRun {
   readonly since: number | null
   readonly line: string | null
   readonly seats: readonly string[]
+  /** How many of the round's own answers are in, for a step that asked several Seats at once. */
+  readonly answers?: { readonly done: number; readonly total: number }
 }
 export interface FlowRuleRun { readonly count: number; readonly current: boolean }
 export interface FlowOverlay {
@@ -117,6 +119,7 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendi
         ? null : durations.reduce<number>((sum, one) => sum + (one ?? 0), 0),
       line: state === 'waiting' ? step.line : answered && answers.length ? [...new Set(answers)].join(' · ') : null,
       seats: current?.seats ?? [],
+      ...(step.kind === 'agent' && held.length > 1 ? { answers: { done: held.filter(card => card?.state === 'done' || card?.state === 'abandoned').length, total: held.length } } : {}),
     })
   }
   const rules = new Map<string, FlowRuleRun>(model.rules.map(rule => [rule.id, { count: 0, current: false }]))

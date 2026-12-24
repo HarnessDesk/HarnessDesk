@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import { ListRow } from '../ui/list-row'
 import { ListRows } from '../ui/list-row'
-import { Chip, Text } from './Settings'
+import { StateMark } from '../ui/state-mark'
+import { Text } from './Settings'
 import { Menu, MenuGroup, MenuItem, MenuToggle, MenuSeparator } from './Menu'
 import { Popover } from './Popover'
 import { CheckAllIcon, ClockIcon, CommentIcon, MoreIcon, MessageOffIcon, SessionIcon, SideBySideIcon, StopIcon, TrashIcon } from '../../components/Icons'
@@ -37,11 +38,15 @@ export interface SeatListRow {
   /** Why this Seat can be neither stopped nor removed, said once above the two rows. */
   readonly removeRefusal?: string
 }
+/* The menu comes with the pointer or the keyboard; at rest the state stands at the row's end. Words that wrap stand
+   below that line, under the name and as wide as the row: beside it they would wrap again as the menu came, the
+   row would grow, and the next one would move out from under a press. */
+const ACTIONS = 'ms-(--hd-space-2) inline-flex shrink-0 justify-end [@media(hover:hover)]:ms-0 [@media(hover:hover)]:w-0 [@media(hover:hover)]:overflow-hidden group-hover/seat:ms-(--hd-space-2) group-focus-within/seat:ms-(--hd-space-2) has-[[aria-expanded=true]]:ms-(--hd-space-2) group-hover/seat:w-auto group-hover/seat:overflow-visible group-focus-within/seat:w-auto group-focus-within/seat:overflow-visible has-[[aria-expanded=true]]:w-auto has-[[aria-expanded=true]]:overflow-visible'
 export const SeatList = ({ rows }: { rows: readonly SeatListRow[] }) => <ListRows surface="panel">{rows.map(one => <ListRow
-  key={one.id} size="sm" role="group" aria-label={`${one.context ?? one.name} · ${one.state}`} selected={one.selected} interactive={!one.refusal} onClick={event => {
+  key={one.id} size="sm" className="group/seat" role="group" aria-label={`${one.context ?? one.name} · ${one.state}`} selected={one.selected} interactive={!one.refusal} onClick={event => {
     if (!one.refusal && !(event.target as Element).closest('button')) one.open()
-  }} title={<span title={one.refusal ?? one.context ?? one.name}>{one.name}</span>} wrapSubtitle={Boolean(one.refusal || one.wrapDetail)} subtitle={<Text role="meta" title={one.detail || undefined}>{one.detail}{one.refusal ? ` · ${one.refusal}` : ''}</Text>} lead={one.mark}
-  trail={<><Chip tone="neutral">{one.state}</Chip><Popover title={`Actions for ${one.name}`} label={<MoreIcon />} icons="all" triggerVariant={{ variant: 'muted', size: 'icon-xs' }} triggerEdge="end">
+  }} title={<span title={one.refusal ?? one.context ?? one.name}>{one.name}</span>} wrapSubtitle={Boolean(one.refusal || one.wrapDetail)} subtitleLayout={one.refusal || one.wrapDetail ? 'below' : 'inline'} subtitle={!one.detail && !one.refusal ? undefined : <Text role="meta" title={one.detail || undefined}>{one.detail}{one.refusal ? ` · ${one.refusal}` : ''}</Text>} lead={one.mark}
+  trail={<span className="flex items-center"><StateMark>{one.state}</StateMark><span data-edge-pull-slot="" className={ACTIONS}><Popover title={`Actions for ${one.name}`} label={<MoreIcon />} icons="all" triggerVariant={{ variant: 'muted', size: 'icon-xs' }} triggerEdge="end">
     {close => <Menu close={close}>
       <MenuGroup refusal={one.refusal}>
         <MenuItem icon={<SessionIcon size={16} />} label="Open conversation" onSelect={() => { one.open(); close() }} />
@@ -61,4 +66,4 @@ export const SeatList = ({ rows }: { rows: readonly SeatListRow[] }) => <ListRow
         </MenuGroup>
       </MenuGroup>
     </Menu>}
-  </Popover></>} />)}</ListRows>
+  </Popover></span></span>} />)}</ListRows>

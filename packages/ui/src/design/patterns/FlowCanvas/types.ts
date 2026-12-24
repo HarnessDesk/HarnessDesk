@@ -18,8 +18,6 @@ export interface FlowCanvasNode<Data extends FlowCanvasStep = FlowCanvasStep> {
   readonly state?: FlowStepState | 'failed' | 'skipped'
   /** A Run can supply its own state, duration, faces or doing line here. */
   readonly stateSlot?: ReactNode
-  /** The step keeps a line of its own under its card; route words stay clear of it. */
-  readonly lineBelow?: boolean
 }
 export interface FlowCanvasEdge {
   readonly id: string
@@ -28,8 +26,6 @@ export interface FlowCanvasEdge {
   readonly label?: string
   readonly kind?: 'rule' | 'attachment'
   readonly selected?: boolean
-  readonly state?: 'travelled' | 'future'
-  readonly current?: boolean
   readonly loop?: boolean
 }
 export type FlowCanvasNodeChange =

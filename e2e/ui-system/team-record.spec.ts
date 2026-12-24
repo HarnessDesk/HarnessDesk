@@ -102,30 +102,32 @@ for (const theme of ['light', 'dark'] as const) {
     const measure = await frame.evaluate(el => {
       const box = (node: Element) => node.getBoundingClientRect()
       const column = el.querySelector('[data-slot="goal-receipt"]')!.closest('[data-slot="page"]')!
-      const summary = el.querySelector('[data-slot="goal-receipt"] [data-section-head]')!
+      const receipt = el.querySelector('[data-slot="goal-receipt"]')!
+      const summary = receipt.querySelector('[data-receipt-summary]')!
       const cost = el.querySelector('section[aria-label="Cost"]')!
       const heading = cost.querySelector('[data-slot="section-name"]')!
       const title = [...cost.querySelectorAll('[data-slot="key-value-row"] dt')].find(node => node.textContent === 'Alpha')!
       const answer = [...el.querySelectorAll('[data-slot="goal-receipt"] [data-slot="row"]')].find(node => node.textContent?.includes('The change was checked'))!
       return {
-        headGap: box(summary).top - box(el.querySelector('[data-slot="goal-receipt"]')!).top,
-        top: box(el.querySelector('[data-slot="goal-receipt"]')!).top - box(column).top, cost: box(heading).left - box(title).left,
+        summaryTop: box(summary).top - box(receipt).top,
+        headGap: box(receipt.querySelector('[data-section-head]')!).top - box(summary).bottom,
+        top: box(receipt).top - box(column).top, cost: box(heading).left - box(title).left,
         answerMark: answer.querySelector('[data-slot="row-mark"]') !== null,
-        answerLeft: box(answer.querySelector('[data-slot="member-name"] [data-role="member"]')!).left - box(answer.querySelector('[data-slot="member-description"]')!).left
+        answerLeft: box(answer.querySelector('[data-slot="member-name"] [data-slot="member-mark"]')!).left - box(answer.querySelector('[data-slot="member-description"]')!).left
       }
     })
-    expect(measure.top).toBe(24)
+    expect(measure.top).toBe(4)
+    expect(measure.summaryTop).toBe(0)
     expect(measure.headGap).toBe(16)
     expect(Math.abs(measure.cost)).toBeLessThan(2)
     expect(measure.answerMark).toBe(false)
     expect(measure.answerLeft).toBe(0)
     for (const name of ['Alpha', 'Beta']) {
       const face = (await members(frame)).locator('[data-slot="list-row"]').filter({ has: page.getByRole('button', { name: `Actions for ${name}`, exact: true }) }).locator('[data-slot="list-row-lead"] svg')
-      const receiptFaces = frame.locator('[data-slot="goal-receipt"] [data-slot="member-name"]').filter({ hasText: name }).locator('[data-slot="icon-tile"]')
+      const receiptFaces = frame.locator('[data-slot="goal-receipt"] [data-slot="member-name"]').filter({ hasText: name }).locator('[data-slot="member-mark"]')
       await expect(receiptFaces).toHaveCount(2)
       const reference = await face.innerHTML()
       for (const one of await receiptFaces.all()) {
-        await expect(one).toHaveAttribute('data-shape', 'face')
         const drawn = await one.locator('svg').innerHTML()
         // Each copy of a mark owns the ids its drawing defines (#2118), so it is the same drawing under its own ids.
         expect(ownIds(drawn).filter(id => ownIds(reference).includes(id))).toEqual([])
@@ -140,7 +142,7 @@ for (const theme of ['light', 'dark'] as const) {
     else await expect(page.locator('body')).not.toHaveAttribute('data-hd-dark-theme')
     const frame = page.locator('#team-record-wrapped')
     await selectTeamPage(frame, 'receipt')
-    await expect(frame.getByText('What finished', { exact: true })).toBeVisible()
+    await expect(frame.locator('[data-receipt-summary]')).toBeVisible()
     const rail = await members(frame)
     await expect(frame.getByRole('button', { name: 'Wrap', exact: true })).toHaveCount(0)
     await expect(rail).not.toContainText('Side by side')
@@ -201,7 +203,8 @@ for (const theme of ['light', 'dark'] as const) {
     await expect((await members(older))).toContainText('Gamma')
     await expect((await members(older)).locator('[title="Conversation not kept"]')).toHaveCount(1)
     const missing = (await members(older)).locator('[data-slot="list-row"]').filter({ has: page.getByRole('button', { name: 'Actions for Gamma', exact: true }) })
-    await (await members(older)).getByRole('button', { name: 'Actions for Gamma', exact: true }).click()
+    await missing.hover()
+    await missing.getByRole('button', { name: 'Actions for Gamma', exact: true }).click()
     const missingOpen = page.getByRole('menuitem', { name: /^Open conversation(?:\s|$)/ })
     await expect(missingOpen).toHaveAttribute('aria-disabled', 'true')
     await expect(missingOpen).toHaveAttribute('title', 'Conversation not kept')
@@ -224,6 +227,21 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto(`/preview.html?team-record&isolate&theme=${theme}`)
     const rows = async (scene: string) => (await members(page.locator(`#team-record-${scene}`))).locator('[data-slot="list-row"]')
     for (const name of ['Alpha', 'Beta']) await expect((await rows('shared')).filter({ has: page.getByRole('button', { name: `Actions for ${name}`, exact: true }) })).toHaveCount(1)
+    /* The menu comes with the pointer or the keyboard. Were the words beside it to wrap again, the row would grow and
+       the next one would move out from under a press. */
+    const places = async () => (await rows('unlinked')).evaluateAll(all => all.map(row => [row, row.querySelector('[data-slot="list-row-subtitle"]')!].map(node => {
+      const { top, height, width } = node.getBoundingClientRect()
+      return [top - all[0]!.getBoundingClientRect().top, height, width].map(value => Math.round(value * 10) / 10)
+    })))
+    await page.mouse.move(1, 1)
+    const atRest = await places()
+    for (const row of await (await rows('unlinked')).all()) {
+      await row.hover()
+      expect(await places()).toEqual(atRest)
+      await page.mouse.move(1, 1)
+      await row.getByRole('button').focus()
+      expect(await places()).toEqual(atRest)
+    }
     for (const name of ['Alpha', 'Beta']) {
       const row = (await rows('unlinked')).filter({ has: page.getByRole('button', { name: `Actions for ${name}`, exact: true }) })
       await expect(row.locator('[title="Conversation not kept"]')).toHaveCount(1)
@@ -334,7 +352,7 @@ for (const theme of ['light', 'dark'] as const) {
     expect(await frame.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     await closeTeamDetails(frame)
     await selectTeamPage(frame, 'receipt')
-    await expect(frame.getByText('What finished', { exact: true })).toBeVisible()
+    await expect(frame.locator('[data-receipt-summary]')).toBeVisible()
     expect(await frame.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     const answers = frame.locator('[data-slot="member-description"]')
     await expect(answers).toHaveCount(2)
@@ -350,12 +368,12 @@ for (const theme of ['light', 'dark'] as const) {
     const frame = page.locator('#team-record-person')
     await expect(frame.locator('[data-team-page="overview"]')).toHaveAttribute('aria-selected', 'true')
     await selectTeamPage(frame, 'receipt')
-    await expect(frame.getByText('What finished', { exact: true })).toBeVisible()
+    await expect(frame.locator('[data-receipt-summary]')).toBeVisible()
     await expect(frame.locator('aside')).toHaveCount(0)
     expect(await frame.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     await members(frame)
     await expect((await members(frame)).locator('[data-slot="list-row"]').filter({ has: page.getByRole('button', { name: 'Actions for Alpha', exact: true }) })).toBeVisible()
-    await expect(frame.getByText('What finished', { exact: true })).toBeVisible()
+    await expect(frame.locator('[data-receipt-summary]')).toBeVisible()
     expect(await frame.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
   /* A turn can still be running in a conversation a wrap kept, and the host leaves `turn/interrupt` open for it. The

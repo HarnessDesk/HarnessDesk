@@ -227,6 +227,7 @@ describe('agents in words', () => {
         checkoutRoot: '/w/tree',
       }),
     ).toBe('tree')
+    expect(projectName({ path: 'C:\\work\\demo-api', name: 'C:\\work\\demo-api', lastOpenedAt: 1 })).toBe('demo-api')
     // No `checkoutRoot` at all (an older host, or outside git): the open folder itself is the best that is known.
     expect(projectName({ path: '/w/lone', name: 'lone', lastOpenedAt: 1 })).toBe('lone')
   })

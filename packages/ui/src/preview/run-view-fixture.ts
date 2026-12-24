@@ -10,6 +10,8 @@ const card = (id: number, working = false, start = at): Intent => ({ id, title: 
   state: working ? 'claimed' : 'done', outcome: working ? null : id === 3 ? 'request-changes' : id === 2 ? 'pass' : 'published',
   claim: working ? { runtime: runtimeId('codex'), sessionId: 'overview-0', at: start + id * 120_000 } : null,
   createdAt: start + id * 100_000, updatedAt: start + id * 120_000 + 90_000, files: [], dependsOn: [] })
+/** The host's own words for what opened a round: the round before it and the rule that fired. Later rounds were opened by hand. */
+const CAUSES = ['seed', 'after:1:written', 'after:2:verified', 'after:3:changes']
 export const runFixture = (scene: RunScene = 'running') => {
   const start = scene === 'many' ? at - 2_400_000 : at
   const count = scene === 'many' ? 20 : 4
@@ -22,7 +24,7 @@ export const runFixture = (scene: RunScene = 'running') => {
     brief: 'Retry the checkout call when the payment service answers a 502, with a bounded backoff, and say on the order page when it gives up.',
     end: scene === 'settled' ? { kind: 'unrouted', card: 4, outcome: 'no-pr' } : scene === 'complete' ? { kind: 'complete' } : scene === 'stopped' || scene === 'desk-stopped' ? { kind: 'stopped', by: scene === 'stopped' ? 'person' : 'desk' } : scene.startsWith('budget-') ? { kind: 'budget', which: scene === 'budget-rounds' ? 'rounds' : 'without-progress', used: scene === 'budget-rounds' ? 6 : 3 } : scene === 'stalled' || scene === 'failed-check' ? { kind: 'stalled' } : null,
     reason: scene === 'settled' ? 'The landing check answered no-pr; no rule continues from it.' : scene === 'stopped' ? 'You stopped this Run. Its cards and findings are kept.' : scene === 'desk-stopped' ? 'The desk stopped this Run. Its cards and findings are kept.' : scene.startsWith('budget-') ? 'This Run reached its budget. Its cards and findings are kept.' : scene === 'stalled' ? 'The desk stopped while the check ran. Review it before running it again.' : scene === 'failed-check' ? 'The final check failed. Review its result before continuing.' : scene === 'complete' ? 'Every step finished. Nothing waits.' : null,
-    rounds: scene === 'empty' ? [] : Array.from({ length: count }, (_, i) => ({ n: i + 1, role: i === count - 1 && scene === 'person' ? 'person' : i === 1 || (i === count - 1 && (scene === 'settled' || scene === 'stalled' || scene === 'failed-check')) ? 'verify' : i === 2 ? 'reviewer' : 'writer', cards: [i + 1], seats: i === 1 || (i === count - 1 && ['person', 'settled', 'stalled', 'failed-check'].includes(scene)) ? [] : [i === 2 ? 'seat-1' : 'seat-0'], evidence: [], cause: i ? 'review-loop' : 'seed', state: i === count - 1 && !terminal ? 'running' : 'closed' })),
+    rounds: scene === 'empty' ? [] : Array.from({ length: count }, (_, i) => ({ n: i + 1, role: i === count - 1 && scene === 'person' ? 'person' : i === 1 || (i === count - 1 && (scene === 'settled' || scene === 'stalled' || scene === 'failed-check')) ? 'verify' : i === 2 ? 'reviewer' : 'writer', cards: [i + 1], seats: i === 1 || (i === count - 1 && ['person', 'settled', 'stalled', 'failed-check'].includes(scene)) ? [] : [i === 2 ? 'seat-1' : 'seat-0'], evidence: [], cause: i === 3 && scene === 'person' ? 'after:3:approved' : CAUSES[i] ?? 'review-loop', state: i === count - 1 && !terminal ? 'running' : 'closed' })),
     // The Flow this Run froze, whole: its Flow tab draws it, so its steps and rules are the ones its rounds name.
     document: { format: 'agents', flow: { version: 2, name: 'Build and review', inputs: [{ id: 'brief', label: 'Brief' }, { id: 'task', label: 'Task' }], messaging: 'board-only', wait: 240,
       roles: [
@@ -132,7 +134,9 @@ export const runTeamStore = (scene: RunScene = 'complete') => {
   const snapshot = base.getSnapshot()
   const board = { ...snapshot.teams.get('overview-team')!, intents: fixture.cards, channel: fixture.signals }
   const original = snapshot.goals.get('overview-team')!
-  const goal = { ...original, board, members: scene === 'live-polish' ? original.members.map((seat, n) => ({ ...seat, ceiling: { level: n === 0 ? 'edit' as const : 'read' as const, hold: n === 0 ? 'asked' as const : 'held' as const } })) : original.members }
+  // A Team is ready to wrap only once its Run is over, as the host reads it.
+  const activity = fixture.execution.state === 'settled' || fixture.execution.state === 'stopped' ? original.activity : fixture.execution.state === 'stalled' ? 'needs-you' as const : 'working' as const
+  const goal = { ...original, activity, board, members: scene === 'live-polish' ? original.members.map((seat, n) => ({ ...seat, ceiling: { level: n === 0 ? 'edit' as const : 'read' as const, hold: n === 0 ? 'asked' as const : 'held' as const } })) : original.members }
   const next = { ...snapshot, ...(scene === 'live-polish' ? { home: '/home/dev', sessions: new Map([...snapshot.sessions].map(([key, session], n) => [key, { ...session, settings: { ...(session.settings ?? { cwd: session.cwd, model: snapshot.models.find(one => one.isDefault)?.id ?? '' }), ceiling: goal.members[n]!.ceiling ?? undefined } }])) } : {}), teams: new Map([[board.id, board]]), goals: new Map([[board.id, goal]]), flowExecutions: new Map([[fixture.execution.id, fixture.execution]]),
     boardEvidence: new Map([[board.id, fixture.evidence]]) }
   const store = previewStore(next)
@@ -178,7 +182,7 @@ export const runTeamStore = (scene: RunScene = 'complete') => {
 export const equivalentRunFixture = (): RunTimelineInput => {
   const source = runFixture('complete')
   return { ...source, findings: [], evidence: null, execution: { ...source.execution,
-    rounds: [1, 2].map(n => ({ n, role: 'writer', cards: [n], seats: ['seat-0'], evidence: [], cause: n === 1 ? 'seed' : 'written', state: 'closed' })),
+    rounds: [1, 2].map(n => ({ n, role: 'writer', cards: [n], seats: ['seat-0'], evidence: [], cause: n === 1 ? 'seed' : 'review-loop', state: 'closed' })),
     operations: [],
   }, cards: [1, 2].map(id => ({ ...source.cards[0]!, id, title: 'Write the answer', outcome: 'published', note: 'Published 12 checks', updatedAt: id * 1000 })) }
 }

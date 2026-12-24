@@ -74,6 +74,19 @@
   margin-block: 0;
 }
 
+/* Blocks at the head of a page another pane owns: a canvas with no gutter of
+   its own. An empty block takes no gap, and the head keeps the section step
+   under it only while one of them says something, so what follows an empty head
+   starts where the page does. `:has()` is asked of the page alone: asked of
+   every `div`, it made each change to the document restyle all of it. */
+.page[data-width='canvas'][data-gutter='none'] > :empty {
+  display: none;
+}
+
+.page[data-width='canvas'][data-gutter='none']:has(> :not(:empty)) {
+  margin-bottom: var(--hd-space-8);
+}
+
 .measure {
   box-sizing: border-box;
   display: flex;

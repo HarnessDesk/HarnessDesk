@@ -11,15 +11,17 @@ it('keeps the Teams card element order, slots and description wiring', () => {
   type:'button','data-slot':'button','data-variant':'ghost',tabindex:'0','data-team-row':'one','aria-label':'Open Checkout','data-radius':'default','data-spacing':'compact','data-content-inset':'card',
   style:'--card-content-inset:var(--hd-inset-card)',
  })
- expect(Array.from(button.children).map(child=>child.tagName)).toEqual(['SPAN','SPAN','DIV','SPAN'])
+ expect(Array.from(button.children).map(child=>child.tagName)).toEqual(['SPAN','SPAN','SPAN'])
  expect(button.children[0]?.getAttribute('data-slot')).toBe('team-title')
  expect(button.children[0]?.getAttribute('title')).toBe('Checkout work')
  expect(button.children[1]?.getAttribute('data-slot')).toBe('team-detail')
  expect(button.children[1]?.getAttribute('title')).toBe('Choose a target')
- expect(button.children[2]?.getAttribute('data-slot')).toBe('team-path')
- expect(button.children[2]?.querySelector('[data-slot="segment-meter"]')).not.toBeNull()
- expect(button.children[2]?.textContent).toContain('Review · working')
- expect(button.children[3]?.querySelector('[data-faces]')?.textContent).toBe('JD')
+ expect(button.children[1]?.querySelector('[data-slot="state-mark"]')?.getAttribute('data-state')).toBe('needs')
+ // Who is on it and how far it got stand on one line with where and when.
+ const footer=button.children[2]!, path=footer.querySelector('[data-slot="team-path"]')!
+ expect(footer.querySelector('[data-faces]')?.textContent).toBe('JD')
+ expect(path.querySelector('[data-slot="segment-meter"]')).not.toBeNull()
+ expect(footer.querySelector('.sr-only')?.textContent).toBe('Review · working')
  expect(button.querySelector('[data-slot="team-age"]')?.textContent).toBe('2h')
  expect(button.getAttribute('aria-describedby')?.split(' ').map(id=>host.querySelector(`[id="${id}"]`)?.textContent)).toEqual(['Review · working','Choose a target','storefront·2h'])
 })

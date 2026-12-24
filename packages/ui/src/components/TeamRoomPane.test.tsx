@@ -498,7 +498,7 @@ const row = (text: string): HTMLElement => {
 
   if (text === 'Side by side') {
     act(() => container.querySelector<HTMLButtonElement>('[data-team-page="room"]')!.click())
-    act(() => container.querySelector<HTMLButtonElement>('button[title="Chat"], button[title="Split"]')!.click())
+    act(() => container.querySelector<HTMLButtonElement>('button[title="Together"], button[title="Split"]')!.click())
     return menuRow('Split')
   }
   const tab = [...container.querySelectorAll<HTMLElement>('[data-team-page]')].find(one => one.textContent?.startsWith(text))
@@ -576,12 +576,13 @@ it.each([
   const member = row('Assistant')
   const name = member.querySelector('[data-slot="list-row-title"]')!
   expect(name.textContent).not.toContain(title)
-  const subtitle = member.querySelector('[data-slot="list-row-subtitle"]')!
   expect(member.getAttribute('aria-label')).toContain(title)
   expect(member.getAttribute('aria-label')).toContain(reason)
-  expect(subtitle.textContent).not.toContain(title)
-  expect(subtitle.hasAttribute('data-wrap-subtitle')).toBe(false)
-  expect(member.querySelectorAll('[data-slot="list-row-subtitle"]')).toHaveLength(1)
+  expect(member.textContent).not.toContain(title)
+  // At most one quiet fact beside the name, and it never wraps.
+  const subtitles = [...member.querySelectorAll('[data-slot="list-row-subtitle"]')]
+  expect(subtitles.length).toBeLessThanOrEqual(1)
+  expect(subtitles.some(one => one.hasAttribute('data-wrap-subtitle'))).toBe(false)
 })
 
 it('keeps the conversation title when a refusal replaces its matching task title', async () => {
@@ -1909,17 +1910,14 @@ it('says which members are working on their rows, and keeps one presence fact in
   expect(memberList().querySelectorAll('[data-slot="list-row"]')).toHaveLength(2)
   expect(bar.textContent).not.toContain('working')
   expect(bar.textContent).not.toContain('claimed')
-  /* Read as text, and as the system's presence light — never as a class: the
-     CSS module is stubbed to nothing in this environment. What is asserted
-     first is the half that has to be right anyway — what the row says to a
-     reader who cannot see a colour. */
+  /* Read as text first: that is the half that has to be right for a reader who
+     cannot see a ring turn. */
   expect(row('API migration').textContent).toContain('Working')
   expect(row('Opus').textContent).not.toContain('working')
-  const light = (name: string): Element | null => row(name).querySelector('[data-slot="dot"][data-variant="presence"]')
-  expect(row('API migration').querySelector('[data-slot="chip"]')?.textContent).toBe('Working')
-  expect(row('API migration').querySelector('[data-slot="chip"]')).not.toBeNull()
+  const mark = (name: string): Element => row(name).querySelector('[data-slot="state-mark"]')!
+  expect([mark('API migration').textContent, mark('API migration').getAttribute('data-state')]).toEqual(['Working', 'working'])
   expect(row('API migration').getAttribute('aria-label')).toContain('#1 Migrate auth callers')
-  expect(light('Opus')).toBeNull()
+  expect(mark('Opus').getAttribute('data-state')).toBe('quiet')
   // The room's top row is the window's bar, as a header.
   expect(bar.getAttribute('data-slot')).toBe('bar')
 })
@@ -3239,7 +3237,7 @@ it('draws the members of a room the desk has not opened, and says they are not o
   expect(row('Opus').getAttribute('aria-label')).toContain('not open — a message opens it')
   expect(row('Codex').getAttribute('aria-label')).toContain('Migrate auth callers')
   expect(row('Codex').getAttribute('aria-label')).toContain('not open')
-  expect(row('Codex').querySelector('[data-slot="chip"]')?.textContent).toBe('Not open')
+  expect(row('Codex').querySelector('[data-slot="state-mark"]')?.textContent).toBe('Not open')
   // And the head counts both facts rather than collapsing them into one.
   expect(memberList().querySelectorAll('[data-slot="list-row"]')).toHaveLength(2)
   expect(container.textContent).not.toContain('No agents in this Team yet')
@@ -3565,7 +3563,16 @@ it('sets one member’s inbound from Seat More, leaving the room’s own switch 
   await act(async () => menuRow('Hold messages').click())
   expect(store.setTeamInbound).toHaveBeenCalledWith('codex', 'c1', 'hold')
   expect(store.teamMessaging).not.toHaveBeenCalled()
-  expect(container.textContent).toContain('Nothing said yet')
+  expect(container.textContent).toContain('Talk to the whole Team')
+})
+
+/** A person's post goes to every Seat; only an agent's message can be held or refused. */
+it('counts a Seat that refuses agents’ messages among those who read what a person writes', async () => {
+  const { store } = rig([{ ...CODEX, inbound: 'refuse' }, { ...CLAUDE, inbound: 'hold' }])
+  await render(store)
+  await act(async () => row('Chat').click())
+  expect(container.textContent).toContain('Talk to the whole Team')
+  expect(container.textContent).toContain('both read what you write here.')
 })
 
 /* A mouse entering emits both pointer compatibility and native mouse events.
@@ -3782,7 +3789,7 @@ it('a wrapped Goal’s receipt offers to carry its unresolved findings and opens
   await pickTeamPage('Receipt')
   const carry = [...document.body.querySelectorAll('button')].find((one) => one.textContent === 'Carry unresolved findings…')
   expect(carry).toBeDefined()
-  const opener = [...document.body.querySelectorAll('button')].find((one) => one.textContent?.includes('finding-open'))!
+  const opener = [...document.body.querySelectorAll('button')].find((one) => one.textContent?.includes('Still open'))!
   await act(async () => { opener.click() })
   expect(store.readFinding).toHaveBeenCalledWith(ROOM, 'finding-open')
 })
@@ -3847,7 +3854,7 @@ it('keeps a finished Seat on the rail with a quiet Done state after its process 
   const rail = memberList()!
   expect(rail.textContent).toContain('Reviewer')
   expect(rail.textContent).toContain('Done')
-  expect([...rail.querySelectorAll('[data-slot="chip"]')].some(one => one.textContent === 'Done')).toBe(true)
+  expect(rail.querySelector('[data-slot="list-row"] [data-slot="state-mark"][data-state="done"]')?.textContent).toBe('Done')
 })
 
 it('includes recorded spend from earlier Seats using the runtime capabilities already in the window', async () => {
@@ -4770,7 +4777,7 @@ it('keeps worded tab counts and no-Run refusal accessible in the canonical bar',
  expect(row('Work').getAttribute('aria-selected')).toBe('true')
 })
 
-it('Chat View chooses Split and Chat while keeping Chat selected', async () => {
+it('Chat View chooses Split and Together while keeping Chat selected', async () => {
  const {store}=rig(undefined,undefined,{},GOAL)
  await render(store)
  act(()=>row('Board').click()); await act(async()=>{})
@@ -4778,8 +4785,8 @@ it('Chat View chooses Split and Chat while keeping Chat selected', async () => {
  await act(async()=>side.click())
  expect(container.querySelector('[data-slot="side-by-side-grid"]')).not.toBeNull()
  await expectChatSelected()
- act(()=>container.querySelector<HTMLButtonElement>('button[title="Chat"], button[title="Split"]')!.click())
- await act(async()=>menuRow('Chat').click())
+ act(()=>container.querySelector<HTMLButtonElement>('button[title="Together"], button[title="Split"]')!.click())
+ await act(async()=>menuRow('Together').click())
  expect(container.querySelector('[data-slot="room-stream"]')).not.toBeNull()
  expect(container.querySelector('[data-slot="side-by-side-grid"]')).toBeNull()
  await expectChatSelected()
@@ -5000,8 +5007,8 @@ it('remounts the chosen Thread while retaining the Side by side arrangement', as
   const arrangement = {tiles:[key],pinned:[key],focused:key,modes:{[key]:'browser' as const}}
   const {store} = await renderRoom({members:[key],view:{framePage:'room',chatLayout:'side-by-side',sideBySide:arrangement}})
   expect(container.querySelector('[data-slot="side-by-side-grid"]')).not.toBeNull()
-  act(()=>container.querySelector<HTMLButtonElement>('button[title="Chat"], button[title="Split"]')!.click())
-  await act(async()=>menuRow('Chat').click())
+  act(()=>container.querySelector<HTMLButtonElement>('button[title="Together"], button[title="Split"]')!.click())
+  await act(async()=>menuRow('Together').click())
   expect(container.querySelector('[data-slot="side-by-side-grid"]')).toBeNull()
   expect(store.lastView()).toMatchObject({framePage:'room',chatLayout:'thread',sideBySide:arrangement})
   act(()=>root.render(<div>Another view</div>))
@@ -5058,8 +5065,8 @@ it('returns to the last chosen Chat view after another Team page without clearin
   await act(async()=>row('Chat').click())
   expect(container.querySelector('[data-slot="side-by-side-grid"]')).not.toBeNull()
   expect(store.lastView().chatLayout).toBe('side-by-side')
-  act(()=>container.querySelector<HTMLButtonElement>('button[title="Chat"], button[title="Split"]')!.click())
-  await act(async()=>menuRow('Chat').click())
+  act(()=>container.querySelector<HTMLButtonElement>('button[title="Together"], button[title="Split"]')!.click())
+  await act(async()=>menuRow('Together').click())
   await act(async()=>row('Board').click())
   await act(async()=>row('Chat').click())
   expect(container.querySelector('[data-slot="side-by-side-grid"]')).toBeNull()

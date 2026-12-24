@@ -3,37 +3,38 @@ import { expect, test } from '@playwright/test'
 import path from 'node:path'
 import { COLLECT, textReasons } from '../../script/shots/audit.mjs'
 
+// The round says its own state; the Run's facts say whose state it is.
 const states = [
-  ['posted', 'Posted to #128', false],
-  ['pending', 'Waiting to post', false],
-  ['partial', 'Partly posted', true],
-  ['uncertain', 'Not confirmed', true],
-  ['local', 'Not posted', true],
-  ['refused', 'Not posted', false],
-  ['kept', 'This desk only', false],
-  ['unbound', 'This desk only', false],
+  ['posted', 'Posted to #128', 'Review posted to #128', false],
+  ['pending', 'Waiting to post', 'Review waiting to post', false],
+  ['partial', 'Partly posted', 'Review partly posted', true],
+  ['uncertain', 'Not confirmed', 'Posting not confirmed', true],
+  ['local', 'Not posted', 'Review not posted', true],
+  ['refused', 'Not posted', 'Review not posted', false],
+  ['kept', 'This desk only', 'Review kept on this desk', false],
+  ['unbound', 'This desk only', 'Review kept on this desk', false],
 ] as const
 
 for (const theme of ['light', 'dark'] as const) {
   test(`Publication states and their doors fit the Run in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme })
     await page.goto(`/preview.html?review-publication&theme=${theme}`)
-    await expect(page.locator('#review-publication-posted [aria-label="Team Run facts"]')).toContainText('Posted to #128')
+    await expect(page.locator('#review-publication-posted [aria-label="Team Run facts"]')).toContainText('Review posted to #128')
     if (theme === 'dark') await expect(page.locator('body')).toHaveAttribute('data-hd-dark-theme', '')
     else await expect(page.locator('body')).not.toHaveAttribute('data-hd-dark-theme', '')
     // This route mounts only the synthetic publication frames, so the rig's full-document audit applies.
     expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
-    for (const [state, words, canPost] of states) {
+    for (const [state, words, said, canPost] of states) {
       const frame = page.locator(`#review-publication-${state}`)
       await selectRunView(frame, 'Timeline')
       const facts = frame.locator('[aria-label="Team Run facts"]')
-      await expect(facts).toContainText(words)
+      await expect(facts).toContainText(said)
       if (['local', 'partial', 'uncertain', 'refused'].includes(state)) await expect(frame.locator('[data-slot="run-need"]')).toBeVisible()
       const round = frame.locator('[data-row="card-3-3"]')
       await expect(round).toContainText(words)
       const ending = frame.locator('[data-slot="run-ending"]')
       await expect(ending.locator('[data-slot="chip-words"]')).toHaveCount(0)
-      await expect(facts.locator('[data-slot="summary-item"]').filter({hasText:/^Publication/})).toContainText(words)
+      await expect(facts.locator('[data-slot="summary-item"]').filter({hasText:/^Publication/})).toContainText(said)
       const waitingReason = {
         partial: 'One review still waits for you.',
         uncertain: 'The desk did not receive confirmation.',
@@ -61,14 +62,14 @@ for (const theme of ['light', 'dark'] as const) {
     }
     const none = page.locator('#review-publication-none')
     await selectRunView(none, 'Timeline')
-    await expect(none.locator('[aria-label="Team Run facts"]')).not.toContainText(/Posted|Waiting to post|This desk only|Not confirmed/)
+    await expect(none.locator('[aria-label="Team Run facts"]')).not.toContainText(/posted|waiting to post|kept on this desk|not confirmed/i)
     const emptyRelease = page.locator('#review-publication-empty-release')
     await selectRunView(emptyRelease, 'Timeline')
-    await expect(emptyRelease.locator('[aria-label="Team Run facts"]')).not.toContainText(/Needs you|Not posted|This desk only/)
+    await expect(emptyRelease.locator('[aria-label="Team Run facts"]')).not.toContainText(/Needs you|not posted|kept on this desk/i)
     await expect(emptyRelease.locator('[data-row="check-2-2"]')).not.toContainText(/Not posted|This desk only/)
     const missing = page.locator('#review-publication-missing-round')
     await selectRunView(missing, 'Timeline')
-    await expect(missing.locator('[aria-label="Team Run facts"]')).toContainText('Posted to #128')
+    await expect(missing.locator('[aria-label="Team Run facts"]')).toContainText('Review posted to #128')
     await expect(missing.locator('[data-row="card-3-3"]')).not.toContainText('Posted to #128')
     if (process.env.REVIEW_PUBLICATION_FRAMES_DIR) {
       await none.screenshot({ path: path.join(process.env.REVIEW_PUBLICATION_FRAMES_DIR, `none-${theme}.png`) })

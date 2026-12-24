@@ -58,7 +58,9 @@ try {
     const seats = page.getByRole('button', { name: 'Seats', exact: true })
     if (await seats.getAttribute('aria-expanded') === 'false') await seats.click()
     const label = `Actions for ${name}`
-    await page.getByRole('button', { name: label, exact: true }).click()
+    const actions = page.getByRole('button', { name: label, exact: true })
+    await page.locator('[data-slot="list-row"]').filter({ has: actions }).hover()
+    await actions.click()
     await page.getByRole('dialog', { name: label, exact: true }).getByRole('menuitem', { name: 'Watch beside', exact: true }).click()
   }
   const tileAction = async (name, action) => {
@@ -66,7 +68,7 @@ try {
     await page.getByRole('menuitem', { name: action, exact: true }).click()
   }
   const chatLayout = async name => {
-    await page.getByRole('button', { name: /^(Chat|Split)$/ }).click()
+    await page.getByRole('button', { name: /^(Together|Split)$/ }).click()
     await page.getByRole('menuitemradio', { name, exact: true }).click()
   }
   for (const peer of peers.slice(0, 2)) await watch(peer.nickname)
@@ -84,7 +86,7 @@ try {
   assert.equal(await page.locator('[data-slot="side-by-side-tile"]:not([data-hidden]) [data-slot="composer-text"]').count(), 1)
   await page.setViewportSize({ width: 1680, height: 1000 })
   await box.waitFor({ state: 'visible' })
-  await chatLayout('Chat')
+  await chatLayout('Together')
   assert.equal(await page.locator('[data-slot="composer-text"]').inputValue(), 'Keep this room draft while reading one attempt.')
   await chatLayout('Split')
   await box.waitFor({ state: 'visible' })
@@ -189,7 +191,7 @@ try {
     button.clickable && button.top >= one.body[0] - 1 && button.bottom <= Math.min(one.body[1], one.dockTop) + 1)), JSON.stringify(shortGeometry))
   evidence.push('At the minimum 520px window height, every tile keeps a nonzero body and each approval can scroll to its answer buttons.')
   await page.setViewportSize({ width: 1680, height: 1000 })
-  await chatLayout('Chat')
+  await chatLayout('Together')
   await page.getByText('Compare the retry budget and explain the tradeoffs.', { exact: true }).waitFor()
   assert.equal(await page.getByText('Compare the retry budget and explain the tradeoffs.', { exact: true }).count(), 1)
   evidence.push('Chat renders the shared message once.')

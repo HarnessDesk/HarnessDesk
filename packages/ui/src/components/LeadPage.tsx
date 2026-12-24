@@ -29,6 +29,7 @@ import { AtIcon, FolderIcon, FolderOpenIcon, PlusIcon, RouteIcon, SendIcon, Sett
 import { LeadStatusPanel, useLeadControls } from './LeadControls'
 import { pageRailOpen, sidebarPlacement } from '../state/workbench'
 import { focusWhenDrawn } from '../lib/focus-when-drawn'
+import { folderName } from '../lib/projects'
 import { LEAD_WORK_LANDING, leadVisibleReminders } from './LeadWork'
 import { formatLeadConsentTime } from './lead-consent-time'
 import { LeadMemoryProposals, leadMemoryPlacement } from './LeadMemory'
@@ -421,7 +422,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
                       <MenuItem icon={<RouteIcon size={16} />} label="Steer the running worker" title="Sends your text to the worker mid-turn, without restarting it."
                         disabled={phase !== 'running' ? 'Only while a goal is running.' : !goal.trim() ? 'Type what to tell it first.' : requestPending}
                         onSelect={() => { close(); void steer() }} />
-                      <MenuItem icon={<FolderIcon size={16} />} label={state.thread?.project ? `Project: ${state.thread.project.path.split('/').filter(Boolean).at(-1) ?? state.thread.project.path}` : 'Project'} title={state.thread?.project?.path} disabled="This desk works in one project." onSelect={() => {}} />
+                      <MenuItem icon={<FolderIcon size={16} />} label={state.thread?.project ? `Project: ${folderName(state.thread.project.path)}` : 'Project'} title={state.thread?.project?.path} disabled="This desk works in one project." onSelect={() => {}} />
                     </Menu>}
                   </Popover>
                 </ComposerTrack>

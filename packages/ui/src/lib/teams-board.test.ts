@@ -92,7 +92,7 @@ it('draws the frozen Flow with completed, current and unreached steps, and none 
 it('shows the current step, round and observed activity instead of a seat count', () => {
  const one = input('running')
  one.overview.seats[0] = {...one.overview.seats[0]!,state:'working',doing:'Running tests'}
- expect(teamBoardItem(one).summary).toContain('round 2')
+ expect(teamBoardItem(one).summary).toContain('Round 1')
  expect(teamBoardItem(one).summary).toContain('Running tests')
  expect(teamBoardItem(input('done')).summary).toBe('Run complete')
 })

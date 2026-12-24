@@ -2799,11 +2799,11 @@ that read is pending or unavailable, the board says so rather than claiming
 that nothing was checked. The whole of it is in
 [multi-agent.md](multi-agent.md), under *The Board*.
 
-**As the board narrows.** Occupied columns keep their full width and scroll
-horizontally when they do not fit. Empty columns start as narrow rails with
-their names and zero counts; each rail opens in place and offers a keyboard
-Fold control. The Tasks tab counts every card, including completed work, so a
-finished Team's three Ready cards are visible beside its four empty rails.
+**As the board narrows.** Columns that hold cards share the width and scroll
+horizontally once each would be under 220px. An empty column keeps its place in
+the order as a name and a zero, with nothing to open. The Tasks tab counts every
+card, including completed work, so a finished Team's three Ready cards are
+visible beside its four empty columns.
 An overflowing board keeps its scrollbar visible before any scrolling gesture.
 When every column is empty, the board shows one “Nothing on the board yet” line.
 Below 600px of content width the pane uses the compact list, grouped by state
@@ -3053,9 +3053,9 @@ keeps the other attempt. A Not kept attempt starts with that
 disposition and an editable reason, rather than Finished. Summary, dispositions
 and reasons remain editable before reviewing and confirming the receipt.
 
-Wrapped Goals open an immutable receipt in the pane’s reading column. Its labelled
-card groups show What finished, titled Work, speaker-led prose Answers, and a final
-Record with findings status and wrap date. Cost is read separately from the
+Wrapped Goals open an immutable receipt in the pane’s reading column. It opens
+on the words that say what finished, then its labelled card groups: titled Work,
+speaker-led prose Answers, and a final Record with findings status and wrap date. Cost is read separately from the
 frozen wrap; the Cost section shows row notes and the unattributed reason, and
 the Recorded usage total keeps its source and observation age. Refresh reads
 the sources again. Cost lists one numeric row per part, with Recorded usage
@@ -3068,12 +3068,15 @@ A Team has one content column beneath its title, state and tools. **Work**,
 **Tasks** and **Chat** are its primary destinations. Work opens by default,
 including Teams without a Run. An explicit saved destination is restored.
 Work opens with the recorded Flow and three recent rounds in one scrolling page.
-A short aggregate below the graph links pending replies to Chat. **Full record** expands the timeline inline;
+What waits on the person stands above the graph in one card, a line for each
+wait with the way to it; pending replies are one line that opens Chat. A finished
+Team with nothing left to press says nothing there, because its Flow already says it. **Full record** expands the timeline inline;
 selecting an older step reveals its recorded row. There is no Flow/Timeline
-picker on this page. A compact Run chooser selects historical executions, whose
+picker on this page. A card's place in the graph says only its order: next on the
+line, or first on the line below when the pane is full. A compact Run chooser selects historical executions, whose
 record stays separate from current Team attention. Run history and Receipt are
 secondary destinations in More. Tasks keeps Board and Findings as local views,
-including their ledger filters and actions. Chat's layout choice is **Chat** or **Split**.
+including their ledger filters and actions. Chat's layout choice is **Together** or **Split**.
 The primary tabs scroll when space is short. Seats and membership controls live
 in Details and the sidebar. The Seats header's plus action is labelled
 **Seat an Agent in this Team** and opens the Agent picker; **Seat Agent** records
@@ -3775,20 +3778,14 @@ overrides are marked, and recorded check results retain the command and checkout
 revision when available. Missing evidence is shown explicitly. Comparing two
 existing Runs starts no work.
 
-Standalone Run surfaces retain **Timeline** and **Flow** views. Their Flow
-view draws the frozen policy on the same canvas as the shape editor's graph.
-Unified Work uses that canvas in a finite-height viewport above its pending
-actions and recorded activity. It opens centred at 100% when the drawing fits;
-a smaller pane shrinks it. Pan and zoom explore the path. Fit recalculates
-the view up to 100%, so a previously reduced plan can become readable again.
-Zoom out, zoom in and Fit share its top-right controls;
-**The path this Run took** sits at the top left, and the minimap, where a clear
-spot is left, never covers it. The minimap appears only when steps extend beyond
-the viewport after panning or zooming. Nodes cannot be moved or edited. The accessible
+Standalone Run surfaces retain **Timeline** and **Flow** views. Both a Flow
+view and Unified Work draw the frozen policy as a row of step cards, laid out at
+the width there is and never shrunk: a step that does not fit starts the next
+line, and there is nothing to pan or zoom. Steps cannot be moved or edited. The accessible
 Steps and Rules list retains state and selection. Unified Work keeps that list
 as its text alternative at every width; **Full record** exposes the round rows
-in the same page scroll owner. Standalone Flow views can show the list below a
-fitted drawing in a narrow pane. The text alternative adds no invisible keyboard
+in the same page scroll owner. Standalone Flow views show the list below the
+drawing. The text alternative adds no invisible keyboard
 stops. The file action in Details reads the Flow's current catalogue file in a
 read-only dialog; the Run keeps the revision it started with.
 

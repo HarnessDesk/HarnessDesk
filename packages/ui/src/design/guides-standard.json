@@ -249,6 +249,9 @@
     "team-run-flow": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
+        "span[flow-node-mark] Δ3": 1,
+        "span[flow-step-line] \"Working · 14m · ×2\" Δ3": 1,
+        "span[state-mark] \"Working · 14m · ×2\" Δ3": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
@@ -265,6 +268,9 @@
     "team-run-repeated": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
+        "span[flow-node-mark] Δ3": 1,
+        "span[flow-step-line] \"Working · 107m · ×18\" Δ3": 1,
+        "span[state-mark] \"Working · 107m · ×18\" Δ3": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
@@ -273,6 +279,9 @@
     "team-run-equivalent": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
+        "span[flow-node-mark] Δ3": 1,
+        "span[flow-step-line] \"Published · ×2\" Δ3": 1,
+        "span[state-mark] \"Published · ×2\" Δ3": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
@@ -281,6 +290,8 @@
     "team-board": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
+        "span[hover-card-trigger] \"Alpha · Writer\" Δ1": 1,
+        "span[hover-card-trigger] \"Beta · Reviewer\" Δ1": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
@@ -331,8 +342,7 @@
     "team-receipt": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
-        "span[text] \"HarnessDesk\" Δ2": 1,
-        "span[text] \"Review the change\" Δ1": 1
+        "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
       "offScale": {}
@@ -694,7 +704,6 @@
     "left-work": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
-        "button[tool-section-fold] \"Seats 3\" Δ3": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
@@ -752,7 +761,6 @@
     "left-session-menu": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
-        "button[tool-section-fold] \"Seats 3\" Δ3": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
@@ -1287,8 +1295,12 @@
         "button[button] Δ3": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,
+        "button[tool-section-fold] \"Seats 2\" Δ1": 1,
         "section[tool-section] \"Run Run Run 1 State running…\" Δ1": 1,
         "section[tool-section] \"Seats Alpha Alpha · #4 Answ…\" Δ1": 1,
+        "span[flow-node-mark] Δ3": 1,
+        "span[flow-step-line] \"Working · 14m · ×2\" Δ3": 1,
+        "span[state-mark] \"Working · 14m · ×2\" Δ3": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {
@@ -1316,6 +1328,7 @@
         "button[tabs-trigger] \"Overview 1\" Δ3": 1,
         "button[tabs-trigger] \"Overview\" Δ3": 1,
         "button[tabs-trigger] \"Run 1\" Δ1": 1,
+        "button[tool-section-fold] \"Seats 2\" Δ1": 1,
         "div[page-options] \"Stop run… View\" Δ3": 1,
         "section[tool-section] \"Run Run Run 1 State running…\" Δ1": 1,
         "section[tool-section] \"Seats Alpha Alpha · #4 Answ…\" Δ1": 1,
@@ -1342,14 +1355,18 @@
         "button[tabs-trigger] \"Overview 1\" Δ3": 1,
         "button[tabs-trigger] \"Overview\" Δ3": 1,
         "button[tabs-trigger] \"Run 1\" Δ1": 1,
+        "button[tool-section-fold] \"Seats 2\" Δ1": 1,
         "div[page-options] \"Stop run… View\" Δ3": 1,
         "section[tool-section] \"Run Run Run 1 State running…\" Δ1": 1,
         "section[tool-section] \"Seats Alpha Alpha · #20 Ans…\" Δ1": 1,
         "span[chip-words] \"Check\" Δ3": 1,
         "span[chip] \"Check\" Δ3": 1,
         "span[chip] \"Person\" Δ2": 1,
+        "span[flow-node-mark] Δ3": 1,
+        "span[flow-step-line] \"Working · 107m · ×18\" Δ3": 1,
         "span[run-time] \"2m\" Δ1": 1,
         "span[run-time] \"3m\" Δ3": 1,
+        "span[state-mark] \"Working · 107m · ×18\" Δ3": 1,
         "span[switcher-count] \"20\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1,
         "span[text] \"View\" Δ3": 1
@@ -1373,9 +1390,13 @@
         "button[tabs-trigger] \"Overview 1\" Δ3": 1,
         "button[tabs-trigger] \"Overview\" Δ3": 1,
         "button[tabs-trigger] \"Run 1\" Δ1": 1,
+        "button[tool-section-fold] \"Seats 2\" Δ1": 1,
         "div[page-options] \"Stop run… View\" Δ3": 1,
         "section[tool-section] \"Run Run Run 1 State settled…\" Δ1": 1,
         "section[tool-section] \"Seats Alpha Alpha · Writer…\" Δ1": 1,
+        "span[flow-node-mark] Δ3": 1,
+        "span[flow-step-line] \"Published · ×2\" Δ3": 1,
+        "span[state-mark] \"Published · ×2\" Δ3": 1,
         "span[text] \"HarnessDesk\" Δ2": 1,
         "span[text] \"View\" Δ3": 1
       },
@@ -1393,6 +1414,8 @@
         "button[popover-trigger] Δ3": 1,
         "section[tool-section] \"Run Run Run 1 State running…\" Δ1": 1,
         "section[tool-section] \"Seats Alpha Alpha · #1 Retr…\" Δ1": 1,
+        "span[hover-card-trigger] \"Alpha · Writer\" Δ1": 1,
+        "span[hover-card-trigger] \"Beta · Reviewer\" Δ1": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {

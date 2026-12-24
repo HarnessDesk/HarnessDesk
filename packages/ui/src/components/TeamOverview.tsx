@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import {
-  Button, Card, Chip, DisclosureChevron, EmptyState, Section, SectionBody,
-  IconTile, MiddleTruncate, ListRow, ListRows, Page, Table, TableBody, TableCell,
+  AvatarStack, Button, Card, Chip, DisclosureChevron, EmptyState, Section, SectionBody,
+  MiddleTruncate, ListRow, ListRows, Page, Row, Rows, StateMark, Table, TableBody, TableCell,
   TableHead, TableHeader, TableRow, Text,
 } from '../design'
 import { useNarrowLayout } from '../lib/use-narrow-layout'
@@ -16,7 +16,6 @@ import { runPublication } from '../lib/review-publication'
 import { stepName } from '../lib/flow-model'
 import { comparisonProgress } from '../lib/team-run-words'
 import { runReasonWords } from '../lib/run-reason'
-import type { Tint } from '../design'
 import { AgentIcon, ChevronIcon } from './Icons'
 import { NeedsYouRow } from './NeedsYouRow'
 import { formatDuration } from './TurnTail'
@@ -30,7 +29,7 @@ const words = (value: string): string => {
 const stateWords = { 'needs-you': 'Needs you', unread: 'Unread', working: 'Working', idle: 'Idle' } as const
 const SeatState = ({ row }: { row: SeatRow }) => row.state === 'idle' || row.state === 'unread'
   ? <span data-slot="seat-state" data-resting><Text role="meta">{row.moved ? 'Moved' : row.done ? 'Done' : stateWords[row.state]}</Text></span>
-  : <span data-slot="seat-state"><Chip variant="quiet" tone={row.state === 'needs-you' ? 'warning' : 'info'}>{stateWords[row.state]}</Chip></span>
+  : <span data-slot="seat-state"><StateMark state={row.state === 'needs-you' ? 'needs' : 'working'}>{stateWords[row.state]}</StateMark></span>
 const costTitle = (row: SeatRow, metered?: boolean): string => row.cost === null
   ? 'Recorded usage is unavailable'
   : `${row.cost.estimated ? 'Estimated. ' : ''}${row.cost.unit === 'money'
@@ -47,7 +46,7 @@ const Cost = ({ row, metered }: { row: SeatRow; metered?: boolean }) => (
 )
 const runWords = { running: 'Running', settled: 'Settled', stopped: 'Stopped', stalled: 'Needs you' } as const
 
-export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, onBoardCard, onSeatAgent, model, timeline, faces, metered, unavailable, onOpen, answers, onRun, runName = 'Run', runReason, runRules, statusLine, defaultExpanded = false, onStop, onWrap, runNeedsYou = false, onFindings, faceTints, runtimeNames, compact = false, pendingInChat = false, onChat, notices }: {
+export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, onBoardCard, onSeatAgent, model, timeline, faces, metered, unavailable, onOpen, answers, onRun, runName = 'Run', runReason, runRules, statusLine, defaultExpanded = false, onStop, onWrap, runNeedsYou = false, onFindings, runtimeNames, compact = false, pendingInChat = false, onChat, notices }: {
   compact?: boolean
   /** Questions and news about the seats themselves (a stopped seat's move), first in the body. */
   notices?: ReactNode
@@ -62,7 +61,6 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
   onBoardCard?: (card: number) => void
   model: ReturnType<typeof teamOverview>
   onFindings?: (() => void) | undefined
-  faceTints?: ReadonlyMap<string, Tint>
   runtimeNames?: ReadonlyMap<string, string>
   /** Run card presentation is shared with its timeline and inspector. */
   timeline?: ReturnType<typeof runTimeline> | null
@@ -99,7 +97,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
   }, [])
   const done = model.seats.filter(row => row.done)
   const rows = expanded ? model.seats : model.seats.filter(row => !row.done)
-  const face = (row: SeatRow) => <IconTile shape="face" tint={faceTints?.get(row.seat) ?? 'blue'}>{faces?.get(row.seat) ?? <AgentIcon />}</IconTile>
+  const face = (row: SeatRow) => <AvatarStack marksOnly aria-hidden="true" members={[{ id: row.seat, mark: faces?.get(row.seat) ?? <AgentIcon size={16} /> }]} />
   const doing = (row: SeatRow, wrap = false) => {
     if (unavailable?.has(row.seat) || cardState(row) || model.needsYou.some(item => item.seat === row.seat)) return null
     const next = doingLine(held.current.get(row.seat) ?? null, row.doing, now)
@@ -146,6 +144,23 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
     : row.kind === 'stranded' ? onBoardCard ? () => onBoardCard(row.card) : onBoard
     : row.kind === 'findings' || row.kind === 'publication' ? onFindings
       : row.kind === 'board' ? onBoard : row.kind === 'needs-seat' ? onSeatAgent : onRun
+  const actionWords = (row: Exclude<OverviewAttention, {kind:'request'}>): string => row.kind === 'publication' || row.kind === 'findings' ? 'Open findings'
+    : row.kind === 'stranded' ? 'Open task' : row.kind === 'board' ? 'Open Board' : row.kind === 'seat' ? 'Open conversation' : row.kind === 'needs-seat' ? 'Seat an agent' : 'Open Run'
+  // Over the Flow, what waits is one line in one card: what it is, and the way
+  // to it. The button already names the verb, so a wait whose title is that
+  // verb ("Post the review") says its reason instead.
+  const waitingRow = (row: OverviewAttention, index: number) => {
+    if (row.kind === 'request') {
+      const task = row.item.kind === 'card'
+      return <Row kind="record" layout="record" key={`pending-${index}`} title={<StateMark state="needs" whole>{task ? 'A decision is waiting' : `${model.seats.find(one => one.seat === row.item.seat)?.name ?? 'An agent'} · ${row.item.kind === 'approval' ? 'Approval waiting' : 'Question waiting'}`}</StateMark>}
+        control={<Button variant="outline" size="sm" onClick={task && row.item.card !== null && onTask ? () => onTask(row.item.card!) : onBoard}>{task ? 'Open task' : 'Open conversation'}</Button>} />
+    }
+    const why = row.reason ? words(row.reason) : null
+    const named = row.kind === 'stranded' || row.kind === 'seat' || row.kind === 'needs-seat' || row.kind === 'board'
+    const action = attentionAction(row)
+    return <Row kind="record" layout="record" key={`${row.kind}-${index}`} title={<StateMark state="needs" whole>{named || !why ? [words(row.title), why].filter(Boolean).join(' · ') : why}</StateMark>}
+      control={action && <Button variant="outline" size="sm" title={row.kind === 'findings' ? 'You or the reviewer can resolve this wait in Findings.' : undefined} onClick={action}>{actionWords(row)}</Button>} />
+  }
   const wrapRow = (uncheckedDone > 0 || wrapAction) && <ListRow endInset={compact ? 'none' : undefined}
     data-unchecked-done={uncheckedDone > 0 ? '' : undefined}
     title={uncheckedDone > 0 ? <Text role="meta">{uncheckedDone} {uncheckedDone === 1 ? 'card' : 'cards'} finished without a check</Text> : null}
@@ -186,9 +201,14 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
           </Card>
         )}
         {notices}
-        {pendingRequests > 0 && <ListRow endInset={compact ? 'none' : undefined} title={`${pendingRequests} ${pendingRequests === 1 ? 'request needs' : 'requests need'} your reply`}
+        {compact && (pendingRequests > 0 || visibleAttention.length > 0) && <section aria-label={pendingInChat ? 'Pending' : 'Needs you'}><Rows>
+          {pendingRequests > 0 && <Row title={<StateMark state="needs" whole>{`${pendingRequests} ${pendingRequests === 1 ? 'request needs' : 'requests need'} your reply`}</StateMark>}
+            control={<Button variant="outline" size="sm" onClick={onChat}>Open Chat</Button>} />}
+          {visibleAttention.map(waitingRow)}
+        </Rows></section>}
+        {!compact && pendingRequests > 0 && <ListRow title={`${pendingRequests} ${pendingRequests === 1 ? 'request needs' : 'requests need'} your reply`}
           trail={<Button variant="outline" size="sm" onClick={onChat}>Open Chat</Button>} />}
-        {visibleAttention.length > 0 && (
+        {!compact && visibleAttention.length > 0 && (
           <Section level="heading" title={pendingInChat ? "Pending" : "Needs you"} inset="row" className="mt-0">
             <ListRows>
               {visibleAttention.map((row, index) => row.kind === 'request' && pendingInChat ? <ListRow key={`pending-${index}`}
@@ -201,7 +221,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
               ) : <ListRow key={`${row.kind}-${index}`} title={words(row.title)}
                 subtitle={row.kind === 'publication' && findingsWait && row.reason === reason ? null : row.reason ? words(row.reason) : null} wrapSubtitle
                 trail={attentionAction(row) && <Button variant="outline" size="sm" title={row.kind === 'findings' ? 'You or the reviewer can resolve this wait in Findings.' : undefined} onClick={attentionAction(row)}>
-                  {row.kind === 'publication' || row.kind === 'findings' ? 'Open findings' : row.kind === 'stranded' ? 'Open task' : row.kind === 'board' ? 'Open Board' : row.kind === 'seat' ? 'Open conversation' : row.kind === 'needs-seat' ? 'Seat an agent' : 'Open Run'}
+                  {actionWords(row)}
                 </Button>} />)}
             </ListRows>
           </Section>

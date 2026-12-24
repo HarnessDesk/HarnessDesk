@@ -61,6 +61,7 @@ import { openExternal } from '../lib/desktop'
 import { canPlace, forgetMissing, fromStored, MAX_TILES, placeTile, removeTile, wouldReplace as modelWouldReplace, type SideBySideState } from '../lib/side-by-side'
 import { budgetMeterWords, formatMeterUsd, intakeStopWords, openTriggerWaits, originHoverWords, originSubject } from '../lib/intake'
 import { runOrigin } from '../lib/run-origin'
+import { stepName } from '../lib/flow-model'
 import { PaneProvider, usePane, useSnapshot, useStore } from '../state/context'
 import { useNeedsYouAnswers } from '../state/needs-you'
 import type { AppSnapshot } from '../state/snapshot'
@@ -88,6 +89,7 @@ import {
   PlusIcon,
   PullRequestIcon,
   ShieldOffIcon,
+  ArrowLeftIcon,
 } from './Icons'
 import { AddMember } from './AddMember'
 import { MemberHoverCard, type SeatFaceIdentity, type MemberCardFacts } from './AgentCards'
@@ -116,7 +118,7 @@ import { FlowRunStatus } from './FlowRunStatus'
 import { RetryCheck } from './RetryCheck'
 import { WindowControls } from './WindowControls'
 import {
-  ListRow, ListRows, SeatList,
+  ListRow, ListRows, SeatList, StateMark,
   ToolBody,
   ToolBodyControls,
   ToolSection,
@@ -726,7 +728,7 @@ export const TeamRoomPane = ({
   const seatFaces = useMemo(() => new Map(seats.map(seat => {
     const runtime = snapshot.runtimes.find(one => one.id === seat.record.session.runtime)
     const brand = runtime ? brandForRuntime(runtime) : null
-    return [seat.record.id, brand ? <BrandMark brand={brand} size={13} /> : <AgentIcon />]
+    return [seat.record.id, brand ? <BrandMark brand={brand} size={16} /> : <AgentIcon size={16} />]
   })), [seats, snapshot.runtimes])
   const waitingSeats = useMemo(() => new Set(seats
     .filter(seat => snapshot.approvals.some(approval => approval.key === seat.key))
@@ -1204,9 +1206,11 @@ export const TeamRoomPane = ({
     const brand = member?.brand ?? (runtimeInfo ? brandForRuntime(runtimeInfo) : null)
     return {
       id: seat.record.id, selected: open === key, name,
-      detail: missingRuntime ? RUNTIME_NOT_ADDED : model && model !== name ? model : runtimeName !== name ? runtimeName ?? '' : '',
+      // What it is here for, unless its name already says so; then what it runs on. The rest is in `context` and on its card.
+      detail: missingRuntime ? RUNTIME_NOT_ADDED : [seat.role && stepName(sanitizeText(seat.role)), model, runtimeName]
+        .find(one => one && !name.toLowerCase().startsWith(one.toLowerCase())) ?? '',
       wrapDetail: missingRuntime,
-      mark: <MemberCard entry={member ?? null} side="bottom">{brand ? <BrandMark brand={brand} size={20} /> : <AgentIcon size={20} />}</MemberCard>,
+      mark: <MemberCard entry={member ?? null} side="bottom">{brand ? <BrandMark brand={brand} size={16} /> : <AgentIcon size={16} />}</MemberCard>,
       context: nickname + ' · ' + (member ? [snapshot.runtimes.find(info => info.id === member.peer.runtime)?.presentation.name ?? 'Agent', model, member.ceiling ? seatCeilingWords(member.ceiling.ceiling) : null].filter(Boolean).join(' · ') + [
         !member.canUseBoard ? 'cannot take jobs — tools not reachable' : member.peer.inbound !== 'accept'
           ? member.peer.inbound === 'hold' ? 'messages held' : 'messages refused' : member.onTask ? `#${member.onTask.id} ${member.onTask.title}`
@@ -1248,9 +1252,11 @@ export const TeamRoomPane = ({
   const sourceSubject = originStatus && originSubject(originStatus)
   const triggerState = triggerControl.view && (triggerControl.view.armed && triggerControl.prefs?.paused ? 'Paused'
     : ({ armed: 'Armed', off: 'Off', changed: 'Changed', refused: 'Refused', paused: 'Paused' } as const)[triggerControl.view.state])
+  const runWord = detailsRun ? recorded ? 'Recorded' : runState?.label ?? detailState ?? 'Recorded' : 'No Run'
+  // The page says what waits; the column names the state and keeps the reason on hover.
+  const waits = attention && sanitizeText(attention.kind === 'request' ? attention.item.summary : attention.reason ?? attention.title)
   useWorkDetails(mainOwner, <ToolBody>
-    <ToolSection label="Run" fold defaultOpen value={detailsRun ? recorded ? 'Recorded' : runState?.label ?? detailState : 'No Run'}>
-      {attention && <ToolProse>{sanitizeText(attention.kind === 'request' ? attention.item.summary : attention.reason ?? attention.title)}</ToolProse>}
+    <ToolSection label="Run" fold defaultOpen value={<StateMark>{runWord}</StateMark>} valueTitle={waits ? `${runWord}: ${waits}` : runWord}>
       <TeamRunFacts input={detailsInput} number={detailsRun ? runs.findIndex(one => one.id === detailsRun.id) + 1 : 0}
         chooser={runChooser} at={detailsAt}
         continuesNumber={detailsRun?.continues ? runs.findIndex(one => one.id === detailsRun.continues) + 1 || undefined : undefined}
@@ -1281,8 +1287,8 @@ export const TeamRoomPane = ({
   </ToolBody>, Boolean(mainOwner))
 
   useTopBarView(mainOwner, {
-    view: { label: open === 'side-by-side' ? 'Split' : 'Chat', content: close => <Menu close={close}>
-      <MenuItem label="Chat" selected={open === 'room'} onSelect={() => { show('room'); close() }} />
+    view: { label: open === 'side-by-side' ? 'Split' : 'Together', content: close => <Menu close={close}>
+      <MenuItem label="Together" selected={open === 'room'} onSelect={() => { show('room'); close() }} />
       <MenuItem label="Split" selected={open === 'side-by-side'}
         disabled={record ? RECORD_REASON : roster.length === 0 ? 'There are no conversations to watch' : false}
         onSelect={() => { if (open !== 'side-by-side') toggleSideBySide(); close() }} />
@@ -1354,7 +1360,6 @@ export const TeamRoomPane = ({
               onFindings={goal ? () => show('findings') : undefined}
               runReason={flowExecution?.state === 'stalled' ? null : flowExecution?.reason}
               runRules={flowExecution?.document.flow.rules}
-              faceTints={new Map(seats.map(seat => [seat.record.id, runtimeTint(snapshot.runtimes.find(info => info.id === seat.record.session.runtime))]))}
               runtimeNames={new Map(seats.flatMap(seat => {
                 const runtime = snapshot.runtimes.find(one => one.id === seat.record.session.runtime)
                 const model = liveSeatModel(seat)
@@ -1364,7 +1369,7 @@ export const TeamRoomPane = ({
               }))}
               timeline={overviewTimeline}
               onStop={!record && flowExecution ? () => setStoppingRun(flowExecution.id) : undefined}
-              statusLine={(now, includeRunReason) => <RoomLiveLine members={roster} snapshot={snapshot} now={now} triggerStatus={originStatus} flowExecution={flowExecution} needsYou={needsYou} room={room} includeRunReason={includeRunReason && flowExecution?.state !== 'stalled'} stoppingSessions={stoppingSessions} />}
+              statusLine={(now, includeRunReason) => <RoomLiveLine members={roster} snapshot={snapshot} now={now} triggerStatus={originStatus} flowExecution={flowExecution} needsYou={needsYou} room={room} includeRunReason={includeRunReason && flowExecution?.state !== 'stalled'} stoppingSessions={stoppingSessions} suppressWorking={Boolean(timelineRun)} />}
               onOpen={id => { const seat = seats.find(one => one.record.id === id); if (seat) show(seat.key) }} />
   )
 
@@ -1390,7 +1395,7 @@ export const TeamRoomPane = ({
       {workOpen && runs.length > 1 && <PaneColumn inset="reading"><NativeSelect aria-label="Choose a Run" value={timelineRun?.id ?? ''} onChange={event => setChosenRun(event.target.value)}>
         {runs.map((one, index) => <option key={one.id} value={one.id}>Run {index + 1}</option>)}
       </NativeSelect></PaneColumn>}
-      {(open === 'runs' || open === 'receipt') && <PaneColumn inset="reading"><Button variant="link" size="sm" onClick={() => show('overview')}>Back to Work</Button></PaneColumn>}
+      {(open === 'runs' || open === 'receipt') && <PaneColumn inset="reading" className={styles.back}><Button variant="muted" size="sm" textEdge="start" aria-label="Back to Work" onClick={() => show('overview')}><ArrowLeftIcon />Work</Button></PaneColumn>}
       {adding && goal ? <AddMember room={room} root={root} onClose={() => setAdding(false)} /> : null}
       {/* Over whichever view is showing, so opening a decision never needs a trip through another tab first. */}
       {comparison?.kind === 'waiting' && pickingComparison === comparison.id && <PersonStepDialog key={comparison.id}
@@ -1423,7 +1428,7 @@ export const TeamRoomPane = ({
           {open === 'receipt' ? (
             // Its own scroll box, as the Runs and Overview tabs have: the body
             // clips, so a receipt taller than the pane lost its last lines.
-            <Page width="reading" fill scroll>
+            <Page width="wide" fill scroll>
               {goal?.receipt ? (
                 <>
                   <GoalReceiptCost receipt={goal.receipt}>
@@ -2003,6 +2008,18 @@ export const BudgetFooter = ({ state, now }: { readonly state: TriggerBudgetStat
   )
 }
 
+/** The marks over an empty chat: enough to say who, never a second roster. */
+const MARKS_SHOWN = 4
+
+const nameOfMember = (member: Member): string => member.peer.nickname || member.displayName || 'Agent'
+
+/** Who reads a message written to the whole Team, by name while the names fit in a sentence. */
+const readersLine = (names: readonly string[]): string =>
+  names.length === 1 ? `${names[0]} reads what you write here.`
+    : names.length === 2 ? `${names[0]} and ${names[1]} both read what you write here.`
+      : names.length === 3 ? `${names[0]}, ${names[1]} and ${names[2]} all read what you write here.`
+        : `All ${names.length} agents read what you write here.`
+
 const Room = ({
   onOpenCard,
   onMessaging,
@@ -2280,10 +2297,17 @@ const Room = ({
               </Button>
             </Text>}
             {entries.length === 0 ? !pendingApproval && (
-              <EmptyState
-                variant="inline" align="start"
-                title={messaging ? <span title="The agents in this room can message each other and you. Signals — a claim, a completion — land here too.">Nothing said yet</span> : 'Nothing said yet. Board-only: agents may claim and signal, but not message. Turn messaging back on in Send to.'}
-              />
+              /* Everyone: what a Seat holds or refuses is another agent's message, never the person's. */
+              messaging && members.length > 0
+                ? <EmptyState
+                    marks={members.slice(0, MARKS_SHOWN).map(one => one.brand ? <BrandMark key={one.key} brand={one.brand} size={24} /> : <AgentIcon key={one.key} size={24} />)}
+                    title={members.length === 1 ? `Talk to ${nameOfMember(members[0]!)}` : 'Talk to the whole Team'}
+                    description={readersLine(members.map(nameOfMember))}
+                  />
+                : <EmptyState
+                    variant="inline" align="start"
+                    title={messaging ? 'Nothing said yet' : 'Nothing said yet. Board-only: agents may claim and signal, but not message. Turn messaging back on in Send to.'}
+                  />
             ) : (
               <ChannelStream
                 onOpenCard={onOpenCard}

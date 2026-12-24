@@ -88,7 +88,7 @@ test('native Agents opens initially folded sources before verifying the shadowed
   assert.equal(open, true, 'repeating the scene keeps an already open source disclosure open')
 })
 
-for (const initialLayout of ['Chat', 'Split']) test(`native room chooses Split from the current ${initialLayout} body control`, async () => {
+for (const initialLayout of ['Together', 'Split']) test(`native room chooses Split from the current ${initialLayout} body control`, async () => {
   const from = shoot.indexOf('    room: { leaveOverlay: true,')
   const to = shoot.indexOf('    /**\n     * Creating a Goal', from)
   assert.ok(from >= 0 && to > from)
@@ -103,7 +103,7 @@ for (const initialLayout of ['Chat', 'Split']) test(`native room chooses Split f
       if (selector.includes('[data-slot="page-options"]') && selector.includes(`[aria-label="${layout}"]`)) return chat ? visible : null
       return null
     },
-    querySelectorAll: selector => selector === '[role="menuitemradio"]' && menu ? ['Chat', 'Split'].map(textContent => ({ textContent })) : [],
+    querySelectorAll: selector => selector === '[role="menuitemradio"]' && menu ? ['Together', 'Split'].map(textContent => ({ textContent })) : [],
   }
   const fixtureStore = { openTeamRoom: () => {} }
   const cdp = { eval: async expression => new Function('document', 'fixtureStore', 'getComputedStyle', `return ${expression}`)(document, fixtureStore, () => ({ visibility: 'visible' })) }

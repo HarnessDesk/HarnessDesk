@@ -491,7 +491,7 @@ export const FrameWall = () => {
         }
         Object.assign(snapshot, { goals: new Map(snapshot.goals).set(goal.goal.id, { ...goal, members: [member] }),
           flowExecutions: new Map([[run.id, { ...run, rounds: [{ ...run.rounds[0]!, n: 1, role: 'researcher', seats: [member.id], cards: [2] }],
-            findings: { version: 1, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [], idleRounds: 0, progress: [], series: [], stopped: null, extraRound: null, overrides: [], lastDecision: null } }]]) })
+            findings: { version: 1, budget: { rounds: 7, withoutProgress: 2 }, closedRounds: [], idleRounds: 0, progress: [], series: [], stopped: null, extraRound: null, overrides: [], lastDecision: null } }]]) })
       }
       const request = next.transport.request.bind(next.transport)
       next.transport.request = (async (method, params) => {

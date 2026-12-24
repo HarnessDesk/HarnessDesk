@@ -3,19 +3,20 @@ import { applyPageFrameActions } from './frame-page-actions'
 import { applyLeftColumnActions } from './left-column-actions'
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`final Flow step selection uses a neutral outline in ${theme}`, async ({ page }) => {
+  test(`final Flow step selection uses a neutral edge in ${theme}`, async ({ page }) => {
     await page.goto(`/preview.html?frame-wall=team-run-recorded&theme=${theme}`)
     await applyPageFrameActions(page, { tab: 'run', viewChoice: 'Flow' })
-    await page.locator('.react-flow__node').first().click()
-    const card = page.locator('[data-slot="flow-step"][data-selected] > [data-slot="card"]:not([data-behind])')
+    // A finished step: the one at work keeps its own frame when it is chosen.
+    await page.locator('[data-slot="flow-step"][data-state="done"] [data-slot="flow-step-surface"]').first().click()
+    const card = page.locator('[data-slot="flow-step"][data-selected] [data-slot="flow-step-surface"]')
     await expect(card).toBeVisible()
     expect(await card.evaluate(element => {
       const probe = document.createElement('div')
-      probe.style.color = 'var(--hd-border-strong)'
+      probe.style.color = 'var(--hd-foreground)'
       document.body.append(probe)
       const ink = getComputedStyle(probe).color
       probe.remove()
-      return getComputedStyle(element).outlineColor === ink
+      return getComputedStyle(element).borderTopColor === ink
     })).toBe(true)
   })
 

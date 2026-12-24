@@ -147,9 +147,9 @@ const TeamsList = ({onNew,onChooseFolder}: TeamsPageProps) => {
   void store.openTeamRoom(row.id)
  }
  const say=(row:TeamListRow):RowWords=>text.get(row.id) ?? rowWords(row)
- const faces=(row:TeamListRow)=>row.seats.length ? <AvatarStack size="stack" overlap={false} aria-label={`${row.seats.length} ${row.seats.length === 1 ? 'seat' : 'seats'}`} members={row.seats.map((seat,index)=>{
+ const faces=(row:TeamListRow)=>row.seats.length ? <AvatarStack marksOnly size="stack" overlap={false} aria-label={`${row.seats.length} ${row.seats.length === 1 ? 'seat' : 'seats'}`} members={row.seats.map((seat,index)=>{
   const runtime=marks.get(row.id)?.get(seat.seat)
-  return {id:seat.seat,name:say(row).seats[index] ?? plain(seat.name),tint:runtime?runtimeTint(runtime):'blue',mark:runtime?<RuntimeMark runtime={runtime}/>:<AgentIcon/>}
+  return {id:seat.seat,name:say(row).seats[index] ?? plain(seat.name),mark:runtime?<RuntimeMark runtime={runtime} size={16}/>:<AgentIcon size={16}/>}
  })}/>:undefined
  const card=(item:ReturnType<typeof teamBoardItem>)=><TeamsBoardCard key={item.row.id} id={item.row.id}
   title={plain(item.title)} brief={say(item.row).sentence} summary={item.column==='needs-you'?item.status:plain(item.summary)}
@@ -178,9 +178,9 @@ const TeamsList = ({onNew,onChooseFolder}: TeamsPageProps) => {
    {!canCreate && <Note>Choose a project folder to start a Team.</Note>}
    {matching.length===0 && <Text role="meta">No Teams match this search and project.</Text>}
    <TeamsBoard>
-    <TeamsBoardColumn label="Needs you" tone="warning" count={columns['needs-you'].length}>{columns['needs-you'].map(card)}</TeamsBoardColumn>
-    <TeamsBoardColumn label="Working" tone="brand" count={columns.working.length}>{columns.working.map(card)}</TeamsBoardColumn>
-    <TeamsBoardColumn label="Ready to wrap" tone="success" count={columns.ready.length}>
+    <TeamsBoardColumn label="Needs you" count={columns['needs-you'].length}>{columns['needs-you'].map(card)}</TeamsBoardColumn>
+    <TeamsBoardColumn label="Working" count={columns.working.length}>{columns.working.map(card)}</TeamsBoardColumn>
+    <TeamsBoardColumn label="Ready to wrap" count={columns.ready.length}>
      {columns.ready.map(card)}
      {wrappedItems.length>0 && <TeamsBoardWrapped count={wrappedItems.length} open={expanded} toggle={()=>setExpanded(value=>!value)}>{wrappedItems.map(card)}</TeamsBoardWrapped>}
     </TeamsBoardColumn>

@@ -62,7 +62,7 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
    : input.goal?.goal.state==='wrapping' || row.state==='wrapping' ? 'Wrapping'
     : row.ready ? row.detail ?? (input.execution?'Run complete':'Work complete')
      : row.state==='stopping' ? 'Stopping'
-      : working ? [!input.execution && run?.role ? stepName(run.role) : null,run?.round ? (input.execution ? roundWords(input.execution,run.round) : `Round ${run.round}`).toLowerCase() : null,
+      : working ? [!input.execution && run?.role ? stepName(run.role) : null,run?.round ? input.execution ? roundWords(input.execution,run.round) : `Round ${run.round}` : null,
         `${working.name} · ${working.doing!.replace(/\S+\/(?=[^/\s]+(?:\s|$))/g,'')}`].filter(Boolean).join(' · ')
        : row.detail ?? 'Waiting for work'
  let path:TeamPathSegment[]=[]

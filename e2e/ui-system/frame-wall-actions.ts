@@ -79,7 +79,13 @@ export const openWallDestination = async (page: Page, destination: WallActions):
     await expect(page.getByRole('tablist', { name: 'Team views', exact: true })).toBeVisible()
     await expect(page.locator('[data-slot="top-bar"]:visible [role="tab"]')).toHaveCount(0)
   }
-  if (destination.popup) await page.getByRole('button', { name: destination.popup, exact: true }).click()
+  if (destination.popup) {
+    const trigger = page.getByRole('button', { name: destination.popup, exact: true })
+    // A row can keep its ⋯ until the pointer is on it, so the pointer goes to the row first, as a person's does.
+    const row = page.locator('[data-slot="list-row"]:visible').filter({ has: trigger })
+    if (await row.count() > 0) await row.first().hover()
+    await trigger.click()
+  }
 }
 
 export interface WallActions { readonly composerAdd?: boolean }

@@ -115,7 +115,7 @@ export const siteRun = (kind: 'review' | 'race'): RunTimelineInput => {
       { id: 'approved', on: 'review', when: { every: ['approve'] }, then: { role: 'person', title: titles[4]! } },
     ] }
   const rounds = steps.map(([role, cards], index) => ({ n: index + 1, role, cards: [...cards], seats: role === 'person' ? [] : cards.map(id => `seat-${id}`),
-    evidence: [], state: role === 'person' ? 'running' as const : 'closed' as const, cause: index === 0 ? 'seed' : race ? ['attempts', 'picked'][index - 1]! : ['written', 'changes', 'fixed', 'approved'][index - 1]! }))
+    evidence: [], state: role === 'person' ? 'running' as const : 'closed' as const, cause: index === 0 ? 'seed' : `after:${index}:${(race ? ['attempts', 'picked'] : ['written', 'changes', 'fixed', 'approved'])[index - 1]!}` }))
   const execution = { ...base.execution, id: `site-${kind}`, goal: 'site-team', startedAt: start, brief: null, rounds,
     document: { format: 'agents' as const, flow }, operations: rounds.flatMap(round => round.seats.map((seat, i) => ({ key: seat, kind: 'seat' as const, card: round.cards[i]!, seat, state: 'finished' as const }))) }
   const cards: Intent[] = rounds.flatMap(round => round.cards.map(id => ({ id, role: round.role, title: titles[id - 1]!, files: [], dependsOn: [],

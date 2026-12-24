@@ -44,6 +44,13 @@ it('keeps one bar height for a window header', () => {
   expect(container.querySelector('header')?.className).not.toContain('h-(--hd-space-12)')
 })
 
+it('stands on the page’s own ground when it is one tab of a page', () => {
+  act(() => root.render(<ToolPane variant="integrated" ground="page" />))
+  expect(container.querySelector('section')?.className).toContain('bg-(--hd-background)')
+  act(() => root.render(<ToolPane variant="integrated" />))
+  expect(container.querySelector('section')?.className).toContain('bg-(--hd-card)')
+})
+
 it('owns the integrated pane frame and the window-corner header', () => {
   act(() => root.render(
     <ToolPane variant="integrated">

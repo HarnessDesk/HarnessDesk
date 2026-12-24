@@ -116,6 +116,7 @@ it("a Seat whose conversation was not kept refuses every row once; an open Seat'
   expect(row('Open conversation').title).toBe('Conversation not kept')
   expect(row('Open conversation').getAttribute('aria-disabled')).toBe('true')
   act(() => root.render(<SeatList rows={[seat({ state: 'Idle', watchRefusal: 'No tile is free; unpin one first' })]} />))
+  openSeatMenu()
   expect(notes()).toHaveLength(0)
   expect(row('Watch beside').querySelector('[data-menu-hint]')?.textContent).toBe('No tile is free; unpin one first')
   expect(row('Message').hasAttribute('data-disabled')).toBe(false)

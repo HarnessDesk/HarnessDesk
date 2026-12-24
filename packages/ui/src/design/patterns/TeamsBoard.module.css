@@ -12,11 +12,7 @@
  margin-top: var(--hd-space-1);
 }
 .column { flex: 1 1 0; }
-.column:has(> [data-slot='board-column-content']:empty) {
- flex: 0 0 9em;
- min-height: 0;
-}
-.column > [data-slot='board-column-content']:empty { display: none; }
+.column[data-bare] { flex: none; }
 .cards { display: flex; flex-direction: column; gap: var(--hd-space-2); }
 .cards[hidden] { display: none; }
 
@@ -28,8 +24,13 @@
  overflow: hidden;
  overflow-wrap: anywhere;
 }
-.status { display: inline-flex; align-items: center; gap: var(--hd-space-1-5); }
-.path { margin-block: var(--hd-space-1); }
+.detail { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.status { display: flex; align-items: center; gap: var(--hd-space-1-5); min-width: 0; }
+.reason { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.progress, .facts { margin-top: var(--hd-space-1); }
+/* The faces and the path keep their places; where the card is narrow the project's name gives way. */
+.progress { display: flex; flex: 1; align-items: center; gap: var(--hd-space-3); min-width: min-content; }
+.path { flex: 0 1 calc(var(--hd-space-6) * 4); min-width: var(--hd-space-10); }
 .facts { display: flex; align-items: center; justify-content: end; gap: var(--hd-space-1); margin-inline-start: auto; min-width: 0; }
 .facts > :last-child { flex-shrink: 0; }
 .project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -38,5 +39,5 @@
 .wrapped svg[data-open] { transform: none; }
 /* A fixed set of states must stay in reading order, never become two plus one. */
 @container teams-board (max-width: 760px) {
- .column, .column:has(> [data-slot='board-column-content']:empty) { flex: 0 0 100%; }
+ .column, .column[data-bare] { flex: 0 0 100%; }
 }

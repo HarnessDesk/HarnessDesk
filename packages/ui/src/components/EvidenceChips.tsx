@@ -67,6 +67,7 @@ export const EvidenceChips = ({
       <Button
         variant="ghost"
         size="inline"
+        edgePlate="line"
         data-board-row=""
         className="flex min-w-0 max-w-full basis-full shrink items-center justify-start"
         aria-label={`What the desk observed on #${id}: ${summary.label}`}

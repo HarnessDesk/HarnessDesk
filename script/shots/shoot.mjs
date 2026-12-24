@@ -1542,8 +1542,8 @@ rules:
       // Opening a Team restores its selected page; explicitly choose Chat
       // through its body tab and Chat's body layout choice for this scene.
       if (!await press({ selector: '[data-slot="workbench-main"] [role="tab"][data-team-page="room"]' }, { stable: true })) throw new Error('room: Chat is not reachable')
-      await waitForSnapshot(() => cdp.eval(`Boolean(document.querySelector('[data-slot="workbench-main"] [data-slot="page-options"] button:is([aria-label="Chat"], [aria-label="Split"])'))`), Boolean)
-      if (!await press({ selector: '[data-slot="workbench-main"] [data-slot="page-options"] button:is([aria-label="Chat"], [aria-label="Split"])' }, { stable: true })) throw new Error('room: Chat layout choice is not reachable')
+      await waitForSnapshot(() => cdp.eval(`Boolean(document.querySelector('[data-slot="workbench-main"] [data-slot="page-options"] button:is([aria-label="Together"], [aria-label="Split"])'))`), Boolean)
+      if (!await press({ selector: '[data-slot="workbench-main"] [data-slot="page-options"] button:is([aria-label="Together"], [aria-label="Split"])' }, { stable: true })) throw new Error('room: Chat layout choice is not reachable')
       await waitForSnapshot(() => cdp.eval(`[...document.querySelectorAll('[role="menuitemradio"]')].some(one => one.textContent.trim() === 'Split')`), Boolean).catch(async (error) => {
           const controls = await cdp.json(`(() => ({
             bars: [...document.querySelectorAll('[data-slot="top-bar"]')].map(bar => ({ text: bar.innerText, height: bar.getBoundingClientRect().height, hidden: Boolean(bar.closest('[inert], [aria-hidden="true"]')) })),

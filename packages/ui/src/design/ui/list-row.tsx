@@ -31,7 +31,8 @@ import { ChipLook } from './tone'
  * the description and any metadata follow beneath it at full width. Faces
  * centre on that heading, rather than the combined heading and description.
  * This supports narrow panes whose
- * remaining text column cannot hold a readable sentence.
+ * remaining text column cannot hold a readable sentence. On a small row the
+ * lead is one 16px icon, so the words keep the name's own left edge.
  */
 
 /* `title` is omitted from the div's own props before being re-declared. It is
@@ -55,8 +56,12 @@ type ListRowProps = Omit<React.ComponentProps<'div'>, 'title'> & {
    * In below layout the trail precedes the description and metadata in DOM,
    * reading and keyboard order. Use a div row for focusable slot controls;
    * a button row must not contain another interactive control.
+   *
+   * `inline` puts a short detail on the title's own line. The name keeps its
+   * width and the detail gives way first, so it suits a fact that may be cut;
+   * a sentence that has to arrive whole stays in the column.
    */
-  subtitleLayout?: 'column' | 'below'
+  subtitleLayout?: 'column' | 'below' | 'inline'
   /** The reading: a figure, a chip, a `Delta`, a menu. */
   trail?: React.ReactNode
   /** With subtitleLayout="below", facts share the heading when they fit, otherwise use a full row. */
@@ -133,6 +138,7 @@ const ListRow = ({
   ...props
 }: ListRowProps) => {
   const below = subtitleLayout === 'below'
+  const inline = subtitleLayout === 'inline'
   const adaptive = below && headingFacts != null
   const headingRef = useRef<HTMLDivElement>(null)
   const [factsBelow, setFactsBelow] = useState(false)
@@ -209,8 +215,10 @@ const ListRow = ({
       {...(wrapSubtitle ? { 'data-wrap-subtitle': '' } : {})}
       className={cn(
         'min-w-0 text-(--hd-muted-foreground)',
-        size === 'sm' ? 'text-xs' : 'mt-(--hd-table-line-gap)',
+        size === 'sm' ? 'text-xs' : !inline && 'mt-(--hd-table-line-gap)',
+        inline && 'flex-[1_999_auto]',
         below && size === 'sm' && 'mt-(--hd-table-line-gap)',
+        below && size === 'sm' && lead != null && 'ps-(--hd-space-6)',
         size === 'default' && (wrapSubtitle ? 'text-(length:--hd-table-sentence-size)' : 'text-(length:--hd-table-fact-size)'),
         wrapSubtitle ? 'whitespace-normal [overflow-wrap:normal]' : 'truncate',
         density === 'compact' && 'leading-(--hd-line-xs)',
@@ -228,7 +236,7 @@ const ListRow = ({
     data-hd-table={density}
     data-size={size}
     {...(endInset === 'none' ? { 'data-end-inset': 'none' } : {})}
-    {...(below ? { 'data-subtitle-layout': 'below' } : {})}
+    {...(below || inline ? { 'data-subtitle-layout': subtitleLayout } : {})}
     {...(as === 'button' ? { type: 'button' as const } : {})}
     /* `aria-current` rather than a class alone: a screen reader moving down a
        roster is told which conversation is open, which is the whole reason the
@@ -292,7 +300,7 @@ const ListRow = ({
       </span>
     )}
     {mark != null && <span data-slot="list-row-mark" className={cn('inline-flex w-2 shrink-0 items-center justify-center', size === 'sm' ? 'h-(--hd-line-sm)' : 'h-(--hd-line)')}>{mark}</span>}
-    <div data-slot="list-row-content" className="min-w-0 flex-1">
+    <div data-slot="list-row-content" className={cn('min-w-0 flex-1', inline && 'flex items-baseline gap-(--hd-space-2)')}>
       <div
         data-slot="list-row-title"
         {...(wrapTitle ? { 'data-wrap-title': '' } : {})}
@@ -304,6 +312,7 @@ const ListRow = ({
         data-role={size === 'sm' ? 'navigation' : density === 'compact' ? 'row' : 'subject'}
         className={cn(
           wrapTitle ? 'whitespace-normal [overflow-wrap:anywhere]' : 'truncate',
+          inline && 'min-w-0',
           size === 'sm'
             ? 'text-sm leading-(--hd-line-sm) font-normal'
             : 'text-(length:--hd-table-name-size) leading-(--hd-line) font-medium',
@@ -358,15 +367,10 @@ const ListRow = ({
  * of the label above them. A panel list draws no hairline between its rows:
  * a card's groups are told apart by their labels and the air above them, and
  * a rule only between rows of a two-row group, from border to border, read as
- * the card's edge reaching in. Every row keeps the same air above and below
- * its words: the trail's 28px control sits inside the row's padding instead
- * of setting a one-line row's height, so a one-line row and a two-line row
- * leave the same 8px. On the rail that air is what makes a one-line row
- * `--hd-panel-row-h`, the height of every other row in a card (`DockPanel`).
- *
- * It is meant for `sm` rows, which are the only rows it re-pads. A default
- * row in a panel list keeps its own table-edge padding and height and only
- * loses the rule between rows, as every list in a card does.
+ * the card's edge reaching in. Every one-line row is `--hd-panel-row-h` tall,
+ * the height of every other row in a card (`DockPanel`), and they stand on
+ * that pitch with no gap, as the facts above them do: the trail's 28px
+ * control sits inside the row's padding instead of setting its height.
  */
 const ListRows = ({
   className,
@@ -379,8 +383,8 @@ const ListRows = ({
     {...(surface === 'panel' ? { 'data-surface': 'panel' } : {})}
     className={cn(
       'flex flex-col',
-      size === 'sm' || surface === 'panel' ? 'gap-0.5' : 'divide-y divide-(--hd-card-divider,var(--hd-border))',
-      surface === 'panel' && '[&>[data-slot=list-row][data-size=sm]]:mx-(--hd-space-1) [&>[data-slot=list-row][data-size=sm]]:px-(--hd-space-2) [&>[data-slot=list-row][data-size=sm]]:py-(--hd-space-2) [&>[data-slot=list-row][data-size=sm]_[data-slot=list-row-trail]]:-my-1',
+      surface === 'panel' ? undefined : size === 'sm' ? 'gap-0.5' : 'divide-y divide-(--hd-card-divider,var(--hd-border))',
+      surface === 'panel' && '[&>[data-slot=list-row][data-size=sm]]:mx-(--hd-space-1) [&>[data-slot=list-row][data-size=sm]]:px-(--hd-space-2) [&>[data-slot=list-row][data-size=sm]]:py-(--hd-space-1) [&>[data-slot=list-row][data-size=sm]_[data-slot=list-row-trail]]:-my-1',
       className,
     )}
     {...props}

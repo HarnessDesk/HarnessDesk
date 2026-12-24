@@ -7,9 +7,10 @@ import { COLLECT, textReasons } from '../../script/shots/audit.mjs'
 const advance = (page: Page, scene: string) => page.evaluate(scene => window.dispatchEvent(new CustomEvent('flow-overlay-scene', { detail: scene })), scene)
 const graph = (page: Page) => page.locator('#flow-overlay-live [data-slot="flow-graph"]')
 const state = (page: Page, step: string) => graph(page).locator(`[data-slot="flow-step"][data-step="${step}"]`)
-const activity = (page: Page, step: string) => state(page, step).locator('..').locator('[data-slot="flow-doing"]')
+/** The card's one line: its state, then how far along it is or how long it took. */
+const standing = (page: Page, step: string) => state(page, step).locator('[data-slot="state-mark"]')
 const choose = (page: Page, name: 'Timeline' | 'Flow') => selectRunView(page.locator('#flow-overlay-live'), name)
-const frame = async (page: Page, name: string, selector = '#flow-overlay-live [data-slot="flow-canvas"]') => {
+const frame = async (page: Page, name: string, selector = '#flow-overlay-live [data-slot="flow-drawing"]') => {
   const folder = process.env.RUN_FLOW_OVERLAY_FRAMES_DIR
   if (!folder) return
   expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
@@ -28,35 +29,35 @@ for (const theme of ['light', 'dark']) {
     })
     test('live rounds and person answers redraw the open Flow without a reload or a tab switch', async ({ page }) => {
       await expect(state(page, 'fix')).toHaveAttribute('data-state', 'working', { timeout: 5000 })
-      await expect(state(page, 'review').getByRole('img', { name: '2 seats', exact: true })).toBeVisible()
-      const ring = state(page, 'fix').locator('[data-slot="flow-ring"]')
-      await expect(ring).toHaveAttribute('aria-hidden', 'true')
-      const decoration = await ring.evaluate(node => {
-        const carrier = node.getBoundingClientRect(), card = node.parentElement!.getBoundingClientRect()
-        const paint = getComputedStyle(node, '::before'), gap = parseFloat(getComputedStyle(node).getPropertyValue('--hd-space-1'))
-        return { carrier: [carrier.left - card.left, carrier.top - card.top, carrier.right - card.right, carrier.bottom - card.bottom],
-          inset: [paint.left, paint.top, paint.right, paint.bottom].map(Number.parseFloat), gap, animation: paint.animationName }
+      // The step at work is the one with a strong frame. Both parts of it are
+      // drawn on the card, so starting work moves nothing round it.
+      const framed = await state(page, 'fix').locator('[data-slot="flow-step-surface"]').evaluate(node => {
+        const ink = (color: string) => { const probe = document.createElement('i'); probe.style.color = color; node.append(probe); const read = getComputedStyle(probe).color; probe.remove(); return read }
+        const style = getComputedStyle(node), card = node.getBoundingClientRect(), place = node.closest('[data-flow-node]')!.getBoundingClientRect()
+        return { edge: style.borderTopColor === ink('var(--hd-accent-hover)'), band: /inset/.test(style.boxShadow) && /0px 0px 0px 3px/.test(style.boxShadow),
+          moved: [card.left - place.left, card.top - place.top, card.right - place.right, card.bottom - place.bottom] }
       })
-      expect(decoration.carrier).toEqual([0, 0, 0, 0])
-      expect(decoration.inset).toEqual(Array(4).fill(-decoration.gap))
-      expect(decoration.animation).toBe('none')
-      await expect(graph(page)).toContainText('request-changes ×1')
-      await expect(activity(page, 'fix')).toContainText('Edited src/checkout/retry.ts')
-      await expect(state(page, 'fix').locator('[data-slot="card"] [data-slot="text"][data-role="meta"][title="retry.ts"]')).toHaveText('retry.ts')
-      await expect(state(page, 'fix').locator('[data-slot="flow-duration"]')).toHaveText('2m')
+      expect(framed).toEqual({ edge: true, band: true, moved: [0, 0, 0, 0] })
+      for (const id of ['write', 'check', 'review', 'land', 'you'])
+        expect(await state(page, id).locator('[data-slot="flow-step-surface"]').evaluate(el => getComputedStyle(el).boxShadow), id).toBe('none')
+      // Two seats are two marks on the card, and one card behind it.
+      await expect(state(page, 'review').locator('[data-slot="flow-node-mark"] > [aria-hidden="true"]')).toHaveCount(2)
+      await expect(graph(page).locator('[data-flow-node="review"] [data-behind]')).toHaveCount(1)
+      // The way back says why it was taken; a count joins it from the second time on.
+      await expect(graph(page).locator('[data-slot="flow-word"][data-state="travelled"]')).toHaveText('request changes')
+      await expect(standing(page, 'fix')).toHaveText('Working · 2m')
+      await expect(standing(page, 'fix')).toHaveAttribute('title', /Edited src\/checkout\/retry\.ts/)
       for (const id of ['land', 'you']) {
         const future = state(page, id)
-        const card = future.locator('[data-slot="card"]')
         await expect(future).toHaveAttribute('data-state', 'future')
-        await expect(card).toHaveClass(/border-dashed/)
-        await expect(card).not.toHaveClass(/opacity-50/)
-        await expect(future.locator('[data-slot="text"][data-role="row"]')).toHaveAttribute('data-ink', 'secondary')
-        await expect(future.locator('[data-slot="text"][data-role="meta"]')).toHaveAttribute('data-ink', 'muted')
-        expect(await card.evaluate(el => getComputedStyle(el).opacity)).toBe('1')
+        await expect(future.locator('[data-slot="text"][data-role="navigation"]')).toHaveAttribute('data-ink', 'muted')
+        await expect(standing(page, id)).toHaveText('Not started')
+        await expect(standing(page, id)).toHaveAttribute('data-state', 'quiet')
+        // Nobody holds it yet, so it carries no mark; it is quiet, not faded or dashed.
+        await expect(future.locator('[data-slot="flow-node-mark"]')).toHaveCount(0)
+        expect(await future.locator('[data-slot="flow-step-surface"]').evaluate(el => { const style = getComputedStyle(el); return [style.opacity, style.borderTopStyle] })).toEqual(['1', 'solid'])
       }
-      await expect(state(page, 'land').locator('.lucide-square-terminal')).toHaveCount(1)
-      await expect(state(page, 'land').locator('.lucide-check')).toHaveCount(0)
-      await frame(page, `before-${theme}`, '#flow-overlay-blueprint [data-slot="flow-canvas"]')
+      await frame(page, `before-${theme}`, '#flow-overlay-blueprint [data-slot="flow-drawing"]')
       await frame(page, `fix-${theme}`)
       await frame(page, `pane-${theme}`, '#flow-overlay-live')
       for (const [scene, step, expected] of [['check-again', 'check', 'working'], ['review', 'review', 'working'], ['you', 'you', 'waiting'], ['answered', 'you', 'done'], ['evidence-wait', 'you', 'blocked'], ['settled', 'you', 'done'], ['stopped', 'fix', 'stopped']]) {
@@ -64,47 +65,45 @@ for (const theme of ['light', 'dark']) {
         await expect(state(page, step!)).toHaveAttribute('data-state', expected!)
         await expect(page.locator('#flow-overlay-live [data-slot="run-workspace"]')).toHaveAttribute('data-view', 'work')
         await expect(graph(page)).toBeVisible()
-        if (scene === 'answered' || scene === 'evidence-wait') await expect(state(page, 'you')).not.toContainText('Waiting for you')
-        if (scene === 'evidence-wait') await expect(state(page, 'you').locator('[data-slot="flow-state"]')).toHaveText('Waiting')
+        if (scene === 'you') await expect(standing(page, 'you')).toHaveText('Needs you')
+        if (scene === 'answered' || scene === 'evidence-wait') await expect(state(page, 'you')).not.toContainText('Needs you')
+        if (scene === 'evidence-wait') {
+          await expect(standing(page, 'you')).toHaveText(/^Waiting(?: · |$)/)
+          await expect(standing(page, 'you')).toHaveAttribute('title', /Waiting for evidence/)
+        }
         if (scene === 'check-again') await expect(state(page, 'check')).toContainText('×2')
         if (scene === 'review') {
-          await expect(activity(page, 'review')).toContainText('Read src/checkout/retry.ts')
+          await expect(standing(page, 'review')).toHaveAttribute('title', /Read src\/checkout\/retry\.ts/)
           await expect(state(page, 'check')).toContainText('×3')
         }
         await frame(page, `${scene}-${theme}`)
       }
       await expect(graph(page).locator('[data-slot="flow-baton"]')).toHaveCount(0)
-      await expect(graph(page).locator('[data-slot="flow-ring"]')).toHaveCount(0)
-      await expect(graph(page).locator('[data-slot="flow-doing"], path[filter]')).toHaveCount(0)
-      await expect(state(page, 'fix').locator('[data-slot="flow-complete"]')).toHaveCount(0)
-      await expect(state(page, 'fix').locator('[data-slot="flow-duration"]')).toHaveText('2m')
+      await expect(graph(page).locator('[data-slot="state-mark"][data-state="working"]')).toHaveCount(0)
+      await expect(standing(page, 'fix')).toHaveText('Stopped · 2m')
     })
 
-    test('multi-seat marks stay neutral and unframed in both palettes', async ({page}) => {
+    test('the marks of a step with several seats stand bare on one line in both palettes', async ({page}) => {
       await page.evaluate(theme => (window as unknown as {__hdPreview:{store:{setTheme:(theme:string)=>void}}}).__hdPreview.store.setTheme(theme),theme)
       await expect.poll(()=>page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme)).toBe(theme)
       for(const palette of ['harnessdesk','editorial']) {
         await page.evaluate(palette => (window as unknown as {__hdPreview:{store:{setPalette:(palette:string)=>void}}}).__hdPreview.store.setPalette(palette),palette)
         await expect.poll(()=>page.evaluate(()=>document.body.getAttribute('data-hd-palette') ?? 'harnessdesk')).toBe(palette)
-        const mark=state(page,'review').getByRole('img',{name:'2 seats',exact:true})
-        await expect(mark).toHaveCount(1)
-        await expect(mark.locator('.lucide-bot')).toHaveCount(1)
+        const marks=state(page,'review').locator('[data-slot="flow-node-mark"] > span')
+        await expect(marks).toHaveCount(2)
         await expect(state(page,'review').locator('[data-slot="avatar-stack"], [data-slot="icon-tile"]')).toHaveCount(0)
-        expect(await mark.evaluate(el=>{
-          const probe=document.createElement('span');probe.style.color='var(--hd-muted-foreground)';el.append(probe)
-          const ink=getComputedStyle(probe).color;probe.remove()
-          const style=getComputedStyle(el)
-          return {neutral:style.color===ink,background:style.backgroundColor,shadow:style.boxShadow}
-        })).toEqual({neutral:true,background:'rgba(0, 0, 0, 0)',shadow:'none'})
+        const drawn=await marks.evaluateAll(nodes=>nodes.map(el=>{const box=el.getBoundingClientRect(),style=getComputedStyle(el);return {size:[box.width,box.height],top:box.top,background:style.backgroundColor,shadow:style.boxShadow}}))
+        expect(new Set(drawn.map(one=>one.top)).size).toBe(1)
+        for(const one of drawn) expect(one).toMatchObject({size:[16,16],background:'rgba(0, 0, 0, 0)',shadow:'none'})
       }
     })
 
     test('a stopped claim shares Stopping and its frozen time with the Timeline, then becomes Stopped', async ({ page }) => {
       await advance(page, 'stopping')
       await expect(state(page, 'fix')).toHaveAttribute('data-state', 'stopping')
-      await expect(state(page, 'fix')).toContainText('Stopping')
-      await expect(state(page, 'fix').locator('[data-slot="flow-duration"]')).toHaveText('2m')
-      await expect(graph(page).locator('[data-slot="flow-ring"], [data-slot="flow-baton"], [data-slot="flow-doing"]')).toHaveCount(0)
+      await expect(standing(page, 'fix')).toHaveText('Stopping')
+      await expect(graph(page).locator('[data-slot="flow-baton"]')).toHaveCount(0)
+      expect(await state(page, 'fix').locator('[data-slot="flow-step-surface"]').evaluate(el => getComputedStyle(el).boxShadow)).toBe('none')
       await frame(page, `stopping-${theme}`)
       await choose(page, 'Timeline')
       await expect(page.locator('#flow-overlay-live [data-row="card-4-40"]')).toContainText('Stopping')
@@ -112,38 +111,31 @@ for (const theme of ['light', 'dark']) {
       await expect(page.locator('#flow-overlay-live [data-row="card-4-40"]')).toContainText('Stopped')
       await choose(page, 'Flow')
       await expect(state(page, 'fix')).toHaveAttribute('data-state', 'stopped')
-      await expect(state(page, 'fix').locator('[data-slot="flow-duration"]')).toHaveText('2m')
+      await expect(standing(page, 'fix')).toHaveText('Stopped · 2m')
       await page.setViewportSize({ width: 390, height: 900 })
       await advance(page, 'stopping')
       await expect(graph(page).locator('[data-step-row="fix"]')).toContainText('Stopping')
     })
 
-    test('annotations stay on the canvas and Working does not cover a current name', async ({ page }) => {
-      const fits = async () => graph(page).evaluate(root => {
-        const stage = root.querySelector('[data-slot="flow-canvas"]')!.getBoundingClientRect()
-        return [...root.querySelectorAll('[data-slot="flow-doing"], [data-slot="flow-duration"], [data-slot="flow-word"]')].map(el => ({ name: el.textContent, box: el.getBoundingClientRect() }))
-          .filter(({ box }) => box.left < stage.left || box.right > stage.right || box.top < stage.top || box.bottom > stage.bottom)
-          .map(({ name }) => name)
+    test('every word stays on the drawing, clear of the cards and of each other, and a card keeps its state under its name', async ({ page }) => {
+      const read = async () => graph(page).evaluate(root => {
+        const stage = root.querySelector('[data-slot="flow-drawing"]')!.getBoundingClientRect()
+        const boxes = [...root.querySelectorAll('[data-slot="flow-step-surface"], [data-slot="flow-word"]')].map(el => ({ name: el.textContent, box: el.getBoundingClientRect() }))
+        return {
+          outside: boxes.filter(({ box }) => box.left < stage.left || box.right > stage.right || box.top < stage.top || box.bottom > stage.bottom).map(({ name }) => name),
+          collisions: boxes.flatMap(({ name, box: a }, i) => boxes.slice(i + 1).flatMap(({ name: other, box: b }) =>
+            a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom ? [`${name} / ${other}`] : [])),
+          covered: [...root.querySelectorAll('[data-slot="flow-step"]')].flatMap(step => {
+            const name = step.querySelector('[data-slot="text"]')!.getBoundingClientRect(), line = step.querySelector('[data-slot="flow-step-line"]')!.getBoundingClientRect()
+            return name.bottom <= line.top ? [] : [step.getAttribute('data-step')]
+          }),
+        }
       })
-      expect(await fits()).toEqual([])
+      expect(await read()).toEqual({ outside: [], collisions: [], covered: [] })
       await advance(page, 'review')
       await expect(state(page, 'review')).toHaveAttribute('data-state', 'working')
-      await expect(activity(page, 'review')).toContainText('Read src/checkout/retry.ts')
-      const collisions = await graph(page).evaluate(root => {
-        const annotations = [...root.querySelectorAll('[data-slot="flow-doing"], [data-slot="flow-duration"], [data-slot="flow-word"]')]
-        return annotations.flatMap((one, i) => annotations.slice(i + 1).flatMap(two => {
-          const a = one.getBoundingClientRect(), b = two.getBoundingClientRect()
-          return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom ? [`${one.textContent} / ${two.textContent}`] : []
-        }))
-      })
-      expect(collisions).toEqual([])
-      const overlaps = await state(page, 'review').evaluate(root => {
-        const name = root.querySelector('[data-slot="text"]')!.getBoundingClientRect()
-        const chip = root.querySelector('[data-slot="flow-state"]')!.getBoundingClientRect()
-        return name.left < chip.right && chip.left < name.right && name.top < chip.bottom && chip.top < name.bottom
-      })
-      expect(overlaps).toBe(false)
-      expect(await fits()).toEqual([])
+      await expect(standing(page, 'review')).toHaveText('Working · 0 of 2 · ×2')
+      expect(await read()).toEqual({ outside: [], collisions: [], covered: [] })
     })
 
     test('steps and all their timeline rows share selection, including repeated rounds', async ({ page }) => {
@@ -170,7 +162,7 @@ for (const theme of ['light', 'dark']) {
       await expect(state(page, 'review')).toHaveAttribute('data-selected', 'true')
     })
 
-    test('reduced motion stops the baton and ring; the blueprint has no animation', async ({ page }) => {
+    test('reduced motion stops the baton and the spinner; the blueprint has no animation', async ({ page }) => {
       await expect(graph(page).locator('[data-slot="flow-baton"]')).toBeVisible()
       const reduced = await graph(page).evaluate(root => root.getAnimations({ subtree: true }).filter(one => one.playState === 'running').length)
       expect(reduced).toBe(0)

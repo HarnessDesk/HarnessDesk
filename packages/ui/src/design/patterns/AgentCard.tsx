@@ -510,6 +510,10 @@ AgentCard.displayName = 'AgentCard'
  * With `description`, the small face stays beside the name while the prose
  * sits directly under the name, in that same text column. `meta` is the
  * role or other recorded fact beside the name.
+ *
+ * `plain` is the name in a record or a list: the bare 16px mark every Team
+ * row wears, with no plate behind it, and what the member said under the mark
+ * rather than under the name, so a page of answers keeps one left edge.
  */
 export const MemberName = ({
   name,
@@ -517,13 +521,23 @@ export const MemberName = ({
   tint = 'blue',
   meta,
   description,
+  plain = false,
 }: {
   readonly name: string
   readonly mark: ReactNode
   readonly tint?: Tint
   readonly meta?: ReactNode
   readonly description?: ReactNode
-}) => (
+  readonly plain?: boolean
+}) => plain ? (
+  <span data-slot="member-name" data-plain="" className={description == null ? 'inline-flex max-w-full items-center gap-(--hd-space-2) align-bottom whitespace-nowrap' : 'block'}>
+    <span className="inline-flex min-w-0 max-w-full items-center gap-(--hd-space-2)">
+      <span aria-hidden="true" data-slot="member-mark" className="inline-flex size-4 shrink-0 items-center justify-center text-(--hd-muted-foreground)">{mark}</span>
+      <Text role="member" className="min-w-0 truncate">{name}</Text>{meta}
+    </span>
+    {description != null && <span data-slot="member-description" className="mt-(--hd-space-1) block" style={{ overflowWrap: 'anywhere' }}>{description}</span>}
+  </span>
+) : (
   <span data-slot="member-name" className={`inline-flex max-w-full gap-(--hd-space-1) align-bottom ${description == null ? 'items-center whitespace-nowrap' : 'items-start'}`}>
     <IconTile aria-hidden="true" size="xs" shape="face" tint={tint}>
       {mark}

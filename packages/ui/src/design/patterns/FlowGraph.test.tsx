@@ -5,16 +5,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { CeilingLevel, FlowAgentRole, FlowPolicy, FlowPolicyRole, FlowPolicyRule, SeatCeiling } from '@harnessdesk/protocol'
 
+import { flowDrawing } from '../../lib/flow-drawing'
 import { FLOW_CARD_H, FLOW_MARGIN, FLOW_ROW_GAP, flowLayout } from '../../lib/flow-layout'
-import { FLOW_CANVAS_RUN_CARD_HEIGHT } from './FlowCanvas'
 import { flowModel } from '../../lib/flow-model'
 import { FlowGraph, FlowRoleConfiguration } from './FlowGraph'
 import { canvasDOM } from '../../test/flow-canvas-dom'
 
-// The real layout, with its calls counted, so a test can see how often a drawing asks for one.
-vi.mock('../../lib/flow-layout', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../lib/flow-layout')>()
-  return { ...real, flowLayout: vi.fn(real.flowLayout) }
+// The real drawing, with its calls counted, so a test can see how often a page asks for one.
+vi.mock('../../lib/flow-drawing', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../lib/flow-drawing')>()
+  return { ...real, flowDrawing: vi.fn(real.flowDrawing) }
 })
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -64,10 +64,13 @@ const ran = (level: CeilingLevel, hold: SeatCeiling['hold']): SeatCeiling => ({ 
 const draw = async (flow: FlowPolicy, ceilings?: ReadonlyMap<string, SeatCeiling>) => {
   const model = flowModel(flow, ceilings ? { ceilings } : {})
   await act(async () => root.render(<FlowGraph model={model} />))
-  await act(async () => { await vi.waitFor(() => expect(container.querySelector('.react-flow__node')).not.toBeNull()) })
   return model
 }
 const stepsOf = () => [...container.querySelectorAll<HTMLElement>('[data-slot="flow-step"]')]
+const nodeOf = (id: string) => container.querySelector<HTMLElement>(`[data-flow-node="${id}"]`)!
+/** What a card says under its name. */
+const lineOf = (id: string) => container.querySelector<HTMLElement>(`[data-step="${id}"] [data-slot="flow-step-line"]`)!
+const stateOf = (id: string) => lineOf(id).querySelector<HTMLElement>('[data-slot="state-mark"]')
 
 it('draws a card for each step, in the model\'s order, each saying what it is, its name and its one line', async () => {
   await draw(blueprint(), new Map([['write', ran('edit', 'asked')]]))
@@ -92,55 +95,52 @@ it('uses plain neutral canonical kind marks in one stable header slot', async ()
   }
 })
 
-it('scales layout pitch to the rendered card dimensions without a second layout', async () => {
-  const model = await draw(blueprint())
-  const layout = flowLayout(model)
-  for (const node of layout.nodes) {
-    const step = container.querySelector<HTMLElement>(`.react-flow__node[data-id="${node.id}"]`)!
-    expect(step.style.transform).toBe(`translate(${node.box.x * ((232 + 64) / (176 + 64))}px,${node.box.y * ((130 + 88) / (68 + 88))}px)`)
+it('puts every card, line and word where the drawing for this pane says, at full size', async () => {
+  const { model } = await inPane(1100)
+  const drawing = flowDrawing(model, 1100)
+  for (const { id, box } of drawing.nodes) {
+    const { left, top, width, height } = nodeOf(id).style
+    expect([left, top, width, height]).toEqual([box.x, box.y, box.w, box.h].map(size => `${size}px`))
   }
+  expect(container.querySelectorAll('[data-flow-line]')).toHaveLength(drawing.edges.length)
+  // Nothing is scaled down to fit: a drawing that is too wide folds onto another line instead.
+  expect(container.querySelector('[data-slot="flow-drawing"]')!.innerHTML).not.toContain('scale(')
 })
 
 it('fans a step that opens several seats into cards behind the front one, which assistive technology skips', async () => {
   await draw(blueprint())
-  const review = container.querySelector<HTMLElement>('[data-step="review"]')!
-  const behind = review.querySelectorAll('[data-behind]')
+  const behind = nodeOf('review').querySelectorAll('[data-behind]')
   expect(behind).toHaveLength(2)
   expect([...behind].every((one) => one.getAttribute('aria-hidden') === 'true')).toBe(true)
-  expect(container.querySelector('[data-step="write"]')!.querySelectorAll('[data-behind]')).toHaveLength(0)
+  expect(nodeOf('write').querySelectorAll('[data-behind]')).toHaveLength(0)
 })
 
-it('draws the merged rules as engine edges, including loops and arrow markers', async () => {
+it('draws the merged rules as lines, loops included, each with its arrow', async () => {
   await draw(blueprint())
-  const edges = [...container.querySelectorAll<SVGGElement>('[data-slot="flow-edge"]')]
-  expect(edges.map(edge => `${edge.dataset.edge}:${edge.dataset.kind}`)).toEqual([
-    'write>check:forward', 'check>review:forward', 'review>land:forward', 'review>fix:loop', 'fix>check:loop', 'land>you:forward',
+  const lines = [...container.querySelectorAll<SVGGElement>('[data-flow-line]')]
+  expect(lines.map(line => `${line.dataset.flowLine}:${line.dataset.kind}`).sort()).toEqual([
+    'check>review:forward', 'fix>check:loop', 'land>you:forward', 'review>fix:loop', 'review>land:forward', 'write>check:forward',
   ])
-  for (const edge of edges) expect(edge.querySelector('path')?.getAttribute('marker-end')).toContain('url(')
+  for (const line of lines) expect(line.querySelectorAll('path[data-head]')).toHaveLength(1)
 })
 
-it('says the outcome word of a rule on its line, and marks a loop\'s word as a retry', async () => {
+it('says the outcome word of a rule on its line, in words and whole on hover', async () => {
   await draw(blueprint())
   const words = [...container.querySelectorAll<HTMLElement>('[data-slot="flow-word"]')]
-  expect(words.map((word) => word.textContent)).toEqual(['passes', 'approve', 'request-changes', 'landed'])
-  expect(words.map((word) => word.hasAttribute('data-retry'))).toEqual([false, false, true, false])
-  expect(words[2]!.querySelector('svg')).not.toBeNull()
-  expect(words[0]!.querySelector('svg')).toBeNull()
-  // A condition is a phrase, not a chip: its own label, which can wrap, and says itself whole on hover.
-  expect(words.every(word => word.querySelector('[data-slot="chip"]') === null)).toBe(true)
-  expect(words.map(word => word.querySelector('[data-slot="flow-route-label"]')?.getAttribute('title'))).toEqual(['passes', 'approve', 'request-changes', 'landed'])
+  // Only where the word decides something: a step with one way on needs none.
+  expect(words.map(word => word.textContent).sort()).toEqual(['approve', 'request changes'])
+  // A condition is a phrase, not a chip: plain words on the line, which stops short of them.
+  expect(words.every(word => word.querySelector('[data-slot="chip"], svg') === null)).toBe(true)
+  expect(words.every(word => word.title === word.textContent)).toBe(true)
+  expect(container.querySelectorAll('mask rect')).toHaveLength(words.length + 1)
 })
 
-it('keeps the way back and its word under the line a working step shows', async () => {
-  // Two steps close together and a long word: there is no room for it between the cards, only under them.
+it('runs the way back and its word under the cards', async () => {
   const flow = policy([agent('write'), agent('review')], [rule('r1', 'write', 'review'), rule('r2', 'review', 'write', ['request-changes or approve with findings left open'])])
-  const model = flowModel(flow)
-  await act(async () => root.render(<FlowGraph model={model} overlay={{ steps: new Map(), rules: new Map() } as never} />))
-  const y = (el: HTMLElement): number => Number(/translate\([-.\d]+px, ?([-.\d]+)px\)$/.exec(el.style.transform)?.[1])
-  const cardBottom = Math.max(...[...container.querySelectorAll<HTMLElement>('.react-flow__node')].map(el => y(el) + 130))
-  const word = [...container.querySelectorAll<HTMLElement>('[data-slot="flow-word"]')].find(el => el.hasAttribute('data-retry'))!
-  expect(word.style.transform).toContain('translate(-50%, 0)')
-  expect(y(word)).toBeGreaterThanOrEqual(cardBottom + 32)
+  await inPane(1100, 'below', flow)
+  const cardBottom = Math.max(...['write', 'review'].map(id => parseFloat(nodeOf(id).style.top) + parseFloat(nodeOf(id).style.height)))
+  const word = container.querySelector<HTMLElement>('[data-slot="flow-word"]')!
+  expect(parseFloat(word.style.top) - parseFloat(word.style.height) / 2).toBeGreaterThan(cardBottom)
 })
 
 it('draws no word for a rule nothing guards', async () => {
@@ -148,10 +148,12 @@ it('draws no word for a rule nothing guards', async () => {
   expect(container.querySelectorAll('[data-slot="flow-word"]')).toHaveLength(0)
 })
 
-it('exposes both engine selection and an accessible step list at every width', async () => {
+it('exposes both the drawing and the step list to assistive technology', async () => {
   await draw(blueprint())
-  expect(container.querySelector('[data-slot="flow-canvas"]')?.getAttribute('role')).toBe('region')
-  expect(container.querySelector('[data-slot="flow-drawing"]')?.getAttribute('aria-hidden')).toBeNull()
+  const drawing = container.querySelector('[data-slot="flow-drawing"]')!
+  expect(drawing.getAttribute('role')).toBe('group')
+  expect(drawing.getAttribute('aria-label')).toBe('Write, review, land')
+  expect(drawing.closest('[aria-hidden="true"]')).toBeNull()
   expect(container.querySelector('[data-slot="flow-list"]')?.closest('[aria-hidden="true"]')).toBeNull()
 })
 
@@ -193,20 +195,20 @@ it('draws a Flow with no steps as a sentence and nothing else', async () => {
   expect(container.textContent).toContain('This Flow has no steps')
 })
 
-it('lays a Flow out once for the model it was given, however often the window draws it again', async () => {
+it('lays a Flow out once for the model and the width it was given, however often the window draws it again', async () => {
   const model = flowModel(blueprint())
-  vi.mocked(flowLayout).mockClear()
+  vi.mocked(flowDrawing).mockClear()
   await act(async () => root.render(<FlowGraph model={model} />))
   await act(async () => root.render(<FlowGraph model={model} />))
   await act(async () => root.render(<FlowGraph model={model} />))
-  expect(flowLayout).toHaveBeenCalledTimes(1)
+  expect(flowDrawing).toHaveBeenCalledTimes(1)
   await act(async () => root.render(<FlowGraph model={flowModel(blueprint())} />))
-  expect(flowLayout).toHaveBeenCalledTimes(2)
+  expect(flowDrawing).toHaveBeenCalledTimes(2)
 })
 
-it('keeps each engine instance independent, including its background and arrow markers', async () => {
+it('keeps two drawings on one page independent, each cutting its lines with its own mask', async () => {
   await act(async () => root.render(<><FlowGraph model={flowModel(blueprint())} /><FlowGraph model={flowModel(blueprint())} /></>))
-  const ids = [...container.querySelectorAll('pattern')].map(pattern => pattern.id)
+  const ids = [...container.querySelectorAll('mask')].map(mask => mask.id)
   expect(ids).toHaveLength(2)
   expect(new Set(ids).size).toBe(2)
 })
@@ -217,9 +219,7 @@ it('draws a Flow from the position its file gave, and says nothing about it', as
     [rule('r1', 'write', 'review')],
     { layout: { positions: { write: { x: 300, y: 40 }, review: { x: 40, y: 40 } } } },
   ))
-  const write = container.querySelector<HTMLElement>('[data-step="write"]')!
-  const review = container.querySelector<HTMLElement>('[data-step="review"]')!
-  expect(parseFloat(write.closest<HTMLElement>('.react-flow__node')!.style.transform.split('(')[1]!)).toBeGreaterThan(parseFloat(review.closest<HTMLElement>('.react-flow__node')!.style.transform.split('(')[1]!))
+  expect(parseFloat(nodeOf('write').style.left)).toBeGreaterThan(parseFloat(nodeOf('review').style.left))
   expect(container.textContent).not.toContain('layout')
   expect(model.positions['write']).toEqual({ x: 300, y: 40 })
 })
@@ -241,26 +241,33 @@ it('draws recorded Run state with plain runtime marks, accessible seat counts, d
     doing={new Map([['alpha', 'Editing src/retry.ts']])} />))
   const write = container.querySelector('[data-step="write"]')!
   const future = container.querySelector('[data-step-row="land"] [data-slot="list-row-trail"]')!
-  expect(future.querySelector('[data-slot="chip"][data-tone="neutral"]')?.textContent).toBe('Not reached')
+  expect(future.textContent).toBe('Not reached')
   expect(write.getAttribute('data-state')).toBe('done')
-  expect(write.querySelector('[data-slot="flow-complete"]')).not.toBeNull()
-  expect(write.querySelector('[data-slot="flow-duration"]')?.textContent).toBe('11m')
+  // A step says how it ended, not only that it did.
+  expect(stateOf('write')!.dataset.state).toBe('done')
+  expect(lineOf('write').textContent).toBe('Published · 11m')
   expect(write.querySelector('[data-slot="flow-node-mark"]')?.textContent).toContain('Alpha mark')
   const review = container.querySelector('[data-step="review"]')!
-  expect(review.querySelector('[data-slot="flow-node-mark"]')?.getAttribute('aria-label')).toBe('2 seats')
-  expect(review.querySelectorAll('[data-behind]')).toHaveLength(2)
+  expect(review.querySelector('[data-slot="flow-node-mark"]')?.textContent).toBe('Beta markGamma mark')
+  expect(nodeOf('review').querySelectorAll('[data-behind]')).toHaveLength(2)
   expect([...container.querySelectorAll('[data-slot="flow-step"]')].every(step => !step.querySelector('[data-slot="icon-tile"], [data-tint]'))).toBe(true)
   // The accessible Steps list retains the individual recorded Seat marks.
   expect(container.querySelector('[data-step-row="review"]')?.textContent).toContain('Beta mark')
   expect(container.querySelector('[data-step-row="review"]')?.textContent).toContain('Gamma mark')
   const fix = container.querySelector('[data-step="fix"]')!
-  expect(fix.textContent).toContain('Working')
-  expect(fix.querySelector('[data-slot="flow-doing"]')).toBeNull()
-  expect(fix.parentElement!.querySelector('[data-slot="flow-doing"]')?.textContent).toBe('Editing src/retry.ts')
+  expect(stateOf('fix')!.dataset.state).toBe('working')
+  expect(lineOf('fix').textContent).toBe('Working · 2m')
+  // What it is doing is one hover away on the card, and a sentence in the list.
+  expect(stateOf('fix')!.title).toBe('Working · 2m\nEditing src/retry.ts')
   expect(fix.getAttribute('data-selected')).toBe('true')
-  expect(container.querySelector('[data-edge="review>fix"]')!.getAttribute('data-state')).toBe('travelled')
+  expect(lineOf('land').textContent).toBe('Not started')
+  expect(container.querySelector('[data-step="land"] [data-slot="flow-node-mark"]')).toBeNull()
+  const route = container.querySelector<SVGGElement>('[data-flow-line="review>fix"]')!
+  expect(route.dataset.state).toBe('travelled')
+  expect(route.dataset.current).toBe('true')
   expect(container.querySelector('[data-slot="flow-baton"]')).not.toBeNull()
-  expect(container.textContent).toContain('request-changes ×1')
+  // Once is what a line that was taken already says; only a repeat needs a number.
+  expect(container.textContent).not.toContain('request changes ×')
   act(() => (container.querySelector('section[aria-label="Steps"] button') as HTMLButtonElement).click())
   expect(select).toHaveBeenCalledWith('write')
 })
@@ -271,9 +278,10 @@ it('the list carries waiting, repeat counts and unknown duration; agent words ar
     ['you', { state: 'waiting', runs: 1, durationMs: null, since: null, line: 'merged · dropped', seats: [] }],
     ['write', { state: 'done', runs: 2, durationMs: null, since: null, line: '<script>bad()</script><b>published</b>', seats: [] }],
   ]) }} />))
-  expect(container.querySelector('[data-step="you"]')!.textContent).toContain('Waiting for you')
+  expect(stateOf('you')!.dataset.state).toBe('needs')
+  expect(lineOf('you').textContent).toBe('Needs you')
+  expect(lineOf('write').textContent).toBe('Published · ×2')
   const list = container.querySelector('[data-slot="flow-list"]')!
-  expect(list.textContent).toContain('Waiting for you')
   expect(list.querySelector('[data-step-row="you"] [data-slot="chip"][data-tone="warning"]')?.textContent).toBe('Waiting for you')
   expect(list.querySelector('[data-step-row="write"] [title="Time not recorded"]')?.textContent).toBe('—')
   expect(list.textContent).toContain('2 runs')
@@ -289,8 +297,8 @@ it('draws no duration for a step that has not yet spent any time, rather than 0m
     ['you', { state: 'waiting', runs: 1, durationMs: 0, since: null, line: 'merged · dropped', seats: [] }],
     ['write', { state: 'done', runs: 1, durationMs: 660_000, since: null, line: 'published', seats: [] }],
   ]) }} />))
-  expect(container.querySelector('[data-step="you"] [data-slot="flow-duration"]')).toBeNull()
-  expect(container.querySelector('[data-step="write"] [data-slot="flow-duration"]')?.textContent).toBe('11m')
+  expect(lineOf('you').textContent).toBe('Needs you')
+  expect(lineOf('write').textContent).toBe('Published · 11m')
 })
 
 it('marks command steps with terminals in the blueprint drawing and catalogue list', async () => {
@@ -302,39 +310,27 @@ it('marks command steps with terminals in the blueprint drawing and catalogue li
   }
 })
 
-it('shares sanitized live activity with the list and replaces ceiling words with its object', async () => {
+it('says what a working step is doing on hover and in the list, sanitized', async () => {
   const model = flowModel(blueprint(), { ceilings: new Map([['fix', ran('edit', 'held')]]) })
-  const live = { state: 'working' as const, runs: 1, durationMs: 0, since: 1000, line: null, seats: ['alpha'] }
-  const overlay = { rules: new Map(), steps: new Map([['fix', live]]) }
-  const render = async (doing: string | null, state = live) => act(async () => root.render(<FlowGraph model={model}
-    overlay={{ ...overlay, steps: new Map([['fix', state]]) }} doing={new Map([['alpha', doing]])} />))
-  const card = () => container.querySelector('[data-step="fix"]')!
-  const line = () => card().querySelector('[data-slot="text"][data-role="meta"]')
+  const live = { state: 'working' as const, runs: 1, durationMs: 0, since: null, line: null, seats: ['alpha'] }
+  const render = async (doing: string | null) => act(async () => root.render(<FlowGraph model={model}
+    overlay={{ rules: new Map(), steps: new Map([['fix', live]]) }} doing={new Map([['alpha', doing]])} />))
   const row = () => container.querySelector('[data-step-row="fix"]')!
   await render('<script>bad()</script>Editing <b>src/retry.ts</b>')
-  expect(line()?.textContent).toBe('retry.ts')
-  expect(line()?.getAttribute('title')).toBe('retry.ts')
-  expect(row().textContent).toContain('Editing src/retry.ts')
-  expect(line()?.textContent).not.toBe('Edit')
+  expect(stateOf('fix')!.title).toBe('Working\nEditing src/retry.ts')
+  expect(row().textContent).toContain('retry.ts · Editing src/retry.ts')
   expect(container.textContent).not.toContain('bad()')
   expect(container.querySelector('script')).toBeNull()
   await render('Read src/checkout.ts')
-  expect(line()?.textContent).toBe('checkout.ts')
+  expect(stateOf('fix')!.title).toBe('Working\nRead src/checkout.ts')
   expect(row().textContent).toContain('Read src/checkout.ts')
   expect(row().textContent).not.toContain('retry.ts')
   await render(null)
+  expect(stateOf('fix')!.title).toBe('Working')
   expect(row().textContent).not.toContain('Read src/checkout.ts')
-  expect(line()?.textContent).toBe('Agent')
-  await render('Running a command')
-  expect(line()?.textContent).toBe('Agent')
-  await render('Read README')
-  expect(line()?.textContent).toBe('README')
-  await render('Editing files')
-  expect(line()?.textContent).toBe('Agent')
-  await render('Reading a file')
-  expect(line()?.textContent).toBe('Agent')
+  // The card's own line stays the state through all of it, so nothing on the drawing jumps as an agent works.
+  expect(lineOf('fix').textContent).toBe('Working')
 })
-
 
 it('updates and clears the accessible doing sentence while the same step remains working', async () => {
   const model = flowModel(blueprint())
@@ -358,12 +354,13 @@ it('shows an ended unfinished step as Stopped without activity, completion, moti
   const render = async (now: number) => act(async () => root.render(<FlowGraph model={model} overlay={overlay} now={now} doing={new Map([['alpha', 'Editing src/retry.ts']])} />))
   await render(500000)
   const fix = container.querySelector('[data-step="fix"]')!
-  expect(fix.textContent).toContain('Stopped')
-  expect(fix.querySelector('[data-slot="flow-duration"]')?.textContent).toBe('2m')
-  expect(container.querySelector('[data-slot="flow-ring"], [data-slot="flow-baton"], [data-slot="flow-doing"], path[filter]')).toBeNull()
-  expect(fix.querySelector('[data-slot="flow-complete"]')).toBeNull()
+  expect(fix.getAttribute('data-state')).toBe('stopped')
+  expect(lineOf('fix').textContent).toBe('Stopped · 2m')
+  expect(stateOf('fix')!.dataset.state).toBe('quiet')
+  expect(stateOf('fix')!.title).toBe('Stopped · 2m')
+  expect(container.querySelector('[data-slot="flow-baton"]')).toBeNull()
   await render(900000)
-  expect(fix.querySelector('[data-slot="flow-duration"]')?.textContent).toBe('2m')
+  expect(lineOf('fix').textContent).toBe('Stopped · 2m')
 })
 
 
@@ -372,10 +369,9 @@ it('shows a person waiting for evidence as Waiting without asking for another an
     ['you', { state: 'blocked' as const, runs: 1, durationMs: 60000, since: null, line: 'merged', seats: [] }],
   ]) }
   await act(async () => root.render(<FlowGraph model={flowModel(blueprint())} overlay={overlay} />))
-  const you = container.querySelector('[data-step="you"]')!
-  expect(you.querySelector('[data-slot="flow-state"]')?.textContent).toBe('Waiting')
-  expect(you.textContent).not.toContain('Waiting for you')
-  expect(you.querySelector('[data-slot="flow-complete"], [data-slot="flow-ring"]')).toBeNull()
+  expect(lineOf('you').textContent).toBe('Waiting · 1m')
+  expect(stateOf('you')!.dataset.state).toBe('quiet')
+  expect(stateOf('you')!.title).toContain('Waiting for evidence')
 })
 
 it('keeps explanations on unknown readings of an unconfirmed check',async ()=>{
@@ -394,23 +390,25 @@ it('keeps check Steps marked by a plain terminal when no Agent is seated', async
  expect(container.querySelector('[data-step-row="verify"] [data-slot="icon-tile"]')).toBeNull()
 })
 
-it('uses the shared read-only canvas and refuses edits while keeping step selection', async () => {
+it('draws a Flow that is only read without the canvas: nothing to drag, zoom or connect', async () => {
   await act(async () => root.render(<FlowGraph model={flowModel(blueprint())} />))
-  await vi.waitFor(() => expect(container.querySelector('[data-slot="flow-canvas"][data-readonly="true"]')).not.toBeNull())
-  expect(container.querySelector('.react-flow__node.draggable')).toBeNull()
-  expect(container.querySelector('.react-flow__handle.connectable')).toBeNull()
+  expect(container.querySelector('[data-slot="flow-canvas"], .react-flow')).toBeNull()
+  expect(container.querySelector('[data-slot="flow-drawing"] button')).toBeNull()
 })
 
-it('selects a Run step through the engine node as well as the accessible list', async () => {
+it('selects a Run step through its card as well as the accessible list', async () => {
   const select = vi.fn()
-  await act(async () => root.render(<FlowGraph model={flowModel(blueprint())} onSelectStep={select} />))
-  act(() => (container.querySelector('.react-flow__node[data-id="check"]') as HTMLElement).click())
+  await act(async () => root.render(<FlowGraph model={flowModel(blueprint())} selectedStep="check" onSelectStep={select} />))
+  const card = container.querySelector<HTMLButtonElement>('[data-step="check"] button')!
+  expect(card.getAttribute('aria-pressed')).toBe('true')
+  expect(card.getAttribute('aria-label')).toBe('Check, pnpm verify')
+  act(() => card.click())
   expect(select).toHaveBeenCalledWith('check')
 })
 
-it('a docked text alternative keeps screen-reader selection without invisible tab stops', async () => {
+it('a hidden text alternative keeps screen-reader selection without invisible tab stops', async () => {
   const select = vi.fn()
-  await act(async () => root.render(<FlowGraph model={flowModel(blueprint())} listPlacement="dock" onSelectStep={select} />))
+  await act(async () => root.render(<FlowGraph model={flowModel(blueprint())} listPlacement="summary" onSelectStep={select} />))
   const rows = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="flow-list"] button')]
   expect(rows).toHaveLength(6)
   expect(rows.every(row => row.tabIndex === -1)).toBe(true)
@@ -418,58 +416,37 @@ it('a docked text alternative keeps screen-reader selection without invisible ta
   expect(select).toHaveBeenCalledWith('check')
 })
 
-// The graph's own container decides, not the window: 500px is a narrow pane and 900px a wide one.
-const inPane = async (width: number, listPlacement: 'below' | 'dock' | 'responsive', flow: Parameters<typeof flowModel>[0] = blueprint(), options: { showControls?: boolean; inert?: boolean } = {}) => {
+it('a drawing beside the form that sets it stays out of the Tab order', async () => {
+  await act(async () => root.render(<FlowGraph model={flowModel(blueprint())} tabStops={false} onSelectStep={vi.fn()} onSelectRule={vi.fn()} />))
+  const stops = [...container.querySelectorAll<HTMLElement | SVGElement>('[data-slot="flow-drawing"] :is(button, [role="button"])')]
+  expect(stops).toHaveLength(12)
+  expect(stops.every(stop => stop.tabIndex === -1)).toBe(true)
+})
+
+/** The graph's own pane decides, not the window: 500px is a narrow one and 1100px a wide one. */
+const inPane = async (width: number, listPlacement: 'below' | 'summary' = 'below', flow: Parameters<typeof flowModel>[0] = blueprint()) => {
   vi.restoreAllMocks(); vi.unstubAllGlobals()
   canvasDOM({ graphWidth: width })
-  await act(async () => root.render(<FlowGraph model={flowModel(flow)} listPlacement={listPlacement} {...options} />))
-  await act(async () => { await vi.waitFor(() => expect(container.querySelector('.react-flow__node')).not.toBeNull()) })
-  return { list: container.querySelector<HTMLElement>('[data-slot="flow-list"]')!, drawing: container.querySelector<HTMLElement>('[data-slot="flow-drawing"]')! }
+  const model = flowModel(flow)
+  await act(async () => root.render(<FlowGraph model={model} listPlacement={listPlacement} />))
+  return { model, list: container.querySelector<HTMLElement>('[data-slot="flow-list"]')! }
 }
 
-it('a list the Team dock owns stays out of a narrow pane, so the drawing keeps the whole pane', async () => {
-  const { list, drawing } = await inPane(500, 'dock')
-  expect(list.dataset.placement).toBe('dock')
+it.each([500, 1100])('folds the drawing to a pane of %ipx, with every step inside it', async width => {
+  await inPane(width)
+  const right = Math.max(...stepsOf().map(step => { const { left, width: wide } = step.closest<HTMLElement>('[data-flow-node]')!.style; return parseFloat(left) + parseFloat(wide) }))
+  expect(stepsOf()).toHaveLength(6)
+  expect(right).toBeLessThanOrEqual(width)
+  // A narrow pane takes more lines, never smaller cards.
+  expect(new Set(stepsOf().map(step => step.closest<HTMLElement>('[data-flow-node]')!.style.height)).size).toBe(1)
+})
+
+it('lists the steps under the drawing, or keeps them only as its text alternative', async () => {
+  expect((await inPane(1100, 'below')).list.classList.contains('sr-only')).toBe(false)
+  const { list } = await inPane(1100, 'summary')
+  expect(list.dataset.placement).toBe('summary')
   expect(list.classList.contains('sr-only')).toBe(true)
-  expect(drawing.hasAttribute('style')).toBe(false)
-})
-
-it('outside a dock the list is the text alternative of a wide pane', async () => {
-  const { list, drawing } = await inPane(900, 'responsive')
-  expect(list.dataset.placement).toBe('dock')
-  expect(list.classList.contains('sr-only')).toBe(true)
-  expect(drawing.hasAttribute('style')).toBe(false)
-})
-
-it('outside a dock a narrow pane shows the list under a drawing sized to its width', async () => {
-  const { list, drawing } = await inPane(500, 'responsive')
-  expect(list.dataset.placement).toBe('below')
-  expect(list.classList.contains('sr-only')).toBe(false)
-  expect(drawing.getAttribute('style')).toContain('flex')
-})
-
-it('keeps the narrow drawing at the model vertical extent instead of shrinking it below its readable pitch', async () => {
-  const { drawing } = await inPane(500, 'below')
-  const layout = flowLayout(flowModel(blueprint()))
-  const extent=Math.ceil(layout.height * ((FLOW_CANVAS_RUN_CARD_HEIGHT + FLOW_ROW_GAP) / (FLOW_CARD_H + FLOW_ROW_GAP)) + FLOW_MARGIN)
-  expect(drawing.style.minHeight).toBe(`calc(${extent}px + var(--hd-space-16))`)
-})
-
-it.each([500,900])('reserves the existing controls footprint below the actual four-step Run at %ipx', async width => {
-  const flow=runFixture('live-polish').execution.document.flow
-  const {drawing}=await inPane(width,'below',flow)
-  const layout=flowLayout(flowModel(flow))
-  const extent=Math.ceil(layout.height * ((FLOW_CANVAS_RUN_CARD_HEIGHT + FLOW_ROW_GAP) / (FLOW_CARD_H + FLOW_ROW_GAP)) + FLOW_MARGIN)
-  expect(extent).toBe(274)
-  expect(width < 608 ? drawing.style.minHeight : drawing.style.height).toBe(`calc(${extent}px + var(--hd-space-16))`)
-})
-
-it.each([500,900])('keeps the bare four-step extent when controls are omitted or inert at %ipx', async width => {
-  const flow=runFixture('live-polish').execution.document.flow
-  for(const options of [{showControls:false},{inert:true}]) {
-    const {drawing}=await inPane(width,'below',flow,options)
-    expect(width < 608 ? drawing.style.minHeight : drawing.style.height).toBe('274px')
-  }
+  expect(list.querySelector('section[aria-label="Steps"]')?.textContent).toContain('Write')
 })
 
 
@@ -491,7 +468,8 @@ it('replaces ordinary node contents with configuration controls without nesting 
 
 it('measures requested card height and scales vertical pitch and fan boxes with it', async () => {
   const model = flowModel(blueprint()), height = 194
-  await act(async () => root.render(<FlowGraph model={model} cardHeight={height} showControls={false} />))
+  await act(async () => root.render(<FlowGraph model={model} cardHeight={height} showControls={false} stepContent={new Map([['write', <button>Configure</button>]])} />))
+  await act(async () => { await vi.waitFor(() => expect(container.querySelector('.react-flow__node')).not.toBeNull()) })
   const layout = flowLayout(model), scale = (height + FLOW_ROW_GAP) / (FLOW_CARD_H + FLOW_ROW_GAP)
   for (const node of layout.nodes) {
     const card = container.querySelector<HTMLElement>(`.react-flow__node[data-id="${node.id}"]`)!
@@ -499,32 +477,25 @@ it('measures requested card height and scales vertical pitch and fan boxes with 
     expect(card.style.transform).toContain(`,${node.box.y * scale}px)`)
   }
   expect(container.querySelector<HTMLElement>('[data-behind]')?.style.height).toBe(`${height}px`)
-  expect(container.querySelector<HTMLElement>('[data-slot="flow-drawing"]')?.style.height).toBe(`${Math.ceil(layout.height * scale + FLOW_MARGIN)}px`)
 })
 
-it('selects natural-language rules from canvas edges and the accessible Rules list', async () => {
+it('selects natural-language rules from the drawing and the accessible Rules list', async () => {
   const select = vi.fn()
   await act(async () => root.render(<FlowGraph model={flowModel(blueprint())} selectedRule="r4" onSelectRule={select} />))
-  const edge = container.querySelector<HTMLElement>('.react-flow__edge[data-id="check>review"]')!
+  const edge = container.querySelector<SVGPathElement>('[data-flow-edge-id="check>review"]')!
+  expect(edge.getAttribute('aria-label')).toBe('Check to Review: passes')
   act(() => edge.dispatchEvent(new MouseEvent('click', { bubbles: true })))
   expect(select).toHaveBeenCalledWith('r2')
+  act(() => edge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(select).toHaveBeenCalledTimes(2)
   const row = container.querySelector<HTMLButtonElement>('[data-rule="r4"]')!
   expect(row.getAttribute('aria-pressed')).toBe('true')
   expect(row.textContent).toContain('request-changes')
   act(() => row.click())
   expect(select).toHaveBeenCalledWith('r4')
-  expect(container.querySelector('.react-flow__edge[data-id="review>fix"]')?.classList.contains('selected')).toBe(true)
+  expect(container.querySelector('[data-flow-line="review>fix"]')?.getAttribute('data-selected')).toBe('true')
+  expect(container.querySelector('[data-flow-edge-id="review>fix"]')?.getAttribute('aria-pressed')).toBe('true')
 })
-
-it('a summary keeps its measured drawing height and a hidden accessible alternative', async () => {
-  await act(async () => root.render(<FlowGraph model={flowModel(blueprint())} listPlacement="summary" />))
-  const drawing = container.querySelector<HTMLElement>('[data-slot="flow-drawing"]')!
-  const list = container.querySelector<HTMLElement>('[data-slot="flow-list"]')!
-  expect(drawing.style.height).not.toBe('')
-  expect(list.classList.contains('sr-only')).toBe(true)
-  expect(list.querySelector('section[aria-label="Steps"]')?.textContent).toContain('Write')
-})
-
 
 it('keeps each role seat instructions, runtime control and refusal in one configuration group', async () => {
   const configure = vi.fn()
@@ -552,22 +523,19 @@ it('keeps each role seat instructions, runtime control and refusal in one config
   expect(recover).toHaveBeenCalledOnce()
 })
 
-it('keeps configuration contents readable on a large graph while ordinary Run graphs still fit', async () => {
+it('keeps configuration contents readable on a large graph', async () => {
   const roles = Array.from({ length: 12 }, (_, index) => agent(`agent-${index}`))
   const rules = roles.slice(1).map((role, index) => rule(`r-${index}`, roles[index]!.id, role.id))
   const model = flowModel(policy(roles, rules))
   const zoom = () => Number(/scale\(([^)]+)\)/.exec(container.querySelector<HTMLElement>('.react-flow__viewport')!.style.transform)?.[1])
-  await act(async () => root.render(<FlowGraph key="configuration" model={model} stepContent={new Map([['agent-0', <button>Configure</button>]])} />))
+  await act(async () => root.render(<FlowGraph model={model} stepContent={new Map([['agent-0', <button>Configure</button>]])} />))
   await vi.waitFor(() => expect(zoom()).toBe(0.8))
   const center = container.querySelector<HTMLButtonElement>('[aria-label="Center plan"]')!
   act(() => center.click())
   await vi.waitFor(() => expect(zoom()).toBe(0.8))
-  await act(async () => root.render(<FlowGraph key="run" model={model} />))
-  await vi.waitFor(() => expect(zoom()).toBeLessThan(0.8))
-  expect(container.querySelector('[aria-label="Fit plan"]')).not.toBeNull()
 })
 
-it.each([500, 900])('reserves compact toolbar space for a configuration summary at %ipx', async width => {
+it.each([500, 900])('gives a configuration summary the height its plan needs at %ipx', async width => {
   vi.restoreAllMocks(); vi.unstubAllGlobals()
   canvasDOM({ graphWidth: width })
   const model = flowModel(policy([agent('write'), agent('review')], [rule('handoff', 'write', 'review')]))
@@ -577,18 +545,15 @@ it.each([500, 900])('reserves compact toolbar space for a configuration summary 
   const layout = flowLayout(model)
   const extent = Math.ceil(layout.height * ((cardHeight + FLOW_ROW_GAP) / (FLOW_CARD_H + FLOW_ROW_GAP)) + FLOW_MARGIN)
   const drawing = container.querySelector<HTMLElement>('[data-slot="flow-drawing"]')!
-  if (width < 608) expect(drawing.style.minHeight).toBe(`calc(${extent}px + var(--hd-space-8))`)
-  else {
-    // Wide, the drawing is as tall as the plan, not the scaled layout: the
-    // lanes above and below the cards keep their size, and a plan wider than
-    // the form is drawn smaller, never below the canvas's least zoom.
-    const scale = (cardHeight + FLOW_ROW_GAP) / (FLOW_CARD_H + FLOW_ROW_GAP)
-    const tops = layout.nodes.map(node => node.box.y)
-    const plan = Math.ceil(Math.min(...tops) + (Math.max(...tops) - Math.min(...tops)) * scale + cardHeight
-      + layout.height - Math.max(...layout.nodes.map(node => node.box.y + node.box.h)))
-    expect(plan).toBeLessThan(extent)
-    expect(drawing.style.height).toMatch(new RegExp(`^calc\\(clamp\\(${Math.ceil(plan * 0.8)}px, 100cqw \\* [0-9.]+, ${plan}px\\) \\+ var\\(--hd-space-8\\) \\+ var\\(--hd-space-8\\)\\)$`))
-  }
+  // The drawing is as tall as the plan, not the scaled layout: the lanes above
+  // and below the cards keep their size, and a plan wider than the form is
+  // drawn smaller, never below the canvas's least zoom.
+  const scale = (cardHeight + FLOW_ROW_GAP) / (FLOW_CARD_H + FLOW_ROW_GAP)
+  const tops = layout.nodes.map(node => node.box.y)
+  const plan = Math.ceil(Math.min(...tops) + (Math.max(...tops) - Math.min(...tops)) * scale + cardHeight
+    + layout.height - Math.max(...layout.nodes.map(node => node.box.y + node.box.h)))
+  expect(plan).toBeLessThan(extent)
+  expect(drawing.style.height).toMatch(new RegExp(`^calc\\(clamp\\(${Math.ceil(plan * 0.8)}px, 100cqw \\* [0-9.]+, ${plan}px\\) \\+ var\\(--hd-space-8\\) \\+ var\\(--hd-space-8\\)\\)$`))
   expect(container.querySelector('[aria-label="Center plan"]')).not.toBeNull()
 })
 
@@ -607,11 +572,13 @@ it('labels a loop two rules share by the outcome that took it in a Run', async (
   ])
   const model = flowModel(flow)
   await act(async () => root.render(<FlowGraph model={model} />))
-  expect(container.textContent).toContain('request-changes / approve + findings left open')
-  const overlay = { steps: new Map(), rules: new Map([['fix-open', { count: 1, current: true }]]) }
-  await act(async () => root.render(<FlowGraph model={model} overlay={overlay} />))
-  const loop = container.querySelector('[data-flow-edge-id="review>write"]')!
-  expect(loop.textContent).toBe('approve + findings left open ×1')
+  const words = () => [...container.querySelectorAll('[data-slot="flow-word"]')].map(word => word.textContent)
+  expect(words()).toContain('request changes / approve + findings left open')
+  const overlay = (count: number) => ({ steps: new Map(), rules: new Map([['fix-open', { count, current: true }]]) })
+  await act(async () => root.render(<FlowGraph model={model} overlay={overlay(1)} />))
+  expect(words()).toContain('approve + findings left open')
+  await act(async () => root.render(<FlowGraph model={model} overlay={overlay(3)} />))
+  expect(words()).toContain('approve + findings left open ×3')
 })
 
 it('shows only authoritative pending consent and never checks off a refusal', async () => {
@@ -625,6 +592,6 @@ it('shows only authoritative pending consent and never checks off a refusal', as
   expect(overlay.steps.get('ask')?.state).toBe('waiting')
   const refused = flowOverlay({ execution: { ...execution, steps: [start, { ...identity, phase: 'terminal', output: { ...identity, outcome: 'refused', endedAt: 100, artifacts: [] } }] }, model, cards: [], pendingConsent })
   await act(async () => root.render(<FlowGraph model={model} overlay={refused} />))
-  expect(container.textContent).toContain('Refused')
-  expect(container.querySelector('[data-slot="flow-complete"]')).toBeNull()
+  expect(lineOf('ask').textContent).toContain('Refused')
+  expect(stateOf('ask')!.dataset.state).toBe('failed')
 })

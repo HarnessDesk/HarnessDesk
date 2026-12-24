@@ -24,7 +24,7 @@ import { sessionKey, type FileMatch, type SessionSummary, type TranscriptHit } f
 
 import { runtimeLabel } from '../lib/accounts'
 import { workspaceForActions } from '../lib/chats'
-import { newSessionRootOf, projectGroupRootOf } from '../lib/projects'
+import { folderName, newSessionRootOf, projectGroupRootOf } from '../lib/projects'
 import { contributionsHere, scopeHere } from '../lib/contributions'
 import { brandOf } from '../lib/identity'
 import { firstReason, inForce, markFor, seatTaken } from '../lib/agents'
@@ -738,7 +738,7 @@ export const CommandPalette = ({ host }: { host: PaletteHost }) => {
         group: 'Teams',
         filter: 'Teams',
         label: team.name,
-        hint: team.root.split('/').filter(Boolean).at(-1) ?? team.root,
+        hint: folderName(team.root),
         icon: <TeamIcon size={14} />,
         keywords: `${team.root} ${team.name} team project`,
         run: () => {

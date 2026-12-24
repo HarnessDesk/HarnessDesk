@@ -835,6 +835,12 @@
   min-width: 0;
 }
 
+/* A band whose far end is words starts as tall as one whose far end is a button. */
+[data-level='heading'] ~ .sectionAction,
+.sectionHeadText:has(> [data-level='heading']) + .sectionAction {
+  min-height: var(--hd-btn-h-sm);
+}
+
 .sectionHead:first-child {
   margin-top: 0;
 }

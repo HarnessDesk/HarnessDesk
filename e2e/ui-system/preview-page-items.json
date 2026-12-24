@@ -551,6 +551,7 @@
     "KeyValue \u00b7 Progress",
     "ToolPane \u00b7 InspectorPanel",
     "Field \u00b7 InputGroup",
+    "StateMark",
     "Stepper",
     "EmptyState \u00b7 ChoiceRow",
     "Board",

@@ -39,9 +39,21 @@ export const RunStateChip = ({ state }: { state: string }) => <Chip tone={toneOf
 const stateOf = (run: FlowStepRun, step: FlowStep): string => (run.state === 'done' || (run.state === 'stopped' && (step.kind === 'job' || step.kind === 'consent'))) && run.line ? wordOf(words(run.line))
   : ({ future: 'Not reached', done: 'Done', working: 'Working', waiting: 'Waiting for you', blocked: 'Waiting for evidence', stopping: 'Stopping', stopped: 'Stopped' })[run.state]
 
+/** How a finished step ended, in the same word the list says, and whether that word is bad news. */
+export const stepEnding = (run: FlowStepRun, step: FlowStep): { readonly word: string; readonly failed: boolean } => {
+  const word = stateOf(run, step)
+  return { word: sanitizeText(word), failed: toneOf(word) === 'danger' }
+}
+
 /** A step in the Flow list or Timeline: kind and unframed Seat marks, a recorded state, and trailing time and run count. The caller owns its earned second line and selection. */
-export const FlowStepRow = ({ step, run, subtitle, selected, faces, now = Date.now(), onSelect, tabIndex, timeline = false, seatNames, repeated = false, roundGroup, rowId, rowKind, activity = false }: {
+/** "Edited src/checkout/cart.ts" says "Edited cart.ts": on one line the folders would push out the name. */
+const fileByName = (line: string): string => line.replace(/^(\w+) \S*\/([^/\s]+)$/, '$1 $2')
+
+export const FlowStepRow = ({ step, run, subtitle, selected, faces, now = Date.now(), onSelect, tabIndex, timeline = false, seatNames, repeated = false, roundGroup, rowId, rowKind, activity = false, round }: {
+  /** One line of recent activity: who, what it did, then the round and its time. */
   activity?: boolean
+  /** An activity row's round, said beside its time. */
+  round?: string
   rowId?: string
   rowKind?: string
   roundGroup?: number
@@ -62,15 +74,26 @@ export const FlowStepRow = ({ step, run, subtitle, selected, faces, now = Date.n
   const seats = step.kind === 'agent' ? run?.seats : undefined
   const elapsed = run?.since != null && (run.state === 'working' || run.state === 'waiting') ? Math.max(0, now - run.since) : 0
   const duration = run?.durationMs == null ? null : formatDuration(run.durationMs + elapsed)
-  if (activity) return <ListRow data-row={rowId} data-kind={rowKind} data-step-row={step.id} data-flow-state={run?.state} data-presentation="activity"
-    as={onSelect ? 'button' : 'div'} interactive={Boolean(onSelect)} selected={selected} size="sm" density="compact"
-    onClick={onSelect ? () => onSelect(step.id) : undefined}
-    lead={<span data-slot="flow-activity-mark" className="inline-flex size-4 shrink-0 items-center justify-center">
-      {seats?.[0] ? faces?.get(seats[0]) ?? <Mark size={16} /> : <Mark size={16} />}
-    </span>}
-    title={sanitizeText(step.name)} wrapTitle
-    subtitle={<>{run && <Text role="meta" tone={toneOf(stateOf(run, step))}>{stateOf(run, step)}</Text>}{subtitle && <>{run && ' · '}{subtitle}</>}</>} wrapSubtitle
-    trail={duration ? <Text role="meta" numeric title={run?.state === 'working' || run?.state === 'waiting' ? 'Elapsed so far' : 'Elapsed'}>{duration}</Text> : undefined} />
+  if (activity) {
+    const word = run ? stateOf(run, step) : null
+    // "Done" and "Working" repeat what the line after them says; any other word is the news.
+    const says = word !== null && !(subtitle && (word === 'Done' || word === 'Working')) ? word : null
+    const tone = says ? toneOf(says) : 'neutral'
+    const time = [round, duration].filter(Boolean).join(' · ')
+    return <ListRow data-row={rowId} data-kind={rowKind} data-step-row={step.id} data-flow-state={run?.state} data-presentation="activity"
+      as={onSelect ? 'button' : 'div'} interactive={Boolean(onSelect)} selected={selected} density="compact"
+      onClick={onSelect ? () => onSelect(step.id) : undefined}
+      /* The row's words stand on the page's edge, so its ground reaches past them. */
+      className="relative isolate px-0 not-first:border-t-(length:--hd-border-width) not-first:border-(--hd-border) hover:bg-transparent before:absolute before:-inset-x-(--hd-space-2) before:inset-y-0 before:-z-1 before:rounded-(--hd-radius-sm) hover:before:bg-(--hd-hover) aria-[current=true]:bg-transparent aria-[current=true]:before:bg-(--hd-selected)"
+      lead={<span data-slot="flow-activity-mark" className="inline-flex size-4 shrink-0 items-center justify-center text-(--hd-muted-foreground)">
+        {seats?.[0] ? faces?.get(seats[0]) ?? <Mark size={16} /> : <Mark size={16} />}
+      </span>}
+      title={sanitizeText(step.name)} subtitleLayout="inline"
+      subtitle={says || subtitle ? <span title={typeof subtitle === 'string' ? subtitle : undefined}>
+        {says && <Text role="meta" tone={tone}>{says}</Text>}{says && subtitle && ' · '}{typeof subtitle === 'string' ? fileByName(subtitle) : subtitle}
+      </span> : undefined}
+      trail={time ? <Text role="meta" numeric title={duration === null ? undefined : run?.state === 'working' || run?.state === 'waiting' ? 'Elapsed so far' : 'Elapsed'}>{time}</Text> : undefined} />
+  }
   if (timeline) {
     const state = !run || run.state === 'future' ? 'pending' : run.state === 'done' ? toneOf(stateOf(run, step)) === 'danger' ? 'danger' : toneOf(stateOf(run, step)) === 'warning' ? 'warning' : 'done' : run.state === 'working' ? 'active' : run.state === 'waiting' || run.state === 'blocked' ? 'warning' : 'pending'
     const meta = [run?.state === 'future' ? null : subtitle, run?.seats.map(id => seatNames?.get(id)?.name ?? wordOf(id)).join(', '),

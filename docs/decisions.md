@@ -3742,6 +3742,9 @@ so adding one would sometimes count the same result twice. Working says that
 the check is unfinished; the count changes when a result is recorded.
 Incomplete or unavailable history remains unknown.
 
+*How the state is drawn was replaced on 2026-12-23 by “Team pages say each state
+one way”; what may be drawn as travelled was not.*
+
 The overlay leaves the blueprint's geometry intact. Its state marks are a
 specialized data view in `design/ui/flow-step`: node rings, completion and duration
 badges, seated faces and a baton on a measured curve. The strict audit records
@@ -4266,6 +4269,10 @@ Read-only plans retain selection and navigation but have no edit affordances.
 Keyboard connection belongs to the builder dock and will arrive in a later
 change; it is not part of this pattern.
 
+Since 2026-12-23 a Flow that is only read (a plan's picture, a Run's graph) is
+not on the canvas: it is laid out at the width there is and never zoomed. The
+canvas draws the builder and a Flow whose steps hold controls.
+
 ## ACP sessions release what they opened
 
 An ACP handle used to disappear only from the adapter's map. The peer kept its
@@ -4766,6 +4773,9 @@ check result.
 **Rule:** the recorded origin is read from the manifest on every read; a check is only ever an explicit request.
 
 ## Empty board columns collapse; the badge counts everything
+
+*The rails and their fold controls were replaced on 2026-12-23 by “Team pages say
+each state one way”. The count and the order stand.*
 
 The owner chose option B in [#1674](https://github.com/HarnessDesk/HarnessDesk/issues/1674)
 on 2026-10-15. A finished Team showed Board 3 above four full-width empty
@@ -11532,3 +11542,41 @@ and Usage are where the desk reports cost.
   replay refuses. Journals are read forward only, as the 2026-11-11 entry on
   reminder wakes decided. Rejected: marking such records so an older desk
   could read them (its strict parser refuses keys it does not know either).
+
+## Team pages say each state one way — 2026-12-23
+
+The Team pages were drawn side by side and read as one set. The same fact had a
+different look on each. *Working* was a pulsing ring round a card, a blue chip, a
+green dot, a tinted plate and a word; a finished step wore a badge, a finished
+card a chip and a finished Seat a line of text. Five board columns each had a
+colour of their own, and an empty one was a grey rail with a button on it. The
+Run's graph shrank to fit its pane, so a long Flow was read at 60%.
+
+- **One mark for each state, everywhere.** A turning ring while it works, an
+  orange dot when it waits on the person, a check when it is done, a red dot when
+  it failed, plain words for the rest (`StateMark`). Rejected: a chip for each,
+  which puts twelve filled plates on a page whose subject is twelve names.
+- **One frame on the page, on the step at work.** Deep blue with a soft band
+  outside it, or orange when the step waits on the person. The owner asked for the
+  deeper blue: it is the one thing on Work that should be found without reading.
+  Every other card is flat, with a hairline border.
+- **The drawing never shrinks.** Steps keep their reading size and the road folds
+  onto a new line when the pane is full, so nothing on Work zooms or pans.
+  Rejected: fitting the whole Flow into the pane (unreadable past five steps) and
+  one line that scrolls sideways (the step at work can be off the edge).
+- **A card's place means its order and nothing else.** The first build let a
+  second row start wherever its lines suited, and the owner asked what the offset
+  stood for. It stood for nothing, so it went: a new line starts at the left, and
+  a branch stands under the step it leaves.
+- **A word on a line only where there is a choice.** *Done* on every arrow of a
+  straight Flow says what the arrow does.
+- **A board column is a place, not a category.** Columns lost their colours and
+  their dots. Those with cards share the width; one without is its name and a
+  zero, and opens nothing, because there is nothing in it.
+- **A board card leads with its title, then who has it, then how long.** Its
+  number is an aside, and what it asks of the person stands under the title in
+  words. The tag, the priority chip and the clock are gone from it.
+- **A mark says who, once.** The agent's own mark at 16px stands before its name,
+  with no tile behind it; faces keep their tile where the face is the subject.
+- **The Receipt opens on its own words.** What finished is the page's first
+  paragraph, not a card with a heading over it.

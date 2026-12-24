@@ -242,6 +242,7 @@ import {
 } from '../patterns/DockPanel'
 import { CodeText, Dot, Row, Rows, SectionHead, Spinner, Text } from '../patterns/Settings'
 import { HeatGrid, HeatLegend, type HeatGridRow } from '../ui/heat-grid'
+import { StateMark } from '../ui/state-mark'
 import {
   agentLevels,
   buildAgentRows,
@@ -1230,6 +1231,23 @@ const FieldBoard = () => (
   </>
 )
 
+const StateMarkBoard = () => (
+  <>
+    <Specimen measure="page" caption="StateMark: one look for each state, on a row’s meta line">
+      <div className="flex flex-wrap items-center gap-6">
+        <StateMark state="working" details={['2m']}>Working</StateMark>
+        <StateMark state="needs">Needs you</StateMark>
+        <StateMark state="done" details={['11m']}>Done</StateMark>
+        <StateMark state="failed">Failed</StateMark>
+        <StateMark state="quiet">Not started</StateMark>
+      </div>
+    </Specimen>
+    <Specimen caption="StateMark whole: a reason that has a card’s width is read, so it wraps">
+      <StateMark state="needs" whole>Verify out of date: a commit landed after the last check</StateMark>
+    </Specimen>
+  </>
+)
+
 const StepperBoard = () => {
   const [current, setCurrent] = useState(1)
   return (
@@ -1361,28 +1379,14 @@ const EmptyBoard = () => (
 
 // --- the board --------------------------------------------------------------
 
-const KanbanBoard = () => {
-  const [tinted, setTinted] = useState(true)
-  const [folded, setFolded] = useState(true)
-  const [emptyFolded, setEmptyFolded] = useState(true)
-  return (
+const KanbanBoard = () => (
     <>
-      <Toolbar className="mb-3">
-        <Button
-          size="sm"
-          variant={tinted ? 'default' : 'outline'}
-          onClick={() => setTinted((on) => !on)}
-        >
-          Column tint {tinted ? 'on' : 'off'}
-        </Button>
-      </Toolbar>
       <Board>
         {COLUMNS.map((column) => (
           <BoardColumn
             key={column.id}
             title={column.title}
             count={column.tasks.length}
-            tint={tinted ? column.tint : 'blue'}
             onAdd={() => undefined}
             addLabel="Add intent"
             actions={<BoardMenuButton />}
@@ -1403,24 +1407,30 @@ const KanbanBoard = () => {
         ))}
       </Board>
       <Board derived className="mt-3">
-        <BoardColumn title="No result" count={0} collapsed={emptyFolded} onCollapsedChange={setEmptyFolded} />
-        <BoardColumn title="Ready" count={1} collapsed={folded} onCollapsedChange={setFolded}>
-          <BoardCard title="Ship the retry coverage" />
+        <BoardColumn title="Needs you" count={1}>
+          <BoardCard title="Confirm the retry budget" aside="#2" attention={<StateMark state="needs" whole>Changes the public setting</StateMark>}
+            owner={<Text role="muted">Unassigned</Text>} standing={<StateMark state="quiet">4m</StateMark>} actions={<BoardMenuButton />} />
         </BoardColumn>
+        <BoardColumn title="Working" count={1}>
+          <BoardCard title="Ship the retry coverage" aside="#1"
+            owner={<Text role="muted">Writer</Text>} standing={<StateMark state="working">2m</StateMark>} actions={<BoardMenuButton />} />
+        </BoardColumn>
+        <BoardColumn title="In review" count={0} />
       </Board>
       <Rule>
         A card&rsquo;s column is its state, so no card repeats it — every card says who has it, how
         urgent it is and how much conversation it has collected, and none of them says &ldquo;in
-        progress&rdquo;. The columns take a <em>tint</em>, not a tone: a red &ldquo;Blocked&rdquo;
-        column pushes every card in it into a verdict it has not earned, and a card sitting there
-        three days starts to read as an incident. Only <code>priority</code> judges. Unassigned is
+        progress&rdquo;. A column takes no colour: a red &ldquo;Blocked&rdquo; column pushes every
+        card in it into a verdict it has not earned, and a card sitting there three days starts to
+        read as an incident. Only a card says what it needs, through <code>attention</code> or{' '}
+        <code>priority</code>. Unassigned is
         said out loud, because an unassigned card and a card whose avatars failed to load look
         identical otherwise. A derived board reports facts and therefore offers no way to add or
-        move one; its empty column says so without drawing a drop target.
+        move one; a column of it with nothing in it is its name and its count, with no box under
+        them.
       </Rule>
     </>
-  )
-}
+)
 
 // --- charts -----------------------------------------------------------------
 
@@ -3493,6 +3503,12 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
     render: FieldBoard,
   },
   {
+    id: 'state-mark',
+    title: 'StateMark',
+    about: 'What a piece of Team work is doing, said the same way on a row, a card, a drawing and a receipt.',
+    render: StateMarkBoard,
+  },
+  {
     id: 'stepper',
     title: 'Stepper',
     about: 'A journey with a known length, drawn only when the length changes the decision.',
@@ -3602,7 +3618,7 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   {
     id: 'flow-graph',
     title: 'FlowGraph',
-    about: 'The frozen Flow on FlowCanvas: pan, zoom and fit, recorded state and rule words, with an accessible Steps list.',
+    about: 'The frozen Flow laid out at the width there is: recorded state on each step, the words a choice needs, and an accessible Steps list.',
     render: () => <><FlowGraphBoard /><FlowOverlayBoard /></>,
   },
   {
