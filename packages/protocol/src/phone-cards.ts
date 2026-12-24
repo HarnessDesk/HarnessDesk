@@ -378,6 +378,12 @@ export interface PhoneCardAsk {
   readonly expiresAt: number
 }
 
+/** The same question on the desk. `unnamed` when the command names no declared step, which only a plugin's screen is asked about. */
+export interface CommandAsk extends PhoneCardAsk { readonly unnamed?: true }
+
+/** The longest argument a plugin's screen may ask to run a command with: the person is shown all of it. */
+export const SCREEN_ARGUMENT_CHARS = 1_000
+
 export type PhoneCardPress = { readonly status: 'ran' } | { readonly status: 'ask'; readonly ask: PhoneCardAsk }
 export interface PhoneCardAnswer { readonly status: 'ran' | 'declined' }
 

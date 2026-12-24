@@ -2,7 +2,8 @@ import { createHash, createPrivateKey, sign, type KeyObject } from 'node:crypto'
 
 import { PLUGIN_SECRET_MIN_LENGTH, type PluginSecretDeclaration, type PluginSecretOwner, type PluginSecretValue } from '@harnessdesk/protocol'
 
-import { capabilityBroker, type HttpRequestInit, type HttpResponse } from './capabilities.js'
+import { capabilityBroker, withDeadline, type OutgoingRequest } from './capabilities.js'
+import { sendHttp } from './http-transport.js'
 import { PermissionDenied, type PermissionGate } from './permissions.js'
 import { defineProposal, notNamedSentence } from './proposals.js'
 import type { RegisteredPlugin } from './runtime.js'
@@ -203,7 +204,7 @@ const googleAccessToken = async (
   googleTokenExchanges += 1
   let response: Response
   try {
-    response = await fetch(endpoint, {
+    response = await sendHttp(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
@@ -229,20 +230,40 @@ const googleAccessToken = async (
   return token
 }
 
-/** The header a stored value signs with, and the strings that must not be echoed back. */
-const authorization = async (
+/** What a stored value signs a request with: a header, or a query parameter. */
+interface Signature {
+  readonly header?: readonly [name: string, value: string]
+  /** The value as the address carries it, already escaped. */
+  readonly query?: readonly [name: string, value: string]
+  /** The strings that must not be echoed back. */
+  readonly hidden: readonly string[]
+}
+
+/**
+ * A value escaped for a query, the characters `encodeURIComponent` leaves
+ * included: the URL parser escapes one of those itself, and what is hidden
+ * from the answer has to be exactly what was sent.
+ */
+const inQuery = (value: string): string => encodeURIComponent(value).replace(/[!'()*]/g, (one) => `%${one.charCodeAt(0).toString(16).toUpperCase()}`)
+
+/** How a stored value signs a request, by its kind and where its declaration sends it. */
+const signatureOf = async (
   pluginId: string,
   declared: PluginSecretDeclaration,
   value: PluginSecretValue,
   auth: HttpAuth,
   signal: AbortSignal,
-): Promise<{ readonly header: string; readonly hidden: readonly string[] }> => {
+): Promise<Signature> => {
   switch (value.kind) {
     // Each value is used as the header will carry it, without surrounding
     // spaces, so what is hidden from the answer is exactly what was sent.
     case 'bearer': {
       const token = value.token.trim()
-      return { header: `Bearer ${token}`, hidden: [token] }
+      if (declared.query) {
+        const sent = inQuery(token)
+        return { query: [declared.query, sent], hidden: [token, sent] }
+      }
+      return { header: declared.header ? [declared.header, token] : ['authorization', `Bearer ${token}`], hidden: [token] }
     }
     case 'basic': {
       // Kept as entered: inside the encoding, a space is part of the credential.
@@ -251,20 +272,130 @@ const authorization = async (
       // text (`PLUGIN_SECRET_MIN_LENGTH`); a short one would blank the answer.
       const pair = `${value.username}:${value.password}`
       const username = value.username.length >= PLUGIN_SECRET_MIN_LENGTH ? [value.username] : []
-      return { header: `Basic ${encoded}`, hidden: [encoded, pair, value.password, ...username] }
+      return { header: ['authorization', `Basic ${encoded}`], hidden: [encoded, pair, value.password, ...username] }
     }
     case 'asc-jwt': {
       const jwt = appStoreConnectJwt({ ...value, issuerId: value.issuerId.trim(), keyId: value.keyId.trim() })
-      return { header: `Bearer ${jwt}`, hidden: [jwt, value.privateKey.trim()] }
+      return { header: ['authorization', `Bearer ${jwt}`], hidden: [jwt, value.privateKey.trim()] }
     }
     case 'google-service-account': {
       if (!auth.scopes || auth.scopes.length === 0) {
         throw new Error(`A request signed with ${declared.name} names the OAuth scopes it needs: auth: { secret, scopes: [...] }.`)
       }
       const token = await googleAccessToken(pluginId, declared.name, value.serviceAccount, auth.scopes, signal)
-      return { header: `Bearer ${token}`, hidden: [token] }
+      return { header: ['authorization', `Bearer ${token}`], hidden: [token] }
     }
   }
+}
+
+const inHex = (code: number, width = 2): string =>
+  code.toString(16).padStart(width, '0').replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`)
+
+const literally = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
+
+const JSON_SHORT: Readonly<Record<string, string>> = { '"': '\\"', '/': '\\/', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\b': '\\b', '\f': '\\f' }
+const HTML_NAMED: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }
+
+/**
+ * The ways a service writes back one character that is not a letter or a
+ * digit: as JSON, an address or HTML escapes it, or as it is. Which ones an
+ * encoder escapes, and in which case it writes the digits, differs between
+ * them, so each character is matched either way.
+ */
+const ESCAPES: readonly ((char: string) => readonly string[])[] = [
+  (char) => [Array.from({ length: char.length }, (_, at) => `\\\\u${inHex(char.charCodeAt(at), 4)}`).join(''), ...(JSON_SHORT[char] ? [literally(JSON_SHORT[char])] : [])],
+  (char) => [[...Buffer.from(char)].map((byte) => `%${inHex(byte)}`).join(''), ...(char === ' ' ? ['\\+'] : [])],
+  (char) => [`&#0*(?:${char.codePointAt(0)}|[xX]0*${inHex(char.codePointAt(0) ?? 0, 1)});`, ...(HTML_NAMED[char] ? [HTML_NAMED[char]] : [])],
+]
+
+/** One such character in every form `escapes` writes it, and as it is: that form last, or first when `plainly`. */
+const formsOf = (char: string, escapes: (char: string) => readonly string[], held: (text: string) => string, plainly: boolean): string => {
+  // JSON always doubles a backslash, so there it is never as it is.
+  const itself = char === '\\' && escapes === ESCAPES[0] ? '\\\\\\\\' : literally(held(char))
+  return `(?:${(plainly ? [itself, ...escapes(char)] : [...escapes(char), itself]).join('|')})`
+}
+
+/** Reads one hidden value at a place in the text, and answers where it ends, or -1. */
+type Reader = (text: string, at: number) => number
+
+const readerOf = (value: string, escapes: (char: string) => readonly string[], held: (text: string) => string, plainly: boolean): Reader => {
+  let parts: readonly (string | RegExp)[] | undefined
+  const split = (): readonly (string | RegExp)[] => {
+    const forms = new Map<string, RegExp>()
+    return (value.match(/[A-Za-z0-9]+|[^A-Za-z0-9]/gu) ?? []).map((part) => {
+      if (/^[A-Za-z0-9]/.test(part)) return part
+      const form = forms.get(part) ?? new RegExp(formsOf(part, escapes, held, plainly), 'y')
+      forms.set(part, form)
+      return form
+    })
+  }
+  return (text, at) => {
+    parts ??= split()
+    let place = at
+    for (const part of parts) {
+      if (typeof part === 'string') {
+        if (!text.startsWith(part, place)) return -1
+        place += part.length
+      } else {
+        part.lastIndex = place
+        if (!part.test(text)) return -1
+        place = part.lastIndex
+      }
+    }
+    return place
+  }
+}
+
+/** How much of a value is looked for first. Only where that is found is the rest read. */
+const OPENING = 12
+
+/**
+ * Takes every hidden string out of a text, escaped or not, and its base64.
+ * `held` is how the text holds a string.
+ *
+ * One pattern finds where a value may start, from its first characters, and
+ * the rest is read a character at a time. So nothing here grows with a key:
+ * a pattern of a whole one can be more than the runtime takes, and the error
+ * it throws then quotes the pattern.
+ */
+const hide = (text: string, hidden: readonly string[], held: (text: string) => string): string => {
+  const values = new Set<string>()
+  for (const one of hidden) {
+    if (!one) continue
+    values.add(one)
+    // And as a service would echo it encoded: base64, plain and URL-safe.
+    values.add(Buffer.from(one).toString('base64'))
+    values.add(Buffer.from(one).toString('base64').replace(/=+$/, ''))
+    values.add(Buffer.from(one).toString('base64url'))
+  }
+  if (values.size === 0) return text
+  const openings = new Set<string>()
+  const readers: Reader[] = []
+  for (const value of values) {
+    const opening = [...value.slice(0, OPENING * 2)].slice(0, OPENING).join('')
+    for (const escapes of ESCAPES) {
+      openings.add(opening.replace(/[^A-Za-z0-9]/gu, (char) => formsOf(char, escapes, held, false)))
+      readers.push(readerOf(value, escapes, held, false))
+      // `%25` is a percent sign written for an address, or one followed by 25.
+      if (/[%&]/.test(value)) readers.push(readerOf(value, escapes, held, true))
+    }
+  }
+  const starts = new RegExp([...openings].join('|'), 'g')
+  let out = ''
+  let from = 0
+  for (let start = starts.exec(text); start; start = starts.exec(text)) {
+    // The longest, so a password inside a longer encoded form goes with it.
+    let end = -1
+    for (const read of readers) end = Math.max(end, read(text, start.index))
+    if (end < 0) {
+      starts.lastIndex = start.index + 1
+      continue
+    }
+    out += `${text.slice(from, start.index)}[secret]`
+    from = end
+    starts.lastIndex = end
+  }
+  return from === 0 ? text : out + text.slice(from)
 }
 
 /**
@@ -275,28 +406,37 @@ const authorization = async (
  */
 // It runs on the whole answer, read to its end before the plugin sees any of
 // it, so a value the network split across chunks is whole again here.
-const redact = (text: string, hidden: readonly string[]): string => {
-  let out = text
-  // Each value as it is, and as a service would write it back inside a JSON
-  // string or a URL, where its quotes, slashes and spaces are escaped.
-  const forms = new Set<string>()
-  for (const one of hidden) {
-    if (!one) continue
-    forms.add(one)
-    forms.add(JSON.stringify(one).slice(1, -1))
-    forms.add(encodeURIComponent(one))
-    forms.add(new URLSearchParams({ v: one }).toString().slice(2))
-    // And as a service would echo it encoded: base64, plain and URL-safe.
-    const encoded = Buffer.from(one).toString('base64')
-    forms.add(encoded)
-    forms.add(encoded.replace(/=+$/, ''))
-    forms.add(Buffer.from(one).toString('base64url'))
-  }
-  // Longest first, so a password inside a longer encoded form goes with it.
-  for (const one of [...forms].filter((s) => s.length > 0).sort((a, b) => b.length - a.length)) {
-    out = out.split(one).join('[secret]')
-  }
-  return out
+export const redact = (text: string, hidden: readonly string[]): string => hide(text, hidden, (one) => one)
+
+/** The same for bytes. Read as Latin-1, where a character is a byte, so every other byte comes back as it was. */
+export const redactBytes = (bytes: Uint8Array, hidden: readonly string[]): Uint8Array => {
+  if (!hidden.some(Boolean)) return bytes
+  const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1')
+  const out = hide(text, hidden, (one) => Buffer.from(one).toString('latin1'))
+  return out === text ? bytes : new Uint8Array(Buffer.from(out, 'latin1'))
+}
+
+/** What every runtime the host runs on undoes before an answer is read. */
+const UNDONE_ENCODINGS = new Set(['gzip', 'x-gzip', 'deflate', 'br'])
+
+/** Whether the body of an answer is in the clear by the time it is read here. */
+const inTheClear = (response: Response): boolean => {
+  const listed = (header: string): readonly string[] => (response.headers.get(header) ?? '').split(',').map((one) => one.trim().toLowerCase())
+  // A runtime undoes sending in pieces, and no other way an answer is packed for the trip.
+  if (!listed('transfer-encoding').every((one) => ['', 'identity', 'chunked'].includes(one))) return false
+  const encodings = listed('content-encoding')
+  return ['', 'identity'].includes(encodings.join()) || encodings.every((one) => UNDONE_ENCODINGS.has(one))
+}
+
+/**
+ * An answer to a signed request is looked through for the credential, so it
+ * must be in the clear by then. One still compressed would hand it over as
+ * bytes only the plugin reads.
+ */
+const assertReadable = async (response: Response): Promise<void> => {
+  if (!response.body || inTheClear(response)) return
+  await response.body.cancel()
+  throw new Error('The answer came in an encoding that cannot be read here, so it was not passed on: an answer to a signed request is searched for the credential first.')
 }
 
 /** Names a local dev server answers on; a request to one never leaves the machine. */
@@ -330,58 +470,67 @@ const storedValue = async (pluginId: string, declared: PluginSecretDeclaration):
   return value
 }
 
+/** The address with the secret in the parameter its declaration names. The rest of the address stays as the plugin wrote it. */
+const withQuery = (url: string, name: string, value: string): string => {
+  const target = new URL(url)
+  if (target.searchParams.has(name)) throw new Error(`The host adds "${name}" to this address; leave it out of the request.`)
+  target.search = `${target.search ? `${target.search}&` : '?'}${encodeURIComponent(name)}=${value}`
+  return target.href
+}
+
 /**
  * A request signed with one of the plugin's secrets.
  *
  * In this order, so nothing is read before every check has passed: the
  * `secrets` proposal, the secret's declaration, the network grant, the secret's own
  * hosts, https (or loopback). Redirects are returned to the plugin rather than followed, so the
- * header goes to the host that was checked and to no other.
+ * secret goes to the host that was checked and to no other. `read` turns the
+ * answer into what the plugin gets, with the strings to take out of it.
  */
-export const signedFetch = async (
+export const signedExchange = async <T>(
   owner: RegisteredPlugin,
   url: string,
-  init: HttpRequestInit,
-  stopped?: AbortSignal,
-): Promise<HttpResponse> => {
+  init: OutgoingRequest,
+  stopped: AbortSignal | undefined,
+  read: (response: Response, hidden: readonly string[]) => Promise<T>,
+): Promise<T> => {
   const auth = readHttpAuth(init.auth)
   if (!auth) throw new Error('auth must be { secret, scopes? }.')
   assertSecretsProposal(owner)
   const pluginId = pluginIdOf(owner)
   const declared = owner.gate.assertSecretHost(auth.secret, url)
   assertCarriesSafely(url)
-  const value = await storedValue(pluginId, declared)
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 30_000)
-  const signal = stopped ? AbortSignal.any([controller.signal, stopped]) : controller.signal
-  let hidden: readonly string[] = []
-  try {
-    const signedWith = await authorization(pluginId, declared, value, auth, signal)
-    hidden = signedWith.hidden.concat(signedWith.header)
-    const headers: Record<string, string> = {}
-    for (const [key, one] of Object.entries(init.headers ?? {})) if (key.toLowerCase() !== 'authorization') headers[key] = one
-    headers['authorization'] = signedWith.header
-    const response = await fetch(url, {
-      method: init.method ?? 'GET',
-      headers,
-      ...(init.body === undefined ? {} : { body: init.body }),
-      redirect: 'manual',
-      signal,
-    })
-    const seen: Record<string, string> = {}
-    response.headers.forEach((one, key) => {
-      seen[key] = redact(one, hidden)
-    })
-    return { status: response.status, headers: seen, body: redact(await response.text(), hidden) }
-  } catch (error) {
-    if (error instanceof PermissionDenied) throw error
-    // A message from the network stack names the host, never the header; it
-    // is redacted anyway, since this sentence reaches the plugin and the logs.
-    const message = error instanceof Error ? error.message : 'the request failed'
-    throw new Error(redact(message, hidden))
-  } finally {
-    clearTimeout(timer)
-  }
+  return withDeadline(init.timeoutMs, stopped, async (signal) => {
+    let hidden: readonly string[] = []
+    try {
+      // Read under the deadline, so a Stop while the key is read ends the request before it is sent.
+      const value = await storedValue(pluginId, declared)
+      signal.throwIfAborted()
+      const signedWith = await signatureOf(pluginId, declared, value, auth, signal)
+      hidden = [...signedWith.hidden, ...(signedWith.header ? [signedWith.header[1]] : [])]
+      const target = signedWith.query ? withQuery(url, ...signedWith.query) : url
+      const headers: Record<string, string> = {}
+      const own = signedWith.header?.[0].toLowerCase()
+      // Which compression to accept is left to the runtime, which asks for what it undoes.
+      for (const [key, one] of Object.entries(init.headers ?? {})) if (![own, 'accept-encoding', 'te'].includes(key.toLowerCase())) headers[key] = one
+      if (signedWith.header) headers[signedWith.header[0]] = signedWith.header[1]
+      const response = await sendHttp(target, {
+        method: init.method ?? 'GET',
+        headers,
+        ...(init.body === undefined ? {} : { body: init.body as NonNullable<RequestInit['body']> }),
+        redirect: 'manual',
+        signal,
+      })
+      await assertReadable(response)
+      return await read(response, hidden)
+    } catch (error) {
+      if (error instanceof PermissionDenied) throw error
+      // A message from the network stack names the host, never the header; it
+      // is redacted anyway, since this sentence reaches the plugin and the logs.
+      const message = error instanceof Error ? error.message : 'the request failed'
+      throw new Error(redact(message, hidden))
+    }
+  })
 }
 
 // -------------------------------------------------------------- ctx.secrets

@@ -9,7 +9,7 @@
  * main process reads only what the gate passed, within the same limits.
  *
  * The page sends JSON text and nothing else. Text that is not JSON, or not
- * one of the two shapes below, is dropped without an answer. A message that
+ * one of the three shapes below, is dropped without an answer. A message that
  * is not text, carries ports of its own or is over 1 MB, or more messages or
  * more text in a second than a page may send, closes the page at the first
  * one: the desk closes its port and its web view, and draws why in its
@@ -19,10 +19,12 @@
  *
  *   page → desk   {"t":"ready"}                                the page is up
  *                 {"t":"call","id":1,"method":"render","params":{…}}
+ *                 {"t":"run","id":2,"name":"publish","argument":"…"}   ask the person to run /publish
  *   desk → page   {"t":"reply","id":1,"result":…} | {"t":"reply","id":1,"error":"…"}
  *                 {"t":"event","name":"progress","data":…}     from ctx.app.post
  *                 {"t":"desk","online":false}                  the desk's own state
  *                 {"t":"desk","tokens":{"--hd-…":"…"}}          its look, lent
+ *                 {"t":"desk","scheme":"dark"}                 drawn light or dark
  *
  * Between the gate and the main process, besides what the page sent, the
  * gate's own word, an array, which no message a page may send is:
@@ -39,6 +41,8 @@ export const PAGE_CALLS_IN_FLIGHT = 64
 export const PAGE_MESSAGES_PER_SECOND = 300
 /** Text a page may send in a second, its messages together; more closes it. */
 export const PAGE_TEXT_PER_SECOND = 4 * 1024 * 1024
+/** How long after a press in a page, in milliseconds, the page may ask to run a command. */
+export const PAGE_PRESS_MS = 5000
 
 /**
  * Why the desk closed a page, as the desk's window draws it: the page sent
@@ -50,6 +54,10 @@ export const PAGE_CLOSED = Object.freeze({ notText: 'not-text', tooLarge: 'too-l
 const CAUSES = new Set(Object.values(PAGE_CLOSED))
 
 const NAME = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/
+/** A command's name, as a manifest's `permissions.appCommands` spells it. */
+const COMMAND = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
+/** The longest argument a page may ask to run a command with: the person is shown all of it. The host holds the same line. */
+export const PAGE_ARGUMENT_LIMIT = 1000
 
 /** The answer a page gets when its plugin's own answer is over the limit. */
 const TOO_LARGE = 'Its plugin answered with more than 1 MB, so the answer was not sent.'
@@ -63,6 +71,10 @@ export const readPageMessage = (data, ports = []) => {
   if (value.t === 'ready') return { t: 'ready' }
   if (value.t === 'call' && Number.isSafeInteger(value.id) && value.id >= 0 && typeof value.method === 'string' && NAME.test(value.method)) {
     return { t: 'call', id: value.id, method: value.method, params: value.params === undefined ? null : value.params }
+  }
+  if (value.t === 'run' && Number.isSafeInteger(value.id) && value.id >= 0 && typeof value.name === 'string' && COMMAND.test(value.name)
+    && typeof value.argument === 'string' && value.argument.length <= PAGE_ARGUMENT_LIMIT) {
+    return { t: 'run', id: value.id, name: value.name, argument: value.argument }
   }
   return null
 }
@@ -150,17 +162,27 @@ export const readGateMessage = (data) => {
  * its plugin says the handler has ended, which may be after the page was
  * answered, or reloaded: a call stopped at its deadline whose handler runs
  * on still counts, so a page cannot start more by reloading.
+ *
+ * A page that asks to run a command is answered by a person, through the
+ * window that draws it: `ask` puts the question there, and `ran` brings the
+ * answer back. A page has one question at a time, and only while `pressed`
+ * says the person just pressed something in it, once for each press, so a
+ * page cannot keep asking someone who said no. `withdraw` takes back the
+ * question of a page that is gone. Whether the command is one the page may
+ * ask for is the host's to decide.
  */
-export const createAppBridge = ({ connect, gate, notify = () => {}, refuse = () => {}, makeChannel, logger }) => {
+export const createAppBridge = ({ connect, gate, notify = () => {}, refuse = () => {}, ask = () => {}, withdraw = () => {}, pressed = () => false, makeChannel, logger }) => {
   const lines = new Map()
   /** Calls whose handlers have not ended, by web view, across its lines. */
   const running = new Map()
   let desk = { online: true, tokens: {} }
+  let questions = 0
 
   const close = (guestId) => {
     const line = lines.get(guestId)
     if (!line) return
     lines.delete(guestId)
+    if (line.question) withdraw({ guestId, pluginId: line.pluginId, id: line.question.id })
     line.link?.close()
     try { line.desk.close() } catch { /* already closed */ }
     line.release?.()
@@ -171,7 +193,7 @@ export const createAppBridge = ({ connect, gate, notify = () => {}, refuse = () 
     close(guestId)
     const page = makeChannel()
     const { port1: own, port2: theirs } = makeChannel()
-    const line = { pluginId, desk: own, link: null, release: null, send: () => false, ready: false }
+    const line = { pluginId, desk: own, link: null, release: null, send: () => false, ready: false, question: null, reply: () => {} }
     const live = () => lines.get(guestId) === line
     /** The desk will not keep this page open: its line ends, and its web view is closed with the reason. */
     const end = (cause) => {
@@ -204,6 +226,7 @@ export const createAppBridge = ({ connect, gate, notify = () => {}, refuse = () 
       if (!live()) return
       if (!send({ t: 'reply', id, ...answer })) send({ t: 'reply', id, error: TOO_LARGE })
     }
+    line.reply = reply
     lines.set(guestId, line)
     const forget = () => {
       if (live()) close(guestId)
@@ -238,6 +261,13 @@ export const createAppBridge = ({ connect, gate, notify = () => {}, refuse = () 
         // Told once per line: a page cannot make the desk's window redraw by repeating itself.
         if (!line.ready) notify({ guestId, pluginId, state: 'ready' })
         line.ready = true
+        return
+      }
+      if (message.t === 'run') {
+        if (line.question) return reply(message.id, { error: 'This screen’s last command is not over yet.' })
+        if (!pressed(guestId)) return reply(message.id, { error: 'A screen may ask to run a command only just after you press something in it.' })
+        line.question = { id: ++questions, call: message.id }
+        ask({ guestId, pluginId, id: line.question.id, name: message.name, argument: message.argument })
         return
       }
       const count = running.get(guestId) ?? 0
@@ -276,8 +306,21 @@ export const createAppBridge = ({ connect, gate, notify = () => {}, refuse = () 
       logger?.warn?.('a screen could not be given its port', { plugin: pluginId, error: String(error) })
       return false
     }
-    send({ t: 'desk', online: desk.online, tokens: desk.tokens })
+    send({ t: 'desk', ...desk })
     return true
+  }
+
+  /**
+   * How a page's question ended: `true` when its command ran, `false` when
+   * the person said no or the question closed, or `{ error }` when it could
+   * not be asked or its command failed. Only for the question that page still has.
+   */
+  const ran = (guestId, id, outcome) => {
+    const line = lines.get(guestId)
+    if (!line?.question || line.question.id !== id) return
+    const { call } = line.question
+    line.question = null
+    line.reply(call, typeof outcome === 'boolean' ? { result: outcome } : { error: outcome.error })
   }
 
   /** The desk's state changed: every open page hears it. */
@@ -289,5 +332,5 @@ export const createAppBridge = ({ connect, gate, notify = () => {}, refuse = () 
   /** Whether a web view's page has said it is ready on the line it holds now; a line that ended says nothing. */
   const isReady = (guestId) => lines.get(guestId)?.ready === true
 
-  return { open, close, setDesk, isReady, desk: () => desk, size: () => lines.size }
+  return { open, close, ran, setDesk, isReady, desk: () => desk, size: () => lines.size }
 }

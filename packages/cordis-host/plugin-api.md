@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.6.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.10.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -433,7 +433,7 @@ readonly HarnessContext.fs: {…}
 HarnessContext.fs.exists: (path: string) => Promise<boolean>
 HarnessContext.fs.list: (path?: string) => Promise<{ directory: boolean; name: string }[]>
 HarnessContext.fs.read: (path: string) => Promise<string>
-HarnessContext.fs.write: (path: string, content: string) => Promise<void>
+HarnessContext.fs.write: (path: string, content: Uint8Array<ArrayBufferLike> | string, options?: { readonly folders?: boolean }) => Promise<void>
 HarnessContext.get: (name: string) => any
 readonly HarnessContext.harness: {…}
 readonly HarnessContext.harness.instanceId: string
@@ -682,6 +682,7 @@ readonly PluginManifest.permissions.agents?: {…}
 readonly PluginManifest.permissions.agents.invoke: boolean
 readonly PluginManifest.permissions.android?: boolean
 readonly PluginManifest.permissions.app?: boolean
+readonly PluginManifest.permissions.appCommands?: readonly string[]
 readonly PluginManifest.permissions.browser?: boolean
 readonly PluginManifest.permissions.computer?: boolean
 readonly PluginManifest.permissions.editor?: boolean
@@ -690,7 +691,8 @@ readonly PluginManifest.permissions.ios?: boolean
 readonly PluginManifest.permissions.network?: {…}
 readonly PluginManifest.permissions.network.hosts: readonly string[]
 readonly PluginManifest.permissions.secrets?: readonly (PluginSecretDeclaration | string)[]
-readonly PluginManifest.permissions.shell?: boolean
+readonly PluginManifest.permissions.shell?: PluginProgramGrant | boolean
+readonly PluginManifest.permissions.storage?: boolean
 readonly PluginManifest.permissions.team?: boolean
 readonly PluginManifest.permissions.ui?: {…}
 readonly PluginManifest.permissions.ui.contribute: boolean
@@ -727,6 +729,7 @@ readonly PluginManifestPermissions.agents?: {…}
 readonly PluginManifestPermissions.agents.invoke?: boolean
 readonly PluginManifestPermissions.android?: boolean
 readonly PluginManifestPermissions.app?: boolean
+readonly PluginManifestPermissions.appCommands?: readonly string[]
 readonly PluginManifestPermissions.browser?: boolean
 readonly PluginManifestPermissions.computer?: boolean
 readonly PluginManifestPermissions.editor?: boolean
@@ -735,7 +738,8 @@ readonly PluginManifestPermissions.ios?: boolean
 readonly PluginManifestPermissions.network?: {…}
 readonly PluginManifestPermissions.network.hosts?: readonly string[]
 readonly PluginManifestPermissions.secrets?: readonly (PluginManifestSecret | string)[]
-readonly PluginManifestPermissions.shell?: boolean
+readonly PluginManifestPermissions.shell?: boolean | { readonly env?: readonly string[]; readonly programs: readonly string[] }
+readonly PluginManifestPermissions.storage?: boolean
 readonly PluginManifestPermissions.team?: boolean
 readonly PluginManifestPermissions.ui?: {…}
 readonly PluginManifestPermissions.ui.contribute?: boolean
@@ -744,19 +748,26 @@ readonly PluginManifestPermissions.workspace?: {…}
 readonly PluginManifestPermissions.workspace.read?: boolean
 readonly PluginManifestPermissions.workspace.write?: boolean
 PluginManifestSecret: interface
+readonly PluginManifestSecret.header?: string
 readonly PluginManifestSecret.hosts?: readonly string[]
 readonly PluginManifestSecret.kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
 readonly PluginManifestSecret.label?: string
 readonly PluginManifestSecret.name: string
+readonly PluginManifestSecret.query?: string
 readonly PluginManifestSecret.read?: boolean
+PluginProgramGrant: interface
+readonly PluginProgramGrant.env?: readonly string[]
+readonly PluginProgramGrant.programs: readonly string[]
 PluginRequirements: interface
 readonly PluginRequirements.os?: readonly ("linux" | "macos" | "windows")[]
 readonly PluginRequirements.programs?: readonly string[]
 PluginSecretDeclaration: interface
+readonly PluginSecretDeclaration.header?: string
 readonly PluginSecretDeclaration.hosts?: readonly string[]
 readonly PluginSecretDeclaration.kind: "asc-jwt" | "basic" | "bearer" | "google-service-account"
 readonly PluginSecretDeclaration.label: string
 readonly PluginSecretDeclaration.name: string
+readonly PluginSecretDeclaration.query?: string
 readonly PluginSecretDeclaration.read?: true
 PluginSource: type = { readonly commit: string; readonly directory?: string; readonly kind: "git"; readonly ref: string; readonly url: string } | { readonly integrity?: string; readonly kind: "npm"; readonly specifier: string; readonly version?: string } | { readonly kind: "builtin" } | { readonly kind: "local"; readonly path: string }
 PointerOptions: interface
@@ -932,6 +943,19 @@ ArtifactsApi: interface
 ArtifactsApi.list: (filter?: { readonly job?: string; readonly kind?: ArtifactKind }) => Promise<readonly ArtifactFacts[]>
 ArtifactsApi.open: (reference: string, range?: ArtifactRange) => Promise<Uint8Array<ArrayBufferLike>>
 ArtifactsApi.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
+BinaryApi: interface
+BinaryApi.fetch: (url: string, init?: BinaryRequestInit) => Promise<BinaryResponse>
+BinaryRequestInit: interface
+readonly BinaryRequestInit.auth?: HttpAuth
+readonly BinaryRequestInit.body?: Uint8Array<ArrayBufferLike> | string
+readonly BinaryRequestInit.headers?: Readonly<Record<string, string>>
+readonly BinaryRequestInit.maxBytes?: number
+readonly BinaryRequestInit.method?: string
+readonly BinaryRequestInit.timeoutMs?: number
+BinaryResponse: interface
+readonly BinaryResponse.bytes: Uint8Array<ArrayBufferLike>
+readonly BinaryResponse.headers: Readonly<Record<string, string>>
+readonly BinaryResponse.status: number
 ConfigApi: interface
 ConfigApi.get: () => Promise<Readonly<Record<string, unknown>>>
 ConsentAnsweredBy: type = "deadline" | "host" | "person" | "policy"
@@ -951,6 +975,12 @@ ConsentSpendRequest: interface
 readonly ConsentSpendRequest.action: string
 readonly ConsentSpendRequest.details?: Readonly<Record<string, boolean | number | string>>
 ConsentVerdict: type = "no" | "observe" | "yes"
+FileRange: interface
+readonly FileRange.length?: number
+readonly FileRange.offset?: number
+FilesApi: interface
+FilesApi.mkdir: (path: string) => Promise<void>
+FilesApi.read: (path: string, range?: FileRange) => Promise<Uint8Array<ArrayBufferLike>>
 FlowStepIdentity: interface
 readonly FlowStepIdentity.card: number
 readonly FlowStepIdentity.kind: "consent" | "job"
@@ -961,13 +991,17 @@ FlowsApi: interface
 FlowsApi.define: (id: string, spec: { readonly source: string }) => () => void
 readonly HarnessContext.app: AppApi
 readonly HarnessContext.artifacts: ArtifactsApi
+readonly HarnessContext.binary: BinaryApi
 readonly HarnessContext.config: ConfigApi
 readonly HarnessContext.consent: ConsentApi
+readonly HarnessContext.files: FilesApi
 readonly HarnessContext.flows: FlowsApi
 readonly HarnessContext.jobs: JobsApi
 readonly HarnessContext.notify: NotifyApi
+readonly HarnessContext.programs: ProgramsApi
 readonly HarnessContext.runRecord: RunRecordApi
 readonly HarnessContext.secrets: SecretsApi
+readonly HarnessContext.store: StoreApi
 JobHandle: interface
 readonly JobHandle.artifacts: {…}
 JobHandle.artifacts.put: (spec: ArtifactPutSpec) => Promise<ArtifactFacts>
@@ -1032,6 +1066,14 @@ readonly PluginSecretDescription.role?: string
 readonly PluginSecretDescription.set: boolean
 PluginSecretOwner: type = "lead" | "person"
 PluginSecretValue: type = { readonly issuerId: string; readonly keyId: string; readonly kind: "asc-jwt"; readonly privateKey: string } | { readonly kind: "basic"; readonly password: string; readonly username: string } | { readonly kind: "bearer"; readonly token: string } | { readonly kind: "google-service-account"; readonly serviceAccount: string }
+ProgramRunOptions: interface
+readonly ProgramRunOptions.cwd?: string
+readonly ProgramRunOptions.env?: Readonly<Record<string, string>>
+readonly ProgramRunOptions.onOutput?: (text: string, stream: ProgramStream) => void
+readonly ProgramRunOptions.timeoutMs?: number
+ProgramStream: type = "stderr" | "stdout"
+ProgramsApi: interface
+ProgramsApi.run: (command: string, args?: readonly string[], options?: ProgramRunOptions) => Promise<ShellResult>
 RunRecordApi: interface
 RunRecordApi.read: (query?: RunRecordQuery) => Promise<RunRecordView>
 RunRecordChange: type = "add" | "delete" | "move" | "update"
@@ -1114,4 +1156,9 @@ readonly RunRecordView.project: string
 SecretsApi: interface
 SecretsApi.describe: (name: string) => Promise<PluginSecretDescription>
 SecretsApi.read: (name: string) => Promise<PluginSecretValue>
+StoreApi: interface
+StoreApi.delete: (key: string) => Promise<boolean>
+StoreApi.get: <T = unknown>(key: string) => Promise<T | undefined>
+StoreApi.keys: (prefix?: string) => Promise<readonly string[]>
+StoreApi.set: (key: string, value: unknown) => Promise<void>
 ```

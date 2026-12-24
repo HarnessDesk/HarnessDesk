@@ -5,7 +5,7 @@ import { computerCallTimeoutMs, currentComputerInvocation, withComputerInvocatio
 import { FLOWS_PROPOSAL, PLUGIN_FLOW_LIMIT, isPluginFlowId, isPluginFlowSource } from '@harnessdesk/cordis-host'
 import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
 import { manifestDigest, pinProjectPlugin, projectConfig, projectInstallRefusal, projectRefusal, requirementsRefusal, standProjectPlugins, type InstalledPluginFacts } from '@harnessdesk/cordis-host'
-import { cleanNote, PermissionDenied, readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, type PluginNotes } from '@harnessdesk/cordis-host'
+import { clearPluginStore, cleanNote, PermissionDenied, readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, type PluginNotes } from '@harnessdesk/cordis-host'
 import { parseRunRecordQuery, type ProjectPlugins } from '@harnessdesk/protocol'
 import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
 import type { ComputerCapability } from '@harnessdesk/protocol'
@@ -74,6 +74,8 @@ import {
   capabilityWorkMs,
   escapingLink,
   readCapabilityRequest,
+  type CapabilityRequest,
+  type ProgramOutput,
   type CapabilityLease,
   placedBrowserEngine,
   handPageToSystem,
@@ -616,12 +618,13 @@ export class PluginHostProcess {
     }
     const lifetime: ForgeLease = { controller: new AbortController(), resume: AsyncLocalStorage.snapshot(), hold: () => () => {},
       scope: { ...request.scope, actor: request.startedBy === 'agent' ? 'agent' : 'human' } }
+    let settled = false
     let capabilityLease: string | undefined
     if (this.#capabilities) {
       capabilityLease = randomUUID()
       const root = request.scope.workspaceRoot
       this.#capabilityLeases.set(capabilityLease, {
-        lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true },
+        lease: { ...(root === undefined ? {} : { root }), enterCheckout: request.scope.enterCheckout === true, jobFolder: request.workDir, jobRunning: () => !settled },
         hold: () => lifetime.hold(),
         // A job this job starts is started by whoever started this one, as it
         // is in the host's own process: an agent's job stays an agent's.
@@ -640,7 +643,6 @@ export class PluginHostProcess {
     }, lifetime)
     const release = lifetime.hold()
     const child = this.#child
-    let settled = false
     let overdue: ReturnType<typeof setTimeout> | null = null
     const end = (why: string): void => {
       if (settled || !child || this.#child !== child) return
@@ -2230,10 +2232,24 @@ export class PluginHostProcess {
     const bound = setTimeout(release, capabilityWorkMs(call) * (this.#options.requestTimeoutScale ?? 1))
     bound.unref?.()
     try {
-      return await capabilities.serve(call, leased?.lease, leased?.job)
+      return await capabilities.serve(call, leased?.lease, leased?.job, this.#programOutput(call))
     } finally {
       clearTimeout(bound)
       release()
+    }
+  }
+
+  /**
+   * Sends what a program writes to the process that asked for it, for as long
+   * as that process runs. One started in its place never hears of it.
+   */
+  #programOutput(call: CapabilityRequest): ProgramOutput | undefined {
+    if (call.kind !== 'programs' || call.output === undefined) return undefined
+    const { output } = call
+    const child = this.#child
+    return async (text, stream) => {
+      if (this.#child !== child) throw new Error('The plugin host is not running.')
+      await this.#dispatch('program/output', { output, stream, text })
     }
   }
 
@@ -3478,12 +3494,65 @@ export class SupervisedExtensionHost {
    * here rather than followed.
    */
   async appPage(pluginId: string): Promise<{ readonly ok: true; readonly root: string; readonly entry: string; readonly directory: string; readonly ticket: AppPageTicket } | { readonly ok: false; readonly reason: string }> {
-    // The plugin as it is now, held through the checks below: one stopped,
-    // changed or installed again while they ran gets no page, and the
-    // ticket binds a page's line to this one (`connectApp`).
+    const found = await this.#shownPlugin(pluginId)
+    if (!found.ok) return found
+    const { member, generation, refused } = found
+    try {
+      const served = await servedAppRoot(member.directory, member.app!.entry)
+      const after = refused()
+      if (after !== null) return { ok: false, reason: after }
+      const ticket: AppPageTicket = Object.freeze({ plugin: pluginId })
+      this.#tickets.set(ticket, { member, generation })
+      return { ok: true, ...served, ticket }
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /**
+   * One of a plugin's own artifacts, for its page to show, or why it is not.
+   *
+   * Held to all a page is held to, and to what `ctx.artifacts.open` is: the
+   * plugin named the proposal its artifacts come from, and the artifact is
+   * its own. Another plugin's reads as no such artifact. So a page is shown
+   * nothing its plugin's process could not already read and send to it.
+   * Each piece is read under the same checks: a plugin turned off while its
+   * page plays a video serves no more of it.
+   */
+  async appArtifact(pluginId: string, reference: string): Promise<AppArtifact | { readonly ok: false; readonly reason: string }> {
+    const found = await this.#shownPlugin(pluginId)
+    if (!found.ok) return found
+    const { member, refused } = found
+    const missing = { ok: false, reason: 'It has no such artifact.' } as const
+    const work = this.#pluginWork
+    if (!work || !member.proposedApi?.includes(ARTIFACTS_PROPOSAL)) return missing
+    const plugin = { id: member.id, permissions: member.permissions ?? NO_PLUGIN_PERMISSIONS }
+    const facts = (await work.listArtifacts(plugin)).find((one) => one.reference === reference)
+    const after = refused()
+    if (after !== null) return { ok: false, reason: after }
+    if (!facts) return missing
+    return {
+      ok: true,
+      mimeType: facts.mimeType,
+      size: facts.size,
+      read: async (offset, length) => {
+        const stale = refused()
+        if (stale !== null) throw new Error(stale)
+        return work.openArtifact(plugin, reference, { offset, length })
+      },
+    }
+  }
+
+  /**
+   * The plugin as it is now, when it may show its screen: installed, on,
+   * running, and agreed to as its manifest reads. `refused` asks again later
+   * and says why it no longer may; one stopped, changed or installed again
+   * since is no longer the plugin found here.
+   */
+  async #shownPlugin(pluginId: string) {
     const member = this.#members.get(pluginId)
     const generation = member?.generation
-    const refused = (): string | null => {
+    const now = (): string | null => {
       if (!member || this.#members.get(pluginId) !== member || member.uninstalling) return 'It has no screen of its own.'
       if (!member.app) return member.screenProblem ?? 'It has no screen of its own.'
       if (!member.enabled) return 'It is turned off.'
@@ -3491,21 +3560,19 @@ export class SupervisedExtensionHost {
       if (!member.proc?.alive) return member.problem ?? 'It is not running.'
       return null
     }
-    const before = refused()
-    if (before !== null || !member?.app) return { ok: false, reason: before ?? 'It has no screen of its own.' }
+    const refused = (): string | null => now()
+      ?? (member!.generation !== generation ? 'Its plugin was stopped or changed while its page opened.' : null)
+    const before = now()
+    if (before !== null || !member || generation === undefined) return { ok: false, reason: before ?? 'It has no screen of its own.' } as const
     try {
       const { bytes } = await readInstalledManifest(member.directory)
-      if (!(await this.#consent.matches(member.id, bytes))) return { ok: false, reason: MANIFEST_CHANGED }
-      const served = await servedAppRoot(member.directory, member.app.entry)
-      const after = refused()
-      if (after !== null) return { ok: false, reason: after }
-      if (member.generation !== generation) return { ok: false, reason: 'Its plugin was stopped or changed while its page opened.' }
-      const ticket: AppPageTicket = Object.freeze({ plugin: pluginId })
-      this.#tickets.set(ticket, { member, generation: member.generation })
-      return { ok: true, ...served, ticket }
+      if (!(await this.#consent.matches(member.id, bytes))) return { ok: false, reason: MANIFEST_CHANGED } as const
     } catch (error) {
-      return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) } as const
     }
+    const after = refused()
+    if (after !== null) return { ok: false, reason: after } as const
+    return { ok: true, member, generation, refused } as const
   }
 
   /**
@@ -4162,6 +4229,8 @@ export class SupervisedExtensionHost {
     let previous: ConsentEntry | undefined
     try {
       previous = await this.#consent.entry(id)
+      // A plugin that is new here starts with nothing kept: what an uninstall could not remove is another package's.
+      if (!existing && !previous) await this.#clearStore(id)
       await this.#consent.record(id, manifestDigest)
     } catch (error) {
       if (existing?.enabled) await this.#start(existing)
@@ -4409,6 +4478,16 @@ export class SupervisedExtensionHost {
     await this.#consent.forget(pluginId).catch((error: unknown) =>
       this.#logger.error?.('the plugin consent record could not forget an uninstalled plugin', { plugin: pluginId, error: String(error) }),
     )
+    // What it kept in `ctx.store` goes with it: a package installed later
+    // under the same id may be another's. That install tries again when this fails.
+    await this.#clearStore(pluginId).catch((error: unknown) =>
+      this.#logger.error?.('the data an uninstalled plugin kept could not be removed', { plugin: pluginId, error: String(error) }),
+    )
+  }
+
+  /** Forgets what an installed plugin kept. A built-in of the same id, which superseded it, keeps what it holds there now. */
+  async #clearStore(pluginId: string): Promise<void> {
+    if (!this.#kernel.plugins().some((plugin) => plugin.identity.id === pluginId)) await clearPluginStore(pluginId)
   }
 
   // ------------------------------------------------- updates, rollback and the index
@@ -4627,6 +4706,15 @@ export class SupervisedExtensionHost {
  */
 export interface AppPageTicket {
   readonly plugin: string
+}
+
+/** One of a plugin's own artifacts, for its page to show: what it is, and its bytes, a piece at a time (`appArtifact`). */
+export interface AppArtifact {
+  readonly ok: true
+  /** As the plugin put it: what may be served as is the desk's to decide. */
+  readonly mimeType: string
+  readonly size: number
+  read(offset: number, length: number): Promise<Uint8Array>
 }
 
 /** One open page's line to its plugin, bound to the plugin as it was when the page opened (`connectApp`). */

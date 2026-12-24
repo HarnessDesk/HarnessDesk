@@ -65,8 +65,18 @@ token-gated loopback connection as everything else, for the plugin that made
 them. `jobs/start` and `artifacts/read` act as the person who holds that
 connection's token, for any installed plugin that is turned on, naming it as
 the panel that asks. Jobs and artifacts add no network request of their own: a job reaches
-the network only through the plugin's granted `ctx.http`, as any plugin call
-does.
+the network only through the plugin's granted `ctx.http` and `ctx.binary`, as any
+plugin call does. Both send what the plugin wrote to a host its manifest names
+and its install review showed; `ctx.binary` carries bytes, up to 64 MB each way.
+
+A plugin with the `storage` permission can also keep small values of its own
+between runs. They are in `plugin-store/` in the same state folder: one folder
+for each plugin and one file for each project, readable only by the account
+that runs the desk, in plain text and up to 4 MB. No call gives them to
+another plugin, an agent or the window, nothing sends them anywhere, and
+uninstalling the plugin removes them. They are files, so an open project that
+contains the state folder, such as the home folder, contains them too. A file
+that cannot be read is copied aside beside it before a new one is started.
 
 ## Insight observations
 
@@ -205,7 +215,9 @@ of the same plugin; that install's review names them before you agree to it.
 The host uses a secret only to sign a request the plugin asked for, to a host
 in the plugin's network grant (and in the secret's pinned hosts, when it has
 them), over `https:` unless it is to this machine's loopback address; that
-request goes where the plugin sends it and nowhere else. A Google
+request goes where the plugin sends it and nowhere else. The value goes in the
+`Authorization` header, or in the one header or query parameter the plugin's
+manifest names for it, which the install sentence says. A Google
 service account key adds one request of the host's own: the host exchanges a
 signed assertion for an access token at the key's token endpoint (by default
 `oauth2.googleapis.com`), sending the account's email, the scopes the plugin
@@ -1114,8 +1126,16 @@ A phone that comes while the desk is not connected may say it can wait
 (`RelayHeaders.wait` in `packages/contract/src/relay.ts`). The relay then keeps
 its socket instead of closing it, and announces it to the desk the moment the
 desk connects, exactly as a phone arriving then would be. While it waits, the
-relay tells that phone only whether a desk is connected (`away`, `here`),
-nothing else about it, and the desk sends and receives nothing new.
+relay tells that phone only whether a desk is connected (`away`, `here`) and,
+when the relay saw the desk's connection end, when that was (`since`, by the
+relay's own clock), nothing else about it, and the desk sends and receives
+nothing new.
+
+So that a computer that is off can be called offline, and since when, the relay
+keeps two times for each desk: when it last connected, and when the relay last
+saw its connection end. They hold no content and no address. They are told to
+that desk's own account: its signed-in pages, and its linked phones as `since`
+above. Removing the computer from the account deletes both.
 
 The relay is also how the desk hears of account changes, since nothing reads the
 account on a timer. When the account ends a phone's link, the relay closes that
@@ -1153,7 +1173,8 @@ holds no key, token or account detail. Interrupted approvals are cleaned up on
 Cancel or startup using the desk key, best effort.
 
 **Retention:** the cloud keeps the account's desk registration and phone-link
-revocation records; signing out revokes this desk and its links rather than
+revocation records, and the relay keeps the two connection times above for each
+desk until the next ones replace them or the computer is removed; signing out revokes this desk and its links rather than
 deleting the cloud account. Settings › Mobile can unlink a phone; Settings › Account can sign out
 of HarnessDesk. Sign-out clears the local key, token and cached account
 identity and drops any account read waiting to retry; it keeps the record id

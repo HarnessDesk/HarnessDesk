@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import vm from 'node:vm'
 
-import { PAGE_MESSAGE_LIMIT, readPageMessage } from './app-bridge.mjs'
+import { PAGE_ARGUMENT_LIMIT, PAGE_MESSAGE_LIMIT, readPageMessage } from './app-bridge.mjs'
+import { APP_ARTIFACT_PATH } from './app-sandbox.mjs'
 
 /**
  * The kit a page loads, run without Chromium: a call the desk would drop
@@ -21,10 +22,15 @@ const page = async () => {
     removeEventListener: (type, listener) => listeners.delete(listener),
     harnessdeskApp: { connect: () => { queueMicrotask(() => { for (const listener of [...listeners]) listener({ data: 'harnessdesk-app:port', ports: [port] }) }); return true } },
   }
-  const document = { documentElement: { style: { setProperty: () => {} }, toggleAttribute: () => {} } }
+  const look = { style: {}, attributes: {} }
+  const document = { documentElement: {
+    style: { setProperty: (name, value) => { look.style[name] = value } },
+    toggleAttribute: () => {},
+    setAttribute: (name, value) => { look.attributes[name] = value },
+  } }
   vm.runInNewContext(kit, { window, document, queueMicrotask, Object, Map, Set, JSON, Promise, Error })
   const app = await window.HarnessDesk.connect()
-  return { app, sent, reply: (message) => port.onmessage({ data: JSON.stringify(message) }) }
+  return { app, sent, look, reply: (message) => port.onmessage({ data: JSON.stringify(message) }) }
 }
 
 test('a call the desk can read is sent, and its reply settles it', async () => {
@@ -49,4 +55,49 @@ test('a call the desk would drop is refused in the page, and never sent', async 
   cycle.self = cycle
   await assert.rejects(app.call('render', cycle), /JSON only/)
   assert.equal(sent.length, before)
+})
+
+test('app.run asks in words the desk reads, and hears whether it ran', async () => {
+  const { app, sent, reply } = await page()
+  const ran = app.run('publish', 'launch cut')
+  assert.deepEqual(readPageMessage(sent.at(-1)), { t: 'run', id: 1, name: 'publish', argument: 'launch cut' })
+  reply({ t: 'reply', id: 1, result: true })
+  assert.equal(await ran, true)
+  const declined = app.run('publish')
+  assert.deepEqual(readPageMessage(sent.at(-1)), { t: 'run', id: 2, name: 'publish', argument: '' })
+  reply({ t: 'reply', id: 2, result: false })
+  assert.equal(await declined, false)
+  const refused = app.run('erase')
+  reply({ t: 'reply', id: 3, error: 'Permission denied: appCommands' })
+  await assert.rejects(refused, /Permission denied/)
+
+  const before = sent.length
+  await assert.rejects(app.run('/publish'), /without its slash/)
+  await assert.rejects(app.run('publish', { to: 'all' }), /at most 1000 characters/)
+  await assert.rejects(app.run('publish', 'x'.repeat(PAGE_ARGUMENT_LIMIT + 1)), /at most 1000 characters/)
+  assert.equal(sent.length, before)
+})
+
+test("an artifact's address is on the page's own origin, and only a reference has one", async () => {
+  const { app } = await page()
+  assert.equal(app.artifact('artifact:abc_123-X'), `${APP_ARTIFACT_PATH}abc_123-X`)
+  for (const wrong of ['abc_123-X', 'artifact:', 'artifact:../../index.html', 'artifact:abc 123', 'artifact:abc123?x=1', null, 7]) {
+    assert.throws(() => app.artifact(wrong), /named by its reference/, String(wrong))
+  }
+})
+
+test('a page hears whether the desk is light or dark, and wears it', async () => {
+  const { app, reply, look } = await page()
+  assert.equal(app.scheme, 'light')
+  const heard = []
+  app.onDesk(desk => heard.push({ ...desk }))
+  reply({ t: 'desk', online: true, tokens: {}, scheme: 'dark' })
+  assert.deepEqual(heard, [{ online: true, scheme: 'dark' }])
+  assert.equal(app.scheme, 'dark')
+  assert.deepEqual([look.attributes['data-hd-scheme'], look.style['color-scheme']], ['dark', 'dark'])
+  reply({ t: 'desk', online: false })
+  reply({ t: 'desk', scheme: 'sepia' })
+  assert.equal(app.scheme, 'dark', 'what does not say, or is neither, changes nothing')
+  reply({ t: 'desk', scheme: 'light' })
+  assert.deepEqual([app.scheme, look.attributes['data-hd-scheme']], ['light', 'light'])
 })

@@ -10739,6 +10739,67 @@ of turn would put on the queue.
 - **Rejected:** interrupting the turn to deliver it. A refusal is an answer to
   one request, not a request to stop.
 
+## Browser shards are named by topic, and our own machines add to them — 2026-12-23
+
+This amends "A self-hosted runner takes work only while it is shown to be up"
+and the twelve-shard deal above. The deal put the longest spec on the lightest
+shard, so a shard held a bit of everything and its name could only be a number:
+a failure in "shard 10/12" said nothing about where to look. Its timing table
+had also aged, and one shard took 29 minutes while another took 15.
+
+Specs now have a topic, read from the file name, and the suite is cut into
+neighbouring topics of even length. A job is named for what it runs, such as
+"Browser tests: Teams, Lead". The names carry no number; when one topic fills
+several shards, each adds the name of its longest spec.
+
+Our own Linux machines take browser shards instead of typecheck and gates. The
+browser shards are what a run waits for, and those two gain nothing by moving.
+Each machine that is on and idle takes one shard. A pull request that runs the
+whole suite is cut into one more shard for each, on top of the twelve hosted
+ones, so it finishes sooner without taking more of the account's twenty hosted
+slots. A selection that needs fewer shards than that, and a recording run, keep their
+count and leave hosted slots free instead.
+The doubts that answered "hosted" still do. The count stops at 18:00 Pacific by
+default (`SELF_HOSTED_UNTIL`), an hour before the machines switch off, because a
+browser shard starts later in a run and takes longer than the old two jobs did.
+
+- **Rejected:** a hand-written list of specs per job. It goes out of balance
+  with the next spec and lets a new one go unrun; a spec no topic claims runs
+  under "Other screens".
+- **Rejected:** sixteen or more shards on hosted machines alone. Two runs would
+  then wait for each other, and the split would cost more than it saves.
+
+## The relay says since when a desk has been away — 2026-12-23
+
+A phone or a page asked about a computer that was off could say only "offline".
+Nothing recorded when the desk had last been there, so no surface could say
+"last connected at 11:42", and an assistant asked to start work could not tell a
+computer asleep for a minute from one gone for a week.
+
+The relay room is the only thing that sees a desk connect and leave, so it keeps
+two times in its own storage: when its desk last connected, and when it last saw
+that connection end. `away` carries the second as `since` (`RelayToPhone`),
+optional, so a phone or a relay that predates it loses nothing. The account
+service can ask the room for both, with a request signed by the secret the two
+already share.
+
+- **Only what the relay saw.** A leave is reported only when it is not older than
+  the last connect. A room that lost a desk without seeing it go (the runtime
+  restarted) has no time to give and gives none: the surface then says "last
+  connected at", never an invented "offline since".
+- **The relay's clock, said as the relay's.** `since` is not the desk's word and
+  says nothing of what the desk was doing.
+- **Two times, not a history.** Each replaces the last. Rejected: a log of
+  connections (a record of when a person's computer was on is more than "is it
+  there now" needs), and the desk reporting its own last-seen to the account (a
+  desk that is off cannot report, which is the case that matters).
+- **Presence is not a queue.** Knowing a desk is away is the whole of it: nothing
+  is held for the desk's return. A start is sent to a desk that is there, with
+  its key, or it is not sent; the person's draft stays on their own device.
+  Rejected: the service keeping a request until the desk comes back (the desk
+  gives no preview while it is off, so the person would agree to nothing they
+  could read, and a start hours later is unattended in all but name).
+
 ## An assistant is allowed once, by name — 2026-12-23
 
 A person asks their assistant to use HarnessDesk, and the first thing it met was

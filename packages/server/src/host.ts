@@ -5,7 +5,7 @@ import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
-import { toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import { assertScreenCommand, CommandConsent, commandTargetIn, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission } from './dispatch-admission.js'
@@ -41,7 +41,6 @@ import { leadChatHandlesPort } from './lead/chat-handles.js'
 import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork } from './lead/work.js'
 import { LeadAutonomyStore } from './lead/autonomy.js'
 import { TurnSignals } from './consent/call-signal.js'
-import { CommandConsent } from './consent/commands.js'
 import { PendingConsent } from './consent/pending.js'
 import { ConsentGate } from './consent/gate.js'
 import { PhoneCards } from './phone-cards.js'
@@ -3179,14 +3178,11 @@ export class Host {
       onClosed: ask => this.#push({ method: 'command/questionClosed', params: { ask } }),
       targetFor: (name, scope, owner) => {
         const extensions = this.#extensions
-        if (!extensions || this.#disposed) return undefined
-        const command = extensions.commandFor
-          ? extensions.commandFor(name, scope, owner)
-          : extensions.list('command', scope).find(entry => entry.name === name && (owner === undefined || String(entry.owner) === owner))
-        const plugin = command && extensions.plugins().find(plugin => plugin.instanceId === command.owner)
-        if (!command || !plugin?.enabled || plugin.state.type !== 'active') return undefined
-        const action = plugin.actions?.find(action => action.id === command.action)
-        return { command, plugin: plugin.identity.id, name: plugin.identity.name, ...(action ? { action } : {}) }
+        return extensions && !this.#disposed ? commandTargetIn(extensions, name, scope, owner) : undefined
+      },
+      assertScreen: target => {
+        if (!this.#extensions) throw new Error('This plugin has no screen of its own.')
+        assertScreenCommand(this.#extensions, target)
       },
       run: (command, argument, scope) => this.#extensions?.runCommand(command.name, argument, scope, String(command.owner), command) ?? Promise.resolve(false),
       projectOf: async scope => {
@@ -3194,6 +3190,7 @@ export class Host {
         const admitted = await this.#shellWorkspace(scope)
         return admitted ? consentProject(typeof admitted === 'string' ? admitted : admitted.root) : null
       },
+      openProject: async () => this.#pluginFolder === null ? null : consentProject(this.#pluginFolder),
       modeFor: (project, plugin, action) => this.#consentPolicy.modeFor(project, plugin, action),
       record: entry => this.#consentRecord.append(entry),
     })
@@ -6960,8 +6957,10 @@ export class Host {
   /** The last project opened by the host, never a runtime-reported session directory. */
   #shellProject: string | null = null
   #shellCheckoutRoot: string | null = null
-  /** The folder itself, as a real path: it can be one inside a checkout. */
+  /** The project the person has open, as a real path: it can be a folder inside a checkout. Known from the start, before plugins are told. */
   #shellOpened: string | null = null
+  /** The folder plugins were told is open: where a command that belongs to no conversation runs. */
+  #pluginFolder: string | null = null
 
   /** A preview may inspect the selected folder; only Start persists its admission. */
   async #teamProjectIdentity(folder: string): Promise<ShellProjectIdentity> {
@@ -10250,6 +10249,7 @@ export class Host {
     this.#shellProject = identity.project
     this.#shellCheckoutRoot = identity.checkoutRoot
     this.#shellOpened = folder.path
+    this.#pluginFolder = latest.path
     this.#extensions?.setWorkspace({
       root: latest.path, branch: git?.branch ?? null, admitted: [identity.checkoutRoot, identity.project],
     })
@@ -10294,6 +10294,7 @@ export class Host {
     this.#shellOpened = realPath
     // A conversation here uses the folder's checkout or its project's main checkout as a fallback. Both can
     // run in the folder as opened; #shellWorkspace distinguishes a Seat's own checkout from that fallback.
+    this.#pluginFolder = described.path
     this.#extensions?.setWorkspace({
       root: described.path, branch: git?.branch ?? null, admitted: [shellIdentity.checkoutRoot, shellIdentity.project],
     })

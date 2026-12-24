@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { ExtensionKernel } from '@harnessdesk/cordis-host'
+import { ArtifactStore, ExtensionKernel, JobBoard, PluginWorkHost } from '@harnessdesk/cordis-host'
+import { NO_PERMISSIONS } from '@harnessdesk/protocol'
 import { SupervisedExtensionHost, type SupervisedExtensionHostOptions } from '../src/index.js'
 
 /**
@@ -468,4 +469,69 @@ test('an event counts only the pages it was sent to, and one too large to send i
   // Inside 1 MB as data, over it once it is an event: the plugin hears so.
   await assert.rejects(live.call('shout', 1024 * 1024 - 4), /limited to 1 MB of JSON, its name included/)
   assert.equal(heard.length, 1, 'nothing was half-sent')
+})
+
+/** A screen whose plugin keeps an artifact, made the only way one is: by the plugin's own process. */
+const keeper = (name: string) => `
+export const plugin = { name: '${name}', apply(ctx) {
+  ctx.app.onMessage('keep', async (text) => (await ctx.artifacts.put({ name: '${name}.txt', kind: 'document', mimeType: 'text/plain', bytes: new TextEncoder().encode(text) })).reference)
+} }
+`
+
+const kept = async (t: TestContext) => {
+  const { host, root } = await harness(t)
+  const board = new JobBoard({ directory: join(root, 'state', 'jobs') })
+  await board.load()
+  t.after(() => board.dispose())
+  const work = new PluginWorkHost({ board, store: new ArtifactStore({ directory: join(root, 'state', 'artifacts') }), describeKind: () => null })
+  host.setPluginWork(work)
+  const store = join(root, 'plugins')
+  const screen = { permissions: { app: true }, app: { entry: 'app/index.html' }, proposedApi: ['app', 'artifacts'] }
+  for (const id of ['first', 'second']) await install(store, id, screen, keeper(id))
+  await install(store, 'worker', { ...screen, proposedApi: ['app', 'jobs'] }, "export const plugin = { name: 'worker', apply() {} }\n")
+  await host.loadInstalledPlugins()
+  const keep = async (id: string, text: string): Promise<string> => {
+    const served = await host.appPage(id)
+    assert.ok(served.ok, JSON.stringify(served))
+    const line = host.connectApp(id, () => {}, () => {}, served.ticket)
+    try { return await line.call('keep', text) as string } finally { line.close() }
+  }
+  return { host, keep, work }
+}
+
+test("a page is shown its own plugin's artifact by reference, and no other plugin's", async (t) => {
+  const { host, keep } = await kept(t)
+  const mine = await keep('first', 'the first cut')
+  const theirs = await keep('second', 'not yours')
+  const found = await host.appArtifact('first', mine)
+  assert.ok(found.ok)
+  assert.deepEqual([found.mimeType, found.size], ['text/plain', 13])
+  assert.equal(Buffer.from(await found.read(4, 5)).toString(), 'first')
+  const missing = { ok: false, reason: 'It has no such artifact.' }
+  assert.deepEqual(await host.appArtifact('first', theirs), missing, 'another plugin’s reads as none')
+  for (const wrong of ['artifact:nothing1', mine.slice('artifact:'.length), '../state', '']) assert.deepEqual(await host.appArtifact('first', wrong), missing, wrong)
+  assert.equal((await host.appArtifact('nobody', mine)).ok, false)
+})
+
+test('a page is shown no artifact unless its plugin named the proposal and has a screen', async (t) => {
+  const { host, work } = await kept(t)
+  assert.deepEqual(await host.appArtifact('studio', 'artifact:anything'), { ok: false, reason: 'It has no such artifact.' }, 'a screen without the proposal')
+  assert.deepEqual(await host.appArtifact('plain', 'artifact:anything'), { ok: false, reason: 'It has no screen of its own.' })
+  const kind = { id: 'worker', permissions: NO_PERMISSIONS }
+  const made = await work.putArtifact(kind, { name: 'out.txt', kind: 'document', mimeType: 'text/plain', bytes: new TextEncoder().encode('made') })
+  assert.deepEqual(await host.appArtifact('worker', made.reference), { ok: false, reason: 'It has no such artifact.' }, 'jobs alone does not open artifacts, here or in its process')
+})
+
+test('a plugin turned off while its page reads an artifact serves no more of it', async (t) => {
+  const { host, keep } = await kept(t)
+  const reference = await keep('first', 'the first cut')
+  const found = await host.appArtifact('first', reference)
+  assert.ok(found.ok)
+  assert.equal((await found.read(0, 3)).length, 3)
+  await host.setEnabled('first', false)
+  await assert.rejects(found.read(3, 3), /turned off/)
+  assert.deepEqual(await host.appArtifact('first', reference), { ok: false, reason: 'It is turned off.' })
+  await host.setEnabled('first', true)
+  await assert.rejects(found.read(3, 3), /stopped or changed/, 'what was opened before is not the plugin it is now')
+  assert.ok((await host.appArtifact('first', reference)).ok)
 })
