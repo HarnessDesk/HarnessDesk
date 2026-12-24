@@ -10883,6 +10883,8 @@ one. What comes back is what a locked host can do.
   both run. So the old host and the new one must both have had the folder on ext,
   XFS, Btrfs, ZFS or F2FS. One side is not enough, because a disk that is local
   here can be shared from here.
+- **Not told apart:** a machine cloned while it runs, and a container that shares
+  its host's process and time namespaces and has the same machine id.
 - **Still for a hand:** a cut while the lock is being written, or while an old one
   is being taken over. Both are short, and neither is guessed at.
 - **Rejected:** turning it on at install. A program that starts by itself on
