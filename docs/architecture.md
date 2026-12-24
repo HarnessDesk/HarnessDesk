@@ -1470,8 +1470,8 @@ decisions retain the separate Answer grant and the existing approval path.
 A paired phone can also start a Flow saved in an open project as a Team run
 (`workspace/team/flows`, `workspace/team/preview`, `workspace/team/start` with a
 key, `workspace/team/receipt`), read the Run from what the host recorded
-(`workspace/team/run/read`, `workspace/team/changes`) and stop it
-(`workspace/team/stop`). It is a door of its own, off until the person turns it
+(`workspace/team/run/read`, `workspace/team/changes`) and stop the Run it
+names (`workspace/team/stop`). It is a door of its own, off until the person turns it
 on in Settings › Mobile, with its own count and the phone's own stamp on the
 Run; `docs/phone-team.md` has its rules. `workspace/team/start` with
 `flow: 'plan'` and no key is the plan path it always was.

@@ -30,7 +30,8 @@ const REGEX_LITERAL = new RegExp(`^(?:${REGEX.source})$`, 'i')
 const ABSOLUTE_PATH = new RegExp(`^(?:${PATH.source})$`, 'i')
 const TEXT_TOKEN = new RegExp(`${URL_TOKEN.source}|${REGEX.source}|${PATH.source}`, 'gi')
 const CREDENTIALLED_URL = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi
-const ASSIGNMENT_KEY = /\b([a-z][a-z0-9_-]*(?:[ \t]+key)?["']?[ \t]*(?:=|:(?!\/\/))[ \t]*)/gi
+// The quote after a name may be escaped, once or more: JSON printed inside a string, as a log or a test reporter does.
+const ASSIGNMENT_KEY = /\b([a-z][a-z0-9_-]*(?:[ \t]+key)?(?:\\*["'])?[ \t]*(?:=|:(?!\/\/))[ \t]*)/gi
 /** A value read whole: a string in quotes that closes, or a plain run with no quote in it. */
 const QUOTED_VALUE = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/
 const PLAIN_VALUE = /^[^\s,;"'<>)}\]]+/
@@ -95,7 +96,7 @@ const withoutSecretValues = (text: string, edit?: Edit): string => {
   for (const match of text.matchAll(ASSIGNMENT_KEY)) {
     if (match.index < at) continue
     const prefix = match[0]
-    const name = prefix.replace(/["' \t]*[:=][ \t]*$/, '')
+    const name = prefix.replace(/[\\"' \t]*[:=][ \t]*$/, '')
     // A cookie header is a secret whole: every `name=value` pair in it, to the end of the header's value.
     const cookie = COOKIE_HEADER.test(name)
     if (!cookie && !phoneSecretName(name)) continue

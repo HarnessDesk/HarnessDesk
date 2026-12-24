@@ -98,11 +98,18 @@ test('a create interrupted after its document rename repairs the index on restar
     await atomicJson(file, value)
   })
   await store.load()
-  await assert.rejects(store.save(document(), null), /index sync failed/)
-  assert.deepEqual(store.list(), [])
+  const made = document()
+  const run = 'run-1'
+  await assert.rejects(store.save({ ...made, goal: { ...made.goal, origin: { kind: 'flow', run } } }, null), /index sync failed/)
+  // Its own file was written, and that file is what a start reads the store back from. So the Goal is there at once,
+  // as it will be after a restart: a start that asks for the Goal of its Run finds it, and is not settled as having none.
+  assert.deepEqual(store.list().map(one => one.goal.id), ['g1'])
+  assert.deepEqual(store.forRun(run), ['g1'])
+  assert.equal(store.problem, 'index sync failed', 'the failed write is still said')
   const reopened = new GoalStore(home)
   await reopened.load()
   assert.equal(reopened.read('g1').goal.id, 'g1')
+  assert.deepEqual(reopened.forRun(run), ['g1'])
   assert.deepEqual(JSON.parse(await readFile(join(home, 'goals', 'index.json'), 'utf8')).ids, ['g1'])
 })
 

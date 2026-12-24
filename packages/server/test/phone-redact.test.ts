@@ -389,6 +389,10 @@ const HIDES = [
   ['authorization=Bearer abc123def', ['abc123def']],
   ['token=Token abc123def', ['abc123def']],
   ['password=my abc123def phrase', ['abc123def', 'phrase']],
+  // A name inside JSON that is itself inside a string: the quote after it is escaped, once or more.
+  ['body: "{\\"password\\":\\"abc123def\\"}"', ['abc123def']],
+  ['{\\"cookie\\":\\"sid=abc123def\\"}', ['abc123def']],
+  ['{\\\\\\"api_key\\\\\\":\\\\\\"abc123def\\\\\\"}', ['abc123def']],
   ["secret='abc123def", ['abc123def']],
 ] as const
 

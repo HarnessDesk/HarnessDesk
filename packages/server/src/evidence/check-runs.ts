@@ -4,9 +4,9 @@ import { repositoryRoot } from '../worktree.js'
 import type { RunningChecks } from './board.js'
 import { assertCheckCleanup } from './check-processes.js'
 import { readChecksAt } from './checks-file.js'
-import { keptTail, mintId } from './records.js'
+import { mintId } from './records.js'
 import { canonical, headMarkOf, headOf, projectOf, revisionAt, type HeadMark, type Revision } from './revision.js'
-import { runCommand } from './run.js'
+import { runCommand, TAIL_LIMIT } from './run.js'
 import type { SeatBook } from './seats.js'
 import { incarnationOf, type CommandsSeen } from './seen.js'
 import type { EvidenceStore } from './store.js'
@@ -303,7 +303,7 @@ export class CheckRuns {
       } else if (after === null) movement = `Not counted: HEAD moved away from ${run.revision.head} while this check ran.`
       else movement = `Not counted: HEAD moved from ${run.revision.head} to ${after} while this check ran.`
     }
-    const tail = keptTail(result.tail + (result.tail && movement ? '\n\n' : '') + movement)
+    const tail = (result.tail + (result.tail && movement ? '\n\n' : '') + movement).slice(-TAIL_LIMIT)
     const record: EvidenceRecord = {
       id: mintId(),
       fact: {

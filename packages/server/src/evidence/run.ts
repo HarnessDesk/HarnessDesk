@@ -4,7 +4,7 @@ import { stripVTControlCharacters } from 'node:util'
 import type { Readable } from 'node:stream'
 
 import { assertCheckCleanup, checkGroupAlive, recordCheckProcess, type CheckProcessOwner } from './check-processes.js'
-import { keptTail, TAIL_LIMIT } from './records.js'
+import { TAIL_LIMIT } from './records.js'
 
 export { TAIL_LIMIT }
 
@@ -145,8 +145,6 @@ export const runCommand = (
     }
     if (where.processDir && where.processOwner) assertCheckCleanup(where.processDir, where.processOwner)
     let printed = ''
-    /** Whether `printed` lost its start: it then begins wherever that cut fell. */
-    let clipped = false
     let settled = false
     let timedOut = false
     let shellExit: number | null = null
@@ -184,12 +182,10 @@ export const runCommand = (
         reject(problem)
         return
       }
-      // What was kept while it printed was cut as printed, colour codes and all: without them it can be short and
-      // still begin inside a line. That line goes before anything is added, and the record is cut to whole lines.
-      const text = keptTail(plain(printed), Infinity, clipped)
+      const text = plain(printed)
       const joined = said ? `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${said}` : text
       try { forget?.() } catch { /* Keep the record: startup will reconcile a stale, already-dead group. */ }
-      resolve({ exit, timedOut, tail: keptTail(joined) })
+      resolve({ exit, timedOut, tail: joined.slice(-TAIL_LIMIT) })
     }
     let waitingForGroup = false
     const finishWhenGroupIsGone = (): void => {
@@ -210,9 +206,7 @@ export const runCommand = (
       look()
     }
     const keep = (chunk: Buffer): void => {
-      const all = printed + chunk.toString('utf8')
-      if (all.length > TAIL_LIMIT * 4) clipped = true
-      printed = all.slice(-TAIL_LIMIT * 4)
+      printed = (printed + chunk.toString('utf8')).slice(-TAIL_LIMIT * 4)
     }
     const timer = setTimeout(() => {
       timedOut = true

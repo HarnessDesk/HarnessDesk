@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { open, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { open, readFile, rename, rm } from 'node:fs/promises'
 
 import {
   PHONE_DAILY_STARTS_DEFAULT, PHONE_DAILY_STARTS_MAX, PHONE_START_KEY, PHONE_START_REFUSALS,
@@ -244,20 +244,23 @@ export class PhoneStarts {
 
   /**
    * What an admitted start came to. A failure gives its count back (`refund`): a start that failed costs nothing. One
-   * that began and then stopped still counts, and so does yesterday's.
+   * that began and then stopped still counts, and so does yesterday's. Only an admission that is still there is
+   * settled: one whose key has run out (a desk asleep for two days with the start still out) is gone, and nothing is
+   * written in its place. Null then.
    */
-  settle(device: string, key: string, outcome: { readonly id: string; readonly run: string } | { readonly problem: string; readonly code: PhoneStartRefusal }, refund?: PhoneStartTicket): Promise<PhoneKeyRecord> {
-    return this.#transact((state, now) => {
+  settle(device: string, key: string, outcome: { readonly id: string; readonly run: string } | { readonly problem: string; readonly code: PhoneStartRefusal }, refund?: PhoneStartTicket): Promise<PhoneKeyRecord | null> {
+    return this.#transact<PhoneKeyRecord | null>(state => {
       const held = state.keys.find(one => sameKey(one, device, key))
+      if (held?.kind !== 'start') return { next: null, value: null }
       // Settled once: whatever a later caller believes, the first recorded answer is the key's answer.
-      if (held && (held.kind !== 'start' || held.state !== 'starting')) return { next: null, value: held }
-      const base = { kind: 'start' as const, device, key, at: held?.at ?? now, flow: held?.kind === 'start' ? held.flow : '' }
+      if (held.state !== 'starting') return { next: null, value: held }
+      const base = { kind: 'start' as const, device, key, at: held.at, flow: held.flow }
       const settled: PhoneKeyRecord = 'run' in outcome
         ? { ...base, state: 'started', id: outcome.id, run: outcome.run }
         : { ...base, state: 'failed', problem: outcome.problem.slice(0, 400) || 'The start failed.', code: outcome.code }
       const refunded = refund !== undefined && !('run' in outcome) && state.day === refund.day && state.started > 0
       return {
-        next: { ...state, ...(refunded ? { started: state.started - 1 } : {}), keys: [...state.keys.filter(one => !sameKey(one, device, key)), settled] },
+        next: { ...state, ...(refunded ? { started: state.started - 1 } : {}), keys: state.keys.map(one => one === held ? settled : one) },
         value: settled,
       }
     })
@@ -333,13 +336,29 @@ export class PhoneStarts {
     return run
   }
 
-  /** Copies the damaged record's bytes beside it, named by what they are, so trying a repair again keeps one copy. */
+  /**
+   * Copies the damaged record's bytes beside it, under a name made from what they are, so trying a repair again keeps
+   * one copy. The copy is written to a file of its own, synced, and only then given its name: a copy that failed part
+   * way never stands under that name. One that is already there is compared byte for byte, and written again if it is
+   * not the whole record. Only after this may the record be replaced.
+   */
   async #keepAside(): Promise<void> {
     let bytes: Buffer
     try { bytes = await readFile(this.#path) }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
     const aside = `${this.#path}.damaged-${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}`
-    await writeFile(aside, bytes, { flag: 'wx', mode: 0o600 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error })
+    if (await readFile(aside).then(kept => kept.equals(bytes), () => false)) return
+    const temporary = `${aside}.${randomUUID()}.tmp`
+    try {
+      const handle = await open(temporary, 'wx', 0o600)
+      try {
+        await handle.writeFile(bytes)
+        await handle.sync()
+      } finally { await handle.close() }
+      await rename(temporary, aside)
+    } finally {
+      await rm(temporary, { force: true })
+    }
   }
 
   async #load(now: number): Promise<PhoneStartsState> {

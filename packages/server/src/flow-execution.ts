@@ -93,17 +93,8 @@ import { canonicalDestination } from './git-worktree.js'
  * run for a person, rather than doing it a second time.
  */
 
-/** The phone request that stopped a Run, as the host knows it from the link: never a request field. */
-export interface FlowStoppedBy { readonly via: 'phone'; readonly client: string; readonly request: string }
-
 export type StoredFlowExecution = FlowExecution & {
   readonly stepProject?: string
-  /**
-   * The phone request that stopped this Run and when, written on it before it is stopped. Like `startedBy` for a start,
-   * it lets the request be answered from the Run alone when the desk's own record of the key is gone: an old stop sent
-   * again is this Run's, and never reaches a later one. The first request stands. Never projected to clients.
-   */
-  readonly stoppedBy?: FlowStoppedBy & { readonly at: number }
   /** A settled ending still eligible for a phone alert. Cleared durably before sending. */
   phoneDonePending?: true
   /** Durable one-shot ownership fence; stored as version 3, never projected to clients. */
@@ -5527,7 +5518,7 @@ export class FlowExecutions {
     }
   }
 
-  async stop(id: string, why = 'the person stopped this flow', by: 'person' | 'desk' = 'person', from?: FlowStoppedBy): Promise<FlowExecution> {
+  async stop(id: string, why = 'the person stopped this flow', by: 'person' | 'desk' = 'person'): Promise<FlowExecution> {
     this.#get(id)
     this.#stopRequests.set(id, (this.#stopRequests.get(id) ?? 0) + 1)
     const withdrawal = this.#hostSteps?.consent?.withdraw?.(id)
@@ -5543,8 +5534,6 @@ export class FlowExecutions {
         this.#interruptRunChecks(id)
         const tasks = [...this.#checking].filter(([, run]) => run === id).map(([task]) => task)
         const before = this.#get(id)
-        // Whose request this is goes on the Run first, so a stop cut short after it still belongs to this Run.
-        if (from && !before.stoppedBy) await this.#put({ ...before, stoppedBy: { ...from, at: this.#now() } })
         await this.#finish(id, 'stopped', why, { kind: 'stopped', by })
         if (by === 'person' && before.mentionStopOnce && before.state === 'stopped') await this.#finishCleanup(before, 'stopped', id, true)
         await this.#abandonStoppedPeople(id)

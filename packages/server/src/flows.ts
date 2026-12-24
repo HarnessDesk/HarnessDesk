@@ -34,7 +34,7 @@ import type {
 import { runCommand } from './evidence/run.js'
 import { errnoOf, NOTHING_HERE, NOTHING_YET } from './errno.js'
 import { FlowCatalog } from './flow-catalog.js'
-import { CORRUPT_RUN, ExecutionFiles, FlowExecutions, sourceDigest, type CheckRetry, type FlowStartRequest, type FlowStoppedBy, type RunDecisionOps, type SeatCarry, type StoredFlowExecution, type TriggerStartRequest } from './flow-execution.js'
+import { CORRUPT_RUN, ExecutionFiles, FlowExecutions, sourceDigest, type CheckRetry, type FlowStartRequest, type RunDecisionOps, type SeatCarry, type StoredFlowExecution, type TriggerStartRequest } from './flow-execution.js'
 import type { FlowReview } from './flow-evidence.js'
 import type { FindingJournal } from './findings/journal.js'
 import type { PublicationJournal } from './findings/publication.js'
@@ -230,6 +230,12 @@ export const runCheck = async (
 export const newestPhoneRun = <R extends Pick<FlowExecution, 'startedBy' | 'startedAt'>>(runs: readonly R[], device: string, request: string, since = 0): R | undefined =>
   runs.findLast(one => one.startedBy?.via === 'phone' && one.startedBy.client === device && one.startedBy.request === request && (one.startedAt ?? 0) >= since)
 
+/**
+ * Whether a Run a phone started stands as a start: its Team was made, or the desk may still make it. One that ended
+ * with no Team started nothing. The one rule for a key's answer and for the day's count.
+ */
+export const phoneStartStands = (run: { readonly goal: string; readonly running: boolean }): boolean => run.goal !== '' || run.running
+
 export class Flows implements TeamFlows {
   readonly #dir: string
   readonly #port: FlowPort
@@ -410,24 +416,18 @@ export class Flows implements TeamFlows {
   }
 
   /**
-   * The Run a phone's request stopped, by the stamp the host wrote on it; null when there is none. Only a stop made
-   * at or after `since` counts: a key is forgotten after two days and may then be used again.
+   * How many starts phones made at a time `when` accepts: the day's count, read from the Runs themselves. A start
+   * that ended before its Team was made is not one (`phoneStartStands`): its place in the day was given back.
    */
-  stoppedFromPhone(device: string, request: string, since = 0): { readonly id: string; readonly goal: string } | null {
-    const found = (this.#executions?.runs() ?? []).map(run => this.#executions!.stored(run.id))
-      .findLast(run => run?.stoppedBy?.client === device && run.stoppedBy.request === request && run.stoppedBy.at >= since)
-    return found ? { id: found.id, goal: found.goal } : null
-  }
-
-  /** How many Runs phones started at a time `when` accepts: the day's count, read from the Runs themselves. */
   phoneStartsWhere(when: (ms: number) => boolean): number {
-    return (this.#executions?.runs() ?? []).filter(one => one.startedBy?.via === 'phone' && one.startedAt !== undefined && when(one.startedAt)).length
+    return (this.#executions?.runs() ?? []).filter(one => one.startedBy?.via === 'phone' && one.startedAt !== undefined && when(one.startedAt) &&
+      phoneStartStands({ goal: one.goal, running: one.state === 'running' })).length
   }
 
-  /** One Run as it stands, for a stop that names it: still going, stopped, or ended some other way (a Run that is gone reads as ended). */
-  runState(id: string): 'running' | 'stopped' | 'ended' {
+  /** One Run by its id, for a stop that names it: the Team it is of, and whether it is still going, was stopped, or ended some other way. Null when the desk has no such Run. */
+  runOf(id: string): { readonly team: string; readonly state: 'running' | 'stopped' | 'ended' } | null {
     const run = this.#executions?.stored(id)
-    return !run ? 'ended' : run.state === 'running' || run.state === 'stalled' ? 'running' : run.end?.kind === 'stopped' ? 'stopped' : 'ended'
+    return run ? { team: run.goal, state: run.state === 'running' || run.state === 'stalled' ? 'running' : run.end?.kind === 'stopped' ? 'stopped' : 'ended' } : null
   }
 
   takePhoneDone(id: string, at: number): Promise<boolean> {
@@ -635,9 +635,9 @@ export class Flows implements TeamFlows {
    * the run is stopped for good: asking again has to finish it, and a run
    * that settled around an unfinished batch has a Stop that reaches that too.
    */
-  async stopRun(id: string, why?: string, by: 'person' | 'desk' = 'person', from?: FlowStoppedBy): Promise<FlowExecution> {
+  async stopRun(id: string, why?: string, by: 'person' | 'desk' = 'person'): Promise<FlowExecution> {
     if (!this.#executions?.stored(id)) throw Object.assign(new Error(`There is no flow run ${id}.`), { wireCode: 'runMissing' })
-    const stopped = await this.#executions.stop(id, why, by, from)
+    const stopped = await this.#executions.stop(id, why, by)
     for (const listener of this.#runStopped) await listener(id)
     return stopped
   }

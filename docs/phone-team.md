@@ -125,21 +125,24 @@ and its own count, and a Run it starts says a phone started it).
    plugin's Flow that takes the id once the project's copy is gone is another
    entry, whatever its text.
 
+   A stop names the Run it stops (`run`), the one the person was looking at,
+   and the door stops that Run only. It must be a Run of the Team the call
+   names: one of another Team, or one the desk does not have, is refused in a
+   sentence and nothing is written down for it. A Run that has already ended
+   answers `not-running`, whatever the Team has gone on to since. So a stop
+   sent again can reach nothing but the Run it names, also when the desk's
+   record of its key was lost in between.
+
    A stop has a key too, and one key does one thing: a key that stops a Run
    never starts one, and the other way round, whichever arrived first. The key
-   is written down with the id of the Run it stops before anything is stopped,
-   so however often the stop is sent, and whatever Run the Team is on by then,
-   it is that Run the key stops and no later one. A stop's key is kept for its
-   48 hours and never dropped early to make room. A phone that holds 200 of
-   them is refused another until the oldest is two days old, and a stop whose
-   key cannot be written down stops nothing: both are the desk's to do. The
-   request is also written on the Run it stops (the device and the key, kept
-   by the desk and sent to no window), before the Run is stopped. So a stop
-   sent again after the desk's own record was lost still answers for the Run
-   it stopped, never reaches a later one, and starts nothing. A stop that
-   ended the Run and failed at what it still owed (a person's card it could
-   not close) is asked again by the next call with its key, and the key is
-   answered only once that has returned.
+   is written down with its Run before anything is stopped, and it is that
+   Run's: the same key for another Run is refused. A stop's key is kept for
+   its 48 hours and never dropped early to make room. A phone that holds 200
+   of them is refused another until the oldest is two days old, and a stop
+   whose key cannot be written down stops nothing: both are the desk's to do.
+   A stop that ended the Run and failed at what it still owed (a person's card
+   it could not close) is asked again by the next call with its key, and the
+   key is answered only once that has returned.
 8. **The plan path is unchanged.** `workspace/team/start` with `flow: 'plan'`
    and no key starts an isolated Goal for the person to plan at the desk, as
    before, and the snapshot's `flows` list is as it was.
@@ -155,7 +158,7 @@ and its own count, and a Run it starts says a phone started it).
 | `workspace/team/receipt` | Read | What became of a key this phone sent, for a start whose answer never arrived. |
 | `workspace/team/run/read` | Read | The Team's latest Flow run: what it needs, its steps, its checks and reviews, whether it waits for a merge. |
 | `workspace/team/changes` | Read | The writing seat's change, as `workspace/session/changes` answers a session's. |
-| `workspace/team/stop` | Run | Stops the Run, once per key, with a reason that names the phone. |
+| `workspace/team/stop` | Run | Stops the Run it names (`run`), once per key, with a reason that names the phone. `not-running` when that Run has ended. |
 
 A refusal the person can act on is a result, `{ problem, code }`, with a
 sentence to show as it is. The codes are `PhoneStartRefusal`. A Flow edited
@@ -202,43 +205,35 @@ the desk.
 
 Whether the commit waits for its person is the Flow's to say. Ready is not
 what is left when nothing speaks against it: with the three facts in place it
-is said in three cases, and in no other.
+is said in two cases, and in no other.
 
-1. The Flow has opened a step of the person's and they have not answered it,
-   however the Run stands.
+1. The Run is running and the Flow has opened a step of the person's that is
+   still open: a card of it is neither done nor abandoned, and none is
+   answered.
 2. The engine settled the Run after a round that was an agent's, a check's or
-   a plugin's, and was answered. It read every rule there and fired none, so
-   nothing is owed, whatever a rule that waits on evidence or on open findings
-   looks like from outside.
-3. The Run was cut short (stopped, out of rounds, stalled) after a round whose
-   cards were all answered, and everything the Flow's rules may open after
-   those answers is a step of the person's. The rules are read as the engine
-   routes on them (in file order, the first whose answers match), except that
-   a rule which also waits on evidence or on open findings cannot be settled
-   from the records, so it counts as one that may fire. After a person's own
-   answer there must be such a step: an answer of theirs that no rule leaves
-   ended the Run, and unless it was `merged` the change does not wait.
+   a plugin's, and every card of it was answered. The engine read every rule
+   there and fired none, so nothing is owed.
 
-Everything else is not ready: a round with no card yet, a card nobody
-answered, a plugin's step that is not finished (on any Run, one started at the
-desk too), a Run still running between two rounds, a person's answer that sent
-the change back or ended it, and a second reader or a repair the rules may
-still call for. A reader the Flow has on only one branch is not waited for on
-the other.
+Everything else is not ready. A Run that was stopped or stalled did not end by
+itself and waits for nobody: it says stopped or stalled, whatever its checks
+and reviews say, and the facts themselves are still shown as they are. So
+does a Run whose person abandoned their card or answered it with anything but
+a merge, one a plugin's step ended (a consent answered no, a job that failed
+or ran out of time), one still running between two rounds, and one whose round
+has no card yet. A reader the Flow has on only one branch is not waited for
+on the other.
 
-A check's
-command is shown on this page as a thread's text is, without a home path, a
-key or a cookie. What follows a secret's or a cookie's name is hidden as a
-value read whole (a string in quotes that closes, or a plain run, ending its
-line or at a separator) or, for anything else, to the end of its line: a
-header's scheme and credential, a quote that never closes, a cookie in any
-quoting. Losing the end of a line is nothing; sending the part of a value no
-pattern foresaw is the fault. What a check printed is cleaned whole and then
-cut to its last 2,000 characters, never the other way round. The desk keeps
-that output in whole lines (where it cuts, the line the cut fell in is left
-out), and a record from before that which begins in the middle of a line
-loses that first piece: a path or a key that was cut no longer looks like
-one.
+What a check printed is not sent to a phone at all. A phone reads whether the
+check passed, its exit status, the commit it ran at, and its command. The
+output stays on the desk, in the desk's own evidence, where the Run's page in
+the window shows it. The command is the Flow file's own text, and it is shown
+as a thread's text is, without a home path, a key or a cookie. What follows a
+secret's or a cookie's name in any text a phone is sent is hidden as a value
+read whole (a string in quotes that closes, or a plain run, ending its line or
+at a separator) or, for anything else, to the end of its line: a header's
+scheme and credential, a quote that never closes, a cookie in any quoting, a
+name inside JSON that is itself in a string. Losing the end of a line is
+nothing; sending the part of a value no pattern foresaw is the fault.
 
 `startedBy` is `phone` for a Run this door started, `desk` for one the person
 started in the window, and `other` for every other origin: a trigger, the MCP

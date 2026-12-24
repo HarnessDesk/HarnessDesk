@@ -3,8 +3,6 @@ import type {
   PhoneAgentLabel, PhoneRunCheck, PhoneRunNeed, PhoneRunReview, PhoneRunState, PhoneRunStep, PhoneTeamRun, PhoneTeamRunLight,
 } from '@harnessdesk/protocol'
 
-import { TAIL_LIMIT } from './evidence/records.js'
-import { guardHolds } from './flow.js'
 import { scrub, scrubText } from './phone-redact.js'
 
 /**
@@ -53,16 +51,6 @@ export interface PhoneRunFacts {
 }
 
 const STEPS = 40
-const TAIL = 2000
-/**
- * A record keeps the end of what a check printed, so a full one may begin in the middle of a line, where a path or a
- * key that was cut no longer looks like one and would pass the cleaning. That first piece is left out.
- */
-const wholeLines = (kept: string): string => {
-  if (kept.length < TAIL_LIMIT) return kept
-  const line = kept.indexOf('\n')
-  return line < 0 ? '' : kept.slice(line + 1)
-}
 const COMMAND = 400
 /** The words a recorded verdict approves with. */
 const APPROVES = new Set(['approve', 'approved'])
@@ -90,29 +78,6 @@ const approves = (policy: FlowPolicy, roleId: string | null, verdict: string): b
     for (const guard of rule.when?.evidence ?? []) if ('review' in guard) handOver.add(guard.review)
   }
   return handOver.size === 0 || handOver.has(verdict)
-}
-
-/**
- * The roles the Flow's rules may open next, after a round of `role` that was answered with `outcomes`. It reads the
- * rules as the engine's own routing does (`decide`: in file order, the first whose answers match), with one
- * difference: a rule that also waits on evidence or on open findings cannot be settled from here, so it is counted
- * as one that may fire and the reading goes on to the rules after it. The answer is therefore never less than what
- * the engine opens, and may be more.
- */
-export const mayOpenAfter = (policy: FlowPolicy, role: string, outcomes: readonly (string | null)[]): string[] => {
-  const may: string[] = []
-  for (const rule of policy.rules) {
-    if (rule.on !== role) continue
-    const named = rule.when && (rule.when.every?.length || rule.when.any?.length)
-    const answers = named
-      ? guardHolds({ ...(rule.when?.every?.length ? { every: rule.when.every } : {}), ...(rule.when?.any?.length ? { any: rule.when.any } : {}) }, outcomes)
-      : outcomes.length > 0
-    if (!answers) continue
-    if (!may.includes(rule.then.role)) may.push(rule.then.role)
-    // With no evidence to wait for, this rule is the one that fires, and none after it is read.
-    if (!rule.when?.evidence?.length && !rule.when?.findings) break
-  }
-  return may
 }
 
 const stepKind = (policy: FlowPolicy, roleId: string): PhoneRunStep['kind'] => {
@@ -165,12 +130,11 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     // About the subject only when it ran at that commit, on a clean checkout the desk proved stayed there.
     const current = subject.commit !== null && fact.at === subject.commit && !fact.dirty && fact.counted !== false && !record.restored
     const state: PhoneRunCheck['state'] = under ? 'running' : !current ? 'stale' : fact.exit === 0 && !fact.timedOut ? 'passed' : 'failed'
-    // Cleaned whole and then cut: a cut made first can take a secret's name and leave its value.
-    const tail = scrubText(wholeLines(fact.tail), Infinity).slice(-TAIL).trim()
+    // What it printed stays on the desk. A phone is told whether it passed, at which commit, and the command it ran.
     const outcome = scrub(role.check.exits[String(fact.exit)] ?? role.check.otherwise, 60)
     return [{
       ...base, state, exit: fact.exit, ...(fact.timedOut ? { timedOut: true as const } : {}), ...(outcome ? { outcome } : {}),
-      commit: fact.at, at: record.observedAt, ...(tail ? { tail } : {}),
+      commit: fact.at, at: record.observedAt,
     }]
   })
 
@@ -230,28 +194,21 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const working = running && unsettled
   const counted = reviews.filter(review => !review.stale)
   // The three facts are about one commit. Whether that commit waits for its person is the Flow's to say, so ready is
-  // not what is left when nothing speaks against it: it is said in three cases, and in no other.
+  // not what is left when nothing speaks against it. It is said in two cases, and in no other.
   //
-  //  1. The Flow has opened a step of the person's and they have not answered it. However the Run stands.
-  //  2. The engine settled the Run after a round that was an agent's, a check's or a plugin's, and was answered. It
-  //     read every rule there and fired none, so nothing is owed, whatever a rule that waits on evidence looks like.
-  //  3. The Run was cut short (stopped, out of rounds, stalled) after a round whose cards were all answered, and all
-  //     the Flow's rules may open after those answers is a step of the person's. After a person's own answer there
-  //     must be such a step: an answer of theirs that no rule leaves ended the Run, and it was not a merge.
+  //  1. The Run is running and the Flow has opened a step of the person's that is still open: a card of it is neither
+  //     done nor abandoned, and none is answered.
+  //  2. The engine settled the Run after a round that was an agent's, a check's or a plugin's, and every card of it
+  //     was answered. The engine read every rule there and fired none, so nothing is owed.
   //
-  // Everything else is not ready: a round with no card yet, a card nobody answered, a plugin's step that is not
-  // finished (on any Run, one started at the desk too), a Run still running between two rounds, a person's answer
-  // that sent the change back or ended it, and a reader or a repair the rules may still call for.
+  // A Run that was stopped or stalled did not end by itself and waits for nobody: it says stopped or stalled, whatever
+  // its checks and reviews say. So does one whose person abandoned their card, or answered it with anything but a
+  // merge, and one a plugin's step ended.
   const lastKind = lastRound ? stepKind(policy, lastRound.role) : null
   const lastCards = lastRound?.cards ?? []
-  const allAnswered = lastCards.length > 0 && lastCards.every(answered)
-  const noneAnswered = lastCards.length > 0 && !lastCards.some(answered)
-  const mayOpen = lastRound && allAnswered ? mayOpenAfter(policy, lastRound.role, lastCards.map(id => cardOf.get(id)?.outcome ?? null)) : []
-  const onlyPersons = mayOpen.every(next => stepKind(policy, next) === 'person')
-  const cutShort = execution.state === 'stopped' || execution.state === 'stalled'
-  const handed = (lastKind === 'person' && noneAnswered) ||
-    (execution.state === 'settled' && lastKind !== null && lastKind !== 'person' && allAnswered) ||
-    (cutShort && allAnswered && onlyPersons && (lastKind !== 'person' || mayOpen.length > 0))
+  const open = (id: number): boolean => { const card = cardOf.get(id); return card !== undefined && card.state !== 'done' && card.state !== 'abandoned' }
+  const handed = (running && lastKind === 'person' && lastCards.some(open) && !lastCards.some(answered)) ||
+    (execution.state === 'settled' && lastKind !== null && lastKind !== 'person' && lastCards.length > 0 && lastCards.every(answered))
   // A round before the last that is not closed is work under way, whoever's step it is but the person's.
   const earlier = execution.rounds.some(round => round !== lastRound && round.state !== 'closed' && stepKind(policy, round.role) !== 'person')
   const ready = subject.commit !== null && handed && !earlier && !unsettled && !declined &&

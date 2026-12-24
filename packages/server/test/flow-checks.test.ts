@@ -371,6 +371,8 @@ test('a start whose Team could not be made is settled then and there, not left r
     assert.match(run.reason ?? '', /could not be made: the project folder moved/)
     assert.deepEqual(run.operations.filter((one) => one.key === 'start').map((one) => one.state), ['finished'])
     if (startedBy) assert.deepEqual(rig.flows.startedFromPhone('device-1', byPhone.request), { id: run.id, goal: '', running: false }, 'a phone asking after its key is not told it is still starting')
+    // Its place in the day was given back, so a record put together again from the Runs does not count it.
+    assert.equal(rig.flows.phoneStartsWhere(() => true), 0)
     // A restart finds nothing left to settle.
     const restarted = await rig.restart()
     assert.deepEqual(restarted.executions.runs().map((one) => [one.state, one.reason]), [[run.state, run.reason]])
@@ -386,27 +388,19 @@ test('a start whose Team could not be made is settled then and there, not left r
   assert.equal(rig.executions.runs().length, 1)
 })
 
-test('a Run stopped from a phone keeps the request that stopped it, and is found by that request alone', async (t) => {
+test('a stored Run that carries a field this desk no longer writes is still read, and stops as any other', async (t) => {
   const rig = await goalRig(t)
   const run = await rig.start(CHECK_FLOW, [agent('writer', ['done'])])
   await rig.flows.flush()
-  const first = '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a11', other = '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a12'
-  assert.equal(rig.flows.stoppedFromPhone('device-1', first), null, 'nothing stopped it yet')
-  await rig.flows.stopRun(run.id, 'Stopped from Jane’s phone', 'person', { via: 'phone', client: 'device-1', request: first })
-  assert.deepEqual(rig.flows.stoppedFromPhone('device-1', first), { id: run.id, goal: run.goal })
-  assert.equal(rig.flows.runState(run.id), 'stopped')
-  // Another phone, another key, and a time before which nothing is looked at: none of them is that request.
-  assert.equal(rig.flows.stoppedFromPhone('device-2', first), null)
-  assert.equal(rig.flows.stoppedFromPhone('device-1', other), null)
-  assert.equal(rig.flows.stoppedFromPhone('device-1', first, Date.now() + 60_000), null)
-  // Stopped again under another key, the Run is still the first request's: that is the one that stopped it.
-  await rig.flows.stopRun(run.id, 'Stopped from Jane’s phone', 'person', { via: 'phone', client: 'device-1', request: other })
-  assert.equal(rig.flows.stoppedFromPhone('device-1', other), null)
-  assert.deepEqual(rig.flows.stoppedFromPhone('device-1', first), { id: run.id, goal: run.goal })
-  // It is the desk's own record: a window is not sent it, and a restart still has it.
-  assert.equal('stoppedBy' in rig.flows.executionsFor(run.goal)[0]!, false)
-  const restarted = await rig.restart()
-  assert.deepEqual(restarted.flows.stoppedFromPhone('device-1', first), { id: run.id, goal: run.goal })
+  // A development desk wrote the request that stopped a Run on the Run itself. Nothing reads it now.
+  const stored = JSON.parse(JSON.stringify(rig.executions.stored(run.id))) as Record<string, unknown>
+  const older = { ...stored, stoppedBy: { via: 'phone', client: 'device-1', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a11', at: 5 } }
+  assert.equal(executionOf(older).id, run.id)
+  assert.deepEqual({ ...executionOf(older), stoppedBy: undefined }, { ...executionOf(stored), stoppedBy: undefined })
+  await rig.flows.stopRun(run.id, 'Stopped from Jane’s phone')
+  assert.equal(rig.flows.runOf(run.id)?.state, 'stopped')
+  assert.deepEqual(rig.flows.runOf(run.id), { team: run.goal, state: 'stopped' })
+  assert.equal(rig.flows.runOf('run-nowhere'), null)
 })
 
 test('a check that names an explicit cwd keeps its one aggregate card, whatever the predecessor width', async (t) => {

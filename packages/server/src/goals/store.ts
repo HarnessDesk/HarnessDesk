@@ -412,12 +412,16 @@ export class GoalStore {
       const retained = { ...copy, board, ...(retiredWork.length || copy.retiredWork ? { retiredWork } : {}), ...(current?.lastSeenAt === undefined ? {} : { lastSeenAt: current.lastSeenAt }),
         ...(current?.readyAt === undefined ? {} : { readyAt: current.readyAt }) }
       await this.#persist(join(this.#directory, goalFile(copy.goal.id)), retained)
+      // Held as soon as its own file is written. That file is what the store is read back from, and the index is
+      // put right from the files at the next start; so a Goal whose index write then fails is a Goal all the same,
+      // now as after a restart. A start that looks for the Goal of its Run must find it, or it would end the Run
+      // as having none and leave the Goal without one.
+      this.#hold(retained)
       if (!current) {
         const index: GoalIndex = { ...this.#index, ids: [...this.#index.ids, copy.goal.id].sort() }
         await this.#persist(join(this.#directory, 'index.json'), index)
         this.#index = index
       }
-      this.#hold(retained)
     })
   }
 

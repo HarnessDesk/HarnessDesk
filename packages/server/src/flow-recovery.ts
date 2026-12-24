@@ -339,9 +339,6 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     (startedBy['via'] === 'phone'
       ? (startedBy['name'] !== undefined && !text(startedBy['name'])) || (startedBy['request'] !== undefined && (!text(startedBy['request']) || !startedBy['request']))
       : startedBy['name'] !== undefined || startedBy['request'] !== undefined))) bad('names who started it in a way it cannot describe')
-  const stoppedBy = raw['stoppedBy']
-  if (stoppedBy !== undefined && (!object(stoppedBy) || stoppedBy['via'] !== 'phone' || !text(stoppedBy['client']) || !stoppedBy['client'] ||
-    !text(stoppedBy['request']) || !stoppedBy['request'] || !finite(stoppedBy['at']))) bad('names who stopped it in a way it cannot describe')
   const reserving = raw['reserving']
   if (reserving !== undefined && (!object(reserving) || !text(reserving['goal']) || !reserving['goal'] || !integer(reserving['revision']))) {
     bad('names a Goal reservation it cannot describe')
