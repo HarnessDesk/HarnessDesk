@@ -129,6 +129,8 @@ export class LeadBudgets implements FlowLeadGuard {
       return
     }
     if (round !== run.rounds.length + 1) throw new Error('lead-second-look-round-changed')
+    // The journal admits this round itself, so the goal's time is looked at here as `round` does for every other one.
+    if (await this.#outOfTime(journal)) throw new Error('lead-round-refused')
     // The journal atomically claims the stop and admits one round from the
     // existing ledger and spending limit. Flow marks the run active next; its existing
     // dispatch gate then meters cumulative usage afresh before any new work.
@@ -308,13 +310,16 @@ export class LeadBudgets implements FlowLeadGuard {
       if (!journal.state.budget!.stop) await journal.updateBudget({ version: 1, type: 'stop', now: at, reason: 'unknown-spend' }, undefined, goal)
     }).catch(() => {})
   }
+  /** Whether the goal's time has run out, which stops it like a spent allowance. */
+  async #outOfTime(journal: LeadJournal): Promise<boolean> {
+    if (!await this.port.deadlinePassed?.(journal.state.budget!.logicalGoalId)) return false
+    if (!journal.state.budget!.stop) await journal.updateBudget({ version: 1, type: 'stop', now: this.port.now(), reason: 'deadline' })
+    return true
+  }
   async round(run: StoredFlowExecution, roundId: string): Promise<void> {
     const journal = this.#journal(run)
     if (journal.state.budget!.rounds.some(item => item.executionId === run.id && item.roundId === roundId)) return
-    if (await this.port.deadlinePassed?.(journal.state.budget!.logicalGoalId)) {
-      if (!journal.state.budget!.stop) await journal.updateBudget({ version: 1, type: 'stop', now: this.port.now(), reason: 'deadline' })
-      throw new Error('lead-round-refused')
-    }
+    if (await this.#outOfTime(journal)) throw new Error('lead-round-refused')
     try { await journal.updateBudget({ version: 1, type: 'round', now: this.port.now(), executionId: run.id, roundId }) }
     catch {
       const ledger = journal.state.budget!, now = this.port.now(), view = leadBudgetProjection(ledger, now)

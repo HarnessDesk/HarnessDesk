@@ -156,7 +156,7 @@ export class CliAccount {
       let unnamed: AccountStatus['accounts'][number] | undefined
       for (const query of [commands.status, commands.statusFallback]) {
         try {
-          const account = jsonAccount(await this.#run(query, true))
+          const account = jsonAccount(await this.#run(query, out => jsonAccount(out) === null))
           if (account === null) return { accounts: [], signInMethods: methods }
           if (account?.email) return { accounts: [account], signInMethods: methods }
           unnamed ??= account
@@ -167,20 +167,16 @@ export class CliAccount {
       if (unnamed) return { accounts: [unnamed], signInMethods: methods }
       return { accounts: [], signInMethods: methods, unchecked: true }
     }
-    try {
-      const stdout = await this.#run(commands.status)
-      const parsed = parseStatus(stdout)
-      return { accounts: parsed ? [parsed] : [], signInMethods: methods }
-    } catch (error) {
-      // A status probe that fails is "signed out" with the reason logged, not
-      // a broken settings page. `claude auth status` exits 1 when nobody is
-      // signed in, and the record it prints then goes with the exit, so this
-      // is what answers for it; `cursor-agent status` exits 0 and prints `Not
-      // logged in`, which is read (both measured with an empty HOME, review,
-      // round fifteen).
-      this.log?.('account status probe failed', { error: String(error) })
-      return { accounts: [], signInMethods: methods }
-    }
+    let said = ''
+    // `claude auth status` exits 1 when nobody is signed in and prints a record
+    // that says so; `cursor-agent status` exits 0 and prints `Not logged in`
+    // (both measured with an empty HOME, review, round fifteen).
+    try { said = await this.#run(commands.status, saysSignedOut) }
+    catch (error) { this.log?.('account status probe failed', { error: String(error) }) }
+    // A status probe that fails lists nobody, with the reason logged, and is
+    // not a broken settings page. It is no proof that nobody is signed in.
+    const account = parseStatus(said)
+    return { accounts: account ? [account] : [], signInMethods: methods, ...(account || saysSignedOut(said) ? {} : { unasked: true }) }
   }
 
   async login(onStarted?: (loginId: string) => void, spec = this.#commands.login): Promise<LoginStart> {
@@ -516,14 +512,15 @@ export class CliAccount {
     this.emit({ type: 'account/changed', runtime: this.runtime })
   }
 
-  #run(spec: AcpCommandSpec, allowSignedOutStatus = false): Promise<string> {
+  /** What the command printed. One that fails rejects, unless what it printed is an `answer` all the same. */
+  #run(spec: AcpCommandSpec, answer?: (stdout: string) => boolean): Promise<string> {
     return new Promise((resolve, reject) => {
       execFile(
         spec.command,
         [...(spec.args ?? [])],
         { timeout: 20_000, env: { ...process.env, ...spec.env } },
         (error, stdout, stderr) => {
-          if (error && !(allowSignedOutStatus && jsonAccount(stdout) === null)) {
+          if (error && !answer?.(stdout)) {
             reject(new Error(stderr.trim().split('\n').slice(-2).join(' · ') || error.message))
           } else resolve(stdout)
         },
@@ -814,6 +811,13 @@ export const parseStatus = (
   // One that names nobody is no answer: `Logged in as ""` was an account with no name (review, round seven).
   if (identity !== '') return { kind: 'cli', label: identity, ...(identity.includes('@') ? { email: identity } : {}) }
   return emailOnly !== null ? fromRecord(emailOnly) : null
+}
+
+/** Whether a status command said that nobody is signed in, and did not only leave out who is. */
+const saysSignedOut = (stdout: string): boolean => {
+  if (jsonAccount(stdout) === null) return true
+  const { status, prose } = statusRecords(stdout.trim())
+  return status !== null ? fromRecord(status) === null : SIGNED_OUT.test(prose)
 }
 
 /** An account from a status record, or null when it says signed out or says nothing. */

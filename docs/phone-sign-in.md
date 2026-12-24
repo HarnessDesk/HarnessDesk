@@ -19,9 +19,9 @@ harnessdesk-host phone sign-ins <id> off
 
 Taking it back, removing the phone or turning phone access off ends a sign-in that phone has open, on the connection it already holds.
 
-A phone cannot sign an agent out, add a second account or store an API key. Those stay on the computer. The computer starts the agent and asks it before each sign-in, and goes no further with one that says it is signed in, or that cannot say. A refused conversation does not count as that answer from an agent that has a command to say who is signed in. So a sign-in the service has stopped accepting, but the agent still lists, is renewed on the computer. A check of Claude Code or Cursor that fails reads as signed out, so there a start goes ahead.
+A phone cannot sign an agent out, add a second account or store an API key. Those stay on the computer. The computer starts the agent and asks it before each sign-in, and goes no further with one that says it is signed in, or that cannot say. A refused conversation does not count as that answer from an agent that has a command to say who is signed in. So a sign-in the service has stopped accepting, but the agent still lists, is renewed on the computer. A check that fails without saying that nobody is signed in is no answer either, so nothing is started then.
 
-The computer asks again whenever the agent says its account moved while a sign-in is open. If the agent is signed in by then, the attempt ends as `done` and its own flow is stopped. If the agent cannot say, the attempt ends as `failed`. A code sent meanwhile waits for that answer, and is never handed to an agent that holds an account.
+The computer asks again whenever the agent says its account moved while a sign-in is open, and before every code, since an agent signed in at a terminal may say nothing. If the agent is signed in by then, the attempt ends as `done` and its own flow is stopped. If the agent cannot say, the attempt ends as `failed`. A code waits for that answer, and is never handed to an agent that holds an account.
 
 ## Which agents
 

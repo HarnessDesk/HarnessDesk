@@ -18531,10 +18531,14 @@ export class Host {
   /** The projects an assistant connected through the account is told of, by name. */
   assistantProjects(): AssistantProjects { return this.#phoneWorkView().assistantProjects() }
 
-  /** Whether a device is paired now and may run things: `run` on its own row, and for an assistant Read beside it. */
+  /**
+   * Whether a device is paired now and may run things: `run` on its own row, and for an assistant Read beside it. With
+   * Mobile off none may, and a link that is being turned off is off already.
+   */
   #deviceMayRun(device: string): boolean {
-    return this.#phoneLink?.state().devices.some(one => one.id === device && one.tiers.includes('run') &&
-      (one.kind !== 'assistant' || one.tiers.includes('read'))) ?? false
+    const link = this.#phoneLink?.state()
+    return link?.enabled === true && link.devices.some(one => one.id === device && one.tiers.includes('run') &&
+      (one.kind !== 'assistant' || one.tiers.includes('read')))
   }
 
   /** When this device paired, which tells one pairing of a key from the next; null while it is not paired. */

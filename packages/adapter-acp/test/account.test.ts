@@ -68,19 +68,34 @@ test('the registry account commands become the account surface', async () => {
 
 test('signed out is an empty list, not an error — even when status exits 1', async () => {
   /* Each CLI the way it answers, measured (review, round 15): `claude auth status` prints its record and exits 1,
-     so the probe's rejection is what answers for it; `cursor-agent status` prints `Not logged in` and exits 0, so
-     the words do. */
+     and the record is read all the same; `cursor-agent status` prints `Not logged in` and exits 0. */
   for (const style of ['json', 'text']) {
     const runtime = make({ FAKE_CLI_STYLE: style, FAKE_CLI_STATE: 'out' })
     await runtime.start()
     try {
       const status = await runtime.getAccount()
       assert.deepEqual(status.accounts, [], style)
+      assert.equal(status.unasked, undefined, 'the agent said so itself')
       assert.equal(status.signInMethods.length, 1, 'sign-in is still offered')
     } finally {
       await runtime.dispose()
     }
   }
+})
+
+test('a status command that fails, or says neither, is no proof that nobody is signed in', async () => {
+  const says = (out: string, code: number) =>
+    new CliAccount({ status: { command: process.execPath, args: ['-e', `process.stdout.write(${JSON.stringify(out)}); process.exitCode = ${code}`] }, login: { command: 'unused' } }, 'fake-acp' as never, () => {})
+  for (const [out, code, unasked] of [
+    ['', 1, true], ['could not read the keychain', 1, true], ['{"error":"offline"}', 1, true], ['', 0, true], ['{"error":"offline"}', 0, true],
+    // A failure that names somebody is not believed either way.
+    ['{"loggedIn":true,"email":"dev@example.com"}', 1, true],
+    ['{"loggedIn":false}', 1, undefined], ['Not logged in', 0, undefined], ['Not logged in', 1, undefined], ['{"isAuthenticated":false}', 1, undefined],
+  ] as const) {
+    const status = await says(out, code).status()
+    assert.deepEqual([status.accounts, status.unasked], [[], unasked], `${out} ${code}`)
+  }
+  assert.equal((await says('{"loggedIn":true,"email":"dev@example.com"}', 0).status()).unasked, undefined)
 })
 
 test('an account with no status command keeps its browser methods', async () => {

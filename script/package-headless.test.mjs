@@ -89,7 +89,7 @@ test('the launcher keeps using the Node it was installed with when PATH has none
   const system = join(fixture, 'system')
   await mkdir(home)
   await mkdir(system)
-  for (const tool of ['dirname', 'readlink', 'uname', 'cat', 'mkdir', 'ln', 'rm', 'sh']) {
+  for (const tool of ['dirname', 'readlink', 'uname', 'cat', 'mkdir', 'mv', 'ln', 'rm', 'sh']) {
     const path = execFileSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim()
     await symlink(path, join(system, tool))
   }
@@ -97,6 +97,15 @@ test('the launcher keeps using the Node it was installed with when PATH has none
   const bare = { HOME: home, PATH: system }
   const launcher = join(home, '.local/bin/harnessdesk-host')
   assert.equal(execFileSync(launcher, ['status'], { env: bare, encoding: 'utf8' }).trim(), process.execPath)
+  // Installed again from a shell with no Node, or with one that cannot run it: the one that works stays recorded.
+  execFileSync('/bin/sh', [join(dest, 'install.sh')], { env: bare, stdio: 'pipe' })
+  assert.equal(execFileSync(launcher, ['status'], { env: bare, encoding: 'utf8' }).trim(), process.execPath)
+  const old = join(fixture, 'old')
+  await mkdir(old)
+  await writeFile(join(old, 'node'), '#!/bin/sh\nif [ "$1" = -p ]; then echo "$0"; else exit 69; fi\n', { mode: 0o755 })
+  assert.throws(() => execFileSync('/bin/sh', [join(dest, 'install.sh')], { env: { HOME: home, PATH: `${old}:${system}` }, stdio: 'pipe' }), error => error.status === 69)
+  assert.equal(execFileSync(launcher, ['status'], { env: bare, encoding: 'utf8' }).trim(), process.execPath)
+  assert.deepEqual((await readdir(dest)).filter(name => name.startsWith('node-path')), ['node-path'])
   // A Node that has since been removed falls back to PATH, and says so when there is none.
   await writeFile(join(dest, 'node-path'), join(fixture, 'gone') + '\n')
   assert.throws(() => execFileSync(launcher, ['status'], { env: bare, stdio: 'pipe' }), error => error.status === 69)
@@ -181,6 +190,8 @@ test('a second archive takes the place of the first only when asked, and can be 
   const replaced = install(newer, '--replace')
   assert.equal(replaced.status, 0, replaced.stderr)
   assert.match(replaced.stdout, /Host 1\.2\.3 was replaced with 1\.3\.0/)
+  // A host with its data somewhere else is not looked for, and the person is told where was.
+  assert.ok(replaced.stdout.includes(`Only ${join(home, '.harnessdesk-host')} was checked for a running host`), replaced.stdout)
   // Said before the new host first starts, which is the last moment the copy is worth anything. It is run as printed,
   // on a data directory that is a link, and a second time: neither may end up inside the first copy.
   const data = join(home, '.harnessdesk-host')
@@ -228,6 +239,13 @@ test('an archive that cannot run here never takes the place of one that can', su
     assert.match(refused.stderr, /not complete/)
     await rename(join(newer, 'part'), join(newer, part))
   }
+  assert.deepEqual(await links(), of(older))
+  // The host answers, and the command beside it does not.
+  const cli = join(newer, 'packages/cli/dist/src/bin.js')
+  await writeFile(cli, 'process.exit(9)')
+  assert.equal(install(newer, '--replace').status, 9)
+  await rm(cli)
+  await cp(join(older, 'packages/cli/dist'), join(newer, 'packages/cli/dist'), { recursive: true })
   assert.deepEqual(await links(), of(older))
   await writeFile(join(newer, 'target'), 'another-machine\n')
   assert.notEqual(install(newer, '--replace').status, 0)

@@ -20,7 +20,7 @@ import { PhoneSim } from '../src/sim.js'
  */
 
 const policy: PhonePolicy = {
-  methods: { 'work/read': 'read', 'work/start': 'run', 'work/answer': 'answer', 'self/remove': 'read' },
+  methods: { 'work/read': 'read', 'work/start': 'run', 'work/answer': 'answer', 'agent/signin': 'signIn', 'self/remove': 'read' },
   topics: { work: 'read', lead: 'read' },
   // Wider than any browser may hold, on purpose: a browser is not granted the person's defaults.
   defaultTiers: ['read', 'run', 'answer'],
@@ -615,6 +615,12 @@ describe('a browser or an assistant on the link', () => {
     await phoneToo.sim.next(m => m.t === 'enroll.ok')
     during = () => service.setTiers(phoneToo.sim.id, ['run'])
     assert.equal((await phoneToo.sim.request('work/read', {})).error.code, 'tierNotGranted')
+    // And to signing agents in: the page and the code a sign-in answers with are for one that still may.
+    await service.setTiers(phoneToo.sim.id, ['read', 'signIn'])
+    during = async () => {}
+    assert.equal((await phoneToo.sim.request('agent/signin', {})).ok, true)
+    during = () => service.setTiers(phoneToo.sim.id, ['read'])
+    assert.equal((await phoneToo.sim.request('agent/signin', {})).error.code, 'tierNotGranted')
     phoneToo.sim.close()
   })
 
@@ -648,6 +654,36 @@ describe('a browser or an assistant on the link', () => {
       sim.close()
       await service.revoke(sim.id)
     }
+  })
+
+  test('an event that waits behind an answer goes to no device that may not hear it by then', async t => {
+    await start()
+    const { sim } = await enroll('phone')
+    await allowNext(['read', 'run'])
+    await sim.next(m => m.t === 'enroll.ok')
+    let answering = false, sealing = () => {}, release = () => {}
+    const sealed = new Promise<void>(resolve => { sealing = resolve }), gate = new Promise<void>(resolve => { release = resolve })
+    during = async () => { answering = true }
+    const { seal } = Session.prototype
+    const held = t.mock.method(Session.prototype, 'seal', async function (this: Session, ...args: Parameters<typeof seal>) {
+      // The phone's own request is sealed too, before there is an answer to it.
+      if (answering) { sealing(); await gate }
+      return seal.apply(this, args)
+    })
+    const answer = sim.request('work/start', {})
+    await sealed
+    service.publish('work', { rows: ['said while it could read'] })
+    await service.setTiers(sim.id, ['run'])
+    release()
+    assert.equal((await answer).ok, true)
+    held.mock.restore()
+    assert.equal((await sim.request('work/start', {})).ok, true)
+    assert.deepEqual(sim.inbox.filter(m => m.t === 'evt' && m.topic === 'work'), [])
+    // Read again, it hears the same thing: nothing was said that it did not hear.
+    await service.setTiers(sim.id, ['read', 'run'])
+    service.publish('work', { rows: ['said while it could read'] })
+    assert.deepEqual((await sim.next(m => m.t === 'evt' && m.topic === 'work')).data, { rows: ['said while it could read'] })
+    sim.close()
   })
 
   test('one that is removed is told so in words that fit it, and again when it comes back', async () => {

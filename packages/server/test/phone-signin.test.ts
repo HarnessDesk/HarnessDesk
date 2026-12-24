@@ -251,6 +251,12 @@ test('an account that moves while a phone’s sign-in is open is asked about bef
   assert.equal(attemptOf(await taken.code()).step, 'done')
   assert.deepEqual([taken.s.codes, taken.s.cancelled], [[], ['login-1']])
 
+  // Signed in at a terminal, by an agent that says nothing of it: it is asked before the code all the same.
+  const quiet = await open()
+  quiet.s.status = held
+  assert.equal(attemptOf(await quiet.code()).step, 'done')
+  assert.deepEqual([quiet.s.codes, quiet.s.cancelled], [[], ['login-1']])
+
   // Still signed out: it goes on where it was, and the code that waited is delivered.
   const same = await open()
   changed(same)
@@ -271,6 +277,15 @@ test('an account that moves while a phone’s sign-in is open is asked about bef
   answer(signedOut(PASTE))
   await eventually(async () => refusal(await slow.code()) === 'attempt checking')
   assert.deepEqual(slow.s.codes, ['login-1:right'])
+
+  // Slow every time, and with nothing to say: the code sent again goes by the answer that came since, not by a new one.
+  const slower = await open()
+  let asked = 0
+  slower.s.account = () => new Promise(resolve => { asked++; answer = resolve })
+  assert.equal(refusal(await slower.code()), 'codeNotTaken')
+  answer(signedOut(PASTE))
+  await eventually(async () => refusal(await slower.code()) === 'attempt checking')
+  assert.deepEqual([slower.s.codes, asked], [['login-1:right'], 1])
 
   // On its way when the account moves: the last look before the agent keeps it out.
   const late = await open()

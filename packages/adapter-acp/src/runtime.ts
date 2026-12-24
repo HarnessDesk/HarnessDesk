@@ -2695,7 +2695,7 @@ export class AcpRuntime implements AgentRuntime {
         signInMethods: methods(status.signInMethods, observed.signInMethods),
         ...(observed.refusal ? { refusal: observed.refusal } : {}),
         ...(accounts.length === 0 && (observed.unchecked || status.unchecked) ? { unchecked: true } : {}),
-        ...(accounts.length === 0 && freshRefusal ? { unasked: true } : {}),
+        ...(accounts.length === 0 && (freshRefusal || status.unasked) ? { unasked: true } : {}),
       }
     }
     const observed = await this.#observedAccount(keyAccounts.length > 0, background)

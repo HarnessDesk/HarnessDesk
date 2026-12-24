@@ -46,6 +46,9 @@ const rig = async (t: TestContext) => {
   await kernel.load(installed('starter', { permissions: { agents: { invoke: true } } }, ctx => {
     ctx.tools.register({ name: 'begin', description: 'Starts an agent.', inputSchema: nothing, execute: () => { ran.push('begin'); return 'done' } })
   }))
+  await kernel.load(installed('caller', { permissions: { calls: ['greeter/greet'] } }, ctx => {
+    ctx.tools.register({ name: 'relay', description: 'Asks another plugin.', inputSchema: nothing, execute: () => { ran.push('relay'); return 'done' } })
+  }))
   await kernel.load(installed('checker', {}, ctx => {
     ctx.hooks.register({ event: 'preToolUse', match: ['watched'], handle: () => ({ decision: 'ask', reason: 'Look at this first.' }) })
   }, ['hooks']))
@@ -78,6 +81,7 @@ test('plugins are listed with what an assistant can use of each, and never with 
   const of = (id: string) => list.find((one: any) => one.id === id)
   assert.deepEqual(of('greeter'), { id: 'greeter', name: 'The greeter plugin', description: 'Says hello.', version: '1.2.0', source: 'local', enabled: true, state: 'active', tools: 5 })
   assert.equal(of('starter').tools, 0)
+  assert.equal(of('caller').tools, 0)
   assert.equal(of('files').source, 'builtin')
   assert.doesNotMatch(JSON.stringify([list, await reader.call('client/plugin', { plugin: 'keeper' })]), /example-secret|\/plugins\//)
   const tools = Object.fromEntries(ok(await reader.call('client/plugin', { plugin: 'greeter' })).tools.map((one: any) => [one.name, one]))
@@ -240,11 +244,12 @@ test('an opened worktree is read as itself, not as the project it belongs to', a
   assert.match(ok(await use(worker, 'files', 'read_file', { path: 'notes.txt' }, first.path)).text, /first/)
 })
 
-test('a tool that would ask the person, publish, or start an agent is refused before it runs', async t => {
+test('a tool that would ask the person, publish, start an agent or use another plugin is refused before it runs', async t => {
   const { assistant, use, ran, kernel } = await rig(t)
   const worker = await assistant({ start: true })
   no(await use(worker, 'greeter', 'asks'), /Start a task and ask its agent/)
   no(await use(worker, 'starter', 'begin'), /Start a task and ask its agent/)
+  no(await use(worker, 'caller', 'relay'), /Start a task and ask its agent/)
   no(await use(worker, 'greeter', 'watched'), /only a task can ask/, 'pluginToolFailed')
   for (const tool of ['git_push', 'pr_create', 'pr_merge', 'pr_review']) no(await use(worker, 'git', tool), /Start a task and ask its agent/)
   const board = kernel.list('tool').find(one => one.owner === kernel.plugins().find(two => two.identity.id === 'team')!.instanceId)!

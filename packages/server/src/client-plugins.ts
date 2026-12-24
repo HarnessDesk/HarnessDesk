@@ -35,8 +35,9 @@ export function refuseAssistantTool(tool: ToolContribution, plugin: PluginInstan
   if (plugin.identity.source.kind === 'builtin') {
     return STANDALONE.has(plugin.identity.id) && !reaches(toolCeiling(tool, plugin), 'edit') ? null : IN_A_TASK
   }
-  // One that starts agents would pass by today's number of starts, and one that acts on pull requests could merge.
-  return plugin.permissions.agents.invoke || plugin.permissions.forge ? IN_A_TASK : null
+  // One that starts agents would pass by today's number of starts, and one that acts on pull requests could merge. One
+  // that uses other plugins' tools would run them in the project the window has open, not in the one named.
+  return plugin.permissions.agents.invoke || plugin.permissions.forge || plugin.permissions.calls?.length ? IN_A_TASK : null
 }
 
 const toolsOf = (plugin: PluginInstance): readonly ToolContribution[] =>

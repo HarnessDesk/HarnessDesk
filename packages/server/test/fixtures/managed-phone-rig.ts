@@ -17,7 +17,7 @@ const unlock = rest.includes('--unlock')
 const [command = '', ...args] = rest.filter(word => !word.startsWith('--'))
 
 const run = async (): Promise<number> => {
-  if (command === 'phone' || command === 'account') {
+  if (command === 'phone' || command === 'account' || command === 'assistants') {
     return managedCommand({ host: await runningManagedHost(home), command, args,
       io: { write: text => { process.stdout.write(text) }, interactive: false, ask: askLine } })
   }

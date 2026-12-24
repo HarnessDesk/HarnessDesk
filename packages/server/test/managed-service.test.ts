@@ -8,8 +8,8 @@ import { tempDir } from './scratch.js'
 const UNIT = 'harnessdesk-host.service'
 
 /** A person's account on a Linux machine: its folders, and a systemd that remembers what it was told. */
-const machine = async (over: Partial<ServiceIo> & { lingers?: boolean; mayLinger?: boolean; reachable?: boolean; fails?: string } = {}) => {
-  const { lingers = false, mayLinger = true, reachable = true, fails, ...io } = over
+const machine = async (over: Partial<ServiceIo> & { lingers?: boolean; mayLinger?: boolean; reachable?: boolean; fails?: string; systemdSays?: string } = {}) => {
+  const { lingers = false, mayLinger = true, reachable = true, fails, systemdSays = '', ...io } = over
   const userHome = tempDir('hd-service-')
   const launcher = join(userHome, '.local/bin/harnessdesk-host')
   await mkdir(dirname(launcher), { recursive: true })
@@ -19,7 +19,7 @@ const machine = async (over: Partial<ServiceIo> & { lingers?: boolean; mayLinger
   const unit = join(userHome, '.config/systemd/user', UNIT)
   const done = (code = 0, out = '', err = '') => ({ code, out, err })
   const given: ServiceIo = {
-    platform: 'linux', user: 'jane', home: join(userHome, '.harnessdesk-host'), configDir: join(userHome, '.config'), launcher,
+    platform: 'linux', user: 'jane', home: join(userHome, '.harnessdesk-host'), configDir: join(userHome, '.config'), userHome, launcher,
     write: text => { state.said += text },
     run: async (command, args) => {
       const line = [command, ...args].join(' ')
@@ -32,7 +32,7 @@ const machine = async (over: Partial<ServiceIo> & { lingers?: boolean; mayLinger
       if (command === 'systemctl' && !reachable) return done(1, '', 'Failed to connect to bus: No medium found')
       // The link is made before systemd says it failed, which is the half-done case.
       if (state.fails && line.includes(` ${state.fails}`)) { if (state.fails === 'enable') state.wants = true; return done(1, '', `Failed to ${state.fails}`) }
-      if (line === 'systemctl --user show-environment') return done(0, 'LANG=C.UTF-8\n')
+      if (line === 'systemctl --user show-environment') return done(0, `LANG=C.UTF-8\n${systemdSays}`)
       if (line === 'systemctl --user daemon-reload') return done()
       if (line === `systemctl --user enable ${UNIT}`) { state.enabled = state.wants = true; return done() }
       if (line === `systemctl --user disable ${UNIT}`) { state.enabled = state.wants = false; return done() }
@@ -94,6 +94,24 @@ test('a machine without systemd user services is refused in words, and nothing i
   const none = await machine({ run: async () => ({ code: null, out: '', err: 'spawn systemctl ENOENT' }) })
   assert.equal(await none.ask('on'), 1)
   assert.match(none.state.said, /systemd/)
+})
+
+test('a unit is not written where systemd does not look for it', async () => {
+  const elsewhere = tempDir('hd-service-config-')
+  const { ask, state, unit, userHome } = await machine({ configDir: elsewhere })
+  assert.equal(await ask('on'), 1)
+  assert.ok(state.said.includes(join(userHome, '.config')) && state.said.includes(elsewhere), state.said)
+  assert.match(state.said, /Nothing was changed/)
+  assert.equal(state.lingers, false)
+  assert.deepEqual([await exists(unit), await readdir(elsewhere)], [false, []])
+  // systemd was told of the same folder, so it is found there.
+  const told = await machine({ configDir: elsewhere, systemdSays: `XDG_CONFIG_HOME=${elsewhere}/\n` })
+  assert.equal(await told.ask('on'), 0, told.state.said)
+  assert.equal(await exists(join(elsewhere, 'systemd/user', UNIT)), true)
+  // And it was told of one, while this shell has none.
+  const other = await machine({ systemdSays: 'XDG_CONFIG_HOME=/srv/config\n' })
+  assert.equal(await other.ask('on'), 1)
+  assert.match(other.state.said, /\/srv\/config/)
 })
 
 test('a unit that could not be turned on is taken away again, with the link systemd had made', async () => {

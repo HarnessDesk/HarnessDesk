@@ -182,10 +182,12 @@ export interface AccountStatus {
    */
   readonly unchecked?: boolean
   /**
-   * True when nobody is listed because a conversation was refused for want of
-   * a sign-in, and the agent has not been asked since: its own record may
-   * still name an account. The next read asks it. For anything that would
-   * replace a sign-in, this is no proof that there is none.
+   * True when nobody is listed and the agent did not say so itself. Either a
+   * conversation was refused for want of a sign-in and the agent has not been
+   * asked since, or the command that says who is signed in failed or said
+   * neither. Its own record may still name an account; the next read asks it.
+   * For anything that would replace a sign-in, this is no proof that there is
+   * none.
    */
   readonly unasked?: boolean
 }

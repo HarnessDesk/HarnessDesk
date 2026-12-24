@@ -18,15 +18,16 @@ for (const [args, code] of [[['--help'], 0], [['-h'], 0], [['--unknown'], 2], [[
     assert.equal(result.status, code, result.stderr || result.error?.message || '')
     assert.match(result.stdout + result.stderr, /Usage:.*harnessdesk-host/)
     assert.match(result.stdout + result.stderr, /--port/)
+    for (const command of ['service on', 'phone pair', 'account', 'assistants remove <id>']) assert.ok((result.stdout + result.stderr).includes(`  ${command}`), command)
     assert.deepEqual(await readdir(home), [])
   })
 }
 
-for (const args of [['allow', '-aB3dE6gH9jK2mN5pQ8sT0'], ['remove', '--B3dE6gH9jK2mN5pQ8sT0'], ['sign-ins', '-h_3dE6gH9jK2mN5pQ8sT0', 'on']]) {
-  test(`host phone ${args[0]} takes a phone id that begins with a dash`, async t => {
+for (const args of [['allow', '-aB3dE6gH9jK2mN5pQ8sT0'], ['remove', '--B3dE6gH9jK2mN5pQ8sT0'], ['sign-ins', '-h_3dE6gH9jK2mN5pQ8sT0', 'on']].map(args => ['phone', ...args]).concat([['assistants', 'remove', '-aB3dE6gH9jK2mN5pQ8sT0'], ['assistants']])) {
+  test(`host ${args.join(' ')} gets as far as the host, also with an id that begins with a dash`, async t => {
     const home = await mkdtemp('/tmp/hd-dash-id-')
     t.after(() => rm(home, { recursive: true, force: true }))
-    const result = spawnSync(process.execPath, [bin, 'phone', ...args], {
+    const result = spawnSync(process.execPath, [bin, ...args], {
       env: { ...process.env, HOME: home, HARNESSDESK_HOME: join(home, 'desk') }, encoding: 'utf8', timeout: 10_000,
     })
     // Read as an id, it gets as far as looking for the host, which is not running here.

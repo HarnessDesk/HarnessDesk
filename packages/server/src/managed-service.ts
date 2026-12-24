@@ -26,6 +26,8 @@ export interface ServiceIo {
   /** The host's data directory. */
   readonly home: string
   readonly configDir: string
+  /** The person's home folder, whose `.config` systemd reads unless it was told of another. */
+  readonly userHome: string
   /** What the unit runs; null when this host is not the one `install.sh` put in place. */
   readonly launcher: string | null
   readonly run: (command: string, args: readonly string[]) => Promise<Ran>
@@ -74,7 +76,7 @@ export const installedLauncher = async (here: string, userHome: string): Promise
 
 export const serviceIo = async (here: string, home: string): Promise<ServiceIo> => ({
   platform: process.platform, user: userInfo().username, home, launcher: await installedLauncher(here, homedir()),
-  configDir: process.env['XDG_CONFIG_HOME'] || join(homedir(), '.config'),
+  configDir: process.env['XDG_CONFIG_HOME'] || join(homedir(), '.config'), userHome: homedir(),
   write: text => { process.stdout.write(text) },
   run: (command, args) => new Promise(done => {
     execFile(command, [...args], { timeout: 20_000, env: { ...process.env, LC_ALL: 'C' } }, (error, out, err) => {
@@ -132,6 +134,12 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
   if (reached.code !== 0) {
     return tell(`This account cannot reach systemd's user services here: ${said(reached)}\n` +
       `They need a machine that runs systemd, and a sign-in of your own rather than "su" or "sudo". Nothing was changed. ${START_YOURSELF}`, 1)
+  }
+  // systemd started with settings of its own, and a unit put where it does not look can be turned neither on nor off.
+  const reads = /^XDG_CONFIG_HOME=(\/.*)$/m.exec(reached.out)?.[1] ?? join(io.userHome, '.config')
+  if (resolve(reads) !== resolve(io.configDir)) {
+    return tell(`systemd looks for this account's units in ${reads}, and XDG_CONFIG_HOME names ${io.configDir} here. Nothing was changed.\n` +
+      `Run it again with XDG_CONFIG_HOME="${reads}", and give "service off" and "service status" the same.`, 1)
   }
   // Before the unit: without lingering the host would start and stop with the person's own sign-ins.
   const lingers = await lingering()

@@ -71,7 +71,9 @@ may do, each to something it is already shown. The code is
   exact command, and the commit its checkout is on. The desk keeps that look's
   token under the phone's key, and the act redeems it. A command that cannot
   be shown whole on a phone is not run from one. The phone names a Team and a
-  check, and never sends a command.
+  check, and never sends a command. It runs where the check ran before, as
+  the window's own retry does: for a Run started at the computer that can be
+  the project's own folder.
 - **Words for the Lead's worker** go where the window's go. The Lead's own
   refusal (`lead-steer-unavailable`) reaches the phone with its code: it
   says nothing was sent, and the key is free. The words are handed to the

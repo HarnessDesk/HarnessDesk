@@ -54,9 +54,9 @@ if [ "$platform" != "$(cat "$archive/target")" ]; then
   exit 69
 fi
 # An SSH command often misses the PATH a version manager sets in an interactive
-# shell, so the installer records the Node it ran with.
-node=
-if [ -f "$archive/node-path" ]; then node=$(cat "$archive/node-path"); fi
+# shell, so the installer records the Node it ran with. While it installs it names the one it is trying.
+node=\${HARNESSDESK_INSTALL_NODE:-}
+if [ -z "$node" ] && [ -f "$archive/node-path" ]; then node=$(cat "$archive/node-path"); fi
 if [ ! -x "$node" ]; then node=$(command -v node || true); fi
 if [ -z "$node" ]; then
   echo "HarnessDesk host requires Node.js 22.19 or later. Install it, then run install.sh again." >&2
@@ -85,12 +85,20 @@ case "$#:\${1:-}" in
 esac
 archive=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 launcher=$archive/bin/harnessdesk-host
-rm -f "$archive/node-path"
+# The Node recorded before stays recorded until this shell's has run both programs: this archive may be the one in use,
+# and it starts with that Node after a restart too. A shell with no Node installs with the recorded one.
+HARNESSDESK_INSTALL_NODE=$(node -p process.execPath 2>/dev/null || true)
+export HARNESSDESK_INSTALL_NODE
 "$launcher" --help >/dev/null
 for part in bin/harnessdesk packages/cli/dist/src/bin.js packages/server/host-version packages/ui/dist/index.html; do
   if [ ! -f "$archive/$part" ]; then echo "This archive is not complete: $part is missing. Unpack it again." >&2; exit 1; fi
 done
-node -p process.execPath > "$archive/node-path"
+"$archive/bin/harnessdesk" --help >/dev/null
+if [ -n "$HARNESSDESK_INSTALL_NODE" ]; then
+  echo "$HARNESSDESK_INSTALL_NODE" > "$archive/node-path.$$"
+  mv -f "$archive/node-path.$$" "$archive/node-path"
+fi
+unset HARNESSDESK_INSTALL_NODE
 link=$HOME/.local/bin/harnessdesk-host
 command=$HOME/.local/bin/harnessdesk
 data=\${HARNESSDESK_HOME:-$HOME/.harnessdesk-host}
@@ -145,6 +153,7 @@ if [ "$current" = "$launcher" ]; then
   echo "Host launcher is already installed."
 elif [ -n "$other" ]; then
   echo "Host $(version_of "$other") was replaced with $(version_of "$archive"). Start it the way you started the old one."
+  echo "Only $data was checked for a running host. If yours keeps its data elsewhere, stop it with HARNESSDESK_HOME set to that directory, and start this one the same way."
   if [ -d "$other" ]; then echo "The old one is still in $other, but it may not open your data once the new one has started."; fi
   if [ -d "$data" ]; then
     copy="$data.before-$(version_of "$archive")-$(date +%Y%m%d-%H%M%S)"

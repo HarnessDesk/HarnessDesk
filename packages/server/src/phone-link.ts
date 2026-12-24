@@ -855,7 +855,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   if (account) void account.status().then(follow, error => log.info('account status failed', { error: error instanceof Error ? error.name : 'error' }))
 
   const state = (): PhoneLinkState => ({
-    enabled: true, deskName: service.name, deskId: service.deskId, port: service.port, relay: relayState,
+    // Off from the moment it is being turned off: the devices are still listed while what is under way ends.
+    enabled: !closed, deskName: service.name, deskId: service.deskId, port: service.port, relay: relayState,
     // One list, each row with its kind: a browser and an assistant are listed and removed as a phone is.
     devices: service.devices().map(({ id, kind, name, tiers, createdAt, lastSeenAt }) => ({ id, ...(kind && kind !== 'phone' ? { kind } : {}), name, tiers, createdAt, lastSeenAt, route: service.routeOf(id),
       // A phone's alone: no other kind is ever sent a notification.

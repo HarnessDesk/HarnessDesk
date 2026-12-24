@@ -225,9 +225,11 @@ sh ~/.local/share/harnessdesk-host-0.8.1/install.sh --replace
 ```
 
 `--replace` moves the `harnessdesk-host` and `harnessdesk` commands to the new
-archive. It refuses while a host is running, and when the new one is not for this
-machine or lacks files a start needs. A host that starts by itself uses the new one from then
-on.
+archive. It refuses while a host is running with its data in
+`~/.harnessdesk-host`, and when the new one is not for this machine, does not run
+with this Node.js or lacks files a start needs. If you start your host with
+`HARNESSDESK_HOME`, set it for `install.sh` too: a host whose data is somewhere else
+is not looked for. A host that starts by itself uses the new one from then on.
 
 **Before you start it, copy the data directory.** A newer host may change its data
 so that an older one cannot open it, and the copy is the only way back.

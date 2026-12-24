@@ -165,7 +165,7 @@ export const COMMANDS = [
   {
     name: 'plugin use', tier: 'run', methods: ['client/plugin/use'], flags: ['target', 'tool', 'arguments', 'project'], execute: pluginUse,
     usage: 'plugin use <plugin> <tool> [--arguments JSON] [--project PATH]',
-    description: 'Uses one tool of a plugin and prints what it answers. For an assistant you allowed to start work; from a terminal it is always refused. It works in an open project: the one named, or the one the window has open. A tool of HarnessDesk’s own that does more than read, and any tool that asks you first, is refused here too, because only a task can ask you. Give that work to an agent with `run start`.',
+    description: 'Uses one tool of a plugin and prints what it answers. For an assistant you allowed to start work; from a terminal it is always refused. It works in an open project: the one named, or the one the window has open. A tool of HarnessDesk’s own that does more than read, any tool that asks you first, and any plugin that uses other plugins’ tools, is refused here too, because only a task can ask you. Give that work to an agent with `run start`.',
     arguments: [PLUGIN_ARGUMENT, { name: 'tool', description: 'The tool’s `name`, as `plugin tools` lists it.' }],
     options: [
       { flag: '--arguments', value: 'JSON', description: 'What the tool takes, as one JSON object that matches its `inputSchema`. Left out, it is given nothing.' },

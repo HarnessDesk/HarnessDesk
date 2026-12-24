@@ -119,6 +119,8 @@ interface Attempt {
   asking: Promise<void> | null
   /** How often it was asked again. */
   askedAgain: number
+  /** The last code was sent back because the agent had not answered yet. The next one goes by that answer. */
+  sentBack: boolean
   timer: ReturnType<typeof setTimeout> | null
   /** Why it was refused before it began; `start` answers with this instead of an attempt. */
   refused?: Refused
@@ -291,11 +293,15 @@ export class PhoneSignIns {
   async code(params: { readonly id: string; readonly code: string; readonly phone?: string }): Promise<PhoneSignInAnswer> {
     const phone = this.#caller(params.phone)
     const attempt = this.#own(params.id, phone)
+    // Not every agent says that its account moved: one signed in at a terminal meanwhile may not. So it is asked before
+    // every code.
+    if (attempt?.takesCode && attempt.endedAt === null && attempt.step === 'open' && !attempt.sentBack) void this.#askAgain(attempt, false)
     if (attempt?.asking) {
       await within(attempt.asking, this.ports.startAnswerMs ?? START_ANSWER_MS).catch(() => {})
       this.#caller(params.phone)
     }
     if (!attempt || attempt.endedAt !== null) return this.#over(attempt)
+    attempt.sentBack = attempt.asking !== null
     if (attempt.asking) return { problem: 'The computer is checking whether this agent is signed in by now. Send the code once more.', code: 'codeNotTaken' }
     if (!attempt.takesCode || attempt.step !== 'open' || attempt.loginId === null) {
       return { problem: 'This sign-in is not waiting for a code now.', code: 'codeNotTaken' }
@@ -390,11 +396,14 @@ export class PhoneSignIns {
     return null
   }
 
-  /** Asks an agent whose account moved whether an open sign-in is still wanted, and ends one that is not. */
-  #askAgain(attempt: Attempt): Promise<void> {
+  /**
+   * Asks an agent whether an open sign-in is still wanted, and ends one that is not. `moved`: because its account moved,
+   * which is counted, since an account that never rests would have it asked for ever.
+   */
+  #askAgain(attempt: Attempt, moved = true): Promise<void> {
     if (attempt.asking) return attempt.asking
     const ask = async (): Promise<void> => {
-      const status = await (attempt.askedAgain++ < ASKED_AGAIN_LIMIT ? within(this.#check(attempt), CHECK_DEADLINE_MS).catch(() => null) : null)
+      const status = await (!moved || attempt.askedAgain++ < ASKED_AGAIN_LIMIT ? within(this.#check(attempt), CHECK_DEADLINE_MS).catch(() => null) : null)
       attempt.asking = null
       if (!this.#stillOpen(attempt)) return
       if (!status || status.unchecked) return this.#end(attempt, 'failed', this.#unsaid(attempt.runtime), true)
@@ -446,7 +455,7 @@ export class PhoneSignIns {
     const settled = new Promise<void>(resolve => { settle = resolve })
     const attempt: Attempt = {
       id: randomBytes(16).toString('hex'), runtime, phone, way, expiresAt: this.#now() + waitMs, step: 'starting', loginId: null, stop: null,
-      takesCode: false, codeRefused: false, endedAt: null, early: new Map(), moved: false, asking: null, askedAgain: 0, timer: null, settled, settle,
+      takesCode: false, codeRefused: false, endedAt: null, early: new Map(), moved: false, asking: null, askedAgain: 0, sentBack: false, timer: null, settled, settle,
     }
     attempt.timer = setTimeout(() => void this.#end(attempt, 'failed', 'This sign-in ran out of time.', true), waitMs)
     attempt.timer.unref?.()

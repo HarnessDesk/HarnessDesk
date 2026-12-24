@@ -229,6 +229,21 @@ test('a first-round worker blocker gets a second look with the real acceptance g
   assert.equal((await s.rig.executions.restartLeadStopped(run.id, leadSecondLookKey(input().stop))).n, 2)
 })
 
+test('a second look opens no round once the goal’s deadline has passed', async t => {
+  const { leadRig } = await import('./fixtures/lead.js')
+  const s = await leadRig(t, 'recipe-2', { realAcceptance: true }), run = await s.start()
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none', usage: async () => ({ complete: true, samples: [] }) })
+  const first = run.rounds[0]!
+  await s.rig.team.complete(first.cards[0]!, { outcome: 'blocked', handoff: 'Blocked on #231' }, s.rig.sessionOf(first.seats[0]!))
+  await s.rig.flows.flush()
+  await s.observe(0)
+  Object.assign(s.budgets.port, { deadlinePassed: (id: string) => id === s.journal.state.budget!.logicalGoalId })
+  await assert.rejects(s.rig.executions.restartLeadStopped(run.id, leadSecondLookKey(input().stop)), /lead-round-refused/)
+  assert.equal(s.journal.state.budget!.stop?.reason, 'deadline')
+  assert.deepEqual([s.journal.state.budget!.rounds.length, s.journal.state.secondLooks.length], [1, 0])
+  const stored = s.rig.executions.stored(run.id)!
+  assert.deepEqual([stored.state, stored.rounds.length], ['settled', 1])
+})
 
 test('an uncapped second look can retry a cleared blocker despite stale worker usage', () => {
   const base = input()

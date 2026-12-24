@@ -119,6 +119,8 @@ type Stage = 'hello' | 'auth' | 'open' | 'closed'
 const SAY_REMOVED_MS = 1_000
 /** How long a removal waits to hear that the phone's socket has ended, before what follows it goes ahead anyway. */
 const REMOVED_GONE_MS = 2_000
+/** What a message is replaced with when it may not be sent any more, and nothing is to be said about it. */
+const UNSENT = Symbol('unsent')
 
 /**
  * One phone's encrypted session with this desk, the same over the LAN socket and the relay.
@@ -427,11 +429,11 @@ export class PhoneEndpoint {
     if (!device.tiers.includes(tier)) return void refuse('tierNotGranted', `${called} was not allowed to do that.`)
     // The person may remove the device, or take back what it may read, while the call runs or while its answer waits
     // behind others to be sent: the answer goes to neither. What a call did rather than read is done by then, and is
-    // said to a device that may still do anything here.
+    // said to a device that may still do anything here. A sign-in's answer carries a page and a code: it is read too.
     const withheld = () => {
       const now = this.deps.registry.get(device.id)
       if (!now) return refusal('revoked', `${called} was removed.`)
-      return (tier === 'read' ? now.tiers.includes('read') : now.tiers.length > 0) ? null : refusal('tierNotGranted', `${called} was not allowed to do that.`)
+      return (tier === 'read' || tier === 'signIn' ? now.tiers.includes(tier) : now.tiers.length > 0) ? null : refusal('tierNotGranted', `${called} was not allowed to do that.`)
     }
     try {
       const result = await this.deps.call(method, params, device)
@@ -467,10 +469,16 @@ export class PhoneEndpoint {
       if (this.#said.get(event.topic) === said) return
       this.#said.set(event.topic, said)
     }
-    void this.#send({ t: 'evt', epoch: this.deps.ring.epoch, seq: event.seq, topic: event.topic, data })
+    // What it may hear can be taken back while the event waits behind others to be sent.
+    void this.#send({ t: 'evt', epoch: this.deps.ring.epoch, seq: event.seq, topic: event.topic, data }, () => {
+      if (this.deps.registry.get(device.id)?.tiers.includes(tier)) return null
+      // Not said, so the same words are news again once it may hear them.
+      this.#said.delete(event.topic)
+      return UNSENT
+    })
   }
 
-  /** `instead`: asked as the message's turn comes, right before it is sealed; what it answers is sent in its place. */
+  /** `instead`: asked as the message's turn comes, right before it is sealed; what it answers is sent in its place, and for `UNSENT` nothing is. */
   async #send(message: unknown, instead?: () => unknown): Promise<void> {
     const session = this.#session
     if (this.closed || this.#removed || !session) return
@@ -480,6 +488,7 @@ export class PhoneEndpoint {
       const send = this.#outbound.then(async () => {
         if (this.closed || this.#removed) return
         const other = instead?.() ?? null
+        if (other === UNSENT) return
         const frame = await session.seal(other === null ? plain : utf8(JSON.stringify(other)))
         if (!this.closed && this.transport.send(frame) === false) this.#close(CloseCode.RATE_LIMITED, 'too much to send')
       }).catch(error => this.#fail(error)).finally(() => this.#sendBudget.release(plain.byteLength))

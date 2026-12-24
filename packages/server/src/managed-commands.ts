@@ -4,6 +4,8 @@ import type {
 import { renderUnicodeCompact } from 'uqr'
 import { WebSocket } from 'ws'
 
+import { assistantsCommand } from './managed-assistants.js'
+
 /**
  * `harnessdesk-host phone …` and `harnessdesk-host account …`: what Settings › Mobile and the account page do, for a
  * machine with no window. Each runs beside the host, reaches it over loopback with the private token its status file
@@ -337,7 +339,7 @@ const accountCommand = async (host: HostConnection, args: readonly string[], io:
 
 export const managedCommand = async (options: {
   readonly host: { readonly port: number; readonly token: string } | null
-  readonly command: 'phone' | 'account'
+  readonly command: 'phone' | 'account' | 'assistants'
   readonly args: readonly string[]
   readonly localOnly?: boolean
   readonly io: CommandIo
@@ -346,6 +348,7 @@ export const managedCommand = async (options: {
   const connection = await HostConnection.open(options.host)
   try {
     return options.command === 'phone' ? await phoneCommand(connection, options.args, options.io)
+      : options.command === 'assistants' ? await assistantsCommand({ host: connection, io: options.io, args: options.args })
       : await accountCommand(connection, options.args, options.io, options.localOnly === true)
   } finally { connection.close() }
 }

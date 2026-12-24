@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { accountCloudUrl, accountStayCloudUrl, runsFromCheckout } from './cloud-origin.js'
+import { ASSISTANTS_USAGE } from './managed-assistants.js'
 import { ACCOUNT_USAGE, PHONE_USAGE, managedCommand } from './managed-commands.js'
 import type { ManagedDoor } from './managed-host.js'
 import { SERVICE_USAGE, serviceCommand, serviceIo } from './managed-service.js'
@@ -22,6 +23,7 @@ Commands:
 ${SERVICE_USAGE}
 ${PHONE_USAGE}
 ${ACCOUNT_USAGE}
+${ASSISTANTS_USAGE}
 
 Options:
   -h, --help             Print this usage and exit
@@ -56,9 +58,9 @@ const unlockHost = async (home: string): Promise<Buffer> => {
   return openHostKey(home, passphrase)
 }
 
-/** One phone id in 64 begins with a dash. It is still an id, not an option. */
-const withPhoneId = (args: readonly string[]): string[] => {
-  const id = args.findIndex((arg, index) => index > 1 && args[index - 2] === 'phone' && /^-[\w-]{21}$/.test(arg))
+/** One paired device's id in 64 begins with a dash. It is still an id, not an option. */
+const withDeviceId = (args: readonly string[]): string[] => {
+  const id = args.findIndex((arg, index) => index > 1 && ['phone', 'assistants'].includes(args[index - 2]!) && /^-[\w-]{21}$/.test(arg))
   return id < 0 ? [...args] : [...args.slice(0, id), '--', ...args.slice(id)]
 }
 
@@ -74,12 +76,12 @@ const main = async (): Promise<number> => {
     return 69
   }
   let parsed
-  try { parsed = parseArgs({ args: withPhoneId(process.argv.slice(2)), options, allowPositionals: true, tokens: true }) }
+  try { parsed = parseArgs({ args: withDeviceId(process.argv.slice(2)), options, allowPositionals: true, tokens: true }) }
   catch (error) { process.stderr.write(`${String(error)}\n\n${usage}`); return 2 }
   const { values, positionals, tokens } = parsed
   if (values.help) { process.stdout.write(usage); return 0 }
   const command = positionals[0]
-  const asking = command === 'phone' || command === 'account'
+  const asking = command === 'phone' || command === 'account' || command === 'assistants'
   const service = command === 'service'
   if ((positionals.length > 1 && !asking && !service) || (command && !asking && !service && !['start', 'status', 'stop', '__managed-serve', '__can-start'].includes(command)) ||
     (values.unlock && command !== 'start' && command !== '__managed-serve') || (values['local-only'] && command !== 'account')) {

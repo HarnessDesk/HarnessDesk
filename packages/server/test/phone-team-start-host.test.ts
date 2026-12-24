@@ -68,14 +68,15 @@ const desk = async (t: TestContext) => {
   // When the phone paired, or null once it is removed: pairing it again is a later time.
   let pairedAt: number | null = 1
   let kind: PhoneDeviceKind = 'phone'
+  let enabled = true
   host.attachPhoneLink({
-    state: () => ({ ...phoneLinkOff, enabled: true, deskName: 'Studio', deskId: 'desk-1',
+    state: () => ({ ...phoneLinkOff, enabled, deskName: 'Studio', deskId: 'desk-1',
       devices: pairedAt === null ? [] : [{ id: PHONE.phone, name: 'Jane’s phone', tiers, kind, createdAt: pairedAt, lastSeenAt: null, route: 'nearby' }] }),
     onChange: () => () => {}, refresh: () => {},
     signIns: { device: () => null, onDevicesChanged: () => () => {}, publish: () => {} },
   } as unknown as PhoneLinkControl)
   const allow = async (mayStart: boolean) => host.call('phone/starts/set', { revision: (await host.call('phone/starts/get', {})).revision, mayStart })
-  return { host, runtime, work, project: basename(work), allow, stateDir, setTiers: (next: readonly PhoneTier[]) => { tiers = next }, setPaired: (at: number | null) => { pairedAt = at }, setKind: (next: PhoneDeviceKind) => { kind = next } }
+  return { host, runtime, work, project: basename(work), allow, stateDir, setTiers: (next: readonly PhoneTier[]) => { tiers = next }, setPaired: (at: number | null) => { pairedAt = at }, setKind: (next: PhoneDeviceKind) => { kind = next }, setEnabled: (next: boolean) => { enabled = next } }
 }
 
 test('a paired phone starts a saved Flow as a real Team run, stamped as the phone’s, once', async (t) => {
@@ -331,7 +332,7 @@ test('a Run whose seat asks needs its person: the page says what, the Inbox rais
 })
 
 test('a phone that loses its right while its start is being prepared gets no Team, and its place in the day goes back', async (t) => {
-  const { host, project, allow, setTiers, setPaired, setKind } = await desk(t)
+  const { host, project, allow, setTiers, setPaired, setKind, setEnabled } = await desk(t)
   await allow(true)
   const choice = (await host.call('workspace/team/flows', { project })).flows.find(flow => flow.id === 'fix-and-check')!
   // The last moment: the Run is journaled, and its Team is about to be kept.
@@ -358,6 +359,8 @@ test('a phone that loses its right while its start is being prepared gets no Tea
     ['the phone removed', () => setPaired(null), /no longer allowed/],
     // Removed and paired again while its start was under way, with the same rights: that is another pairing.
     ['the phone removed and paired again', () => setPaired(2), /no longer allowed/],
+    // Mobile being turned off: the phone is still in the list while what is under way ends.
+    ['Mobile turned off', () => setEnabled(false), /no longer allowed/],
     ['starting turned off', () => allow(false), /is off on this computer/],
     // Held as a browser by then, with Run still on its row: only a phone starts through the phone's door.
     ['the device no longer a phone', () => setKind('browser'), /no longer allowed/],
@@ -368,7 +371,7 @@ test('a phone that loses its right while its start is being prepared gets no Tea
     assert.deepEqual([started.id, started.code], ['', 'failed'], `${why}: ${JSON.stringify(started)}`)
     assert.match(started.problem ?? '', sentence, why)
     // The person gives the right back; what was refused stays refused, and nothing of it is left.
-    setTiers(['read', 'run', 'answer']); setPaired(1); setKind('phone'); await allow(true)
+    setTiers(['read', 'run', 'answer']); setPaired(1); setKind('phone'); setEnabled(true); await allow(true)
     assert.equal((await receipt()).state, 'failed', why)
     assert.deepEqual(await host.call('goal/list', {}), [], `${why}: no Team was made`)
     assert.equal((await host.call('phone/starts/get', {})).started, before, `${why}: its place in the day went back`)

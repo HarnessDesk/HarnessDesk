@@ -307,7 +307,7 @@ The plugin as `plugins` lists it, with `tools`: each has `name`, `description` a
 harnessdesk plugin use <plugin> <tool> [--arguments JSON] [--project PATH]
 ```
 
-Uses one tool of a plugin and prints what it answers. For an assistant you allowed to start work; from a terminal it is always refused. It works in an open project: the one named, or the one the window has open. A tool of HarnessDesk’s own that does more than read, and any tool that asks you first, is refused here too, because only a task can ask you. Give that work to an agent with `run start`.
+Uses one tool of a plugin and prints what it answers. For an assistant you allowed to start work; from a terminal it is always refused. It works in an open project: the one named, or the one the window has open. A tool of HarnessDesk’s own that does more than read, any tool that asks you first, and any plugin that uses other plugins’ tools, is refused here too, because only a task can ask you. Give that work to an agent with `run start`.
 
 Needs the **run** tier.
 
