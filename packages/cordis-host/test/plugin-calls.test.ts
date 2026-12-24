@@ -140,7 +140,7 @@ test('a step asked for a plugin is another step than the same one asked for the 
 test('a tool learns which plugin called it, and a tool call is running only while its tool is', async (t) => {
   const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
   t.after(() => void kernel.dispose())
-  const seen: unknown[] = []
+  const seen: unknown[] = [], lives: unknown[] = [], kept: (AbortSignal | undefined)[] = []
   let later!: Promise<unknown>
   await kernel.load({
     manifest: { id: 'word-count', name: 'Word count', proposedApi: ['plugins'], offers: ['count_words'] } as never,
@@ -152,6 +152,8 @@ test('a tool learns which plugin called it, and a tool call is running only whil
           name: 'count_words', description: 'Counts.', inputSchema: { type: 'object' },
           async execute() {
             seen.push(ctx.plugins.caller(), runningToolCall('word-count#1') !== null, runningToolCall('other#1'))
+            lives.push(runningToolCall('word-count#1')?.signal?.aborted)
+            kept.push(runningToolCall('word-count#1')?.signal)
             later = new Promise((resolve) => setTimeout(() => resolve(runningToolCall('word-count#1')), 20))
             return { ok: true, content: [] }
           },
@@ -166,6 +168,9 @@ test('a tool learns which plugin called it, and a tool call is running only whil
   await withCallingPlugin({ id: 'release', name: 'Release' }, () => kernel.invokeTool(tool.id, {}, {}))
   assert.deepEqual(seen, [null, true, null, { plugin: 'release' }, true, null])
   assert.equal(await later, null)
+  // What it asked of another plugin and did not wait for was given this signal, which ends with the tool.
+  assert.deepEqual(lives, [false, false])
+  assert.deepEqual(kept.map((signal) => signal?.aborted), [true, true])
 })
 
 test('a manifest’s calls and offers are read whole, or the manifest is refused with the reason', () => {

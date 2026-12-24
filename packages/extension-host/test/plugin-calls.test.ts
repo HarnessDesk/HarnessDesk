@@ -400,6 +400,55 @@ test('a built-in is held to its manifest too: it offers a tool to a plugin, and 
   } finally { await d.cleanup() }
 })
 
+test('a built-in that answers without waiting for the tool it called ends that call too', async () => {
+  const d = await desk('built-in left')
+  try {
+    const builtin = (id: string, manifest: Manifest, register: (ctx: any) => void) =>
+      d.host.loadBuiltin({ manifest: { id, name: id, proposedApi: ['plugins', 'consent'], ...manifest }, plugin: { name: id, inject: ['tools'], apply: register } } as never)
+    const tool = (name: string, execute: (args: any) => unknown) => ({ name, description: name, inputSchema: { type: 'object', properties: {} }, execute })
+    const gate = () => { let open!: () => void; const passed = new Promise<void>((resolve) => { open = resolve }); return { open, passed } }
+    const started = gate(), left = gate()
+    let life: PluginCallNow | null = null, own: Promise<any> | undefined, called: Promise<ToolResult> | undefined, asked: Promise<any> | undefined
+    await builtin('desk-words', { offers: ['desk_count'] }, (ctx) => {
+      ctx.tools.register(tool('desk_count', async () => {
+        life = pluginCallNow()
+        started.open()
+        await left.passed
+        own = ctx.consent.request({ action: 'publish' })
+        await own
+        return 'counted'
+      }))
+    })
+    await builtin('desk-release', { permissions: { calls: ['desk-words/desk_count'] } }, (ctx) => {
+      ctx.tools.register(tool('desk_fire', async ({ ask }) => {
+        if (ask) asked = ctx.consent.request({ action: 'publish' })
+        else called = ctx.plugins.call('desk-words', 'desk_count', {})
+        await (ask ? new Promise((resolve) => setTimeout(resolve, 20)) : started.passed)
+        return 'fired'
+      }))
+    })
+    // A card taken down with the call it was put up for, and answered yes if it is still there after a while.
+    const cards = port((question) => new Promise((resolve) => {
+      const late = setTimeout(() => resolve({ answer: 'yes', mode: 'ask' }), 1_000)
+      question.signal?.addEventListener('abort', () => { clearTimeout(late); resolve({ answer: 'no', mode: 'ask', reason: 'Withdrawn.' }) }, { once: true })
+    }))
+    assert.equal(text(await d.invoke('desk_fire')), 'fired')
+    const over = life!.over.aborted
+    left.open()
+    assert.equal((await called!).ok, false)
+    assert.equal(over, true)
+    assert.equal(d.calls.at(-1)?.outcome, 'stopped')
+    while (!own) await new Promise((resolve) => setImmediate(resolve))
+    assert.equal((await own).answer, 'no')
+    assert.deepEqual(cards, [], 'nothing is asked for a call that is over')
+
+    // A question of its own that it did not wait for goes the same way, as an installed plugin's does.
+    assert.equal(text(await d.invoke('desk_fire', { ask: true })), 'fired')
+    assert.equal((await asked!).answer, 'no')
+    assert.equal(cards.length, 1)
+  } finally { await d.cleanup() }
+})
+
 /** A called plugin that uses the computer, a simulator, the browser and publishing, now or some time after it was asked to. */
 const REACHING = `
 const tool = (name, execute) => ({ name, description: name, inputSchema: { type: 'object', properties: {} }, execute })
