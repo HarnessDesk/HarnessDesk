@@ -51,7 +51,7 @@ const TooltipContent = ({
         role="tooltip"
         className={cn(
           floatingMotion,
-          'bg-(--hd-tooltip-fill) text-(--hd-tooltip-foreground) w-fit max-w-72 rounded-(--hd-radius-sm) px-2 py-1 text-xs text-balance',
+          'bg-(--hd-tooltip-fill) text-(--hd-tooltip-foreground) w-fit max-w-72 rounded-(--hd-tooltip-radius) px-2 py-1 text-xs text-balance',
           className,
         )}
         {...props}
