@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import { runtimeId, type AccountStatus, type AgentEvent, type AuthMethod, type LoginStart, type PhoneSignInAnswer, type PhoneSignInAttempt, type PhoneTier } from '@harnessdesk/protocol'
 
 import { finishesOnPhone, PhoneSignIns, type PhoneSignInRuntime } from '../src/phone-signin.js'
 import { until } from './fixtures/harness.js'
 import { collectGarbage } from './fixtures/garbage.js'
+
+// The service's timers never hold the process open. Where a test waits on one alone, Node 22 ends the file there.
+const hold = setInterval(() => {}, 1_000)
+after(() => clearInterval(hold))
 
 const ALPHA = runtimeId('alpha')
 const DEVICE: AuthMethod = { id: 'device', label: 'Sign in with a device code', flow: 'deviceCode' }

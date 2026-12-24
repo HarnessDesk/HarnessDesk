@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -17,6 +17,10 @@ const installed = (id: string, manifest: Partial<PluginManifest>, apply: (ctx: a
   manifest: { id, name: `The ${id} plugin`, permissions: {}, source: { kind: 'local', path: `/plugins/${id}` }, ...manifest },
   plugin: { name: id, inject, apply },
 })
+
+/** The search tool runs `rg`, and CI's runner does not have it: without it a search test would test the install message. */
+const ripgrep = spawnSync('rg', ['--version']).status === 0
+const searching = { skip: ripgrep ? false : 'ripgrep is not installed on this machine' }
 
 const repository = async (path: string, words: string) => {
   await mkdir(path)
@@ -122,12 +126,14 @@ test('a built-in tool names a file that holds credentials and never passes on wh
   const worker = await assistant({ start: true })
   for (const path of ['.env', 'plain.txt', './notes/../.env', 'settings.txt']) no(await use(worker, 'files', 'read_file', { path }), /does not pass it on/)
   assert.match(ok(await use(worker, 'files', 'list_directory', { path: '.' })).text, /\.env/)
-  const found = ok(await use(worker, 'search', 'search_text', { pattern: 'colour|password|kept' })).text
-  assert.match(found, /colour = green/); assert.doesNotMatch(found, /example-placeholder|kept-at-home/)
-  // One the search itself does reach, unlike a hidden file.
-  await writeFile(join(first.path, 'credentials.json'), '{ "word": "kept-in-plain-sight" }\n')
-  assert.match(ok(await use(worker, 'search', 'search_text', { pattern: 'colour = green' })).text, /settings\.txt/)
-  assert.doesNotMatch(ok(await use(worker, 'search', 'search_text', { pattern: 'kept-in-plain-sight' })).text, /kept-in/)
+  if (ripgrep) {
+    const found = ok(await use(worker, 'search', 'search_text', { pattern: 'colour|password|kept' })).text
+    assert.match(found, /colour = green/); assert.doesNotMatch(found, /example-placeholder|kept-at-home/)
+    // One the search itself does reach, unlike a hidden file.
+    await writeFile(join(first.path, 'credentials.json'), '{ "word": "kept-in-plain-sight" }\n')
+    assert.match(ok(await use(worker, 'search', 'search_text', { pattern: 'colour = green' })).text, /settings\.txt/)
+    assert.doesNotMatch(ok(await use(worker, 'search', 'search_text', { pattern: 'kept-in-plain-sight' })).text, /kept-in/)
+  }
   const diff = ok(await use(worker, 'git', 'git_diff')).text
   assert.match(diff, /first, again/); assert.match(diff, /Changes in 2 files left out/)
   assert.doesNotMatch(diff, /example-placeholder|kept-at-home/)
@@ -157,7 +163,7 @@ test('one line that names a credential many times is read in one pass', () => {
   assert.ok(performance.now() - began < 5000, `${performance.now() - began} ms`)
 })
 
-test('a line a search found cannot send the desk to a file outside the project', async t => {
+test('a line a search found cannot send the desk to a file outside the project', searching, async t => {
   const { assistant, use, first, stranger } = await rig(t)
   await writeFile(join(stranger.path, 'signing.txt'), '-----BEGIN PRIVATE KEY-----\nMIIEexample\n') // hd-secrets-ok: made up
   // Read as ripgrep prints a match, what these lines say is a path: one out of the project, and one that is not there.
@@ -167,7 +173,7 @@ test('a line a search found cannot send the desk to a file outside the project',
   for (const line of lines) assert.ok(found.includes(line), `${line}\n${found.slice(0, 400)}`)
 })
 
-test('a file whose own name reads like many matches cannot hide what kind of file it is', async t => {
+test('a file whose own name reads like many matches cannot hide what kind of file it is', searching, async t => {
   const { assistant, use, first } = await rig(t)
   await writeFile(join(first.path, 'a:1:b:2:c:3:d:4:deploy.yaml'), 'password: swordfish\n')
   await writeFile(join(first.path, 'a:1:b:2:c:3:d:4:signing.txt'), '-----BEGIN PRIVATE KEY-----\nMIIEexample\n') // hd-secrets-ok: made up
@@ -192,10 +198,12 @@ test('each way of writing a credential is left out of a file, a search and a cha
   for (const [name, text] of Object.entries(files)) await writeFile(join(first.path, name), `${text}\n`)
   const worker = await assistant({ start: true })
   for (const name of Object.keys(files)) no(await use(worker, 'files', 'read_file', { path: name }), /does not pass it on/)
-  const found = ok(await use(worker, 'search', 'search_text', { pattern: 'colour|swordfish|MIIE' })).text
-  assert.match(found, /deploy\.yaml:1:colour: blue/); assert.match(found, /app\.ts:1:/)
-  // Every line of a key's file stays: one line of a key says nothing about itself.
-  assert.doesNotMatch(found, /swordfish|MIIE|signing\.txt/); assert.match(found, /left out/)
+  if (ripgrep) {
+    const found = ok(await use(worker, 'search', 'search_text', { pattern: 'colour|swordfish|MIIE' })).text
+    assert.match(found, /deploy\.yaml:1:colour: blue/); assert.match(found, /app\.ts:1:/)
+    // Every line of a key's file stays: one line of a key says nothing about itself.
+    assert.doesNotMatch(found, /swordfish|MIIE|signing\.txt/); assert.match(found, /left out/)
+  }
   const diff = ok(await use(worker, 'git', 'git_diff')).text
   assert.match(diff, /deploy\.yaml/); assert.doesNotMatch(diff, /swordfish|MIIE/)
   // Git's own lines, and what people wrote elsewhere, line by line.
