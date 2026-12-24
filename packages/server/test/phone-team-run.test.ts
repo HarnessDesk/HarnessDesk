@@ -287,3 +287,47 @@ test('a Run the engine stopped has every round closed, and one with a card unans
     cards: [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done', 'approve'), card(4, 'writer', 'claimed')] })!
   assert.deepEqual([repair.landing, repair.state], ['not-ready', 'done'])
 })
+
+test('a card the person abandoned while the Flow went on leaves nothing undone: only the last round’s cards are read', () => {
+  // Three reviewers were asked. Two asked for changes and the person abandoned the third's card; the Flow's rule
+  // (any request for changes) opened the repair without that seat. The writer committed B, the check passed at B,
+  // and all three reviewers approved B. The engine opens a round only once the one before it was decided.
+  const reviewers = ['seat-reviewer', 'seat-second', 'seat-third']
+  const rounds = (last: FlowRoundState[]): FlowRoundState[] => [
+    round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed'),
+    { ...round(3, 'reviewer', 'closed', reviewers), cards: [3, 5, 6] },
+    { ...round(4, 'writer', 'closed', ['seat-writer']), cards: [7] }, { ...round(5, 'verify', 'closed'), cards: [8] },
+    ...last,
+  ]
+  const before = [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done', 'request-changes'), card(5, 'reviewer', 'done', 'request-changes'),
+    { ...card(6, 'reviewer', 'open'), state: 'abandoned' as const }, card(7, 'writer', 'done', 'committed'), card(8, 'verify', 'done', 'pass')]
+  const at = (id: number, n: number) => ({ card: { board: GOAL, id }, round: n })
+  const records = [check(A, 0), review(A, 'request-changes'), review(A, 'request-changes', 'seat-second', at(5, 3)), check(B, 0, {}, at(8, 5)),
+    ...reviewers.map((seat, index) => review(B, 'approve', seat, at(9 + index, 6)))]
+  const secondReview = { ...round(6, 'reviewer', 'closed', reviewers), cards: [9, 10, 11] }
+  const approved = [9, 10, 11].map(id => card(id, 'reviewer', 'done', 'approve'))
+  const facts = (execution_: FlowExecution, cards: PhoneRunFacts['cards']): PhoneRunFacts => ({ ...atReferee(records, B), execution: execution_, cards })
+
+  // At the person's step: ready, and the step with the abandoned card is done, since the Flow went on past it.
+  const waiting = phoneTeamRun(facts(execution(rounds([secondReview, { ...round(7, 'referee', 'running'), cards: [12] }])), [...before, ...approved, card(12, 'referee', 'open')]))!
+  assert.deepEqual([waiting.landing, waiting.state], ['waiting-for-you', 'ready'])
+  assert.deepEqual(waiting.steps.map(step => step.state), ['done', 'done', 'done', 'done', 'done', 'done', 'running'])
+  assert.deepEqual(waiting.reviews.map(one => [one.approves, one.stale, one.commit]), [[true, false, B], [true, false, B], [true, false, B]])
+  // Stopped there, with every round closed as the engine leaves it: the same three facts hold, and no earlier step reads as stopped.
+  const stopped = phoneTeamRun(facts(execution(rounds([secondReview, { ...round(7, 'referee', 'closed'), cards: [12] }]), { state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason: 'Stopped at the desk' }),
+    [...before, ...approved, card(12, 'referee', 'open')]))!
+  assert.deepEqual([stopped.landing, stopped.state], ['waiting-for-you', 'ready'])
+  assert.deepEqual(stopped.steps.slice(0, 6).map(step => step.state), ['done', 'done', 'done', 'done', 'done', 'done'])
+  // While the second review is still out, the Run is running and not ready: the last round's cards are what is read.
+  const out = [card(9, 'reviewer', 'done', 'approve'), card(10, 'reviewer', 'claimed'), card(11, 'reviewer', 'claimed')]
+  const during = phoneTeamRun(facts(execution(rounds([{ ...secondReview, state: 'running' }])), [...before, ...out]))!
+  assert.deepEqual([during.landing, during.state], ['not-ready', 'running'])
+  // Stopped during it, the round is closed by the stop with two cards unanswered: not ready, and that step reads as stopped.
+  const cut = phoneTeamRun(facts(execution(rounds([secondReview]), { state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason: 'Stopped from Jane’s phone' }), [...before, ...out]))!
+  assert.deepEqual([cut.landing, cut.state], ['not-ready', 'stopped'])
+  assert.deepEqual(cut.steps.map(step => step.state), ['done', 'done', 'done', 'done', 'done', 'stopped'])
+  // The abandoned card in the last round, with no rule to carry the Flow on, is still work left undone.
+  const stalled = phoneTeamRun(facts(execution(rounds([]).slice(0, 3), { state: 'stalled', end: { kind: 'stalled' }, reason: 'No rule matched.' }), before.slice(0, 5)))!
+  assert.equal(stalled.landing, 'not-ready')
+  assert.notEqual(stalled.state, 'ready')
+})
