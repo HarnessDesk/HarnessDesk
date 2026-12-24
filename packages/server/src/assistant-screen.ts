@@ -109,28 +109,28 @@ const keyFile = async (root: string, path: string): Promise<boolean> => {
   return info.size > SEARCHED_FILE || PRIVATE_KEY.test(await readFile(real, 'latin1').catch(() => ''))
 }
 
-/** More `:12:` than this in one line are the text's, not a file name's. */
+/** A line with more `:12:` in it than this is left out: which file it is from cannot be told without looking for each. */
 const READINGS = 4
-/** The ways to read `path:line:text`, as ripgrep prints a match: a file's own name can have `:12:` in it. */
-const readings = (line: string): { readonly path: string; readonly text: string }[] => {
+/** The ways to read `path:line:text`, as ripgrep prints a match: a file's own name can have `:12:` in it. Null when there are too many. */
+const readings = (line: string): readonly { readonly path: string; readonly text: string }[] | null => {
   const ways: { path: string; text: string }[] = []
   for (const { index, 0: at } of line.matchAll(/:\d+:/g)) {
+    if (ways.length === READINGS) return null
     ways.push({ path: line.slice(0, index), text: line.slice(index + at.length) })
-    if (ways.length === READINGS) break
   }
   return ways
 }
 
 /** The matches of a search, without the ones a credential is in or beside. A line that is not a match is judged whole. */
 async function matchesKept(text: string, root: string): Promise<string> {
-  const paths = [...new Set(text.split('\n').flatMap(line => readings(line).map(one => one.path)))]
+  const paths = [...new Set(text.split('\n').flatMap(line => readings(line)?.map(one => one.path) ?? []))]
   const real = await realpath(root).catch(() => root)
   const keys = new Set<string>()
   for (const path of paths) if (await keyFile(real, path)) keys.add(path)
   return byLine(text, line => {
     const ways = readings(line)
-    return ways.length === 0 ? !holdsSecret(line)
-      : ways.every(({ path, text: found }) => !keys.has(path) && !holdsCredentials(path) && !holdsSecret(found, settingsFile(path)))
+    return ways !== null && (ways.length === 0 ? !holdsSecret(line)
+      : ways.every(({ path, text: found }) => !keys.has(path) && !holdsCredentials(path) && !holdsSecret(found, settingsFile(path))))
   })
 }
 

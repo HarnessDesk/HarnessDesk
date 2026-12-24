@@ -133,10 +133,13 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   const { turnId } = await sendTurn(ctx, { ...at, input: [{ type: 'text', text: params.brief }] },
     assistant ? Object.assign(check, { assertDispatch: assistant.stillAllowed, dispatchStarted: () => { sent = true } }) : check)
     .catch(async (error: unknown) => {
-      if (assistant && !previous && !sent) {
-        const test = ctx.sessionWorktrees.test(runtime, receipt.sessionId)
+      // Unless the person has begun to use it: then it is theirs.
+      const record = ctx.registry.get(runtime, receipt.sessionId)
+      const unused = !record || !(record.session.turns.length || record.running.size || record.approvals.size || record.queue.messages.length || ctx.queue.busy(record))
+      if (assistant && !previous && !sent && unused) {
         await sessionMethods['session/remove'](ctx, { ...at, removed: true }).catch(() => {})
-        if (test) await ctx.sessionWorktrees.abandonTest(test).catch(() => {})
+        // The copy made for a commit goes too, on record, so that bringing the conversation back makes it again.
+        if (ctx.sessionWorktrees.test(runtime, receipt.sessionId)) await ctx.sessionWorktrees.cleanup(runtime, receipt.sessionId).catch(() => {})
       }
       throw error
     })

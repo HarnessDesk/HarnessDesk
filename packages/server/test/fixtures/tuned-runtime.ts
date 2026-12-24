@@ -65,7 +65,8 @@ export class TunedFake extends FakeRuntime {
     this.sessions.set(String(id), session)
     this.minted.set(String(id), options.cwd)
     this.opened.push({ options, session })
-    this.emit({ type: 'session/started', session: session.snapshot() })
+    // Under its own name: a second row, of another agent, would read as another conversation in the same folder.
+    this.emit({ type: 'session/started', session: { ...session.snapshot(), runtime: this.info.id } })
     return session
   }
 }

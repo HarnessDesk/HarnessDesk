@@ -163,6 +163,16 @@ test('a line a search found cannot send the desk to a file outside the project',
   for (const line of lines) assert.ok(found.includes(line), `${line}\n${found.slice(0, 400)}`)
 })
 
+test('a file whose own name reads like many matches cannot hide what kind of file it is', async t => {
+  const { assistant, use, first } = await rig(t)
+  await writeFile(join(first.path, 'a:1:b:2:c:3:d:4:deploy.yaml'), 'password: swordfish\n')
+  await writeFile(join(first.path, 'a:1:b:2:c:3:d:4:signing.txt'), '-----BEGIN PRIVATE KEY-----\nMIIEexample\n') // hd-secrets-ok: made up
+  await writeFile(join(first.path, 'log.txt'), 'swordfish at 10:12:13\n')
+  const found = ok(await use(await assistant({ start: true }), 'search', 'search_text', { pattern: 'swordfish|MIIE' })).text
+  assert.match(found, /log\.txt:1:swordfish at 10:12:13/); assert.match(found, /2 lines left out/)
+  assert.doesNotMatch(found, /password: |MIIE/)
+})
+
 test('each way of writing a credential is left out of a file, a search and a change', async t => {
   const { assistant, use, first } = await rig(t)
   const key = '-----BEGIN PRIVATE KEY-----\nMIIEfirstline\nMIIEsecondline\n-----END PRIVATE KEY-----' // hd-secrets-ok: made up
@@ -250,6 +260,27 @@ test('a tool held by another plugin’s check does not run once Start work is ta
   release()
   no(await answer, /changed what this assistant may do/, 'assistantNotAllowed')
   assert.deepEqual(ran, [])
+})
+
+test('a tool does not run once Start work is taken away, at whichever look at its folder that is', async t => {
+  const { host, assistant, use, ran } = await rig(t)
+  const worker = await assistant({ start: true })
+  const { may } = host.assistants, { projects } = host.assistantGround
+  let looks = 0, last = 0
+  t.mock.method(host.assistantGround, 'projects', () => { looks++; return projects() })
+  t.mock.method(host.assistants, 'may', (name: string) => ({ ...may.call(host.assistants, name), ...(looks > last ? { start: false } : {}) }))
+  for (; ; last++) {
+    assert.ok(last < 20, 'a tool that is allowed throughout runs')
+    looks = 0
+    // Another name each time: the same call again and again is asked about.
+    const answer = await use(worker, 'greeter', 'greet', { who: `Jane ${last}` })
+    if (answer.error === undefined) break
+    no(answer, /changed what this assistant may do/, 'assistantNotAllowed')
+    assert.deepEqual(ran, [], `after ${last}`)
+  }
+  // It ran with nothing taken away: the last look, by the plugin's own host right before it runs, is one of those that stop it.
+  assert.ok(looks <= last && last >= 3, `ran at look ${looks}, with Start work gone from look ${last + 1}`)
+  assert.equal(ran.length, 1)
 })
 
 test('what a tool answers comes back, a failure is a failure, and a long answer is cut', async t => {

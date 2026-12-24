@@ -3390,10 +3390,9 @@ export class FlowExecutions {
       }
       goal = { id: request.goal.id }
     } else {
-      let withdrawn = false
-      const stillAllowed = request.stillAllowed && ((): void => {
-        try { request.stillAllowed!() } catch (error) { withdrawn = true; throw error }
-      })
+      // Asked right before the Goal is written, so until it has passed there is no Goal.
+      let writing = false
+      const stillAllowed = request.stillAllowed && ((): void => { request.stillAllowed!(); writing = true })
       try {
         goal = await this.#port.createGoal({
           root: request.root, ...(request.cwd ? { cwd: request.cwd } : {}), sentence: request.sentence.trim() || policy.name,
@@ -3403,10 +3402,13 @@ export class FlowExecutions {
           // Every Seat of a review of a branch, a pull request or a diff works at the commit its preview resolved.
           ...(base || request.lead?.base || request.target?.head ? { at: base?.at ?? request.lead?.base ?? request.target!.head! } : {}),
         })
-      } catch (error) {
+      } catch (failure) {
+        let error: unknown = failure
+        // A project closed while this waited fails on its folder first. What the person did is the reason to give.
+        if (stillAllowed && !writing) try { request.stillAllowed!() } catch (refusal) { error = refusal }
         await this.#abortBaseStart(id, error)
-        // Taken back before its Goal was kept: nothing outside the desk happened, and the run stands as stopped, with the reason.
-        if (withdrawn) await this.#put(this.#operation({ ...this.#get(id), state: 'stopped', reason: error instanceof Error ? error.message : String(error) }, 'start', { kind: 'round', state: 'finished', card: null, seat: null }))
+        // Nothing outside the desk happened, and the run stands as stopped, with the reason.
+        if (stillAllowed && !writing) await this.#put(this.#operation({ ...this.#get(id), state: 'stopped', reason: error instanceof Error ? error.message : String(error) }, 'start', { kind: 'round', state: 'finished', card: null, seat: null }))
         throw error
       }
     }

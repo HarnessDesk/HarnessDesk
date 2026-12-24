@@ -10796,9 +10796,9 @@ before.
   checks both again right before the agent is opened, the Team is kept or the
   message is sent, and a plugin's tool right before it runs, after any check of
   another plugin. When the answer is no, the start's count is given back, a
-  conversation opened for a message that was never sent is removed, and the
-  project is not opened again. What has already been sent is stopped by the
-  person, not by this.
+  conversation opened for a message that was never sent is removed unless the
+  person has begun to write in it, and the project is not opened again. What has
+  already been sent is stopped by the person, not by this.
 - **A tick is one permission.** Read is needed for the rest, so taking it away
   takes all of it. Allowing Start work later does not bring Read back: a page that
   was open before Read was taken away would have done that unseen.

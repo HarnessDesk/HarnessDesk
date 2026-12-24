@@ -435,8 +435,8 @@ export class GoalPlane {
    * `pin` is the host's alone — a front-door review's resolved commit, never
    * a wire field: every Seat of a pinned Goal is given a checkout of its own
    * cut from exactly that commit, whatever the project has checked out.
-   * `stillAllowed` throws once whoever asked may no longer make it: it is
-   * asked in this queue, with nothing left to wait for before the save.
+   * `stillAllowed` throws once whoever asked may no longer make it: the store
+   * asks it right before it writes.
    */
   async create(input: GoalCreateInput, pin: { readonly at?: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly stillAllowed?: () => void } = {}): Promise<GoalView> {
     return this.serial.run(async () => {
@@ -455,12 +455,11 @@ export class GoalPlane {
         ...(pin.at !== undefined ? { at: pin.at } : {}),
       }
       const dependsOn = checkedDependencies(goal, input.dependsOn ?? [], this.store.list().map((one) => one.goal))
-      pin.stillAllowed?.()
       await this.store.save({
         version: 1, goal: { ...goal, dependsOn },
         board: { nextIntent: 1, messaging: true, intents: [], channel: [] },
         citations: [], receipt: null, operation: null,
-      }, null)
+      }, null, pin.stillAllowed)
       return this.#publish(goal.id)
     })
   }

@@ -7,6 +7,8 @@ import test, { type TestContext } from 'node:test'
 import type { AssistantPageRequest } from '@harnessdesk/protocol'
 
 import { openClientDoor } from '../src/client-door.js'
+import { GoalPlane } from '../src/goals/plane.js'
+import { LibraryUpdates } from '../src/library-updates.js'
 import { startedByAgent } from '../src/own-agents.js'
 import { readWorkspaceFolder } from '../src/workspace.js'
 import { allowAssistant, askedPage, assistantHello, Peer } from './fixtures/door-peer.js'
@@ -191,6 +193,31 @@ test('taking Start work away stops a task at every point before it is sent, give
   await assert.rejects(host.clientBriefStart({ brief: 'More', continue: task!.id, title: 'Another name' }, after(1)), { wireCode: 'assistantNotAllowed' })
   assert.deepEqual((await conversations()).map(one => one.title), [named])
   assert.equal(await started(), 1)
+  // One the person has begun to write in is theirs, and stays with what they wrote.
+  asked = 0
+  await assert.rejects(host.clientBriefStart({ brief: 'Look again', cwd: project, mode: 'read' }, () => {
+    if (++asked < 5) return
+    host.registry.enqueue(host.registry.get(agent.info.id, agent.opened.at(-1)!.session.id)!, 'mine', [{ type: 'text', text: 'Mine' }])
+    after(0)()
+  }), { wireCode: 'assistantNotAllowed' })
+  const { session } = agent.opened.at(-1)!
+  assert.ok((await conversations()).some(one => one.id === session.id), 'it is still there')
+  assert.equal(host.registry.get(agent.info.id, session.id)!.queue.messages.length, 1)
+})
+
+test('the copy made to test a commit goes with a start that was refused, and comes back with its conversation', async t => {
+  const { host, agent, project } = await rig(t), git = gitIn(project)
+  await writeFile(join(project, 'notes.txt'), 'words\n')
+  git('init', '-q', '-b', 'main'); git('add', '.'); git('commit', '-qm', 'First')
+  await host.call('workspace/open', { path: project })
+  const copies = () => git('worktree', 'list', '--porcelain').split('\n').filter(line => line.startsWith('worktree ')).length
+  let asked = 0
+  await assert.rejects(host.clientBriefStart({ brief: 'Test', cwd: project, mode: 'read', commit: git('rev-parse', 'HEAD').trim() }, () => {
+    if (++asked === 5) throw Object.assign(new Error('Taken away.'), { wireCode: 'assistantNotAllowed' })
+  }), { wireCode: 'assistantNotAllowed' })
+  assert.equal(copies(), 1)
+  await host.call('session/remove', { runtime: agent.info.id, sessionId: agent.opened.at(-1)!.session.id, removed: false })
+  assert.equal(copies(), 2)
 })
 
 test('closing the project while its task is opening stops the task', async t => {
@@ -249,6 +276,18 @@ test('taking Start work away, or closing the project, stops a Flow before its Te
   await closing
   assert.equal('error' in closed && closed.error.wireCode, 'folderNotOpen', JSON.stringify(closed))
   assert.deepEqual((await host.call('workspace/recent', {})).map(each => each.path), [outside])
+  // Closed while it waits to make its Team, it fails on the folder before anyone is asked again, and stops all the same.
+  await host.call('workspace/open', { path: project })
+  const { create } = GoalPlane.prototype
+  t.mock.method(GoalPlane.prototype, 'create', async function (this: GoalPlane, ...given: Parameters<typeof create>) {
+    await host.call('workspace/forget', { path: project })
+    return await create.apply(this, given)
+  })
+  const teams = (await host.call('goal/list', {})).length
+  const late = await start(() => {})
+  assert.equal('error' in late && late.error.wireCode, 'folderNotOpen', JSON.stringify(late))
+  assert.equal((await host.call('goal/list', {})).length, teams)
+  for (const run of await host.call('flow/executions', {})) assert.ok(run.team || run.state === 'stopped', JSON.stringify(run))
 })
 
 test('a task’s changes are shown for the folder that is open, not for the rest of its repository', async t => {
@@ -333,6 +372,14 @@ test('the library is names, except for what is in an open project, and no key in
   for (const [path, name] of [[join(project, '.mcp.json'), 'notes'], [join(project, 'README.md'), 'tidy'], [join(project, 'README.md'), 'README'], [own, 'notes']] as const) {
     assert.equal(ok(await definition(path, 'skill', name)), null, `${name} at ${path}`)
   }
+  // The project closes while the library is read for it.
+  const { read: readAll } = LibraryUpdates.prototype
+  t.mock.method(LibraryUpdates.prototype, 'read', async function (this: LibraryUpdates, ...given: Parameters<typeof readAll>) {
+    const found = await readAll.apply(this, given)
+    await host.call('workspace/forget', { path: project })
+    return found
+  })
+  assert.equal(ok(await definition(own)), null)
 })
 
 test('the person’s own chats are not an assistant’s to read, nor what is said in them', async t => {

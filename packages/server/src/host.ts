@@ -6270,15 +6270,17 @@ export class Host {
     }
   }
 
+  /** The projects an assistant may work in, under the path it knows each by. */
+  #assistantProjects() {
+    // Where the folder was when the person opened it. One without that record counts by its own spelling, so a link is not followed.
+    return new Map(this.#state.state.workspaces.filter(one => !isManagedChatFolder(this.#state, one.path))
+      .map(one => [savedWorkspaceFolder(one) ?? one.path, one] as const)
+      .filter(([path]) => !samePath(path, homedir()) && !samePath(path, parse(path).root)))
+  }
+
   /** Where an assistant may work and what it may read, as the desk stands now. */
   readonly assistantGround: AssistantGround = {
-    projects: () => {
-      const home = canonicalPath(homedir())
-      return this.#state.state.workspaces.filter(one => !isManagedChatFolder(this.#state, one.path))
-        // Where the folder was when the person opened it. One without that record counts by its own spelling, so a link is not followed.
-        .map(one => savedWorkspaceFolder(one) ?? one.path)
-        .filter(path => path !== home && path !== parse(path).root)
-    },
+    projects: () => [...this.#assistantProjects().keys()],
     workWith: session => [...new Set([
       ...this.clientScopeViews().flatMap(view => view.members.map(seat => seat.session)),
       ...this.#sessionIndex.listBriefs(),
@@ -6366,7 +6368,7 @@ export class Host {
 
   /** An open project, as an assistant that asks to open it has it: what the person has in front, and their list, stay as they are. */
   async clientProject(path: string): Promise<HostResult<'workspace/open'>> {
-    const project = this.#state.state.workspaces.find(one => (savedWorkspaceFolder(one) ?? one.path) === path)
+    const project = this.#assistantProjects().get(path)
     if (!project) throw Object.assign(new Error('That project was just closed in HarnessDesk.'), { wireCode: 'folderNotOpen' })
     return this.#projectView(project, path, await gitService.status(path))
   }
@@ -7143,7 +7145,9 @@ export class Host {
   async #runAssistantTool(tool: ContributionId, args: unknown, { project, signal: caller, repository, stillAllowed }: Parameters<HostContext['runAssistantTool']>[2]): Promise<{ result: ToolResult; project: string | null }> {
     const opened = project ?? this.#shellOpened
     const refused = (message: string): never => { throw Object.assign(new Error(message), { wireCode: 'folderNotOpen' }) }
-    const admit = async (): Promise<{ root: string; enterCheckout: boolean } | undefined> => {
+    let withdrawn: unknown
+    const still = (): void => { try { stillAllowed?.() } catch (error) { withdrawn = error; throw error } }
+    const place = async (): Promise<{ root: string; enterCheckout: boolean } | undefined> => {
       const identity = await this.#admitShellProject(opened, opened ?? undefined)
       if (!identity) return undefined
       const root = await this.#worktrees.shellRoot(identity.project, opened ?? undefined, identity.gitCommonDir, identity.checkoutRoot)
@@ -7155,27 +7159,24 @@ export class Host {
       const within = repository ? root : folder
       return { root: within, enterCheckout: !samePath(within, this.#shellOpened ?? '') }
     }
+    // What the assistant may do is asked at each look at the folder: here, after the checks other plugins make, and last by the
+    // plugin's own host, right before the tool runs.
+    const admit = async () => { const found = await place(); still(); return found }
     const admitted = await admit()
     // With none named, what the window has in front may be a chat's own folder, which is not a project either.
     if (opened && !admitted) return refused(project === undefined
       ? 'The window has no project in front. Name the one to work in, from projects.' : 'That folder is not a project open in HarnessDesk. projects lists the ones that are.')
-    stillAllowed?.()
     const signal = AbortSignal.any([...(caller ? [caller] : []), AbortSignal.timeout(ASSISTANT_TOOL_MS)])
     const ended = new Promise<ToolResult>(resolve => {
       const end = () => resolve({ ok: false, error: 'The tool did not answer in time.' })
       if (signal.aborted) end()
       else signal.addEventListener('abort', end, { once: true })
     })
-    let withdrawn: unknown
     const answer = new GatedRegistry(this.#requireExtensions(), () => null, {
       // `off` is how the registry is told the reason is to be read out rather than put as the person's own no.
       consent: () => ({ decide: async () => ({ answer: 'no', mode: 'off', reason: ASKS_IN_A_TASK }) }),
       signalFor: () => signal,
       live: () => true,
-      // Asked last, right before the tool runs: a plugin's check on the call can take as long as it likes.
-      current: () => {
-        try { stillAllowed?.(); return true } catch (error) { withdrawn = error; return false }
-      },
       workspace: admit,
       refusal: this.hookApproval.refusal,
     }).invokeTool(tool, args, admitted ? { workspaceRoot: admitted.root } : {})

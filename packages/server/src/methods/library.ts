@@ -8,13 +8,12 @@ import { assertAbsoluteCwd } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 
 /**
- * Whether an assistant may read this definition: a skill the library lists
- * under this name and place, in an open project. The place alone is not
- * enough, since an agent's settings, with whatever key they hold, are kept
- * beside its skills.
+ * Whether the library lists a skill under this name and place. That a file is
+ * in an open project is not enough for an assistant to read it as one, since
+ * an agent's settings, with whatever key they hold, are kept beside its skills.
  */
-const openToAssistant = async (ctx: HostContext, projects: readonly string[], { kind, name, path, cwd }: HostParams<'library/definition'>): Promise<boolean> => {
-  if (kind !== 'skill' || !openSkill(path, projects)) return false
+const listedSkill = async (ctx: HostContext, { kind, name, path, cwd }: HostParams<'library/definition'>): Promise<boolean> => {
+  if (kind !== 'skill') return false
   const { entries } = await ctx.libraryUpdates().read(await ctx.runtimes.inventory(), cwd === undefined ? {} : { cwd })
   return entries.some(entry => entry.kind === 'skill' && entry.name === name && entry.copies.some(copy => copy.path === path))
 }
@@ -45,7 +44,8 @@ export const libraryMethods = {
   'library/definition': async (ctx, params) => {
     assertAbsoluteCwd(params)
     const profiles = (await ctx.runtimes.inventory()).flatMap(agent => agent.inventoryProfile ?? [])
-    if (ctx.assistant && !await openToAssistant(ctx, ctx.assistant.projects(), params)) return null
+    // Where the file is comes last, with nothing to wait for before it is read: a project can close, and a link change, while the library is.
+    if (ctx.assistant && !(await listedSkill(ctx, params) && openSkill(params.path, ctx.assistant.projects()))) return null
     // Synchronous and small: one file and a bounded directory listing.
     // It is not worth a worker, and the sheet that asked for it wants it
     // in the same frame it opened in.
